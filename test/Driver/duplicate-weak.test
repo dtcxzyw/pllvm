@@ -1,0 +1,12 @@
+; RUN: %pllvm --emit-obj %s -I %S/../Inputs -o %t.o
+
+import weak_a::{weak_a_marker as a_marker}
+import weak_b::{weak_b_marker as b_marker}
+
+define i32 @main() {
+entry:
+  %a = call i32 @a_marker()
+  %b = call i32 @b_marker()
+  %r = add i32 %a, %b
+  ret i32 %r
+}

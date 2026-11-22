@@ -57,7 +57,8 @@ PLLVM_DIAG(err_invalid_option, Error, "invalid option: {0}")
 PLLVM_DIAG(err_missing_input, Error, "no input files")
 PLLVM_DIAG(err_output_write, Error, "cannot write output file '{0}': {1}")
 PLLVM_DIAG(err_verify_failed, Error, "module verification failed: {0}")
-PLLVM_DIAG(err_duplicate_symbol, Error, "duplicate external symbol '{0}'")
+PLLVM_DIAG(err_duplicate_symbol, Error,
+           "duplicate external symbol '{0}' defined in '{1}' and '{2}'")
 PLLVM_DIAG(err_reserved_symbol, Error,
            "'{0}' uses the reserved '_pllvm_' prefix")
 PLLVM_DIAG(err_invalid_reference, Error, "invalid reference: {0}")

@@ -1,0 +1,9 @@
+; RUN: %not %pllvm %s --emit-obj -o %t.o 2>&1 | %FileCheck %s
+; CHECK: redefinition of 'clash'
+
+define i32 @clash() {
+entry:
+  ret i32 0
+}
+
+@clash = global i32 1

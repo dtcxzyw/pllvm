@@ -1,0 +1,9 @@
+define i32 @same_external(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+define i32 @dup_a_marker() {
+entry:
+  ret i32 1
+}

@@ -281,6 +281,7 @@ public:
                                    uint64_t sourceHash) const;
   static uint64_t sourceHash(llvm::StringRef path);
   llvm::ArrayRef<std::unique_ptr<ModuleUnit>> getUnits() const { return Units; }
+  bool checkDuplicateExternalSymbols();
 
 private:
   std::string canonicalPath(llvm::StringRef path) const;
@@ -597,6 +598,39 @@ void ModuleCompiler::ensureMetaInterface() {
   stream << text;
   if (OptionsRef.Verbose)
     llvm::errs() << "pllvm: meta interface cache miss for " << path << "\n";
+}
+
+bool ModuleCompiler::checkDuplicateExternalSymbols() {
+  llvm::StringMap<llvm::StringRef> definitions;
+  auto check = [&](llvm::StringRef name, semir::Linkage linkage,
+                   bool isDeclaration, llvm::StringRef module) {
+    if (name.empty() || isDeclaration || linkage != semir::Linkage::External)
+      return true;
+    auto [it, inserted] = definitions.try_emplace(name, module);
+    if (inserted)
+      return true;
+    Diagnostics.report(DiagnosticID::err_duplicate_symbol, SourceLocation(),
+                       {name.str(), it->second.str(), module.str()});
+    return false;
+  };
+  for (const auto &unitPtr : Units) {
+    if (!unitPtr->Interface)
+      continue;
+    const semir::Module &module = *unitPtr->Interface;
+    for (const semir::Function &function : module.Functions)
+      if (!check(module.Names.get(function.Name), function.Link,
+                 function.IsDeclaration, unitPtr->ModulePath))
+        return false;
+    for (const semir::Global &global : module.Globals)
+      if (!check(module.Names.get(global.Name), global.Link,
+                 global.IsDeclaration, unitPtr->ModulePath))
+        return false;
+    for (const semir::Alias &alias : module.Aliases)
+      if (!check(module.Names.get(alias.Name), alias.Link, false,
+                 unitPtr->ModulePath))
+        return false;
+  }
+  return true;
 }
 
 ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
@@ -1003,6 +1037,10 @@ int compileProgram(const Options &options, llvm::StringRef input) {
       llvm::outs() << "global " << interface.Names.get(global.Name) << "\n";
     }
     return 0;
+  }
+  if (!compiler.checkDuplicateExternalSymbols()) {
+    diagnostics.print(llvm::errs());
+    return 1;
   }
 
   if (!options.EmitHeaderPath.empty()) {

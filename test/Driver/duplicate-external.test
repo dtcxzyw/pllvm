@@ -1,0 +1,13 @@
+; RUN: %not %pllvm %s -I %S/../Inputs -o %t 2>&1 | %FileCheck %s
+; CHECK: duplicate external symbol 'same_external' defined in 'dup_a' and 'dup_b'
+
+import dup_a::{dup_a_marker as a_marker}
+import dup_b::{dup_b_marker as b_marker}
+
+define i32 @main() {
+entry:
+  %a = call i32 @a_marker()
+  %b = call i32 @b_marker()
+  %r = add i32 %a, %b
+  ret i32 %r
+}

@@ -1,0 +1,9 @@
+define linkonce_odr i32 @weak_shared(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+define i32 @weak_b_marker() {
+entry:
+  ret i32 2
+}

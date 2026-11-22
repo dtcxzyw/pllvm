@@ -262,6 +262,7 @@ struct Sema::Impl {
   llvm::StringMap<semir::TypeId> NamedTypes;
   llvm::StringMap<semir::FunctionId> FunctionNames;
   llvm::StringMap<semir::GlobalId> GlobalNames;
+  llvm::StringSet<> AliasNames;
   llvm::StringSet<> ImportedSymbols;
   llvm::StringMap<semir::ValueId> NamedValues;
   llvm::StringMap<semir::BlockId> NamedBlocks;
@@ -1166,6 +1167,10 @@ void Sema::Impl::parseGlobal(NodeId node) {
   TokenIndex nameIndex = cursor.getIndex();
   if (llvm::StringRef(name).starts_with("_pllvm_"))
     error(DiagnosticID::err_reserved_symbol, nameIndex, {name});
+  if (FunctionNames.count(name)) {
+    error(DiagnosticID::err_duplicate_definition, nameIndex, {name});
+    return;
+  }
   nameId = Module.Names.add(name);
   cursor.advance();
   if (!expect(cursor, TokenKind::Equal, "="))
@@ -1177,6 +1182,11 @@ void Sema::Impl::parseGlobal(NodeId node) {
   parseLinkageAndVisibility(cursor, linkage, visibility, dsoLocal);
 
   if (cursor.atKeyword("alias") || cursor.atKeyword("ifunc")) {
+    if (GlobalNames.count(name) || AliasNames.contains(name)) {
+      error(DiagnosticID::err_duplicate_definition, nameIndex, {name});
+      return;
+    }
+    AliasNames.insert(name);
     bool isIFunc = cursor.atKeyword("ifunc");
     cursor.advance();
     semir::TypeId type = parseType(cursor);
@@ -1293,6 +1303,10 @@ void Sema::Impl::parseGlobal(NodeId node) {
     std::string cname = getAttributeString(node, "c_global");
     if (!cname.empty() && cname != "c_global")
       global.CExportName = Module.Names.add(cname);
+  }
+  if (AliasNames.contains(name)) {
+    error(DiagnosticID::err_duplicate_definition, nameIndex, {name});
+    return;
   }
   auto existing = GlobalNames.find(name);
   if (existing != GlobalNames.end()) {
@@ -2743,6 +2757,11 @@ void Sema::Impl::createCExportWrappers() {
     std::string exportName = function.CExportName.isValid()
                                  ? Module.Names.get(function.CExportName).str()
                                  : sourceName;
+    if (llvm::StringRef(exportName).starts_with("_pllvm_")) {
+      Diagnostics.report(DiagnosticID::err_reserved_symbol, SourceLocation(),
+                         {exportName});
+      continue;
+    }
     auto existing = FunctionNames.find(exportName);
     if (existing != FunctionNames.end() && existing->second != info.ID) {
       Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
@@ -3665,6 +3684,8 @@ void Sema::Impl::parseTemplateDefinition(NodeId node) {
   TemplateDef definition;
   definition.Node = node;
   definition.Name = stripSigil(cursor.spelling());
+  if (llvm::StringRef(definition.Name).starts_with("_pllvm_"))
+    error(DiagnosticID::err_reserved_symbol, nameIndex, {definition.Name});
   definition.ReturnBegin = returnBegin;
   definition.ReturnEnd = TokenIndex(nameIndex.getRawEncoding() - 1);
   cursor.advance();
@@ -4187,6 +4208,9 @@ void Sema::Impl::parseProcMacroDefinition(NodeId node) {
     return;
   ProcMacroDef definition;
   definition.Name = stripSigil(cursor.spelling());
+  TokenIndex nameIndex = cursor.getIndex();
+  if (llvm::StringRef(definition.Name).starts_with("_pllvm_"))
+    error(DiagnosticID::err_reserved_symbol, nameIndex, {definition.Name});
   definition.Tokens = &Parsed.Tokens;
   cursor.advance();
   if (cursor.consume(TokenKind::LParen)) {
@@ -4719,6 +4743,9 @@ void Sema::Impl::parseMetaFunction(NodeId node) {
   (void)returnType;
   MetaFunctionDef definition;
   definition.Name = stripSigil(cursor.spelling());
+  TokenIndex nameIndex = cursor.getIndex();
+  if (llvm::StringRef(definition.Name).starts_with("_pllvm_"))
+    error(DiagnosticID::err_reserved_symbol, nameIndex, {definition.Name});
   definition.Tokens = &Parsed.Tokens;
   cursor.advance();
   if (cursor.consume(TokenKind::LParen)) {
@@ -5082,6 +5109,9 @@ void Sema::Impl::parseLinkageAndVisibility(Cursor &cursor,
         linkage = semir::Linkage::LinkOnceODR;
         cursor.advance();
       }
+    } else if (word == "linkonce_odr") {
+      linkage = semir::Linkage::LinkOnceODR;
+      cursor.advance();
     } else if (word == "weak") {
       linkage = semir::Linkage::WeakAny;
       cursor.advance();
@@ -5089,6 +5119,9 @@ void Sema::Impl::parseLinkageAndVisibility(Cursor &cursor,
         linkage = semir::Linkage::WeakODR;
         cursor.advance();
       }
+    } else if (word == "weak_odr") {
+      linkage = semir::Linkage::WeakODR;
+      cursor.advance();
     } else if (word == "common") {
       linkage = semir::Linkage::Common;
       cursor.advance();
@@ -5386,6 +5419,10 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
   TokenIndex nameIndex = cursor.getIndex();
   if (llvm::StringRef(name).starts_with("_pllvm_"))
     error(DiagnosticID::err_reserved_symbol, nameIndex, {name});
+  if (GlobalNames.count(name) || AliasNames.contains(name)) {
+    error(DiagnosticID::err_duplicate_definition, nameIndex, {name});
+    return;
+  }
   cursor.advance();
   // Template arguments on a definition are not part of ordinary function
   // syntax; skip them and diagnose later in the template path.

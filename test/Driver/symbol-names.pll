@@ -1,0 +1,37 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm --emit-obj %s -o %t.o
+; RUN: %llvm-readobj --symbols %t.o | %FileCheck %s --check-prefix=SYM
+; CHECK: @data_symbol = global i32 1
+; CHECK: @hidden_data = internal global i32 2
+; CHECK: define i32 @exported_symbol(i32 %x)
+; CHECK: define internal i32 @hidden_symbol(i32 %x)
+; SYM: Name: hidden_symbol
+; SYM-NEXT: Value:
+; SYM-NEXT: Size:
+; SYM-NEXT: Binding: Local
+; SYM: Name: hidden_data
+; SYM-NEXT: Value:
+; SYM-NEXT: Size:
+; SYM-NEXT: Binding: Local
+; SYM: Name: exported_symbol
+; SYM-NEXT: Value:
+; SYM-NEXT: Size:
+; SYM-NEXT: Binding: Global
+; SYM: Name: data_symbol
+; SYM-NEXT: Value:
+; SYM-NEXT: Size:
+; SYM-NEXT: Binding: Global
+
+define i32 @exported_symbol(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+define internal i32 @hidden_symbol(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+@data_symbol = global i32 1
+@hidden_data = internal global i32 2

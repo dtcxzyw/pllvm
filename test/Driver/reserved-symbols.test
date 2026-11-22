@@ -1,0 +1,28 @@
+; RUN: %not %pllvm --emit-obj %s -o %t.o 2>&1 | %FileCheck %s
+; CHECK: '_pllvm_bad_function' uses the reserved '_pllvm_' prefix
+; CHECK: '_pllvm_bad_global' uses the reserved '_pllvm_' prefix
+; CHECK: '_pllvm_bad_template' uses the reserved '_pllvm_' prefix
+; CHECK: '_pllvm_bad_meta' uses the reserved '_pllvm_' prefix
+; CHECK: '_pllvm_bad_proc' uses the reserved '_pllvm_' prefix
+
+define i32 @_pllvm_bad_function() {
+entry:
+  ret i32 0
+}
+
+@_pllvm_bad_global = global i32 0
+
+template define T @_pllvm_bad_template<T>(T %x) {
+entry:
+  ret T %x
+}
+
+meta define i64 @_pllvm_bad_meta() {
+entry:
+  ret i64 0
+}
+
+proc_macro define void @_pllvm_bad_proc() {
+entry:
+  ret void
+}
