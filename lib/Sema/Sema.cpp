@@ -24,6 +24,8 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/IR/DataLayout.h"
+#include "llvm/IR/DerivedTypes.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/MemoryBuffer.h"
 
@@ -217,6 +219,60 @@ std::string decodeCStringLiteral(llvm::StringRef text) {
   return result;
 }
 
+bool isCIdentifier(llvm::StringRef name) {
+  if (name.empty())
+    return false;
+  auto starts = [](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+  };
+  auto continues = [&](char c) { return starts(c) || (c >= '0' && c <= '9'); };
+  if (!starts(name.front()))
+    return false;
+  return llvm::all_of(name.drop_front(), continues);
+}
+
+bool isCKeyword(llvm::StringRef name) {
+  static constexpr llvm::StringLiteral keywords[] = {
+      "auto",       "break",     "case",           "char",
+      "const",      "continue",  "default",        "do",
+      "double",     "else",      "enum",           "extern",
+      "float",      "for",       "goto",           "if",
+      "inline",     "int",       "long",           "register",
+      "restrict",   "return",    "short",          "signed",
+      "sizeof",     "static",    "struct",         "switch",
+      "typedef",    "union",     "unsigned",       "void",
+      "volatile",   "while",     "_Alignas",       "_Alignof",
+      "_Atomic",    "_Bool",     "_Complex",       "_Generic",
+      "_Imaginary", "_Noreturn", "_Static_assert", "_Thread_local",
+      "alignas",    "alignof",   "bool",           "constexpr",
+      "false",      "nullptr",   "static_assert",  "thread_local",
+      "true",       "typeof",    "typeof_unqual"};
+  return llvm::is_contained(keywords, name);
+}
+
+bool isReservedCName(llvm::StringRef name) {
+  if (name.starts_with("_pllvm_"))
+    return true;
+  if (name.starts_with("__"))
+    return true;
+  return name.size() >= 2 && name.front() == '_' && name[1] >= 'A' &&
+         name[1] <= 'Z';
+}
+
+bool isValidCName(llvm::StringRef name) {
+  return isCIdentifier(name) && !isCKeyword(name) && !isReservedCName(name);
+}
+
+std::string cNameKind(llvm::StringRef attribute) {
+  if (attribute == "c_struct")
+    return "a C struct";
+  if (attribute == "c_union")
+    return "a C union";
+  if (attribute == "c_enum")
+    return "a C enum";
+  return "a C typedef";
+}
+
 std::string stripSigil(llvm::StringRef text) {
   if (!text.empty() && (text.front() == '@' || text.front() == '%' ||
                         text.front() == '$' || text.front() == '!'))
@@ -325,6 +381,41 @@ struct Sema::Impl {
   llvm::DenseSet<uint32_t> FilledCRecordTypes;
   llvm::StringMap<int64_t> CMacroIntegers;
   std::string CRecordNamespace;
+  struct CFieldInfo {
+    std::string Name;
+    std::string Base;
+    std::string Prefix;
+    std::string Suffix;
+    std::optional<unsigned> BitWidth;
+  };
+  struct CRecordInfo {
+    NodeId Node;
+    std::string Name;
+    std::string Target;
+    bool Union = false;
+    llvm::SmallVector<CFieldInfo, 0> Fields;
+  };
+  struct CEnumMember {
+    std::string Name;
+    std::optional<int64_t> Value;
+  };
+  struct CEnumInfo {
+    NodeId Node;
+    std::string Name;
+    std::string Target;
+    llvm::SmallVector<CEnumMember, 0> Members;
+  };
+  struct CTypedefInfo {
+    NodeId Node;
+    std::string Name;
+    std::string Target;
+    CFieldInfo Type;
+  };
+  llvm::SmallVector<CRecordInfo, 0> CRecords;
+  llvm::SmallVector<CEnumInfo, 0> CEnums;
+  llvm::SmallVector<CTypedefInfo, 0> CTypedefs;
+  llvm::StringMap<std::string> CLinkNames;
+  llvm::StringMap<std::string> CIdentifierNames;
   struct ConstValue {
     semir::TypeId Type;
     semir::ConstantId Value;
@@ -443,6 +534,11 @@ struct Sema::Impl {
   void prepareTypes();
   void prepareAttributeGroups();
   void collectCDeclarations();
+  void validateCApi();
+  llvm::Type *getCDataLLVMType(semir::TypeId type, llvm::LLVMContext &context,
+                               llvm::DenseMap<uint32_t, llvm::Type *> &cache,
+                               llvm::DenseSet<uint32_t> &active,
+                               std::string &error);
   void prepareGlobals();
   void prepareFunctions();
   void prepareTemplates();
@@ -615,6 +711,8 @@ struct Sema::Impl {
   bool isInstructionEnabled(NodeId item) const;
   bool hasAttribute(NodeId item, llvm::StringRef name) const;
   std::string getAttributeString(NodeId item, llvm::StringRef name) const;
+  llvm::SmallVector<std::string, 0>
+  getAttributeStrings(NodeId item, llvm::StringRef name) const;
   void parseTargetAttribute(NodeId item, semir::Function &function);
   bool evaluateAttributeRange(TokenIndex begin, TokenIndex end) const;
   bool isTypeKeyword(llvm::StringRef spelling) const;
@@ -790,6 +888,49 @@ std::string Sema::Impl::getAttributeString(NodeId item,
   return {};
 }
 
+llvm::SmallVector<std::string, 0>
+Sema::Impl::getAttributeStrings(NodeId item, llvm::StringRef name) const {
+  llvm::SmallVector<std::string, 0> values;
+  uint32_t position = Parsed.Tree.getTokenIndex(item).getRawEncoding();
+  while (position >= 2) {
+    uint32_t close = position - 1;
+    if (!Parsed.Tokens.getToken(TokenIndex(close)).is(TokenKind::RBracket))
+      break;
+    unsigned depth = 0;
+    uint32_t open = close;
+    for (; open > 0; --open) {
+      if (Parsed.Tokens.getToken(TokenIndex(open)).is(TokenKind::RBracket))
+        ++depth;
+      else if (Parsed.Tokens.getToken(TokenIndex(open))
+                   .is(TokenKind::LBracket)) {
+        if (--depth == 0)
+          break;
+      }
+    }
+    if (open == 0 ||
+        !Parsed.Tokens.getToken(TokenIndex(open - 1)).is(TokenKind::Hash))
+      break;
+    for (uint32_t i = open + 1; i < close; ++i) {
+      if (Parsed.Tokens.getSpelling(TokenIndex(i)) != name)
+        continue;
+      uint32_t value = i + 1;
+      if (value < close &&
+          Parsed.Tokens.getToken(TokenIndex(value)).is(TokenKind::LParen)) {
+        ++value;
+        if (value < close &&
+            Parsed.Tokens.getToken(TokenIndex(value)).is(TokenKind::String)) {
+          values.push_back(
+              unquote(Parsed.Tokens.getSpelling(TokenIndex(value))));
+          continue;
+        }
+      }
+      values.push_back(name.str());
+    }
+    position = open - 1;
+  }
+  return values;
+}
+
 bool Sema::Impl::isInstructionEnabled(NodeId item) const {
   uint32_t position = Parsed.Tree.getTokenIndex(item).getRawEncoding();
   uint32_t end = Parsed.Tree.getEndTokenIndex(item).getRawEncoding();
@@ -854,16 +995,40 @@ bool Sema::Impl::isEnabled(NodeId item) const {
 
 void Sema::Impl::run() {
   prepareTypes();
+  bool hasCHeader = false;
+  llvm::StringSet<> cIncludes;
   for (NodeId item : Parsed.Items) {
-    if (hasAttribute(item, "c_header")) {
-      std::string header = getAttributeString(item, "c_header");
-      if (!header.empty() && header != "c_header")
+    if (!isEnabled(item))
+      continue;
+    llvm::SmallVector<std::string, 0> headers =
+        getAttributeStrings(item, "c_header");
+    if (headers.size() > 1 || (headers.size() == 1 && hasCHeader)) {
+      error(DiagnosticID::err_duplicate_attribute, item, {"c_header"});
+    } else if (!headers.empty()) {
+      std::string header = headers.front();
+      bool invalid = header.empty() || header == "c_header" ||
+                     header.find('/') != std::string::npos ||
+                     header.find('\\') != std::string::npos || header == "." ||
+                     header == "..";
+      if (invalid) {
+        error(DiagnosticID::err_invalid_attribute, item,
+              {"#[c_header] requires a file name without directory "
+               "components"});
+      } else {
         Module.CHeaderName = header;
+        hasCHeader = true;
+      }
     }
-    if (hasAttribute(item, "c_include")) {
-      std::string include = getAttributeString(item, "c_include");
-      if (!include.empty() && include != "c_include")
+    for (const std::string &include : getAttributeStrings(item, "c_include")) {
+      bool quoted = include.size() >= 2 &&
+                    ((include.front() == '<' && include.back() == '>') ||
+                     (include.front() == '"' && include.back() == '"'));
+      if (include.empty() || include == "c_include" || !quoted) {
+        error(DiagnosticID::err_invalid_attribute, item,
+              {"#[c_include] requires a quoted or angled include name"});
+      } else if (cIncludes.insert(include).second) {
         Module.CIncludes.push_back(Module.Names.add(include));
+      }
     }
   }
   prepareAttributeGroups();
@@ -879,6 +1044,12 @@ void Sema::Impl::run() {
   prepareGlobals();
 
   for (NodeId item : Parsed.Items) {
+    if (Parsed.Tree.getNodeKind(item) == NodeKind::MetaTemplate &&
+        isEnabled(item) && hasAttribute(item, "c_export")) {
+      error(DiagnosticID::err_c_abi, item,
+            {"templates cannot be exported directly; provide a concrete "
+             "wrapper function"});
+    }
     if (Parsed.Tree.getNodeKind(item) != NodeKind::MetaItem)
       continue;
     if (!isEnabled(item))
@@ -901,6 +1072,7 @@ void Sema::Impl::run() {
 
   for (NodeId node : TypeDefinitionNodes)
     parseTypeBody(node);
+  validateCApi();
   for (FunctionInfo &info : FunctionInfos) {
     if (info.HasBody)
       parseFunctionBody(info);
@@ -1003,171 +1175,811 @@ void Sema::Impl::prepareAttributeGroups() {
 }
 
 void Sema::Impl::collectCDeclarations() {
-  auto ctype = [](llvm::StringRef spelling) -> std::string {
+  CRecords.clear();
+  CEnums.clear();
+  CTypedefs.clear();
+  llvm::StringMap<std::string> typeNames;
+
+  auto primitive = [](llvm::StringRef spelling, std::string &base) {
     if (spelling == "i8")
-      return "int8_t";
-    if (spelling == "i16")
-      return "int16_t";
-    if (spelling == "i32")
-      return "int32_t";
-    if (spelling == "i64")
-      return "int64_t";
-    if (spelling == "u8")
-      return "uint8_t";
-    if (spelling == "u16")
-      return "uint16_t";
-    if (spelling == "u32")
-      return "uint32_t";
-    if (spelling == "u64")
-      return "uint64_t";
-    if (spelling == "f32")
-      return "float";
-    if (spelling == "f64")
-      return "double";
-    if (spelling == "bool")
-      return "bool";
-    if (spelling == "char")
-      return "char";
-    if (spelling == "uchar")
-      return "unsigned char";
-    if (spelling == "void")
-      return "void";
-    if (spelling == "ptr")
-      return "void *";
-    if (spelling.starts_with("%"))
-      return spelling.drop_front().str();
-    return spelling.str();
+      base = "int8_t";
+    else if (spelling == "i16")
+      base = "int16_t";
+    else if (spelling == "i32")
+      base = "int32_t";
+    else if (spelling == "i64")
+      base = "int64_t";
+    else if (spelling == "u8")
+      base = "uint8_t";
+    else if (spelling == "u16")
+      base = "uint16_t";
+    else if (spelling == "u32")
+      base = "uint32_t";
+    else if (spelling == "u64")
+      base = "uint64_t";
+    else if (spelling == "f32")
+      base = "float";
+    else if (spelling == "f64")
+      base = "double";
+    else if (spelling == "bool")
+      base = "_Bool";
+    else if (spelling == "char")
+      base = "char";
+    else if (spelling == "uchar")
+      base = "unsigned char";
+    else if (spelling == "void")
+      base = "void";
+    else if (spelling == "usize")
+      base = "uintptr_t";
+    else if (spelling == "isize")
+      base = "intptr_t";
+    else
+      return false;
+    return true;
+  };
+
+  auto declaration = [](const CFieldInfo &type, llvm::StringRef name) {
+    std::string result = type.Base;
+    result += ' ';
+    result += type.Prefix;
+    result += name;
+    result += type.Suffix;
+    return result;
+  };
+
+  std::function<bool(uint32_t &, uint32_t, CFieldInfo &)> parseCType;
+  parseCType = [&](uint32_t &cursor, uint32_t limit,
+                   CFieldInfo &result) -> bool {
+    if (cursor >= limit)
+      return false;
+    llvm::StringRef spelling = Parsed.Tokens.getSpelling(TokenIndex(cursor));
+    if (spelling == "ptr") {
+      ++cursor;
+      if (cursor < limit &&
+          Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::Less)) {
+        ++cursor;
+        CFieldInfo inner;
+        if (!parseCType(cursor, limit, inner) || cursor >= limit ||
+            !Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::Greater))
+          return false;
+        ++cursor;
+        result.Base = inner.Base;
+        result.Prefix = inner.Prefix + "*";
+        result.Suffix = inner.Suffix;
+      } else {
+        result.Base = "void";
+        result.Prefix = "*";
+      }
+      return true;
+    }
+    if (spelling == "[") {
+      ++cursor;
+      if (cursor >= limit ||
+          !Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::Integer))
+        return false;
+      llvm::StringRef count = Parsed.Tokens.getSpelling(TokenIndex(cursor++));
+      if (cursor >= limit ||
+          Parsed.Tokens.getSpelling(TokenIndex(cursor)) != "x")
+        return false;
+      ++cursor;
+      CFieldInfo inner;
+      if (!parseCType(cursor, limit, inner) || cursor >= limit ||
+          !Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::RBracket))
+        return false;
+      ++cursor;
+      result.Base = inner.Base;
+      result.Prefix = inner.Prefix;
+      result.Suffix = ("[" + count + "]" + llvm::StringRef(inner.Suffix)).str();
+      return true;
+    }
+    if (spelling == "struct" || spelling == "union" || spelling == "enum") {
+      if (cursor + 1 >= limit || !Parsed.Tokens.getToken(TokenIndex(cursor + 1))
+                                      .is(TokenKind::Identifier))
+        return false;
+      result.Base =
+          (spelling + " " + Parsed.Tokens.getSpelling(TokenIndex(cursor + 1)))
+              .str();
+      cursor += 2;
+      return true;
+    }
+    if (primitive(spelling, result.Base)) {
+      ++cursor;
+      return true;
+    }
+    if (!Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::Identifier))
+      return false;
+    result.Base = spelling.starts_with("%") ? spelling.drop_front().str()
+                                            : spelling.str();
+    ++cursor;
+    return true;
+  };
+
+  auto parseTypeName = [&](uint32_t cursor, uint32_t limit,
+                           llvm::StringRef attribute, NodeId item,
+                           std::string &name) -> bool {
+    if (cursor >= limit ||
+        !Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::LParen))
+      return false;
+    ++cursor;
+    if (cursor >= limit ||
+        !Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::String)) {
+      error(DiagnosticID::err_invalid_attribute, item,
+            {("#" + attribute + " requires a string C name").str()});
+      return false;
+    }
+    name = unquote(Parsed.Tokens.getSpelling(TokenIndex(cursor)));
+    return true;
   };
 
   for (NodeId item : Parsed.Items) {
     if (Parsed.Tree.getNodeKind(item) != NodeKind::TypeDefinition)
       continue;
-    for (const char *attribute :
+    if (!isEnabled(item))
+      continue;
+    uint32_t position = Parsed.Tree.getTokenIndex(item).getRawEncoding();
+    if (position == 0)
+      continue;
+    uint32_t close = position - 1;
+    if (!Parsed.Tokens.getToken(TokenIndex(close)).is(TokenKind::RBracket))
+      continue;
+    unsigned depth = 0;
+    uint32_t open = close;
+    for (; open > 0; --open) {
+      if (Parsed.Tokens.getToken(TokenIndex(open)).is(TokenKind::RBracket))
+        ++depth;
+      else if (Parsed.Tokens.getToken(TokenIndex(open))
+                   .is(TokenKind::LBracket)) {
+        if (--depth == 0)
+          break;
+      }
+    }
+    if (open == 0 || close <= open)
+      continue;
+    uint32_t limit = close;
+    std::string targetName =
+        stripSigil(Parsed.Tokens.getSpelling(TokenIndex(position)));
+
+    for (const char *attributeName :
          {"c_struct", "c_union", "c_enum", "c_typedef"}) {
-      if (!hasAttribute(item, attribute))
+      if (!hasAttribute(item, attributeName))
         continue;
-      uint32_t position = Parsed.Tree.getTokenIndex(item).getRawEncoding();
-      uint32_t close = position - 1;
-      unsigned depth = 0;
-      uint32_t open = close;
-      for (; open > 0; --open) {
-        if (Parsed.Tokens.getToken(TokenIndex(open)).is(TokenKind::RBracket))
-          ++depth;
-        else if (Parsed.Tokens.getToken(TokenIndex(open))
-                     .is(TokenKind::LBracket)) {
-          if (--depth == 0)
-            break;
-        }
-      }
-      uint32_t nameToken = open + 1;
-      while (nameToken < close &&
-             Parsed.Tokens.getSpelling(TokenIndex(nameToken)) != attribute)
-        ++nameToken;
-      if (nameToken + 2 >= close)
-        continue;
-      uint32_t cursor = nameToken + 1;
-      if (!Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::LParen))
-        continue;
-      ++cursor;
-      std::string name;
-      if (Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::String)) {
-        name = unquote(Parsed.Tokens.getSpelling(TokenIndex(cursor)));
+      uint32_t cursor = open + 1;
+      while (cursor < limit &&
+             Parsed.Tokens.getSpelling(TokenIndex(cursor)) != attributeName)
         ++cursor;
-      }
-      if (name.empty())
+      if (cursor + 2 >= limit)
         continue;
-      std::string targetName =
-          stripSigil(Parsed.Tokens.getSpelling(TokenIndex(position)));
-      if (!targetName.empty())
-        Module.CTypeNames[targetName] =
-            llvm::StringRef(attribute) == "c_enum" ? "enum " + name : name;
-      if (llvm::StringRef(attribute) == "c_typedef") {
-        if (cursor < close &&
+      std::string name;
+      if (!parseTypeName(cursor + 1, limit, attributeName, item, name))
+        continue;
+      cursor += 3;
+      if (!isValidCName(name)) {
+        error(DiagnosticID::err_c_abi, item, {"invalid C name '" + name + "'"});
+        continue;
+      }
+      auto existing = typeNames.find(name);
+      if (existing != typeNames.end()) {
+        error(DiagnosticID::err_duplicate_definition, item, {name});
+        continue;
+      }
+      typeNames[name] = targetName;
+      Module.CTypeNames[targetName] =
+          llvm::StringRef(attributeName) == "c_enum" ? "enum " + name : name;
+      if (llvm::StringRef(attributeName) != "c_enum")
+        CIdentifierNames[name] = cNameKind(attributeName);
+
+      if (llvm::StringRef(attributeName) == "c_typedef") {
+        if (cursor < limit &&
             Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::Comma))
           ++cursor;
-        if (cursor < close) {
-          Module.CDeclarations.push_back(
-              "typedef " +
-              ctype(Parsed.Tokens.getSpelling(TokenIndex(cursor))) + " " +
-              name + ";");
+        CFieldInfo type;
+        if (!parseCType(cursor, limit, type)) {
+          error(DiagnosticID::err_invalid_attribute, item,
+                {"invalid c_typedef type"});
+          continue;
         }
+        Module.CDeclarations.push_back("typedef " + declaration(type, name) +
+                                       ";");
+        CTypedefs.push_back({item, name, targetName, std::move(type)});
         continue;
       }
-      while (cursor < close &&
+
+      while (cursor < limit &&
              !Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::LBrace))
         ++cursor;
-      if (cursor >= close)
+      if (cursor >= limit) {
+        error(DiagnosticID::err_invalid_attribute, item,
+              {("#" + llvm::Twine(attributeName) + " requires a field list")
+                   .str()});
         continue;
+      }
       ++cursor;
-      std::string declaration;
-      if (llvm::StringRef(attribute) == "c_enum") {
-        declaration = "enum " + name + " {";
+
+      if (llvm::StringRef(attributeName) == "c_enum") {
+        CEnumInfo info;
+        info.Node = item;
+        info.Name = name;
+        info.Target = targetName;
+        std::string output = "enum " + name + " {";
         bool first = true;
+        llvm::StringSet<> memberNames;
         while (
-            cursor < close &&
-            !Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::RBrace)) {
-          if (Parsed.Tokens.getToken(TokenIndex(cursor))
-                  .is(TokenKind::Identifier)) {
-            if (!first)
-              declaration += ", ";
-            declaration += Parsed.Tokens.getSpelling(TokenIndex(cursor)).str();
-            ++cursor;
-            if (cursor < close && Parsed.Tokens.getToken(TokenIndex(cursor))
-                                      .is(TokenKind::Equal)) {
-              declaration += " = ";
-              ++cursor;
-              if (cursor < close)
-                declaration +=
-                    Parsed.Tokens.getSpelling(TokenIndex(cursor)).str();
-            }
-            first = false;
-          }
-          ++cursor;
-        }
-        declaration += "};";
-      } else {
-        bool isUnion = llvm::StringRef(attribute) == "c_union";
-        declaration = "typedef ";
-        declaration += isUnion ? "union " : "struct ";
-        declaration += name;
-        declaration += " {";
-        while (
-            cursor < close &&
+            cursor < limit &&
             !Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::RBrace)) {
           if (!Parsed.Tokens.getToken(TokenIndex(cursor))
                    .is(TokenKind::Identifier)) {
             ++cursor;
             continue;
           }
-          std::string fieldName =
-              Parsed.Tokens.getSpelling(TokenIndex(cursor)).str();
+          CEnumMember member;
+          member.Name = Parsed.Tokens.getSpelling(TokenIndex(cursor)).str();
           ++cursor;
-          if (cursor >= close || !Parsed.Tokens.getToken(TokenIndex(cursor))
-                                      .is(TokenKind::Colon)) {
-            continue;
+          if (!isValidCName(member.Name)) {
+            error(DiagnosticID::err_c_abi, item,
+                  {"invalid C enumerator name '" + member.Name + "'"});
+          } else if (!memberNames.insert(member.Name).second) {
+            error(DiagnosticID::err_duplicate_definition, item, {member.Name});
+          } else if (auto clash = CIdentifierNames.find(member.Name);
+                     clash != CIdentifierNames.end()) {
+            error(DiagnosticID::err_c_abi, item,
+                  {"C name '" + member.Name + "' is already used by " +
+                   clash->second});
+          } else {
+            CIdentifierNames[member.Name] = "a C enumerator";
           }
-          ++cursor;
-          if (cursor >= close)
-            break;
-          std::string fieldType =
-              ctype(Parsed.Tokens.getSpelling(TokenIndex(cursor)));
-          ++cursor;
-          declaration += " " + fieldType + " " + fieldName;
-          if (cursor < close &&
-              Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::At)) {
+          std::string valueText;
+          if (cursor < limit &&
+              Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::Equal)) {
             ++cursor;
-            if (cursor < close)
-              declaration +=
-                  " : " + Parsed.Tokens.getSpelling(TokenIndex(cursor)).str();
-            ++cursor;
+            bool negative = false;
+            if (cursor < limit && Parsed.Tokens.getToken(TokenIndex(cursor))
+                                      .is(TokenKind::Minus)) {
+              negative = true;
+              ++cursor;
+            }
+            if (cursor < limit && Parsed.Tokens.getToken(TokenIndex(cursor))
+                                      .is(TokenKind::Integer)) {
+              llvm::StringRef digits =
+                  Parsed.Tokens.getSpelling(TokenIndex(cursor));
+              uint64_t magnitude = 0;
+              if (digits.getAsInteger(0, magnitude)) {
+                error(DiagnosticID::err_c_abi, item,
+                      {"invalid C enum value '" + digits.str() + "'"});
+              } else {
+                int64_t value = static_cast<int64_t>(magnitude);
+                if (negative)
+                  value = -value;
+                member.Value = value;
+                valueText = (negative ? "-" : "") + digits.str();
+              }
+              ++cursor;
+            } else {
+              error(DiagnosticID::err_c_abi, item,
+                    {"C enum values must be integer literals"});
+            }
           }
-          declaration += ";";
+          if (!first)
+            output += ", ";
+          output += member.Name;
+          if (!valueText.empty())
+            output += " = " + valueText;
+          first = false;
+          info.Members.push_back(std::move(member));
+          if (cursor < limit &&
+              Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::Comma))
+            ++cursor;
         }
-        declaration += "} " + name + ";";
+        if (cursor >= limit) {
+          error(DiagnosticID::err_invalid_attribute, item,
+                {"unterminated c_enum field list"});
+          continue;
+        }
+        output += "};";
+        Module.CDeclarations.push_back(std::move(output));
+        CEnums.push_back(std::move(info));
+        continue;
       }
-      Module.CDeclarations.push_back(std::move(declaration));
+
+      CRecordInfo info;
+      info.Node = item;
+      info.Name = name;
+      info.Target = targetName;
+      info.Union = llvm::StringRef(attributeName) == "c_union";
+      std::string output = "typedef ";
+      output += info.Union ? "union " : "struct ";
+      output += name + " {";
+      llvm::StringSet<> fieldNames;
+      while (
+          cursor < limit &&
+          !Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::RBrace)) {
+        if (!Parsed.Tokens.getToken(TokenIndex(cursor))
+                 .is(TokenKind::Identifier)) {
+          ++cursor;
+          continue;
+        }
+        CFieldInfo field;
+        field.Name = Parsed.Tokens.getSpelling(TokenIndex(cursor)).str();
+        ++cursor;
+        if (!isValidCName(field.Name)) {
+          error(DiagnosticID::err_c_abi, item,
+                {"invalid C field name '" + field.Name + "'"});
+        } else if (!fieldNames.insert(field.Name).second) {
+          error(DiagnosticID::err_duplicate_definition, item, {field.Name});
+        }
+        if (cursor >= limit ||
+            !Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::Colon)) {
+          error(DiagnosticID::err_invalid_attribute, item,
+                {"expected ':' after C field name '" + field.Name + "'"});
+          continue;
+        }
+        ++cursor;
+        if (!parseCType(cursor, limit, field)) {
+          error(DiagnosticID::err_invalid_attribute, item,
+                {"invalid C type for field '" + field.Name + "'"});
+          break;
+        }
+        if (cursor < limit &&
+            Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::At)) {
+          ++cursor;
+          unsigned bits = 0;
+          if (cursor >= limit ||
+              !Parsed.Tokens.getToken(TokenIndex(cursor))
+                   .is(TokenKind::Integer) ||
+              Parsed.Tokens.getSpelling(TokenIndex(cursor))
+                  .getAsInteger(10, bits) ||
+              bits == 0) {
+            error(DiagnosticID::err_c_abi, item,
+                  {"invalid bitfield width for field '" + field.Name + "'"});
+          } else {
+            field.BitWidth = bits;
+          }
+          ++cursor;
+        }
+        output += " " + declaration(field, field.Name);
+        if (field.BitWidth)
+          output += " : " + llvm::Twine(*field.BitWidth).str();
+        output += ";";
+        info.Fields.push_back(std::move(field));
+        if (cursor < limit &&
+            Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::Comma))
+          ++cursor;
+      }
+      if (cursor >= limit) {
+        error(DiagnosticID::err_invalid_attribute, item,
+              {"unterminated C record field list"});
+        continue;
+      }
+      output += "} " + name + ";";
+      Module.CDeclarations.push_back(std::move(output));
+      if (llvm::StringRef(attributeName) == "c_union") {
+        // Unions and structs share validation, but the C tag differs.
+      }
+      CRecords.push_back(std::move(info));
     }
   }
+}
+
+llvm::Type *
+Sema::Impl::getCDataLLVMType(semir::TypeId type, llvm::LLVMContext &context,
+                             llvm::DenseMap<uint32_t, llvm::Type *> &cache,
+                             llvm::DenseSet<uint32_t> &active,
+                             std::string &error) {
+  auto cached = cache.find(type.getRawEncoding());
+  if (cached != cache.end())
+    return cached->second;
+  const semir::Type &record = Module.Types.get(type);
+  llvm::Type *result = nullptr;
+  switch (record.Kind) {
+  case semir::TypeKind::Void:
+    result = llvm::Type::getVoidTy(context);
+    break;
+  case semir::TypeKind::Integer:
+    result = llvm::Type::getIntNTy(context, record.Data0);
+    break;
+  case semir::TypeKind::Float:
+    switch (static_cast<semir::FloatKind>(record.Data0)) {
+    case semir::FloatKind::Half:
+      result = llvm::Type::getHalfTy(context);
+      break;
+    case semir::FloatKind::BFloat:
+      result = llvm::Type::getBFloatTy(context);
+      break;
+    case semir::FloatKind::Float:
+      result = llvm::Type::getFloatTy(context);
+      break;
+    case semir::FloatKind::Double:
+      result = llvm::Type::getDoubleTy(context);
+      break;
+    case semir::FloatKind::X86_FP80:
+      result = llvm::Type::getX86_FP80Ty(context);
+      break;
+    case semir::FloatKind::FP128:
+      result = llvm::Type::getFP128Ty(context);
+      break;
+    case semir::FloatKind::PPC_FP128:
+      result = llvm::Type::getPPC_FP128Ty(context);
+      break;
+    }
+    break;
+  case semir::TypeKind::Pointer:
+    result = llvm::PointerType::get(context, record.Data1);
+    break;
+  case semir::TypeKind::Array: {
+    llvm::Type *element = getCDataLLVMType(semir::TypeId(record.Data0), context,
+                                           cache, active, error);
+    if (!element)
+      return nullptr;
+    result = llvm::ArrayType::get(element, record.Data1);
+    break;
+  }
+  case semir::TypeKind::Vector: {
+    llvm::Type *element = getCDataLLVMType(semir::TypeId(record.Data0), context,
+                                           cache, active, error);
+    if (!element)
+      return nullptr;
+    if ((record.Flags & 1) != 0)
+      result = llvm::ScalableVectorType::get(element, record.Data1);
+    else
+      result = llvm::FixedVectorType::get(element, record.Data1);
+    break;
+  }
+  case semir::TypeKind::Struct: {
+    if ((record.Flags & 2) != 0) {
+      error = "C API types cannot be opaque";
+      return nullptr;
+    }
+    if (!active.insert(type.getRawEncoding()).second) {
+      error = "C API types cannot be recursive by value";
+      return nullptr;
+    }
+    llvm::SmallVector<llvm::Type *, 8> fields;
+    for (semir::TypeId field :
+         Module.Types.getTypeList(record.Data0, record.Data1)) {
+      llvm::Type *element =
+          getCDataLLVMType(field, context, cache, active, error);
+      if (!element) {
+        active.erase(type.getRawEncoding());
+        return nullptr;
+      }
+      fields.push_back(element);
+    }
+    result = llvm::StructType::get(context, fields, (record.Flags & 1) != 0);
+    active.erase(type.getRawEncoding());
+    break;
+  }
+  default:
+    error = "type is not a C data type";
+    return nullptr;
+  }
+  cache[type.getRawEncoding()] = result;
+  return result;
+}
+
+void Sema::Impl::validateCApi() {
+  if (CRecords.empty() && CEnums.empty() && CTypedefs.empty())
+    return;
+
+  std::string source = "typedef __INT8_TYPE__ int8_t;\n"
+                       "typedef __UINT8_TYPE__ uint8_t;\n"
+                       "typedef __INT16_TYPE__ int16_t;\n"
+                       "typedef __UINT16_TYPE__ uint16_t;\n"
+                       "typedef __INT32_TYPE__ int32_t;\n"
+                       "typedef __UINT32_TYPE__ uint32_t;\n"
+                       "typedef __INT64_TYPE__ int64_t;\n"
+                       "typedef __UINT64_TYPE__ uint64_t;\n"
+                       "typedef __INTPTR_TYPE__ intptr_t;\n"
+                       "typedef __UINTPTR_TYPE__ uintptr_t;\n";
+  for (semir::NameId include : Module.CIncludes)
+    source += "#include " + Module.Names.get(include).str() + "\n";
+  for (const std::string &declaration : Module.CDeclarations)
+    source += declaration + "\n";
+
+  std::string triple = Options.TargetTriple;
+  if (triple.empty())
+    triple = llvm::sys::getDefaultTargetTriple();
+  llvm::SmallVector<const char *, 8> arguments;
+  arguments.push_back("-x");
+  arguments.push_back("c-header");
+  arguments.push_back("-target");
+  arguments.push_back(triple.c_str());
+  arguments.push_back("-std=c11");
+  std::string sourceDirectory = Options.SourceDirectory;
+  if (!sourceDirectory.empty()) {
+    arguments.push_back("-I");
+    arguments.push_back(sourceDirectory.c_str());
+  }
+
+  CXIndex index = clang_createIndex(0, 0);
+  CXUnsavedFile unsaved{"pllvm_c_api.h", source.c_str(), source.size()};
+  CXTranslationUnit unit = clang_parseTranslationUnit(
+      index, unsaved.Filename, arguments.data(),
+      static_cast<int>(arguments.size()), &unsaved, 1, CXTranslationUnit_None);
+  if (!unit) {
+    clang_disposeIndex(index);
+    Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
+                       {"cannot validate the C API declarations"});
+    return;
+  }
+
+  llvm::StringMap<CXCursor> records;
+  llvm::StringMap<CXCursor> unions;
+  llvm::StringMap<CXCursor> enums;
+  llvm::StringMap<CXCursor> typedefs;
+  struct VisitorContext {
+    llvm::StringMap<CXCursor> *Records;
+    llvm::StringMap<CXCursor> *Unions;
+    llvm::StringMap<CXCursor> *Enums;
+    llvm::StringMap<CXCursor> *Typedefs;
+  } visitorContext{&records, &unions, &enums, &typedefs};
+  auto visitor = [](CXCursor cursor, CXCursor, CXClientData data) {
+    VisitorContext &context = *static_cast<VisitorContext *>(data);
+    llvm::StringMap<CXCursor> *target = nullptr;
+    switch (clang_getCursorKind(cursor)) {
+    case CXCursor_StructDecl:
+      target = context.Records;
+      break;
+    case CXCursor_UnionDecl:
+      target = context.Unions;
+      break;
+    case CXCursor_EnumDecl:
+      target = context.Enums;
+      break;
+    case CXCursor_TypedefDecl:
+      target = context.Typedefs;
+      break;
+    default:
+      return CXChildVisit_Continue;
+    }
+    CXString spelling = clang_getCursorSpelling(cursor);
+    std::string name = clang_getCString(spelling);
+    clang_disposeString(spelling);
+    if (!name.empty() && !target->count(name))
+      (*target)[name] = cursor;
+    return CXChildVisit_Continue;
+  };
+  clang_visitChildren(clang_getTranslationUnitCursor(unit), visitor,
+                      &visitorContext);
+
+  bool hadError = false;
+  unsigned diagnosticCount = clang_getNumDiagnostics(unit);
+  for (unsigned i = 0; i != diagnosticCount; ++i) {
+    CXDiagnostic diagnostic = clang_getDiagnostic(unit, i);
+    if (clang_getDiagnosticSeverity(diagnostic) >= CXDiagnostic_Error) {
+      CXString message = clang_getDiagnosticSpelling(diagnostic);
+      Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
+                         {std::string("C API declaration error: ") +
+                          clang_getCString(message)});
+      clang_disposeString(message);
+      hadError = true;
+    }
+    clang_disposeDiagnostic(diagnostic);
+  }
+  if (hadError) {
+    clang_disposeTranslationUnit(unit);
+    clang_disposeIndex(index);
+    return;
+  }
+
+  llvm::LLVMContext context;
+  llvm::DataLayout dataLayout(Options.DataLayout);
+  llvm::DenseMap<uint32_t, llvm::Type *> typeCache;
+  llvm::DenseSet<uint32_t> activeTypes;
+
+  auto layoutOf = [&](semir::TypeId type, uint64_t &size, uint64_t &align,
+                      const llvm::StructLayout *&structLayout,
+                      std::string &message) -> bool {
+    message.clear();
+    llvm::Type *llvmType =
+        getCDataLLVMType(type, context, typeCache, activeTypes, message);
+    if (!llvmType)
+      return false;
+    structLayout = nullptr;
+    if (auto *record = llvm::dyn_cast<llvm::StructType>(llvmType)) {
+      structLayout = dataLayout.getStructLayout(record);
+      size = structLayout->getSizeInBytes();
+      align = structLayout->getAlignment().value();
+    } else {
+      size = dataLayout.getTypeAllocSize(llvmType);
+      align = dataLayout.getABITypeAlign(llvmType).value();
+    }
+    return true;
+  };
+
+  auto targetType = [&](llvm::StringRef name) -> semir::TypeId {
+    auto found = NamedTypes.find(name);
+    return found == NamedTypes.end() ? semir::TypeId() : found->second;
+  };
+
+  for (const CRecordInfo &info : CRecords) {
+    llvm::StringMap<CXCursor> &table = info.Union ? unions : records;
+    auto found = table.find(info.Name);
+    if (found == table.end()) {
+      error(DiagnosticID::err_c_abi, info.Node,
+            {"cannot find C declaration for '" + info.Name + "'"});
+      continue;
+    }
+    semir::TypeId type = targetType(info.Target);
+    if (!type.isValid()) {
+      error(DiagnosticID::err_c_abi, info.Node,
+            {"unknown pllvm type for C declaration '" + info.Name + "'"});
+      continue;
+    }
+    uint64_t size = 0;
+    uint64_t align = 0;
+    const llvm::StructLayout *structLayout = nullptr;
+    std::string message;
+    if (!layoutOf(type, size, align, structLayout, message)) {
+      error(DiagnosticID::err_c_abi, info.Node,
+            {std::string("cannot validate C declaration '") + info.Name +
+             "': " + message});
+      continue;
+    }
+    CXType ctype = clang_getCursorType(found->second);
+    long long csize = clang_Type_getSizeOf(ctype);
+    long long calign = clang_Type_getAlignOf(ctype);
+    if (csize < 0 || calign < 0) {
+      error(DiagnosticID::err_c_abi, info.Node,
+            {"cannot determine the C layout of '" + info.Name + "'"});
+      continue;
+    }
+    if (static_cast<uint64_t>(csize) != size ||
+        static_cast<uint64_t>(calign) != align) {
+      error(DiagnosticID::err_c_abi, info.Node,
+            {std::string("C declaration '") + info.Name + "' has size " +
+             llvm::Twine(csize).str() + " and alignment " +
+             llvm::Twine(calign).str() + ", but the pllvm type has size " +
+             llvm::Twine(size).str() + " and alignment " +
+             llvm::Twine(align).str()});
+      continue;
+    }
+
+    struct FieldContext {
+      bool HasBitField = false;
+      unsigned Count = 0;
+      llvm::SmallVector<long long, 0> Offsets{};
+      llvm::SmallVector<int, 0> Widths{};
+      std::string Error;
+    } fieldContext;
+    auto fieldVisitor = [](CXCursor field, CXClientData data) {
+      FieldContext &context = *static_cast<FieldContext *>(data);
+      ++context.Count;
+      context.Offsets.push_back(clang_Cursor_getOffsetOfField(field));
+      if (clang_Cursor_isBitField(field)) {
+        context.HasBitField = true;
+        int width = clang_getFieldDeclBitWidth(field);
+        context.Widths.push_back(width);
+        long long fieldSize = clang_Type_getSizeOf(clang_getCursorType(field));
+        if (width <= 0 || fieldSize < 0 ||
+            static_cast<unsigned long long>(width) >
+                static_cast<unsigned long long>(fieldSize) * 8) {
+          CXString spelling = clang_getCursorSpelling(field);
+          context.Error = "invalid bitfield width for C field '" +
+                          std::string(clang_getCString(spelling)) + "'";
+          clang_disposeString(spelling);
+          return CXVisit_Break;
+        }
+      }
+      return CXVisit_Continue;
+    };
+    clang_Type_visitFields(ctype, fieldVisitor, &fieldContext);
+    if (!fieldContext.Error.empty()) {
+      error(DiagnosticID::err_c_abi, info.Node, {fieldContext.Error});
+      continue;
+    }
+    if (info.Union || fieldContext.HasBitField)
+      continue;
+    if (fieldContext.Count != info.Fields.size()) {
+      error(DiagnosticID::err_c_abi, info.Node,
+            {std::string("C declaration '") + info.Name + "' has " +
+             llvm::Twine(fieldContext.Count).str() + " fields, but " +
+             llvm::Twine(info.Fields.size()).str() + " were declared"});
+      continue;
+    }
+    if (structLayout) {
+      bool mismatch = false;
+      for (size_t i = 0; i != info.Fields.size(); ++i) {
+        uint64_t expected = structLayout->getElementOffset(i) * 8;
+        if (fieldContext.Offsets[i] < 0 ||
+            static_cast<uint64_t>(fieldContext.Offsets[i]) != expected) {
+          mismatch = true;
+          break;
+        }
+      }
+      if (mismatch) {
+        error(DiagnosticID::err_c_abi, info.Node,
+              {std::string("C declaration '") + info.Name +
+               "' field offsets do not match the pllvm type"});
+      }
+    }
+  }
+
+  for (const CEnumInfo &info : CEnums) {
+    auto found = enums.find(info.Name);
+    if (found == enums.end()) {
+      error(DiagnosticID::err_c_abi, info.Node,
+            {"cannot find C enum declaration for '" + info.Name + "'"});
+      continue;
+    }
+    semir::TypeId type = targetType(info.Target);
+    uint64_t size = 0;
+    uint64_t align = 0;
+    const llvm::StructLayout *structLayout = nullptr;
+    std::string message;
+    if (!type.isValid() ||
+        !layoutOf(type, size, align, structLayout, message)) {
+      error(DiagnosticID::err_c_abi, info.Node,
+            {"cannot validate C enum '" + info.Name + "'"});
+      continue;
+    }
+    CXType ctype = clang_getCursorType(found->second);
+    long long csize = clang_Type_getSizeOf(ctype);
+    long long calign = clang_Type_getAlignOf(ctype);
+    if (csize < 0 || calign < 0 || static_cast<uint64_t>(csize) != size ||
+        static_cast<uint64_t>(calign) != align) {
+      error(DiagnosticID::err_c_abi, info.Node,
+            {std::string("C enum '") + info.Name +
+             "' layout does not match the pllvm type"});
+      continue;
+    }
+    unsigned count = 0;
+    struct EnumContext {
+      unsigned *Count;
+      bool Mismatch = false;
+      llvm::ArrayRef<CEnumMember> Members;
+    } enumContext{&count, false, info.Members};
+    auto enumVisitor = [](CXCursor cursor, CXCursor, CXClientData data) {
+      EnumContext &context = *static_cast<EnumContext *>(data);
+      if (clang_getCursorKind(cursor) != CXCursor_EnumConstantDecl)
+        return CXChildVisit_Continue;
+      if (*context.Count >= context.Members.size()) {
+        context.Mismatch = true;
+        return CXChildVisit_Break;
+      }
+      const CEnumMember &member = context.Members[*context.Count];
+      if (member.Value &&
+          clang_getEnumConstantDeclValue(cursor) != *member.Value)
+        context.Mismatch = true;
+      ++*context.Count;
+      return CXChildVisit_Continue;
+    };
+    clang_visitChildren(found->second, enumVisitor, &enumContext);
+    if (enumContext.Mismatch || count != info.Members.size())
+      error(DiagnosticID::err_c_abi, info.Node,
+            {std::string("C enum '") + info.Name +
+             "' values do not match the annotation"});
+  }
+
+  for (const CTypedefInfo &info : CTypedefs) {
+    auto found = typedefs.find(info.Name);
+    if (found == typedefs.end()) {
+      error(DiagnosticID::err_c_abi, info.Node,
+            {"cannot find C typedef '" + info.Name + "'"});
+      continue;
+    }
+    semir::TypeId type = targetType(info.Target);
+    uint64_t size = 0;
+    uint64_t align = 0;
+    const llvm::StructLayout *structLayout = nullptr;
+    std::string message;
+    if (!type.isValid() ||
+        !layoutOf(type, size, align, structLayout, message)) {
+      error(DiagnosticID::err_c_abi, info.Node,
+            {"cannot validate C typedef '" + info.Name + "'"});
+      continue;
+    }
+    CXType ctype = clang_getCursorType(found->second);
+    long long csize = clang_Type_getSizeOf(ctype);
+    long long calign = clang_Type_getAlignOf(ctype);
+    if (csize < 0 || calign < 0 || static_cast<uint64_t>(csize) != size ||
+        static_cast<uint64_t>(calign) != align) {
+      error(DiagnosticID::err_c_abi, info.Node,
+            {std::string("C typedef '") + info.Name +
+             "' layout does not match the pllvm type"});
+    }
+  }
+
+  clang_disposeTranslationUnit(unit);
+  clang_disposeIndex(index);
 }
 
 void Sema::Impl::prepareGlobals() {
@@ -1389,10 +2201,43 @@ void Sema::Impl::parseGlobal(NodeId node) {
   }
 
   if (hasAttribute(node, "c_global")) {
-    global.HasCExport = true;
     std::string cname = getAttributeString(node, "c_global");
-    if (!cname.empty() && cname != "c_global")
-      global.CExportName = Module.Names.add(cname);
+    if (cname.empty() || cname == "c_global")
+      cname = name;
+    if (linkage == semir::Linkage::Internal ||
+        linkage == semir::Linkage::Private) {
+      error(DiagnosticID::err_c_abi, node,
+            {"#[c_global] requires external linkage"});
+    } else if (isDeclaration) {
+      error(DiagnosticID::err_c_abi, node,
+            {"#[c_global] requires a global definition"});
+    } else if (!isValidCName(cname)) {
+      error(DiagnosticID::err_c_abi, node,
+            {"invalid C global name '" + cname + "'"});
+    } else if (CLinkNames.count(cname)) {
+      error(DiagnosticID::err_c_abi, node,
+            {"C name '" + cname + "' is already used by " + CLinkNames[cname]});
+    } else if (auto clash = CIdentifierNames.find(cname);
+               clash != CIdentifierNames.end()) {
+      error(DiagnosticID::err_c_abi, node,
+            {"C name '" + cname + "' is already used by " + clash->second});
+    } else {
+      auto self = GlobalNames.find(name);
+      auto occupying = GlobalNames.find(cname);
+      if (FunctionNames.count(cname) ||
+          (occupying != GlobalNames.end() &&
+           (self == GlobalNames.end() || occupying->second != self->second))) {
+        error(DiagnosticID::err_c_abi, node,
+              {"C name '" + cname + "' conflicts with an existing symbol"});
+      } else {
+        CLinkNames[cname] = "another exported symbol";
+        global.HasCExport = true;
+        if (cname != name) {
+          global.Name = Module.Names.add(cname);
+          global.CExportName = global.Name;
+        }
+      }
+    }
   }
   if (AliasNames.contains(name)) {
     error(DiagnosticID::err_duplicate_definition, nameIndex, {name});
@@ -2896,10 +3741,12 @@ void Sema::Impl::createCExportWrappers() {
       continue;
     }
     auto existing = FunctionNames.find(exportName);
-    if (existing != FunctionNames.end() && existing->second != info.ID) {
+    if ((existing != FunctionNames.end() && existing->second != info.ID) ||
+        GlobalNames.count(exportName) || AliasNames.contains(exportName) ||
+        Comdats.count(exportName)) {
       Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
                          {"C export name '" + exportName +
-                          "' is already used by another function"});
+                          "' conflicts with an existing symbol"});
       continue;
     }
     if (!function.CExportName.isValid())
@@ -6150,10 +6997,26 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
       error(DiagnosticID::err_c_abi, node,
             {"#[c_export] requires external linkage"});
     else {
-      stored.HasCExport = true;
       std::string cname = getAttributeString(node, "c_export");
-      if (!cname.empty() && cname != "c_export")
-        stored.CExportName = Module.Names.add(cname);
+      if (cname.empty() || cname == "c_export")
+        cname = Module.Names.get(stored.Name).str();
+      if (!isValidCName(cname)) {
+        error(DiagnosticID::err_c_abi, node,
+              {"invalid C export name '" + cname + "'"});
+      } else if (CLinkNames.count(cname)) {
+        error(
+            DiagnosticID::err_c_abi, node,
+            {"C name '" + cname + "' is already used by " + CLinkNames[cname]});
+      } else if (auto clash = CIdentifierNames.find(cname);
+                 clash != CIdentifierNames.end()) {
+        error(DiagnosticID::err_c_abi, node,
+              {"C name '" + cname + "' is already used by " + clash->second});
+      } else {
+        CLinkNames[cname] = "another exported symbol";
+        stored.HasCExport = true;
+        if (cname != Module.Names.get(stored.Name))
+          stored.CExportName = Module.Names.add(cname);
+      }
     }
   }
   if (hasAttribute(node, "target")) {

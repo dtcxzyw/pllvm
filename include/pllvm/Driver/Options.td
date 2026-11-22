@@ -57,6 +57,9 @@ def emit_obj : Flag<["--"], "emit-obj">,
                HelpText<"Emit a native object file (default)">;
 def emit_header : Separate<["--"], "emit-header">, MetaVarName<"<file>">,
                   HelpText<"Write generated C API headers">;
+def emit_header_dir : Separate<["--"], "emit-header-dir">,
+                      MetaVarName<"<dir>">,
+                      HelpText<"Write generated C API headers into a directory">;
 def emit_interface : Separate<["--"], "emit-interface">,
                      MetaVarName<"<file>">,
                      HelpText<"Write a versioned .plli module interface">;

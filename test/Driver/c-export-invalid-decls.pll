@@ -1,0 +1,21 @@
+; RUN: %not %pllvm %s -o %t 2>&1 | %FileCheck %s
+; CHECK-DAG: invalid C field name 'int'
+; CHECK-DAG: redefinition of 'a'
+; CHECK-DAG: invalid C enumerator name 'int'
+; CHECK-DAG: C API declaration error: cannot combine with previous 'type-name' declaration specifier
+; CHECK-DAG: C API declaration error: duplicate member 'a'
+; CHECK-DAG: C API declaration error: expected identifier
+
+#[c_struct("BadField", { int: i32 })]
+%BadField = type { i32 }
+
+#[c_struct("BadDuplicateField", { a: i32, a: i32 })]
+%BadDuplicateField = type { i32, i32 }
+
+#[c_enum("BadMember", { int = 1 })]
+%BadMember = type i32
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

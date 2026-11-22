@@ -175,8 +175,15 @@ C type syntax inside annotations includes `i8`..`i64`, `u8`..`u64`, `char`,
 When the natural signature differs from the C ABI, the compiler generates a
 C-ABI wrapper; simple scalar and pointer functions are exported directly.
 Struct and union layouts are computed with clang's target ABI and checked
-against the LLVM data layout. Templates and internal functions cannot be
+against the LLVM data layout; bitfield widths and record sizes are validated the
+same way. C names, field names, enum values, and duplicate C identifiers are
+checked while the module is built. Templates and internal functions cannot be
 exported directly; wrap them in a concrete function.
+
+The generated header has a deterministic include guard derived from its file
+name, includes `<stdint.h>`, and wraps declarations in `extern "C"` for C++
+consumers. The package build installs headers under
+`build/<profile>/include` and records their paths in `build.json`.
 
 ## The bundled libc package
 

@@ -1,0 +1,12 @@
+#[c_header("mathapi.h")]
+#[c_struct("Pair", { a: i32, b: i32 })]
+%Pair = type { i32, i32 }
+
+#[c_export]
+define i32 @pair_sum(%Pair %p) {
+entry:
+  %a = extractvalue %Pair %p, 0
+  %b = extractvalue %Pair %p, 1
+  %r = add i32 %a, %b
+  ret i32 %r
+}

@@ -1,0 +1,95 @@
+; RUN: %not %pllvm %s -o %t 2>&1 | %FileCheck %s
+; CHECK-DAG: attribute 'c_header' appears more than once
+; CHECK-DAG: redefinition of 'Same'
+; CHECK-DAG: C declaration 'Bad' has size 8 and alignment 8
+; CHECK-DAG: C declaration 'BadUnion' has size 8 and alignment 4
+; CHECK-DAG: C enum 'BadEnum' layout does not match the pllvm type
+; CHECK-DAG: invalid C export name 'not a name'
+; CHECK-DAG: #[c_export] requires external linkage
+; CHECK-DAG: templates cannot be exported directly
+; CHECK-DAG: C name 'collide' is already used by another exported symbol
+; CHECK-DAG: #[c_global] requires external linkage
+; CHECK-DAG: #[c_global] requires a global definition
+; CHECK-DAG: invalid C global name '9bad'
+; CHECK-DAG: C name 'plain_name' is already used by another exported symbol
+; CHECK-DAG: C name 'collide_type' is already used by a C typedef
+
+#[c_header("one.h")]
+#[c_header("two.h")]
+
+#[c_struct("Same", { a: i32 })]
+%SameOne = type { i32 }
+
+#[c_struct("Same", { a: i32 })]
+%SameTwo = type { i32 }
+
+#[c_struct("Bad", { a: u64 })]
+%Bad = type { i32 }
+
+#[c_union("BadUnion", { a: i32, b: [8 x i8] })]
+%BadUnion = type { i32 }
+
+#[c_enum("BadEnum", { A = 0 })]
+%BadEnum = type i64
+
+#[c_typedef("collide_type", ptr)]
+%CollideType = type ptr
+
+#[c_export("not a name")]
+define i32 @bad_name() {
+entry:
+  ret i32 0
+}
+
+#[c_export]
+define internal i32 @bad_internal() {
+entry:
+  ret i32 0
+}
+
+#[c_export("collide")]
+define i32 @one() {
+entry:
+  ret i32 1
+}
+
+#[c_export("collide")]
+define i32 @two() {
+entry:
+  ret i32 2
+}
+
+#[c_export]
+define i32 @plain_name() {
+entry:
+  ret i32 3
+}
+
+#[c_export("collide_type")]
+define i32 @type_collision() {
+entry:
+  ret i32 4
+}
+
+#[c_global("plain_name")]
+@global_one = global i32 0
+
+#[c_global]
+@internal_global = internal global i32 0
+
+#[c_global]
+@external_global = external global i32
+
+#[c_global("9bad")]
+@bad_global = global i32 0
+
+#[c_export]
+template define i32 @bad_template<T>(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

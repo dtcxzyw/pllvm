@@ -145,7 +145,8 @@ def ensure_git_dependency(name: str, spec: dict, root: Path,
     return target
 
 
-def dependency_flags(document: tomlkit.TOMLDocument, root: Path) -> list[str]:
+def dependency_flags(document: tomlkit.TOMLDocument, root: Path,
+                     profile: str) -> list[str]:
     flags: list[str] = []
     dependencies = document.get("dependencies", {})
     if not isinstance(dependencies, dict):
@@ -158,6 +159,9 @@ def dependency_flags(document: tomlkit.TOMLDocument, root: Path) -> list[str]:
             flags.extend(["--package", f"{name}={path}"])
             if (path / "src").is_dir():
                 flags.extend(["-I", str(path / "src")])
+            include = path / "build" / profile / "include"
+            if include.is_dir():
+                flags.extend(["-I", str(include)])
         elif isinstance(spec, dict) and "git" in spec:
             checkout = root / "vendor" / name
             if checkout.is_dir():
@@ -186,7 +190,7 @@ def command_build(args: argparse.Namespace) -> int:
             if isinstance(spec, dict) and "git" in spec:
                 ensure_git_dependency(str(name), spec, root,
                                       bool(getattr(args, "offline", False)))
-    flags = dependency_flags(document, root)
+    flags = dependency_flags(document, root, profile)
     codegen = document.get("codegen", {})
     if isinstance(codegen, dict):
         if codegen.get("target-cpu"):
@@ -236,35 +240,59 @@ def command_build(args: argparse.Namespace) -> int:
                                 cwd=root, env=environment)
         if result.returncode != 0:
             return result.returncode
-    targets: list[tuple[str, Path]] = []
+    targets: list[tuple[str, Path, bool]] = []
     lib = document.get("lib")
     if isinstance(lib, dict):
-        targets.append((str(lib.get("name", package_name)), root / str(lib["path"])))
+        targets.append((str(lib.get("name", package_name)),
+                        root / str(lib["path"]), True))
     bins = document.get("bin", [])
     if isinstance(bins, dict):
         bins = [bins]
     for entry in bins:
         if isinstance(entry, dict):
-            targets.append((str(entry.get("name", package_name)), root / str(entry["path"])))
+            targets.append((str(entry.get("name", package_name)),
+                            root / str(entry["path"]), False))
     if not targets:
         raise SystemExit("pllvm: manifest has no [[bin]] or [lib]")
+    include_dir = output_dir / "include"
+    include_dir.mkdir(parents=True, exist_ok=True)
     built: dict[str, Path] = {}
-    for name, source in targets:
+    headers: dict[str, Path] = {}
+    for name, source, is_library in targets:
         if not source.exists():
             raise SystemExit(f"pllvm: source file '{source}' not found")
+        before = {path: path.stat().st_mtime_ns
+                  for path in include_dir.glob("*.h")}
         output = output_dir / name
         command = [
             compiler(), str(source), "--module-path", name,
-            "-o", str(output), *flags,
+            "-o", str(output), "--emit-header-dir", str(include_dir), *flags,
         ]
+        if is_library:
+            command.insert(2, "--emit-obj")
         print(" ".join(command))
         result = subprocess.run(command)
         if result.returncode != 0:
             return result.returncode
         built[name] = output
+        expected = include_dir / f"{name}.h"
+        if expected.exists():
+            headers[name] = expected
+        else:
+            generated = [
+                path for path in include_dir.glob("*.h")
+                if before.get(path) != path.stat().st_mtime_ns
+            ]
+            if len(generated) != 1:
+                raise SystemExit(
+                    f"pllvm: cannot determine the generated header for '{name}'"
+                )
+            headers[name] = generated[0]
     if built:
         (output_dir / "build.json").write_text(
-            json.dumps({name: str(path) for name, path in built.items()}, indent=2)
+            json.dumps({"targets": {name: str(path) for name, path in built.items()},
+                        "headers": {name: str(path) for name, path in headers.items()}},
+                       indent=2)
         )
     return 0
 

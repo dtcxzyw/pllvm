@@ -2,7 +2,7 @@
 ; RUN: %FileCheck %s --input-file=%t.h
 ; CHECK: #include <stdint.h>
 ; CHECK: typedef struct Pair { uint32_t a; uint32_t b;} Pair;
-; CHECK: typedef void * handle_t;
+; CHECK: typedef void *handle_t;
 ; CHECK: enum Color {RED = 0, GREEN = 1};
 ; CHECK: int32_t pllvm_add(int32_t a, int32_t b);
 ; CHECK: extern int32_t pllvm_counter;

@@ -814,6 +814,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
 
   SemaOptions semaOptions;
   semaOptions.TargetTriple = targetTriple;
+  semaOptions.DataLayout = DataLayout;
   semaOptions.TargetCPU = OptionsRef.TargetCPU;
   semaOptions.TargetFeatures = OptionsRef.TargetFeatures;
   semaOptions.TuneCPU = OptionsRef.TuneCPU;
@@ -1075,16 +1076,24 @@ int compileProgram(const Options &options, llvm::StringRef input) {
     return 1;
   }
 
-  if (!options.EmitHeaderPath.empty()) {
+  std::string headerPath = options.EmitHeaderPath;
+  if (headerPath.empty() && !options.EmitHeaderDir.empty()) {
+    std::string headerName = mainUnit->Interface->CHeaderName;
+    if (headerName.empty())
+      headerName = modulePath + ".h";
+    llvm::SmallString<256> path(options.EmitHeaderDir);
+    llvm::sys::fs::create_directories(path);
+    llvm::sys::path::append(path, headerName);
+    headerPath = path.str().str();
+  }
+  if (!headerPath.empty()) {
     std::error_code ec;
-    llvm::raw_fd_ostream headerStream(options.EmitHeaderPath, ec,
-                                      llvm::sys::fs::OF_None);
+    llvm::raw_fd_ostream headerStream(headerPath, ec, llvm::sys::fs::OF_None);
     if (ec) {
-      llvm::errs() << "pllvm: cannot write header '" << options.EmitHeaderPath
-                   << "'\n";
+      llvm::errs() << "pllvm: cannot write header '" << headerPath << "'\n";
       return 1;
     }
-    std::string headerName = options.EmitHeaderPath;
+    std::string headerName = llvm::sys::path::filename(headerPath).str();
     if (!mainUnit->Interface->CHeaderName.empty())
       headerName = mainUnit->Interface->CHeaderName;
     llvm::Error error =

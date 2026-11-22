@@ -1,0 +1,9 @@
+; RUN: rm -rf %t && cp -r %S/../Inputs/package_headers %t
+; RUN: cd %t && %pllvm build
+; RUN: %FileCheck %s --input-file=%t/build/dev/include/mathapi.h
+; RUN: %FileCheck %s --check-prefix=BUILD --input-file=%t/build/dev/build.json
+; RUN: %clang -c %t/caller.c -I %t/build/dev/include -o %t/caller.o
+; CHECK: #ifndef MATHAPI_H
+; CHECK: typedef struct Pair { int32_t a; int32_t b;} Pair;
+; CHECK: int32_t pair_sum(Pair p);
+; BUILD: "mathapi": "{{.*}}/include/mathapi.h"

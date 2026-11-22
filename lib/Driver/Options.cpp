@@ -126,9 +126,11 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
   options.RemoveDependency = getValue(parsed, OPT_remove).str();
   options.CStandard = getValue(parsed, OPT_std).str();
   options.EmitHeaderPath = getValue(parsed, OPT_emit_header).str();
+  options.EmitHeaderDir = getValue(parsed, OPT_emit_header_dir).str();
   options.EmitInterfacePath = getValue(parsed, OPT_emit_interface).str();
   options.CacheDir = getValue(parsed, OPT_cache_dir).str();
-  options.EmitHeaderFlag = !options.EmitHeaderPath.empty();
+  options.EmitHeaderFlag =
+      !options.EmitHeaderPath.empty() || !options.EmitHeaderDir.empty();
 
   for (const llvm::opt::Arg *arg : parsed) {
     switch (arg->getOption().getID()) {

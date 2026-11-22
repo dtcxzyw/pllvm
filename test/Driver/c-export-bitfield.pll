@@ -1,0 +1,10 @@
+; RUN: %not %pllvm %s -o %t 2>&1 | %FileCheck %s
+; CHECK: C API declaration error: width of bit-field 'a' (40 bits) exceeds the width of its type (32 bits)
+
+#[c_struct("Bits", { a: u32 @ 40 })]
+%Bits = type { i32 }
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

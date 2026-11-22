@@ -28,6 +28,7 @@ struct ImportedModule {
 
 struct SemaOptions {
   std::string TargetTriple;
+  std::string DataLayout;
   std::string TargetCPU;
   std::string TargetFeatures;
   std::string TuneCPU;
