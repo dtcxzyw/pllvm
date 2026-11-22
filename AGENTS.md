@@ -126,6 +126,6 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 - Do not amend commits that have already been pushed.
 - Before starting work, ensure the worktree is clean; if prior changes are present, review them and commit the relevant ones before beginning new task work.
 - Never commit temporary files, scratch artifacts, ad hoc notes, or other non-durable byproducts.
-- Use specific Conventional Commits for every commit. When a commit is non-trivial, include a body describing what changed, why it changed, and what validation was performed; make the subject identify the precise logical unit and the body record the concrete scope of the change.
+- Write LLVM-style commit messages: a concise imperative title, optionally prefixed with a bracketed component tag such as `[Docs]`, `[Parser]`, or `[Tooling]`, followed by a blank line and a body that explains what changed, why, and what validation was performed. Do not use Conventional Commits prefixes.
 - Split commits by logical unit so they stay focused and reviewable.
 - Ensure relevant tests pass before creating a commit, assume pre-commit hooks will run, and do not bypass them with `--no-verify`.
