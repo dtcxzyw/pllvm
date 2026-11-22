@@ -1,0 +1,10 @@
+; RUN: %pllvm --package qualified_pkg=%S/../Inputs/qualified_pkg %s -o %t
+; RUN: sh -c '%t; test $? -eq 42'
+
+import qualified_pkg
+
+define i32 @main() {
+entry:
+  %r = call i32 @qualified_root()
+  ret i32 %r
+}

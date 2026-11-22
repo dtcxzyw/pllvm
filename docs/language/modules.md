@@ -9,8 +9,12 @@ the package name alone.
 
 The compiler receives `--module-path foo.util` for the module it compiles.
 Interfaces record the full module path. The compiler also sets the module
-identifier and source filename from the module path and source file. Duplicate
-file stems within a package are errors.
+identifier and source filename from the module path and source file. Module
+path segments contain letters, digits, `_`, and `-`; empty segments are
+rejected. The final segment is the file stem, except for the package-root files
+`lib.pll`, `root.pll`, and `main.pll`. One source file maps to one module path:
+two sources resolving to the same module path, or one source resolving to two
+module paths, are errors.
 
 ## Imports
 

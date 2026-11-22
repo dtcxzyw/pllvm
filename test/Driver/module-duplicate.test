@@ -1,0 +1,12 @@
+; RUN: %not %pllvm %s --package pkg=%S/../Inputs/duplicate_pkg -o %t 2>&1 | %FileCheck %s
+; CHECK: module 'pkg.util' is defined by both
+; CHECK-SAME: a/util.pll
+; CHECK-SAME: b/util.pll
+
+import pkg.a.main
+import pkg.b.main
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

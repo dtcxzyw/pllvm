@@ -1,0 +1,4 @@
+define i32 @a_util() {
+entry:
+  ret i32 0
+}

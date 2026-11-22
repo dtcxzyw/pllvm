@@ -1,0 +1,10 @@
+; RUN: %pllvm --package dep=%S/../Inputs/dep %s -o %t
+; RUN: sh -c '%t; test $? -eq 42'
+
+import dep.util
+
+define i32 @main() {
+entry:
+  %r = call i32 @dep_util_add(i32 20, i32 22)
+  ret i32 %r
+}

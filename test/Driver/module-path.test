@@ -1,0 +1,15 @@
+; RUN: %pllvm --emit-obj %S/../Inputs/module_identity/util.pll -o %t.default.o --emit-interface %t.default.plli
+; RUN: %FileCheck %s --check-prefix=DEFAULT --input-file=%t.default.plli
+; RUN: %pllvm --module-path foo.util --emit-obj %S/../Inputs/module_identity/util.pll -o %t.explicit.o --emit-interface %t.explicit.plli
+; RUN: %FileCheck %s --check-prefix=EXPLICIT --input-file=%t.explicit.plli
+; RUN: %pllvm --module-path dep --emit-obj %S/../Inputs/dep/src/lib.pll -o %t.root.o --emit-interface %t.root.plli
+; RUN: %FileCheck %s --check-prefix=ROOT --input-file=%t.root.plli
+; RUN: %not %pllvm --emit-obj %S/../Inputs/module_identity/util.pll -o %t.bad.o --module-path foo..bar 2>&1 | %FileCheck %s --check-prefix=BAD
+; RUN: %not %pllvm --emit-obj %S/../Inputs/module_identity/util.pll -o %t.slash.o --module-path foo/bar 2>&1 | %FileCheck %s --check-prefix=SLASH
+; RUN: %not %pllvm --emit-obj %S/../Inputs/module_identity/util.pll -o %t.stem.o --module-path foo.other 2>&1 | %FileCheck %s --check-prefix=STEM
+; DEFAULT: module util
+; EXPLICIT: module foo.util
+; ROOT: module dep
+; BAD: invalid module path 'foo..bar
+; SLASH: invalid module path 'foo/bar
+; STEM: module path 'foo.other' does not match file stem 'util'

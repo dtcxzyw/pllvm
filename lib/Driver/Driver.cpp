@@ -208,6 +208,44 @@ void addTargetAttributes(llvm::Module &module, const Options &options) {
   }
 }
 
+bool isModuleSegment(llvm::StringRef segment) {
+  if (segment.empty())
+    return false;
+  for (char c : segment) {
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '_' || c == '-'))
+      return false;
+  }
+  return true;
+}
+
+bool validateModulePath(llvm::StringRef path, std::string &error) {
+  if (path.empty()) {
+    error = "module path is empty";
+    return false;
+  }
+  size_t start = 0;
+  while (start <= path.size()) {
+    size_t end = path.find('.', start);
+    if (end == llvm::StringRef::npos)
+      end = path.size();
+    llvm::StringRef segment = path.slice(start, end);
+    if (!isModuleSegment(segment)) {
+      error = segment.empty() ? "empty path segment"
+                              : "invalid path segment '" + segment.str() + "'";
+      return false;
+    }
+    if (end == path.size())
+      break;
+    start = end + 1;
+  }
+  return true;
+}
+
+bool isRootFileStem(llvm::StringRef stem) {
+  return stem == "lib" || stem == "root" || stem == "main";
+}
+
 struct ImportSpec {
   std::string Path;
   std::string Alias;
@@ -246,9 +284,13 @@ public:
 private:
   std::string canonicalPath(llvm::StringRef path) const;
   std::string resolveImport(llvm::StringRef importer,
-                            llvm::StringRef modulePath) const;
+                            llvm::StringRef modulePath,
+                            llvm::StringRef localPath) const;
   llvm::SmallVector<ImportSpec, 0> collectImports(ParsedFile &parsed) const;
   void ensureMetaInterface();
+  bool isMappedPackage(llvm::StringRef name) const;
+  std::string packageNameFor(llvm::StringRef modulePath,
+                             llvm::StringRef canonical) const;
 
   const Options &OptionsRef;
   SourceManager &SourceManagerRef;
@@ -257,6 +299,8 @@ private:
   llvm::LLVMContext Context;
   llvm::StringMap<ModuleUnit *> ByPath;
   llvm::SmallVector<std::unique_ptr<ModuleUnit>, 0> Units;
+  llvm::StringMap<std::string> ModuleSources;
+  llvm::StringMap<std::string> SourceModules;
   bool MetaInterfaceReady = false;
 };
 
@@ -337,8 +381,50 @@ ModuleCompiler::collectImports(ParsedFile &parsed) const {
   return imports;
 }
 
+bool ModuleCompiler::isMappedPackage(llvm::StringRef name) const {
+  for (const std::string &mapping : OptionsRef.Packages) {
+    size_t equals = mapping.find('=');
+    if (equals == std::string::npos)
+      continue;
+    if (llvm::StringRef(mapping).take_front(equals) == name)
+      return true;
+  }
+  return false;
+}
+
+std::string ModuleCompiler::packageNameFor(llvm::StringRef modulePath,
+                                           llvm::StringRef canonical) const {
+  if (modulePath.contains('.'))
+    return modulePath.split('.').first.str();
+  if (!OptionsRef.ModulePath.empty() && OptionsRef.ModulePath == modulePath)
+    return modulePath.str();
+  for (const std::string &mapping : OptionsRef.Packages) {
+    size_t equals = mapping.find('=');
+    if (equals == std::string::npos)
+      continue;
+    llvm::StringRef name = llvm::StringRef(mapping).take_front(equals);
+    if (name != modulePath)
+      continue;
+    llvm::StringRef root = llvm::StringRef(mapping).drop_front(equals + 1);
+    llvm::SmallString<256> resolved;
+    if (llvm::sys::fs::real_path(root, resolved))
+      continue;
+    std::string rootPath = resolved.str().str();
+    if (!rootPath.empty() && rootPath.back() == '/')
+      rootPath.pop_back();
+    if (canonical == rootPath)
+      return modulePath.str();
+    if (canonical.starts_with(rootPath) && canonical.size() > rootPath.size() &&
+        (canonical[rootPath.size()] == '/' ||
+         canonical[rootPath.size()] == '\\'))
+      return modulePath.str();
+  }
+  return {};
+}
+
 std::string ModuleCompiler::resolveImport(llvm::StringRef importer,
-                                          llvm::StringRef modulePath) const {
+                                          llvm::StringRef modulePath,
+                                          llvm::StringRef localPath) const {
   auto tryCandidate = [&](llvm::SmallString<256> candidate) -> std::string {
     if (llvm::sys::fs::exists(candidate))
       return candidate.str().str();
@@ -347,10 +433,10 @@ std::string ModuleCompiler::resolveImport(llvm::StringRef importer,
 
   llvm::SmallString<256> importerDir(importer);
   llvm::sys::path::remove_filename(importerDir);
-  llvm::StringRef last = modulePath.rsplit('.').second;
+  llvm::StringRef last = localPath.rsplit('.').second;
   if (last.empty())
-    last = modulePath;
-  llvm::SmallString<128> relative(modulePath);
+    last = localPath;
+  llvm::SmallString<128> relative(localPath);
   for (char &c : relative)
     if (c == '.')
       c = '/';
@@ -516,6 +602,41 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
                                     bool allowCache) {
   bool builtinMeta = path == "pllvm.meta";
   std::string canonical = builtinMeta ? path.str() : canonicalPath(path);
+  std::string modulePathText = modulePath.str();
+  if (!builtinMeta) {
+    std::string pathError;
+    if (!validateModulePath(modulePathText, pathError)) {
+      Diagnostics.report(DiagnosticID::err_invalid_module_path,
+                         SourceLocation(),
+                         {modulePathText + " (" + pathError + ")"});
+      return nullptr;
+    }
+    llvm::StringRef stem = llvm::sys::path::stem(path);
+    llvm::StringRef last = llvm::StringRef(modulePathText).rsplit('.').second;
+    if (last.empty())
+      last = modulePathText;
+    if (!isRootFileStem(stem) && last != stem) {
+      Diagnostics.report(DiagnosticID::err_module_stem, SourceLocation(),
+                         {modulePathText, stem.str()});
+      return nullptr;
+    }
+  }
+
+  auto moduleIt = ModuleSources.find(modulePathText);
+  if (moduleIt != ModuleSources.end() && moduleIt->second != canonical) {
+    Diagnostics.report(DiagnosticID::err_duplicate_module, SourceLocation(),
+                       {modulePathText, moduleIt->second, canonical});
+    return nullptr;
+  }
+  auto sourceIt = SourceModules.find(canonical);
+  if (sourceIt != SourceModules.end() && sourceIt->second != modulePathText) {
+    Diagnostics.report(DiagnosticID::err_module_identity, SourceLocation(),
+                       {canonical, sourceIt->second, modulePathText});
+    return nullptr;
+  }
+  ModuleSources[modulePathText] = canonical;
+  SourceModules[canonical] = modulePathText;
+
   if (auto it = ByPath.find(canonical); it != ByPath.end()) {
     if (it->second->InProgress) {
       Diagnostics.report(DiagnosticID::err_import_cycle, SourceLocation(),
@@ -601,6 +722,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   unit.Parsed = std::make_unique<ParsedFile>(std::move(parsed));
 
   llvm::SmallVector<ImportedModule, 0> interfaces;
+  std::string currentPackage = packageNameFor(modulePathText, canonical);
   for (const ImportSpec &spec : collectImports(*unit.Parsed)) {
     if (llvm::StringRef(spec.Path).starts_with("pllvm.libc") ||
         llvm::StringRef(spec.Path).starts_with("pllvm.meta")) {
@@ -617,7 +739,16 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
       interfaces.push_back(std::move(imported));
       continue;
     }
-    std::string resolved = resolveImport(canonical, spec.Path);
+    std::string fullPath = spec.Path;
+    std::string localPath = spec.Path;
+    if (llvm::StringRef(spec.Path).contains('.')) {
+      llvm::StringRef prefix = llvm::StringRef(spec.Path).split('.').first;
+      if (isMappedPackage(prefix))
+        localPath = llvm::StringRef(spec.Path).drop_front(prefix.size() + 1);
+    } else if (!currentPackage.empty() && !isMappedPackage(spec.Path)) {
+      fullPath = currentPackage + "." + spec.Path;
+    }
+    std::string resolved = resolveImport(canonical, fullPath, localPath);
     if (resolved.empty()) {
       Diagnostics.report(DiagnosticID::err_import_not_found, SourceLocation(),
                          {spec.Path});
@@ -626,7 +757,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     bool cacheDependencies = !OptionsRef.EmitLLVM && !OptionsRef.EmitLLVMText &&
                              !OptionsRef.EmitAsm && !OptionsRef.EmitObj &&
                              !OptionsRef.Compile;
-    ModuleUnit *dependency = compile(resolved, spec.Path, cacheDependencies);
+    ModuleUnit *dependency = compile(resolved, fullPath, cacheDependencies);
     if (!dependency)
       return nullptr;
     ImportedModule imported;

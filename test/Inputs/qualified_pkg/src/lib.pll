@@ -1,0 +1,7 @@
+import util
+
+define i32 @qualified_root() {
+entry:
+  %r = call i32 @qualified_util(i32 20, i32 22)
+  ret i32 %r
+}
