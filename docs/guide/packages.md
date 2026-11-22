@@ -4,6 +4,10 @@ A package is a directory with a declarative manifest and source files. There is
 no central registry and no semantic-version solver; dependencies come from git
 or local paths.
 
+The package tool is a Python 3.11+ program using the standard library; it reads
+manifests, resolves dependencies, and invokes the C++ compiler and clang. It is
+build-time tooling, not a runtime dependency of compiled programs.
+
 ## Layout
 
 ```

@@ -90,3 +90,11 @@ CMake and Ninja build the component libraries and the `pllvm` tool. Each
 component is its own static library, and the dependency graph above is enforced
 by the link graph. `find_package(LLVM CONFIG)`, `find_package(Clang CONFIG)`,
 and `find_package(MLIR CONFIG)` locate the toolchain.
+
+## Package tool
+
+The package tool is a separate Python 3.11+ layer, not part of the compiler
+binary. It reads `pllvm.toml` and `pllvm.lock` with the standard-library
+`tomllib`, resolves git and path dependencies, builds the package graph, runs
+`build.py`, and invokes the C++ compiler and clang. Compiled programs do not
+depend on Python.
