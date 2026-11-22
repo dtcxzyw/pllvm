@@ -1,0 +1,23 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; CHECK: store i32 9, ptr @buf
+
+@buf = global i32 0
+
+macro @with_local($body: code) -> code {
+  quote {
+    %x = add i32 1, 2
+    $body
+  }
+}
+
+define i32 @main() {
+entry:
+  @with_local!({
+    %x = add i32 4, 5
+    store i32 %x, ptr @buf
+  })
+  ret i32 0
+}

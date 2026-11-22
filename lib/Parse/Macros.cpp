@@ -22,6 +22,7 @@ struct MacroDefinition {
   std::string Name;
   llvm::SmallVector<MacroParameter, 0> Parameters;
   llvm::SmallVector<Token, 0> Body;
+  llvm::SmallVector<uint32_t, 0> Lines;
   llvm::SmallVector<std::pair<uint32_t, std::string>, 0> Synthetic;
 };
 
@@ -166,6 +167,7 @@ void Expander::collectDefinitions() {
     for (uint32_t j = bodyStart; j < bodyEnd; ++j) {
       Token token = Tokens.getToken(TokenIndex(j));
       macro.Body.push_back(token);
+      macro.Lines.push_back(Tokens.getLine(TokenIndex(j)));
       if (Tokens.hasSyntheticSpelling(TokenIndex(j)))
         macro.Synthetic.push_back(
             {static_cast<uint32_t>(macro.Body.size() - 1), spelling(j)});
@@ -305,9 +307,12 @@ void Expander::appendSplice(const Argument &argument,
     }
     if (renameLocal || isLabel) {
       auto inserted = renames.try_emplace(original);
-      if (inserted.second)
-        inserted.first->second =
-            "__pllvm_macro_" + suffix + "_" + original.str();
+      if (inserted.second) {
+        llvm::StringRef base = original;
+        if (token.Kind == TokenKind::LocalName && base.starts_with("%"))
+          base = base.drop_front();
+        inserted.first->second = "__pllvm_macro_" + suffix + "_" + base.str();
+      }
       std::string fresh = inserted.first->second;
       if (token.Kind == TokenKind::LocalName)
         fresh = "%" + fresh;
@@ -371,18 +376,23 @@ void Expander::expandBody(const MacroDefinition &macro,
         if (entry.first == i)
           original = entry.second;
       auto inserted = renames.try_emplace(original);
-      if (inserted.second)
+      if (inserted.second) {
+        llvm::StringRef base = original;
+        if (token.Kind == TokenKind::LocalName && base.starts_with("%"))
+          base = base.drop_front();
         inserted.first->second =
-            "__pllvm_macro_" + expansionId + "_" + original.str();
+            "__pllvm_macro_" + expansionId + "_" + base.str();
+      }
       std::string fresh = inserted.first->second;
       if (token.Kind == TokenKind::LocalName)
         fresh = "%" + fresh;
       addSynthetic(output, synthetic, lines, token, fresh,
-                   lineBase + macro.Body[i].Offset);
+                   lineBase + (i < macro.Lines.size() ? macro.Lines[i] : 0));
       continue;
     }
     output.push_back(token);
-    lines[static_cast<uint32_t>(output.size() - 1)] = lineBase + token.Offset;
+    lines[static_cast<uint32_t>(output.size() - 1)] =
+        lineBase + (i < macro.Lines.size() ? macro.Lines[i] : 0);
     for (const auto &entry : macro.Synthetic)
       if (entry.first == i)
         synthetic[static_cast<uint32_t>(output.size() - 1)] = entry.second;
