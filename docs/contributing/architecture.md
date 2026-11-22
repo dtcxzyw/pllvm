@@ -1,9 +1,10 @@
 # Compiler Architecture
 
-The compiler is a C++ program that links LLVM, clang, and MLIR in-process. It
-parses an IR-like source language, executes compile-time code through LLVM ORC,
-builds an in-memory LLVM module, verifies it, and hands it to the clang driver
-for code generation and linking.
+The compiler is a C++ program that links LLVM and clang in-process. MLIR is
+present because the pinned clang build enables ClangIR; pllvm does not use MLIR
+APIs directly. It parses an IR-like source language, executes compile-time code
+through LLVM ORC, builds an in-memory LLVM module, verifies it, and hands it to
+the clang driver for code generation and linking.
 
 ## Pipeline
 
@@ -82,7 +83,7 @@ The compiler prefers in-process clang driver APIs and falls back to invoking
 `clang` as a subprocess where necessary. clang supplies the target backend, ABI
 lowering, object emission, assembly, startup files, libc, and linking. ClangIR
 is enabled by default in the nightly clang build, so MLIR is a required build
-dependency.
+dependency; pllvm does not call MLIR APIs directly.
 
 ## Build system
 

@@ -1,8 +1,9 @@
 # Contributor Guide
 
-The pllvm compiler is C++ and links LLVM, clang, and MLIR in-process. It builds
-with CMake and Ninja, uses lit and GoogleTest, and follows LLVM's coding
-standards.
+The pllvm compiler is C++ and links LLVM and clang in-process. MLIR is a
+transitive toolchain dependency required by ClangIR in the pinned clang build;
+pllvm does not use MLIR APIs directly. It builds with CMake and Ninja, uses lit
+and GoogleTest, and follows LLVM's coding standards.
 
 This guide covers the parts a compiler contributor needs:
 

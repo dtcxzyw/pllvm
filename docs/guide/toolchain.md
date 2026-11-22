@@ -5,9 +5,11 @@ the package tool, which resolves dependencies, compiles modules, and links
 programs. The package tool invokes the compiler; the compiler does not require a
 manifest and downloads nothing.
 
-The compiler is a C++ program that links LLVM, clang, and MLIR in-process. The
-package tool is a Python 3.11+ program with uv-managed dependencies that invokes
-the compiler and clang. Compiled programs do not depend on Python.
+The compiler is a C++ program that links LLVM and clang in-process. MLIR is a
+transitive dependency of the pinned clang build for ClangIR; pllvm does not use
+MLIR APIs directly. The package tool is a Python 3.11+ program with uv-managed
+dependencies that invokes the compiler and clang. Compiled programs do not
+depend on Python.
 
 ## Compiler commands
 

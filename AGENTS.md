@@ -65,8 +65,9 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 - The compiler targets the pinned LLVM nightly development branch (currently
   24). The setup script installs versioned nightly packages from apt.llvm.org
   and verifies the snapshot marker.
-- The compiler is C++ and links LLVM, clang, and MLIR in-process. ClangIR is
-  enabled by default in clang, so MLIR is required.
+- The compiler is C++ and links LLVM and clang in-process. MLIR is required by
+  the pinned clang build because ClangIR is enabled, but pllvm does not use
+  MLIR APIs directly.
 - Python tooling is managed by uv through `pyproject.toml` and `uv.lock`.
   Run Python commands with `uv run`; do not create ad hoc environments.
 
@@ -79,9 +80,9 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
   types and members, and namespace `pllvm`.
 - Use LLVM ADTs and error types: `StringRef`, `ArrayRef`, `SmallVector`,
   `DenseMap`, `unique_ptr`, `Error`, and `Expected`.
-- Reuse LLVM, Clang, and MLIR public APIs and utilities instead of
-  reimplementing equivalent logic. Use installed public headers and supported
-  CMake targets; do not depend on private LLVM internals.
+- Reuse LLVM and Clang public APIs and utilities instead of reimplementing
+  equivalent logic. Use installed public headers and supported CMake targets;
+  do not depend on private LLVM internals.
 - Do not use exceptions or RTTI. Use `llvm_unreachable` for invariants and the
   diagnostic engine for user errors.
 - Run `clang-format` and `clang-tidy`; warnings are errors in CI.
@@ -162,8 +163,9 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 
 ### Dependencies
 
-- Compiler dependencies are LLVM, clang, and MLIR only. Do not add Boost or
-  heavyweight third-party libraries.
+- Compiler dependencies are LLVM and clang. MLIR is an indirect toolchain
+  dependency required by ClangIR in the pinned clang build; do not use MLIR
+  APIs directly. Do not add Boost or heavyweight third-party libraries.
 - Python runtime tooling uses uv-managed dependencies declared in
   `pyproject.toml`; keep the set small and prefer the standard library where
   practical. Development tools such as pre-commit, lit, and pytest are
