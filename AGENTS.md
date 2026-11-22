@@ -31,6 +31,29 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 - In existing codebases, follow established patterns unless changing them is necessary to support the current goal.
 - Apply YAGNI strictly. Make focused changes, avoid unrelated reformatting or cleanup, and remove only unrequested features, speculative abstractions, unnecessary complexity, or artifacts made unused by your own change unless broader cleanup was requested.
 
+## Parallel Work
+
+- The main agent is encouraged to use parallel subagents in separate worktrees
+  when the task decomposes into independent units. Parallelism should reduce
+  wall-clock time, not add coordination overhead.
+- Only the main agent may create worktrees or spawn subagents. Subagents must
+  not spawn further subagents, create worktrees, or split their assignment.
+- Partition work by disjoint files or components and state each subagent's
+  owned paths. Do not run concurrent tasks that edit the same file, generated
+  artifact, public interface, or manifest. If an overlap is unavoidable,
+  serialize the work.
+- Give each subagent a self-contained prompt: scope, owned paths, acceptance
+  checks, worktree path, constraints, and the expected commit. Subagents commit
+  in their own worktree and do not push.
+- Review each result, run the relevant build and tests, then land the changes on
+  `main` as a linear sequence of commits. Use cherry-pick or rebase as
+  appropriate; never create merge commits or force push.
+- Integrate one worktree at a time, rerun the checks after each integration, and
+  remove a worktree only after its changes are landed. Do not force-remove a
+  worktree with uncommitted changes without user confirmation.
+- The main agent remains responsible for the final CI state, a clean worktree,
+  and consistent documentation.
+
 ## Development Conventions
 
 ### Environment and toolchain
