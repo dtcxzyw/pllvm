@@ -377,6 +377,9 @@ llvm::Attribute Lowering::getAttribute(semir::AttributeId id) {
     if (name == "align")
       return llvm::Attribute::getWithAlignment(
           Context, llvm::Align(attr.Value ? attr.Value : 1));
+    if (name == "alignstack")
+      return llvm::Attribute::getWithStackAlignment(
+          Context, llvm::Align(attr.Value ? attr.Value : 1));
     return llvm::Attribute::get(Context, name);
   case semir::AttributeKind::Type:
     if (name == "byval")

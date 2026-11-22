@@ -1,0 +1,8 @@
+; REQUIRES: aarch64-qemu, aarch64-link
+; RUN: mkdir -p %t.dir
+; RUN: %clang -target aarch64-unknown-linux-gnu --sysroot=%aarch64-sysroot -c %S/../Inputs/c_sse_abi.c -o %t.dir/types.o
+; RUN: %aarch64-gcc %S/../Inputs/c_sse_abi_check.c %t.dir/types.o -o %t.dir/c
+; RUN: sh -c '%qemu-aarch64 -L %aarch64-sysroot %t.dir/c; test $? -eq 137'
+; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-obj -I %S/../Inputs %S/c-sse-abi.pll -o %t.dir/pllvm.o
+; RUN: %aarch64-gcc %t.dir/pllvm.o %t.dir/types.o -o %t.dir/p
+; RUN: sh -c '%qemu-aarch64 -L %aarch64-sysroot %t.dir/p; test $? -eq 137'

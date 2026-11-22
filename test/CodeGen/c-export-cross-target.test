@@ -1,0 +1,24 @@
+; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-llvm-text %S/../Execution/c-export-aggregates.pll -o %t.aarch64.ll
+; RUN: %FileCheck %s --check-prefix=AARCH64 --input-file=%t.aarch64.ll
+; RUN: %pllvm --target riscv64-unknown-linux-gnu --emit-llvm-text %S/../Execution/c-export-aggregates.pll -o %t.riscv64.ll
+; RUN: %FileCheck %s --check-prefix=RISCV --input-file=%t.riscv64.ll
+; AARCH64: define %F2 @make_f2_exported(float %arg0, float %arg1)
+; AARCH64: define float @sum_f2([2 x float] alignstack(8) %arg0)
+; AARCH64: define %D2 @make_d2(double %arg0, double %arg1)
+; AARCH64: define double @sum_d2([2 x double] alignstack(8) %arg0)
+; AARCH64: define [2 x i64] @make_m(i32 %arg0, double %arg1)
+; AARCH64: define double @sum_m([2 x i64] %arg0)
+; AARCH64: define %F3 @make_f3(float %arg0, float %arg1, float %arg2)
+; AARCH64: define float @sum_f3([3 x float] alignstack(8) %arg0)
+; AARCH64: define void @make_big(ptr sret(%Big) align 8 %arg0, i64 %arg1, i64 %arg2, i64 %arg3)
+; AARCH64: define i64 @sum_big(ptr byval(%Big) align 8 %arg0)
+; RISCV: define { float, float } @make_f2_exported(float %arg0, float %arg1)
+; RISCV: define float @sum_f2(float %arg0, float %arg1)
+; RISCV: define { double, double } @make_d2(double %arg0, double %arg1)
+; RISCV: define double @sum_d2(double %arg0, double %arg1)
+; RISCV: define { i32, double } @make_m(i32 %arg0, double %arg1)
+; RISCV: define double @sum_m(i32 %arg0, double %arg1)
+; RISCV: define [2 x i64] @make_f3(float %arg0, float %arg1, float %arg2)
+; RISCV: define float @sum_f3([2 x i64] %arg0)
+; RISCV: define void @make_big(ptr sret(%Big) align 8 %arg0, i64 %arg1, i64 %arg2, i64 %arg3)
+; RISCV: define i64 @sum_big(ptr byval(%Big) align 8 %arg0)

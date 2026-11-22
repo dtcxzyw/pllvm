@@ -1,9 +1,9 @@
 ; RUN: %clang -c %S/../Inputs/c_sse_abi.c -o %t.types.o
 ; RUN: %clang %S/../Inputs/c_sse_abi_check.c %t.types.o -o %t.c
-; RUN: sh -c '%t.c; test $? -eq 127'
+; RUN: sh -c '%t.c; test $? -eq 137'
 ; RUN: %pllvm --emit-obj -I %S/../Inputs %s -o %t.o
 ; RUN: %clang %t.o %t.types.o -o %t
-; RUN: sh -c '%t; test $? -eq 127'
+; RUN: sh -c '%t; test $? -eq 137'
 
 importC "c_sse_abi.h" as c
 
@@ -15,6 +15,8 @@ entry:
   %s2 = call float @c.sum_f2({ float, float } %f2)
   %d2 = call { double, double } @c.make_d2(double 1.500000e+00, double 2.250000e+00)
   %sd2 = call double @c.sum_d2({ double, double } %d2)
+  %d4 = call { double, double, double, double } @c.make_d4(double 1.500000e+00, double 2.250000e+00, double 3.000000e+00, double 4.000000e+00)
+  %sd4 = call double @c.sum_d4({ double, double, double, double } %d4)
   %mixed = call { i32, double } @c.make_mixed(i32 7, double 5.000000e-01)
   %smixed = call double @c.sum_mixed({ i32, double } %mixed)
   %f3 = call { float, float, float } @c.make_f3(float 1.000000e+00, float 2.000000e+00, float 3.000000e+00)
@@ -35,6 +37,7 @@ entry:
   %d = fptosi double %smixed to i32
   %e = fptosi float %s3 to i32
   %f = fptosi float %s4 to i32
+  %sd4i = fptosi double %sd4 to i32
   %g = fptosi double %sfd to i32
   %h = fptosi double %sdf to i32
   %i = trunc i64 %sit to i32
@@ -46,6 +49,7 @@ entry:
   %o = add i32 %n, %g
   %p = add i32 %o, %h
   %q = add i32 %p, %i
-  %r = add i32 %q, %sb12
+  %q2 = add i32 %q, %sd4i
+  %r = add i32 %q2, %sb12
   ret i32 %r
 }

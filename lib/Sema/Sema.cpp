@@ -474,6 +474,11 @@ struct Sema::Impl {
   void importCHeaders();
   void importCHeader(llvm::StringRef header, llvm::StringRef nameSpace);
   semir::TypeId convertCType(CXType type);
+  enum class CAbiTarget { X86_64, AArch64, RISCV64, Other };
+  struct CAbiPart {
+    semir::TypeId Type;
+    uint64_t Offset = 0;
+  };
   struct CAbiInfo {
     semir::TypeId LogicalType;
     uint64_t Size = 0;
@@ -482,9 +487,21 @@ struct Sema::Impl {
     bool Supported = true;
     bool SRet = false;
     bool ByVal = false;
+    bool AlignStack = false;
     semir::TypeId AbiReturn;
-    llvm::SmallVector<semir::TypeId, 0> AbiChunks;
+    uint64_t StorageSize = 0;
+    llvm::SmallVector<CAbiPart, 0> ParamParts;
+    llvm::SmallVector<CAbiPart, 0> ReturnParts;
   };
+  CAbiTarget cAbiTarget() const;
+  struct CAbiLeaf {
+    CXType Type;
+    uint64_t Offset = 0;
+    uint64_t Size = 0;
+  };
+  bool collectCAbiLeaves(CXType type, uint64_t offset,
+                         llvm::SmallVectorImpl<CAbiLeaf> &leaves,
+                         unsigned depth = 0);
   CAbiInfo classifyCAggregate(CXType type, bool isReturn,
                               semir::TypeId logical = semir::TypeId());
   enum class CAbiClass : uint8_t {
@@ -1877,6 +1894,119 @@ void Sema::Impl::classifyCAbi(CXType type, uint64_t offset,
   }
 }
 
+Sema::Impl::CAbiTarget Sema::Impl::cAbiTarget() const {
+  std::string target = Options.TargetTriple;
+  if (target.empty())
+    target = llvm::sys::getDefaultTargetTriple();
+  llvm::Triple triple(target);
+  if (triple.isX86())
+    return CAbiTarget::X86_64;
+  if (triple.isAArch64())
+    return CAbiTarget::AArch64;
+  if (triple.isRISCV())
+    return CAbiTarget::RISCV64;
+  return CAbiTarget::Other;
+}
+
+bool Sema::Impl::collectCAbiLeaves(CXType type, uint64_t offset,
+                                   llvm::SmallVectorImpl<CAbiLeaf> &leaves,
+                                   unsigned depth) {
+  if (depth > 32)
+    return false;
+  type = clang_getCanonicalType(type);
+  uint64_t size =
+      static_cast<uint64_t>(std::max<long long>(0, clang_Type_getSizeOf(type)));
+  auto addLeaf = [&](CXType leaf) {
+    CAbiLeaf entry;
+    entry.Type = leaf;
+    entry.Offset = offset;
+    entry.Size = static_cast<uint64_t>(
+        std::max<long long>(0, clang_Type_getSizeOf(leaf)));
+    leaves.push_back(entry);
+  };
+  switch (type.kind) {
+  case CXType_Float:
+  case CXType_Double:
+  case CXType_Int:
+  case CXType_UInt:
+  case CXType_Short:
+  case CXType_UShort:
+  case CXType_Long:
+  case CXType_ULong:
+  case CXType_LongLong:
+  case CXType_ULongLong:
+  case CXType_Int128:
+  case CXType_UInt128:
+  case CXType_Char_S:
+  case CXType_Char_U:
+  case CXType_SChar:
+  case CXType_UChar:
+  case CXType_Bool:
+  case CXType_Enum:
+  case CXType_Pointer:
+  case CXType_BlockPointer:
+  case CXType_MemberPointer:
+    addLeaf(type);
+    return true;
+  case CXType_Record: {
+    CXCursor declaration = clang_getTypeDeclaration(type);
+    if (clang_getCursorKind(declaration) == CXCursor_UnionDecl)
+      return false;
+    struct Context {
+      Sema::Impl *Self;
+      uint64_t Offset;
+      llvm::SmallVectorImpl<CAbiLeaf> *Leaves;
+      bool Supported;
+    } context{this, offset, &leaves, true};
+    auto visitor = [](CXCursor cursor, CXClientData data) {
+      Context &context = *static_cast<Context *>(data);
+      if (clang_Cursor_isBitField(cursor)) {
+        context.Supported = false;
+        return CXVisit_Continue;
+      }
+      long long bits = clang_Cursor_getOffsetOfField(cursor);
+      if (bits < 0) {
+        context.Supported = false;
+        return CXVisit_Continue;
+      }
+      if (!context.Self->collectCAbiLeaves(clang_getCursorType(cursor),
+                                           context.Offset +
+                                               static_cast<uint64_t>(bits) / 8,
+                                           *context.Leaves, 0))
+        context.Supported = false;
+      return CXVisit_Continue;
+    };
+    clang_Type_visitFields(type, visitor, &context);
+    return context.Supported;
+  }
+  case CXType_ConstantArray:
+  case CXType_IncompleteArray:
+  case CXType_VariableArray: {
+    CXType element = clang_getArrayElementType(type);
+    long long count = clang_getArraySize(type);
+    uint64_t elementSize = static_cast<uint64_t>(
+        std::max<long long>(0, clang_Type_getSizeOf(element)));
+    if (count < 0 || elementSize == 0)
+      return false;
+    for (long long i = 0; i < count; ++i)
+      if (!collectCAbiLeaves(element,
+                             offset + static_cast<uint64_t>(i) * elementSize,
+                             leaves, depth + 1))
+        return false;
+    return true;
+  }
+  case CXType_Elaborated:
+    return collectCAbiLeaves(clang_Type_getNamedType(type), offset, leaves,
+                             depth + 1);
+  case CXType_Attributed:
+    return collectCAbiLeaves(clang_Type_getModifiedType(type), offset, leaves,
+                             depth + 1);
+  default:
+    (void)size;
+    return false;
+  }
+}
+
 Sema::Impl::CAbiInfo Sema::Impl::classifyCAggregate(CXType type, bool isReturn,
                                                     semir::TypeId logical) {
   CAbiInfo info;
@@ -1893,67 +2023,160 @@ Sema::Impl::CAbiInfo Sema::Impl::classifyCAggregate(CXType type, bool isReturn,
     info.Supported = false;
     return info;
   }
-  CAbiClassInfo classes;
-  classifyCAbi(canonical, 0, classes);
-  if (classes.Unsupported || classes.Classes.empty()) {
-    info.Supported = false;
-    return info;
-  }
-  bool hasSSE = false;
-  for (size_t i = 0; i != classes.Classes.size(); ++i) {
-    hasSSE |= classes.Classes[i] == CAbiClass::SSE;
-    if (classes.Classes[i] == CAbiClass::Memory ||
-        classes.Classes[i] == CAbiClass::None) {
-      info.Supported = false;
-      return info;
-    }
-  }
-  std::string target = Options.TargetTriple;
-  if (target.empty())
-    target = llvm::sys::getDefaultTargetTriple();
-  if (hasSSE && !llvm::Triple(target).isX86()) {
-    info.Supported = false;
-    return info;
-  }
-  if (info.Size > 16) {
+  info.StorageSize = info.Size;
+
+  auto setMemoryAbi = [&]() {
     if (isReturn) {
       info.SRet = true;
       info.AbiReturn = Module.VoidType;
     } else {
       info.ByVal = true;
-      info.AbiChunks.push_back(Module.Types.addPointer(info.LogicalType, 0));
     }
+  };
+  auto setIntegerCoercion = [&](uint64_t size) {
+    semir::TypeId part;
+    if (size <= 8) {
+      part = Module.Types.addInteger(static_cast<unsigned>(size * 8));
+    } else {
+      semir::TypeId i64 = Module.Types.addInteger(64);
+      part = Module.Types.addArray(i64, 2);
+      info.StorageSize = std::max<uint64_t>(info.StorageSize, 16);
+    }
+    info.ParamParts.push_back(CAbiPart{part, 0});
+    if (isReturn) {
+      info.ReturnParts.push_back(CAbiPart{part, 0});
+      info.AbiReturn = part;
+    }
+  };
+  auto addStructReturn = [&]() {
+    if (!isReturn)
+      return;
+    if (info.ReturnParts.size() == 1) {
+      info.AbiReturn = info.ReturnParts[0].Type;
+      return;
+    }
+    llvm::SmallVector<semir::TypeId, 2> types;
+    for (const CAbiPart &part : info.ReturnParts)
+      types.push_back(part.Type);
+    info.AbiReturn = Module.Types.addStruct(types, false, semir::NameId());
+  };
+
+  CAbiTarget target = cAbiTarget();
+  if (target == CAbiTarget::X86_64) {
+    CAbiClassInfo classes;
+    classifyCAbi(canonical, 0, classes);
+    if (classes.Unsupported || classes.Classes.empty()) {
+      info.Supported = false;
+      return info;
+    }
+    for (size_t i = 0; i != classes.Classes.size(); ++i) {
+      if (classes.Classes[i] == CAbiClass::Memory ||
+          classes.Classes[i] == CAbiClass::None) {
+        info.Supported = false;
+        return info;
+      }
+    }
+    if (info.Size > 16) {
+      setMemoryAbi();
+      return info;
+    }
+
+    semir::TypeId floatType = Module.Types.addFloat(semir::FloatKind::Float);
+    semir::TypeId doubleType = Module.Types.addFloat(semir::FloatKind::Double);
+    auto chunkType = [&](size_t index) -> semir::TypeId {
+      CAbiClass kind = classes.Classes[index];
+      if (kind == CAbiClass::Integer) {
+        uint64_t bytes = info.Size - index * 8;
+        if (classes.Classes.size() > 1 && classes.Coverage[index] != 0)
+          bytes = std::min<uint64_t>(bytes, classes.Coverage[index]);
+        unsigned bits = static_cast<unsigned>(
+            std::max<uint64_t>(8, std::min<uint64_t>(64, bytes * 8)));
+        return Module.Types.addInteger(bits);
+      }
+      if (classes.DoubleCounts[index] != 0)
+        return doubleType;
+      if (classes.FloatCounts[index] >= 2)
+        return Module.Types.addVector(floatType, 2, false);
+      return floatType;
+    };
+    for (size_t i = 0; i != classes.Classes.size(); ++i) {
+      CAbiPart part{chunkType(i), i * 8};
+      info.ParamParts.push_back(part);
+      info.ReturnParts.push_back(part);
+    }
+    addStructReturn();
     return info;
   }
 
-  semir::TypeId floatType = Module.Types.addFloat(semir::FloatKind::Float);
-  semir::TypeId doubleType = Module.Types.addFloat(semir::FloatKind::Double);
-  auto chunkType = [&](size_t index) -> semir::TypeId {
-    CAbiClass kind = classes.Classes[index];
-    if (kind == CAbiClass::Integer) {
-      uint64_t bytes = info.Size - index * 8;
-      if (classes.Classes.size() > 1 && classes.Coverage[index] != 0)
-        bytes = std::min<uint64_t>(bytes, classes.Coverage[index]);
-      unsigned bits = static_cast<unsigned>(
-          std::max<uint64_t>(8, std::min<uint64_t>(64, bytes * 8)));
-      return Module.Types.addInteger(bits);
+  llvm::SmallVector<CAbiLeaf, 8> leaves;
+  bool leavesSupported = collectCAbiLeaves(canonical, 0, leaves);
+  if (target == CAbiTarget::AArch64) {
+    if (leavesSupported && !leaves.empty() && leaves.size() <= 4) {
+      bool homogeneous = true;
+      CXType element = clang_getCanonicalType(leaves[0].Type);
+      bool floating =
+          element.kind == CXType_Float || element.kind == CXType_Double;
+      for (const CAbiLeaf &leaf : leaves) {
+        CXType leafType = clang_getCanonicalType(leaf.Type);
+        if (!clang_equalTypes(leafType, element) ||
+            leaf.Type.kind != element.kind)
+          homogeneous = false;
+      }
+      uint64_t elementSize = static_cast<uint64_t>(
+          std::max<long long>(0, clang_Type_getSizeOf(element)));
+      if (floating && homogeneous && elementSize != 0 &&
+          info.Size == elementSize * leaves.size()) {
+        semir::TypeId elementType = convertCType(element);
+        semir::TypeId array = Module.Types.addArray(elementType, leaves.size());
+        info.ParamParts.push_back(CAbiPart{array, 0});
+        info.StorageSize =
+            std::max<uint64_t>(info.StorageSize, elementSize * leaves.size());
+        info.AlignStack = true;
+        if (isReturn)
+          info.AbiReturn = info.LogicalType;
+        return info;
+      }
     }
-    if (classes.DoubleCounts[index] != 0)
-      return doubleType;
-    if (classes.FloatCounts[index] >= 2)
-      return Module.Types.addVector(floatType, 2, false);
-    return floatType;
-  };
-
-  for (size_t i = 0; i != classes.Classes.size(); ++i)
-    info.AbiChunks.push_back(chunkType(i));
-  if (isReturn) {
-    if (info.AbiChunks.size() == 1)
-      info.AbiReturn = info.AbiChunks[0];
-    else
-      info.AbiReturn =
-          Module.Types.addStruct(info.AbiChunks, false, semir::NameId());
+    if (info.Size > 16) {
+      setMemoryAbi();
+      return info;
+    }
+    setIntegerCoercion(info.Size);
+    return info;
   }
+
+  if (target == CAbiTarget::RISCV64) {
+    bool hasFloating = false;
+    for (const CAbiLeaf &leaf : leaves) {
+      CXType leafType = clang_getCanonicalType(leaf.Type);
+      hasFloating |=
+          leafType.kind == CXType_Float || leafType.kind == CXType_Double;
+    }
+    if (leavesSupported && !leaves.empty() && leaves.size() <= 2 &&
+        hasFloating && info.Size <= 16) {
+      for (const CAbiLeaf &leaf : leaves) {
+        CAbiPart part{convertCType(leaf.Type), leaf.Offset};
+        info.ParamParts.push_back(part);
+        info.ReturnParts.push_back(part);
+        info.StorageSize =
+            std::max<uint64_t>(info.StorageSize, leaf.Offset + leaf.Size);
+      }
+      addStructReturn();
+      return info;
+    }
+    if (info.Size > 16) {
+      setMemoryAbi();
+      return info;
+    }
+    setIntegerCoercion(info.Size);
+    return info;
+  }
+
+  if (info.Size > 16) {
+    setMemoryAbi();
+    return info;
+  }
+  setIntegerCoercion(info.Size);
   return info;
 }
 
@@ -1990,13 +2213,13 @@ bool Sema::Impl::buildCAbiSource(semir::TypeId returnType,
       case 1:
         return "_Bool";
       case 8:
-        return "int8_t";
+        return "signed char";
       case 16:
-        return "int16_t";
+        return "short";
       case 32:
-        return "int32_t";
+        return "int";
       case 64:
-        return "int64_t";
+        return "long long";
       case 128:
         return "__int128";
       default:
@@ -2093,7 +2316,7 @@ bool Sema::Impl::buildCAbiSource(semir::TypeId returnType,
     return false;
   }
   signature += ");\n";
-  source = "#include <stdint.h>\n" + declarations + signature;
+  source = declarations + signature;
   return true;
 }
 
@@ -2253,7 +2476,8 @@ void Sema::Impl::createCExportWrapper(semir::FunctionId sourceId,
     else if (info.ByVal)
       abiParams.push_back(Module.Types.addPointer(info.LogicalType, 0));
     else
-      abiParams.append(info.AbiChunks.begin(), info.AbiChunks.end());
+      for (const CAbiPart &part : info.ParamParts)
+        abiParams.push_back(part.Type);
   }
   semir::TypeId abiReturn =
       returnAbi.Aggregate ? returnAbi.AbiReturn : returnAbi.LogicalType;
@@ -2308,8 +2532,13 @@ void Sema::Impl::createCExportWrapper(semir::FunctionId sourceId,
         static_cast<uint32_t>(std::max<uint64_t>(alignment, 1));
     return result.second;
   };
-  auto makeAggregateAlloca = [&](semir::TypeId logical, uint64_t alignment) {
-    return makeAlloca(logical, std::max<uint64_t>(alignment, 8));
+  auto makeAggregateAlloca = [&](semir::TypeId logical, uint64_t alignment,
+                                 uint64_t storageSize) {
+    if (storageSize <= getTypeSize(logical))
+      return makeAlloca(logical, std::max<uint64_t>(alignment, 8));
+    semir::TypeId byte = Module.Types.addInteger(8);
+    semir::TypeId storage = Module.Types.addArray(byte, storageSize);
+    return makeAlloca(storage, std::max<uint64_t>(alignment, 8));
   };
   auto store = [&](semir::ValueId value, semir::ValueId pointer) {
     addInstruction(semir::Opcode::Store, Module.VoidType, {value, pointer});
@@ -2353,13 +2582,16 @@ void Sema::Impl::createCExportWrapper(semir::FunctionId sourceId,
       addAttribute(abiIndex, semir::AttributeKind::Integer, "align",
                    semir::TypeId(), info.Align);
     }
+    if (info.AlignStack)
+      addAttribute(abiIndex, semir::AttributeKind::Integer, "alignstack",
+                   semir::TypeId(), 8);
     if (!info.Aggregate) {
       semir::AttributeId extension =
           makeCAbiExtensionAttribute(info.LogicalType);
       if (extension.isValid() && abiIndex < stored.ParamAttributes.size())
         stored.ParamAttributes[abiIndex].push_back(extension);
     }
-    abiIndex += info.Aggregate && !info.ByVal ? info.AbiChunks.size() : 1;
+    abiIndex += info.Aggregate && !info.ByVal ? info.ParamParts.size() : 1;
   }
   if (!returnAbi.Aggregate) {
     semir::AttributeId extension =
@@ -2381,9 +2613,11 @@ void Sema::Impl::createCExportWrapper(semir::FunctionId sourceId,
       ++abiIndex;
       continue;
     }
-    semir::ValueId memory = makeAggregateAlloca(info.LogicalType, info.Align);
-    for (size_t chunk = 0; chunk != info.AbiChunks.size(); ++chunk) {
-      semir::ValueId pointer = chunk == 0 ? memory : gep(memory, chunk * 8);
+    semir::ValueId memory =
+        makeAggregateAlloca(info.LogicalType, info.Align, info.StorageSize);
+    for (const CAbiPart &part : info.ParamParts) {
+      semir::ValueId pointer =
+          part.Offset == 0 ? memory : gep(memory, part.Offset);
       store(stored.Params[abiIndex++], pointer);
     }
     callArguments.push_back(load(info.LogicalType, memory));
@@ -2407,28 +2641,36 @@ void Sema::Impl::createCExportWrapper(semir::FunctionId sourceId,
     store(call.second, stored.Params[0]);
     returnVoid();
   } else if (returnAbi.Aggregate) {
-    semir::ValueId memory =
-        makeAggregateAlloca(returnAbi.LogicalType, returnAbi.Align);
-    store(call.second, memory);
-    if (returnAbi.AbiChunks.size() == 1) {
-      semir::ValueId result = load(returnAbi.AbiChunks[0], memory);
-      addInstruction(semir::Opcode::Ret, Module.VoidType, {result});
+    if (returnAbi.ReturnParts.empty()) {
+      addInstruction(semir::Opcode::Ret, Module.VoidType, {call.second});
     } else {
-      semir::ValueId aggregate = Module.Values.add(
-          semir::ValueKind::Constant, returnAbi.AbiReturn,
-          Module.Constants
-              .addSimple(semir::ConstantKind::Poison, returnAbi.AbiReturn)
-              .getRawEncoding());
-      for (size_t chunk = 0; chunk != returnAbi.AbiChunks.size(); ++chunk) {
-        semir::TypeId chunkType = returnAbi.AbiChunks[chunk];
-        semir::ValueId pointer = chunk == 0 ? memory : gep(memory, chunk * 8);
-        semir::ValueId element = load(chunkType, pointer);
-        aggregate =
-            addInstruction(semir::Opcode::InsertValue, returnAbi.AbiReturn,
-                           {aggregate, element}, static_cast<uint32_t>(chunk))
-                .second;
+      semir::ValueId memory = makeAggregateAlloca(
+          returnAbi.LogicalType, returnAbi.Align, returnAbi.StorageSize);
+      store(call.second, memory);
+      if (returnAbi.ReturnParts.size() == 1) {
+        const CAbiPart &part = returnAbi.ReturnParts[0];
+        semir::ValueId pointer =
+            part.Offset == 0 ? memory : gep(memory, part.Offset);
+        semir::ValueId result = load(part.Type, pointer);
+        addInstruction(semir::Opcode::Ret, Module.VoidType, {result});
+      } else {
+        semir::ValueId aggregate = Module.Values.add(
+            semir::ValueKind::Constant, returnAbi.AbiReturn,
+            Module.Constants
+                .addSimple(semir::ConstantKind::Poison, returnAbi.AbiReturn)
+                .getRawEncoding());
+        for (size_t index = 0; index != returnAbi.ReturnParts.size(); ++index) {
+          const CAbiPart &part = returnAbi.ReturnParts[index];
+          semir::ValueId pointer =
+              part.Offset == 0 ? memory : gep(memory, part.Offset);
+          semir::ValueId element = load(part.Type, pointer);
+          aggregate =
+              addInstruction(semir::Opcode::InsertValue, returnAbi.AbiReturn,
+                             {aggregate, element}, static_cast<uint32_t>(index))
+                  .second;
+        }
+        addInstruction(semir::Opcode::Ret, Module.VoidType, {aggregate});
       }
-      addInstruction(semir::Opcode::Ret, Module.VoidType, {aggregate});
     }
   } else if (Module.Types.get(logicalReturn).Kind == semir::TypeKind::Void) {
     returnVoid();
@@ -2552,8 +2794,13 @@ void Sema::Impl::createCAbiWrapper(semir::FunctionId realFunction,
         static_cast<uint32_t>(std::max<uint64_t>(alignment, 1));
     return result.second;
   };
-  auto makeAggregateAlloca = [&](semir::TypeId logical, uint64_t alignment) {
-    return makeAlloca(logical, std::max<uint64_t>(alignment, 8));
+  auto makeAggregateAlloca = [&](semir::TypeId logical, uint64_t alignment,
+                                 uint64_t storageSize) {
+    if (storageSize <= getTypeSize(logical))
+      return makeAlloca(logical, std::max<uint64_t>(alignment, 8));
+    semir::TypeId byte = Module.Types.addInteger(8);
+    semir::TypeId storage = Module.Types.addArray(byte, storageSize);
+    return makeAlloca(storage, std::max<uint64_t>(alignment, 8));
   };
   auto store = [&](semir::ValueId value, semir::ValueId pointer) {
     addInstruction(semir::Opcode::Store, Module.VoidType, {value, pointer});
@@ -2572,23 +2819,25 @@ void Sema::Impl::createCAbiWrapper(semir::FunctionId realFunction,
 
   llvm::SmallVector<semir::ValueId, 8> callArguments;
   if (returnAbi.SRet)
-    callArguments.push_back(
-        makeAggregateAlloca(returnAbi.LogicalType, returnAbi.Align));
+    callArguments.push_back(makeAggregateAlloca(
+        returnAbi.LogicalType, returnAbi.Align, returnAbi.StorageSize));
   for (size_t i = 0; i != logicalParams.size(); ++i) {
     const CAbiInfo &abi = parameterAbi[i];
     if (!abi.Aggregate) {
       callArguments.push_back(stored.Params[i]);
       continue;
     }
-    semir::ValueId memory = makeAggregateAlloca(abi.LogicalType, abi.Align);
+    semir::ValueId memory =
+        makeAggregateAlloca(abi.LogicalType, abi.Align, abi.StorageSize);
     store(stored.Params[i], memory);
     if (abi.ByVal) {
       callArguments.push_back(memory);
       continue;
     }
-    for (size_t chunk = 0; chunk != abi.AbiChunks.size(); ++chunk) {
-      semir::ValueId pointer = chunk == 0 ? memory : gep(memory, chunk * 8);
-      callArguments.push_back(load(abi.AbiChunks[chunk], pointer));
+    for (const CAbiPart &part : abi.ParamParts) {
+      semir::ValueId pointer =
+          part.Offset == 0 ? memory : gep(memory, part.Offset);
+      callArguments.push_back(load(part.Type, pointer));
     }
   }
 
@@ -2610,25 +2859,31 @@ void Sema::Impl::createCAbiWrapper(semir::FunctionId realFunction,
     semir::ValueId result = load(returnAbi.LogicalType, callArguments[0]);
     addInstruction(semir::Opcode::Ret, Module.VoidType, {result});
   } else if (returnAbi.Aggregate) {
-    semir::ValueId memory =
-        makeAggregateAlloca(returnAbi.LogicalType, returnAbi.Align);
-    if (returnAbi.AbiChunks.size() == 1) {
-      store(call.second, memory);
+    if (returnAbi.ReturnParts.empty()) {
+      addInstruction(semir::Opcode::Ret, Module.VoidType, {call.second});
     } else {
-      const semir::Type &returnType = Module.Types.get(returnAbi.AbiReturn);
-      llvm::ArrayRef<semir::TypeId> fields =
-          Module.Types.getTypeList(returnType.Data0, returnType.Data1);
-      for (size_t chunk = 0; chunk != fields.size(); ++chunk) {
-        semir::ValueId value =
-            addInstruction(semir::Opcode::ExtractValue, fields[chunk],
-                           {call.second}, static_cast<uint32_t>(chunk))
-                .second;
-        semir::ValueId pointer = chunk == 0 ? memory : gep(memory, chunk * 8);
-        store(value, pointer);
+      semir::ValueId memory = makeAggregateAlloca(
+          returnAbi.LogicalType, returnAbi.Align, returnAbi.StorageSize);
+      if (returnAbi.ReturnParts.size() == 1) {
+        const CAbiPart &part = returnAbi.ReturnParts[0];
+        semir::ValueId pointer =
+            part.Offset == 0 ? memory : gep(memory, part.Offset);
+        store(call.second, pointer);
+      } else {
+        for (size_t index = 0; index != returnAbi.ReturnParts.size(); ++index) {
+          const CAbiPart &part = returnAbi.ReturnParts[index];
+          semir::ValueId value =
+              addInstruction(semir::Opcode::ExtractValue, part.Type,
+                             {call.second}, static_cast<uint32_t>(index))
+                  .second;
+          semir::ValueId pointer =
+              part.Offset == 0 ? memory : gep(memory, part.Offset);
+          store(value, pointer);
+        }
       }
+      semir::ValueId result = load(returnAbi.LogicalType, memory);
+      addInstruction(semir::Opcode::Ret, Module.VoidType, {result});
     }
-    semir::ValueId result = load(returnAbi.LogicalType, memory);
-    addInstruction(semir::Opcode::Ret, Module.VoidType, {result});
   } else if (Module.Types.get(returnAbi.LogicalType).Kind ==
              semir::TypeKind::Void) {
     addInstruction(semir::Opcode::Ret, Module.VoidType, {});
@@ -2758,7 +3013,8 @@ void Sema::Impl::importCHeader(llvm::StringRef header,
         abiParams.push_back(
             context.Self->Module.Types.addPointer(info.LogicalType, 0));
       else
-        abiParams.append(info.AbiChunks.begin(), info.AbiChunks.end());
+        for (const CAbiPart &part : info.ParamParts)
+          abiParams.push_back(part.Type);
     }
     semir::TypeId abiReturn =
         returnAbi.Aggregate ? returnAbi.AbiReturn : returnAbi.LogicalType;
@@ -2809,8 +3065,15 @@ void Sema::Impl::importCHeader(llvm::StringRef header,
         align.Value = info.Align;
         addAttr(abiIndex, align);
       }
+      if (info.AlignStack) {
+        semir::Attribute alignStack;
+        alignStack.Kind = semir::AttributeKind::Integer;
+        alignStack.Name = context.Self->Module.Names.add("alignstack");
+        alignStack.Value = 8;
+        addAttr(abiIndex, alignStack);
+      }
       if (info.Aggregate && !info.ByVal)
-        abiIndex += info.AbiChunks.size();
+        abiIndex += info.ParamParts.size();
       else
         ++abiIndex;
     }

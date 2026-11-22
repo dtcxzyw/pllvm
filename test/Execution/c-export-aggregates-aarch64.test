@@ -1,0 +1,5 @@
+; REQUIRES: aarch64-qemu, aarch64-link
+; RUN: mkdir -p %t.dir
+; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-obj %S/c-export-aggregates.pll -o %t.dir/export.o --emit-header %t.dir/aggregate.h
+; RUN: %aarch64-gcc %S/../Inputs/c_export_aggregate_check.c -I%t.dir %t.dir/export.o -o %t.dir/caller
+; RUN: sh -c '%qemu-aarch64 -L %aarch64-sysroot %t.dir/caller; test $? -eq 47'

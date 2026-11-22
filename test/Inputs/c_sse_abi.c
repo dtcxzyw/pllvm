@@ -13,6 +13,10 @@ struct Double2 make_d2(double a, double b) {
   struct Double2 r = {a, b};
   return r;
 }
+struct Double4 make_d4(double a, double b, double c, double d) {
+  struct Double4 r = {a, b, c, d};
+  return r;
+}
 struct Mixed make_mixed(int a, double b) {
   struct Mixed r = {a, b};
   return r;
@@ -47,6 +51,7 @@ struct Bytes12 make_b12(unsigned char base) {
 float sum_f1(struct Float1 v) { return v.a; }
 float sum_f2(struct Float2 v) { return v.a + v.b; }
 double sum_d2(struct Double2 v) { return v.a + v.b; }
+double sum_d4(struct Double4 v) { return v.a + v.b + v.c + v.d; }
 double sum_mixed(struct Mixed v) { return v.a + v.b; }
 float sum_f3(struct Float3 v) { return v.a + v.b + v.c; }
 float sum_f4(struct Float4 v) { return v.a + v.b + v.c + v.d; }
