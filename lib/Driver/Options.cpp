@@ -123,6 +123,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
   options.TuneCPU = getValue(parsed, OPT_tune_cpu).str();
   options.ModulePath = getValue(parsed, OPT_module_path).str();
   options.OptLevel = getValue(parsed, OPT_opt_level).str();
+  options.CodegenUnits = getValue(parsed, OPT_codegen_units).str();
   options.LTO = getValue(parsed, OPT_lto).str();
   options.Strip = getValue(parsed, OPT_strip).str();
   options.DwarfVersion = getValue(parsed, OPT_dwarf_version).str();

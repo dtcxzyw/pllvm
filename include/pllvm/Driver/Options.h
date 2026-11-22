@@ -59,6 +59,7 @@ struct Options {
   std::string TuneCPU;
   std::string ModulePath;
   std::string OptLevel;
+  std::string CodegenUnits;
   std::string LTO;
   std::string Strip;
   std::string DwarfVersion;

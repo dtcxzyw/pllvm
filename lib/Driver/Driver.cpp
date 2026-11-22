@@ -47,6 +47,7 @@
 #include "llvm/Transforms/IPO/SampleProfile.h"
 #include "llvm/Transforms/Instrumentation/InstrProfiling.h"
 #include "llvm/Transforms/Instrumentation/PGOInstrumentation.h"
+#include "llvm/Transforms/Utils/SplitModule.h"
 
 #include <memory>
 #include <string>
@@ -1289,31 +1290,57 @@ int compileProgram(const Options &options, llvm::StringRef input) {
   // Executable: emit one object per module and let clang link them.
   bool lto =
       !options.LTO.empty() && options.LTO != "false" && options.LTO != "none";
+  unsigned codegenUnits = 1;
+  if (!options.CodegenUnits.empty())
+    llvm::StringRef(options.CodegenUnits).getAsInteger(10, codegenUnits);
+  if (codegenUnits == 0)
+    codegenUnits = 1;
+  if (lto)
+    codegenUnits = 1;
   for (auto &unitPtr : compiler.getUnits()) {
     ModuleUnit &unit = *unitPtr;
     if (!unit.ObjectPath.empty()) {
       objects.push_back(unit.ObjectPath);
       continue;
     }
-    llvm::SmallString<128> objectPath;
-    if (llvm::sys::fs::createTemporaryFile("pllvm", lto ? "bc" : "o",
-                                           objectPath)) {
-      llvm::errs() << "pllvm: cannot create temporary output file\n";
-      return 1;
-    }
     Options objectOptions = options;
     objectOptions.EmitObj = !lto;
     objectOptions.EmitAsm = false;
     objectOptions.EmitLLVM = lto;
     objectOptions.EmitLLVMText = false;
-    llvm::Error error = writeModule(*unit.LLVM, objectOptions, objectPath);
-    if (error) {
-      llvm::errs() << "pllvm: " << llvm::toString(std::move(error)) << '\n';
-      return 1;
+    auto writePartition = [&](llvm::Module &partition) -> bool {
+      llvm::SmallString<128> objectPath;
+      if (llvm::sys::fs::createTemporaryFile("pllvm", lto ? "bc" : "o",
+                                             objectPath)) {
+        llvm::errs() << "pllvm: cannot create temporary output file\n";
+        return false;
+      }
+      llvm::Error error = writeModule(partition, objectOptions, objectPath);
+      if (error) {
+        llvm::errs() << "pllvm: " << llvm::toString(std::move(error)) << '\n';
+        return false;
+      }
+      objects.push_back(objectPath.str().str());
+      temporaryObjects.push_back(objectPath.str().str());
+      return true;
+    };
+    if (codegenUnits > 1) {
+      bool failed = false;
+      llvm::SplitModule(
+          *unit.LLVM, codegenUnits,
+          [&](std::unique_ptr<llvm::Module> partition) {
+            if (!partition)
+              return;
+            if (!writePartition(*partition))
+              failed = true;
+          },
+          false, true);
+      if (failed)
+        return 1;
+      continue;
     }
-    unit.ObjectPath = objectPath.str().str();
-    objects.push_back(unit.ObjectPath);
-    temporaryObjects.push_back(unit.ObjectPath);
+    if (!writePartition(*unit.LLVM))
+      return 1;
   }
   int result = linkExecutable(objects, output, options);
   for (const std::string &object : temporaryObjects)
