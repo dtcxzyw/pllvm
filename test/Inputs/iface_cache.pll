@@ -1,0 +1,14 @@
+%Pair = type { i32, i64 }
+
+const $N = i64 7
+
+declare i32 @external(i32)
+
+@data = global i32 1
+
+define i32 @iface_value(i32 %x) #0 {
+entry:
+  ret i32 %x
+}
+
+attributes #0 = { nounwind "target-cpu"="generic" }

@@ -860,6 +860,30 @@ void Sema::Impl::run() {
       }
     }
   }
+
+  llvm::SmallVector<llvm::StringRef, 0> metaNames;
+  for (const auto &entry : Templates)
+    metaNames.push_back(entry.getKey());
+  llvm::sort(metaNames);
+  for (llvm::StringRef name : metaNames)
+    Module.MetaItems.push_back(
+        {Module.Names.add(name), semir::MetaItemKind::Template});
+  metaNames.clear();
+  for (const auto &entry : MetaFunctions)
+    if (entry.getValue().Tokens == &Parsed.Tokens)
+      metaNames.push_back(entry.getKey());
+  llvm::sort(metaNames);
+  for (llvm::StringRef name : metaNames)
+    Module.MetaItems.push_back(
+        {Module.Names.add(name), semir::MetaItemKind::MetaFunction});
+  metaNames.clear();
+  for (const auto &entry : ProcMacros)
+    if (entry.getValue().Tokens == &Parsed.Tokens)
+      metaNames.push_back(entry.getKey());
+  llvm::sort(metaNames);
+  for (llvm::StringRef name : metaNames)
+    Module.MetaItems.push_back(
+        {Module.Names.add(name), semir::MetaItemKind::ProcMacro});
 }
 
 void Sema::Impl::prepareTypes() {
@@ -880,6 +904,7 @@ void Sema::Impl::prepareTypes() {
     semir::NameId nameId = Module.Names.add(name);
     semir::TypeId typeId = Module.Types.addNamedStruct(nameId);
     NamedTypes[name] = typeId;
+    Module.ExportedTypes.push_back({nameId, typeId});
   }
 }
 
@@ -3242,6 +3267,7 @@ void Sema::Impl::parseConst(NodeId node) {
       value = Module.Constants.addInteger(type, result->sextOrTrunc(bits));
     }
     ConstValues[name] = ConstValue{type, value};
+    Module.ExportedConstants.push_back({Module.Names.add(name), type, value});
     return;
   }
   if (typeRecord.Kind == semir::TypeKind::Integer) {
@@ -3270,16 +3296,8 @@ void Sema::Impl::parseConst(NodeId node) {
     error(DiagnosticID::err_duplicate_definition, nameIndex, {name});
     return;
   }
-  if (!name.empty()) {
-    llvm::errs() << "CONST " << name
-                 << " kind=" << (int)Module.Constants.get(value).Kind << "\n";
-    if (Module.Constants.get(value).Kind == semir::ConstantKind::Integer) {
-      llvm::SmallString<32> text;
-      Module.Constants.getInteger(value).toString(text, 10, false);
-      llvm::errs() << "  value=" << text << "\n";
-    }
-  }
   ConstValues[name] = ConstValue{type, value};
+  Module.ExportedConstants.push_back({Module.Names.add(name), type, value});
 }
 
 llvm::APInt Sema::Impl::parseMetaIntExpr(Cursor &cursor, unsigned width,

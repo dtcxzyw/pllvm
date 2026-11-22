@@ -103,10 +103,13 @@ are mangled.
 
 ## Interfaces
 
-A module interface contains its format and version header, module path,
-target triple, configuration flags, mangling version, target attributes for
-visible non-external functions, visible names and their link names, external
-declarations, meta items, and evaluated constants.
+A module interface records the format and version, module path, target triple,
+data layout, configuration flags, and mangling version. It contains named type
+definitions, meta items, evaluated constants, visible and declared functions and
+globals, and attribute records. Attribute records cover function, return,
+parameter, and global attributes, including target and extension attributes.
+Declarations remain available for type information but are not re-exported by
+importers.
 
 The baseline implementation parses the imported source's top level and extracts
 the interface without emitting code. A `.plli` cache may be written to avoid

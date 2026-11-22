@@ -89,16 +89,105 @@ TEST(SemIR, BlocksAndFunctions) {
 
 TEST(SemIR, InterfaceVersionCompatibility) {
   std::string header =
-      "pllvm-interface 1\nmodule foo\ntarget x86_64\nconfig fast\nmangling 1\n";
-  EXPECT_TRUE(interfaceIsCompatible(header, "x86_64", "fast"));
-  EXPECT_FALSE(interfaceIsCompatible(header, "aarch64", "fast"));
-  EXPECT_FALSE(interfaceIsCompatible(header, "x86_64", "slow"));
-  EXPECT_FALSE(interfaceIsCompatible("pllvm-interface 2", "x86_64", "fast"));
+      "pllvm-interface 1\nmodule foo\ntarget x86_64\ndatalayout dl\n"
+      "config fast\nmangling 1\n";
+  EXPECT_TRUE(interfaceIsCompatible(header, "x86_64", "dl", "fast"));
+  EXPECT_FALSE(interfaceIsCompatible(header, "aarch64", "dl", "fast"));
+  EXPECT_FALSE(interfaceIsCompatible(header, "x86_64", "other", "fast"));
+  EXPECT_FALSE(interfaceIsCompatible(header, "x86_64", "dl", "slow"));
+  EXPECT_FALSE(
+      interfaceIsCompatible("pllvm-interface 2", "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(
-      "pllvm-interface 1\nmodule foo\ntarget x86_64\nconfig fast\n", "x86_64",
-      "fast"));
+      "pllvm-interface 1\nmodule foo\ntarget x86_64\ndatalayout dl\n"
+      "config fast\n",
+      "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(
-      "pllvm-interface 1\nmodule foo\ntarget x86_64\nconfig fast\n"
-      "mangling 2\n",
-      "x86_64", "fast"));
+      "pllvm-interface 1\nmodule foo\ntarget x86_64\ndatalayout dl\n"
+      "config fast\nmangling 2\n",
+      "x86_64", "dl", "fast"));
+}
+
+TEST(SemIR, InterfaceRoundTripsVisibleFacts) {
+  Module module;
+  TypeId i32 = module.Types.addInteger(32);
+  TypeId i64 = module.Types.addInteger(64);
+  NameId pairName = module.Names.add("Pair");
+  TypeId pair = module.Types.addNamedStruct(pairName);
+  module.Types.setStructBody(pair, {i32, i64}, false);
+  module.ExportedTypes.push_back({pairName, pair});
+
+  ConstantId seven = module.Constants.addInteger(i64, llvm::APInt(64, 7));
+  module.ExportedConstants.push_back({module.Names.add("N"), i64, seven});
+
+  TypeId functionType = module.Types.addFunction(i32, {i32}, false);
+  NameId visibleName = module.Names.add("visible");
+  Function visible;
+  visible.Name = visibleName;
+  visible.Type = functionType;
+  Attribute nounwind;
+  nounwind.Kind = AttributeKind::Enum;
+  nounwind.Name = module.Names.add("nounwind");
+  visible.Attributes.push_back(module.Attributes.add(nounwind));
+  module.Functions.push_back(visible);
+
+  NameId externalName = module.Names.add("external");
+  Function external;
+  external.Name = externalName;
+  external.Type = functionType;
+  external.IsDeclaration = true;
+  external.IsExternal = true;
+  module.Functions.push_back(external);
+
+  NameId dataName = module.Names.add("data");
+  Global data;
+  data.Name = dataName;
+  data.Type = i32;
+  data.Init = module.Constants.addSimple(ConstantKind::Zero, i32);
+  module.Globals.push_back(data);
+
+  module.MetaItems.push_back({module.Names.add("id"), MetaItemKind::Template});
+  module.DataLayout = "dl";
+  module.ModulePath = "facts";
+  module.TargetTriple = "x86_64";
+  module.Configuration = "cfg";
+
+  std::string text;
+  llvm::raw_string_ostream os(text);
+  writeInterface(module, "facts", "x86_64", "dl", "cfg", os);
+  os.flush();
+  EXPECT_NE(text.find("type Pair {i32,i64,}"), std::string::npos);
+  EXPECT_NE(text.find("constant N i64 i64:7"), std::string::npos);
+  EXPECT_NE(text.find("declare function external"), std::string::npos);
+  EXPECT_NE(text.find("attr function visible function e nounwind"),
+            std::string::npos);
+  EXPECT_NE(text.find("mangling 1"), std::string::npos);
+
+  auto parsedOrErr = readInterface(text);
+  if (!parsedOrErr) {
+    ADD_FAILURE() << llvm::toString(parsedOrErr.takeError());
+    return;
+  }
+  const Module &parsed = **parsedOrErr;
+  EXPECT_EQ(parsed.ModulePath, "facts");
+  EXPECT_EQ(parsed.TargetTriple, "x86_64");
+  EXPECT_EQ(parsed.DataLayout, "dl");
+  EXPECT_EQ(parsed.Configuration, "cfg");
+  ASSERT_EQ(parsed.ExportedTypes.size(), 1u);
+  EXPECT_EQ(parsed.Names.get(parsed.ExportedTypes[0].Name), "Pair");
+  EXPECT_EQ(parsed.Types.get(parsed.ExportedTypes[0].Type).Kind,
+            TypeKind::Struct);
+  ASSERT_EQ(parsed.ExportedConstants.size(), 1u);
+  EXPECT_EQ(parsed.Names.get(parsed.ExportedConstants[0].Name), "N");
+  EXPECT_EQ(parsed.Constants.getInteger(parsed.ExportedConstants[0].Value),
+            llvm::APInt(64, 7));
+  ASSERT_EQ(parsed.Functions.size(), 2u);
+  EXPECT_TRUE(parsed.Functions[1].IsDeclaration);
+  ASSERT_EQ(parsed.Functions[0].Attributes.size(), 1u);
+  EXPECT_EQ(parsed.Names.get(
+                parsed.Attributes.get(parsed.Functions[0].Attributes[0]).Name),
+            "nounwind");
+  ASSERT_EQ(parsed.Globals.size(), 1u);
+  EXPECT_EQ(parsed.Names.get(parsed.Globals[0].Name), "data");
+  ASSERT_EQ(parsed.MetaItems.size(), 1u);
+  EXPECT_EQ(parsed.MetaItems[0].Kind, MetaItemKind::Template);
 }

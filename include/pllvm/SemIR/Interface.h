@@ -17,13 +17,14 @@ inline constexpr unsigned InterfaceVersion = 1;
 /// and records the module path, target, and configuration so stale caches can
 /// be rejected before use.
 void writeInterface(const Module &module, llvm::StringRef modulePath,
-                    llvm::StringRef target, llvm::StringRef configuration,
-                    llvm::raw_ostream &os);
+                    llvm::StringRef target, llvm::StringRef dataLayout,
+                    llvm::StringRef configuration, llvm::raw_ostream &os);
 
 /// Returns true when the header names the supported format and matching
 /// target/configuration. A missing or mismatched cache must fall back to the
 /// source.
 bool interfaceIsCompatible(llvm::StringRef header, llvm::StringRef target,
+                           llvm::StringRef dataLayout,
                            llvm::StringRef configuration);
 
 /// Parses a versioned interface into a declaration-only SemIR module.

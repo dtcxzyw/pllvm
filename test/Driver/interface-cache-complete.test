@@ -1,0 +1,14 @@
+; RUN: rm -rf %t.cache
+; RUN: %pllvm %s -I %S/../Inputs --cache-dir %t.cache -o %t.first
+; RUN: %pllvm -v %s -I %S/../Inputs --cache-dir %t.cache -o %t.second 2>&1 | %FileCheck %s --check-prefix=CACHE
+; RUN: %t.second
+; CACHE: cache hit for
+; CHECK-NOT: unsupported
+
+import iface_cache
+
+define i32 @main() {
+entry:
+  %r = call i32 @iface_value(i32 0)
+  ret i32 %r
+}

@@ -705,7 +705,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
         if (target.empty())
           target = llvm::sys::getDefaultTargetTriple();
         llvm::StringRef text = (*bufferOrErr)->getBuffer();
-        if (semir::interfaceIsCompatible(text, target, cacheConfiguration())) {
+        if (semir::interfaceIsCompatible(text, target, DataLayout,
+                                         cacheConfiguration())) {
           auto interfaceOrErr = semir::readInterface(text);
           if (interfaceOrErr) {
             unit.Interface = std::move(*interfaceOrErr);
@@ -840,6 +841,10 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     return nullptr;
   }
   unit.Interface = std::make_unique<semir::Module>(std::move(*semaResult));
+  unit.Interface->ModulePath = modulePathText;
+  unit.Interface->TargetTriple = targetTriple;
+  unit.Interface->DataLayout = DataLayout;
+  unit.Interface->Configuration = cacheConfiguration();
   unit.CompileTimeExports = sema.takeMetaExports();
 
   LoweringOptions loweringOptions;
@@ -934,7 +939,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
         if (target.empty())
           target = llvm::sys::getDefaultTargetTriple();
         semir::writeInterface(*unit.Interface, unit.ModulePath, target,
-                              cacheConfiguration(), interfaceStream);
+                              DataLayout, cacheConfiguration(),
+                              interfaceStream);
       }
     }
     llvm::SmallString<256> objectPath =
@@ -993,6 +999,7 @@ int compileProgram(const Options &options, llvm::StringRef input) {
   }
   std::string dataLayout =
       (*machineOrErr)->createDataLayout().getStringRepresentation();
+  std::string interfaceDataLayout = dataLayout;
   ModuleCompiler compiler(options, sourceManager, diagnostics,
                           std::move(dataLayout));
   std::string modulePath = options.ModulePath;
@@ -1025,23 +1032,39 @@ int compileProgram(const Options &options, llvm::StringRef input) {
     }
     const semir::Module &interface = *mainUnit->Interface;
     llvm::outs() << "module " << modulePath << "\n";
+    for (const semir::ExportedType &type : interface.ExportedTypes)
+      llvm::outs() << "type " << interface.Names.get(type.Name) << "\n";
+    for (const semir::ExportedConstant &constant : interface.ExportedConstants)
+      llvm::outs() << "constant " << interface.Names.get(constant.Name) << "\n";
+    for (const semir::MetaItem &item : interface.MetaItems) {
+      llvm::StringRef kind = "function";
+      if (item.Kind == semir::MetaItemKind::Template)
+        kind = "template";
+      else if (item.Kind == semir::MetaItemKind::ProcMacro)
+        kind = "proc_macro";
+      llvm::outs() << "meta " << kind << " " << interface.Names.get(item.Name)
+                   << "\n";
+    }
     for (const semir::Function &function : interface.Functions) {
-      if (function.IsDeclaration || function.Link == semir::Linkage::Internal ||
+      if (function.Link == semir::Linkage::Internal ||
           function.Link == semir::Linkage::Private)
         continue;
       std::string name = interface.Names.get(function.Name).str();
       if (options.Demangle)
         name = demangle(name);
-      llvm::outs() << "function " << name << "\n";
+      llvm::outs() << (function.IsDeclaration ? "declare function "
+                                              : "function ")
+                   << name << "\n";
     }
     for (const semir::Global &global : interface.Globals) {
-      if (global.IsDeclaration || global.Link == semir::Linkage::Internal ||
+      if (global.Link == semir::Linkage::Internal ||
           global.Link == semir::Linkage::Private)
         continue;
       std::string name = interface.Names.get(global.Name).str();
       if (options.Demangle)
         name = demangle(name);
-      llvm::outs() << "global " << name << "\n";
+      llvm::outs() << (global.IsDeclaration ? "declare global " : "global ")
+                   << name << "\n";
     }
     return 0;
   }
@@ -1089,7 +1112,7 @@ int compileProgram(const Options &options, llvm::StringRef input) {
     if (interfaceTarget.empty())
       interfaceTarget = llvm::sys::getDefaultTargetTriple();
     semir::writeInterface(*mainUnit->Interface, modulePath, interfaceTarget,
-                          configuration, interfaceStream);
+                          interfaceDataLayout, configuration, interfaceStream);
   }
 
   std::string output = defaultOutputPath(input, options);

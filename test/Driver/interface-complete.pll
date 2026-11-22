@@ -1,0 +1,63 @@
+; RUN: %pllvm --emit-obj %s -o %t.o --emit-interface %t.plli
+; RUN: %FileCheck %s --input-file=%t.plli
+; RUN: %pllvm iface dump %t.plli | %FileCheck %s --check-prefix=DUMP
+; RUN: %pllvm iface dump %s | %FileCheck %s --check-prefix=SOURCE
+; CHECK: pllvm-interface 1
+; CHECK: module interface-complete
+; CHECK: target x86_64
+; CHECK: datalayout e-
+; CHECK: mangling 1
+; CHECK: type Pair {i32,i64,}
+; CHECK: meta template id
+; CHECK: meta function helper
+; CHECK: meta proc_macro macro1
+; CHECK: constant N i64 i64:7
+; CHECK: constant PI f3 d64:3FF8000000000000
+; CHECK: constant NAME a4_i8 s61626300
+; CHECK: declare function external Fi32(i32,)
+; CHECK: function visible Fi32(i32,)
+; CHECK: global data i32
+; CHECK: attr function visible function e nounwind
+; DUMP: type Pair
+; DUMP: meta template id
+; DUMP: constant N
+; DUMP: declare function external
+; DUMP: function visible
+; SOURCE: type Pair
+; SOURCE: constant N
+; SOURCE: meta template id
+; SOURCE: declare function external
+; SOURCE: function visible
+
+%Pair = type { i32, i64 }
+
+const $N = i64 7
+const $PI = double 1.500000e+00
+const $NAME = [4 x i8] c"abc\00"
+
+declare i32 @external(i32)
+
+meta define i64 @helper() {
+entry:
+  ret i64 1
+}
+
+proc_macro define void @macro1() {
+entry:
+  ret void
+}
+
+template define T @id<T>(T %x) {
+entry:
+  ret T %x
+}
+
+@data = global i32 1
+@hidden = internal global i32 2
+
+define i32 @visible(i32 %x) #0 {
+entry:
+  ret i32 %x
+}
+
+attributes #0 = { nounwind }

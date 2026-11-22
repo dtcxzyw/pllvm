@@ -325,6 +325,28 @@ struct Comdat {
   NameId Kind;
 };
 
+struct ExportedType {
+  NameId Name;
+  TypeId Type;
+};
+
+struct ExportedConstant {
+  NameId Name;
+  TypeId Type;
+  ConstantId Value;
+};
+
+enum class MetaItemKind : uint8_t {
+  MetaFunction,
+  Template,
+  ProcMacro,
+};
+
+struct MetaItem {
+  NameId Name;
+  MetaItemKind Kind = MetaItemKind::MetaFunction;
+};
+
 enum class ConstantKind : uint8_t {
   Integer,
   Float,
@@ -547,6 +569,9 @@ struct Module {
   llvm::SmallVector<Global, 0> Globals;
   llvm::SmallVector<Alias, 0> Aliases;
   llvm::SmallVector<Comdat, 0> Comdats;
+  llvm::SmallVector<ExportedType, 0> ExportedTypes;
+  llvm::SmallVector<ExportedConstant, 0> ExportedConstants;
+  llvm::SmallVector<MetaItem, 0> MetaItems;
   llvm::SmallVector<NameId, 0> ModuleAsm;
   TypeId VoidType;
   TypeId LabelType;
@@ -554,6 +579,10 @@ struct Module {
   TypeId MetadataType;
   uint32_t SourceFileId = 0;
   std::string SourceFilename;
+  std::string ModulePath;
+  std::string TargetTriple;
+  std::string DataLayout;
+  std::string Configuration;
   std::string CHeaderName;
   llvm::SmallVector<NameId, 0> CIncludes;
   llvm::SmallVector<std::string, 0> CDeclarations;
