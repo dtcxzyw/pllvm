@@ -1,5 +1,60 @@
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm --dump-parse-tree %s | %FileCheck %s --check-prefix=TREE
+; RUN: %pllvm --dump-semir %s | %FileCheck %s --check-prefix=SEMIR
+; TREE-DAG: FunctionDefinition
+; TREE-DAG: BasicBlock 'entry'
+; TREE-DAG: Instruction
+; TREE-DAG: Terminator
+; SEMIR-DAG: Add operands=2
+; SEMIR-DAG: Sub operands=2
+; SEMIR-DAG: Mul operands=2
+; SEMIR-DAG: SDiv operands=2
+; SEMIR-DAG: UDiv operands=2
+; SEMIR-DAG: SRem operands=2
+; SEMIR-DAG: URem operands=2
+; SEMIR-DAG: Shl operands=2
+; SEMIR-DAG: LShr operands=2
+; SEMIR-DAG: AShr operands=2
+; SEMIR-DAG: And operands=2
+; SEMIR-DAG: Or operands=2
+; SEMIR-DAG: Xor operands=2
+; SEMIR-DAG: FAdd operands=2
+; SEMIR-DAG: FSub operands=2
+; SEMIR-DAG: FMul operands=2
+; SEMIR-DAG: FDiv operands=2
+; SEMIR-DAG: FRem operands=2
+; SEMIR-DAG: FNeg operands=1
+; SEMIR-DAG: ICmp operands=2
+; SEMIR-DAG: FCmp operands=2
+; SEMIR-DAG: ZExt operands=1
+; SEMIR-DAG: SExt operands=1
+; SEMIR-DAG: Trunc operands=1
+; SEMIR-DAG: FPExt operands=1
+; SEMIR-DAG: FPTrunc operands=1
+; SEMIR-DAG: FPToUI operands=1
+; SEMIR-DAG: FPToSI operands=1
+; SEMIR-DAG: UIToFP operands=1
+; SEMIR-DAG: SIToFP operands=1
+; SEMIR-DAG: PtrToInt operands=1
+; SEMIR-DAG: IntToPtr operands=1
+; SEMIR-DAG: BitCast operands=1
+; SEMIR-DAG: AddrSpaceCast operands=1
+; SEMIR-DAG: Alloca operands=0
+; SEMIR-DAG: Load operands=1
+; SEMIR-DAG: Store operands=2
+; SEMIR-DAG: GetElementPtr operands=2
+; SEMIR-DAG: ExtractElement operands=2
+; SEMIR-DAG: InsertElement operands=3
+; SEMIR-DAG: ShuffleVector operands=3
+; SEMIR-DAG: ExtractValue operands=1
+; SEMIR-DAG: InsertValue operands=2
+; SEMIR-DAG: Freeze operands=1
+; SEMIR-DAG: Phi operands=4
+; SEMIR-DAG: Select operands=3
+; SEMIR-DAG: Switch operands=4
+; SEMIR-DAG: IndirectBr operands=2
+; SEMIR-DAG: Unreachable operands=0
 ; CHECK-DAG: add i32
 ; CHECK-DAG: sub i32
 ; CHECK-DAG: mul i32
