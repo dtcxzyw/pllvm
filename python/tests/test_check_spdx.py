@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: Apache-2.0
 """Tests for the SPDX header checker."""
 
 from __future__ import annotations
@@ -29,30 +28,28 @@ def test_accepts_cpp_header(tmp_path: Path) -> None:
     assert run(source).returncode == 0
 
 
-def test_accepts_hash_header(tmp_path: Path) -> None:
-    source = write(tmp_path / "CMakeLists.txt", f"# {HEADER}\nproject(x)\n")
-    assert run(source).returncode == 0
-
-
-def test_accepts_shebang_after_first_line(tmp_path: Path) -> None:
-    source = write(tmp_path / "script.sh", f"#!/bin/sh\n# {HEADER}\nexit 0\n")
+def test_accepts_c_header(tmp_path: Path) -> None:
+    source = write(tmp_path / "a.h", f"// {HEADER}\n#pragma once\n")
     assert run(source).returncode == 0
 
 
 def test_rejects_missing_header(tmp_path: Path) -> None:
-    source = write(tmp_path / "a.py", "print('hello')\n")
+    source = write(tmp_path / "a.cpp", "int main() { return 0; }\n")
     result = run(source)
     assert result.returncode == 1
-    assert "expected '# SPDX-License-Identifier: Apache-2.0'" in result.stderr
+    assert "expected '// SPDX-License-Identifier: Apache-2.0'" in result.stderr
 
 
 def test_rejects_wrong_license(tmp_path: Path) -> None:
-    source = write(tmp_path / "a.c", "// SPDX-License-Identifier: MIT\n")
+    source = write(tmp_path / "a.cpp", "// SPDX-License-Identifier: MIT\n")
     result = run(source)
     assert result.returncode == 1
     assert "Apache-2.0" in result.stderr
 
 
-def test_skips_non_source(tmp_path: Path) -> None:
-    source = write(tmp_path / "README.md", "# Documentation\n")
-    assert run(source).returncode == 0
+def test_skips_non_cpp_sources(tmp_path: Path) -> None:
+    cmake = write(tmp_path / "CMakeLists.txt", "# no SPDX header\n")
+    python = write(tmp_path / "a.py", "print('hello')\n")
+    shell = write(tmp_path / "a.sh", "#!/bin/sh\n")
+    markdown = write(tmp_path / "README.md", "# Documentation\n")
+    assert run(cmake, python, shell, markdown).returncode == 0

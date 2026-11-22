@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: Apache-2.0
 FROM ubuntu:26.04
 
 RUN apt-get update && apt-get install -y \

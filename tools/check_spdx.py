@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
-"""Check the SPDX license header at the top of every source file."""
+"""Check the SPDX license header at the top of C and C++ source files."""
 
 from __future__ import annotations
 
@@ -12,41 +11,11 @@ SPDX = "SPDX-License-Identifier: Apache-2.0"
 
 SKIP_DIRS = {".git", ".venv", "build", "node_modules", "third_party", "work"}
 
-HASH_SUFFIXES = {
-    ".cmake",
-    ".py",
-    ".sh",
-    ".test",
-    ".toml",
-    ".yaml",
-    ".yml",
-}
-SLASH_SUFFIXES = {
-    ".c",
-    ".cc",
-    ".cpp",
-    ".cxx",
-    ".def",
-    ".h",
-    ".hh",
-    ".hpp",
-    ".hxx",
-    ".inc",
-    ".td",
-}
-HASH_NAMES = {"CMakeLists.txt", "Dockerfile"}
+CPP_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
 
 
-def source_prefix(path: Path) -> str | None:
-    """Return the comment prefix for a source file, or None for other files."""
-    if path.name in HASH_NAMES or path.name.endswith(".py.in"):
-        return "#"
-    suffix = path.suffix
-    if suffix in HASH_SUFFIXES:
-        return "#"
-    if suffix in SLASH_SUFFIXES:
-        return "//"
-    return None
+def is_cpp_source(path: Path) -> bool:
+    return path.suffix in CPP_SUFFIXES
 
 
 def skipped(path: Path) -> bool:
@@ -54,8 +23,7 @@ def skipped(path: Path) -> bool:
 
 
 def check_file(path: Path) -> str | None:
-    prefix = source_prefix(path)
-    if prefix is None or skipped(path) or not path.is_file():
+    if not is_cpp_source(path) or skipped(path) or not path.is_file():
         return None
 
     try:
@@ -63,15 +31,11 @@ def check_file(path: Path) -> str | None:
     except UnicodeDecodeError:
         return f"{path}: not valid UTF-8"
 
-    line_number = 1
-    if prefix == "#" and lines and lines[0].startswith("#!"):
-        line_number = 2
-
-    expected = f"{prefix} {SPDX}"
-    actual = lines[line_number - 1].rstrip() if len(lines) >= line_number else ""
+    expected = f"// {SPDX}"
+    actual = lines[0].rstrip() if lines else ""
     if actual == expected:
         return None
-    return f"{path}:{line_number}: expected {expected!r}"
+    return f"{path}:1: expected {expected!r}"
 
 
 def check_paths(paths: list[Path]) -> list[str]:
@@ -107,7 +71,8 @@ def main(argv: list[str]) -> int:
         print(error, file=sys.stderr)
     if errors:
         print(
-            f"check-spdx: {len(errors)} file(s) missing the Apache-2.0 SPDX header",
+            f"check-spdx: {len(errors)} C/C++ file(s) missing the Apache-2.0 "
+            "SPDX header",
             file=sys.stderr,
         )
         return 1

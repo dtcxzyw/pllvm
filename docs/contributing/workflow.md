@@ -48,8 +48,8 @@ uv run pre-commit install
 
 Hooks include clang-format, the SPDX header check, and repository hygiene
 checks. The SPDX check requires `SPDX-License-Identifier: Apache-2.0` on the
-first line of each source file; a file with a shebang puts it on the second
-line. Run the hooks on all files before a commit:
+first line of each C or C++ source or header file. Run the hooks on all files
+before a commit:
 
 ```sh
 uv run pre-commit run --all-files
