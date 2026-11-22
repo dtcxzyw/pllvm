@@ -3,6 +3,7 @@ add_library(pllvmParse STATIC
   Macros.cpp
   Lexer.cpp
   Parser.cpp
-  Parse.cpp)
+  Parse.cpp
+  SyntaxBuilder.cpp)
 target_include_directories(pllvmParse PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_link_libraries(pllvmParse PUBLIC pllvmSyntax pllvmSupport LLVM)
