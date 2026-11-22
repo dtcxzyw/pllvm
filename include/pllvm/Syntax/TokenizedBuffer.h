@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef PLLVM_SYNTAX_TOKENIZEDBUFFER_H
+#define PLLVM_SYNTAX_TOKENIZEDBUFFER_H
+
+#include "pllvm/Support/SourceManager.h"
+#include "pllvm/Syntax/TokenKinds.h"
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
+
+#include <cstdint>
+
+namespace pllvm {
+
+class TokenIndex {
+public:
+  constexpr TokenIndex() = default;
+  explicit constexpr TokenIndex(uint32_t index) : Index(index) {}
+
+  uint32_t getRawEncoding() const { return Index; }
+  bool isValid() const { return Index != InvalidIndex; }
+
+  friend bool operator==(TokenIndex lhs, TokenIndex rhs) {
+    return lhs.Index == rhs.Index;
+  }
+  friend bool operator!=(TokenIndex lhs, TokenIndex rhs) {
+    return !(lhs == rhs);
+  }
+  friend bool operator<(TokenIndex lhs, TokenIndex rhs) {
+    return lhs.Index < rhs.Index;
+  }
+
+  static constexpr uint32_t InvalidIndex = ~0u;
+
+private:
+  uint32_t Index = InvalidIndex;
+};
+
+/// One lexical token. The spelling is a view into the owning source buffer.
+struct Token {
+  TokenKind Kind = TokenKind::Eof;
+  uint32_t Offset = 0;
+  uint32_t Length = 0;
+
+  bool is(TokenKind kind) const { return Kind == kind; }
+};
+
+/// A dense token array for one source buffer. Comments and whitespace are not
+/// tokens.
+class TokenizedBuffer {
+public:
+  TokenizedBuffer(SourceManager &sourceManager, FileID file,
+                  llvm::SmallVector<Token, 0> tokens)
+      : SourceManagerRef(&sourceManager), File(file),
+        Tokens(std::move(tokens)) {}
+
+  FileID getFileID() const { return File; }
+  const SourceManager &getSourceManager() const { return *SourceManagerRef; }
+  llvm::ArrayRef<Token> getTokens() const { return Tokens; }
+  size_t size() const { return Tokens.size(); }
+  bool empty() const { return Tokens.empty(); }
+
+  const Token &getToken(TokenIndex index) const {
+    return Tokens[index.getRawEncoding()];
+  }
+  llvm::StringRef getSpelling(TokenIndex index) const {
+    const Token &token = getToken(index);
+    return SourceManagerRef->getBuffer(File).substr(token.Offset, token.Length);
+  }
+  llvm::StringRef getSpelling(const Token &token) const {
+    return SourceManagerRef->getBuffer(File).substr(token.Offset, token.Length);
+  }
+  SourceLocation getLocation(TokenIndex index) const {
+    return SourceManagerRef->getLocation(File, getToken(index).Offset);
+  }
+  SourceRange getRange(TokenIndex index) const {
+    const Token &token = getToken(index);
+    return SourceManagerRef->getRange(File, token.Offset,
+                                      token.Offset + token.Length);
+  }
+  SourceRange getRange(TokenIndex begin, TokenIndex end) const {
+    const Token &first = getToken(begin);
+    const Token &last = getToken(end);
+    return SourceManagerRef->getRange(File, first.Offset,
+                                      last.Offset + last.Length);
+  }
+
+  TokenIndex getEofIndex() const {
+    return TokenIndex(static_cast<uint32_t>(Tokens.size() - 1));
+  }
+
+private:
+  SourceManager *SourceManagerRef;
+  FileID File;
+  llvm::SmallVector<Token, 0> Tokens;
+};
+
+} // namespace pllvm
+
+#endif // PLLVM_SYNTAX_TOKENIZEDBUFFER_H

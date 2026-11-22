@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "pllvm/Driver/Options.h"
+
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/Option/Arg.h"
+#include "llvm/Option/ArgList.h"
+#include "llvm/Option/OptTable.h"
+#include "llvm/Option/Option.h"
+#include "llvm/Support/Error.h"
+#include "llvm/Support/raw_ostream.h"
+
+namespace pllvm {
+
+namespace {
+
+using namespace llvm::opt;
+
+#define OPTTABLE_CODE
+#include "Options.inc"
+#undef OPTTABLE_CODE
+
+enum OptionID : unsigned {
+  OPT_INVALID = 0,
+#define OPTION(PREFIX, NAME, ID, KIND, GROUP, ALIAS, ALIASARGS, FLAGS, VIS,    \
+               ...)                                                            \
+  OPT_##ID,
+#include "Options.inc"
+#undef OPTION
+  OPT_LAST
+};
+
+class PlLvmOptTable : public llvm::opt::OptTable {
+public:
+  explicit PlLvmOptTable(const Tables &tables) : OptTable(tables) {}
+};
+
+const llvm::opt::OptTable &getOptionTable() {
+  static PlLvmOptTable table(optionTables());
+  return table;
+}
+
+llvm::StringRef getValue(const llvm::opt::InputArgList &args,
+                         llvm::opt::OptSpecifier id) {
+  if (const llvm::opt::Arg *arg = args.getLastArg(id))
+    return arg->getValue();
+  return {};
+}
+
+bool hasArg(const llvm::opt::InputArgList &args, llvm::opt::OptSpecifier id) {
+  return args.hasArg(id);
+}
+
+} // namespace
+
+llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
+                                       llvm::StringRef programName) {
+  const llvm::opt::OptTable &table = getOptionTable();
+  unsigned missingIndex = 0;
+  unsigned missingCount = 0;
+  llvm::opt::InputArgList parsed =
+      table.ParseArgs(args, missingIndex, missingCount);
+  if (missingCount) {
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(), "%s: missing argument for option '%s'",
+        programName.str().c_str(), args[missingIndex]);
+  }
+
+  for (const llvm::opt::Arg *arg : parsed) {
+    if (arg->getOption().getID() == OPT_UNKNOWN) {
+      return llvm::createStringError(
+          llvm::inconvertibleErrorCode(), "%s: unknown argument '%s'",
+          programName.str().c_str(), arg->getSpelling().str().c_str());
+    }
+  }
+
+  Options options;
+  options.Help = hasArg(parsed, OPT_help);
+  options.HelpHidden = hasArg(parsed, OPT_help_hidden);
+  options.Version = hasArg(parsed, OPT_version);
+  options.Compile = hasArg(parsed, OPT_compile);
+  options.Demangle = hasArg(parsed, OPT_demangle);
+  options.EmitLLVM = hasArg(parsed, OPT_emit_llvm);
+  options.EmitLLVMText = hasArg(parsed, OPT_emit_llvm_text);
+  options.DumpParseTree = hasArg(parsed, OPT_dump_parse_tree);
+  options.DumpSemIR = hasArg(parsed, OPT_dump_semir);
+  options.EmitAsm = hasArg(parsed, OPT_emit_asm) || hasArg(parsed, OPT_S);
+  options.EmitObj = hasArg(parsed, OPT_emit_obj) || hasArg(parsed, OPT_c);
+  options.DebugInfo = hasArg(parsed, OPT_g);
+  options.DebugLineTablesOnly = hasArg(parsed, OPT_gline_tables_only);
+  options.SplitDwarf = hasArg(parsed, OPT_split_dwarf);
+  options.DefaultNounwind = hasArg(parsed, OPT_default_nounwind);
+  options.DefaultNoundef = hasArg(parsed, OPT_default_noundef);
+  options.PgoGenerate = hasArg(parsed, OPT_pgo_generate);
+  options.PgoContextSensitive = hasArg(parsed, OPT_pgo_context_sensitive);
+  options.Verbose = hasArg(parsed, OPT_v);
+  options.Quiet = hasArg(parsed, OPT_quiet);
+  options.Offline = hasArg(parsed, OPT_offline);
+  options.Release = hasArg(parsed, OPT_release);
+  options.Lib = hasArg(parsed, OPT_lib);
+  options.Bin = hasArg(parsed, OPT_bin);
+  options.Build = hasArg(parsed, OPT_build);
+  options.Run = hasArg(parsed, OPT_run);
+  options.Tree = hasArg(parsed, OPT_tree);
+  options.Clean = hasArg(parsed, OPT_clean);
+  options.Vendor = hasArg(parsed, OPT_vendor);
+  options.Fetch = hasArg(parsed, OPT_fetch);
+  options.Update = hasArg(parsed, OPT_update);
+
+  options.Output = getValue(parsed, OPT_o).str();
+  options.Target = getValue(parsed, OPT_target).str();
+  options.TargetCPU = getValue(parsed, OPT_target_cpu).str();
+  options.TargetFeatures = getValue(parsed, OPT_target_features).str();
+  options.TuneCPU = getValue(parsed, OPT_tune_cpu).str();
+  options.ModulePath = getValue(parsed, OPT_module_path).str();
+  options.OptLevel = getValue(parsed, OPT_opt_level).str();
+  options.LTO = getValue(parsed, OPT_lto).str();
+  options.Strip = getValue(parsed, OPT_strip).str();
+  options.DwarfVersion = getValue(parsed, OPT_dwarf_version).str();
+  options.DefaultFastMath = getValue(parsed, OPT_default_fast_math).str();
+  options.PgoUse = getValue(parsed, OPT_pgo_use).str();
+  options.PgoSample = getValue(parsed, OPT_pgo_sample).str();
+  options.Iface = getValue(parsed, OPT_iface).str();
+  options.Pgo = getValue(parsed, OPT_pgo).str();
+  options.NewCommand = getValue(parsed, OPT_new_command).str();
+  options.AddDependency = getValue(parsed, OPT_add).str();
+  options.RemoveDependency = getValue(parsed, OPT_remove).str();
+  options.CStandard = getValue(parsed, OPT_std).str();
+  options.EmitHeaderPath = getValue(parsed, OPT_emit_header).str();
+  options.EmitHeaderFlag = !options.EmitHeaderPath.empty();
+
+  for (const llvm::opt::Arg *arg : parsed) {
+    switch (arg->getOption().getID()) {
+    case OPT_INPUT:
+      options.Inputs.push_back(llvm::StringRef(arg->getValue()).str());
+      break;
+    case OPT_I:
+      options.SearchPaths.push_back(llvm::StringRef(arg->getValue()).str());
+      break;
+    case OPT_isystem:
+      options.SystemSearchPaths.push_back(
+          llvm::StringRef(arg->getValue()).str());
+      break;
+    case OPT_cfg:
+      options.CFG.push_back(llvm::StringRef(arg->getValue()).str());
+      break;
+    case OPT_package:
+      options.Packages.push_back(llvm::StringRef(arg->getValue()).str());
+      break;
+    case OPT_D:
+      options.CDefines.push_back(llvm::StringRef(arg->getValue()).str());
+      break;
+    case OPT_path_remap:
+      options.PathRemaps.push_back(llvm::StringRef(arg->getValue()).str());
+      break;
+    case OPT_O:
+      options.OptLevel = llvm::StringRef(arg->getValue()).str();
+      break;
+    default:
+      break;
+    }
+  }
+
+  // `--` forwards arguments to a program run by the package tool.
+  bool afterDashDash = false;
+  for (size_t i = 0; i != args.size(); ++i) {
+    if (llvm::StringRef(args[i]) == "--") {
+      afterDashDash = true;
+      continue;
+    }
+    if (afterDashDash)
+      options.RunArgs.push_back(args[i]);
+  }
+
+  return options;
+}
+
+void printOptionsHelp(llvm::raw_ostream &os, bool showHidden) {
+  const llvm::opt::OptTable &table = getOptionTable();
+  const char *usage = "pllvm [options] <input>";
+  table.printHelp(os, usage, "pllvm", showHidden);
+}
+
+} // namespace pllvm

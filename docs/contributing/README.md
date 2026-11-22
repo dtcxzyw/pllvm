@@ -13,7 +13,8 @@ This guide covers the parts a compiler contributor needs:
    builds.
 3. [Testing](testing.md): lit, unit tests, execution tests, and cross-target
    checks.
-4. [Workflow](workflow.md): commits, style, pre-commit, and releases.
+4. [Options](options.md): the TableGen command-line option workflow.
+5. [Workflow](workflow.md): commits, style, pre-commit, and releases.
 
 The full repository conventions are in `AGENTS.md`; the pages here explain the
 reasoning and the tasks a human contributor performs.

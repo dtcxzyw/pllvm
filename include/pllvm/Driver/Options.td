@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: Apache-2.0
+// pllvm command-line options. The parser is generated with
+// llvm-tblgen -gen-opt-parser-defs; see docs/contributing/options.md.
+include "llvm/Option/OptParser.td"
+
+def help : Flag<["-", "--"], "help">, HelpText<"Display this help">;
+def help_hidden : Flag<["--"], "help-hidden">,
+                   HelpText<"Display all options, including hidden ones">;
+def version : Flag<["--"], "version">, HelpText<"Display the compiler version">;
+
+def compile : Flag<["--"], "compile">, HelpText<"Compile source files">;
+def demangle : Flag<["--"], "demangle">, HelpText<"Demangle a pllvm symbol">;
+def iface : Separate<["--"], "iface">,
+             MetaVarName<"<command>">,
+             HelpText<"Inspect module interfaces (dump)">;
+def pgo : Separate<["--"], "pgo">,
+          MetaVarName<"<command>">,
+          HelpText<"PGO commands: merge, show">;
+
+def o : JoinedOrSeparate<["-", "--"], "o">, MetaVarName<"<file>">,
+        HelpText<"Write output to <file>">;
+def target : Separate<["--"], "target">, MetaVarName<"<triple>">,
+             HelpText<"Build target triple">;
+def target_cpu : Separate<["--"], "target-cpu">, MetaVarName<"<cpu>">,
+                 HelpText<"Target CPU for the module">;
+def target_features : Separate<["--"], "target-features">,
+                      MetaVarName<"<features>">,
+                      HelpText<"Comma-separated target feature deltas">;
+def tune_cpu : Separate<["--"], "tune-cpu">, MetaVarName<"<cpu>">,
+               HelpText<"Target CPU used for tuning">;
+def cfg : Separate<["--"], "cfg">, MetaVarName<"<name[=value]>">,
+          HelpText<"Set a configuration predicate">;
+def module_path : Separate<["--"], "module-path">, MetaVarName<"<path>">,
+                  HelpText<"Compile the source as this module path">;
+def package : Separate<["--"], "package">, MetaVarName<"<name=dir>">,
+              HelpText<"Map a package name to an interface or source root">;
+def I : JoinedOrSeparate<["-"], "I">, MetaVarName<"<dir>">,
+        HelpText<"Add a module and header search path">;
+def isystem : JoinedOrSeparate<["-"], "isystem">, MetaVarName<"<dir>">,
+              HelpText<"Add a system header search path">;
+def D : JoinedOrSeparate<["-"], "D">, MetaVarName<"<name[=value]>">,
+        HelpText<"Define a C preprocessor macro for importC">;
+def std : Separate<["-"], "std">, MetaVarName<"<standard>">,
+          HelpText<"C standard used by importC">;
+
+def emit_llvm : Flag<["--"], "emit-llvm">,
+                HelpText<"Emit LLVM bitcode instead of an object">;
+def emit_llvm_text : Flag<["--"], "emit-llvm-text">,
+                     HelpText<"Emit LLVM IR text instead of an object">;
+def dump_parse_tree : Flag<["--"], "dump-parse-tree">,
+                      HelpText<"Dump the postorder parse tree and exit">;
+def dump_semir : Flag<["--"], "dump-semir">,
+                 HelpText<"Dump SemIR and exit">;
+def emit_asm : Flag<["--"], "emit-asm">,
+               HelpText<"Emit target assembly instead of an object">;
+def emit_obj : Flag<["--"], "emit-obj">,
+               HelpText<"Emit a native object file (default)">;
+def emit_header : Separate<["--"], "emit-header">, MetaVarName<"<file>">,
+                  HelpText<"Write generated C API headers">;
+def S : Flag<["-"], "S">, HelpText<"Emit target assembly">;
+def c : Flag<["-"], "c">, HelpText<"Emit an object file">;
+
+def O : Joined<["-"], "O">, MetaVarName<"<level>">,
+        HelpText<"Optimization level (0, 1, 2, 3, s, z)">;
+def opt_level : Separate<["--"], "opt-level">, MetaVarName<"<level>">,
+                HelpText<"Optimization level">;
+def lto : Separate<["-", "--"], "lto">, MetaVarName<"<mode>">,
+          HelpText<"Link-time optimization mode">;
+def strip : Separate<["--"], "strip">, MetaVarName<"<mode>">,
+            HelpText<"Strip debug information or symbols">;
+def codegen_units : Separate<["--"], "codegen-units">,
+                    MetaVarName<"<count>">,
+                    HelpText<"Maximum number of codegen units">;
+
+def g : Flag<["-"], "g">, HelpText<"Generate debug information">;
+def gline_tables_only : Flag<["-"], "gline-tables-only">,
+                        HelpText<"Generate line tables only">;
+def dwarf_version : Separate<["--"], "dwarf-version">,
+                    MetaVarName<"<version>">,
+                    HelpText<"DWARF version for debug info">;
+def split_dwarf : Flag<["--"], "split-dwarf">,
+                  HelpText<"Emit split DWARF debug info">;
+def path_remap : Separate<["--"], "path-remap">,
+                 MetaVarName<"<from=to>">,
+                 HelpText<"Remap source path prefixes in diagnostics and debug info">;
+
+def default_nounwind : Flag<["--"], "default-nounwind">,
+                       HelpText<"Add nounwind to eligible functions and calls">;
+def default_noundef : Flag<["--"], "default-noundef">,
+                      HelpText<"Add noundef to parameters and returns">;
+def default_fast_math : Separate<["--"], "default-fast-math">,
+                        MetaVarName<"<flags>">,
+                        HelpText<"Default fast-math flags">;
+
+def pgo_generate : Flag<["--"], "pgo-generate">,
+                   HelpText<"Instrument for profile-guided optimization">;
+def pgo_use : Separate<["--"], "pgo-use">, MetaVarName<"<profile>">,
+              HelpText<"Use a profile for profile-guided optimization">;
+def pgo_sample : Separate<["--"], "pgo-sample">, MetaVarName<"<profile>">,
+                 HelpText<"Use a sample profile">;
+def pgo_context_sensitive : Flag<["--"], "pgo-context-sensitive">,
+                            HelpText<"Enable context-sensitive PGO">;
+
+def v : Flag<["-"], "v">, HelpText<"Print commands and version">;
+def quiet : Flag<["-", "--"], "quiet">, HelpText<"Suppress informational output">;
+def offline : Flag<["--"], "offline">,
+              HelpText<"Do not access the network">;
+def release : Flag<["--"], "release">, HelpText<"Build with the release profile">;
+def lib : Flag<["--"], "lib">, HelpText<"Create a library package">;
+def bin : Flag<["--"], "bin">, HelpText<"Create a binary package">;
+def new_command : Separate<["--"], "new">, MetaVarName<"<path>">,
+                  HelpText<"Create a new package">;
+def add : Separate<["--"], "add">, MetaVarName<"<dependency>">,
+          HelpText<"Add a package dependency">;
+def remove : Separate<["--"], "remove">, MetaVarName<"<dependency>">,
+             HelpText<"Remove a package dependency">;
+def build : Flag<["--"], "build">, HelpText<"Build the current package">;
+def run : Flag<["--"], "run">, HelpText<"Build and run the current package">;
+def tree : Flag<["--"], "tree">, HelpText<"Print the dependency tree">;
+def clean : Flag<["--"], "clean">, HelpText<"Remove build artifacts">;
+def vendor : Flag<["--"], "vendor">, HelpText<"Vendor all dependencies">;
+def fetch : Flag<["--"], "fetch">, HelpText<"Fetch dependencies">;
+def update : Flag<["--"], "update">, HelpText<"Update the lockfile">;

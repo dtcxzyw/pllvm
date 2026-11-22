@@ -39,7 +39,7 @@ else()
 endif()
 message(STATUS "Using C++${CMAKE_CXX_STANDARD}, matching LLVM ${LLVM_PACKAGE_VERSION}")
 
-include_directories(${LLVM_INCLUDE_DIRS})
+include_directories(SYSTEM ${LLVM_INCLUDE_DIRS})
 add_definitions(${LLVM_DEFINITIONS})
 add_compile_options(-Wall -Wextra -fno-exceptions -fno-rtti)
 if(PLLVM_ENABLE_WERROR)

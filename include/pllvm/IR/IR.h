@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef PLLVM_IR_IR_H
+#define PLLVM_IR_IR_H
+
+#include "pllvm/SemIR/SemIR.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/IR/Module.h"
+#include "llvm/Support/Error.h"
+
+#include <memory>
+#include <string>
+
+namespace pllvm {
+
+struct LoweringOptions {
+  std::string TargetTriple;
+  std::string TargetCPU;
+  std::string TargetFeatures;
+  std::string TuneCPU;
+  bool DebugInfo = false;
+  bool DefaultNounwind = false;
+  bool DefaultNoundef = false;
+};
+
+/// Lowers SemIR to LLVM IR. The returned module is verified.
+llvm::Expected<std::unique_ptr<llvm::Module>>
+lowerToLLVM(semir::Module &module, llvm::LLVMContext &context,
+            const LoweringOptions &options);
+
+} // namespace pllvm
+
+#endif // PLLVM_IR_IR_H

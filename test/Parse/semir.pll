@@ -1,0 +1,11 @@
+; RUN: %pllvm --dump-semir %s | %FileCheck %s
+; CHECK: function f
+; CHECK:   block entry
+; CHECK:     Add operands=2
+; CHECK:     Ret operands=1
+
+define i32 @f(i32 %x) {
+entry:
+  %r = add i32 %x, 1
+  ret i32 %r
+}

@@ -1,0 +1,12 @@
+; RUN: %pllvm --dump-parse-tree %s | %FileCheck %s
+; CHECK: File
+; CHECK-NEXT:   FunctionDefinition
+; CHECK-NEXT:     BasicBlock 'entry'
+; CHECK-NEXT:       Instruction '%r'
+; CHECK-NEXT:       Terminator 'ret'
+
+define i32 @f(i32 %x) {
+entry:
+  %r = add i32 %x, 1
+  ret i32 %r
+}

@@ -1,0 +1,40 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; CHECK: fib exit
+
+declare i32 @puts(ptr)
+
+define i32 @fib(i32 %n) {
+entry:
+  %iszero = icmp eq i32 %n, 0
+  br i1 %iszero, label %base, label %rec
+base:
+  ret i32 0
+rec:
+  %isone = icmp eq i32 %n, 1
+  br i1 %isone, label %one, label %step
+one:
+  ret i32 1
+step:
+  %a = sub i32 %n, 1
+  %b = sub i32 %n, 2
+  %fa = call i32 @fib(i32 %a)
+  %fb = call i32 @fib(i32 %b)
+  %sum = add i32 %fa, %fb
+  ret i32 %sum
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @fib(i32 10)
+  %c = icmp eq i32 %r, 55
+  br i1 %c, label %ok, label %bad
+ok:
+  %p = getelementptr [9 x i8], ptr @msg, i64 0, i64 0
+  %call = call i32 @puts(ptr %p)
+  ret i32 0
+bad:
+  ret i32 1
+}
+
+@msg = constant [9 x i8] c"fib exit\00"

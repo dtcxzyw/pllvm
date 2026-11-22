@@ -1,0 +1,547 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef PLLVM_SEMIR_SEMIR_H
+#define PLLVM_SEMIR_SEMIR_H
+
+#include "pllvm/Support/SourceManager.h"
+#include "pllvm/Syntax/ParseTree.h"
+#include "llvm/ADT/APFloat.h"
+#include "llvm/ADT/APInt.h"
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/StringRef.h"
+
+#include <cstdint>
+#include <string>
+
+namespace pllvm {
+namespace semir {
+
+template <typename Tag> class Id {
+public:
+  static constexpr uint32_t Invalid = ~0u;
+
+  constexpr Id() = default;
+  explicit constexpr Id(uint32_t value) : Value(value) {}
+
+  uint32_t getRawEncoding() const { return Value; }
+  bool isValid() const { return Value != Invalid; }
+
+  friend bool operator==(Id lhs, Id rhs) { return lhs.Value == rhs.Value; }
+  friend bool operator!=(Id lhs, Id rhs) { return !(lhs == rhs); }
+  friend bool operator<(Id lhs, Id rhs) { return lhs.Value < rhs.Value; }
+
+private:
+  uint32_t Value = Invalid;
+};
+
+struct TypeIdTag {};
+struct NameIdTag {};
+struct ValueIdTag {};
+struct InstIdTag {};
+struct BlockIdTag {};
+struct ConstantIdTag {};
+struct AttributeIdTag {};
+struct MetadataIdTag {};
+struct FunctionIdTag {};
+struct GlobalIdTag {};
+struct ComdatIdTag {};
+struct AliasIdTag {};
+
+using TypeId = Id<TypeIdTag>;
+using NameId = Id<NameIdTag>;
+using ValueId = Id<ValueIdTag>;
+using InstId = Id<InstIdTag>;
+using BlockId = Id<BlockIdTag>;
+using ConstantId = Id<ConstantIdTag>;
+using AttributeId = Id<AttributeIdTag>;
+using MetadataId = Id<MetadataIdTag>;
+using FunctionId = Id<FunctionIdTag>;
+using GlobalId = Id<GlobalIdTag>;
+using ComdatId = Id<ComdatIdTag>;
+using AliasId = Id<AliasIdTag>;
+
+enum class TypeKind : uint8_t {
+  Void,
+  Integer,
+  Float,
+  Pointer,
+  Array,
+  Vector,
+  Struct,
+  Function,
+  Label,
+  Token,
+  Metadata,
+  TargetExt,
+};
+
+enum class FloatKind : uint8_t {
+  Half,
+  BFloat,
+  Float,
+  Double,
+  X86_FP80,
+  FP128,
+  PPC_FP128
+};
+
+enum class Linkage : uint8_t {
+  External,
+  AvailableExternally,
+  LinkOnceAny,
+  LinkOnceODR,
+  WeakAny,
+  WeakODR,
+  Appending,
+  Internal,
+  Private,
+  ExternalWeak,
+  Common,
+};
+
+enum class Visibility : uint8_t { Default, Hidden, Protected };
+
+enum class CallingConv : uint16_t {
+  C = 0,
+  Fast = 8,
+  Cold = 9,
+  GHC = 10,
+  HiPE = 11,
+  AnyReg = 13,
+  PreserveMost = 14,
+  PreserveAll = 15,
+  Swift = 16,
+  CXX_FAST_TLS = 17,
+  Tail = 18,
+  CFGuard = 19,
+  SwiftTail = 20,
+  PreserveNone = 21,
+};
+
+enum class Opcode : uint16_t {
+  Ret,
+  Br,
+  Switch,
+  IndirectBr,
+  Invoke,
+  CallBr,
+  Resume,
+  Unreachable,
+  FNeg,
+  Add,
+  FAdd,
+  Sub,
+  FSub,
+  Mul,
+  FMul,
+  UDiv,
+  SDiv,
+  FDiv,
+  URem,
+  SRem,
+  FRem,
+  Shl,
+  LShr,
+  AShr,
+  And,
+  Or,
+  Xor,
+  ExtractElement,
+  InsertElement,
+  ShuffleVector,
+  ExtractValue,
+  InsertValue,
+  Alloca,
+  Load,
+  Store,
+  Fence,
+  CmpXchg,
+  AtomicRMW,
+  GetElementPtr,
+  Trunc,
+  ZExt,
+  SExt,
+  FPTrunc,
+  FPExt,
+  FPToUI,
+  FPToSI,
+  UIToFP,
+  SIToFP,
+  PtrToInt,
+  IntToPtr,
+  BitCast,
+  AddrSpaceCast,
+  ICmp,
+  FCmp,
+  Phi,
+  Select,
+  Call,
+  VAArg,
+  LandingPad,
+  CatchPad,
+  CleanupPad,
+  CleanupRet,
+  CatchRet,
+  CatchSwitch,
+  Freeze,
+};
+
+bool isTerminator(Opcode opcode);
+llvm::StringRef getOpcodeName(Opcode opcode);
+
+enum class ValueKind : uint8_t {
+  Instruction,
+  Argument,
+  Constant,
+  Global,
+  Function,
+  BasicBlock,
+  BlockAddress,
+};
+
+struct Value {
+  ValueKind Kind = ValueKind::Instruction;
+  TypeId Type;
+  uint32_t Data = 0;
+};
+
+struct Type {
+  TypeKind Kind = TypeKind::Void;
+  uint8_t Flags = 0;
+  uint16_t Reserved = 0;
+  uint32_t Data0 = 0;
+  uint32_t Data1 = 0;
+  uint32_t Data2 = 0;
+};
+
+/// Fixed-size instruction header. Operands and source information live in side
+/// tables; the common header stays at 16 bytes.
+struct Inst {
+  Opcode Kind = Opcode::Unreachable;
+  uint16_t Flags = 0;
+  TypeId Type;
+  uint32_t Operands = 0;
+  NodeId ParseNode;
+
+  bool is(Opcode opcode) const { return Kind == opcode; }
+};
+
+static_assert(sizeof(Inst) == 16,
+              "SemIR instruction header must stay 16 bytes");
+
+struct OperandRange {
+  uint32_t Start = 0;
+  uint32_t Count = 0;
+};
+
+/// Extra instruction facts that do not fit in the 16-byte common header.
+/// A per-instruction entry is allocated lazily.
+struct InstExtra {
+  uint16_t Predicate = 0;
+  uint16_t FastMathFlags = 0;
+  uint32_t Alignment = 0;
+  uint32_t MetadataStart = 0;
+  uint32_t MetadataCount = 0;
+  uint32_t AttributeStart = 0;
+  uint32_t AttributeCount = 0;
+  uint32_t Extra0 = 0;
+  uint32_t Extra1 = 0;
+};
+
+struct MetadataAttachment {
+  MetadataId ID;
+  NameId Kind;
+};
+
+struct Block {
+  NameId Name;
+  FunctionId Parent;
+  llvm::SmallVector<InstId, 0> Insts;
+};
+
+struct Function {
+  NameId Name;
+  TypeId Type;
+  Linkage Link = Linkage::External;
+  Visibility Vis = Visibility::Default;
+  CallingConv CC = CallingConv::C;
+  bool IsDeclaration = false;
+  bool IsExternal = false;
+  bool HasCExport = false;
+  llvm::SmallVector<ValueId, 0> Params;
+  llvm::SmallVector<NameId, 0> ParamNames;
+  llvm::SmallVector<llvm::SmallVector<AttributeId, 0>, 0> ParamAttributes;
+  llvm::SmallVector<BlockId, 0> Blocks;
+  llvm::SmallVector<AttributeId, 0> Attributes;
+  llvm::SmallVector<AttributeId, 0> ReturnAttributes;
+  uint32_t AddressSpace = 0;
+  NameId Section;
+  NameId Comdat;
+  NameId Personality;
+  uint32_t TargetCpu = 0;
+  uint32_t TargetFeatures = 0;
+  uint32_t TuneCpu = 0;
+};
+
+struct Global {
+  NameId Name;
+  TypeId Type;
+  ConstantId Init;
+  Linkage Link = Linkage::External;
+  Visibility Vis = Visibility::Default;
+  bool IsConstant = false;
+  bool IsDeclaration = false;
+  bool HasCExport = false;
+  uint32_t Alignment = 0;
+  uint32_t AddressSpace = 0;
+  NameId Section;
+  NameId Comdat;
+  llvm::SmallVector<AttributeId, 0> Attributes;
+};
+
+struct Alias {
+  NameId Name;
+  TypeId Type;
+  ValueId Aliasee;
+  Linkage Link = Linkage::External;
+  Visibility Vis = Visibility::Default;
+};
+
+struct Comdat {
+  NameId Name;
+  NameId Kind;
+};
+
+enum class ConstantKind : uint8_t {
+  Integer,
+  Float,
+  Null,
+  Zero,
+  Undef,
+  Poison,
+  String,
+  Array,
+  Struct,
+  Vector,
+  Global,
+  Function,
+  BlockAddress,
+  Expr,
+};
+
+struct Constant {
+  ConstantKind Kind = ConstantKind::Zero;
+  TypeId Type;
+  uint32_t Data0 = 0;
+  uint32_t Data1 = 0;
+  uint32_t Data2 = 0;
+};
+
+enum class AttributeKind : uint8_t {
+  String,
+  Integer,
+  Type,
+  Enum,
+};
+
+struct Attribute {
+  AttributeKind Kind = AttributeKind::Enum;
+  NameId Name;
+  uint64_t Value = 0;
+  TypeId Type;
+};
+
+enum class MetadataKind : uint8_t {
+  String,
+  Integer,
+  Node,
+  Named,
+};
+
+struct Metadata {
+  MetadataKind Kind = MetadataKind::String;
+  NameId Name;
+  uint32_t Data0 = 0;
+  uint32_t Data1 = 0;
+};
+
+class NameStore {
+public:
+  NameId add(llvm::StringRef name);
+  llvm::StringRef get(NameId id) const;
+  bool empty() const { return Names.empty(); }
+  size_t size() const { return Names.size(); }
+
+private:
+  llvm::SmallVector<std::string, 0> Names;
+  llvm::StringMap<uint32_t> Lookup;
+};
+
+class TypeStore {
+public:
+  TypeId add(Type type);
+  TypeId addVoid();
+  TypeId addInteger(unsigned bits);
+  TypeId addFloat(FloatKind kind);
+  TypeId addPointer(TypeId pointee, unsigned addressSpace);
+  TypeId addArray(TypeId element, uint64_t count);
+  TypeId addVector(TypeId element, uint64_t count, bool scalable);
+  TypeId addStruct(llvm::ArrayRef<TypeId> fields, bool packed, NameId name);
+  TypeId addNamedStruct(NameId name);
+  void setStructBody(TypeId id, llvm::ArrayRef<TypeId> fields, bool packed);
+  void setStructOpaque(TypeId id, bool opaque);
+  TypeId addFunction(TypeId result, llvm::ArrayRef<TypeId> params, bool varArg);
+
+  const Type &get(TypeId id) const { return Types[id.getRawEncoding()]; }
+  Type &get(TypeId id) { return Types[id.getRawEncoding()]; }
+  size_t size() const { return Types.size(); }
+  llvm::ArrayRef<TypeId> getTypeList(uint32_t start, uint32_t count) const {
+    return llvm::ArrayRef<TypeId>(TypeList).slice(start, count);
+  }
+
+private:
+  llvm::SmallVector<Type, 0> Types;
+  llvm::SmallVector<TypeId, 0> TypeList;
+};
+
+class ConstantStore {
+public:
+  ConstantId addInteger(TypeId type, const llvm::APInt &value);
+  ConstantId addFloat(TypeId type, const llvm::APFloat &value);
+  ConstantId addSimple(ConstantKind kind, TypeId type);
+  ConstantId addString(TypeId type, llvm::StringRef value);
+  ConstantId addAggregate(ConstantKind kind, TypeId type,
+                          llvm::ArrayRef<ConstantId> elements);
+  ConstantId addGlobal(TypeId type, GlobalId global);
+  ConstantId addFunction(TypeId type, FunctionId function);
+  ConstantId addExpr(TypeId type, unsigned opcode,
+                     llvm::ArrayRef<ConstantId> operands);
+
+  const Constant &get(ConstantId id) const {
+    return Constants[id.getRawEncoding()];
+  }
+  Constant &get(ConstantId id) { return Constants[id.getRawEncoding()]; }
+  const llvm::APInt &getInteger(ConstantId id) const;
+  const llvm::APFloat &getFloat(ConstantId id) const;
+  llvm::StringRef getString(ConstantId id) const;
+  llvm::ArrayRef<ConstantId> getElements(ConstantId id) const;
+  size_t size() const { return Constants.size(); }
+
+private:
+  llvm::SmallVector<Constant, 0> Constants;
+  llvm::SmallVector<llvm::APInt, 0> Integers;
+  llvm::SmallVector<llvm::APFloat, 0> Floats;
+  llvm::SmallVector<std::string, 0> Strings;
+  llvm::SmallVector<ConstantId, 0> Elements;
+};
+
+class ValueStore {
+public:
+  ValueId add(ValueKind kind, TypeId type, uint32_t data);
+  const Value &get(ValueId id) const { return Values[id.getRawEncoding()]; }
+  Value &get(ValueId id) { return Values[id.getRawEncoding()]; }
+  size_t size() const { return Values.size(); }
+
+private:
+  llvm::SmallVector<Value, 0> Values;
+};
+
+class InstStore {
+public:
+  InstId add(Opcode kind, TypeId type, llvm::ArrayRef<ValueId> operands,
+             NodeId parseNode, uint16_t flags = 0);
+  const Inst &get(InstId id) const { return Insts[id.getRawEncoding()]; }
+  Inst &get(InstId id) { return Insts[id.getRawEncoding()]; }
+  llvm::ArrayRef<ValueId> getOperands(InstId id) const;
+  uint32_t getOperandCount(InstId id) const;
+  NodeId getParseNode(InstId id) const { return get(id).ParseNode; }
+  InstExtra &getExtra(InstId id) { return Extras[id.getRawEncoding()]; }
+  const InstExtra &getExtra(InstId id) const {
+    return Extras[id.getRawEncoding()];
+  }
+  llvm::MutableArrayRef<MetadataAttachment> getMetadataAttachments(InstId id) {
+    const InstExtra &extra = getExtra(id);
+    return llvm::MutableArrayRef(MetadataAttachments)
+        .slice(extra.MetadataStart, extra.MetadataCount);
+  }
+  llvm::ArrayRef<MetadataAttachment> getMetadataAttachments(InstId id) const {
+    const InstExtra &extra = getExtra(id);
+    return llvm::ArrayRef(MetadataAttachments)
+        .slice(extra.MetadataStart, extra.MetadataCount);
+  }
+  void addMetadataAttachment(InstId id, MetadataAttachment attachment);
+  size_t size() const { return Insts.size(); }
+
+private:
+  llvm::SmallVector<Inst, 0> Insts;
+  llvm::SmallVector<OperandRange, 0> OperandRanges;
+  llvm::SmallVector<ValueId, 0> Operands;
+  llvm::SmallVector<InstExtra, 0> Extras;
+  llvm::SmallVector<MetadataAttachment, 0> MetadataAttachments;
+};
+
+class BlockStore {
+public:
+  BlockId add(NameId name, FunctionId parent);
+  Block &get(BlockId id) { return Blocks[id.getRawEncoding()]; }
+  const Block &get(BlockId id) const { return Blocks[id.getRawEncoding()]; }
+  void addInstruction(BlockId block, InstId inst) {
+    Blocks[block.getRawEncoding()].Insts.push_back(inst);
+  }
+  size_t size() const { return Blocks.size(); }
+
+private:
+  llvm::SmallVector<Block, 0> Blocks;
+};
+
+class AttributeStore {
+public:
+  AttributeId add(Attribute attribute);
+  const Attribute &get(AttributeId id) const {
+    return Attributes[id.getRawEncoding()];
+  }
+  size_t size() const { return Attributes.size(); }
+
+private:
+  llvm::SmallVector<Attribute, 0> Attributes;
+};
+
+class MetadataStore {
+public:
+  MetadataId add(Metadata metadata);
+  const Metadata &get(MetadataId id) const {
+    return MetadataNodes[id.getRawEncoding()];
+  }
+  size_t size() const { return MetadataNodes.size(); }
+
+private:
+  llvm::SmallVector<Metadata, 0> MetadataNodes;
+};
+
+struct Module {
+  NameStore Names;
+  TypeStore Types;
+  ConstantStore Constants;
+  ValueStore Values;
+  InstStore Insts;
+  BlockStore Blocks;
+  AttributeStore Attributes;
+  MetadataStore Metadata;
+  llvm::SmallVector<Function, 0> Functions;
+  llvm::SmallVector<Global, 0> Globals;
+  llvm::SmallVector<Alias, 0> Aliases;
+  llvm::SmallVector<Comdat, 0> Comdats;
+  llvm::SmallVector<NameId, 0> ModuleAsm;
+  TypeId VoidType;
+  TypeId LabelType;
+  TypeId TokenType;
+  TypeId MetadataType;
+  uint32_t SourceFileId = 0;
+};
+
+} // namespace semir
+} // namespace pllvm
+
+#endif // PLLVM_SEMIR_SEMIR_H

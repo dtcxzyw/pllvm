@@ -1,6 +1,7 @@
 add_subdirectory(Support)
-add_subdirectory(AST)
+add_subdirectory(Syntax)
 add_subdirectory(Parse)
+add_subdirectory(SemIR)
 add_subdirectory(Sema)
 add_subdirectory(IR)
 add_subdirectory(Meta)

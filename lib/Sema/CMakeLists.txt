@@ -1,3 +1,4 @@
-add_library(pllvmSema STATIC Sema.cpp)
+add_library(pllvmSema STATIC
+  Sema.cpp)
 target_include_directories(pllvmSema PUBLIC "${PROJECT_SOURCE_DIR}/include")
-target_link_libraries(pllvmSema PUBLIC pllvmAST LLVMCore)
+target_link_libraries(pllvmSema PUBLIC pllvmSemIR pllvmSyntax pllvmParse pllvmSupport LLVMCore LLVMAnalysis LLVMTransformUtils)

@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef PLLVM_SEMA_SEMA_H
+#define PLLVM_SEMA_SEMA_H
+
+#include "pllvm/Parse/Parser.h"
+#include "pllvm/SemIR/SemIR.h"
+#include "pllvm/Support/Diagnostics.h"
+#include "pllvm/Support/SourceManager.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
+#include "llvm/Support/Error.h"
+
+#include <memory>
+#include <string>
+
+namespace pllvm {
+
+struct SemaOptions {
+  std::string TargetTriple;
+  std::string TargetCPU;
+  std::string TargetFeatures;
+  std::string TuneCPU;
+  llvm::SmallVector<std::string, 0> Config;
+  bool DefaultNounwind = false;
+  bool DefaultNoundef = false;
+};
+
+/// Checks a parsed file and produces SemIR.
+class Sema {
+public:
+  Sema(SourceManager &sourceManager, ParsedFile &parsed,
+       DiagnosticEngine &diagnostics, SemaOptions options);
+  ~Sema();
+
+  Sema(const Sema &) = delete;
+  Sema &operator=(const Sema &) = delete;
+
+  llvm::Expected<semir::Module> run();
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> P;
+};
+
+} // namespace pllvm
+
+#endif // PLLVM_SEMA_SEMA_H

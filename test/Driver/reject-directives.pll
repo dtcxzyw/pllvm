@@ -1,0 +1,8 @@
+; RUN: %not %pllvm %s 2>&1 | %FileCheck %s
+; CHECK: error: 'target' is not allowed in pllvm source
+; CHECK: error: 'source_filename' is not allowed in pllvm source
+; CHECK: error: 'uselistorder' is not allowed in pllvm source
+
+target triple = "x86_64-unknown-linux-gnu"
+source_filename = "bad.pll"
+uselistorder i32 0, 1

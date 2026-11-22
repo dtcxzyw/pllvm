@@ -1,0 +1,14 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t | %FileCheck %s
+; CHECK: hello pllvm
+
+declare i32 @puts(ptr)
+
+@greeting = constant [12 x i8] c"hello pllvm\00"
+
+define i32 @main() {
+entry:
+  %p = getelementptr [12 x i8], ptr @greeting, i64 0, i64 0
+  %r = call i32 @puts(ptr %p)
+  ret i32 0
+}
