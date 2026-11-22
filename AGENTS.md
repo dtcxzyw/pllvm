@@ -31,9 +31,98 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 - In existing codebases, follow established patterns unless changing them is necessary to support the current goal.
 - Apply YAGNI strictly. Make focused changes, avoid unrelated reformatting or cleanup, and remove only unrequested features, speculative abstractions, unnecessary complexity, or artifacts made unused by your own change unless broader cleanup was requested.
 
+## Development Conventions
+
+### Environment and toolchain
+
+- Run `./setup.sh` to provision the development environment. It is idempotent
+  and installs the base system packages, LLVM/clang/MLIR nightly, uv, the
+  locked Python tooling, and the pre-commit hook.
+- The compiler targets the pinned LLVM nightly development branch (currently
+  24). The setup script installs versioned nightly packages from apt.llvm.org
+  and verifies the snapshot marker.
+- The compiler is C++ and links LLVM, clang, and MLIR in-process. ClangIR is
+  enabled by default in clang, so MLIR is required.
+- Python tooling is managed by uv through `pyproject.toml` and `uv.lock`.
+  Run Python commands with `uv run`; do not create ad hoc environments.
+
+### C++ style
+
+- Follow the LLVM coding standards and the checked-in `.clang-format`.
+- Use two-space indentation, 80 columns, `camelCase` functions, `PascalCase`
+  types and members, and namespace `pllvm`.
+- Use LLVM ADTs and error types: `StringRef`, `ArrayRef`, `SmallVector`,
+  `DenseMap`, `unique_ptr`, `Error`, and `Expected`.
+- Do not use exceptions or RTTI. Use `llvm_unreachable` for invariants and the
+  diagnostic engine for user errors.
+- Run `clang-format` and `clang-tidy`; warnings are errors in CI.
+
+### Repository layout and build
+
+- Keep the LLVM-like layout: `include/pllvm/`,
+  `lib/{Support,AST,Parse,Sema,IR,Meta,CodeGen,Driver}`, `tools/pllvm/`,
+  `unittests/`, `test/`, `cmake/`, and `docs/`.
+- Build with CMake + Ninja. Each component is its own library, and the
+  dependency DAG stays acyclic.
+- Builder interfaces live in `pllvmIR` so `pllvmMeta` does not depend on
+  `pllvmCodeGen`.
+- Use `find_package(LLVM CONFIG)`, `find_package(Clang CONFIG)`, and
+  `find_package(MLIR CONFIG)`.
+- Do not add build steps outside CMake and the Python package tooling.
+
+### Errors and diagnostics
+
+- Return `llvm::Error` or `llvm::Expected<T>` for recoverable failures.
+- Report user errors through the diagnostic engine with stable IDs, source
+  locations, notes, and fix-its where possible.
+- Fatal invariants use `llvm_unreachable`; exceptions are forbidden.
+
+### Testing
+
+- Use lit + FileCheck under `test/{Parse,Sema,CodeGen,Meta,Driver,Execution}`.
+- Use LLVM's GoogleTest harness under `unittests/{Support,AST,IR,...}`.
+- Put language-feature subdirectories under the owning component suite.
+- Keep golden IR deterministic. Add execution tests for behavior and
+  cross-target tests for layout and ABI.
+- Add fuzz targets for the parser, macro expansion, and template
+  instantiation. PGO and debug-info tests follow the design notes.
+- Python tooling tests use pytest under `python/tests`.
+
+### Documentation
+
+- Write repository documentation in Markdown under `docs/`.
+- Keep working design material under `work/`; it is not committed.
+- Do not add Doxygen, Sphinx, or other documentation generators.
+- Comments explain contracts and invariants, not code restatements.
+
+### Dependencies
+
+- Compiler dependencies are LLVM, clang, and MLIR only. Do not add Boost or
+  heavyweight third-party libraries.
+- Python runtime tooling uses the standard library. Development tools such as
+  pre-commit, lit, and pytest are uv-managed and locked in `uv.lock`.
+- Vendored code, if unavoidable, lives under `third_party/` with its license
+  and a written reason.
+
+### CI and pre-commit
+
+- Pre-commit uses `.pre-commit-config.yaml`; install it with
+  `uv run pre-commit install`. Hooks include clang-format and repository
+  hygiene checks.
+- CI runs `uv sync --locked`, `uv run pre-commit run --all-files`, the full
+  build/test suite, `clang-tidy`, ASan/UBSan, cross-target builds for aarch64
+  and riscv64, aarch64 execution under QEMU, and scheduled fuzzing.
+- Track LLVM main in a nightly CI job; the pinned commit remains the merge
+  gate.
+
+### License
+
+- Use the Apache-2.0 SPDX header in every source file.
+
 ## Git Commit Rules
 
-- Preserve a linear history. Do not force push except when rebasing a PR branch onto the latest `origin/main` and force-pushing that same PR branch update.
+- Commit directly to `main`; there is no pull-request requirement.
+- Preserve a linear history. Do not force push.
 - Do not amend commits that have already been pushed.
 - Before starting work, ensure the worktree is clean; if prior changes are present, review them and commit the relevant ones before beginning new task work.
 - Never commit temporary files, scratch artifacts, ad hoc notes, or other non-durable byproducts.
