@@ -718,8 +718,12 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
     return builder.CreateAShr(values[0], values[1], "", (inst.Flags & 4) != 0);
   case semir::Opcode::And:
     return builder.CreateAnd(values[0], values[1]);
-  case semir::Opcode::Or:
-    return builder.CreateOr(values[0], values[1]);
+  case semir::Opcode::Or: {
+    llvm::Value *result = builder.CreateOr(values[0], values[1]);
+    if ((inst.Flags & (1 << 11)) && llvm::isa<llvm::BinaryOperator>(result))
+      llvm::cast<llvm::PossiblyDisjointInst>(result)->setIsDisjoint(true);
+    return result;
+  }
   case semir::Opcode::Xor:
     return builder.CreateXor(values[0], values[1]);
   case semir::Opcode::FAdd: {
@@ -740,11 +744,15 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
   case semir::Opcode::FNeg: {
     return builder.CreateFNeg(values[0]);
   }
-  case semir::Opcode::ICmp:
-    return builder.CreateICmp(
-        static_cast<llvm::CmpInst::Predicate>(
-            getPredicate(semir::Opcode::ICmp, extra.Predicate)),
-        values[0], values[1]);
+  case semir::Opcode::ICmp: {
+    llvm::Value *result =
+        builder.CreateICmp(static_cast<llvm::CmpInst::Predicate>(getPredicate(
+                               semir::Opcode::ICmp, extra.Predicate)),
+                           values[0], values[1]);
+    if ((inst.Flags & (1 << 12)) && llvm::isa<llvm::ICmpInst>(result))
+      llvm::cast<llvm::ICmpInst>(result)->setSameSign(true);
+    return result;
+  }
   case semir::Opcode::FCmp: {
     return builder.CreateFCmp(
         static_cast<llvm::CmpInst::Predicate>(
@@ -817,15 +825,27 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
     llvm::Value *gep =
         builder.CreateGEP(getType(semir::TypeId(extra.Extra0)), values[0],
                           llvm::ArrayRef<llvm::Value *>(values).drop_front());
-    if (inst.Flags & 8)
-      if (auto *gepInst = llvm::dyn_cast<llvm::GetElementPtrInst>(gep))
-        gepInst->setIsInBounds();
+    if (auto *gepInst = llvm::dyn_cast<llvm::GetElementPtrInst>(gep)) {
+      unsigned raw = 0;
+      if (inst.Flags & 8)
+        raw |= 1;
+      if (inst.Flags & (1 << 9))
+        raw |= 2;
+      if (inst.Flags & 1)
+        raw |= 4;
+      if (raw)
+        gepInst->setNoWrapFlags(llvm::GEPNoWrapFlags::fromRaw(raw));
+    }
     return gep;
   }
   case semir::Opcode::Trunc:
     return builder.CreateTrunc(values[0], type);
-  case semir::Opcode::ZExt:
-    return builder.CreateZExt(values[0], type);
+  case semir::Opcode::ZExt: {
+    llvm::Value *result = builder.CreateZExt(values[0], type);
+    if ((inst.Flags & (1 << 10)) && llvm::isa<llvm::Instruction>(result))
+      llvm::cast<llvm::Instruction>(result)->setNonNeg(true);
+    return result;
+  }
   case semir::Opcode::SExt:
     return builder.CreateSExt(values[0], type);
   case semir::Opcode::FPTrunc:
@@ -879,11 +899,19 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
     }
     llvm::ArrayRef<llvm::Value *> argumentValues(values.data() + 1,
                                                  argumentCount);
+    llvm::SmallVector<llvm::OperandBundleDef, 4> bundleDefs;
+    for (const semir::OperandBundle &bundle :
+         Sem.Insts.getOperandBundles(instId)) {
+      llvm::SmallVector<llvm::Value *, 4> inputs;
+      for (semir::ValueId input : Sem.Insts.getBundleInputs(bundle))
+        inputs.push_back(getValue(input));
+      bundleDefs.emplace_back(Sem.Names.get(bundle.Tag).str(), inputs);
+    }
     llvm::CallBase *call = nullptr;
     if (inst.Kind == semir::Opcode::Call) {
       llvm::SmallVector<llvm::Value *, 8> arguments(argumentValues.begin(),
                                                     argumentValues.end());
-      call = builder.CreateCall(functionType, callee, arguments);
+      call = builder.CreateCall(functionType, callee, arguments, bundleDefs);
     } else if (inst.Kind == semir::Opcode::Invoke) {
       if (values.size() < 2 + argumentCount + 1)
         return nullptr;
@@ -891,8 +919,8 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
       auto *unwind = llvm::cast<llvm::BasicBlock>(values[2 + argumentCount]);
       llvm::SmallVector<llvm::Value *, 8> arguments(argumentValues.begin(),
                                                     argumentValues.end());
-      call =
-          builder.CreateInvoke(functionType, callee, normal, unwind, arguments);
+      call = builder.CreateInvoke(functionType, callee, normal, unwind,
+                                  arguments, bundleDefs);
     } else {
       if (values.size() < 2 + argumentCount)
         return nullptr;
@@ -904,7 +932,7 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
       llvm::SmallVector<llvm::Value *, 8> arguments(argumentValues.begin(),
                                                     argumentValues.end());
       call = builder.CreateCallBr(functionType, callee, defaultDest,
-                                  indirectDests, arguments);
+                                  indirectDests, arguments, bundleDefs);
     }
     if (auto *calleeFunction = llvm::dyn_cast<llvm::Function>(callee))
       call->setAttributes(calleeFunction->getAttributes());
@@ -1005,6 +1033,12 @@ void Lowering::lowerFunction(semir::FunctionId id) {
   applyAttributes(function, llvmFn);
   if (function.Section.isValid())
     llvmFn->setSection(Sem.Names.get(function.Section));
+  if (function.GC.isValid())
+    llvmFn->setGC(Sem.Names.get(function.GC).str());
+  if (function.PrefixData.isValid())
+    llvmFn->setPrefixData(getConstant(function.PrefixData));
+  if (function.PrologueData.isValid())
+    llvmFn->setPrologueData(getConstant(function.PrologueData));
   if (function.Personality.isValid()) {
     llvm::StringRef personality = Sem.Names.get(function.Personality);
     for (size_t index = 0; index != Sem.Functions.size(); ++index)

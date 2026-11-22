@@ -256,11 +256,19 @@ struct InstExtra {
   uint32_t Extra0 = 0;
   uint32_t Extra1 = 0;
   uint32_t Extra2 = 0;
+  uint32_t BundleStart = 0;
+  uint32_t BundleCount = 0;
 };
 
 struct MetadataAttachment {
   MetadataId ID;
   NameId Kind;
+};
+
+struct OperandBundle {
+  NameId Tag;
+  uint32_t InputStart = 0;
+  uint32_t InputCount = 0;
 };
 
 struct Block {
@@ -289,6 +297,9 @@ struct Function {
   NameId Section;
   NameId Comdat;
   NameId Personality;
+  NameId GC;
+  ConstantId PrefixData;
+  ConstantId PrologueData;
   NameId TargetCpu;
   NameId TargetFeatures;
   NameId TuneCpu;
@@ -514,6 +525,12 @@ public:
         .slice(extra.MetadataStart, extra.MetadataCount);
   }
   void addMetadataAttachment(InstId id, MetadataAttachment attachment);
+  void addOperandBundle(InstId id, NameId tag, llvm::ArrayRef<ValueId> inputs);
+  llvm::ArrayRef<OperandBundle> getOperandBundles(InstId id) const;
+  llvm::ArrayRef<ValueId> getBundleInputs(const OperandBundle &bundle) const {
+    return llvm::ArrayRef<ValueId>(BundleInputs)
+        .slice(bundle.InputStart, bundle.InputCount);
+  }
   void setIndices(InstId id, llvm::ArrayRef<unsigned> indices);
   llvm::ArrayRef<unsigned> getIndices(InstId id) const;
   size_t size() const { return Insts.size(); }
@@ -524,6 +541,8 @@ private:
   llvm::SmallVector<ValueId, 0> Operands;
   llvm::SmallVector<InstExtra, 0> Extras;
   llvm::SmallVector<MetadataAttachment, 0> MetadataAttachments;
+  llvm::SmallVector<OperandBundle, 0> OperandBundles;
+  llvm::SmallVector<ValueId, 0> BundleInputs;
   llvm::SmallVector<unsigned, 0> Indices;
 };
 

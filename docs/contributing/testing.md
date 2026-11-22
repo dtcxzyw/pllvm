@@ -96,3 +96,24 @@ PGO tests build with `--pgo-generate`, run a workload, merge profiles with
 `llvm-profdata`, rebuild with `--pgo-use`, and verify the optimized binary and
 profile metadata. Sample PGO is tested with line tables. Coverage is out of
 scope.
+
+## Parser coverage matrix
+
+| Construct group | Parser/unit coverage | End-to-end coverage |
+|---|---|---|
+| Module items, aliases, comdats, globals | `unittests/Parse/ParserTest.cpp` | `test/CodeGen/module-attributes.pll`, `test/Execution/atomics.pll` |
+| Types, named structs, arrays, vectors, pointers | `unittests/Sema/SemaTest.cpp` | `test/Execution/hello.pll`, `test/CodeGen/c-types.test` |
+| Constants and block addresses | `unittests/IR/LoweringTest.cpp` | `test/Execution/asm-goto.pll` |
+| Functions, attributes, personality, GC, prefix/prologue | `unittests/Sema/SemaTest.cpp` | `test/CodeGen/function-extras.pll`, `test/Driver/attribute-defaults.pll` |
+| Memory, GEP, casts, PHI, select, vector ops | `unittests/IR/BuilderTest.cpp` | `test/CodeGen/aggregate-indices.pll` |
+| Calls, invoke, callbr, operand bundles | `test/CodeGen/invoke-callbr.pll` | `test/Execution/asm-goto.pll` |
+| Inline assembly | `test/Execution/inline-asm.pll` | `test/Execution/asm-goto.pll` |
+| Atomics and fences | `test/Execution/atomics.pll` | `test/Execution/atomics.pll` |
+| Intrinsics | `test/Driver/intrinsics.test` | `test/Execution/hello.pll` |
+| Metadata attachments and named metadata | `test/CodeGen/metadata.pll` | `test/Execution/debug-template.pll` |
+| Templates, quotes, hygienic macros | `unittests/Parse/MacrosTest.cpp` | `test/Execution/macro-quote-local.pll`, `test/CodeGen/template-attributes.pll` |
+| C FFI and importC | `test/Execution/c-types2.pll` | `test/Execution/c-export-api.pll` |
+| Packages, interfaces, dependencies | `python/tests/test_package.py` | `test/Driver/package-dependency.test` |
+
+New syntax must add a row here and a focused lit or unit test. The table is
+reviewed when a construct family gains a new form.

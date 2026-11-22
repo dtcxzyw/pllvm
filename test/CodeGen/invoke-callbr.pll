@@ -5,6 +5,7 @@
 ; CHECK: to label %ok unwind label %err
 ; CHECK: landingpad { ptr, i32 }
 ; CHECK: resume { ptr, i32 }
+; CHECK: call i32 @callee(i32 3) [ "deopt"(i32 3) ]
 ; CHECK: callbr void asm sideeffect
 ; CHECK: to label %fall [label %ind]
 
@@ -23,6 +24,7 @@ err:
 
 define i32 @main() {
 entry:
+  %bundled = call i32 @callee(i32 3) [ "deopt"(i32 3) ]
   callbr void asm sideeffect "jmp ${0:l}", "!i"(ptr blockaddress(@main, %ind)) to label %fall [label %ind]
 fall:
   ret i32 0

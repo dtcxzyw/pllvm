@@ -1,0 +1,15 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: or disjoint i32
+; CHECK: zext nneg i8
+; CHECK: icmp samesign eq i32
+; CHECK: getelementptr nusw nuw i8
+
+define i32 @main(i32 %a, i32 %b, i8 %x, ptr %p) {
+entry:
+  %o = or disjoint i32 %a, %b
+  %z = zext nneg i8 %x to i32
+  %c = icmp samesign eq i32 %a, %b
+  %g = getelementptr nusw nuw i8, ptr %p, i64 1
+  ret i32 %o
+}

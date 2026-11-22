@@ -300,6 +300,26 @@ void InstStore::addMetadataAttachment(InstId id,
   extra.MetadataCount = 1;
 }
 
+void InstStore::addOperandBundle(InstId id, NameId tag,
+                                 llvm::ArrayRef<ValueId> inputs) {
+  InstExtra &extra = getExtra(id);
+  OperandBundle bundle;
+  bundle.Tag = tag;
+  bundle.InputStart = static_cast<uint32_t>(BundleInputs.size());
+  bundle.InputCount = static_cast<uint32_t>(inputs.size());
+  BundleInputs.append(inputs.begin(), inputs.end());
+  if (extra.BundleCount == 0)
+    extra.BundleStart = static_cast<uint32_t>(OperandBundles.size());
+  ++extra.BundleCount;
+  OperandBundles.push_back(bundle);
+}
+
+llvm::ArrayRef<OperandBundle> InstStore::getOperandBundles(InstId id) const {
+  const InstExtra &extra = getExtra(id);
+  return llvm::ArrayRef<OperandBundle>(OperandBundles)
+      .slice(extra.BundleStart, extra.BundleCount);
+}
+
 void InstStore::setIndices(InstId id, llvm::ArrayRef<unsigned> indices) {
   InstExtra &extra = getExtra(id);
   extra.IndexStart = static_cast<uint32_t>(Indices.size());

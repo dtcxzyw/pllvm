@@ -26,6 +26,7 @@
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/MC/MCSubtargetInfo.h"
 #include "llvm/MC/TargetRegistry.h"
@@ -53,6 +54,10 @@ enum InstFlag : uint16_t {
   FlagNoUnsignedWrap = FlagNUW,
   FlagNoSignedWrap = FlagNSW,
   FlagExplicitFastMath = 1 << 7,
+  FlagNUSW = 1 << 9,
+  FlagNNeg = 1 << 10,
+  FlagDisjoint = 1 << 11,
+  FlagSameSign = 1 << 12,
 };
 
 enum FastMathFlag : uint16_t {
@@ -735,6 +740,8 @@ struct Sema::Impl {
   getAttributeStrings(NodeId item, llvm::StringRef name) const;
   void parseTargetAttribute(NodeId item, semir::Function &function);
   void validateTargetSettings(NodeId item, const semir::Function &function);
+  bool validateInlineAsm(semir::TypeId functionType,
+                         llvm::StringRef constraints, TokenIndex location);
   bool evaluateAttributeRange(TokenIndex begin, TokenIndex end) const;
   bool isTypeKeyword(llvm::StringRef spelling) const;
   size_t getFixedParamCount(semir::TypeId functionType) const;
@@ -1648,6 +1655,42 @@ void Sema::Impl::collectCDeclarations() {
       CRecords.push_back(std::move(info));
     }
   }
+}
+
+bool Sema::Impl::validateInlineAsm(semir::TypeId functionType,
+                                   llvm::StringRef constraints,
+                                   TokenIndex location) {
+  if (constraints.contains("!"))
+    return true;
+  const semir::Type &record = Module.Types.get(functionType);
+  if (record.Kind != semir::TypeKind::Function)
+    return true;
+  llvm::LLVMContext context;
+  llvm::DenseMap<uint32_t, llvm::Type *> cache;
+  llvm::DenseSet<uint32_t> active;
+  std::string typeError;
+  llvm::Type *result = getCDataLLVMType(semir::TypeId(record.Data0), context,
+                                        cache, active, typeError);
+  if (!result)
+    return true;
+  llvm::SmallVector<llvm::Type *, 8> parameters;
+  for (semir::TypeId parameter :
+       Module.Types.getTypeList(record.Data1, record.Data2)) {
+    llvm::Type *type =
+        getCDataLLVMType(parameter, context, cache, active, typeError);
+    if (!type)
+      return true;
+    parameters.push_back(type);
+  }
+  auto *function =
+      llvm::FunctionType::get(result, parameters, (record.Flags & 1) != 0);
+  if (llvm::Error verifyError =
+          llvm::InlineAsm::verify(function, constraints)) {
+    error(DiagnosticID::err_inline_asm, location,
+          {llvm::toString(std::move(verifyError))});
+    return false;
+  }
+  return true;
 }
 
 llvm::Type *
@@ -7355,6 +7398,23 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
       }
       continue;
     }
+    if (cursor.atKeyword("gc")) {
+      cursor.advance();
+      if (cursor.at(TokenKind::String))
+        stored.GC = Module.Names.add(unquote(cursor.spelling()));
+      cursor.advance();
+      continue;
+    }
+    if (cursor.atKeyword("prefix") || cursor.atKeyword("prologue")) {
+      bool prefix = cursor.atKeyword("prefix");
+      cursor.advance();
+      auto constant = parseTypedConstant(cursor);
+      if (prefix)
+        stored.PrefixData = constant.second;
+      else
+        stored.PrologueData = constant.second;
+      continue;
+    }
     if (cursor.atKeyword("personality")) {
       cursor.advance();
       while (!cursor.atEnd() && !cursor.at(TokenKind::GlobalName) &&
@@ -8251,6 +8311,18 @@ uint16_t Sema::Impl::parseInstructionFlags(Cursor &cursor) {
     } else if (cursor.atKeyword("atomic")) {
       flags |= FlagAtomic;
       cursor.advance();
+    } else if (cursor.atKeyword("nusw")) {
+      flags |= FlagNUSW;
+      cursor.advance();
+    } else if (cursor.atKeyword("nneg")) {
+      flags |= FlagNNeg;
+      cursor.advance();
+    } else if (cursor.atKeyword("disjoint")) {
+      flags |= FlagDisjoint;
+      cursor.advance();
+    } else if (cursor.atKeyword("samesign")) {
+      flags |= FlagSameSign;
+      cursor.advance();
     } else {
       break;
     }
@@ -8648,6 +8720,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
     return;
   }
   if (opcodeName == "icmp" || opcodeName == "fcmp") {
+    uint16_t flags = parseInstructionFlags(cursor);
     std::string predicateName = cursor.spelling().str();
     cursor.advance();
     if (opcodeName == "fcmp") {
@@ -8664,7 +8737,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
     semir::TypeId resultType = Module.Types.addInteger(1);
     auto [inst, value] =
         add(opcodeName == "icmp" ? semir::Opcode::ICmp : semir::Opcode::FCmp,
-            resultType, {lhs, rhs});
+            resultType, {lhs, rhs}, flags);
     Module.Insts.getExtra(inst).Predicate =
         static_cast<uint16_t>(getPredicate(predicateName));
     (void)value;
@@ -8931,6 +9004,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
         expect(cursor, TokenKind::RParen, ")");
       }
       calleeType = Module.Types.addFunction(returnType, argumentTypes, false);
+      validateInlineAsm(calleeType, constraints, cursor.getIndex());
       operands.insert(
           operands.begin(),
           makeConstantValue(calleeType, Module.Constants.addInlineAsm(
@@ -9023,6 +9097,32 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
       expect(cursor, TokenKind::RParen, ")");
     }
     uint32_t argumentCount = static_cast<uint32_t>(operands.size() - 1);
+    llvm::SmallVector<
+        std::pair<semir::NameId, llvm::SmallVector<semir::ValueId, 0>>, 0>
+        bundles;
+    while (cursor.consume(TokenKind::LBracket)) {
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RBracket)) {
+        if (!cursor.at(TokenKind::String))
+          break;
+        std::string tag = unquote(cursor.spelling());
+        cursor.advance();
+        llvm::SmallVector<semir::ValueId, 0> inputs;
+        if (cursor.consume(TokenKind::LParen)) {
+          while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
+            inputs.push_back(parseTypedValue(cursor).second);
+            if (!cursor.consume(TokenKind::Comma))
+              break;
+          }
+          expect(cursor, TokenKind::RParen, ")");
+        }
+        bundles.push_back({Module.Names.add(tag), std::move(inputs)});
+        if (!cursor.consume(TokenKind::Comma))
+          break;
+      }
+      cursor.consume(TokenKind::RBracket);
+      if (!cursor.consume(TokenKind::Comma))
+        break;
+    }
     semir::InstId inst;
     semir::ValueId value;
     if (opcodeName == "call") {
@@ -9058,6 +9158,8 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
       inst = added.first;
       value = added.second;
     }
+    for (auto &bundle : bundles)
+      Module.Insts.addOperandBundle(inst, bundle.first, bundle.second);
     Module.Insts.getExtra(inst).Extra0 = calleeType.getRawEncoding();
     Module.Insts.getExtra(inst).Extra1 = argumentCount;
     // Call-site attributes.
@@ -9135,11 +9237,12 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
   };
   auto castIt = castOps.find(opcodeName);
   if (castIt != castOps.end()) {
+    uint16_t flags = parseInstructionFlags(cursor);
     semir::TypeId sourceType = parseType(cursor);
     semir::ValueId operand = parseValue(sourceType, cursor);
     cursor.consumeKeyword("to");
     semir::TypeId targetType = parseType(cursor);
-    add(castIt->second, targetType, {operand});
+    add(castIt->second, targetType, {operand}, flags);
     return;
   }
 

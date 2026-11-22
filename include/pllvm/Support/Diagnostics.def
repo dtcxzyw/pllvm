@@ -53,6 +53,7 @@ PLLVM_DIAG(err_conflicting_attributes, Error,
 PLLVM_DIAG(err_target_attribute, Error, "invalid target attribute: {0}")
 PLLVM_DIAG(err_c_abi, Error, "C interoperability error: {0}")
 PLLVM_DIAG(err_invalid_intrinsic, Error, "invalid intrinsic: {0}")
+PLLVM_DIAG(err_inline_asm, Error, "invalid inline assembly: {0}")
 PLLVM_DIAG(err_unsupported, Error, "unsupported: {0}")
 PLLVM_DIAG(err_invalid_option, Error, "invalid option: {0}")
 PLLVM_DIAG(err_missing_input, Error, "no input files")

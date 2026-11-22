@@ -1,0 +1,8 @@
+; RUN: %not %pllvm %s -o %t 2>&1 | %FileCheck %s
+; CHECK: invalid inline assembly: number of input constraints does not match number of parameters
+
+define i32 @main() {
+entry:
+  %r = call i32 asm "movl $1, $0", "=r,r,r"(i32 41)
+  ret i32 %r
+}

@@ -1,0 +1,8 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: define void @f() gc "statepoint-example" prefix i32 7 prologue i32 9
+
+define void @f() gc "statepoint-example" prefix i32 7 prologue i32 9 {
+entry:
+  ret void
+}
