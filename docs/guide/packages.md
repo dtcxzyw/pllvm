@@ -20,7 +20,7 @@ myapp/
     lib.pll
     main.pll
     util.pll
-  target/             # build artifacts
+  build/              # build artifacts
 ```
 
 `pllvm.toml` declares metadata, dependencies, targets, build hooks, and
