@@ -9,17 +9,17 @@ importC "c_abi.h" as c
 
 define i32 @main() {
 entry:
-  %p = call i32 @c.point_sum_byval({ i32, i32 } { i32 20, i32 22 })
-  %s12 = call { i32, i32, i32 } @c.make12(i32 1, i32 2, i32 3)
-  %v12 = call i32 @c.sum12({ i32, i32, i32 } %s12)
-  %s16 = call { i64, i64 } @c.make16(i64 4, i64 5)
-  %v16 = call i64 @c.sum16({ i64, i64 } %s16)
-  %s24 = call { i64, i64, i64 } @c.make24(i64 6, i64 7, i64 8)
-  %v24 = call i64 @c.sum24({ i64, i64, i64 } %s24)
-  %f = call { [4 x i8] } @c.make_flags(i32 1, i32 2)
-  %vf = call i32 @c.sum_flags({ [4 x i8] } %f)
-  %u = call { [8 x i8] } @c.make_value(i32 42)
-  %vu = call i32 @c.sum_value({ [8 x i8] } %u)
+  %p = call i32 @c.point_sum_byval(%c.Point { i32 20, i32 22 })
+  %s12 = call %c.S12 @c.make12(i32 1, i32 2, i32 3)
+  %v12 = call i32 @c.sum12(%c.S12 %s12)
+  %s16 = call %c.S16 @c.make16(i64 4, i64 5)
+  %v16 = call i64 @c.sum16(%c.S16 %s16)
+  %s24 = call %c.S24 @c.make24(i64 6, i64 7, i64 8)
+  %v24 = call i64 @c.sum24(%c.S24 %s24)
+  %f = call %c.Flags @c.make_flags(i32 1, i32 2)
+  %vf = call i32 @c.sum_flags(%c.Flags %f)
+  %u = call %c.Value @c.make_value(i32 42)
+  %vu = call i32 @c.sum_value(%c.Value %u)
   %a = add i32 %p, %v12
   %b = add i32 %a, %vf
   %c = add i32 %b, %vu

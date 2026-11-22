@@ -18,6 +18,7 @@
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
@@ -166,6 +167,56 @@ std::string unquote(llvm::StringRef text) {
   return text.str();
 }
 
+std::string decodeCStringLiteral(llvm::StringRef text) {
+  if (text.size() >= 2 && ((text.front() == '"' && text.back() == '"') ||
+                           (text.front() == '\'' && text.back() == '\'')))
+    text = text.slice(1, text.size() - 1);
+  std::string result;
+  for (size_t i = 0; i < text.size(); ++i) {
+    char c = text[i];
+    if (c != '\\' || i + 1 >= text.size()) {
+      result.push_back(c);
+      continue;
+    }
+    char escape = text[++i];
+    switch (escape) {
+    case 'n':
+      result.push_back('\n');
+      break;
+    case 'r':
+      result.push_back('\r');
+      break;
+    case 't':
+      result.push_back('\t');
+      break;
+    case '0':
+      result.push_back('\0');
+      break;
+    case '\\':
+    case '"':
+    case '\'':
+      result.push_back(escape);
+      break;
+    case 'x': {
+      unsigned value = 0;
+      size_t digits = 0;
+      while (i + 1 < text.size() && digits != 2 &&
+             llvm::isHexDigit(text[i + 1])) {
+        int digit = llvm::hexDigitValue(text[++i]);
+        value = value * 16 + static_cast<unsigned>(digit);
+        ++digits;
+      }
+      result.push_back(static_cast<char>(value));
+      break;
+    }
+    default:
+      result.push_back(escape);
+      break;
+    }
+  }
+  return result;
+}
+
 std::string stripSigil(llvm::StringRef text) {
   if (!text.empty() && (text.front() == '@' || text.front() == '%' ||
                         text.front() == '$' || text.front() == '!'))
@@ -271,6 +322,9 @@ struct Sema::Impl {
   llvm::StringMap<semir::BlockId> NamedBlocks;
   llvm::StringMap<semir::ComdatId> Comdats;
   llvm::StringMap<semir::TypeId> CRecordTypes;
+  llvm::DenseSet<uint32_t> FilledCRecordTypes;
+  llvm::StringMap<int64_t> CMacroIntegers;
+  std::string CRecordNamespace;
   struct ConstValue {
     semir::TypeId Type;
     semir::ConstantId Value;
@@ -468,6 +522,14 @@ struct Sema::Impl {
   void importDeclarations();
   void importCHeaders();
   void importCHeader(llvm::StringRef header, llvm::StringRef nameSpace);
+  void importCDeclarations(CXTranslationUnit unit, llvm::StringRef nameSpace,
+                           llvm::StringRef headerPath);
+  void importCRecord(CXCursor cursor, llvm::StringRef nameSpace);
+  void importCEnum(CXCursor cursor, llvm::StringRef nameSpace);
+  void importCTypedef(CXCursor cursor, llvm::StringRef nameSpace);
+  void importCVar(CXCursor cursor, llvm::StringRef nameSpace);
+  void importCMacro(CXTranslationUnit unit, CXCursor cursor,
+                    llvm::StringRef nameSpace);
   semir::TypeId convertCType(CXType type);
   enum class CAbiTarget { X86_64, AArch64, RISCV64, Other };
   struct CAbiPart {
@@ -1850,7 +1912,8 @@ semir::TypeId Sema::Impl::convertCType(CXType type) {
     clang_disposeString(spelling);
     if (name.empty())
       name = "anonymous";
-    auto existing = CRecordTypes.find(name);
+    std::string key = CRecordNamespace + ":" + name;
+    auto existing = CRecordTypes.find(key);
     if (existing != CRecordTypes.end())
       return existing->second;
     long long size = clang_Type_getSizeOf(type);
@@ -1881,7 +1944,7 @@ semir::TypeId Sema::Impl::convertCType(CXType type) {
     }
     semir::TypeId record =
         Module.Types.addStruct(fields, false, semir::NameId());
-    CRecordTypes[name] = record;
+    CRecordTypes[key] = record;
     return record;
   }
   default:
@@ -3035,6 +3098,349 @@ void Sema::Impl::createCAbiWrapper(semir::FunctionId realFunction,
   FunctionNames[sourceName] = wrapperId;
 }
 
+void Sema::Impl::importCRecord(CXCursor cursor, llvm::StringRef nameSpace) {
+  CXType type = clang_getCursorType(cursor);
+  CXString spelling = clang_getTypeSpelling(type);
+  std::string key = CRecordNamespace + ":" + clang_getCString(spelling);
+  clang_disposeString(spelling);
+  std::string name = [&] {
+    CXString value = clang_getCursorSpelling(cursor);
+    std::string result = clang_getCString(value);
+    clang_disposeString(value);
+    return result;
+  }();
+  if (name.empty())
+    return;
+  auto existing = CRecordTypes.find(key);
+  semir::TypeId named;
+  if (existing == CRecordTypes.end()) {
+    std::string qualifiedName = nameSpace.str() + "." + name;
+    semir::NameId qualified = Module.Names.add(qualifiedName);
+    named = Module.Types.addNamedStruct(qualified);
+    CRecordTypes[key] = named;
+  } else {
+    named = existing->second;
+  }
+  NamedTypes[nameSpace.str() + "." + name] = named;
+  if (!clang_isCursorDefinition(cursor)) {
+    if (existing == CRecordTypes.end())
+      Module.Types.setStructOpaque(named, true);
+    return;
+  }
+  if (FilledCRecordTypes.contains(named.getRawEncoding()))
+    return;
+  FilledCRecordTypes.insert(named.getRawEncoding());
+
+  bool isUnion = clang_getCursorKind(cursor) == CXCursor_UnionDecl;
+  bool hasBitField = false;
+  llvm::SmallVector<semir::TypeId, 0> fields;
+  struct FieldContext {
+    Sema::Impl *Self;
+    llvm::SmallVector<semir::TypeId, 0> *Fields;
+    bool *HasBitField;
+  } fieldContext{this, &fields, &hasBitField};
+  auto fieldVisitor = [](CXCursor field, CXClientData data) {
+    FieldContext &context = *static_cast<FieldContext *>(data);
+    if (clang_Cursor_isBitField(field))
+      *context.HasBitField = true;
+    context.Fields->push_back(
+        context.Self->convertCType(clang_getCursorType(field)));
+    return CXVisit_Continue;
+  };
+  clang_Type_visitFields(type, fieldVisitor, &fieldContext);
+  long long size = clang_Type_getSizeOf(type);
+  if (isUnion || hasBitField || fields.empty() || size <= 0) {
+    semir::TypeId byte = Module.Types.addInteger(8);
+    fields.clear();
+    fields.push_back(Module.Types.addArray(
+        byte, size > 0 ? static_cast<uint64_t>(size) : 1));
+  }
+  Module.Types.setStructBody(named, fields, false);
+  Module.Types.setStructOpaque(named, false);
+}
+
+void Sema::Impl::importCEnum(CXCursor cursor, llvm::StringRef nameSpace) {
+  semir::TypeId type = Module.Types.addInteger(32);
+  CXString spelling = clang_getTypeSpelling(clang_getCursorType(cursor));
+  std::string key = CRecordNamespace + ":" + clang_getCString(spelling);
+  clang_disposeString(spelling);
+  CRecordTypes[key] = type;
+  CXString nameValue = clang_getCursorSpelling(cursor);
+  std::string name = clang_getCString(nameValue);
+  clang_disposeString(nameValue);
+  if (!name.empty())
+    NamedTypes[nameSpace.str() + "." + name] = type;
+
+  struct Context {
+    Sema::Impl *Self;
+    llvm::StringRef NameSpace;
+    semir::TypeId Type;
+  } context{this, nameSpace, type};
+  auto visitor = [](CXCursor constant, CXCursor, CXClientData data) {
+    Context &context = *static_cast<Context *>(data);
+    if (clang_getCursorKind(constant) != CXCursor_EnumConstantDecl)
+      return CXChildVisit_Continue;
+    CXString spelling = clang_getCursorSpelling(constant);
+    std::string name = clang_getCString(spelling);
+    clang_disposeString(spelling);
+    if (name.empty())
+      return CXChildVisit_Continue;
+    int64_t value = clang_getEnumConstantDeclValue(constant);
+    semir::ConstantId id = context.Self->Module.Constants.addInteger(
+        context.Type, llvm::APInt(32, static_cast<uint64_t>(value), true));
+    context.Self->ConstValues[context.NameSpace.str() + "." + name] = {
+        context.Type, id};
+    return CXChildVisit_Continue;
+  };
+  clang_visitChildren(cursor, visitor, &context);
+}
+
+void Sema::Impl::importCTypedef(CXCursor cursor, llvm::StringRef nameSpace) {
+  CXString nameValue = clang_getCursorSpelling(cursor);
+  std::string name = clang_getCString(nameValue);
+  clang_disposeString(nameValue);
+  if (name.empty())
+    return;
+  CXType underlying = clang_getTypedefDeclUnderlyingType(cursor);
+  semir::TypeId type = convertCType(underlying);
+  NamedTypes[nameSpace.str() + "." + name] = type;
+  CXString spelling = clang_getTypeSpelling(clang_getCursorType(cursor));
+  CRecordTypes[CRecordNamespace + ":" + clang_getCString(spelling)] = type;
+  clang_disposeString(spelling);
+}
+
+void Sema::Impl::importCVar(CXCursor cursor, llvm::StringRef nameSpace) {
+  if (!clang_Cursor_hasVarDeclGlobalStorage(cursor))
+    return;
+  CXLinkageKind linkage = clang_getCursorLinkage(cursor);
+  if (linkage == CXLinkage_Internal || linkage == CXLinkage_NoLinkage)
+    return;
+  CXString nameValue = clang_getCursorSpelling(cursor);
+  std::string name = clang_getCString(nameValue);
+  clang_disposeString(nameValue);
+  if (name.empty())
+    return;
+  std::string qualified = nameSpace.str() + "." + name;
+  if (GlobalNames.count(qualified))
+    return;
+  CXType type = clang_getCursorType(cursor);
+  semir::Global global;
+  global.Name = Module.Names.add(name);
+  global.Type = convertCType(type);
+  global.Link = semir::Linkage::External;
+  global.IsDeclaration = true;
+  global.IsConstant = clang_isConstQualifiedType(type) != 0;
+  semir::GlobalId id(static_cast<uint32_t>(Module.Globals.size()));
+  Module.Globals.push_back(global);
+  GlobalNames[qualified] = id;
+}
+
+void Sema::Impl::importCMacro(CXTranslationUnit unit, CXCursor cursor,
+                              llvm::StringRef nameSpace) {
+  if (clang_Cursor_isMacroFunctionLike(cursor))
+    return;
+  CXString nameValue = clang_getCursorSpelling(cursor);
+  std::string name = clang_getCString(nameValue);
+  clang_disposeString(nameValue);
+  if (name.empty())
+    return;
+  std::string qualified = nameSpace.str() + "." + name;
+  if (ConstValues.count(qualified))
+    return;
+  CXSourceRange range = clang_getCursorExtent(cursor);
+  CXToken *tokens = nullptr;
+  unsigned count = 0;
+  clang_tokenize(unit, range, &tokens, &count);
+  if (!tokens || count < 2) {
+    if (tokens)
+      clang_disposeTokens(unit, tokens, count);
+    return;
+  }
+  llvm::SmallVector<std::string, 8> spellings;
+  for (unsigned i = 1; i < count; ++i) {
+    CXString spelling = clang_getTokenSpelling(unit, tokens[i]);
+    spellings.push_back(clang_getCString(spelling));
+    clang_disposeString(spelling);
+  }
+  clang_disposeTokens(unit, tokens, count);
+
+  if (spellings.size() == 1 &&
+      llvm::StringRef(spellings[0]).starts_with("\"")) {
+    std::string bytes = decodeCStringLiteral(spellings[0]);
+    bytes.push_back('\0');
+    semir::TypeId byte = Module.Types.addInteger(8);
+    semir::TypeId type = Module.Types.addArray(byte, bytes.size());
+    semir::ConstantId value = Module.Constants.addString(type, bytes);
+    ConstValues[qualified] = ConstValue{type, value};
+    return;
+  }
+
+  size_t position = 0;
+  std::function<std::optional<int64_t>()> parseExpression;
+  std::function<std::optional<int64_t>()> parsePrimary;
+  std::function<std::optional<int64_t>()> parseUnary;
+  parsePrimary = [&]() -> std::optional<int64_t> {
+    if (position >= spellings.size())
+      return std::nullopt;
+    const std::string &text = spellings[position];
+    if (text == "(") {
+      ++position;
+      auto value = parseExpression();
+      if (!value || position >= spellings.size() || spellings[position] != ")")
+        return std::nullopt;
+      ++position;
+      return value;
+    }
+    if (llvm::StringRef(text).starts_with("'") &&
+        llvm::StringRef(text).ends_with("'")) {
+      ++position;
+      std::string decoded = decodeCStringLiteral(text);
+      if (decoded.empty())
+        return std::nullopt;
+      return static_cast<int64_t>(static_cast<unsigned char>(decoded.front()));
+    }
+    bool identifierStart = (text[0] >= 'a' && text[0] <= 'z') ||
+                           (text[0] >= 'A' && text[0] <= 'Z') || text[0] == '_';
+    if (identifierStart) {
+      auto it = CMacroIntegers.find(text);
+      if (it == CMacroIntegers.end())
+        return std::nullopt;
+      ++position;
+      return it->second;
+    }
+    std::string number = text;
+    while (!number.empty() && (number.back() == 'u' || number.back() == 'U' ||
+                               number.back() == 'l' || number.back() == 'L'))
+      number.pop_back();
+    uint64_t value = 0;
+    if (number.empty() || llvm::StringRef(number).getAsInteger(0, value))
+      return std::nullopt;
+    ++position;
+    return static_cast<int64_t>(value);
+  };
+  parseUnary = [&]() -> std::optional<int64_t> {
+    if (position < spellings.size()) {
+      const std::string &text = spellings[position];
+      if (text == "-" || text == "+" || text == "~" || text == "!") {
+        ++position;
+        auto value = parseUnary();
+        if (!value)
+          return std::nullopt;
+        if (text == "-")
+          return -*value;
+        if (text == "+")
+          return *value;
+        if (text == "~")
+          return ~*value;
+        return *value == 0 ? 1 : 0;
+      }
+    }
+    return parsePrimary();
+  };
+  std::function<std::optional<int64_t>(int)> binary;
+  binary = [&](int minPrecedence) -> std::optional<int64_t> {
+    auto lhs = parseUnary();
+    if (!lhs)
+      return std::nullopt;
+    while (position < spellings.size()) {
+      const std::string &op = spellings[position];
+      int precedence = 0;
+      if (op == "*" || op == "/" || op == "%")
+        precedence = 5;
+      else if (op == "+" || op == "-")
+        precedence = 4;
+      else if (op == "<<" || op == ">>")
+        precedence = 3;
+      else if (op == "&")
+        precedence = 2;
+      else if (op == "^")
+        precedence = 1;
+      else if (op == "|")
+        precedence = 0;
+      else
+        break;
+      if (precedence < minPrecedence)
+        break;
+      ++position;
+      auto rhs = binary(precedence + 1);
+      if (!rhs)
+        return std::nullopt;
+      if (op == "*")
+        *lhs *= *rhs;
+      else if (op == "/") {
+        if (*rhs == 0)
+          return std::nullopt;
+        *lhs /= *rhs;
+      } else if (op == "%") {
+        if (*rhs == 0)
+          return std::nullopt;
+        *lhs %= *rhs;
+      } else if (op == "+")
+        *lhs += *rhs;
+      else if (op == "-")
+        *lhs -= *rhs;
+      else if (op == "<<")
+        *lhs <<= *rhs;
+      else if (op == ">>")
+        *lhs >>= *rhs;
+      else if (op == "&")
+        *lhs &= *rhs;
+      else if (op == "^")
+        *lhs ^= *rhs;
+      else if (op == "|")
+        *lhs |= *rhs;
+    }
+    return lhs;
+  };
+  parseExpression = [&]() -> std::optional<int64_t> { return binary(0); };
+  auto value = parseExpression();
+  if (!value || position != spellings.size())
+    return;
+  CMacroIntegers[name] = *value;
+  semir::TypeId type = Module.Types.addInteger(
+      *value >= -2147483648LL && *value <= 2147483647LL ? 32 : 64);
+  semir::ConstantId id = Module.Constants.addInteger(
+      type, llvm::APInt(Module.Types.get(type).Data0,
+                        static_cast<uint64_t>(*value), true));
+  ConstValues[qualified] = ConstValue{type, id};
+}
+
+void Sema::Impl::importCDeclarations(CXTranslationUnit unit,
+                                     llvm::StringRef nameSpace,
+                                     llvm::StringRef headerPath) {
+  struct Context {
+    Sema::Impl *Self;
+    CXTranslationUnit Unit;
+    llvm::StringRef NameSpace;
+    llvm::StringRef Header;
+  } context{this, unit, nameSpace, headerPath};
+  auto visitor = [](CXCursor cursor, CXCursor, CXClientData data) {
+    Context &context = *static_cast<Context *>(data);
+    switch (clang_getCursorKind(cursor)) {
+    case CXCursor_StructDecl:
+    case CXCursor_UnionDecl:
+      context.Self->importCRecord(cursor, context.NameSpace);
+      break;
+    case CXCursor_EnumDecl:
+      context.Self->importCEnum(cursor, context.NameSpace);
+      break;
+    case CXCursor_TypedefDecl:
+      context.Self->importCTypedef(cursor, context.NameSpace);
+      break;
+    case CXCursor_VarDecl:
+      context.Self->importCVar(cursor, context.NameSpace);
+      break;
+    case CXCursor_MacroDefinition:
+      context.Self->importCMacro(context.Unit, cursor, context.NameSpace);
+      break;
+    default:
+      break;
+    }
+    return CXChildVisit_Continue;
+  };
+  clang_visitChildren(clang_getTranslationUnitCursor(unit), visitor, &context);
+}
+
 void Sema::Impl::importCHeader(llvm::StringRef header,
                                llvm::StringRef nameSpace) {
   llvm::SmallString<256> headerPath(header);
@@ -3097,7 +3503,7 @@ void Sema::Impl::importCHeader(llvm::StringRef header,
       cacheKey *= 1099511628211ull;
     }
   };
-  mix("pllvm.importC");
+  mix("pllvm.importC.v2");
   mix(pllvm::version());
   {
     CXString version = clang_getClangVersion();
@@ -3132,7 +3538,8 @@ void Sema::Impl::importCHeader(llvm::StringRef header,
   if (!unit) {
     unit = clang_parseTranslationUnit(
         index, headerPath.c_str(), arguments.data(),
-        static_cast<int>(arguments.size()), nullptr, 0, CXTranslationUnit_None);
+        static_cast<int>(arguments.size()), nullptr, 0,
+        CXTranslationUnit_DetailedPreprocessingRecord);
     if (Options.Verbose && !cachePath.empty())
       llvm::errs() << "pllvm: importC cache miss for '" << header << "'\n";
   }
@@ -3142,6 +3549,9 @@ void Sema::Impl::importCHeader(llvm::StringRef header,
     clang_disposeIndex(index);
     return;
   }
+
+  CRecordNamespace = nameSpace.str();
+  importCDeclarations(unit, nameSpace, headerPath);
 
   struct ImportContext {
     Sema::Impl *Self;
@@ -3282,6 +3692,7 @@ void Sema::Impl::importCHeader(llvm::StringRef header,
   };
 
   clang_visitChildren(clang_getTranslationUnitCursor(unit), visitor, &context);
+  CRecordNamespace.clear();
   bool hadError = false;
   unsigned diagnostics = clang_getNumDiagnostics(unit);
   for (unsigned i = 0; i < diagnostics; ++i) {
@@ -6132,6 +6543,14 @@ semir::ConstantId Sema::Impl::parseConstant(semir::TypeId type, Cursor &cursor,
 
   TokenIndex start = cursor.getIndex();
   DiagnosticToken = start;
+  if (cursor.at(TokenKind::MetaName)) {
+    std::string name = stripSigil(cursor.spelling());
+    cursor.advance();
+    if (auto value = getConstValue(name))
+      return *value;
+    error(DiagnosticID::err_unknown_symbol, start, {name});
+    return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
+  }
   if (cursor.at(TokenKind::Integer) || cursor.at(TokenKind::Minus) ||
       cursor.at(TokenKind::Plus)) {
     std::string spelling = cursor.spelling().str();

@@ -1,0 +1,12 @@
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %S/../Execution/c-types2.pll -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: %c.Point2 = type { i32, i32 }
+; CHECK: %c.Value2 = type { [8 x i8] }
+; CHECK: @c_global2 = external global i32
+; CHECK: @c_const2 = external constant i32
+; CHECK: declare i32 @point2_sum(i64)
+; CHECK: declare i64 @point2_alias(i64)
+; CHECK: declare i64 @handle2_value(i64)
+; CHECK: declare i32 @color2_value(i32)
+; CHECK: declare i32 @value2_sum(i64)
+; CHECK: declare i32 @msg_ok2(ptr)

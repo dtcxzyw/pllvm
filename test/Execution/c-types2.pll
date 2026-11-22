@@ -1,0 +1,54 @@
+; RUN: %clang -c %S/../Inputs/c_types2.c -o %t.c.o
+; RUN: rm -rf %t.cache
+; RUN: %pllvm --emit-obj -I %S/../Inputs %s -o %t.o --cache-dir %t.cache -v 2>&1 | %FileCheck %s --check-prefix=CACHE-MISS
+; RUN: %pllvm --emit-obj -I %S/../Inputs %s -o %t.o --cache-dir %t.cache -v 2>&1 | %FileCheck %s --check-prefix=CACHE-HIT
+; RUN: %clang %t.o %t.c.o -o %t
+; RUN: sh -c '%t; test $? -eq 0'
+; CACHE-MISS: importC cache miss
+; CACHE-HIT: importC cache hit
+
+importC "c_types2.h" as c
+
+@msg = global [6 x i8] $c.C_STRING2
+@enum_value = global %c.Color2 2
+
+static_assert $c.C_INT2 == 42, "integer macro"
+static_assert $c.C_CHAR2 == 65, "character macro"
+static_assert $c.C_EXPR2 == 43, "macro expression"
+static_assert $c.RED2 == 1, "enum constant"
+static_assert $c.GREEN2 == 2, "enum constant"
+
+define i32 @main() {
+entry:
+  %p0 = insertvalue %c.Point2 poison, i32 20, 0
+  %p = insertvalue %c.Point2 %p0, i32 22, 1
+  %ps = call i32 @c.point2_sum(%c.Point2 %p)
+  %pa = call %c.PointAlias2 @c.point2_alias(%c.PointAlias2 %p)
+  %h = call %c.handle2 @c.handle2_value(%c.handle2 41)
+  %ht = trunc i64 %h to i32
+  %cv = call i32 @c.color2_value(i32 $c.GREEN2)
+  %g = load i32, ptr @c.c_global2
+  %cc = load i32, ptr @c.c_const2
+  %uv = insertvalue %c.Value2 poison, [8 x i8] zeroinitializer, 0
+  %vs = call i32 @c.value2_sum(%c.Value2 %uv)
+  %mo = call i32 @c.msg_ok2(ptr @msg)
+  %m = add i32 $c.C_INT2, $c.C_CHAR2
+  %me = add i32 %m, $c.C_EXPR2
+  %ok1 = icmp eq i32 %ps, 42
+  %ok2 = icmp eq i32 %ht, 42
+  %ok3 = icmp eq i32 %cv, 2
+  %ok4 = icmp eq i32 %g, 7
+  %ok5 = icmp eq i32 %cc, 5
+  %ok6 = icmp eq i32 %vs, 0
+  %ok7 = icmp eq i32 %me, 150
+  %ok8 = icmp eq i32 %mo, 1
+  %and1 = and i1 %ok1, %ok2
+  %and2 = and i1 %and1, %ok3
+  %and3 = and i1 %and2, %ok4
+  %and4 = and i1 %and3, %ok5
+  %and5 = and i1 %and4, %ok6
+  %and6 = and i1 %and5, %ok7
+  %and7 = and i1 %and6, %ok8
+  %r = select i1 %and7, i32 0, i32 1
+  ret i32 %r
+}

@@ -6,9 +6,9 @@
 ; RUN: %FileCheck %s --check-prefix=RISCV-DAG --input-file=%t.riscv64.ll
 ; RUN: %clang -target riscv64-unknown-linux-gnu -S -emit-llvm -O0 -I %S/../Inputs %S/../Inputs/c_sse_abi.c -o %t.riscv64.clang.ll
 ; RUN: %FileCheck %s --check-prefix=RISCV-CLANG-DAG --input-file=%t.riscv64.clang.ll
-; AARCH64-DAG: declare { float, float } @make_f2(float, float)
-; AARCH64-DAG: declare { double, double } @make_d2(double, double)
-; AARCH64-DAG: declare { double, double, double, double } @make_d4(double, double, double, double)
+; AARCH64-DAG: declare %c.Float2 @make_f2(float, float)
+; AARCH64-DAG: declare %c.Double2 @make_d2(double, double)
+; AARCH64-DAG: declare %c.Double4 @make_d4(double, double, double, double)
 ; AARCH64-DAG: declare [2 x i64] @make_mixed(i32, double)
 ; AARCH64-DAG: declare [2 x i64] @make_fd(float, double)
 ; AARCH64-DAG: declare [2 x i64] @make_it(i64, i8)
