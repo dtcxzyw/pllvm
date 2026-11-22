@@ -67,3 +67,65 @@ def test_git_dependency_is_pinned(tmp_path, monkeypatch):
     lock = (app / "pllvm.lock").read_text()
     assert "commit =" in lock
     assert (app / "vendor" / "dep" / ".git").is_dir()
+
+
+def test_manifest_validation_rejects_duplicate_targets(tmp_path):
+    manifest = tmp_path / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"dup\"\nversion = \"0.1.0\"\n"
+        "[[bin]]\nname = \"same\"\npath = \"src/a.pll\"\n"
+        "[[bin]]\nname = \"same\"\npath = \"src/b.pll\"\n"
+    )
+    document = cli.load_manifest(manifest)
+    try:
+        cli.validate_manifest(document, tmp_path)
+    except SystemExit as error:
+        assert "duplicate target name" in str(error)
+    else:
+        raise AssertionError("duplicate targets were accepted")
+
+
+def test_manifest_validation_rejects_conflicting_dependency(tmp_path):
+    manifest = tmp_path / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"bad\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nfoo = { git = \"https://x\", rev = \"a\", tag = \"b\" }\n"
+    )
+    document = cli.load_manifest(manifest)
+    try:
+        cli.validate_manifest(document, tmp_path)
+    except SystemExit as error:
+        assert "multiple references" in str(error)
+    else:
+        raise AssertionError("conflicting dependency was accepted")
+
+
+def test_dependency_flags_support_renames_and_patches(tmp_path):
+    (tmp_path / "foo").mkdir()
+    (tmp_path / "patched").mkdir()
+    manifest = tmp_path / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\n"
+        "renamed = { path = \"foo\", package = \"actual\" }\n"
+        "fixed = \"1\"\n"
+        "[patch]\nfixed = { path = \"patched\" }\n"
+    )
+    document = cli.load_manifest(manifest)
+    flags = cli.dependency_flags(document, tmp_path, "dev")
+    assert f"--package" in flags
+    assert f"actual={tmp_path / 'foo'}" in flags
+    assert f"fixed={tmp_path / 'patched'}" in flags
+
+
+def test_profile_resolution_inherits_and_overrides():
+    import tomlkit
+
+    document = tomlkit.parse(
+        "[profile.fast]\ninherits = \"release\"\nopt-level = 3\n"
+        "[profile.fast.cfg]\nfeature = \"on\"\n"
+    )
+    profile = cli.resolve_profile(document, "fast")
+    assert profile["opt-level"] == 3
+    assert profile["cfg"]["feature"] == "on"
+    assert cli.resolve_profile(document, "release")["opt-level"] == 2

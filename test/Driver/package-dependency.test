@@ -1,0 +1,12 @@
+; RUN: rm -rf %t && %pllvm new %t/util --lib
+; RUN: printf '%%s\n' 'define i32 @util_add(i32 %%a, i32 %%b) {' 'entry:' '  %%r = add i32 %%a, %%b' '  ret i32 %%r' '}' > %t/util/src/lib.pll
+; RUN: %pllvm new %t/app --bin
+; RUN: printf '\n[dependencies]\nutil = { path = "../util" }\n' >> %t/app/pllvm.toml
+; RUN: printf '%%s\n' 'import util' '' 'define i32 @main() {' 'entry:' '  %%r = call i32 @util_add(i32 20, i32 22)' '  %%ok = icmp eq i32 %%r, 42' '  %%bad = select i1 %%ok, i32 0, i32 1' '  ret i32 %%bad' '}' > %t/app/src/main.pll
+; RUN: cd %t/app && %pllvm build
+; RUN: cd %t/app && %pllvm run
+; RUN: cd %t/app && %pllvm tree | %FileCheck %s --check-prefix=TREE
+; RUN: cd %t/app && %pllvm vendor
+; RUN: cd %t/app && %pllvm build --offline
+; TREE: app
+; TREE: util

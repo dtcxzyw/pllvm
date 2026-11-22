@@ -1,0 +1,7 @@
+; RUN: %pllvm --version | %FileCheck %s --check-prefix=VERSION
+; RUN: %pllvm --help | %FileCheck %s --check-prefix=HELP
+; RUN: %pllvm compile %S/../Execution/hello.pll --module-path hello -o %t.o
+; RUN: %llvm-readobj --file-headers %t.o | %FileCheck %s --check-prefix=OBJECT
+; VERSION: pllvm version
+; HELP: USAGE: pllvm
+; OBJECT: Format: elf64-x86-64

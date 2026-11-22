@@ -44,6 +44,8 @@ def std : Separate<["-"], "std">, MetaVarName<"<standard>">,
           HelpText<"C standard used by importC">;
 def l : JoinedOrSeparate<["-"], "l">, MetaVarName<"<library>">,
         HelpText<"Link against a library">;
+def link_object : Separate<["--"], "link-object">, MetaVarName<"<file>">,
+                  HelpText<"Include an object file when linking">;
 
 def emit_llvm : Flag<["--"], "emit-llvm">,
                 HelpText<"Emit LLVM bitcode instead of an object">;

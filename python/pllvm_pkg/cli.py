@@ -120,8 +120,10 @@ def git_revision(url: str, reference: str | None) -> str:
 def ensure_git_dependency(name: str, spec: dict, root: Path,
                           offline: bool) -> Path:
     target = root / "vendor" / name
+    subdir = spec.get("path")
+    package_root = target / str(subdir) if subdir else target
     if (target / ".git").is_dir():
-        return target
+        return package_root
     if offline:
         raise SystemExit(
             f"pllvm: dependency '{name}' is not vendored and --offline is set"
@@ -142,7 +144,77 @@ def ensure_git_dependency(name: str, spec: dict, root: Path,
         subprocess.run(
             ["git", "-C", str(target), "checkout", str(reference)], check=True
         )
-    return target
+    return package_root
+
+
+
+def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
+    package = document.get("package")
+    if not isinstance(package, dict):
+        raise SystemExit("pllvm: manifest is missing [package]")
+    name = str(package.get("name", "")).strip()
+    if not name:
+        raise SystemExit("pllvm: [package].name must not be empty")
+    if "/" in name or "\\" in name:
+        raise SystemExit(f"pllvm: invalid package name '{name}'")
+    dialect = package.get("dialect")
+    if dialect is not None:
+        try:
+            int(str(dialect))
+        except ValueError:
+            raise SystemExit("pllvm: [package].dialect must be an integer")
+    targets: set[str] = set()
+    lib = document.get("lib")
+    entries = []
+    if lib is not None:
+        if not isinstance(lib, dict):
+            raise SystemExit("pllvm: [lib] must be a table")
+        entries.append(lib)
+    bins = document.get("bin", [])
+    if isinstance(bins, dict):
+        bins = [bins]
+    if not isinstance(bins, list):
+        raise SystemExit("pllvm: [[bin]] must be an array of tables")
+    entries.extend(bins)
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise SystemExit("pllvm: target entries must be tables")
+        target = str(entry.get("name", name))
+        if target in targets:
+            raise SystemExit(f"pllvm: duplicate target name '{target}'")
+        targets.add(target)
+        if "path" not in entry:
+            raise SystemExit(f"pllvm: target '{target}' has no path")
+    dependencies = document.get("dependencies", {})
+    if not isinstance(dependencies, dict):
+        raise SystemExit("pllvm: [dependencies] must be a table")
+    for dep, spec in dependencies.items():
+        if isinstance(spec, str):
+            continue
+        if not isinstance(spec, dict):
+            raise SystemExit(f"pllvm: dependency '{dep}' must be a string or table")
+        if "path" in spec and "git" not in spec:
+            pass
+        if "git" in spec:
+            references = [key for key in ("rev", "tag", "branch")
+                          if key in spec]
+            if len(references) > 1:
+                raise SystemExit(
+                    f"pllvm: dependency '{dep}' specifies multiple references")
+    codegen = document.get("codegen", {})
+    if isinstance(codegen, dict):
+        for key in ("target-cpu", "tune-cpu"):
+            if key in codegen and not isinstance(codegen[key], str):
+                raise SystemExit(f"pllvm: [codegen].{key} must be a string")
+        if "target-features" in codegen:
+            features = codegen["target-features"]
+            if not isinstance(features, (str, list)):
+                raise SystemExit(
+                    "pllvm: [codegen].target-features must be a string or list"
+                )
+    profile = document.get("profile", {})
+    if profile and not isinstance(profile, dict):
+        raise SystemExit("pllvm: [profile] must be a table")
 
 
 def dependency_flags(document: tomlkit.TOMLDocument, root: Path,
@@ -151,12 +223,20 @@ def dependency_flags(document: tomlkit.TOMLDocument, root: Path,
     dependencies = document.get("dependencies", {})
     if not isinstance(dependencies, dict):
         return flags
+    patches = document.get("patch", {})
+    if not isinstance(patches, dict):
+        patches = {}
     for name, spec in dependencies.items():
+        if name in patches:
+            patch = patches[name]
+            if isinstance(patch, dict) and "path" in patch:
+                spec = patch
         if isinstance(spec, str):
             continue
         if isinstance(spec, dict) and "path" in spec:
             path = (root / str(spec["path"])).resolve()
-            flags.extend(["--package", f"{name}={path}"])
+            actual = str(spec.get("package", name))
+            flags.extend(["--package", f"{actual}={path}"])
             if (path / "src").is_dir():
                 flags.extend(["-I", str(path / "src")])
             include = path / "build" / profile / "include"
@@ -164,8 +244,11 @@ def dependency_flags(document: tomlkit.TOMLDocument, root: Path,
                 flags.extend(["-I", str(include)])
         elif isinstance(spec, dict) and "git" in spec:
             checkout = root / "vendor" / name
+            if spec.get("path"):
+                checkout = checkout / str(spec["path"])
             if checkout.is_dir():
-                flags.extend(["--package", f"{name}={checkout}"])
+                actual = str(spec.get("package", name))
+                flags.extend(["--package", f"{actual}={checkout}"])
                 flags.extend(["-I", str(checkout / "src")])
             else:
                 raise SystemExit(
@@ -175,13 +258,121 @@ def dependency_flags(document: tomlkit.TOMLDocument, root: Path,
     return flags
 
 
+
+def resolve_profile(document: tomlkit.TOMLDocument, name: str) -> dict:
+    table = document.get("profile", {})
+    if not isinstance(table, dict):
+        table = {}
+    builtins = {
+        "dev": {"opt-level": 0, "debug": False},
+        "release": {"opt-level": 2, "debug": False},
+    }
+    active: set[str] = set()
+
+    def resolve(profile: str) -> dict:
+        if profile in active:
+            raise SystemExit(f"pllvm: profile inheritance cycle at '{profile}'")
+        active.add(profile)
+        result = dict(builtins.get(profile, {}))
+        raw = table.get(profile, {})
+        if not isinstance(raw, dict):
+            raise SystemExit(f"pllvm: profile '{profile}' must be a table")
+        parent = raw.get("inherits")
+        if parent is None and profile not in builtins:
+            parent = "dev"
+        if parent is not None:
+            result.update(resolve(str(parent)))
+        for key, value in raw.items():
+            if key != "inherits":
+                result[key] = value
+        active.remove(profile)
+        return result
+
+    return resolve(name)
+
+
+class BuildContext:
+    def __init__(self, root: Path, package: str, profile: str,
+                 target: str | None, out_dir: Path, cfgs: list[str],
+                 env: dict[str, str], flags: list[str]):
+        self.api_version = 1
+        self.package = package
+        self.profile = profile
+        self.target = target or ""
+        self.out_dir = out_dir
+        self.cfgs = cfgs
+        self.env = env
+        self.extra_objects: list[str] = []
+        self.extra_libs: list[str] = []
+        self.default_called = False
+        self._root = root
+        self._flags = flags
+
+    def run(self, command: list[str]) -> int:
+        result = subprocess.run([str(item) for item in command],
+                                cwd=self._root, env=self.env)
+        if result.returncode != 0:
+            raise SystemExit(result.returncode)
+        return result.returncode
+
+    def compile(self, source: str, module: str | None = None,
+                output: str | None = None) -> Path:
+        source_path = self._root / source
+        module_name = module or source_path.stem
+        destination = Path(output) if output else self.out_dir / f"{module_name}.o"
+        if not destination.is_absolute():
+            destination = self._root / destination
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        command = [compiler(), str(source_path), "--module-path", module_name,
+                   "--emit-obj", "-o", str(destination), *self._flags]
+        for cfg in self.cfgs:
+            command.extend(["--cfg", cfg])
+        self.run(command)
+        return destination
+
+    def link(self, objects: list[str], output: str) -> Path:
+        destination = Path(output)
+        if not destination.is_absolute():
+            destination = self._root / destination
+        command = ["clang", *[str(self._root / item) for item in objects],
+                   "-o", str(destination)]
+        for library in self.extra_libs:
+            command.append(f"-l{library}")
+        self.run(command)
+        return destination
+
+    def default_build(self) -> None:
+        self.default_called = True
+
+
+def run_build_script(script: Path, context: BuildContext) -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("pllvm_user_build", script)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"pllvm: cannot load build script '{script}'")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    build_function = getattr(module, "build", None)
+    if build_function is None:
+        raise SystemExit(
+            f"pllvm: build script '{script}' does not define build(ctx)")
+    build_function(context)
+
+
 def command_build(args: argparse.Namespace) -> int:
     manifest_path = find_manifest(Path.cwd())
     root = manifest_path.parent
     document = load_manifest(manifest_path)
+    validate_manifest(document, root)
     package = document.get("package", {})
     package_name = str(package.get("name", root.name))
-    profile = "release" if args.release else "dev"
+    requested_profile = getattr(args, "profile", None)
+    if requested_profile:
+        profile = str(requested_profile)
+    else:
+        profile = "release" if args.release else "dev"
+    profile_config = resolve_profile(document, profile)
     output_dir = root / "build" / profile
     output_dir.mkdir(parents=True, exist_ok=True)
     dependencies = document.get("dependencies", {})
@@ -208,12 +399,11 @@ def command_build(args: argparse.Namespace) -> int:
             flags.extend(["-I", str(directory)])
         for define in c_config.get("defines", []):
             flags.extend(["-D", str(define)])
-    profile_table = document.get("profile", {})
-    profile_config = {}
-    if isinstance(profile_table, dict):
-        selected = profile_table.get(profile, {})
-        if isinstance(selected, dict):
-            profile_config = selected
+    flags.extend(["--cfg", f"profile={profile}"])
+    profile_cfgs = profile_config.get("cfg", {})
+    if isinstance(profile_cfgs, dict):
+        for key, value in profile_cfgs.items():
+            flags.extend(["--cfg", f"{key}={value}"])
     opt_level = profile_config.get("opt-level")
     if opt_level is not None:
         flags.append(f"-O{opt_level}")
@@ -245,6 +435,8 @@ def command_build(args: argparse.Namespace) -> int:
             flags.extend(["--pgo-use", str(pgo_profile)])
     if args.target:
         flags.extend(["--target", args.target])
+    cache_dir = output_dir / "cache"
+    flags.extend(["--cache-dir", str(cache_dir)])
     build_script = root / "build.py"
     if build_script.exists():
         print(f"running build script {build_script}")
@@ -252,10 +444,17 @@ def command_build(args: argparse.Namespace) -> int:
         environment["PLLVM_OUT_DIR"] = str(output_dir)
         environment["PLLVM_PROFILE"] = profile
         environment["PLLVM_TARGET"] = args.target or ""
-        result = subprocess.run([sys.executable, str(build_script)],
-                                cwd=root, env=environment)
-        if result.returncode != 0:
-            return result.returncode
+        context_cfgs = [f"profile={profile}"]
+        if isinstance(profile_cfgs, dict):
+            context_cfgs.extend(
+                f"{key}={value}" for key, value in profile_cfgs.items())
+        context = BuildContext(root, package_name, profile, args.target,
+                               output_dir, context_cfgs, environment, flags)
+        run_build_script(build_script, context)
+        for library in context.extra_libs:
+            flags.extend(["-l", str(library)])
+        for path in context.extra_objects:
+            flags.extend(["--link-object", str(path)])
     targets: list[tuple[str, Path, bool]] = []
     lib = document.get("lib")
     if isinstance(lib, dict):
@@ -315,7 +514,8 @@ def command_build(args: argparse.Namespace) -> int:
 
 def command_run(args: argparse.Namespace) -> int:
     build_args = argparse.Namespace(
-        release=args.release, target=None, offline=args.offline
+        release=args.release, profile=args.profile, target=None,
+        offline=args.offline
     )
     manifest_path = find_manifest(Path.cwd())
     root = manifest_path.parent
@@ -327,7 +527,8 @@ def command_run(args: argparse.Namespace) -> int:
     if isinstance(bins, dict):
         bins = [bins]
     name = args.bin or (str(bins[0].get("name", package_name)) if bins else package_name)
-    binary = root / "build" / ("release" if args.release else "dev") / name
+    profile = args.profile or ("release" if args.release else "dev")
+    binary = root / "build" / profile / name
     if not binary.exists():
         raise SystemExit(f"pllvm: binary '{binary}' was not built")
     run_args = list(args.args)
@@ -336,8 +537,7 @@ def command_run(args: argparse.Namespace) -> int:
     environment = os.environ.copy()
     profile_table = document.get("profile", {})
     if isinstance(profile_table, dict):
-        selected = profile_table.get(
-            "release" if args.release else "dev", {})
+        selected = profile_table.get(profile, {})
         if isinstance(selected, dict) and selected.get("pgo-output"):
             output = Path(str(selected["pgo-output"]))
             if not output.is_absolute():
@@ -422,7 +622,7 @@ def command_vendor(args: argparse.Namespace) -> int:
     return command_lock(args)
 
 
-def command_lock(args: argparse.Namespace) -> int:
+def command_lock(args: argparse.Namespace, refresh: bool = False) -> int:
     manifest_path = find_manifest(Path.cwd())
     root = manifest_path.parent
     document = load_manifest(manifest_path)
@@ -442,7 +642,7 @@ def command_lock(args: argparse.Namespace) -> int:
                 for key in ("rev", "tag", "branch"):
                     if key in spec:
                         entry[key] = str(spec[key])
-                commit = old_commits.get(str(name))
+                commit = None if refresh else old_commits.get(str(name))
                 if commit is None:
                     if offline:
                         raise SystemExit(
@@ -489,11 +689,14 @@ def build_parser() -> argparse.ArgumentParser:
     new.set_defaults(func=command_new)
     build = subcommands.add_parser("build", help="build the current package")
     build.add_argument("--release", action="store_true")
+    build.add_argument("--profile")
+    build.add_argument("-j", "--jobs", type=int)
     build.add_argument("--target")
     build.add_argument("--offline", action="store_true")
     build.set_defaults(func=command_build)
     run = subcommands.add_parser("run", help="build and run the package")
     run.add_argument("--release", action="store_true")
+    run.add_argument("--profile")
     run.add_argument("--bin")
     run.add_argument("--offline", action="store_true")
     run.add_argument("args", nargs=argparse.REMAINDER)
@@ -519,7 +722,7 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.set_defaults(func=command_fetch)
     update = subcommands.add_parser("update", help="update the lockfile")
     update.add_argument("--offline", action="store_true")
-    update.set_defaults(func=command_lock)
+    update.set_defaults(func=lambda args: command_lock(args, refresh=True))
     return parser
 
 

@@ -72,6 +72,7 @@ struct Options {
   std::string RemoveDependency;
   std::string CStandard;
   llvm::SmallVector<std::string, 0> LinkLibraries;
+  llvm::SmallVector<std::string, 0> LinkObjects;
   std::string EmitHeaderPath;
   std::string EmitHeaderDir;
   std::string EmitInterfacePath;

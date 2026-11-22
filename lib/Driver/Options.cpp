@@ -170,6 +170,9 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
     case OPT_l:
       options.LinkLibraries.push_back(llvm::StringRef(arg->getValue()).str());
       break;
+    case OPT_link_object:
+      options.LinkObjects.push_back(llvm::StringRef(arg->getValue()).str());
+      break;
     case OPT_path_remap:
     case OPT_ffile_prefix_map:
     case OPT_fdebug_prefix_map:
@@ -182,6 +185,26 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
       break;
     }
   }
+
+  unsigned outputModes = 0;
+  outputModes += !options.EmitLLVM ? 0 : 1;
+  outputModes += !options.EmitLLVMText ? 0 : 1;
+  outputModes += !options.EmitAsm ? 0 : 1;
+  outputModes += !(options.EmitObj || options.Compile) ? 0 : 1;
+  if (outputModes > 1)
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "conflicting output modes: choose one of --emit-llvm, "
+        "--emit-llvm-text, --emit-asm, or --emit-obj/--compile");
+  if (options.PgoGenerate &&
+      (!options.PgoUse.empty() || !options.PgoSample.empty()))
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "--pgo-generate cannot be combined with --pgo-use or --pgo-sample");
+  if (!options.PgoUse.empty() && !options.PgoSample.empty())
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "--pgo-use and --pgo-sample are mutually exclusive");
 
   // `--` forwards arguments to a program run by the package tool.
   bool afterDashDash = false;

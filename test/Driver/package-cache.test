@@ -1,0 +1,6 @@
+; RUN: rm -rf %t && %pllvm new %t/hello --bin
+; RUN: cd %t/hello && %pllvm build
+; RUN: test -n "$(find %t/hello/build/dev/cache -name '*.plli' -print -quit)"
+; RUN: cd %t/hello && %pllvm build
+; RUN: cd %t/hello && %pllvm clean
+; RUN: test ! -d %t/hello/build

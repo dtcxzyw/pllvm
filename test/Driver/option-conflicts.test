@@ -1,0 +1,11 @@
+; RUN: %not %pllvm --emit-llvm --emit-obj %s -o %t 2>&1 | %FileCheck %s --check-prefix=OUTPUT
+; RUN: %not %pllvm --pgo-generate --pgo-use profile.data %s -o %t 2>&1 | %FileCheck %s --check-prefix=PGO
+; RUN: %not %pllvm --pgo-use one.data --pgo-sample two.prof %s -o %t 2>&1 | %FileCheck %s --check-prefix=SAMPLE
+; OUTPUT: conflicting output modes
+; PGO: --pgo-generate cannot be combined with --pgo-use or --pgo-sample
+; SAMPLE: --pgo-use and --pgo-sample are mutually exclusive
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

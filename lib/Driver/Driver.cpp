@@ -189,6 +189,8 @@ int linkExecutable(llvm::ArrayRef<std::string> objects, llvm::StringRef output,
   arguments.push_back(clang);
   for (const std::string &object : objects)
     arguments.push_back(object);
+  for (const std::string &object : options.LinkObjects)
+    arguments.push_back(object);
   arguments.push_back("-o");
   arguments.push_back(output);
   for (const std::string &library : options.LinkLibraries)

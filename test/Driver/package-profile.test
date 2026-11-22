@@ -1,0 +1,8 @@
+; RUN: rm -rf %t && %pllvm new %t/hello --bin
+; RUN: printf '\n[profile.fast]\ninherits = "release"\nopt-level = 3\n[profile.fast.cfg]\nfeature = "on"\n' >> %t/hello/pllvm.toml
+; RUN: printf 'from pathlib import Path\ndef build(ctx):\n    Path(ctx.out_dir, "ctx.txt").write_text(ctx.package + " " + ctx.profile + " " + str(ctx.api_version))\n    ctx.default_build()\n' > %t/hello/build.py
+; RUN: cd %t/hello && %pllvm build --profile fast
+; RUN: cd %t/hello && %pllvm run --profile fast | %FileCheck %s
+; RUN: %FileCheck %s --check-prefix=CTX --input-file=%t/hello/build/fast/ctx.txt
+; CHECK: hello, world
+; CTX: hello fast 1
