@@ -444,6 +444,12 @@ struct Sema::Impl {
     TokenIndex BodyOpen;
     TokenIndex BodyClose;
     llvm::SmallVector<TemplateParam, 0> Params;
+    llvm::SmallVector<semir::AttributeId, 0> Attributes;
+    bool HasFastMathDefaults = false;
+    uint16_t FastMathFlags = 0;
+    semir::NameId TargetCpu;
+    semir::NameId TargetFeatures;
+    semir::NameId TuneCpu;
   };
   llvm::StringMap<TemplateDef> Templates;
 
@@ -5336,8 +5342,30 @@ void Sema::Impl::parseTemplateDefinition(NodeId node) {
       }
     }
   }
-  while (!cursor.atEnd() && !cursor.at(TokenKind::LBrace))
+  while (!cursor.atEnd() && !cursor.at(TokenKind::LBrace)) {
+    if (cursor.atKeyword("fastmath") &&
+        cursor.peek(1).Kind == TokenKind::LParen) {
+      uint16_t flags = 0;
+      parseFastMath(cursor, flags);
+      definition.HasFastMathDefaults = true;
+      definition.FastMathFlags = flags;
+      continue;
+    }
+    if (cursor.at(TokenKind::AttrGroup) || cursor.at(TokenKind::String) ||
+        (cursor.at(TokenKind::Identifier) &&
+         isAttributeKeyword(cursor.spelling()))) {
+      parseAttributes(cursor, definition.Attributes, true);
+      continue;
+    }
     cursor.advance();
+  }
+  if (hasAttribute(node, "target")) {
+    semir::Function target;
+    parseTargetAttribute(node, target);
+    definition.TargetCpu = target.TargetCpu;
+    definition.TargetFeatures = target.TargetFeatures;
+    definition.TuneCpu = target.TuneCpu;
+  }
   if (!cursor.at(TokenKind::LBrace)) {
     error(DiagnosticID::err_expected_token, cursor.getIndex(),
           {"{", cursor.spelling().str()});
@@ -5628,7 +5656,13 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
   InstantiationCache[key] = functionId;
 
   semir::Function &stored = Module.Functions[functionId.getRawEncoding()];
-  addTargetExtensionAttributes(stored);
+  stored.Attributes.append(definition.Attributes.begin(),
+                           definition.Attributes.end());
+  stored.HasFastMathDefaults = definition.HasFastMathDefaults;
+  stored.FastMathFlags = definition.FastMathFlags;
+  stored.TargetCpu = definition.TargetCpu;
+  stored.TargetFeatures = definition.TargetFeatures;
+  stored.TuneCpu = definition.TuneCpu;
   for (size_t i = 0; i != paramTypes.size(); ++i) {
     semir::ValueId value = Module.Values.add(
         semir::ValueKind::Argument, paramTypes[i], static_cast<uint32_t>(i));
@@ -5636,6 +5670,9 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
     stored.ParamNames.push_back(Module.Names.add(paramNames[i]));
     stored.ParamAttributes.emplace_back();
   }
+  applyDefaultAttributes(stored);
+  addTargetExtensionAttributes(stored);
+  validateTargetSettings(definition.Node, stored);
 
   llvm::StringMap<semir::ValueId> savedValues;
   savedValues.swap(NamedValues);
