@@ -742,6 +742,8 @@ struct Sema::Impl {
   void validateTargetSettings(NodeId item, const semir::Function &function);
   bool validateInlineAsm(semir::TypeId functionType,
                          llvm::StringRef constraints, TokenIndex location);
+  void validateIntrinsicSignature(semir::TypeId functionType,
+                                  llvm::StringRef name, TokenIndex location);
   bool evaluateAttributeRange(TokenIndex begin, TokenIndex end) const;
   bool isTypeKeyword(llvm::StringRef spelling) const;
   size_t getFixedParamCount(semir::TypeId functionType) const;
@@ -1654,6 +1656,45 @@ void Sema::Impl::collectCDeclarations() {
       }
       CRecords.push_back(std::move(info));
     }
+  }
+}
+
+void Sema::Impl::validateIntrinsicSignature(semir::TypeId functionType,
+                                            llvm::StringRef name,
+                                            TokenIndex location) {
+  llvm::Intrinsic::ID id = llvm::Intrinsic::lookupIntrinsicID(name);
+  if (id == llvm::Intrinsic::not_intrinsic)
+    return;
+  const semir::Type &record = Module.Types.get(functionType);
+  if (record.Kind != semir::TypeKind::Function)
+    return;
+  llvm::LLVMContext context;
+  llvm::DenseMap<uint32_t, llvm::Type *> cache;
+  llvm::DenseSet<uint32_t> active;
+  std::string typeError;
+  llvm::Type *result = getCDataLLVMType(semir::TypeId(record.Data0), context,
+                                        cache, active, typeError);
+  if (!result)
+    return;
+  llvm::SmallVector<llvm::Type *, 8> parameters;
+  for (semir::TypeId parameter :
+       Module.Types.getTypeList(record.Data1, record.Data2)) {
+    llvm::Type *type =
+        getCDataLLVMType(parameter, context, cache, active, typeError);
+    if (!type)
+      return;
+    parameters.push_back(type);
+  }
+  auto *signature =
+      llvm::FunctionType::get(result, parameters, (record.Flags & 1) != 0);
+  llvm::SmallVector<llvm::Type *, 4> overloadTypes;
+  std::string signatureError;
+  llvm::raw_string_ostream stream(signatureError);
+  if (!llvm::Intrinsic::isSignatureValid(id, signature, overloadTypes,
+                                         stream)) {
+    stream.flush();
+    error(DiagnosticID::err_invalid_intrinsic, location,
+          {name.str() + ": " + signatureError});
   }
 }
 
@@ -7314,6 +7355,8 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
 
   semir::TypeId functionType =
       Module.Types.addFunction(returnType, paramTypes, varArg);
+  if (llvm::StringRef(name).starts_with("llvm."))
+    validateIntrinsicSignature(functionType, name, nameIndex);
   semir::Function function;
   function.Name = Module.Names.add(name);
   function.Type = functionType;

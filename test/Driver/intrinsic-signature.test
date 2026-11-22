@@ -1,0 +1,9 @@
+; RUN: %not %pllvm %s -o %t 2>&1 | %FileCheck %s
+; CHECK: intrinsic has incorrect number of args
+
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr)
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
