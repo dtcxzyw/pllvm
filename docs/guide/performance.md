@@ -9,7 +9,8 @@ and profile metadata. In pllvm those decisions are part of the source.
 The compiler supplies the target triple and data layout from the selected
 target, verifies the module, and hands it to clang. It does not add semantic
 facts that you did not write, apart from the opt-in defaults described in
-[Attributes and Codegen Defaults](../language/attributes.md). This page is a
+[Attributes and Codegen Defaults](../language/attributes.md) and the
+target-selected extension attributes for non-external calls. This page is a
 checklist of what to write by hand. The
 [LLVM LangRef](https://llvm.org/docs/LangRef.html) defines the exact syntax and
 meaning of the instructions, attributes, and metadata mentioned here. This page
@@ -29,6 +30,14 @@ where the IR is written by hand.
 | Alias, alignment, range, and nullability facts | Adds attributes and metadata | You write them |
 | Lifetime and invariant intrinsics | Emits them for stack objects and constants | You call them |
 | Loop shape and block fan-in | Produced by the lowering | You write it |
+
+For non-external functions, meaning pllvm-defined functions and functions
+imported from pllvm modules, the compiler selects `signext` or `zeroext` for
+small integer parameters and returns based on the target. Do not write those
+attributes on those functions. At a C boundary, `importC` and `#[c_export]`
+follow the C ABI. A hand-written `declare` is an external function and gets no
+implicit `signext` or `zeroext`; write it yourself at the declaration and call
+sites if the external ABI requires it.
 
 ## Module shape
 

@@ -86,10 +86,9 @@ consistent across modules.
 Use the LLVM LangRef for function, parameter, call-site, instruction, global,
 and metadata attributes. pllvm accepts them with their LLVM meaning.
 
-Everything semantic, ABI-specific, or target-specific is explicit. The frontend
-does not infer overflow flags, fast-math, aliasing, alignment, nullability,
-calling conventions, or ABI attributes; `importC` generates the ABI attributes
-required by the C header.
+Everything semantic or target-specific is explicit. The frontend does not infer
+overflow flags, fast-math, aliasing, alignment, nullability, or calling
+conventions. `importC` generates the ABI attributes required by the C header.
 
 `signext` and `zeroext` are extension attributes, not integer-width defaults.
 They are directional:
@@ -101,22 +100,29 @@ They are directional:
 
 The attributes do not have to match on both sides. A mismatch can be
 well-defined when the lowered ABI is compatible, but matching them is
-recommended. If none of `signext`, `zeroext`, or `noext` is present, the
-extension kind is target-specific; some targets require one of them.
+recommended. If no extension attribute is present, the extension kind is
+target-specific; some targets require one.
 
-At a C ABI boundary, `importC` derives the attributes from the header and
-applies them to declarations and calls; `#[c_export]` handles them in the
-generated C wrapper. A hand-written declaration or call should place them
-according to the target C ABI. For an internal function, use `noext` when the
-high bits are undefined, or `signext`/`zeroext` when the boundary actually
-guarantees that extension. Do not choose one per target as a performance knob;
-if the goal is a cheaper extension instruction, express the value range and let
-LLVM choose.
+pllvm separates external and non-external functions:
+
+- Non-external functions are functions defined in pllvm and functions imported
+  from pllvm modules. The compiler selects `signext` or `zeroext` for their
+  small integer parameters and returns based on the target. The selection is
+  used consistently at definitions and call sites and, for functions visible to
+  importers, recorded in the module interface. Source code does not write these
+  attributes.
+- External functions are `importC` declarations, `#[c_export]` definitions, and
+  hand-written `declare` statements. `importC` and `#[c_export]` follow the C
+  ABI. A hand-written `declare` gets no implicit extension attribute; write
+  `signext` or `zeroext` at the declaration and call sites if the external ABI
+  requires it.
+
+pllvm does not emit `noext`. For an external boundary, do not choose a different
+extension per target as a performance knob; use the target ABI.
 
 ```llvm
 declare void @take_signed(i8 signext)
 declare void @take_unsigned(i8 zeroext)
-declare void @take_internal(i8 noext)
 ```
 
 Codegen and profile defaults such as `optnone` at `-O0`, `uwtable` on platforms

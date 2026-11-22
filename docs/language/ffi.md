@@ -39,11 +39,18 @@ are not validated against a C header, so the user owns ABI correctness. Use
 different behavior, keep its generated declaration at the boundary and write a
 pllvm wrapper behind it instead of changing ABI attributes by hand.
 
-Extension attributes are target-specific. The same C prototype can require
-different `signext` or `zeroext` lowering on different targets. `importC`
-derives them from the selected target's C ABI and applies them to declarations
-and calls. A cross-target hand-written declaration may need `#[cfg(...)]` or,
-preferably, `importC`.
+Functions defined in pllvm and functions imported from pllvm modules are
+non-external. The compiler selects the target-appropriate `signext` or
+`zeroext` for their small integer parameters and returns and uses it at
+definitions and call sites.
+
+External functions are `importC` declarations, `#[c_export]` definitions, and
+hand-written `declare` statements. `importC` and `#[c_export]` follow the C ABI.
+A hand-written `declare` gets no implicit extension attribute; if it needs one,
+write it at the declaration and call sites.
+
+Extension attributes are target-specific. A cross-target hand-written
+declaration may need `#[cfg(...)]` or, preferably, `importC`.
 
 ## Importing C headers
 
