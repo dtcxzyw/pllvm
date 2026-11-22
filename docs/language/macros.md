@@ -142,3 +142,50 @@ plus count. Operations that can fail return `i1` and report a diagnostic through
 
 A failed meta execution fails the compilation. There is no silent fallback, and
 the compiler verifies every generated module before code generation.
+
+## Meta package
+
+The toolchain ships `pllvm.meta`, a compile-time-only package of helpers for
+meta code, templates, and procedural macros. Import it like any other module:
+
+```llvm
+import pllvm.meta
+```
+
+The package adds no runtime symbols. Its interface is cached under
+`--cache-dir` and invalidated when the compiler version, target, or
+configuration changes.
+
+Assertions and constants can use the size, alignment, and type-kind helpers:
+
+```llvm
+static_assert @pllvm.meta.size_is(i32, 4), "i32 must be 4 bytes"
+static_assert @pllvm.meta.align_is({ i32, i64 }, 8), "pair alignment"
+static_assert @pllvm.meta.type_is_struct({ i32, i8 }), "expected a struct"
+
+const $pair_size = i64 @pllvm.meta.type_size({ i32, i64 })
+```
+
+Procedural macros can use the `@pllvm.meta.*` builder wrappers, reflection
+operations, and diagnostics helpers. Reflection covers type size, alignment,
+kind, struct fields, array lengths, and function signatures. The wrappers are
+aliases for the builder intrinsics, and `@pllvm.meta.error` and
+`@pllvm.meta.warning` report source-located diagnostics.
+
+```llvm
+proc_macro define void @gen_add(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.meta.current_module()
+  $ft = call type @pllvm.meta.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.meta.function($m, $name, $ft)
+  $bb = call block @pllvm.meta.block($f, "entry")
+  $a = call value @pllvm.meta.param($bb, $ty, "a")
+  $b = call value @pllvm.meta.param($bb, $ty, "b")
+  $sum = call value @pllvm.meta.add($bb, $a, $b, "sum")
+  call void @pllvm.meta.ret($bb, $sum)
+  ret void
+}
+```
+
+The package also provides `@pllvm.meta.gen_add!` as a ready-made codegen
+helper for binary add functions.

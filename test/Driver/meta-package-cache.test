@@ -1,0 +1,24 @@
+; RUN: rm -rf %t.cache
+; RUN: %pllvm --emit-obj %s -o %t.o --cache-dir %t.cache
+; RUN: test -f %t.cache/pllvm.meta.interface
+; RUN: %FileCheck %s --input-file=%t.cache/pllvm.meta.interface --check-prefix=INTERFACE
+; RUN: %pllvm -v --emit-obj %s -o %t.o --cache-dir %t.cache 2>&1 | %FileCheck %s --check-prefix=CACHE
+; RUN: sh -c 'echo garbage > %t.cache/pllvm.meta.interface'
+; RUN: %pllvm -v --emit-obj %s -o %t.o --cache-dir %t.cache 2>&1 | %FileCheck %s --check-prefix=MISS
+; RUN: %FileCheck %s --input-file=%t.cache/pllvm.meta.interface --check-prefix=INTERFACE
+; RUN: %pllvm -v --cfg fast --emit-obj %s -o %t.o --cache-dir %t.cache 2>&1 | %FileCheck %s --check-prefix=CONFIG
+; RUN: %FileCheck %s --input-file=%t.cache/pllvm.meta.interface --check-prefix=CONFIGLINE
+; INTERFACE: pllvm-meta 1
+; INTERFACE: helper pllvm.meta.size_is bool type integer
+; INTERFACE: helper pllvm.meta.type_size integer type
+; CACHE: meta interface cache hit
+; MISS: meta interface cache miss
+; CONFIG: meta interface cache miss
+; CONFIGLINE: config fast
+
+import pllvm.meta
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

@@ -3,6 +3,7 @@
 
 #include "pllvm/CodeGen/ExportHeader.h"
 #include "pllvm/IR/IR.h"
+#include "pllvm/Meta/MetaPackage.h"
 #include "pllvm/Parse/Conditional.h"
 #include "pllvm/Parse/Lexer.h"
 #include "pllvm/Parse/Macros.h"
@@ -246,6 +247,7 @@ private:
   std::string resolveImport(llvm::StringRef importer,
                             llvm::StringRef modulePath) const;
   llvm::SmallVector<ImportSpec, 0> collectImports(ParsedFile &parsed) const;
+  void ensureMetaInterface();
 
   const Options &OptionsRef;
   SourceManager &SourceManagerRef;
@@ -254,6 +256,7 @@ private:
   llvm::LLVMContext Context;
   llvm::StringMap<ModuleUnit *> ByPath;
   llvm::SmallVector<std::unique_ptr<ModuleUnit>, 0> Units;
+  bool MetaInterfaceReady = false;
 };
 
 std::string ModuleCompiler::canonicalPath(llvm::StringRef path) const {
@@ -462,6 +465,51 @@ std::string ModuleCompiler::cacheConfiguration() const {
   return configuration;
 }
 
+void ModuleCompiler::ensureMetaInterface() {
+  if (MetaInterfaceReady)
+    return;
+  MetaInterfaceReady = true;
+
+  std::string target = OptionsRef.Target;
+  if (target.empty())
+    target = llvm::sys::getDefaultTargetTriple();
+  std::string text = meta::generateMetaInterface(pllvm::version(), target,
+                                                 cacheConfiguration());
+  if (OptionsRef.CacheDir.empty())
+    return;
+
+  llvm::sys::fs::create_directories(OptionsRef.CacheDir);
+  llvm::SmallString<256> path(OptionsRef.CacheDir);
+  llvm::sys::path::append(path, "pllvm.meta.interface");
+  if (llvm::sys::fs::exists(path)) {
+    auto bufferOrErr = llvm::MemoryBuffer::getFile(path);
+    if (bufferOrErr) {
+      std::string error;
+      if (meta::validateMetaInterface((*bufferOrErr)->getBuffer(),
+                                      pllvm::version(), target,
+                                      cacheConfiguration(), error)) {
+        if (OptionsRef.Verbose)
+          llvm::errs() << "pllvm: meta interface cache hit\n";
+        return;
+      }
+      if (OptionsRef.Verbose)
+        llvm::errs() << "pllvm: meta interface cache miss: " << error << "\n";
+    }
+  }
+
+  std::error_code ec;
+  llvm::raw_fd_ostream stream(path, ec, llvm::sys::fs::OF_None);
+  if (ec) {
+    if (OptionsRef.Verbose)
+      llvm::errs() << "pllvm: cannot write meta interface cache: "
+                   << ec.message() << "\n";
+    return;
+  }
+  stream << text;
+  if (OptionsRef.Verbose)
+    llvm::errs() << "pllvm: meta interface cache miss for " << path << "\n";
+}
+
 ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
                                     llvm::StringRef modulePath,
                                     bool allowCache) {
@@ -547,6 +595,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   for (const ImportSpec &spec : collectImports(*unit.Parsed)) {
     if (llvm::StringRef(spec.Path).starts_with("pllvm.libc") ||
         llvm::StringRef(spec.Path).starts_with("pllvm.meta")) {
+      if (llvm::StringRef(spec.Path).starts_with("pllvm.meta"))
+        ensureMetaInterface();
       ImportedModule imported;
       imported.Path = spec.Path;
       interfaces.push_back(std::move(imported));
@@ -760,6 +810,8 @@ int compileProgram(const Options &options, llvm::StringRef input) {
     diagnostics.print(llvm::errs());
     return 1;
   }
+  if (diagnostics.getWarningCount() != 0)
+    diagnostics.print(llvm::errs());
   if (options.DumpParseTree) {
     if (mainUnit->Parsed)
       dumpParseTree(mainUnit->Parsed->Tokens, mainUnit->Parsed->Tree,

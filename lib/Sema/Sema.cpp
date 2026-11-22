@@ -3,6 +3,7 @@
 
 #include "pllvm/IR/Builder.h"
 #include "pllvm/Meta/JIT.h"
+#include "pllvm/Meta/MetaPackage.h"
 #include "pllvm/Parse/Parser.h"
 #include "pllvm/Support/Config.h"
 
@@ -10,6 +11,7 @@
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Path.h"
 #include "llvm/TargetParser/Host.h"
+#include "llvm/TargetParser/Triple.h"
 
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
@@ -521,6 +523,9 @@ struct Sema::Impl {
   void parseConst(NodeId node);
   void parseStaticAssert(NodeId node);
   uint64_t getTypeSize(semir::TypeId type) const;
+  uint64_t getTypeAlign(semir::TypeId type) const;
+  bool evaluateMetaPredicate(llvm::StringRef function, Cursor &cursor,
+                             bool &condition);
   llvm::APInt parseMetaIntExpr(Cursor &cursor, unsigned width,
                                unsigned minPrecedence = 0);
   std::optional<semir::ConstantId> getConstValue(llvm::StringRef name) const;
@@ -2870,9 +2875,27 @@ void Sema::Impl::parseConst(NodeId node) {
       cursor.peek(1).Kind == TokenKind::LParen) {
     std::string functionName = stripSigil(cursor.spelling());
     TokenIndex callLocation = cursor.getIndex();
-    cursor.advance(2);
-    cursor.consume(TokenKind::RParen);
-    auto result = evaluateMetaFunction(functionName, callLocation);
+    const meta::MetaFunction *helper = meta::findMetaFunction(functionName);
+    std::optional<llvm::APInt> result;
+    if (helper && helper->Return == meta::MetaReturnKind::Integer) {
+      cursor.advance();
+      cursor.consume(TokenKind::LParen);
+      semir::TypeId argument = parseType(cursor);
+      cursor.consume(TokenKind::RParen);
+      uint64_t number = 0;
+      if (functionName == "pllvm.meta.type_size")
+        number = getTypeSize(argument);
+      else if (functionName == "pllvm.meta.type_align")
+        number = getTypeAlign(argument);
+      else
+        helper = nullptr;
+      if (helper)
+        result = llvm::APInt(64, number);
+    } else {
+      cursor.advance(2);
+      cursor.consume(TokenKind::RParen);
+      result = evaluateMetaFunction(functionName, callLocation);
+    }
     if (!result) {
       error(DiagnosticID::err_meta_type, callLocation,
             {"cannot evaluate meta function '" + functionName + "'"});
@@ -3047,6 +3070,60 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(Cursor &cursor, unsigned width,
   return lhs;
 }
 
+uint64_t Sema::Impl::getTypeAlign(semir::TypeId type) const {
+  const semir::Type &record = Module.Types.get(type);
+  switch (record.Kind) {
+  case semir::TypeKind::Integer: {
+    uint64_t bytes = (record.Data0 + 7) / 8;
+    uint64_t align = 1;
+    while (align < bytes && align < 16)
+      align <<= 1;
+    return align;
+  }
+  case semir::TypeKind::Float:
+    switch (static_cast<semir::FloatKind>(record.Data0)) {
+    case semir::FloatKind::Half:
+    case semir::FloatKind::BFloat:
+      return 2;
+    case semir::FloatKind::Float:
+      return 4;
+    case semir::FloatKind::Double:
+      return 8;
+    case semir::FloatKind::X86_FP80:
+    case semir::FloatKind::FP128:
+    case semir::FloatKind::PPC_FP128:
+      return 16;
+    }
+    return 1;
+  case semir::TypeKind::Pointer: {
+    std::string triple = Options.TargetTriple;
+    if (triple.empty())
+      triple = llvm::sys::getDefaultTargetTriple();
+    return llvm::Triple(triple).isArch64Bit() ? 8 : 4;
+  }
+  case semir::TypeKind::Array:
+    return getTypeAlign(semir::TypeId(record.Data0));
+  case semir::TypeKind::Vector: {
+    uint64_t bytes = record.Data1 * getTypeSize(semir::TypeId(record.Data0));
+    uint64_t align = 1;
+    while (align < bytes && align < 16)
+      align <<= 1;
+    return align;
+  }
+  case semir::TypeKind::Struct: {
+    if ((record.Flags & 1) != 0)
+      return 1;
+    uint64_t align = 1;
+    for (semir::TypeId field :
+         Module.Types.getTypeList(record.Data0, record.Data1))
+      align = std::max(align, getTypeAlign(field));
+    return align;
+  }
+  default:
+    return 1;
+  }
+}
+
 uint64_t Sema::Impl::getTypeSize(semir::TypeId type) const {
   const semir::Type &record = Module.Types.get(type);
   switch (record.Kind) {
@@ -3068,25 +3145,86 @@ uint64_t Sema::Impl::getTypeSize(semir::TypeId type) const {
       return 16;
     }
     return 0;
-  case semir::TypeKind::Pointer:
-    return 8;
+  case semir::TypeKind::Pointer: {
+    std::string triple = Options.TargetTriple;
+    if (triple.empty())
+      triple = llvm::sys::getDefaultTargetTriple();
+    return llvm::Triple(triple).isArch64Bit() ? 8 : 4;
+  }
   case semir::TypeKind::Array:
     return record.Data1 * getTypeSize(semir::TypeId(record.Data0));
   case semir::TypeKind::Vector:
     return record.Data1 * getTypeSize(semir::TypeId(record.Data0));
   case semir::TypeKind::Struct: {
+    bool packed = (record.Flags & 1) != 0;
+    uint64_t align = getTypeAlign(type);
     uint64_t size = 0;
     for (semir::TypeId field :
          Module.Types.getTypeList(record.Data0, record.Data1)) {
-      uint64_t fieldSize = getTypeSize(field);
-      size = (size + fieldSize - 1) / fieldSize * fieldSize;
-      size += fieldSize;
+      uint64_t fieldAlign = packed ? 1 : getTypeAlign(field);
+      if (fieldAlign > 1)
+        size = (size + fieldAlign - 1) / fieldAlign * fieldAlign;
+      size += getTypeSize(field);
     }
+    if (!packed && align > 1)
+      size = (size + align - 1) / align * align;
     return size;
   }
   default:
     return 0;
   }
+}
+
+bool Sema::Impl::evaluateMetaPredicate(llvm::StringRef function, Cursor &cursor,
+                                       bool &condition) {
+  const meta::MetaFunction *helper = meta::findMetaFunction(function);
+  if (!helper)
+    return false;
+  if (!cursor.consume(TokenKind::LParen))
+    return true;
+  llvm::SmallVector<semir::TypeId, 2> types;
+  llvm::SmallVector<uint64_t, 2> integers;
+  for (size_t i = 0; i != helper->Params.size(); ++i) {
+    if (i != 0)
+      cursor.consume(TokenKind::Comma);
+    if (helper->Params[i] == meta::MetaParamKind::Type)
+      types.push_back(parseType(cursor));
+    else
+      integers.push_back(parseMetaIntExpr(cursor, 64).getZExtValue());
+  }
+  cursor.consume(TokenKind::RParen);
+
+  if (function == "pllvm.meta.size_is")
+    condition = getTypeSize(types[0]) == integers[0];
+  else if (function == "pllvm.meta.size_le")
+    condition = getTypeSize(types[0]) <= integers[0];
+  else if (function == "pllvm.meta.size_ge")
+    condition = getTypeSize(types[0]) >= integers[0];
+  else if (function == "pllvm.meta.align_is")
+    condition = getTypeAlign(types[0]) == integers[0];
+  else if (function == "pllvm.meta.align_le")
+    condition = getTypeAlign(types[0]) <= integers[0];
+  else if (function == "pllvm.meta.align_ge")
+    condition = getTypeAlign(types[0]) >= integers[0];
+  else if (function == "pllvm.meta.type_is_void")
+    condition = Module.Types.get(types[0]).Kind == semir::TypeKind::Void;
+  else if (function == "pllvm.meta.type_is_integer")
+    condition = Module.Types.get(types[0]).Kind == semir::TypeKind::Integer;
+  else if (function == "pllvm.meta.type_is_float")
+    condition = Module.Types.get(types[0]).Kind == semir::TypeKind::Float;
+  else if (function == "pllvm.meta.type_is_pointer")
+    condition = Module.Types.get(types[0]).Kind == semir::TypeKind::Pointer;
+  else if (function == "pllvm.meta.type_is_array")
+    condition = Module.Types.get(types[0]).Kind == semir::TypeKind::Array;
+  else if (function == "pllvm.meta.type_is_vector")
+    condition = Module.Types.get(types[0]).Kind == semir::TypeKind::Vector;
+  else if (function == "pllvm.meta.type_is_struct")
+    condition = Module.Types.get(types[0]).Kind == semir::TypeKind::Struct;
+  else if (function == "pllvm.meta.type_is_function")
+    condition = Module.Types.get(types[0]).Kind == semir::TypeKind::Function;
+  else
+    condition = false;
+  return true;
 }
 
 void Sema::Impl::parseStaticAssert(NodeId node) {
@@ -3098,26 +3236,19 @@ void Sema::Impl::parseStaticAssert(NodeId node) {
   if (cursor.at(TokenKind::GlobalName) &&
       cursor.spelling().starts_with("@pllvm.meta.")) {
     std::string function = stripSigil(cursor.spelling());
-    cursor.advance();
-    bool condition = true;
-    uint64_t actualSize = 0;
-    uint64_t expectedSize = 0;
-    if (cursor.consume(TokenKind::LParen)) {
-      semir::TypeId type = parseType(cursor);
-      actualSize = getTypeSize(type);
-      cursor.consume(TokenKind::Comma);
-      if (cursor.at(TokenKind::Integer)) {
-        cursor.spelling().getAsInteger(10, expectedSize);
-        cursor.advance();
-      }
-      cursor.consume(TokenKind::RParen);
+    const meta::MetaFunction *helper = meta::findMetaFunction(function);
+    if (!helper) {
+      error(DiagnosticID::err_unknown_symbol, cursor.getIndex(), {function});
+      return;
     }
-    if (function == "pllvm.meta.size_is")
-      condition = actualSize == expectedSize;
-    else if (function == "pllvm.meta.size_le")
-      condition = actualSize <= expectedSize;
-    else if (function == "pllvm.meta.size_ge")
-      condition = actualSize >= expectedSize;
+    if (helper->Return != meta::MetaReturnKind::Bool) {
+      error(DiagnosticID::err_meta_type, cursor.getIndex(),
+            {"boolean meta predicate", function});
+      return;
+    }
+    cursor.advance();
+    bool condition = false;
+    evaluateMetaPredicate(function, cursor, condition);
     if (!condition) {
       std::string message;
       while (!cursor.atEnd()) {
@@ -3902,6 +4033,134 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
   }
   cursor.consume(TokenKind::RParen);
 
+  std::string rewrittenCallee;
+  if (callee.starts_with("@pllvm.meta.")) {
+    llvm::StringRef suffix =
+        callee.drop_front(llvm::StringRef("@pllvm.meta.").size());
+    auto typeArgument = [&](size_t index) -> std::optional<semir::TypeId> {
+      if (args.size() <= index ||
+          args[index].ValueKind != ProcValue::Kind::Type)
+        return std::nullopt;
+      return semir::TypeId(args[index].ID);
+    };
+    if (suffix == "type_size" || suffix == "type_align" ||
+        suffix.starts_with("type_is_")) {
+      std::optional<semir::TypeId> type = typeArgument(0);
+      if (!type) {
+        error(DiagnosticID::err_builder, cursor.getIndex(),
+              {"meta reflection expects a type handle"});
+        return result;
+      }
+      result.ValueKind = ProcValue::Kind::Integer;
+      if (suffix == "type_size")
+        result.ID = static_cast<uint32_t>(getTypeSize(*type));
+      else if (suffix == "type_align")
+        result.ID = static_cast<uint32_t>(getTypeAlign(*type));
+      else {
+        semir::TypeKind kind = Module.Types.get(*type).Kind;
+        bool matches = false;
+        if (suffix == "type_is_void")
+          matches = kind == semir::TypeKind::Void;
+        else if (suffix == "type_is_integer")
+          matches = kind == semir::TypeKind::Integer;
+        else if (suffix == "type_is_float")
+          matches = kind == semir::TypeKind::Float;
+        else if (suffix == "type_is_pointer")
+          matches = kind == semir::TypeKind::Pointer;
+        else if (suffix == "type_is_array")
+          matches = kind == semir::TypeKind::Array;
+        else if (suffix == "type_is_vector")
+          matches = kind == semir::TypeKind::Vector;
+        else if (suffix == "type_is_struct")
+          matches = kind == semir::TypeKind::Struct;
+        else if (suffix == "type_is_function")
+          matches = kind == semir::TypeKind::Function;
+        result.ID = matches ? 1 : 0;
+      }
+      return result;
+    }
+    if (suffix == "struct_field_count" || suffix == "array_length" ||
+        suffix == "function_param_count") {
+      std::optional<semir::TypeId> type = typeArgument(0);
+      if (!type) {
+        error(DiagnosticID::err_builder, cursor.getIndex(),
+              {"meta reflection expects a type handle"});
+        return result;
+      }
+      const semir::Type &record = Module.Types.get(*type);
+      result.ValueKind = ProcValue::Kind::Integer;
+      if (suffix == "struct_field_count")
+        result.ID = record.Kind == semir::TypeKind::Struct ? record.Data1 : 0;
+      else if (suffix == "array_length")
+        result.ID = record.Kind == semir::TypeKind::Array ? record.Data1 : 0;
+      else
+        result.ID = record.Kind == semir::TypeKind::Function ? record.Data2 : 0;
+      return result;
+    }
+    if (suffix == "struct_field_type") {
+      std::optional<semir::TypeId> type = typeArgument(0);
+      const semir::Type &record =
+          type ? Module.Types.get(*type) : semir::Type();
+      if (!type || args.size() < 2 || record.Kind != semir::TypeKind::Struct ||
+          args[1].ID >= record.Data1) {
+        error(DiagnosticID::err_builder, cursor.getIndex(),
+              {"struct_field_type expects a struct and a valid index"});
+        return result;
+      }
+      return toHandle(
+          Module.Types.getTypeList(record.Data0, record.Data1)[args[1].ID]);
+    }
+    if (suffix == "function_return_type" || suffix == "function_param_type") {
+      std::optional<semir::TypeId> type = typeArgument(0);
+      const semir::Type &record =
+          type ? Module.Types.get(*type) : semir::Type();
+      if (!type || record.Kind != semir::TypeKind::Function) {
+        error(DiagnosticID::err_builder, cursor.getIndex(),
+              {"meta reflection expects a function type"});
+        return result;
+      }
+      if (suffix == "function_return_type")
+        return toHandle(semir::TypeId(record.Data0));
+      if (args.size() < 2 || args[1].ID >= record.Data2) {
+        error(DiagnosticID::err_builder, cursor.getIndex(),
+              {"function_param_type expects a valid parameter index"});
+        return result;
+      }
+      return toHandle(
+          Module.Types.getTypeList(record.Data1, record.Data2)[args[1].ID]);
+    }
+    if (suffix == "require_type_size" || suffix == "require_type_align") {
+      std::optional<semir::TypeId> type = typeArgument(0);
+      if (!type || args.size() < 2 ||
+          args[1].ValueKind != ProcValue::Kind::Integer) {
+        error(DiagnosticID::err_builder, cursor.getIndex(),
+              {"meta reflection check expects a type and an integer"});
+        return result;
+      }
+      uint64_t actual = suffix == "require_type_size" ? getTypeSize(*type)
+                                                      : getTypeAlign(*type);
+      if (actual != args[1].ID) {
+        error(DiagnosticID::err_builder, cursor.getIndex(),
+              {"meta reflection check failed: expected " +
+               std::to_string(args[1].ID) + ", got " + std::to_string(actual)});
+      }
+      return result;
+    }
+    if (suffix == "error" || suffix == "warning") {
+      std::string message =
+          args.empty() ? "meta package diagnostic" : args[0].Text;
+      if (suffix == "error")
+        error(DiagnosticID::err_builder, cursor.getIndex(), {message});
+      else
+        Diagnostics.report(DiagnosticID::warn_unused,
+                           Parsed.Tokens.getLocation(cursor.getIndex()),
+                           {message});
+      return result;
+    }
+    rewrittenCallee = ("@pllvm." + suffix).str();
+    callee = rewrittenCallee;
+  }
+
   auto require = [&](size_t count) { return args.size() >= count; };
   if (callee == "@pllvm.current_module") {
     result.ValueKind = ProcValue::Kind::Module;
@@ -4026,6 +4285,63 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
 void Sema::Impl::executeProcMacro(llvm::StringRef name, Cursor &invocation,
                                   semir::BlockId currentBlock,
                                   TokenIndex location) {
+  if (name == "pllvm.meta.gen_add") {
+    llvm::SmallVector<ProcValue, 4> arguments;
+    if (!invocation.consume(TokenKind::LParen)) {
+      error(DiagnosticID::err_macro_invalid, location,
+            {"expected '(' after @pllvm.meta.gen_add"});
+      return;
+    }
+    while (!invocation.atEnd() && !invocation.at(TokenKind::RParen)) {
+      arguments.push_back(evalProcArg(invocation));
+      if (!invocation.consume(TokenKind::Comma))
+        break;
+    }
+    invocation.consume(TokenKind::RParen);
+    if (arguments.size() != 2 ||
+        arguments[0].ValueKind != ProcValue::Kind::Type ||
+        arguments[1].ValueKind != ProcValue::Kind::Symbol) {
+      error(DiagnosticID::err_macro_invalid, location,
+            {"@pllvm.meta.gen_add expects a type and a symbol"});
+      return;
+    }
+    semir::TypeId element(arguments[0].ID);
+    std::string symbol = arguments[1].Text;
+    if (FunctionNames.count(symbol)) {
+      error(DiagnosticID::err_duplicate_definition, location, {symbol});
+      return;
+    }
+    semir::TypeId functionType =
+        Module.Types.addFunction(element, {element, element}, false);
+    semir::Function function;
+    function.Name = Module.Names.add(symbol);
+    function.Type = functionType;
+    function.IsExternal = false;
+    semir::FunctionId functionId(
+        static_cast<uint32_t>(Module.Functions.size()));
+    Module.Functions.push_back(function);
+    FunctionNames[symbol] = functionId;
+    semir::Function &stored = Module.Functions[functionId.getRawEncoding()];
+    semir::BlockId block =
+        Module.Blocks.add(Module.Names.add("entry"), functionId);
+    stored.Blocks.push_back(block);
+    semir::ValueId params[2];
+    for (unsigned i = 0; i != 2; ++i) {
+      params[i] = Module.Values.add(semir::ValueKind::Argument, element, i);
+      stored.Params.push_back(params[i]);
+      stored.ParamNames.push_back(Module.Names.add(i == 0 ? "a" : "b"));
+      stored.ParamAttributes.emplace_back();
+    }
+    semir::InstId sum = Module.Insts.add(semir::Opcode::Add, element,
+                                         {params[0], params[1]}, NodeId());
+    Module.Blocks.addInstruction(block, sum);
+    semir::ValueId sumValue = Module.Values.add(semir::ValueKind::Instruction,
+                                                element, sum.getRawEncoding());
+    semir::InstId ret = Module.Insts.add(semir::Opcode::Ret, Module.VoidType,
+                                         {sumValue}, NodeId());
+    Module.Blocks.addInstruction(block, ret);
+    return;
+  }
   auto macroIt = ProcMacros.find(name);
   if (macroIt == ProcMacros.end()) {
     error(DiagnosticID::err_macro_invalid, location, {"unknown proc macro"});

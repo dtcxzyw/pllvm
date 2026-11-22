@@ -12,7 +12,8 @@ add_executable(pllvmUnitTests
   Sema/SemaTest.cpp
   IR/LoweringTest.cpp
   IR/BuilderTest.cpp
-  Meta/JITTest.cpp)
+  Meta/JITTest.cpp
+  Meta/MetaPackageTest.cpp)
 target_link_libraries(pllvmUnitTests PRIVATE
   pllvmSupport
   pllvmSyntax

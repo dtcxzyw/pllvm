@@ -1,0 +1,66 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll --implicit-check-not=pllvm.meta
+; CHECK: meta package ok
+
+import pllvm.meta
+
+declare i32 @puts(ptr)
+
+static_assert @pllvm.meta.size_is(i32, 4), "i32 size"
+static_assert @pllvm.meta.size_is({ i32, i64 }, 16), "pair size"
+static_assert @pllvm.meta.size_is({ i32, i8 }, 8), "padded struct size"
+static_assert @pllvm.meta.align_is({ i32, i64 }, 8), "pair align"
+static_assert @pllvm.meta.align_is(i32, 4), "i32 align"
+static_assert @pllvm.meta.align_le([3 x i8], 1), "array align"
+static_assert @pllvm.meta.type_is_integer(i32), "integer"
+static_assert @pllvm.meta.type_is_pointer(ptr), "pointer"
+static_assert @pllvm.meta.type_is_struct({ i32, i8 }), "struct"
+static_assert @pllvm.meta.type_is_array([4 x i8]), "array"
+
+const $PAIR_SIZE = i64 @pllvm.meta.type_size({ i32, i64 })
+const $PAIR_ALIGN = i64 @pllvm.meta.type_align({ i32, i64 })
+static_assert $PAIR_SIZE == 16, "constant size reflection"
+static_assert $PAIR_ALIGN == 8, "constant align reflection"
+
+proc_macro define void @gen_meta_add(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.meta.current_module()
+  $ft = call type @pllvm.meta.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.meta.function($m, $name, $ft)
+  $bb = call block @pllvm.meta.block($f, "entry")
+  $a = call value @pllvm.meta.param($bb, $ty, "a")
+  $b = call value @pllvm.meta.param($bb, $ty, "b")
+  $sum = call value @pllvm.meta.add($bb, $a, $b, "sum")
+  call void @pllvm.meta.ret($bb, $sum)
+  ret void
+}
+
+proc_macro define void @check_meta(type $ty) {
+entry:
+  call void @pllvm.meta.require_type_size($ty, i64 4)
+  call void @pllvm.meta.require_type_align($ty, i64 4)
+  ret void
+}
+
+@pllvm.meta.gen_add!(type i32, symbol @add_meta)
+@gen_meta_add!(type i32, symbol @add_wrapped)
+@check_meta!(type i32)
+
+define i32 @main() {
+entry:
+  %r = call i32 @add_meta(i32 20, i32 22)
+  %w = call i32 @add_wrapped(i32 10, i32 12)
+  %sum = add i32 %r, %w
+  %ok = icmp eq i32 %sum, 64
+  br i1 %ok, label %pass, label %fail
+pass:
+  %p = getelementptr [17 x i8], ptr @msg, i64 0, i64 0
+  call i32 @puts(ptr %p)
+  ret i32 0
+fail:
+  ret i32 1
+}
+
+@msg = constant [17 x i8] c"meta package ok\0A\00"

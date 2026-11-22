@@ -1,0 +1,12 @@
+; RUN: %pllvm --emit-obj %s -o %t.o 2>&1 | %FileCheck %s
+; CHECK: meta package warning
+
+import pllvm.meta
+
+proc_macro define void @warn() {
+entry:
+  call void @pllvm.meta.warning("meta package warning")
+  ret void
+}
+
+@warn!()
