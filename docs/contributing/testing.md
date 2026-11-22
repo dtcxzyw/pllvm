@@ -27,7 +27,8 @@ test/
   Execution/
 unittests/
   Support/
-  AST/
+  Syntax/
+  SemIR/
   IR/
 python/tests/
 ```

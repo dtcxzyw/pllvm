@@ -2,24 +2,39 @@
 
 The compiler is a C++ program that links LLVM and clang in-process. MLIR is
 present because the pinned clang build enables ClangIR; pllvm does not use MLIR
-APIs directly. It parses an IR-like source language, executes compile-time code
-through LLVM ORC, builds an in-memory LLVM module, verifies it, and hands it to
-the clang driver for code generation and linking.
+APIs directly. It lexes and parses an IR-like source language into a compact
+syntax tree, checks it into a semantic IR, constructs an in-memory LLVM module,
+verifies it, and hands it to the clang driver for code generation and linking.
 
 ## Pipeline
 
-1. Parse the source, including both branches of conditional compilation.
-2. Evaluate configuration predicates and prune `meta if` branches.
-3. Expand hygienic macros. Macro bodies are JIT-compiled and executed.
-4. Resolve names, check types, instantiate templates, and monomorphize.
-5. Execute procedural macros and build the module through the builder.
-6. Verify the module with the LLVM verifier.
-7. Hand the verified module to clang for code generation, assembly, and
+1. Lex the source into a tokenized buffer.
+2. Parse the tokenized buffer into a compact postorder parse tree.
+3. Evaluate configuration predicates and prune `meta if` branches.
+4. Expand hygienic macros. Macro bodies are JIT-compiled and executed.
+5. Check the parse tree into SemIR: resolve names, check types, instantiate
+   templates, evaluate constants, and monomorphize.
+6. Execute procedural macros and build the module through the builder.
+7. Verify the module with the LLVM verifier.
+8. Hand the verified module to clang for code generation, assembly, and
    linking.
 
-The parser covers LLVM IR syntax plus the meta notation. Ordinary IR is not
-lowered from a separate high-level representation; the parser produces the
-object layer directly.
+## Frontend data model
+
+The frontend has no AST. It follows the data-oriented Carbon model:
+
+- The lexer produces a dense `TokenizedBuffer`.
+- The parser produces a postorder `ParseTree` stored in a dense vector and
+  indexed by 32-bit node IDs. Nodes carry syntax only, plus subtree sizes for
+  fast traversal.
+- The parser is hand-written and iterative with a state stack; it does not
+  recurse over the grammar.
+- Checking produces `SemIR`: dense instruction arrays, 32-bit typed IDs,
+  fixed-size instruction headers, and side tables for variable operands,
+  attributes, and metadata. SemIR carries parse-tree backreferences for
+  diagnostics.
+- Lowering consumes SemIR and constructs LLVM IR. It does not walk the parse
+  tree.
 
 ## Components
 
@@ -29,11 +44,12 @@ The repository uses LLVM-like component libraries:
 include/pllvm/          public headers
 lib/
   Support/              diagnostics, source manager, utilities
-  AST/                  parsed IR and meta constructs
-  Parse/                lexer and parser
-  Sema/                 name resolution, types, templates
+  Syntax/               tokenized buffer, parse tree, code fragments
+  Parse/                lexer and iterative parser
+  SemIR/                semantic IR stores, typed ids, side tables
+  Sema/                 name resolution, types, templates -> SemIR
   IR/                   LLVM IR construction and builder interfaces
-  Meta/                 compile-time evaluation, JIT, builder
+  Meta/                 compile-time evaluation, JIT, macros, proc macros
   CodeGen/              clang integration, ABI, code generation
   Driver/               CLI and pipeline
 tools/pllvm/            compiler driver
@@ -41,16 +57,22 @@ unittests/              C++ unit tests
 test/                   lit/FileCheck and execution tests
 ```
 
-Dependencies point downward and stay acyclic:
+Data-flow dependencies stay acyclic:
 
 ```
-Support -> AST -> Parse
-               -> Sema
-               -> IR -> Meta -> CodeGen -> Driver
+Support -> Syntax -> Parse
+Support -> SemIR
+Syntax/Parse/SemIR -> Sema
+SemIR -> IR
+Syntax/SemIR/IR -> Meta
+Sema -> Meta
+IR -> CodeGen
+Driver -> all
 ```
 
-Builder interfaces live in `pllvmIR` so `pllvmMeta` does not depend on
-`pllvmCodeGen`.
+Sema uses Meta as a compile-time evaluation service. Meta depends on Syntax,
+SemIR, and IR, but never on Sema. Builder interfaces live in `pllvmIR`, so
+`pllvmMeta` does not depend on `pllvmCodeGen`.
 
 ## Meta execution
 

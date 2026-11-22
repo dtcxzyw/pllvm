@@ -117,8 +117,10 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 ### Repository layout and build
 
 - Keep the LLVM-like layout: `include/pllvm/`,
-  `lib/{Support,AST,Parse,Sema,IR,Meta,CodeGen,Driver}`, `tools/pllvm/`,
-  `unittests/`, `test/`, `cmake/`, and `docs/`.
+  `lib/{Support,Syntax,Parse,SemIR,Sema,IR,Meta,CodeGen,Driver}`,
+  `tools/pllvm/`, `unittests/`, `test/`, `cmake/`, and `docs/`.
+- The frontend has no AST. Parse into a compact postorder `ParseTree`, check
+  into `SemIR`, then lower `SemIR` to LLVM IR.
 - Organize `docs/` by reader: `language/` for the normative reference,
   `guide/` for task-oriented usage, and `contributing/` for compiler
   architecture and development. `docs/README.md` is the entry point.
@@ -147,7 +149,7 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 ### Testing
 
 - Use lit + FileCheck under `test/{Parse,Sema,CodeGen,Meta,Driver,Execution}`.
-- Use LLVM's GoogleTest harness under `unittests/{Support,AST,IR,...}`.
+- Use LLVM's GoogleTest harness under `unittests/{Support,Syntax,SemIR,IR,...}`.
 - Put language-feature subdirectories under the owning component suite.
 - Keep golden IR deterministic. Add execution tests for behavior and
   cross-target tests for layout and ABI.
