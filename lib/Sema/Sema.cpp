@@ -65,6 +65,99 @@ enum InstFlag : uint16_t {
   FlagSameSign = 1 << 12,
 };
 
+void addRequiredFeature(llvm::SmallVectorImpl<llvm::StringRef> &features,
+                        llvm::StringRef feature) {
+  for (llvm::StringRef existing : features)
+    if (existing == feature)
+      return;
+  features.push_back(feature);
+}
+
+llvm::SmallVector<llvm::StringRef, 2>
+explicitIntrinsicFeatures(llvm::StringRef name, llvm::StringRef arch) {
+  llvm::SmallVector<llvm::StringRef, 2> features;
+  if (arch == "x86") {
+    if (name.starts_with("llvm.x86.rdrand."))
+      addRequiredFeature(features, "rdrnd");
+    else if (name.starts_with("llvm.x86.pclmul"))
+      addRequiredFeature(features, "pclmul");
+    else if (name.starts_with("llvm.x86.sha"))
+      addRequiredFeature(features, "sha");
+    else if (name.starts_with("llvm.x86.monitorx"))
+      addRequiredFeature(features, "mwaitx");
+  } else if (arch == "aarch64") {
+    if (name.starts_with("llvm.aarch64.crc32"))
+      addRequiredFeature(features, "crc");
+    else if (name.starts_with("llvm.aarch64.crypto.sha1") ||
+             name.starts_with("llvm.aarch64.crypto.sha256"))
+      addRequiredFeature(features, "sha2");
+    else if (name.starts_with("llvm.aarch64.crypto.sha512"))
+      addRequiredFeature(features, "sha3");
+    else if (name.starts_with("llvm.aarch64.crypto.pmull"))
+      addRequiredFeature(features, "aes");
+    else if (name.starts_with("llvm.aarch64.crypto.sm3"))
+      addRequiredFeature(features, "sm4");
+  } else if (arch == "riscv") {
+    if (name.starts_with("llvm.riscv.v"))
+      addRequiredFeature(features, "v");
+    else if (name.starts_with("llvm.riscv.aes"))
+      addRequiredFeature(features, "zkne");
+    else if (name.starts_with("llvm.riscv.sha"))
+      addRequiredFeature(features, "zknh");
+    else if (name.starts_with("llvm.riscv.sm3") ||
+             name.starts_with("llvm.riscv.sm4"))
+      addRequiredFeature(features, "zks");
+    else if (name.starts_with("llvm.riscv.clmul"))
+      addRequiredFeature(features, "zbc");
+    else if (name.starts_with("llvm.riscv.brev8") ||
+             name.starts_with("llvm.riscv.bitrev") ||
+             name.starts_with("llvm.riscv.shfl") ||
+             name.starts_with("llvm.riscv.unshfl") ||
+             name.starts_with("llvm.riscv.pack") ||
+             name.starts_with("llvm.riscv.zip") ||
+             name.starts_with("llvm.riscv.unzip") ||
+             name.starts_with("llvm.riscv.orc"))
+      addRequiredFeature(features, "zbkb");
+    else if (name.starts_with("llvm.riscv.aadd") ||
+             name.starts_with("llvm.riscv.aaddu") ||
+             name.starts_with("llvm.riscv.asub") ||
+             name.starts_with("llvm.riscv.asubu"))
+      addRequiredFeature(features, "xandesperf");
+  } else if (arch == "wasm") {
+    if (name.starts_with("llvm.wasm.relaxed.")) {
+      addRequiredFeature(features, "relaxed-simd");
+    } else if (name.starts_with("llvm.wasm.memory.atomic")) {
+      addRequiredFeature(features, "atomics");
+    } else if (name.starts_with("llvm.wasm.table.")) {
+      addRequiredFeature(features, "reference-types");
+    } else if (name.starts_with("llvm.wasm.catch") ||
+               name.starts_with("llvm.wasm.throw") ||
+               name.starts_with("llvm.wasm.rethrow") ||
+               name.starts_with("llvm.wasm.get.exception") ||
+               name.starts_with("llvm.wasm.get.ehselector") ||
+               name.starts_with("llvm.wasm.landingpad.index") ||
+               name.starts_with("llvm.wasm.lsda")) {
+      addRequiredFeature(features, "exception-handling");
+    } else if (name.starts_with("llvm.wasm.ref.") ||
+               name.starts_with("llvm.wasm.funcref") ||
+               name.starts_with("llvm.wasm.externref")) {
+      addRequiredFeature(features, "reference-types");
+    } else if (name.starts_with("llvm.wasm.memory.copy") ||
+               name.starts_with("llvm.wasm.memory.fill") ||
+               name.starts_with("llvm.wasm.memory.init") ||
+               name.starts_with("llvm.wasm.data.drop") ||
+               name.starts_with("llvm.wasm.elem.drop")) {
+      addRequiredFeature(features, "bulk-memory");
+    } else if (!name.starts_with("llvm.wasm.memory.grow") &&
+               !name.starts_with("llvm.wasm.memory.size") &&
+               !name.starts_with("llvm.wasm.tls.") &&
+               !name.starts_with("llvm.wasm.returnaddress")) {
+      addRequiredFeature(features, "simd128");
+    }
+  }
+  return features;
+}
+
 enum FastMathFlag : uint16_t {
   FMFNone = 0,
   FMFReassoc = 1 << 0,
@@ -1740,28 +1833,32 @@ void Sema::Impl::validateIntrinsicTarget(llvm::StringRef name,
   bool knownTarget = false;
   bool available = false;
   size_t featureOffset = 0;
-  auto select = [&](llvm::StringRef prefix, bool archMatches) {
+  llvm::StringRef arch;
+  auto select = [&](llvm::StringRef prefix, llvm::StringRef archName,
+                    bool archMatches) {
     if (!name.starts_with(prefix))
       return false;
     knownTarget = true;
     available = archMatches;
     featureOffset = prefix.size();
+    arch = archName;
     return true;
   };
-  if (!select("llvm.x86.", triple.isX86()) &&
-      !select("llvm.aarch64.", triple.isAArch64()) &&
-      !select("llvm.arm.", triple.isARM()) &&
-      !select("llvm.riscv.", triple.isRISCV()) &&
-      !select("llvm.amdgcn.", triple.isAMDGCN()) &&
-      !select("llvm.nvvm.", triple.isNVPTX()) &&
-      !select("llvm.ppc.", triple.isPPC()) &&
-      !select("llvm.s390.", triple.isSystemZ()) &&
-      !select("llvm.mips.", triple.isMIPS()) &&
-      !select("llvm.wasm.", triple.isWasm()) &&
-      !select("llvm.loongarch.", triple.isLoongArch()) &&
-      !select("llvm.hexagon.", triple.getArch() == llvm::Triple::hexagon) &&
-      !select("llvm.ve.", triple.isVE()) &&
-      !select("llvm.spirv.", triple.isSPIRV())) {
+  if (!select("llvm.x86.", "x86", triple.isX86()) &&
+      !select("llvm.aarch64.", "aarch64", triple.isAArch64()) &&
+      !select("llvm.arm.", "arm", triple.isARM()) &&
+      !select("llvm.riscv.", "riscv", triple.isRISCV()) &&
+      !select("llvm.amdgcn.", "amdgcn", triple.isAMDGCN()) &&
+      !select("llvm.nvvm.", "nvvm", triple.isNVPTX()) &&
+      !select("llvm.ppc.", "ppc", triple.isPPC()) &&
+      !select("llvm.s390.", "s390", triple.isSystemZ()) &&
+      !select("llvm.mips.", "mips", triple.isMIPS()) &&
+      !select("llvm.wasm.", "wasm", triple.isWasm()) &&
+      !select("llvm.loongarch.", "loongarch", triple.isLoongArch()) &&
+      !select("llvm.hexagon.", "hexagon",
+              triple.getArch() == llvm::Triple::hexagon) &&
+      !select("llvm.ve.", "ve", triple.isVE()) &&
+      !select("llvm.spirv.", "spirv", triple.isSPIRV())) {
     knownTarget = true;
   }
   if (!knownTarget)
@@ -1789,6 +1886,7 @@ void Sema::Impl::validateIntrinsicTarget(llvm::StringRef name,
        subtarget->getAllProcessorFeatures())
     features.insert(feature.key());
 
+  bool checkedFeature = false;
   llvm::StringRef components = name.drop_front(featureOffset);
   while (!components.empty()) {
     auto [component, rest] = components.split('.');
@@ -1804,12 +1902,33 @@ void Sema::Impl::validateIntrinsicTarget(llvm::StringRef name,
       feature = "sse4.2";
     if (!features.contains(feature))
       continue;
+    checkedFeature = true;
     if (!subtarget->checkFeatures(("+" + feature).str())) {
       error(DiagnosticID::err_invalid_intrinsic, location,
             {name.str() + " requires target feature '" + feature.str() +
              "' in function target features"});
       return;
     }
+  }
+
+  for (llvm::StringRef feature : explicitIntrinsicFeatures(name, arch)) {
+    if (!features.contains(feature))
+      continue;
+    checkedFeature = true;
+    if (!subtarget->checkFeatures(("+" + feature).str())) {
+      error(DiagnosticID::err_invalid_intrinsic, location,
+            {name.str() + " requires target feature '" + feature.str() +
+             "' in function target features"});
+      return;
+    }
+  }
+
+  // RISC-V target intrinsics are extension-specific, and most names do not
+  // contain the extension token. Reject ones without a known requirement
+  // instead of silently accepting unverifiable feature use.
+  if (arch == "riscv" && !checkedFeature) {
+    error(DiagnosticID::err_invalid_intrinsic, location,
+          {name.str() + " has no known RISC-V target feature requirement"});
   }
 }
 

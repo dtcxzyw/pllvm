@@ -129,7 +129,10 @@ entry:
 - `#[target]` does not change `#[cfg]` evaluation.
   `#[cfg(target_feature = "...")]` still tests the build target; the attribute
   enables codegen features for the function. Target-specific intrinsics for
-  those features are allowed in the function.
+  those features are allowed in the function. Feature names encoded in the
+  intrinsic name are checked directly; families that do not encode a feature
+  use target-specific mappings, and unclassifiable RISC-V intrinsics are
+  rejected.
 - Calling a function with stronger features is the caller's responsibility.
   There is no automatic target cloning; write manual dispatch with `#[cfg]` and
   function pointers.

@@ -1,0 +1,10 @@
+; RUN: %not %pllvm --target riscv64-unknown-linux-gnu %s -o %t 2>&1 | %FileCheck %s
+; CHECK: llvm.riscv.ssh1sadd.i32 has no known RISC-V target feature requirement
+
+declare i32 @llvm.riscv.ssh1sadd.i32(i32, i32)
+
+define i32 @f(i32 %a, i32 %b) {
+entry:
+  %r = call i32 @llvm.riscv.ssh1sadd.i32(i32 %a, i32 %b)
+  ret i32 %r
+}

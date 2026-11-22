@@ -112,7 +112,7 @@ scope.
 | Calls, invoke, callbr, operand bundles | `test/CodeGen/invoke-callbr.pll` | `test/Execution/asm-goto.pll` |
 | Inline assembly | `test/Driver/inline-asm-target-constraints.pll` | `test/Execution/inline-asm.pll` |
 | Atomics and fences | `test/Execution/atomics.pll` | `test/Execution/atomics.pll` |
-| Intrinsics | `test/Driver/intrinsic-target-features.pll` | `test/CodeGen/intrinsic-target-features.pll` |
+| Intrinsics | `test/Driver/intrinsic-target-features*.pll` | `test/CodeGen/intrinsic-target-features*.pll` |
 | Opcode families | `test/CodeGen/opcode-families.pll` | `test/CodeGen/exception-instructions.pll` |
 | Metadata attachments and named metadata | `test/CodeGen/metadata.pll` | `test/Execution/debug-template.pll` |
 | Templates, quotes, hygienic macros | `unittests/Parse/MacrosTest.cpp` | `test/Execution/macro-quote-local.pll`, `test/CodeGen/template-attributes.pll` |

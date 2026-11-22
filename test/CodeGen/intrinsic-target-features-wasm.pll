@@ -1,0 +1,13 @@
+; RUN: %pllvm --target wasm32-unknown-unknown --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: define i32 @f
+; CHECK: "target-features"="+simd128"
+
+declare i32 @llvm.wasm.anytrue.v4i32(<4 x i32>)
+
+#[target(features = ["+simd128"])]
+define i32 @f(<4 x i32> %v) {
+entry:
+  %r = call i32 @llvm.wasm.anytrue.v4i32(<4 x i32> %v)
+  ret i32 %r
+}

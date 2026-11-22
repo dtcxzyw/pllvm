@@ -1,0 +1,10 @@
+; RUN: %not %pllvm --target aarch64-unknown-linux-gnu %s -o %t 2>&1 | %FileCheck %s
+; CHECK: llvm.aarch64.crc32b requires target feature 'crc'
+
+declare i32 @llvm.aarch64.crc32b(i32, i32)
+
+define i32 @f(i32 %a, i32 %b) {
+entry:
+  %r = call i32 @llvm.aarch64.crc32b(i32 %a, i32 %b)
+  ret i32 %r
+}
