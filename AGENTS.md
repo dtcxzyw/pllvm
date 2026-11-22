@@ -49,6 +49,8 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 ### C++ style
 
 - Follow the LLVM coding standards and the checked-in `.clang-format`.
+- Use the same C++ standard as the pinned LLVM release, taken from LLVM's build
+  configuration. Do not raise or lower it independently.
 - Use two-space indentation, 80 columns, `camelCase` functions, `PascalCase`
   types and members, and namespace `pllvm`.
 - Use LLVM ADTs and error types: `StringRef`, `ArrayRef`, `SmallVector`,
@@ -56,6 +58,17 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 - Do not use exceptions or RTTI. Use `llvm_unreachable` for invariants and the
   diagnostic engine for user errors.
 - Run `clang-format` and `clang-tidy`; warnings are errors in CI.
+
+### Reference documentation
+
+- Always follow these LLVM references:
+  - Coding Standards: https://llvm.org/docs/CodingStandards.html
+  - Programmer's Manual: https://llvm.org/docs/ProgrammersManual.html
+  - Language Reference: https://llvm.org/docs/LangRef.html
+- Before reading any online documentation, download it into `work/docs/` and
+  read the local copy. Do not rely on the live page.
+- Keep cached copies current for the pinned LLVM revision when upstream
+  behavior matters.
 
 ### Repository layout and build
 
