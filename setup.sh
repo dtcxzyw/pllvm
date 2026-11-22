@@ -36,7 +36,7 @@ log "Installing base packages"
   build-essential ninja-build cmake sudo ccache wget curl jq git ca-certificates \
   python3 python3-venv software-properties-common ripgrep tmux vim \
   apt-transport-https gnupg lsb-release xz-utils \
-  libzstd-dev libedit-dev libcurl4-openssl-dev
+  libzstd-dev
 
 log "Configuring apt.llvm.org for LLVM ${LLVM_VERSION}"
 KEYRING=/etc/apt/keyrings/apt.llvm.org.asc
