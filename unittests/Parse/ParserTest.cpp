@@ -144,3 +144,20 @@ entry:
             NodeId(static_cast<uint32_t>(result.parsed.Tree.size() - 1)));
   EXPECT_GE(result.parsed.Items.size(), 1u);
 }
+
+TEST(Parser, ParsesUnExpandedMacroSyntax) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file =
+      source.addBuffer("macro.pll", "macro @twice($body: code) -> code {\n"
+                                    "  quote { $body $body }\n"
+                                    "}\n"
+                                    "define void @f() {\n"
+                                    "entry:\n"
+                                    "  @twice!({ call void @g() })\n"
+                                    "  ret void\n"
+                                    "}\n");
+  ParsedFile parsed = Parser::parse(source, file, diagnostics);
+  EXPECT_FALSE(diagnostics.hasErrors());
+  EXPECT_FALSE(parsed.Items.empty());
+}

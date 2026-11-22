@@ -660,6 +660,35 @@ TokenizedBuffer Expander::run() {
         if (fragment.Tokens.empty()) {
           expandBody(macro->second, PendingArguments, output, synthetic, lines,
                      100000000 + (++expansionLineBase) * 10000000);
+        } else if (fragment.Parsed && !fragment.ParsedAsFunctionBody) {
+          const TokenizedBuffer &parsedTokens = fragment.Parsed->Tokens;
+          uint32_t begin = 0;
+          uint32_t end = static_cast<uint32_t>(parsedTokens.size() - 1);
+          if (fragment.ParsedAsFunctionBody) {
+            for (uint32_t index = 0; index + 1 < end; ++index) {
+              if (parsedTokens.getToken(TokenIndex(index)).Kind ==
+                      TokenKind::Identifier &&
+                  parsedTokens.getSpelling(TokenIndex(index)) == "entry" &&
+                  parsedTokens.getToken(TokenIndex(index + 1)).Kind ==
+                      TokenKind::Colon) {
+                begin = index + 2;
+                break;
+              }
+            }
+            end = static_cast<uint32_t>(parsedTokens.size() - 2);
+          }
+          for (uint32_t index = begin; index < end; ++index) {
+            output.push_back(parsedTokens.getToken(TokenIndex(index)));
+            uint32_t position = static_cast<uint32_t>(output.size() - 1);
+            uint32_t fragmentIndex = index - begin;
+            uint32_t line = fragmentIndex < fragment.Lines.size()
+                                ? fragment.Lines.lookup(fragmentIndex)
+                                : parsedTokens.getLine(TokenIndex(index));
+            lines[position] = 100000000 + expansionLineBase * 1000 + line;
+            synthetic[position] =
+                parsedTokens.getSpelling(TokenIndex(index)).str();
+          }
+          ++expansionLineBase;
         } else {
           for (uint32_t index = 0; index != fragment.Tokens.size(); ++index) {
             output.push_back(fragment.Tokens[index]);
