@@ -2,6 +2,7 @@
 #include "pllvm/Driver/Driver.h"
 
 #include "pllvm/CodeGen/ExportHeader.h"
+#include "pllvm/Driver/LibcPackage.h"
 #include "pllvm/IR/IR.h"
 #include "pllvm/Meta/MetaPackage.h"
 #include "pllvm/Parse/Conditional.h"
@@ -173,6 +174,8 @@ int linkExecutable(llvm::ArrayRef<std::string> objects, llvm::StringRef output,
     arguments.push_back(object);
   arguments.push_back("-o");
   arguments.push_back(output);
+  for (const std::string &library : options.LinkLibraries)
+    arguments.push_back("-l" + library);
   if (options.PgoGenerate) {
     arguments.push_back("-fprofile-instr-generate");
     arguments.push_back("-no-pie");
@@ -638,9 +641,11 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
                                     llvm::StringRef modulePath,
                                     bool allowCache) {
   bool builtinMeta = path == "pllvm.meta";
-  std::string canonical = builtinMeta ? path.str() : canonicalPath(path);
+  bool builtinLibc = libc::isLibcPackage(path);
+  bool builtin = builtinMeta || builtinLibc;
+  std::string canonical = builtin ? path.str() : canonicalPath(path);
   std::string modulePathText = modulePath.str();
-  if (!builtinMeta) {
+  if (!builtin) {
     std::string pathError;
     if (!validateModulePath(modulePathText, pathError)) {
       Diagnostics.report(DiagnosticID::err_invalid_module_path,
@@ -691,8 +696,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   Units.push_back(std::move(unitOwned));
   ByPath[canonical] = &unit;
 
-  uint64_t cacheSourceHash = builtinMeta ? 0 : sourceHash(canonical);
-  if (allowCache && !builtinMeta && !OptionsRef.CacheDir.empty()) {
+  uint64_t cacheSourceHash = builtin ? 0 : sourceHash(canonical);
+  if (allowCache && !builtin && !OptionsRef.CacheDir.empty()) {
     llvm::SmallString<256> interfacePath =
         cachePath(canonical, ".plli", cacheSourceHash);
     llvm::SmallString<256> objectPath =
@@ -727,6 +732,9 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   if (builtinMeta) {
     file =
         SourceManagerRef.addBuffer("pllvm.meta", meta::getMetaPackageSource());
+  } else if (builtinLibc) {
+    file =
+        SourceManagerRef.addBuffer(canonical, libc::getLibcPackageSource(path));
   } else {
     auto fileOrErr = SourceManagerRef.addFile(canonical);
     if (!fileOrErr) {
@@ -762,19 +770,41 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   llvm::SmallVector<ImportedModule, 0> interfaces;
   std::string currentPackage = packageNameFor(modulePathText, canonical);
   for (const ImportSpec &spec : collectImports(*unit.Parsed)) {
-    if (llvm::StringRef(spec.Path).starts_with("pllvm.libc") ||
-        llvm::StringRef(spec.Path).starts_with("pllvm.meta")) {
+    if (llvm::StringRef(spec.Path).starts_with("pllvm.meta")) {
       ImportedModule imported;
-      if (llvm::StringRef(spec.Path).starts_with("pllvm.meta")) {
-        ensureMetaInterface();
-        ModuleUnit *dependency = compile("pllvm.meta", "pllvm.meta", false);
-        if (!dependency)
-          return nullptr;
-        imported.Module = dependency->Interface.get();
-        imported.Meta = dependency->CompileTimeExports.get();
-      }
+      ensureMetaInterface();
+      ModuleUnit *dependency = compile("pllvm.meta", "pllvm.meta", false);
+      if (!dependency)
+        return nullptr;
+      imported.Module = dependency->Interface.get();
+      imported.Meta = dependency->CompileTimeExports.get();
       imported.Location = spec.Location;
       imported.Path = spec.Path;
+      interfaces.push_back(std::move(imported));
+      continue;
+    }
+    if (libc::isLibcPackage(spec.Path)) {
+      std::string libcTriple = OptionsRef.Target;
+      if (libcTriple.empty())
+        libcTriple = llvm::sys::getDefaultTargetTriple();
+      llvm::Triple parsedTriple(libcTriple);
+      if (parsedTriple.getOS() == llvm::Triple::UnknownOS) {
+        Diagnostics.report(
+            DiagnosticID::err_c_abi, spec.Location,
+            {"the pllvm.libc package is not available for freestanding "
+             "targets"});
+        return nullptr;
+      }
+      ModuleUnit *dependency = compile(spec.Path, spec.Path, false);
+      if (!dependency)
+        return nullptr;
+      ImportedModule imported;
+      imported.Module = dependency->Interface.get();
+      imported.Location = spec.Location;
+      imported.Path = spec.Path;
+      imported.Alias = spec.Alias;
+      imported.Selected.append(spec.Selected.begin(), spec.Selected.end());
+      imported.Glob = spec.Glob;
       interfaces.push_back(std::move(imported));
       continue;
     }

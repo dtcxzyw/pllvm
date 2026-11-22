@@ -29,7 +29,10 @@ Linking is delegated to clang.
 | `-I <dir>` | Module search directory. |
 | `--package <name>=<dir>` | Map a dependency package to its interface or source root. |
 | `--cfg <name>` / `--cfg <name>=<value>` | Set a compile-time configuration flag. |
-| `--c-include <dir>` / `--c-define <name[=value]>` | Include path or define for `importC`. |
+| `-isystem <dir>` | System include directory for `importC`. |
+| `-D <name[=value]>` | Preprocessor define for `importC`. |
+| `-std <standard>` | C standard used by `importC`. |
+| `-l <library>` | Link against a library. |
 | `--default-nounwind` / `--default-noundef` | Enable the opt-in attribute defaults. |
 | `--default-fast-math=<flags>` | Set the compiler-wide fast-math default. |
 | `-g`, `-gline-tables-only`, `-gdwarf-4`, `-gdwarf-5` | Debug info options. |

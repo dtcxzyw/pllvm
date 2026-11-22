@@ -1,0 +1,13 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t | %FileCheck %s
+; CHECK: hello
+
+import pllvm.libc.posix::{write}
+
+@msg = private unnamed_addr constant [6 x i8] c"hello\0A"
+
+define i32 @main() {
+entry:
+  %n = call i64 @write(i32 1, ptr @msg, i64 6)
+  ret i32 0
+}

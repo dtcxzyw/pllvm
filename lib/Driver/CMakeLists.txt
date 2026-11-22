@@ -18,6 +18,7 @@ add_custom_target(pllvmOptionsInc DEPENDS "${PLLVM_OPTIONS_INC}")
 
 add_library(pllvmDriver STATIC
   Driver.cpp
+  LibcPackage.cpp
   Options.cpp)
 target_include_directories(pllvmDriver PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_include_directories(pllvmDriver PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

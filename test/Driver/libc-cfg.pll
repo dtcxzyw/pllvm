@@ -1,0 +1,10 @@
+; RUN: %not %pllvm --target x86_64-unknown-freebsd %s -o %t 2>&1 | %FileCheck %s
+; CHECK: use of undeclared symbol 'pread'
+
+import pllvm.libc.posix
+
+define i32 @main() {
+entry:
+  %r = call i64 @pread(i32 0, ptr null, i64 0, i64 0)
+  ret i32 0
+}

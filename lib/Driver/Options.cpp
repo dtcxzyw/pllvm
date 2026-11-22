@@ -153,6 +153,9 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
     case OPT_D:
       options.CDefines.push_back(llvm::StringRef(arg->getValue()).str());
       break;
+    case OPT_l:
+      options.LinkLibraries.push_back(llvm::StringRef(arg->getValue()).str());
+      break;
     case OPT_path_remap:
       options.PathRemaps.push_back(llvm::StringRef(arg->getValue()).str());
       break;

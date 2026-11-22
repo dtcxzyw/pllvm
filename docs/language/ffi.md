@@ -201,12 +201,15 @@ names.
 - `pllvm.libc.math` provides scalar math functions such as `sqrt`, `sin`,
   `cos`, `pow`, `floor`, `fabs`, and `copysign`.
 - `pllvm.libc.time` provides `time`, `clock`, `difftime`, and related types.
-- `pllvm.libc.errno` provides platform-selected errno access.
+- `pllvm.libc.errno` provides platform-selected access through
+  `__errno_location` on Linux and `__error` on Darwin.
 - `pllvm.libc.posix` provides `read`, `write`, `pread`, `pwrite`, `readv`,
   `writev`, `close`, `lseek`, `dup`, `dup2`, `pipe`, `getpid`, and
   `nanosleep`.
 
-"Safe" means no NUL-terminated string scanning, no unbounded reads or writes,
+The math module declares the double-precision C functions; link `-lm` on
+platforms where libm is a separate library. "Safe" means no NUL-terminated
+string scanning, no unbounded reads or writes,
 no variadic format strings, and no hidden type assumptions. It does not mean
 memory-safe against invalid pointers; callers still handle null checks, buffer
 sizes, file descriptors, errno, and return values. Excluded APIs are absent; a

@@ -8,7 +8,9 @@ import pllvm.libc.stdio
 
 define i32 @main() {
 entry:
+  %out = load ptr, ptr @stdout
   %p = getelementptr [15 x i8], ptr @msg, i64 0, i64 0
-  %r = call i32 @puts(ptr %p)
+  %w = call i64 @fwrite(ptr %p, i64 1, i64 14, ptr %out)
+  %n = call i32 @putchar(i32 10)
   ret i32 0
 }

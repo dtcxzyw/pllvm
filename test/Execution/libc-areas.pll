@@ -1,0 +1,91 @@
+; RUN: %pllvm %s -o %t -lm
+; RUN: %t
+
+import pllvm.libc.string
+import pllvm.libc.stdlib
+import pllvm.libc.math
+import pllvm.libc.time
+import pllvm.libc.errno
+import pllvm.libc.posix
+
+@buf = global [16 x i8] zeroinitializer
+@buf2 = global [16 x i8] zeroinitializer
+@fds = global [2 x i32] zeroinitializer
+@msg = constant [4 x i8] c"abc\00"
+
+define i32 @main() {
+entry:
+  %m = call ptr @memset(ptr @buf, i32 65, i64 4)
+  %p = call ptr @memmove(ptr @buf2, ptr @buf, i64 4)
+  %cmp = call i32 @memcmp(ptr @buf, ptr @buf2, i64 4)
+  %ch = call ptr @memchr(ptr @buf, i32 65, i64 4)
+  %cmpok = icmp eq i32 %cmp, 0
+  %chok = icmp ne ptr %ch, null
+
+  %mem = call ptr @malloc(i64 8)
+  store i32 7, ptr %mem
+  %v = load i32, ptr %mem
+  call void @free(ptr %mem)
+  %vok = icmp eq i32 %v, 7
+  %a = call i32 @abs(i32 -5)
+  %aok = icmp eq i32 %a, 5
+  %l = call i64 @llabs(i64 -7)
+  %lok = icmp eq i64 %l, 7
+
+  %sq = call double @sqrt(double 4.0)
+  %sqok = fcmp oeq double %sq, 2.0
+  %sn = call double @sin(double 0.0)
+  %cs = call double @cos(double 0.0)
+  %pw = call double @pow(double 2.0, double 3.0)
+  %fl = call double @floor(double 2.5)
+  %fa = call double @fabs(double -3.0)
+  %cp = call double @copysign(double 2.0, double -1.0)
+  %snok = fcmp oeq double %sn, 0.0
+  %csok = fcmp oeq double %cs, 1.0
+  %pwok = fcmp oeq double %pw, 8.0
+  %flok = fcmp oeq double %fl, 2.0
+  %faok = fcmp oeq double %fa, 3.0
+  %cpok = fcmp oeq double %cp, -2.0
+
+  %t = call i64 @time(ptr null)
+  %tok = icmp sgt i64 %t, 0
+  %c = call i64 @clock()
+  %ep = call ptr @__errno_location()
+  store i32 0, ptr %ep
+  %e = load i32, ptr %ep
+  %eok = icmp eq i32 %e, 0
+
+  %pid = call i32 @getpid()
+  %pidok = icmp sgt i32 %pid, 0
+  %pr = call i32 @pipe(ptr @fds)
+  %prok = icmp eq i32 %pr, 0
+  %rfd = load i32, ptr @fds
+  %wfdptr = getelementptr [2 x i32], ptr @fds, i64 0, i64 1
+  %wfd = load i32, ptr %wfdptr
+  %w = call i64 @write(i32 %wfd, ptr @msg, i64 3)
+  %wok = icmp eq i64 %w, 3
+  %r = call i64 @read(i32 %rfd, ptr @buf2, i64 3)
+  %rok = icmp eq i64 %r, 3
+  %cl1 = call i32 @close(i32 %rfd)
+  %cl2 = call i32 @close(i32 %wfd)
+
+  %and0 = and i1 %cmpok, %chok
+  %and1 = and i1 %and0, %vok
+  %and2 = and i1 %and1, %aok
+  %and3 = and i1 %and2, %lok
+  %and4 = and i1 %and3, %sqok
+  %and5 = and i1 %and4, %snok
+  %and6 = and i1 %and5, %csok
+  %and7 = and i1 %and6, %pwok
+  %and8 = and i1 %and7, %flok
+  %and9 = and i1 %and8, %faok
+  %and10 = and i1 %and9, %cpok
+  %and11 = and i1 %and10, %tok
+  %and12 = and i1 %and11, %eok
+  %and13 = and i1 %and12, %pidok
+  %and14 = and i1 %and13, %prok
+  %and15 = and i1 %and14, %wok
+  %and16 = and i1 %and15, %rok
+  %ret = select i1 %and16, i32 0, i32 1
+  ret i32 %ret
+}

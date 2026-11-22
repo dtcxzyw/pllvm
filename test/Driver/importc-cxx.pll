@@ -1,0 +1,9 @@
+; RUN: %not %pllvm %s -I %S/../Inputs -o %t 2>&1 | %FileCheck %s
+; CHECK: C header: unknown type name 'class'
+
+importC "cxx_header.h" as c
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

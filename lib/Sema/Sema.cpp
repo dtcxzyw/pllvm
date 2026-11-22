@@ -2416,37 +2416,14 @@ Sema::Impl::importType(const semir::Module &source, semir::TypeId type,
 }
 
 void Sema::Impl::importDeclarations() {
-  llvm::DenseMap<uint32_t, semir::TypeId> typeCache;
   llvm::StringMap<std::pair<semir::FunctionId, std::string>> importedFunctions;
   llvm::StringMap<std::pair<semir::GlobalId, std::string>> importedGlobals;
   for (const ImportedModule &import : Options.ImportedModules) {
-    if (!import.Module) {
-      if (llvm::StringRef(import.Path).starts_with("pllvm.meta"))
-        continue;
-      if (llvm::StringRef(import.Path).starts_with("pllvm.libc")) {
-        llvm::StringRef submodule =
-            llvm::StringRef(import.Path).rsplit('.').second;
-        llvm::StringRef header;
-        if (submodule == "string")
-          header = "string.h";
-        else if (submodule == "stdlib")
-          header = "stdlib.h";
-        else if (submodule == "stdio")
-          header = "stdio.h";
-        else if (submodule == "math")
-          header = "math.h";
-        else if (submodule == "time")
-          header = "time.h";
-        else if (submodule == "errno")
-          header = "errno.h";
-        else if (submodule == "posix")
-          header = "unistd.h";
-        else
-          header = "stdlib.h";
-        importCHeader(header, submodule);
-      }
+    if (!import.Module)
       continue;
-    }
+    bool isLibcPackage =
+        llvm::StringRef(import.Path).starts_with("pllvm.libc.");
+    llvm::DenseMap<uint32_t, semir::TypeId> typeCache;
     const semir::Module &source = *import.Module;
     auto importAttribute = [&](semir::AttributeId id) {
       const semir::Attribute &attribute = source.Attributes.get(id);
@@ -2505,7 +2482,7 @@ void Sema::Impl::importDeclarations() {
         add(import.Alias + "." + sourceName.str());
     };
     for (const semir::Function &function : source.Functions) {
-      if (function.IsDeclaration)
+      if (function.IsDeclaration && !isLibcPackage)
         continue;
       if (function.Link == semir::Linkage::Internal ||
           function.Link == semir::Linkage::Private)
@@ -2578,7 +2555,7 @@ void Sema::Impl::importDeclarations() {
       registerFunction(name, localName, id);
     }
     for (const semir::Global &global : source.Globals) {
-      if (global.IsDeclaration)
+      if (global.IsDeclaration && !isLibcPackage)
         continue;
       if (global.Link == semir::Linkage::Internal ||
           global.Link == semir::Linkage::Private)

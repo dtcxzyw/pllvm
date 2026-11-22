@@ -42,6 +42,8 @@ def D : JoinedOrSeparate<["-"], "D">, MetaVarName<"<name[=value]>">,
         HelpText<"Define a C preprocessor macro for importC">;
 def std : Separate<["-"], "std">, MetaVarName<"<standard>">,
           HelpText<"C standard used by importC">;
+def l : JoinedOrSeparate<["-"], "l">, MetaVarName<"<library>">,
+        HelpText<"Link against a library">;
 
 def emit_llvm : Flag<["--"], "emit-llvm">,
                 HelpText<"Emit LLVM bitcode instead of an object">;
