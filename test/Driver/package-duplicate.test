@@ -1,0 +1,7 @@
+; RUN: rm -rf %t && mkdir %t
+; RUN: cp -r %S/../Inputs/package_headers %t/a
+; RUN: cp -r %S/../Inputs/package_headers %t/b
+; RUN: %pllvm new %t/app --lib
+; RUN: printf '\n[dependencies]\na = { path = "../a" }\nb = { path = "../b" }\n' >> %t/app/pllvm.toml
+; RUN: cd %t/app && %not %pllvm build 2>&1 | %FileCheck %s
+; CHECK: resolves to both

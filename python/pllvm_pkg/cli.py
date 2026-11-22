@@ -371,10 +371,18 @@ def command_build(args: argparse.Namespace) -> int:
     built_roots = getattr(args, "built_roots", set())
     if root in built_roots:
         return 0
+    seen_packages = getattr(args, "seen_packages", {})
     document = load_manifest(manifest_path)
     validate_manifest(document, root)
     package = document.get("package", {})
     package_name = str(package.get("name", root.name))
+    previous = seen_packages.get(package_name)
+    if previous is not None and previous != root:
+        raise SystemExit(
+            f"pllvm: package '{package_name}' resolves to both "
+            f"'{previous}' and '{root}'"
+        )
+    seen_packages[package_name] = root
     requested_profile = getattr(args, "profile", None)
     if requested_profile:
         profile = str(requested_profile)
@@ -413,6 +421,7 @@ def command_build(args: argparse.Namespace) -> int:
                     root=dependency_root,
                     build_stack=stack + (root,),
                     built_roots=built_roots,
+                    seen_packages=seen_packages,
                 )
                 if command_build(nested) != 0:
                     return 1
