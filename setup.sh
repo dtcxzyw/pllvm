@@ -35,7 +35,8 @@ log "Installing base packages"
 "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   build-essential ninja-build cmake sudo ccache wget curl jq git ca-certificates \
   python3 python3-venv software-properties-common ripgrep tmux vim \
-  apt-transport-https gnupg lsb-release xz-utils
+  apt-transport-https gnupg lsb-release xz-utils \
+  libzstd-dev libedit-dev libcurl4-openssl-dev
 
 log "Configuring apt.llvm.org for LLVM ${LLVM_VERSION}"
 KEYRING=/etc/apt/keyrings/apt.llvm.org.asc
@@ -82,6 +83,25 @@ case "$LLVM_PACKAGE_VERSION" in
 esac
 [ -f "/usr/lib/llvm-${LLVM_VERSION}/lib/cmake/mlir/MLIRConfig.cmake" ] \
   || die "MLIR CMake config not found (needed by ClangIR)"
+
+log "Working around incomplete MLIR APT packages"
+"${SUDO[@]}" python3 - "$LLVM_VERSION" <<'PY'
+import glob
+import os
+import re
+import sys
+
+version = sys.argv[1]
+prefix = f"/usr/lib/llvm-{version}"
+for path in glob.glob(f"{prefix}/lib/cmake/*/*Targets*.cmake"):
+    with open(path) as stream:
+        text = stream.read().replace("${_IMPORT_PREFIX}", prefix)
+    for ref in sorted(set(re.findall(r'"([^"]+)"', text))):
+        if ref.startswith(f"{prefix}/bin/") and not os.path.exists(ref):
+            print(f"Creating placeholder for {ref}")
+            os.makedirs(os.path.dirname(ref), exist_ok=True)
+            open(ref, "w").close()
+PY
 
 log "Linking LLVM tools into /usr/local/bin"
 for tool in \
