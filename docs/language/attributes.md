@@ -94,7 +94,9 @@ required by the C header.
 `signext` and `zeroext` are ABI facts, not integer-width defaults. A
 hand-written C ABI declaration must spell them to match the target C ABI;
 `importC` derives them from the C header, and `#[c_export]` handles them in the
-generated C wrapper. Ordinary internal functions do not need them.
+generated C wrapper. Ordinary internal functions do not need them. Prefer
+`importC` or `#[c_export]` at a C boundary; a hand-written declaration is not
+validated against a C prototype.
 
 ```llvm
 declare void @take_signed(i8 signext)

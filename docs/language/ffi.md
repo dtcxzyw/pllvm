@@ -33,6 +33,12 @@ and `@main` is the entry point. The default calling convention is the C calling
 convention; other conventions are explicit. Scalars, pointers, and variadics map
 directly to C. C++ ABI, exceptions, and C++ name mangling are out of scope.
 
+Hand-written declarations are an escape hatch, not the normal C boundary. They
+are not validated against a C header, so the user owns the ABI contract. Use
+`importC` for C headers and `#[c_*]` for exported C APIs. If a C function needs
+different behavior, keep its generated declaration at the boundary and write a
+pllvm wrapper behind it instead of changing ABI attributes by hand.
+
 ## Importing C headers
 
 `importC` parses C headers with libclang and lowers declarations with clang's
