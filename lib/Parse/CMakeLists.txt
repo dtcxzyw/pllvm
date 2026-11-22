@@ -5,4 +5,4 @@ add_library(pllvmParse STATIC
   Parser.cpp
   Parse.cpp)
 target_include_directories(pllvmParse PUBLIC "${PROJECT_SOURCE_DIR}/include")
-target_link_libraries(pllvmParse PUBLIC pllvmSyntax pllvmSupport LLVMSupport)
+target_link_libraries(pllvmParse PUBLIC pllvmSyntax pllvmSupport LLVM)

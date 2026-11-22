@@ -10,7 +10,9 @@ add_executable(pllvmUnitTests
   SemIR/SemIRTest.cpp
   Driver/OptionsTest.cpp
   Sema/SemaTest.cpp
-  IR/LoweringTest.cpp)
+  IR/LoweringTest.cpp
+  IR/BuilderTest.cpp
+  Meta/JITTest.cpp)
 target_link_libraries(pllvmUnitTests PRIVATE
   pllvmSupport
   pllvmSyntax
@@ -19,6 +21,7 @@ target_link_libraries(pllvmUnitTests PRIVATE
   pllvmDriver
   pllvmSema
   pllvmIR
+  pllvmMeta
   GTest::gtest
   GTest::gtest_main)
 gtest_discover_tests(pllvmUnitTests)

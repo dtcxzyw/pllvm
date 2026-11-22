@@ -31,5 +31,4 @@ target_link_libraries(pllvmDriver PUBLIC
   pllvmParse
   pllvmSyntax
   pllvmSupport
-  LLVMCore
-  LLVMOption)
+  LLVM)

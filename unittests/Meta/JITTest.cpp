@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "pllvm/Meta/JIT.h"
+#include "pllvm/IR/Builder.h"
+#include "pllvm/IR/BuilderABI.h"
+
+#include "gtest/gtest.h"
+
+using namespace pllvm;
+
+namespace {
+
+struct JITContext {
+  std::unique_ptr<meta::JIT> JIT;
+  std::unique_ptr<builder::Builder> Builder;
+
+  JITContext() {
+    auto jitOrErr = meta::JIT::create();
+    if (!jitOrErr)
+      return;
+    JIT = std::move(*jitOrErr);
+    Builder = std::make_unique<builder::Builder>(JIT->getContext(), "jit-test");
+    Builder->setCurrent();
+  }
+};
+
+} // namespace
+
+TEST(JIT, BuildsAndRunsAFunction) {
+  JITContext state;
+  ASSERT_NE(state.JIT, nullptr);
+  ASSERT_NE(state.Builder, nullptr);
+  builder::Builder &builder = *state.Builder;
+  builder::Handle i64 = builder.integerType(64);
+  builder::Handle params[] = {i64, i64};
+  builder::Handle type = builder.functionType(i64, params);
+  builder::Handle function = builder.function(type, "add");
+  builder::Handle block = builder.block(function, "entry");
+  builder::Handle lhs = builder.parameter(block, i64, "lhs");
+  builder::Handle rhs = builder.parameter(block, i64, "rhs");
+  builder::Handle sum = builder.add(block, lhs, rhs);
+  builder.ret(block, sum);
+  std::string error;
+  ASSERT_TRUE(builder.verify(error)) << error;
+  ASSERT_FALSE(state.JIT->addModule(builder.takeModule()));
+  auto result = state.JIT->callInt("add", {40, 2});
+  if (!result) {
+    ADD_FAILURE() << llvm::toString(result.takeError());
+    return;
+  }
+  EXPECT_EQ(*result, 42);
+}
+
+TEST(JIT, BuilderAbiSymbolsAreCallable) {
+  JITContext state;
+  ASSERT_NE(state.JIT, nullptr);
+  builder::Builder &builder = *state.Builder;
+  builder::Handle i64 = builder.integerType(64);
+  builder::Handle type =
+      builder.functionType(i64, llvm::ArrayRef<builder::Handle>());
+  builder::Handle declaration = builder.function(type, "pllvm.current_module");
+  builder::Handle function = builder.function(type, "has_module");
+  builder::Handle block = builder.block(function, "entry");
+  builder::Handle value = builder.call(block, declaration, {});
+  builder.ret(block, value);
+  std::string error;
+  ASSERT_TRUE(builder.verify(error)) << error;
+  ASSERT_FALSE(state.JIT->addModule(builder.takeModule()));
+  auto result = state.JIT->callInt("has_module", {});
+  if (!result) {
+    ADD_FAILURE() << llvm::toString(result.takeError());
+    return;
+  }
+  EXPECT_NE(*result, 0);
+}
+
+TEST(JIT, ReportsMissingSymbols) {
+  JITContext state;
+  ASSERT_NE(state.JIT, nullptr);
+  auto result = state.JIT->lookup("does_not_exist");
+  EXPECT_FALSE(static_cast<bool>(result));
+  if (!result)
+    llvm::consumeError(result.takeError());
+}

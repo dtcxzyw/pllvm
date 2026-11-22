@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Sema/Sema.h"
 
+#include "pllvm/IR/Builder.h"
+#include "pllvm/Meta/JIT.h"
 #include "pllvm/Parse/Parser.h"
 #include "pllvm/Support/Config.h"
 
@@ -396,6 +398,8 @@ struct Sema::Impl {
   void parseMetaFunction(NodeId node);
   std::optional<llvm::APInt> evaluateMetaFunction(llvm::StringRef name,
                                                   TokenIndex location);
+  std::optional<llvm::APInt>
+  evaluateMetaFunctionJIT(const MetaFunctionDef &definition);
   void parseProcMacroDefinition(NodeId node);
   void executeProcMacro(llvm::StringRef name, Cursor &invocation,
                         semir::BlockId currentBlock, TokenIndex location);
@@ -2821,6 +2825,109 @@ void Sema::Impl::prepareMetaFunctions() {
 }
 
 std::optional<llvm::APInt>
+Sema::Impl::evaluateMetaFunctionJIT(const MetaFunctionDef &definition) {
+  auto jitOrErr = meta::JIT::create();
+  if (!jitOrErr)
+    return std::nullopt;
+  std::unique_ptr<meta::JIT> jit = std::move(*jitOrErr);
+  builder::Builder builder(jit->getContext(), "pllvm-meta");
+  builder::Handle i64 = builder.integerType(64);
+  builder::Handle functionType =
+      builder.functionType(i64, llvm::ArrayRef<builder::Handle>());
+  builder::Handle function = builder.function(functionType, definition.Name);
+  builder::Handle block = builder.block(function, "entry");
+  if (i64 == builder::InvalidHandle || function == builder::InvalidHandle ||
+      block == builder::InvalidHandle)
+    return std::nullopt;
+
+  llvm::StringMap<builder::Handle> values;
+  Cursor body(Parsed.Tokens,
+              TokenIndex(definition.BodyOpen.getRawEncoding() + 1),
+              definition.BodyClose);
+  auto operand = [&](Cursor &cursor) -> std::optional<builder::Handle> {
+    if (cursor.at(TokenKind::LocalName)) {
+      std::string name = stripSigil(cursor.spelling());
+      cursor.advance();
+      auto it = values.find(name);
+      if (it == values.end())
+        return std::nullopt;
+      return it->second;
+    }
+    if (cursor.at(TokenKind::Integer)) {
+      llvm::StringRef text = cursor.spelling();
+      cursor.advance();
+      uint64_t value = 0;
+      if (text.getAsInteger(10, value))
+        return std::nullopt;
+      builder::Handle constant = builder.constantInteger(i64, value);
+      return constant == builder::InvalidHandle
+                 ? std::nullopt
+                 : std::optional<builder::Handle>(constant);
+    }
+    return std::nullopt;
+  };
+
+  while (!body.atEnd()) {
+    if (body.at(TokenKind::LocalName) &&
+        body.peek(1).Kind == TokenKind::Equal) {
+      std::string result = stripSigil(body.spelling());
+      uint32_t line = Parsed.Tokens.getLine(body.getIndex());
+      body.advance(2);
+      std::string opcode = body.spelling().str();
+      body.advance();
+      while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+             isTypeKeyword(body.spelling()))
+        body.advance();
+      auto lhs = operand(body);
+      if (!lhs || !body.consume(TokenKind::Comma))
+        return std::nullopt;
+      auto rhs = operand(body);
+      if (!rhs)
+        return std::nullopt;
+      builder::Handle value = builder::InvalidHandle;
+      if (opcode == "add")
+        value = builder.add(block, *lhs, *rhs);
+      else if (opcode == "sub")
+        value = builder.sub(block, *lhs, *rhs);
+      else if (opcode == "mul")
+        value = builder.mul(block, *lhs, *rhs);
+      else
+        return std::nullopt;
+      if (value == builder::InvalidHandle)
+        return std::nullopt;
+      values[result] = value;
+      while (!body.atEnd() && Parsed.Tokens.getLine(body.getIndex()) == line)
+        body.advance();
+      continue;
+    }
+    if (body.atKeyword("ret")) {
+      body.advance();
+      while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+             isTypeKeyword(body.spelling()))
+        body.advance();
+      auto result = operand(body);
+      if (!result || builder.ret(block, *result) != builder::InvalidHandle)
+        return std::nullopt;
+      std::string errorText;
+      if (!builder.verify(errorText))
+        return std::nullopt;
+      if (llvm::Error error = jit->addModule(builder.takeModule())) {
+        llvm::consumeError(std::move(error));
+        return std::nullopt;
+      }
+      auto value = jit->callInt(definition.Name, {});
+      if (!value) {
+        llvm::consumeError(value.takeError());
+        return std::nullopt;
+      }
+      return llvm::APInt(64, static_cast<uint64_t>(*value), true);
+    }
+    body.advance();
+  }
+  return std::nullopt;
+}
+
+std::optional<llvm::APInt>
 Sema::Impl::evaluateMetaFunction(llvm::StringRef name, TokenIndex location) {
   auto cached = MetaFunctionCache.find(name);
   if (cached != MetaFunctionCache.end())
@@ -2828,6 +2935,10 @@ Sema::Impl::evaluateMetaFunction(llvm::StringRef name, TokenIndex location) {
   auto definitionIt = MetaFunctions.find(name);
   if (definitionIt == MetaFunctions.end())
     return std::nullopt;
+  if (auto jitValue = evaluateMetaFunctionJIT(definitionIt->second)) {
+    MetaFunctionCache[name] = *jitValue;
+    return jitValue;
+  }
   if (MetaFunctionActive.contains(name)) {
     error(DiagnosticID::err_meta_cycle, location, {name.str()});
     return std::nullopt;

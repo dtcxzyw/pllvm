@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Sema/Sema.h"
+#include "pllvm/Meta/JIT.h"
 #include "pllvm/Parse/Parser.h"
 #include "pllvm/Support/Diagnostics.h"
 #include "pllvm/Support/SourceManager.h"
@@ -191,4 +192,19 @@ entry:
   EXPECT_EQ(result.module->Names.get(result.module->Functions[0].Name), "main");
   EXPECT_EQ(result.module->Names.get(result.module->Functions[1].Name),
             "add_i32");
+}
+
+TEST(Sema, PureMetaFunctionsUseJIT) {
+  meta::JIT::resetCallCount();
+  SemaResult result(R"(meta define i64 @size() {
+entry:
+  %a = mul i64 4, 1024
+  %b = add i64 %a, 16
+  ret i64 %b
+}
+const $SIZE = i64 @size()
+@buffer = global [ $SIZE x i8 ] zeroinitializer
+)");
+  ASSERT_TRUE(result.module.has_value()) << "meta JIT evaluation failed";
+  EXPECT_GE(meta::JIT::getCallCount(), 1u);
 }
