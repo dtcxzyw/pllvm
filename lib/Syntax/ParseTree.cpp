@@ -5,6 +5,23 @@
 
 namespace pllvm {
 
+NodeId
+ParseTree::appendSubtree(const ParseTree &source, NodeId root,
+                         llvm::function_ref<TokenIndex(TokenIndex)> mapToken) {
+  if (!root.isValid() || root.getRawEncoding() >= source.Nodes.size())
+    return NodeId();
+  uint32_t end = root.getRawEncoding();
+  uint32_t start = end - source.Nodes[end].SubtreeSize + 1;
+  uint32_t newRoot = static_cast<uint32_t>(Nodes.size()) + (end - start);
+  for (uint32_t index = start; index <= end; ++index) {
+    Node node = source.Nodes[index];
+    node.Token = mapToken(node.Token);
+    node.EndToken = mapToken(node.EndToken);
+    Nodes.push_back(node);
+  }
+  return NodeId(newRoot);
+}
+
 NodeId ParseTree::addNode(NodeKind kind, TokenIndex token, TokenIndex endToken,
                           uint32_t firstChild) {
   uint32_t index = static_cast<uint32_t>(Nodes.size());

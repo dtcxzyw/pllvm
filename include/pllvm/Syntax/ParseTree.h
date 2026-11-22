@@ -4,6 +4,7 @@
 
 #include "pllvm/Syntax/TokenizedBuffer.h"
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <cstdint>
@@ -171,6 +172,11 @@ public:
   }
 
   void clear() { Nodes.clear(); }
+
+  /// Appends a subtree from another tree, remapping token indices through
+  /// `mapToken`, and returns the new root. Existing nodes are unchanged.
+  NodeId appendSubtree(const ParseTree &source, NodeId root,
+                       llvm::function_ref<TokenIndex(TokenIndex)> mapToken);
 
 private:
   llvm::SmallVector<Node, 0> Nodes;

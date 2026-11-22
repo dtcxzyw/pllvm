@@ -77,3 +77,23 @@ TEST(ParseTree, EmptyTreeAndSingleNode) {
   EXPECT_EQ(tree.getNode(node).SubtreeSize, 1u);
   EXPECT_EQ(tree.getChildCount(node), 0u);
 }
+
+TEST(ParseTree, AppendSubtreeRemapsTokens) {
+  ParseTree source;
+  NodeId first = source.addTokenNode(NodeKind::Identifier, TokenIndex(1));
+  NodeId second = source.addTokenNode(NodeKind::Literal, TokenIndex(2));
+  NodeId group = source.addNode(NodeKind::Operand, TokenIndex(1), TokenIndex(2),
+                                static_cast<uint32_t>(first.getRawEncoding()));
+  (void)second;
+
+  ParseTree target;
+  target.addTokenNode(NodeKind::Punctuation, TokenIndex(0));
+  NodeId merged = target.appendSubtree(source, group, [](TokenIndex token) {
+    return TokenIndex(token.getRawEncoding() + 10);
+  });
+  ASSERT_TRUE(merged.isValid());
+  EXPECT_EQ(target.getNode(merged).Kind, NodeKind::Operand);
+  EXPECT_EQ(target.getNode(merged).Token.getRawEncoding(), 11u);
+  EXPECT_EQ(target.getNode(merged).EndToken.getRawEncoding(), 12u);
+  EXPECT_EQ(target.getChildCount(merged), 2u);
+}
