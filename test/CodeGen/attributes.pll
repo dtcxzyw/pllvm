@@ -1,0 +1,18 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: @x = global i32 0 #0
+; CHECK: call i32 @f(i32 1) #1
+; CHECK: attributes #{{[0-9]+}} = { "bar" "foo" }
+; CHECK: attributes #{{[0-9]+}} = { nounwind }
+
+attributes #0 = { "foo"="bar" }
+
+@x = global i32 0 #0
+
+declare i32 @f(i32)
+
+define i32 @main() {
+entry:
+  %r = call i32 @f(i32 1) nounwind
+  ret i32 %r
+}

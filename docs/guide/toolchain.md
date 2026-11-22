@@ -40,7 +40,13 @@ Linking is delegated to clang.
 | `--target-cpu <cpu>` | Module default CPU. |
 | `--target-features <list>` | Module default LLVM feature deltas. |
 | `--tune-cpu <cpu>` | Module default tuning CPU. |
-| `--pgo-generate`, `--pgo-use=<file>`, `--pgo-sample-use=<file>` | PGO modes. |
+| `--pgo-generate`, `--pgo-use <file>`, `--pgo-sample <file>` | PGO modes. |
+| `--pgo-context-sensitive` | Use context-sensitive instrumentation. |
+| `--codegen-units <n>` | Split executable modules into codegen partitions. |
+| `--lto <full\|thin>` | Emit bitcode and link with LTO. |
+| `--strip <debug\|all>` | Strip debug or all symbols. |
+| `--emit-header <file>` / `--emit-header-dir <dir>` | Write generated C headers. |
+| `--cache-dir <dir>` | Cache interfaces and objects. |
 | `--pgo-kind` (`ir` or `sample`), `--pgo-cs` | PGO kind and context sensitivity. |
 
 The compiler processes one file per invocation. Every `.pll` file is a separate

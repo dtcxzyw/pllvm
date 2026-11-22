@@ -314,6 +314,20 @@ void InstStore::addOperandBundle(InstId id, NameId tag,
   OperandBundles.push_back(bundle);
 }
 
+void InstStore::addAttribute(InstId id, AttributeId attribute) {
+  InstExtra &extra = getExtra(id);
+  if (extra.AttributeCount == 0)
+    extra.AttributeStart = static_cast<uint32_t>(InstructionAttributes.size());
+  ++extra.AttributeCount;
+  InstructionAttributes.push_back(attribute);
+}
+
+llvm::ArrayRef<AttributeId> InstStore::getAttributes(InstId id) const {
+  const InstExtra &extra = getExtra(id);
+  return llvm::ArrayRef<AttributeId>(InstructionAttributes)
+      .slice(extra.AttributeStart, extra.AttributeCount);
+}
+
 llvm::ArrayRef<OperandBundle> InstStore::getOperandBundles(InstId id) const {
   const InstExtra &extra = getExtra(id);
   return llvm::ArrayRef<OperandBundle>(OperandBundles)

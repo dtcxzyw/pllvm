@@ -527,6 +527,8 @@ public:
   void addMetadataAttachment(InstId id, MetadataAttachment attachment);
   void addOperandBundle(InstId id, NameId tag, llvm::ArrayRef<ValueId> inputs);
   llvm::ArrayRef<OperandBundle> getOperandBundles(InstId id) const;
+  void addAttribute(InstId id, AttributeId attribute);
+  llvm::ArrayRef<AttributeId> getAttributes(InstId id) const;
   llvm::ArrayRef<ValueId> getBundleInputs(const OperandBundle &bundle) const {
     return llvm::ArrayRef<ValueId>(BundleInputs)
         .slice(bundle.InputStart, bundle.InputCount);
@@ -543,6 +545,7 @@ private:
   llvm::SmallVector<MetadataAttachment, 0> MetadataAttachments;
   llvm::SmallVector<OperandBundle, 0> OperandBundles;
   llvm::SmallVector<ValueId, 0> BundleInputs;
+  llvm::SmallVector<AttributeId, 0> InstructionAttributes;
   llvm::SmallVector<unsigned, 0> Indices;
 };
 

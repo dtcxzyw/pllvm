@@ -83,6 +83,7 @@ private:
   llvm::GlobalVariable *getGlobal(semir::GlobalId id);
   llvm::BasicBlock *getBlock(semir::BlockId id);
   llvm::Attribute getAttribute(semir::AttributeId id);
+  llvm::AttributeSet getAttributeSet(llvm::ArrayRef<semir::AttributeId>);
   llvm::AttributeList getAttributeList(const semir::Function &function);
   void applyAttributes(const semir::Function &function, llvm::Function *llvmFn);
   void lowerFunction(semir::FunctionId id);
@@ -441,6 +442,17 @@ llvm::Attribute Lowering::getAttribute(semir::AttributeId id) {
     return llvm::Attribute::get(Context, name);
   }
   return llvm::Attribute();
+}
+
+llvm::AttributeSet
+Lowering::getAttributeSet(llvm::ArrayRef<semir::AttributeId> attributes) {
+  llvm::AttrBuilder builder(Context);
+  for (semir::AttributeId id : attributes) {
+    llvm::Attribute attribute = getAttribute(id);
+    if (attribute.isValid())
+      builder.addAttribute(attribute);
+  }
+  return llvm::AttributeSet::get(Context, builder);
 }
 
 llvm::AttributeList
@@ -936,6 +948,13 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
     }
     if (auto *calleeFunction = llvm::dyn_cast<llvm::Function>(callee))
       call->setAttributes(calleeFunction->getAttributes());
+    llvm::ArrayRef<semir::AttributeId> callAttributes =
+        Sem.Insts.getAttributes(instId);
+    for (semir::AttributeId id : callAttributes) {
+      llvm::Attribute attribute = getAttribute(id);
+      if (attribute.isValid())
+        call->addFnAttr(attribute);
+    }
     return call;
   }
   case semir::Opcode::ExtractElement:
@@ -1178,6 +1197,10 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
         Sem.Names.get(global.Name), nullptr,
         llvm::GlobalVariable::NotThreadLocal, global.AddressSpace);
     variable->setVisibility(toLLVMVisibility(global.Vis));
+    if (!global.Attributes.empty()) {
+      llvm::AttributeSet set = getAttributeSet(global.Attributes);
+      variable->setAttributes(set);
+    }
     if (global.Alignment)
       variable->setAlignment(llvm::Align(global.Alignment));
     if (global.Section.isValid())

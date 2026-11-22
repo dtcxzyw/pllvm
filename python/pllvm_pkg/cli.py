@@ -573,38 +573,60 @@ def _build_package(args: argparse.Namespace, state: BuildState,
         raise SystemExit("pllvm: manifest has no [[bin]] or [lib]")
     include_dir = output_dir / "include"
     include_dir.mkdir(parents=True, exist_ok=True)
-    built: dict[str, Path] = {}
-    headers: dict[str, Path] = {}
-    for name, source, is_library in targets:
+    for name, source, _ in targets:
         if not source.exists():
             raise SystemExit(f"pllvm: source file '{source}' not found")
+    custom_headers = False
+    for _, source, _ in targets:
+        try:
+            if "#[c_header" in source.read_text():
+                custom_headers = True
+        except OSError:
+            pass
+
+    def build_target(target: tuple[str, Path, bool]):
+        name, source, is_library = target
         before = {path: path.stat().st_mtime_ns
                   for path in include_dir.glob("*.h")}
         output = output_dir / name
+        cache_dir = output_dir / "cache" / name
         command = [
             compiler(), str(source), "--module-path", name,
-            "-o", str(output), "--emit-header-dir", str(include_dir), *flags,
+            "-o", str(output), "--emit-header-dir", str(include_dir),
+            "--cache-dir", str(cache_dir), *flags,
         ]
         if is_library:
             command.insert(2, "--emit-obj")
-        print(" ".join(command))
+        print(" ".join(command), flush=True)
         result = subprocess.run(command)
         if result.returncode != 0:
-            return result.returncode
-        built[name] = output
+            return result.returncode, None, None
         expected = include_dir / f"{name}.h"
-        if expected.exists():
-            headers[name] = expected
-        else:
+        header = expected
+        if not expected.exists():
             generated = [
                 path for path in include_dir.glob("*.h")
                 if before.get(path) != path.stat().st_mtime_ns
             ]
             if len(generated) != 1:
-                raise SystemExit(
-                    f"pllvm: cannot determine the generated header for '{name}'"
-                )
-            headers[name] = generated[0]
+                return 1, None, None
+            header = generated[0]
+        return 0, output, header
+
+    results = []
+    if len(targets) > 1 and not custom_headers:
+        with concurrent.futures.ThreadPoolExecutor(
+                max_workers=min(len(targets), int(jobs))) as executor:
+            results = list(executor.map(build_target, targets))
+    else:
+        results = [build_target(target) for target in targets]
+    built: dict[str, Path] = {}
+    headers: dict[str, Path] = {}
+    for (name, _, _), (status, output, header) in zip(targets, results):
+        if status != 0:
+            return status
+        built[name] = output
+        headers[name] = header
     if built:
         (output_dir / "build.json").write_text(
             json.dumps({"targets": {name: str(path) for name, path in built.items()},

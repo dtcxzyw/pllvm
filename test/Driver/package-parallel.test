@@ -4,3 +4,9 @@
 ; RUN: test -f %t/a/build/dev/a
 ; RUN: test -f %t/b/build/dev/b
 ; RUN: test -f %t/app/build/dev/app
+; RUN: %pllvm new %t/samepkg --bin
+; RUN: printf '\n[lib]\nname = "samepkg_lib"\npath = "src/lib.pll"\n' >> %t/samepkg/pllvm.toml
+; RUN: printf '%%s\n' 'define i32 @lib_answer() {' 'entry:' '  ret i32 42' '}' > %t/samepkg/src/lib.pll
+; RUN: cd %t/samepkg && %pllvm build -j 2
+; RUN: test -f %t/samepkg/build/dev/samepkg_lib
+; RUN: test -f %t/samepkg/build/dev/samepkg

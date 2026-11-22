@@ -2321,6 +2321,14 @@ void Sema::Impl::parseGlobal(NodeId node) {
   global.IsDeclaration = isDeclaration;
 
   while (!cursor.atEnd()) {
+    if (cursor.at(TokenKind::AttrGroup) || cursor.at(TokenKind::String) ||
+        (cursor.at(TokenKind::Identifier) &&
+         isAttributeKeyword(cursor.spelling()))) {
+      llvm::SmallVector<semir::AttributeId, 0> attributes;
+      parseAttributes(cursor, attributes, false);
+      global.Attributes.append(attributes.begin(), attributes.end());
+      continue;
+    }
     if (cursor.consume(TokenKind::Comma)) {
       if (cursor.atKeyword("align")) {
         cursor.advance();
@@ -9169,6 +9177,8 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
            isAttributeKeyword(cursor.spelling()))) {
         llvm::SmallVector<semir::AttributeId, 0> callAttributes;
         parseAttributes(cursor, callAttributes, false);
+        for (semir::AttributeId attribute : callAttributes)
+          Module.Insts.addAttribute(inst, attribute);
         break;
       }
       if (cursor.atKeyword("!dbg")) {
