@@ -772,19 +772,17 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
   case semir::Opcode::ShuffleVector:
     return builder.CreateShuffleVector(values[0], values[1], values[2]);
   case semir::Opcode::ExtractValue: {
+    unsigned inlineIndex = extra.Extra0;
     llvm::ArrayRef<unsigned> indices = Sem.Insts.getIndices(instId);
-    if (indices.empty()) {
-      unsigned index = extra.Extra0;
-      indices = llvm::ArrayRef<unsigned>(&index, 1);
-    }
+    if (indices.empty())
+      indices = llvm::ArrayRef<unsigned>(&inlineIndex, 1);
     return builder.CreateExtractValue(values[0], indices);
   }
   case semir::Opcode::InsertValue: {
+    unsigned inlineIndex = extra.Extra0;
     llvm::ArrayRef<unsigned> indices = Sem.Insts.getIndices(instId);
-    if (indices.empty()) {
-      unsigned index = extra.Extra0;
-      indices = llvm::ArrayRef<unsigned>(&index, 1);
-    }
+    if (indices.empty())
+      indices = llvm::ArrayRef<unsigned>(&inlineIndex, 1);
     return builder.CreateInsertValue(values[0], values[1], indices);
   }
   case semir::Opcode::Freeze:

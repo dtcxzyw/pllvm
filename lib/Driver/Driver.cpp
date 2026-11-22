@@ -185,26 +185,29 @@ int linkExecutable(llvm::ArrayRef<std::string> objects, llvm::StringRef output,
     return 1;
   }
   std::string clang = *clangOrErr;
-  llvm::SmallVector<llvm::StringRef, 16> arguments;
-  arguments.push_back(clang);
+  llvm::SmallVector<std::string, 16> ownedArguments;
+  ownedArguments.push_back(clang);
   for (const std::string &object : objects)
-    arguments.push_back(object);
+    ownedArguments.push_back(object);
   for (const std::string &object : options.LinkObjects)
-    arguments.push_back(object);
-  arguments.push_back("-o");
-  arguments.push_back(output);
+    ownedArguments.push_back(object);
+  ownedArguments.push_back("-o");
+  ownedArguments.push_back(output.str());
   for (const std::string &library : options.LinkLibraries)
-    arguments.push_back("-l" + library);
+    ownedArguments.push_back("-l" + library);
   if (options.PgoGenerate) {
-    arguments.push_back(options.PgoContextSensitive
-                            ? "-fcs-profile-generate"
-                            : "-fprofile-instr-generate");
-    arguments.push_back("-no-pie");
+    ownedArguments.push_back(options.PgoContextSensitive
+                                 ? "-fcs-profile-generate"
+                                 : "-fprofile-instr-generate");
+    ownedArguments.push_back("-no-pie");
   }
   if (!options.Target.empty()) {
-    arguments.push_back("-target");
-    arguments.push_back(options.Target);
+    ownedArguments.push_back("-target");
+    ownedArguments.push_back(options.Target);
   }
+  llvm::SmallVector<llvm::StringRef, 16> arguments;
+  for (const std::string &argument : ownedArguments)
+    arguments.push_back(argument);
   if (options.Verbose) {
     llvm::errs() << "pllvm: linking:";
     for (llvm::StringRef argument : arguments)
