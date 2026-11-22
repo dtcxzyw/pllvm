@@ -76,6 +76,9 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 - Keep the LLVM-like layout: `include/pllvm/`,
   `lib/{Support,AST,Parse,Sema,IR,Meta,CodeGen,Driver}`, `tools/pllvm/`,
   `unittests/`, `test/`, `cmake/`, and `docs/`.
+- Organize `docs/` by reader: `language/` for the normative reference,
+  `guide/` for task-oriented usage, and `contributing/` for compiler
+  architecture and development. `docs/README.md` is the entry point.
 - Build with CMake + Ninja. Each component is its own library, and the
   dependency DAG stays acyclic.
 - Builder interfaces live in `pllvmIR` so `pllvmMeta` does not depend on
@@ -99,7 +102,7 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 - Keep golden IR deterministic. Add execution tests for behavior and
   cross-target tests for layout and ABI.
 - Add fuzz targets for the parser, macro expansion, and template
-  instantiation. PGO and debug-info tests follow the design notes.
+  instantiation. PGO and debug-info tests follow the documented behavior.
 - Python tooling tests use pytest under `python/tests`.
 
 ### Documentation
@@ -115,7 +118,8 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
   model to retrieve.
 - Keep `docs/README.md` as the entry point, with reading paths that match the
   actual organization.
-- Keep working design material under `work/`; it is not committed.
+- Never commit working design notes or scratch material; they are not part of
+  the documentation.
 - Do not add Doxygen, Sphinx, or other documentation generators.
 - Comments explain contracts and invariants, not code restatements.
 
