@@ -180,6 +180,41 @@ explicitIntrinsicFeatures(llvm::StringRef name, llvm::StringRef arch) {
   } else if (arch == "ve") {
     if (name.starts_with("llvm.ve."))
       addRequiredFeature(features, "vpu");
+  } else if (arch == "nvvm") {
+    if (name.starts_with("llvm.nvvm.tcgen05."))
+      addRequiredFeature(features, "sm_100a");
+    else if (name.starts_with("llvm.nvvm.wgmma."))
+      addRequiredFeature(features, "sm_90a");
+    else if (name.starts_with("llvm.nvvm.mma."))
+      addRequiredFeature(features, "sm_80");
+    else if (name.starts_with("llvm.nvvm.ldmatrix."))
+      addRequiredFeature(features, "sm_75");
+    else if (name.starts_with("llvm.nvvm.cp.async.bulk."))
+      addRequiredFeature(features, "sm_90");
+    else if (name.starts_with("llvm.nvvm.cp.async."))
+      addRequiredFeature(features, "sm_80");
+    else if (name.starts_with("llvm.nvvm.elect.sync") ||
+             name.starts_with("llvm.nvvm.cluster") ||
+             name.starts_with("llvm.nvvm.mapa") ||
+             name.starts_with("llvm.nvvm.barrier.cluster") ||
+             name.starts_with("llvm.nvvm.tensormap") ||
+             name.starts_with("llvm.nvvm.red.async") ||
+             name.starts_with("llvm.nvvm.st.async") ||
+             name.starts_with("llvm.nvvm.griddepcontrol"))
+      addRequiredFeature(features, "sm_90");
+    else
+      addRequiredFeature(features, "sm_20");
+  } else if (arch == "amdgcn") {
+    if (name.starts_with("llvm.amdgcn.mfma."))
+      addRequiredFeature(features, "gfx9-insts");
+    else if (name.starts_with("llvm.amdgcn.wmma."))
+      addRequiredFeature(features, "gfx11-insts");
+    else if (name.starts_with("llvm.amdgcn.fp8"))
+      addRequiredFeature(features, "fp8-insts");
+    else if (name.starts_with("llvm.amdgcn.fp4"))
+      addRequiredFeature(features, "fp4-cvt-scale-insts");
+    else if (name.starts_with("llvm.amdgcn.image."))
+      addRequiredFeature(features, "image-insts");
   } else if (arch == "riscv") {
     if (name.starts_with("llvm.riscv.v"))
       addRequiredFeature(features, "v");
@@ -927,11 +962,12 @@ struct Sema::Impl {
                                TokenIndex location);
   void validateIntrinsicSignature(semir::TypeId functionType,
                                   llvm::StringRef name, TokenIndex location);
-  void validateIntrinsicTarget(llvm::StringRef name,
+  void validateIntrinsicTarget(llvm::StringRef name, llvm::StringRef targetCPU,
                                llvm::StringRef targetFeatures,
                                TokenIndex location);
   std::string getEffectiveTriple() const;
   llvm::StringRef getFunctionTargetFeatures(const FunctionInfo &info) const;
+  llvm::StringRef getFunctionTargetCPU(const FunctionInfo &info) const;
   bool evaluateAttributeRange(TokenIndex begin, TokenIndex end) const;
   bool isTypeKeyword(llvm::StringRef spelling) const;
   size_t getFixedParamCount(semir::TypeId functionType) const;
@@ -1903,7 +1939,19 @@ Sema::Impl::getFunctionTargetFeatures(const FunctionInfo &info) const {
   return Options.TargetFeatures;
 }
 
+llvm::StringRef
+Sema::Impl::getFunctionTargetCPU(const FunctionInfo &info) const {
+  if (info.ID.isValid()) {
+    const semir::Function &function =
+        Module.Functions[info.ID.getRawEncoding()];
+    if (function.TargetCpu.isValid())
+      return Module.Names.get(function.TargetCpu);
+  }
+  return Options.TargetCPU;
+}
+
 void Sema::Impl::validateIntrinsicTarget(llvm::StringRef name,
+                                         llvm::StringRef targetCPU,
                                          llvm::StringRef targetFeatures,
                                          TokenIndex location) {
   llvm::Intrinsic::ID id = llvm::Intrinsic::lookupIntrinsicID(name);
@@ -1961,7 +2009,7 @@ void Sema::Impl::validateIntrinsicTarget(llvm::StringRef name,
   if (!target)
     return;
   std::unique_ptr<llvm::MCSubtargetInfo> subtarget(
-      target->createMCSubtargetInfo(triple, "", targetFeatures));
+      target->createMCSubtargetInfo(triple, targetCPU, targetFeatures));
   if (!subtarget)
     return;
 
@@ -2022,19 +2070,45 @@ void Sema::Impl::validateIntrinsicTarget(llvm::StringRef name,
     }
   }
 
+  if (arch == "amdgcn") {
+    // AMDGPU intrinsics are selected by the GPU ISA rather than a single
+    // feature. Require at least one enabled gfx feature so a function that
+    // declares no target settings cannot use target intrinsics unchecked.
+    checkedFeature = true;
+    bool anyISA = false;
+    for (const auto &entry : features) {
+      llvm::StringRef feature = entry.getKey();
+      if (!feature.starts_with("gfx"))
+        continue;
+      if (subtarget->checkFeatures(("+" + feature).str())) {
+        anyISA = true;
+        break;
+      }
+    }
+    if (!anyISA) {
+      error(DiagnosticID::err_invalid_intrinsic, location,
+            {name.str() + " requires an AMDGPU ISA target feature"});
+      return;
+    }
+  }
+
   // RISC-V target intrinsics are extension-specific, and most names do not
   // contain the extension token. Reject ones without a known requirement
   // instead of silently accepting unverifiable feature use.
   if (arch == "riscv" && !checkedFeature) {
     error(DiagnosticID::err_invalid_intrinsic, location,
           {name.str() + " has no known RISC-V target feature requirement"});
+    return;
   }
 
-  // NVPTX, AMDGPU, and SPIR-V select target features through the target CPU
-  // and ISA rather than function-level feature deltas. Their intrinsics are
-  // therefore accepted after the target-prefix check above.
-  if (arch == "nvvm" || arch == "amdgcn" || arch == "spirv")
-    return;
+  // SPIR-V intrinsics encode SPIR-V capabilities, which are not represented
+  // as LLVM function target features. Rejecting them is the only conservative
+  // choice until the dialect models those capabilities explicitly.
+  if (arch == "spirv") {
+    error(DiagnosticID::err_invalid_intrinsic, location,
+          {name.str() + " cannot be verified against function target "
+                        "features"});
+  }
 }
 
 bool Sema::Impl::validateInlineAsmTarget(llvm::StringRef constraints,
@@ -9619,8 +9693,8 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
       TokenIndex calleeIndex = cursor.getIndex();
       std::string calleeName = stripSigil(cursor.spelling());
       TokenIndex calleeNameIndex = cursor.getIndex();
-      validateIntrinsicTarget(calleeName, getFunctionTargetFeatures(info),
-                              calleeNameIndex);
+      validateIntrinsicTarget(calleeName, getFunctionTargetCPU(info),
+                              getFunctionTargetFeatures(info), calleeNameIndex);
       cursor.advance();
       llvm::SmallVector<semir::TypeId, 0> templateTypeArgs;
       llvm::SmallVector<semir::ConstantId, 0> templateValueArgs;

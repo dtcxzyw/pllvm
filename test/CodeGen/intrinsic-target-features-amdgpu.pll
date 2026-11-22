@@ -1,0 +1,13 @@
+; RUN: %pllvm --target amdgcn-amd-amdhsa --emit-llvm-text %s -o %t.ll 2>/dev/null
+; RUN: %FileCheck %s --input-file=%t.ll --check-prefix=IR
+; IR: define i32 @f
+; IR: "target-features"="+gfx9-insts"
+
+declare i32 @llvm.amdgcn.workitem.id.x()
+
+#[target(features = ["+gfx9-insts"])]
+define i32 @f() {
+entry:
+  %r = call i32 @llvm.amdgcn.workitem.id.x()
+  ret i32 %r
+}

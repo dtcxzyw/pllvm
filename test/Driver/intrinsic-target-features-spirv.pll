@@ -1,0 +1,10 @@
+; RUN: %not %pllvm --target spirv64-unknown-unknown %s -o %t 2>&1 | %FileCheck %s --check-prefix=ERR
+; ERR: llvm.spv.abort.i32 cannot be verified against function target features
+
+declare void @llvm.spv.abort.i32(i32)
+
+define void @f(i32 %x) {
+entry:
+  call void @llvm.spv.abort.i32(i32 %x)
+  unreachable
+}

@@ -1,0 +1,13 @@
+; RUN: %pllvm --target nvptx64-nvidia-cuda --emit-llvm-text %s -o %t.ll 2>/dev/null
+; RUN: %FileCheck %s --input-file=%t.ll --check-prefix=IR
+; IR: define void @f
+; IR: "target-features"="+sm_80"
+
+declare void @llvm.nvvm.cp.async.commit.group()
+
+#[target(features = ["+sm_80"])]
+define void @f() {
+entry:
+  call void @llvm.nvvm.cp.async.commit.group()
+  ret void
+}

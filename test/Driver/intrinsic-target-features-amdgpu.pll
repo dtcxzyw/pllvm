@@ -1,0 +1,10 @@
+; RUN: %not %pllvm --target amdgcn-amd-amdhsa %s -o %t 2>&1 | %FileCheck %s --check-prefix=ERR
+; ERR: llvm.amdgcn.workitem.id.x requires an AMDGPU ISA target feature
+
+declare i32 @llvm.amdgcn.workitem.id.x()
+
+define i32 @f() {
+entry:
+  %r = call i32 @llvm.amdgcn.workitem.id.x()
+  ret i32 %r
+}

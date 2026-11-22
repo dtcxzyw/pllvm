@@ -1,0 +1,10 @@
+; RUN: %not %pllvm --target nvptx64-nvidia-cuda %s -o %t 2>&1 | %FileCheck %s --check-prefix=ERR
+; ERR: llvm.nvvm.cp.async.commit.group requires target feature 'sm_80'
+
+declare void @llvm.nvvm.cp.async.commit.group()
+
+define void @f() {
+entry:
+  call void @llvm.nvvm.cp.async.commit.group()
+  ret void
+}
