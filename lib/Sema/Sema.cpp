@@ -9,9 +9,11 @@
 #include "clang-c/Index.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Path.h"
+#include "llvm/TargetParser/Host.h"
 
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
@@ -481,12 +483,39 @@ struct Sema::Impl {
     semir::TypeId AbiReturn;
     llvm::SmallVector<semir::TypeId, 0> AbiChunks;
   };
-  CAbiInfo classifyCAggregate(CXType type, bool isReturn);
-  bool isIntegerCAggregate(CXType type, unsigned depth = 0);
+  CAbiInfo classifyCAggregate(CXType type, bool isReturn,
+                              semir::TypeId logical = semir::TypeId());
+  enum class CAbiClass : uint8_t {
+    None,
+    Integer,
+    SSE,
+    Memory,
+  };
+  struct CAbiClassInfo {
+    llvm::SmallVector<CAbiClass, 2> Classes;
+    llvm::SmallVector<uint32_t, 2> FloatCounts;
+    llvm::SmallVector<uint32_t, 2> DoubleCounts;
+    llvm::SmallVector<uint32_t, 2> Coverage;
+    bool Unsupported = false;
+  };
+  void classifyCAbi(CXType type, uint64_t offset, CAbiClassInfo &info);
   void createCAbiWrapper(semir::FunctionId realFunction, semir::TypeId realType,
                          llvm::ArrayRef<semir::TypeId> logicalParams,
                          llvm::ArrayRef<CAbiInfo> parameterAbi,
                          CAbiInfo returnAbi, llvm::StringRef sourceName);
+  bool isCAbiAggregate(semir::TypeId type) const;
+  bool buildCAbiSource(semir::TypeId returnType,
+                       llvm::ArrayRef<semir::TypeId> params,
+                       std::string &source, std::string &error);
+  bool classifyCAbiSignature(semir::TypeId returnType,
+                             llvm::ArrayRef<semir::TypeId> params,
+                             CAbiInfo &returnAbi,
+                             llvm::SmallVectorImpl<CAbiInfo> &parameterAbi);
+  semir::AttributeId makeCAbiExtensionAttribute(semir::TypeId type);
+  void createCExportWrapper(semir::FunctionId sourceId,
+                            llvm::ArrayRef<CAbiInfo> parameterAbi,
+                            CAbiInfo returnAbi);
+  void createCExportWrappers();
   semir::TypeId importType(const semir::Module &source, semir::TypeId type,
                            llvm::DenseMap<uint32_t, semir::TypeId> &cache);
   void parseConst(NodeId node);
@@ -796,6 +825,7 @@ void Sema::Impl::run() {
     if (info.HasBody)
       parseFunctionBody(info);
   }
+  createCExportWrappers();
 
   // Named module asm items are kept as source-order strings for lowering.
   for (NodeId item : Parsed.Items) {
@@ -941,6 +971,11 @@ void Sema::Impl::collectCDeclarations() {
       }
       if (name.empty())
         continue;
+      std::string targetName =
+          stripSigil(Parsed.Tokens.getSpelling(TokenIndex(position)));
+      if (!targetName.empty())
+        Module.CTypeNames[targetName] =
+            llvm::StringRef(attribute) == "c_enum" ? "enum " + name : name;
       if (llvm::StringRef(attribute) == "c_typedef") {
         if (cursor < close &&
             Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::Comma))
@@ -1695,64 +1730,152 @@ semir::TypeId Sema::Impl::convertCType(CXType type) {
   }
 }
 
-bool Sema::Impl::isIntegerCAggregate(CXType type, unsigned depth) {
-  if (depth > 32)
-    return false;
+void Sema::Impl::classifyCAbi(CXType type, uint64_t offset,
+                              CAbiClassInfo &info) {
   type = clang_getCanonicalType(type);
+  uint64_t size =
+      static_cast<uint64_t>(std::max<long long>(0, clang_Type_getSizeOf(type)));
+  size_t first = static_cast<size_t>(offset / 8);
+  size_t last =
+      static_cast<size_t>((offset + std::max<uint64_t>(size, 1) - 1) / 8);
+  if (info.Classes.size() <= last) {
+    info.Classes.resize(last + 1, CAbiClass::None);
+    info.FloatCounts.resize(last + 1, 0);
+    info.DoubleCounts.resize(last + 1, 0);
+    info.Coverage.resize(last + 1, 0);
+  }
+  auto cover = [&]() {
+    for (size_t i = first; i <= last; ++i) {
+      uint64_t chunkStart = i * 8;
+      uint64_t end = std::min<uint64_t>(offset + std::max<uint64_t>(size, 1),
+                                        chunkStart + 8);
+      if (end > chunkStart)
+        info.Coverage[i] =
+            std::max<uint64_t>(info.Coverage[i], end - chunkStart);
+    }
+  };
+  auto merge = [](CAbiClass lhs, CAbiClass rhs) {
+    if (lhs == CAbiClass::Memory || rhs == CAbiClass::Memory)
+      return CAbiClass::Memory;
+    if (lhs == CAbiClass::None)
+      return rhs;
+    if (rhs == CAbiClass::None)
+      return lhs;
+    if (lhs == CAbiClass::Integer || rhs == CAbiClass::Integer)
+      return CAbiClass::Integer;
+    return CAbiClass::SSE;
+  };
   switch (type.kind) {
+  case CXType_Float:
+  case CXType_Double: {
+    cover();
+    for (size_t i = first; i <= last; ++i)
+      info.Classes[i] = merge(info.Classes[i], CAbiClass::SSE);
+    if (type.kind == CXType_Float)
+      ++info.FloatCounts[first];
+    else
+      ++info.DoubleCounts[first];
+    return;
+  }
+  case CXType_LongDouble:
+  case CXType_Complex:
+  case CXType_Float128:
+    info.Unsupported = true;
+    return;
   case CXType_Record: {
-    CXType recordType = type;
-    bool integer = true;
+    CXCursor declaration = clang_getTypeDeclaration(type);
+    bool isUnion = clang_getCursorKind(declaration) == CXCursor_UnionDecl;
     struct Context {
       Sema::Impl *Self;
-      bool *Integer;
-    } context{this, &integer};
+      uint64_t Offset;
+      bool IsUnion;
+      CAbiClassInfo *Info;
+    } context{this, offset, isUnion, &info};
     auto visitor = [](CXCursor cursor, CXClientData data) {
       Context &context = *static_cast<Context *>(data);
-      if (!context.Self->isIntegerCAggregate(clang_getCursorType(cursor), 0))
-        *context.Integer = false;
+      uint64_t fieldOffset = context.Offset;
+      if (!context.IsUnion) {
+        long long bits = clang_Cursor_getOffsetOfField(cursor);
+        if (bits < 0) {
+          context.Info->Unsupported = true;
+          return CXVisit_Continue;
+        }
+        fieldOffset += static_cast<uint64_t>(bits) / 8;
+      }
+      if (clang_Cursor_isBitField(cursor)) {
+        size_t index = static_cast<size_t>(fieldOffset / 8);
+        if (context.Info->Classes.size() <= index) {
+          context.Info->Classes.resize(index + 1, CAbiClass::None);
+          context.Info->FloatCounts.resize(index + 1, 0);
+          context.Info->DoubleCounts.resize(index + 1, 0);
+          context.Info->Coverage.resize(index + 1, 0);
+        }
+        context.Info->Coverage[index] = 8;
+        context.Info->Classes[index] = CAbiClass::Integer;
+        return CXVisit_Continue;
+      }
+      context.Self->classifyCAbi(clang_getCursorType(cursor), fieldOffset,
+                                 *context.Info);
       return CXVisit_Continue;
     };
-    clang_Type_visitFields(recordType, visitor, &context);
-    return integer;
+    clang_Type_visitFields(type, visitor, &context);
+    return;
   }
   case CXType_ConstantArray:
   case CXType_IncompleteArray:
-  case CXType_VariableArray:
-    return isIntegerCAggregate(clang_getArrayElementType(type), depth + 1);
-  case CXType_Vector:
-    return isIntegerCAggregate(clang_getElementType(type), depth + 1);
+  case CXType_VariableArray: {
+    CXType element = clang_getArrayElementType(type);
+    long long count = clang_getArraySize(type);
+    uint64_t elementSize = static_cast<uint64_t>(
+        std::max<long long>(0, clang_Type_getSizeOf(element)));
+    if (count < 0 || elementSize == 0) {
+      info.Unsupported = true;
+      return;
+    }
+    for (long long i = 0; i < count; ++i)
+      classifyCAbi(element, offset + static_cast<uint64_t>(i) * elementSize,
+                   info);
+    return;
+  }
   case CXType_Elaborated:
-    return isIntegerCAggregate(clang_Type_getNamedType(type), depth + 1);
+    classifyCAbi(clang_Type_getNamedType(type), offset, info);
+    return;
   case CXType_Attributed:
-    return isIntegerCAggregate(clang_Type_getModifiedType(type), depth + 1);
-  case CXType_Enum:
+    classifyCAbi(clang_Type_getModifiedType(type), offset, info);
+    return;
   case CXType_Pointer:
   case CXType_BlockPointer:
   case CXType_MemberPointer:
-  case CXType_Int:
-  case CXType_UInt:
-  case CXType_Short:
-  case CXType_UShort:
-  case CXType_Long:
-  case CXType_ULong:
-  case CXType_LongLong:
-  case CXType_ULongLong:
+  case CXType_Enum:
+  case CXType_Bool:
   case CXType_Char_S:
   case CXType_Char_U:
   case CXType_SChar:
   case CXType_UChar:
-  case CXType_Bool:
-    return true;
+  case CXType_Short:
+  case CXType_UShort:
+  case CXType_Int:
+  case CXType_UInt:
+  case CXType_Long:
+  case CXType_ULong:
+  case CXType_LongLong:
+  case CXType_ULongLong:
+  case CXType_Int128:
+  case CXType_UInt128:
+    cover();
+    for (size_t i = first; i <= last; ++i)
+      info.Classes[i] = merge(info.Classes[i], CAbiClass::Integer);
+    return;
   default:
-    return false;
+    info.Unsupported = true;
+    return;
   }
 }
 
-Sema::Impl::CAbiInfo Sema::Impl::classifyCAggregate(CXType type,
-                                                    bool isReturn) {
+Sema::Impl::CAbiInfo Sema::Impl::classifyCAggregate(CXType type, bool isReturn,
+                                                    semir::TypeId logical) {
   CAbiInfo info;
-  info.LogicalType = convertCType(type);
+  info.LogicalType = logical.isValid() ? logical : convertCType(type);
   CXType canonical = clang_getCanonicalType(type);
   if (canonical.kind != CXType_Record && canonical.kind != CXType_Complex)
     return info;
@@ -1761,35 +1884,610 @@ Sema::Impl::CAbiInfo Sema::Impl::classifyCAggregate(CXType type,
       std::max<long long>(0, clang_Type_getSizeOf(canonical)));
   info.Align = static_cast<uint64_t>(
       std::max<long long>(1, clang_Type_getAlignOf(canonical)));
-  if (info.Size == 0 || !isIntegerCAggregate(canonical)) {
+  if (info.Size == 0) {
     info.Supported = false;
     return info;
   }
-  semir::TypeId i64 = Module.Types.addInteger(64);
-  semir::TypeId i8 = Module.Types.addInteger(8);
-  if (isReturn) {
-    if (info.Size <= 8)
-      info.AbiReturn = Module.Types.addInteger(info.Size * 8);
-    else if (info.Size <= 16)
-      info.AbiReturn =
-          Module.Types.addStruct({i64, i64}, false, semir::NameId());
-    else {
+  CAbiClassInfo classes;
+  classifyCAbi(canonical, 0, classes);
+  if (classes.Unsupported || classes.Classes.empty()) {
+    info.Supported = false;
+    return info;
+  }
+  bool hasSSE = false;
+  for (size_t i = 0; i != classes.Classes.size(); ++i) {
+    hasSSE |= classes.Classes[i] == CAbiClass::SSE;
+    if (classes.Classes[i] == CAbiClass::Memory ||
+        classes.Classes[i] == CAbiClass::None) {
+      info.Supported = false;
+      return info;
+    }
+  }
+  std::string target = Options.TargetTriple;
+  if (target.empty())
+    target = llvm::sys::getDefaultTargetTriple();
+  if (hasSSE && !llvm::Triple(target).isX86()) {
+    info.Supported = false;
+    return info;
+  }
+  if (info.Size > 16) {
+    if (isReturn) {
       info.SRet = true;
       info.AbiReturn = Module.VoidType;
+    } else {
+      info.ByVal = true;
+      info.AbiChunks.push_back(Module.Types.addPointer(info.LogicalType, 0));
     }
     return info;
   }
-  if (info.Size <= 8)
-    info.AbiChunks.push_back(Module.Types.addInteger(info.Size * 8));
-  else if (info.Size <= 16) {
-    info.AbiChunks.push_back(i64);
-    info.AbiChunks.push_back(i64);
-  } else {
-    info.ByVal = true;
-    info.AbiChunks.push_back(Module.Types.addPointer(info.LogicalType, 0));
+
+  semir::TypeId floatType = Module.Types.addFloat(semir::FloatKind::Float);
+  semir::TypeId doubleType = Module.Types.addFloat(semir::FloatKind::Double);
+  auto chunkType = [&](size_t index) -> semir::TypeId {
+    CAbiClass kind = classes.Classes[index];
+    if (kind == CAbiClass::Integer) {
+      uint64_t bytes = info.Size - index * 8;
+      if (classes.Classes.size() > 1 && classes.Coverage[index] != 0)
+        bytes = std::min<uint64_t>(bytes, classes.Coverage[index]);
+      unsigned bits = static_cast<unsigned>(
+          std::max<uint64_t>(8, std::min<uint64_t>(64, bytes * 8)));
+      return Module.Types.addInteger(bits);
+    }
+    if (classes.DoubleCounts[index] != 0)
+      return doubleType;
+    if (classes.FloatCounts[index] >= 2)
+      return Module.Types.addVector(floatType, 2, false);
+    return floatType;
+  };
+
+  for (size_t i = 0; i != classes.Classes.size(); ++i)
+    info.AbiChunks.push_back(chunkType(i));
+  if (isReturn) {
+    if (info.AbiChunks.size() == 1)
+      info.AbiReturn = info.AbiChunks[0];
+    else
+      info.AbiReturn =
+          Module.Types.addStruct(info.AbiChunks, false, semir::NameId());
   }
-  (void)i8;
   return info;
+}
+
+bool Sema::Impl::isCAbiAggregate(semir::TypeId type) const {
+  semir::TypeKind kind = Module.Types.get(type).Kind;
+  return kind == semir::TypeKind::Struct || kind == semir::TypeKind::Array ||
+         kind == semir::TypeKind::Vector;
+}
+
+bool Sema::Impl::buildCAbiSource(semir::TypeId returnType,
+                                 llvm::ArrayRef<semir::TypeId> params,
+                                 std::string &source, std::string &error) {
+  llvm::DenseMap<uint32_t, std::string> names;
+  std::string declarations;
+  unsigned counter = 0;
+  bool supported = true;
+
+  auto fail = [&](llvm::StringRef message) {
+    if (supported)
+      error = message.str();
+    supported = false;
+    return std::string("void");
+  };
+  std::function<std::string(semir::TypeId)> typeName =
+      [&](semir::TypeId id) -> std::string {
+    if (!supported)
+      return "void";
+    const semir::Type &type = Module.Types.get(id);
+    switch (type.Kind) {
+    case semir::TypeKind::Void:
+      return "void";
+    case semir::TypeKind::Integer:
+      switch (type.Data0) {
+      case 1:
+        return "_Bool";
+      case 8:
+        return "int8_t";
+      case 16:
+        return "int16_t";
+      case 32:
+        return "int32_t";
+      case 64:
+        return "int64_t";
+      case 128:
+        return "__int128";
+      default:
+        return fail("C export does not support integer width i" +
+                    llvm::Twine(type.Data0).str());
+      }
+    case semir::TypeKind::Float:
+      switch (static_cast<semir::FloatKind>(type.Data0)) {
+      case semir::FloatKind::Float:
+        return "float";
+      case semir::FloatKind::Double:
+        return "double";
+      case semir::FloatKind::X86_FP80:
+        return "long double";
+      default:
+        return fail("C export does not support this floating-point type");
+      }
+    case semir::TypeKind::Pointer:
+      return "void *";
+    case semir::TypeKind::Array: {
+      std::string element = typeName(semir::TypeId(type.Data0));
+      if (!supported)
+        return "void";
+      std::string name = "__pllvm_abi_array_" + llvm::Twine(counter++).str();
+      declarations += "typedef " + element + " " + name + "[" +
+                      llvm::Twine(type.Data1).str() + "];\n";
+      return name;
+    }
+    case semir::TypeKind::Struct: {
+      if (type.Flags & 2)
+        return fail("C export does not support opaque structs");
+      auto existing = names.find(id.getRawEncoding());
+      if (existing != names.end())
+        return existing->second;
+      std::string name = "__pllvm_abi_struct_" + llvm::Twine(counter++).str();
+      names[id.getRawEncoding()] = name;
+      llvm::ArrayRef<semir::TypeId> fields =
+          Module.Types.getTypeList(type.Data0, type.Data1);
+      if (fields.empty())
+        return fail("C export does not support empty structs");
+      llvm::SmallVector<std::string, 4> fieldNames;
+      for (semir::TypeId field : fields)
+        fieldNames.push_back(typeName(field));
+      if (!supported)
+        return "void";
+      bool packed = (type.Flags & 1) != 0;
+      if (packed)
+        declarations += "#pragma pack(push, 1)\n";
+      declarations += "typedef struct { ";
+      for (size_t i = 0; i != fieldNames.size(); ++i) {
+        if (i)
+          declarations += " ";
+        declarations += fieldNames[i] + " f" + llvm::Twine(i).str() + ";";
+      }
+      declarations += " } " + name + ";\n";
+      if (packed)
+        declarations += "#pragma pack(pop)\n";
+      return name;
+    }
+    case semir::TypeKind::Vector:
+      return fail("C export does not support vector types");
+    default:
+      return fail("C export does not support this type");
+    }
+  };
+
+  semir::TypeKind returnKind = Module.Types.get(returnType).Kind;
+  if (returnKind == semir::TypeKind::Array ||
+      returnKind == semir::TypeKind::Vector) {
+    error = "C export does not support array or vector returns";
+    return false;
+  }
+  std::string returnName = typeName(returnType);
+  if (!supported) {
+    source = declarations;
+    return false;
+  }
+  std::string signature = returnName + " __pllvm_export_abi(";
+  if (params.empty())
+    signature += "void";
+  for (size_t i = 0; i != params.size(); ++i) {
+    semir::TypeKind kind = Module.Types.get(params[i]).Kind;
+    if (kind == semir::TypeKind::Array || kind == semir::TypeKind::Vector) {
+      error = "C export does not support array or vector parameters";
+      source = declarations;
+      return false;
+    }
+    if (i)
+      signature += ", ";
+    signature += typeName(params[i]) + " p" + llvm::Twine(i).str();
+  }
+  if (!supported) {
+    source = declarations;
+    return false;
+  }
+  signature += ");\n";
+  source = "#include <stdint.h>\n" + declarations + signature;
+  return true;
+}
+
+bool Sema::Impl::classifyCAbiSignature(
+    semir::TypeId returnType, llvm::ArrayRef<semir::TypeId> params,
+    CAbiInfo &returnAbi, llvm::SmallVectorImpl<CAbiInfo> &parameterAbi) {
+  llvm::SmallVector<semir::TypeId, 0> logicalParams(params.begin(),
+                                                    params.end());
+  returnAbi = CAbiInfo();
+  returnAbi.LogicalType = returnType;
+  parameterAbi.clear();
+  parameterAbi.resize(logicalParams.size());
+  for (size_t i = 0; i != logicalParams.size(); ++i)
+    parameterAbi[i].LogicalType = logicalParams[i];
+  bool aggregate = isCAbiAggregate(returnType);
+  for (semir::TypeId param : logicalParams)
+    aggregate |= isCAbiAggregate(param);
+  if (!aggregate)
+    return true;
+
+  std::string source;
+  std::string error;
+  if (!buildCAbiSource(returnType, logicalParams, source, error)) {
+    Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
+                       {"cannot export C ABI signature: " + error});
+    return false;
+  }
+
+  std::string triple = Options.TargetTriple;
+  if (triple.empty())
+    triple = llvm::sys::getDefaultTargetTriple();
+  std::string target = "-target";
+  llvm::SmallVector<const char *, 8> arguments;
+  arguments.push_back("-x");
+  arguments.push_back("c-header");
+  arguments.push_back(target.c_str());
+  arguments.push_back(triple.c_str());
+  arguments.push_back("-std=c11");
+
+  CXIndex index = clang_createIndex(0, 0);
+  CXUnsavedFile unsaved{"pllvm_c_export.c", source.c_str(), source.size()};
+  CXTranslationUnit unit = clang_parseTranslationUnit(
+      index, unsaved.Filename, arguments.data(),
+      static_cast<int>(arguments.size()), &unsaved, 1, CXTranslationUnit_None);
+  if (!unit) {
+    clang_disposeIndex(index);
+    Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
+                       {"cannot classify the C ABI of an exported function"});
+    return false;
+  }
+
+  struct Context {
+    CXCursor Function;
+  } context;
+  context.Function = clang_getNullCursor();
+  auto visitor = [](CXCursor cursor, CXCursor, CXClientData data) {
+    Context &context = *static_cast<Context *>(data);
+    if (clang_getCursorKind(cursor) != CXCursor_FunctionDecl)
+      return CXChildVisit_Continue;
+    CXString spelling = clang_getCursorSpelling(cursor);
+    bool match =
+        llvm::StringRef(clang_getCString(spelling)) == "__pllvm_export_abi";
+    clang_disposeString(spelling);
+    if (!match)
+      return CXChildVisit_Continue;
+    context.Function = cursor;
+    return CXChildVisit_Break;
+  };
+  clang_visitChildren(clang_getTranslationUnitCursor(unit), visitor, &context);
+
+  bool supported = !clang_Cursor_isNull(context.Function);
+  if (supported) {
+    CXType functionType = clang_getCursorType(context.Function);
+    returnAbi =
+        classifyCAggregate(clang_getResultType(functionType), true, returnType);
+    supported &= returnAbi.Supported;
+    int argumentCount = clang_getNumArgTypes(functionType);
+    supported &= argumentCount == static_cast<int>(logicalParams.size());
+    for (int i = 0; supported && i < argumentCount; ++i) {
+      parameterAbi[i] = classifyCAggregate(clang_getArgType(functionType, i),
+                                           false, logicalParams[i]);
+      supported &= parameterAbi[i].Supported;
+    }
+  }
+  if (!supported) {
+    Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
+                       {"unsupported C ABI for an exported aggregate"});
+  }
+
+  unsigned diagnosticCount = clang_getNumDiagnostics(unit);
+  for (unsigned i = 0; i != diagnosticCount; ++i) {
+    CXDiagnostic diagnostic = clang_getDiagnostic(unit, i);
+    if (clang_getDiagnosticSeverity(diagnostic) >= CXDiagnostic_Error) {
+      CXString message = clang_getDiagnosticSpelling(diagnostic);
+      Diagnostics.report(
+          DiagnosticID::err_c_abi, SourceLocation(),
+          {std::string("C ABI classifier: ") + clang_getCString(message)});
+      clang_disposeString(message);
+    }
+    clang_disposeDiagnostic(diagnostic);
+  }
+  clang_disposeTranslationUnit(unit);
+  clang_disposeIndex(index);
+  return supported;
+}
+
+semir::AttributeId Sema::Impl::makeCAbiExtensionAttribute(semir::TypeId type) {
+  const semir::Type &record = Module.Types.get(type);
+  if (record.Kind != semir::TypeKind::Integer)
+    return semir::AttributeId();
+  llvm::StringRef name;
+  if (record.Data0 == 1)
+    name = "zeroext";
+  else if (record.Data0 > 1 && record.Data0 < 32)
+    name = "signext";
+  else
+    return semir::AttributeId();
+  semir::Attribute attribute;
+  attribute.Kind = semir::AttributeKind::Enum;
+  attribute.Name = Module.Names.add(name);
+  return Module.Attributes.add(attribute);
+}
+
+void Sema::Impl::createCExportWrapper(semir::FunctionId sourceId,
+                                      llvm::ArrayRef<CAbiInfo> parameterAbi,
+                                      CAbiInfo returnAbi) {
+  semir::Function &source = Module.Functions[sourceId.getRawEncoding()];
+  std::string sourceName = Module.Names.get(source.Name).str();
+  std::string exportName = source.CExportName.isValid()
+                               ? Module.Names.get(source.CExportName).str()
+                               : sourceName;
+  const semir::Type sourceFunctionType = Module.Types.get(source.Type);
+  semir::TypeId logicalReturn(sourceFunctionType.Data0);
+  llvm::SmallVector<semir::TypeId, 0> logicalParams(
+      Module.Types
+          .getTypeList(sourceFunctionType.Data1, sourceFunctionType.Data2)
+          .begin(),
+      Module.Types
+          .getTypeList(sourceFunctionType.Data1, sourceFunctionType.Data2)
+          .end());
+  bool varArg = (sourceFunctionType.Flags & 1) != 0;
+
+  semir::TypeId sourceType = source.Type;
+  static unsigned exportCounter = 0;
+  std::string internalName =
+      "__pllvm_c_export_" + std::to_string(exportCounter++) + "_" + sourceName;
+  source.Name = Module.Names.add(internalName);
+  source.Link = semir::Linkage::Internal;
+  source.CExportName = Module.Names.add(exportName);
+
+  llvm::SmallVector<semir::TypeId, 8> abiParams;
+  if (returnAbi.SRet)
+    abiParams.push_back(Module.Types.addPointer(logicalReturn, 0));
+  for (const CAbiInfo &info : parameterAbi) {
+    if (!info.Aggregate)
+      abiParams.push_back(info.LogicalType);
+    else if (info.ByVal)
+      abiParams.push_back(Module.Types.addPointer(info.LogicalType, 0));
+    else
+      abiParams.append(info.AbiChunks.begin(), info.AbiChunks.end());
+  }
+  semir::TypeId abiReturn =
+      returnAbi.Aggregate ? returnAbi.AbiReturn : returnAbi.LogicalType;
+  semir::TypeId abiType =
+      Module.Types.addFunction(abiReturn, abiParams, varArg);
+
+  semir::Function wrapper;
+  wrapper.Name = Module.Names.add(exportName);
+  wrapper.Type = abiType;
+  wrapper.Link = semir::Linkage::External;
+  wrapper.IsDeclaration = false;
+  wrapper.IsExternal = true;
+  semir::FunctionId wrapperId(static_cast<uint32_t>(Module.Functions.size()));
+  Module.Functions.push_back(wrapper);
+  semir::Function &stored = Module.Functions[wrapperId.getRawEncoding()];
+  for (size_t i = 0; i != abiParams.size(); ++i) {
+    semir::ValueId value = Module.Values.add(
+        semir::ValueKind::Argument, abiParams[i], static_cast<uint32_t>(i));
+    stored.Params.push_back(value);
+    stored.ParamNames.push_back(Module.Names.add("arg" + std::to_string(i)));
+    stored.ParamAttributes.emplace_back();
+  }
+  semir::BlockId blockId =
+      Module.Blocks.add(Module.Names.add("entry"), wrapperId);
+  stored.Blocks.push_back(blockId);
+
+  auto addInstruction = [&](semir::Opcode opcode, semir::TypeId type,
+                            llvm::ArrayRef<semir::ValueId> operands,
+                            uint32_t extra0 = 0) {
+    semir::InstId inst = Module.Insts.add(opcode, type, operands, NodeId());
+    Module.Insts.getExtra(inst).Extra0 = extra0;
+    Module.Blocks.addInstruction(blockId, inst);
+    if (type.isValid() &&
+        Module.Types.get(type).Kind != semir::TypeKind::Void) {
+      semir::ValueId value = Module.Values.add(semir::ValueKind::Instruction,
+                                               type, inst.getRawEncoding());
+      return std::make_pair(inst, value);
+    }
+    return std::make_pair(inst, semir::ValueId());
+  };
+  auto integerConstant = [&](semir::TypeId type, uint64_t value) {
+    semir::ConstantId constant = Module.Constants.addInteger(
+        type, llvm::APInt(Module.Types.get(type).Data0, value));
+    return Module.Values.add(semir::ValueKind::Constant, type,
+                             constant.getRawEncoding());
+  };
+  auto makeAlloca = [&](semir::TypeId type, uint64_t alignment) {
+    semir::TypeId pointer = Module.Types.addPointer(type, 0);
+    auto result = addInstruction(semir::Opcode::Alloca, pointer, {},
+                                 type.getRawEncoding());
+    Module.Insts.getExtra(result.first).Alignment =
+        static_cast<uint32_t>(std::max<uint64_t>(alignment, 1));
+    return result.second;
+  };
+  auto makeAggregateAlloca = [&](semir::TypeId logical, uint64_t alignment) {
+    return makeAlloca(logical, std::max<uint64_t>(alignment, 8));
+  };
+  auto store = [&](semir::ValueId value, semir::ValueId pointer) {
+    addInstruction(semir::Opcode::Store, Module.VoidType, {value, pointer});
+  };
+  auto load = [&](semir::TypeId type, semir::ValueId pointer) {
+    return addInstruction(semir::Opcode::Load, type, {pointer}).second;
+  };
+  semir::TypeId i8Type = Module.Types.addInteger(8);
+  auto gep = [&](semir::ValueId pointer, uint64_t offset) {
+    semir::ValueId index = integerConstant(Module.Types.addInteger(64), offset);
+    semir::TypeId pointerType = Module.Types.addPointer(i8Type, 0);
+    return addInstruction(semir::Opcode::GetElementPtr, pointerType,
+                          {pointer, index}, i8Type.getRawEncoding())
+        .second;
+  };
+
+  size_t abiIndex = 0;
+  auto addAttribute = [&](size_t index, semir::AttributeKind kind,
+                          llvm::StringRef name, semir::TypeId type,
+                          uint64_t value) {
+    if (index >= stored.ParamAttributes.size())
+      return;
+    semir::Attribute attribute;
+    attribute.Kind = kind;
+    attribute.Name = Module.Names.add(name);
+    attribute.Type = type;
+    attribute.Value = value;
+    stored.ParamAttributes[index].push_back(Module.Attributes.add(attribute));
+  };
+  if (returnAbi.SRet) {
+    addAttribute(abiIndex, semir::AttributeKind::Type, "sret", logicalReturn,
+                 0);
+    addAttribute(abiIndex, semir::AttributeKind::Integer, "align",
+                 semir::TypeId(), returnAbi.Align);
+    ++abiIndex;
+  }
+  for (const CAbiInfo &info : parameterAbi) {
+    if (info.Aggregate && info.ByVal) {
+      addAttribute(abiIndex, semir::AttributeKind::Type, "byval",
+                   info.LogicalType, 0);
+      addAttribute(abiIndex, semir::AttributeKind::Integer, "align",
+                   semir::TypeId(), info.Align);
+    }
+    if (!info.Aggregate) {
+      semir::AttributeId extension =
+          makeCAbiExtensionAttribute(info.LogicalType);
+      if (extension.isValid() && abiIndex < stored.ParamAttributes.size())
+        stored.ParamAttributes[abiIndex].push_back(extension);
+    }
+    abiIndex += info.Aggregate && !info.ByVal ? info.AbiChunks.size() : 1;
+  }
+  if (!returnAbi.Aggregate) {
+    semir::AttributeId extension =
+        makeCAbiExtensionAttribute(returnAbi.LogicalType);
+    if (extension.isValid())
+      stored.ReturnAttributes.push_back(extension);
+  }
+
+  llvm::SmallVector<semir::ValueId, 8> callArguments;
+  abiIndex = returnAbi.SRet ? 1 : 0;
+  for (size_t i = 0; i != logicalParams.size(); ++i) {
+    const CAbiInfo &info = parameterAbi[i];
+    if (!info.Aggregate) {
+      callArguments.push_back(stored.Params[abiIndex++]);
+      continue;
+    }
+    if (info.ByVal) {
+      callArguments.push_back(load(info.LogicalType, stored.Params[abiIndex]));
+      ++abiIndex;
+      continue;
+    }
+    semir::ValueId memory = makeAggregateAlloca(info.LogicalType, info.Align);
+    for (size_t chunk = 0; chunk != info.AbiChunks.size(); ++chunk) {
+      semir::ValueId pointer = chunk == 0 ? memory : gep(memory, chunk * 8);
+      store(stored.Params[abiIndex++], pointer);
+    }
+    callArguments.push_back(load(info.LogicalType, memory));
+  }
+
+  semir::ValueId calleeValue = Module.Values.add(
+      semir::ValueKind::Constant, sourceType,
+      Module.Constants.addFunction(sourceType, sourceId).getRawEncoding());
+  llvm::SmallVector<semir::ValueId, 8> callOperands;
+  callOperands.push_back(calleeValue);
+  callOperands.append(callArguments.begin(), callArguments.end());
+  auto call = addInstruction(semir::Opcode::Call, logicalReturn, callOperands);
+  Module.Insts.getExtra(call.first).Extra0 = sourceType.getRawEncoding();
+  Module.Insts.getExtra(call.first).Extra1 =
+      static_cast<uint32_t>(callArguments.size());
+
+  auto returnVoid = [&]() {
+    addInstruction(semir::Opcode::Ret, Module.VoidType, {});
+  };
+  if (returnAbi.SRet) {
+    store(call.second, stored.Params[0]);
+    returnVoid();
+  } else if (returnAbi.Aggregate) {
+    semir::ValueId memory =
+        makeAggregateAlloca(returnAbi.LogicalType, returnAbi.Align);
+    store(call.second, memory);
+    if (returnAbi.AbiChunks.size() == 1) {
+      semir::ValueId result = load(returnAbi.AbiChunks[0], memory);
+      addInstruction(semir::Opcode::Ret, Module.VoidType, {result});
+    } else {
+      semir::ValueId aggregate = Module.Values.add(
+          semir::ValueKind::Constant, returnAbi.AbiReturn,
+          Module.Constants
+              .addSimple(semir::ConstantKind::Poison, returnAbi.AbiReturn)
+              .getRawEncoding());
+      for (size_t chunk = 0; chunk != returnAbi.AbiChunks.size(); ++chunk) {
+        semir::TypeId chunkType = returnAbi.AbiChunks[chunk];
+        semir::ValueId pointer = chunk == 0 ? memory : gep(memory, chunk * 8);
+        semir::ValueId element = load(chunkType, pointer);
+        aggregate =
+            addInstruction(semir::Opcode::InsertValue, returnAbi.AbiReturn,
+                           {aggregate, element}, static_cast<uint32_t>(chunk))
+                .second;
+      }
+      addInstruction(semir::Opcode::Ret, Module.VoidType, {aggregate});
+    }
+  } else if (Module.Types.get(logicalReturn).Kind == semir::TypeKind::Void) {
+    returnVoid();
+  } else {
+    addInstruction(semir::Opcode::Ret, Module.VoidType, {call.second});
+  }
+}
+
+void Sema::Impl::createCExportWrappers() {
+  for (FunctionInfo &info : FunctionInfos) {
+    if (!info.HasBody || !info.ID.isValid())
+      continue;
+    semir::Function &function = Module.Functions[info.ID.getRawEncoding()];
+    if (!function.HasCExport || function.IsDeclaration)
+      continue;
+    std::string sourceName = Module.Names.get(function.Name).str();
+    std::string exportName = function.CExportName.isValid()
+                                 ? Module.Names.get(function.CExportName).str()
+                                 : sourceName;
+    auto existing = FunctionNames.find(exportName);
+    if (existing != FunctionNames.end() && existing->second != info.ID) {
+      Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
+                         {"C export name '" + exportName +
+                          "' is already used by another function"});
+      continue;
+    }
+    if (!function.CExportName.isValid())
+      function.CExportName = Module.Names.add(exportName);
+    const semir::Type &functionType = Module.Types.get(function.Type);
+    semir::TypeId returnType(functionType.Data0);
+    llvm::ArrayRef<semir::TypeId> params =
+        Module.Types.getTypeList(functionType.Data1, functionType.Data2);
+    bool aggregate = isCAbiAggregate(returnType);
+    for (semir::TypeId param : params)
+      aggregate |= isCAbiAggregate(param);
+    if ((functionType.Flags & 1) != 0 && aggregate) {
+      Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
+                         {"cannot export variadic C function '" + exportName +
+                          "' with aggregate parameters or return"});
+      continue;
+    }
+    if (!aggregate) {
+      if (exportName != sourceName)
+        function.Name = Module.Names.add(exportName);
+      semir::AttributeId returnExtension =
+          makeCAbiExtensionAttribute(returnType);
+      if (returnExtension.isValid())
+        function.ReturnAttributes.push_back(returnExtension);
+      for (size_t i = 0; i != params.size(); ++i) {
+        semir::AttributeId extension = makeCAbiExtensionAttribute(params[i]);
+        if (!extension.isValid())
+          continue;
+        if (function.ParamAttributes.size() <= i)
+          function.ParamAttributes.resize(params.size());
+        function.ParamAttributes[i].push_back(extension);
+      }
+      continue;
+    }
+    CAbiInfo returnAbi;
+    llvm::SmallVector<CAbiInfo, 0> parameterAbi;
+    if (!classifyCAbiSignature(returnType, params, returnAbi, parameterAbi))
+      continue;
+    createCExportWrapper(info.ID, parameterAbi, returnAbi);
+  }
 }
 
 void Sema::Impl::createCAbiWrapper(semir::FunctionId realFunction,
@@ -1841,19 +2539,16 @@ void Sema::Impl::createCAbiWrapper(semir::FunctionId realFunction,
     return Module.Values.add(semir::ValueKind::Constant, type,
                              constant.getRawEncoding());
   };
-  auto makeAlloca = [&](semir::TypeId type) {
+  auto makeAlloca = [&](semir::TypeId type, uint64_t alignment) {
     semir::TypeId pointer = Module.Types.addPointer(type, 0);
-    return addInstruction(semir::Opcode::Alloca, pointer, {},
-                          type.getRawEncoding())
-        .second;
+    auto result = addInstruction(semir::Opcode::Alloca, pointer, {},
+                                 type.getRawEncoding());
+    Module.Insts.getExtra(result.first).Alignment =
+        static_cast<uint32_t>(std::max<uint64_t>(alignment, 1));
+    return result.second;
   };
-  auto makeAggregateAlloca = [&](semir::TypeId logical, uint64_t size) {
-    (void)logical;
-    uint64_t bytes = std::max<uint64_t>(size, 1);
-    bytes = (bytes + 7) / 8 * 8;
-    semir::TypeId byte = Module.Types.addInteger(8);
-    semir::TypeId array = Module.Types.addArray(byte, bytes);
-    return makeAlloca(array);
+  auto makeAggregateAlloca = [&](semir::TypeId logical, uint64_t alignment) {
+    return makeAlloca(logical, std::max<uint64_t>(alignment, 8));
   };
   auto store = [&](semir::ValueId value, semir::ValueId pointer) {
     addInstruction(semir::Opcode::Store, Module.VoidType, {value, pointer});
@@ -1872,14 +2567,15 @@ void Sema::Impl::createCAbiWrapper(semir::FunctionId realFunction,
 
   llvm::SmallVector<semir::ValueId, 8> callArguments;
   if (returnAbi.SRet)
-    callArguments.push_back(makeAlloca(returnAbi.LogicalType));
+    callArguments.push_back(
+        makeAggregateAlloca(returnAbi.LogicalType, returnAbi.Align));
   for (size_t i = 0; i != logicalParams.size(); ++i) {
     const CAbiInfo &abi = parameterAbi[i];
     if (!abi.Aggregate) {
       callArguments.push_back(stored.Params[i]);
       continue;
     }
-    semir::ValueId memory = makeAggregateAlloca(abi.LogicalType, abi.Size);
+    semir::ValueId memory = makeAggregateAlloca(abi.LogicalType, abi.Align);
     store(stored.Params[i], memory);
     if (abi.ByVal) {
       callArguments.push_back(memory);
@@ -1910,19 +2606,21 @@ void Sema::Impl::createCAbiWrapper(semir::FunctionId realFunction,
     addInstruction(semir::Opcode::Ret, Module.VoidType, {result});
   } else if (returnAbi.Aggregate) {
     semir::ValueId memory =
-        makeAggregateAlloca(returnAbi.LogicalType, returnAbi.Size);
-    if (returnAbi.Size <= 8) {
+        makeAggregateAlloca(returnAbi.LogicalType, returnAbi.Align);
+    if (returnAbi.AbiChunks.size() == 1) {
       store(call.second, memory);
     } else {
-      semir::TypeId i64 = Module.Types.addInteger(64);
-      semir::ValueId first =
-          addInstruction(semir::Opcode::ExtractValue, i64, {call.second}, 0)
-              .second;
-      semir::ValueId second =
-          addInstruction(semir::Opcode::ExtractValue, i64, {call.second}, 1)
-              .second;
-      store(first, memory);
-      store(second, gep(memory, 8));
+      const semir::Type &returnType = Module.Types.get(returnAbi.AbiReturn);
+      llvm::ArrayRef<semir::TypeId> fields =
+          Module.Types.getTypeList(returnType.Data0, returnType.Data1);
+      for (size_t chunk = 0; chunk != fields.size(); ++chunk) {
+        semir::ValueId value =
+            addInstruction(semir::Opcode::ExtractValue, fields[chunk],
+                           {call.second}, static_cast<uint32_t>(chunk))
+                .second;
+        semir::ValueId pointer = chunk == 0 ? memory : gep(memory, chunk * 8);
+        store(value, pointer);
+      }
     }
     semir::ValueId result = load(returnAbi.LogicalType, memory);
     addInstruction(semir::Opcode::Ret, Module.VoidType, {result});
@@ -1968,6 +2666,11 @@ void Sema::Impl::importCHeader(llvm::StringRef header,
   llvm::SmallVector<std::string, 8> argumentStorage;
   argumentStorage.push_back("-x");
   argumentStorage.push_back("c-header");
+  std::string targetTriple = Options.TargetTriple;
+  if (targetTriple.empty())
+    targetTriple = llvm::sys::getDefaultTargetTriple();
+  argumentStorage.push_back("-target");
+  argumentStorage.push_back(targetTriple);
   for (const std::string &path : Options.CIncludePaths)
     argumentStorage.push_back("-I" + path);
   for (const std::string &path : Options.CSystemIncludePaths)
@@ -5635,7 +6338,8 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
       }
     }
     auto [inst, value] = add(semir::Opcode::ExtractValue, resultType, operands);
-    Module.Insts.getExtra(inst).Extra0 = indices.size();
+    Module.Insts.setIndices(inst, indices);
+    Module.Insts.getExtra(inst).Extra0 = indices.empty() ? 0 : indices[0];
     (void)value;
     return;
   }
@@ -5645,10 +6349,18 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
     auto element = parseTypedValue(cursor);
     llvm::SmallVector<semir::ValueId, 0> operands = {aggregate.second,
                                                      element.second};
+    llvm::SmallVector<unsigned, 0> indices;
     while (cursor.consume(TokenKind::Comma)) {
+      uint64_t index = 0;
+      cursor.spelling().getAsInteger(10, index);
+      indices.push_back(static_cast<unsigned>(index));
       cursor.advance();
     }
-    add(semir::Opcode::InsertValue, aggregate.first, operands);
+    auto [inst, value] =
+        add(semir::Opcode::InsertValue, aggregate.first, operands);
+    Module.Insts.setIndices(inst, indices);
+    Module.Insts.getExtra(inst).Extra0 = indices.empty() ? 0 : indices[0];
+    (void)value;
     return;
   }
 

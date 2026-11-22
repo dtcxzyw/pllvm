@@ -755,12 +755,21 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
   case semir::Opcode::ShuffleVector:
     return builder.CreateShuffleVector(values[0], values[1], values[2]);
   case semir::Opcode::ExtractValue: {
-    unsigned index = extra.Extra0;
-    return builder.CreateExtractValue(values[0],
-                                      llvm::ArrayRef<unsigned>(&index, 1));
+    llvm::ArrayRef<unsigned> indices = Sem.Insts.getIndices(instId);
+    if (indices.empty()) {
+      unsigned index = extra.Extra0;
+      indices = llvm::ArrayRef<unsigned>(&index, 1);
+    }
+    return builder.CreateExtractValue(values[0], indices);
   }
-  case semir::Opcode::InsertValue:
-    return builder.CreateInsertValue(values[0], values[1], extra.Extra0);
+  case semir::Opcode::InsertValue: {
+    llvm::ArrayRef<unsigned> indices = Sem.Insts.getIndices(instId);
+    if (indices.empty()) {
+      unsigned index = extra.Extra0;
+      indices = llvm::ArrayRef<unsigned>(&index, 1);
+    }
+    return builder.CreateInsertValue(values[0], values[1], indices);
+  }
   case semir::Opcode::Freeze:
     return builder.CreateFreeze(values[0]);
   case semir::Opcode::VAArg:

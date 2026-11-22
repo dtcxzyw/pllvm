@@ -251,6 +251,8 @@ struct InstExtra {
   uint32_t MetadataCount = 0;
   uint32_t AttributeStart = 0;
   uint32_t AttributeCount = 0;
+  uint32_t IndexStart = 0;
+  uint32_t IndexCount = 0;
   uint32_t Extra0 = 0;
   uint32_t Extra1 = 0;
 };
@@ -481,6 +483,8 @@ public:
         .slice(extra.MetadataStart, extra.MetadataCount);
   }
   void addMetadataAttachment(InstId id, MetadataAttachment attachment);
+  void setIndices(InstId id, llvm::ArrayRef<unsigned> indices);
+  llvm::ArrayRef<unsigned> getIndices(InstId id) const;
   size_t size() const { return Insts.size(); }
 
 private:
@@ -489,6 +493,7 @@ private:
   llvm::SmallVector<ValueId, 0> Operands;
   llvm::SmallVector<InstExtra, 0> Extras;
   llvm::SmallVector<MetadataAttachment, 0> MetadataAttachments;
+  llvm::SmallVector<unsigned, 0> Indices;
 };
 
 class BlockStore {
@@ -552,6 +557,7 @@ struct Module {
   std::string CHeaderName;
   llvm::SmallVector<NameId, 0> CIncludes;
   llvm::SmallVector<std::string, 0> CDeclarations;
+  llvm::StringMap<std::string> CTypeNames;
   llvm::SmallVector<DebugLocation, 0> InstDebugLocs;
   llvm::SmallVector<DebugLocation, 0> BlockDebugLocs;
 };

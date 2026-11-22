@@ -1,0 +1,13 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: insertvalue {{.*}}, i32 %x, 0, 0
+; CHECK: insertvalue {{.*}}, i32 %y, 0, 1
+; CHECK: extractvalue {{.*}}, 0, 1
+
+define i32 @f(i32 %x, i32 %y) {
+entry:
+  %a = insertvalue { { i32, i32 }, i32 } poison, i32 %x, 0, 0
+  %b = insertvalue { { i32, i32 }, i32 } %a, i32 %y, 0, 1
+  %c = extractvalue { { i32, i32 }, i32 } %b, 0, 1
+  ret i32 %c
+}

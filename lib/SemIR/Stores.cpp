@@ -279,6 +279,19 @@ void InstStore::addMetadataAttachment(InstId id,
   extra.MetadataCount = 1;
 }
 
+void InstStore::setIndices(InstId id, llvm::ArrayRef<unsigned> indices) {
+  InstExtra &extra = getExtra(id);
+  extra.IndexStart = static_cast<uint32_t>(Indices.size());
+  extra.IndexCount = static_cast<uint32_t>(indices.size());
+  Indices.append(indices.begin(), indices.end());
+}
+
+llvm::ArrayRef<unsigned> InstStore::getIndices(InstId id) const {
+  const InstExtra &extra = getExtra(id);
+  return llvm::ArrayRef<unsigned>(Indices).slice(extra.IndexStart,
+                                                 extra.IndexCount);
+}
+
 llvm::ArrayRef<ValueId> InstStore::getOperands(InstId id) const {
   const OperandRange &range = OperandRanges[id.getRawEncoding()];
   return llvm::ArrayRef<ValueId>(Operands).slice(range.Start, range.Count);

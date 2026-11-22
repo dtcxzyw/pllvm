@@ -1,0 +1,51 @@
+; RUN: %clang -c %S/../Inputs/c_sse_abi.c -o %t.types.o
+; RUN: %clang %S/../Inputs/c_sse_abi_check.c %t.types.o -o %t.c
+; RUN: sh -c '%t.c; test $? -eq 127'
+; RUN: %pllvm --emit-obj -I %S/../Inputs %s -o %t.o
+; RUN: %clang %t.o %t.types.o -o %t
+; RUN: sh -c '%t; test $? -eq 127'
+
+importC "c_sse_abi.h" as c
+
+define i32 @main() {
+entry:
+  %f1 = call { float } @c.make_f1(float 1.500000e+00)
+  %s1 = call float @c.sum_f1({ float } %f1)
+  %f2 = call { float, float } @c.make_f2(float 1.500000e+00, float 2.250000e+00)
+  %s2 = call float @c.sum_f2({ float, float } %f2)
+  %d2 = call { double, double } @c.make_d2(double 1.500000e+00, double 2.250000e+00)
+  %sd2 = call double @c.sum_d2({ double, double } %d2)
+  %mixed = call { i32, double } @c.make_mixed(i32 7, double 5.000000e-01)
+  %smixed = call double @c.sum_mixed({ i32, double } %mixed)
+  %f3 = call { float, float, float } @c.make_f3(float 1.000000e+00, float 2.000000e+00, float 3.000000e+00)
+  %s3 = call float @c.sum_f3({ float, float, float } %f3)
+  %f4 = call { float, float, float, float } @c.make_f4(float 1.000000e+00, float 2.000000e+00, float 3.000000e+00, float 4.000000e+00)
+  %s4 = call float @c.sum_f4({ float, float, float, float } %f4)
+  %fd = call { float, double } @c.make_fd(float 1.500000e+00, double 2.250000e+00)
+  %sfd = call double @c.sum_fd({ float, double } %fd)
+  %df = call { double, float } @c.make_df(double 1.500000e+00, float 2.250000e+00)
+  %sdf = call double @c.sum_df({ double, float } %df)
+  %it = call { i64, i8 } @c.make_it(i64 10, i8 3)
+  %sit = call i64 @c.sum_it({ i64, i8 } %it)
+  %b12 = call { [12 x i8] } @c.make_b12(i8 1)
+  %sb12 = call i32 @c.sum_b12({ [12 x i8] } %b12)
+  %a = fptosi float %s1 to i32
+  %b = fptosi float %s2 to i32
+  %c = fptosi double %sd2 to i32
+  %d = fptosi double %smixed to i32
+  %e = fptosi float %s3 to i32
+  %f = fptosi float %s4 to i32
+  %g = fptosi double %sfd to i32
+  %h = fptosi double %sdf to i32
+  %i = trunc i64 %sit to i32
+  %j = add i32 %a, %b
+  %k = add i32 %j, %c
+  %l = add i32 %k, %d
+  %m = add i32 %l, %e
+  %n = add i32 %m, %f
+  %o = add i32 %n, %g
+  %p = add i32 %o, %h
+  %q = add i32 %p, %i
+  %r = add i32 %q, %sb12
+  ret i32 %r
+}

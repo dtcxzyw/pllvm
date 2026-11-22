@@ -1,0 +1,139 @@
+; RUN: mkdir -p %t.dir
+; RUN: %pllvm --emit-obj %s -o %t.dir/export.o --emit-header %t.dir/aggregate.h
+; RUN: %FileCheck %s --input-file=%t.dir/aggregate.h
+; RUN: %clang %S/../Inputs/c_export_aggregate_check.c -I%t.dir %t.dir/export.o -o %t.dir/caller
+; RUN: sh -c '%t.dir/caller; test $? -eq 47'
+; CHECK: F2 make_f2_exported(float a, float b);
+; CHECK: D2 make_d2(double a, double b);
+; CHECK: M make_m(int32_t a, double b);
+; CHECK: F3 make_f3(float a, float b, float c);
+; CHECK: I make_i(int64_t a, int8_t b);
+; CHECK: Big make_big(int64_t a, int64_t b, int64_t c);
+
+#[c_struct("F2", { a: f32, b: f32 })]
+%F2 = type { float, float }
+
+#[c_struct("D2", { a: f64, b: f64 })]
+%D2 = type { double, double }
+
+#[c_struct("M", { a: i32, b: f64 })]
+%M = type { i32, double }
+
+#[c_struct("F3", { a: f32, b: f32, c: f32 })]
+%F3 = type { float, float, float }
+
+#[c_struct("I", { a: i64, b: i8 })]
+%I = type { i64, i8 }
+
+#[c_struct("Big", { a: i64, b: i64, c: i64 })]
+%Big = type { i64, i64, i64 }
+
+#[c_export("make_f2_exported")]
+define %F2 @make_f2(float %a, float %b) {
+entry:
+  %p = insertvalue %F2 poison, float %a, 0
+  %q = insertvalue %F2 %p, float %b, 1
+  ret %F2 %q
+}
+
+#[c_export]
+define float @sum_f2(%F2 %v) {
+entry:
+  %a = extractvalue %F2 %v, 0
+  %b = extractvalue %F2 %v, 1
+  %r = fadd float %a, %b
+  ret float %r
+}
+
+#[c_export]
+define %D2 @make_d2(double %a, double %b) {
+entry:
+  %p = insertvalue %D2 poison, double %a, 0
+  %q = insertvalue %D2 %p, double %b, 1
+  ret %D2 %q
+}
+
+#[c_export]
+define double @sum_d2(%D2 %v) {
+entry:
+  %a = extractvalue %D2 %v, 0
+  %b = extractvalue %D2 %v, 1
+  %r = fadd double %a, %b
+  ret double %r
+}
+
+#[c_export]
+define %M @make_m(i32 %a, double %b) {
+entry:
+  %p = insertvalue %M poison, i32 %a, 0
+  %q = insertvalue %M %p, double %b, 1
+  ret %M %q
+}
+
+#[c_export]
+define double @sum_m(%M %v) {
+entry:
+  %a = extractvalue %M %v, 0
+  %af = sitofp i32 %a to double
+  %b = extractvalue %M %v, 1
+  %r = fadd double %af, %b
+  ret double %r
+}
+
+#[c_export]
+define %F3 @make_f3(float %a, float %b, float %c) {
+entry:
+  %p = insertvalue %F3 poison, float %a, 0
+  %q = insertvalue %F3 %p, float %b, 1
+  %r = insertvalue %F3 %q, float %c, 2
+  ret %F3 %r
+}
+
+#[c_export]
+define float @sum_f3(%F3 %v) {
+entry:
+  %a = extractvalue %F3 %v, 0
+  %b = extractvalue %F3 %v, 1
+  %c = extractvalue %F3 %v, 2
+  %ab = fadd float %a, %b
+  %r = fadd float %ab, %c
+  ret float %r
+}
+
+#[c_export]
+define %I @make_i(i64 %a, i8 %b) {
+entry:
+  %p = insertvalue %I poison, i64 %a, 0
+  %q = insertvalue %I %p, i8 %b, 1
+  ret %I %q
+}
+
+#[c_export]
+define i64 @sum_i(%I %v) {
+entry:
+  %a = extractvalue %I %v, 0
+  %b = extractvalue %I %v, 1
+  %be = zext i8 %b to i64
+  %r = add i64 %a, %be
+  ret i64 %r
+}
+
+#[c_export]
+define %Big @make_big(i64 %a, i64 %b, i64 %c) {
+entry:
+  %p = insertvalue %Big poison, i64 %a, 0
+  %q = insertvalue %Big %p, i64 %b, 1
+  %r = insertvalue %Big %q, i64 %c, 2
+  ret %Big %r
+}
+
+#[c_export]
+define i64 @sum_big(%Big %v) {
+entry:
+  %a = extractvalue %Big %v, 0
+  %b = extractvalue %Big %v, 1
+  %c = extractvalue %Big %v, 2
+  %ab = add i64 %a, %b
+  %r = add i64 %ab, %c
+  ret i64 %r
+}
