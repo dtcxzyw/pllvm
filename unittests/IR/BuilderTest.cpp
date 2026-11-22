@@ -3,6 +3,7 @@
 #include "pllvm/IR/BuilderABI.h"
 
 #include "llvm/IR/Instruction.h"
+#include "llvm/IR/Instructions.h"
 #include "llvm/IR/LLVMContext.h"
 #include "gtest/gtest.h"
 
@@ -76,4 +77,131 @@ TEST(Builder, CAbiUsesStringsAndHandleLists) {
   (void)pllvm_builder_ret(raw, block, sum);
   EXPECT_EQ(pllvm_builder_verify(raw), 1);
   pllvm_builder_destroy(raw);
+}
+
+TEST(Builder, CoversInstructionFamiliesAndReflection) {
+  llvm::LLVMContext context;
+  Builder builder(context, "families");
+  Handle i1 = builder.integerType(1);
+  Handle i32 = builder.integerType(32);
+  Handle i64 = builder.integerType(64);
+  Handle doubleType = builder.floatType(3);
+  Handle voidType = builder.functionType(i32, {});
+  (void)voidType;
+
+  // Memory, GEP, casts, and select.
+  Handle functionType = builder.functionType(i32, {});
+  Handle memory = builder.function(functionType, "memory");
+  Handle block = builder.block(memory, "entry");
+  Handle slot = builder.createAlloca(block, i32);
+  Handle one = builder.constantInteger(i32, 1);
+  builder.store(block, one, slot);
+  Handle loaded = builder.load(block, i32, slot);
+  Handle wide = builder.cast(llvm::Instruction::SExt, block, loaded, i64);
+  Handle truncated = builder.cast(llvm::Instruction::Trunc, block, wide, i32);
+  Handle ptr = builder.gep(block, i32, slot, {one});
+  Handle condition =
+      builder.icmp(llvm::CmpInst::ICMP_EQ, block, truncated, one);
+  Handle selected = builder.select(block, condition, truncated, one);
+  builder.ret(block, selected);
+  EXPECT_TRUE(builder.isValidHandle(slot));
+  EXPECT_TRUE(builder.isValidHandle(ptr));
+  std::string error;
+  EXPECT_TRUE(builder.verify(error)) << error;
+
+  // Control flow, phi, switch, and floating-point operations.
+  Handle phiType = builder.functionType(i32, {i1, i32, i32});
+  Handle phiFunction = builder.function(phiType, "phi_fn");
+  Handle entry = builder.block(phiFunction, "entry");
+  Handle left = builder.block(phiFunction, "left");
+  Handle right = builder.block(phiFunction, "right");
+  Handle join = builder.block(phiFunction, "join");
+  Handle arg0 = builder.parameter(entry, i1, "c");
+  Handle arg1 = builder.parameter(entry, i32, "a");
+  Handle arg2 = builder.parameter(entry, i32, "b");
+  builder.condBr(entry, arg0, left, right);
+  builder.br(left, join);
+  builder.br(right, join);
+  Handle phi = builder.phi(join, i32, {arg1, arg2}, {left, right});
+  builder.ret(join, phi);
+  EXPECT_TRUE(builder.verify(error)) << error;
+
+  Handle switchType = builder.functionType(i32, {i32});
+  Handle switchFunction = builder.function(switchType, "switch_fn");
+  Handle switchEntry = builder.block(switchFunction, "entry");
+  Handle case0 = builder.block(switchFunction, "case0");
+  Handle case1 = builder.block(switchFunction, "case1");
+  Handle fallback = builder.block(switchFunction, "default");
+  Handle switchArg = builder.parameter(switchEntry, i32, "x");
+  Handle c0 = builder.constantInteger(i32, 0);
+  Handle c1 = builder.constantInteger(i32, 1);
+  Handle r0 = builder.constantInteger(i32, 10);
+  Handle r1 = builder.constantInteger(i32, 20);
+  Handle rd = builder.constantInteger(i32, 30);
+  builder.switchInst(switchEntry, switchArg, fallback, {c0, c1},
+                     {case0, case1});
+  builder.ret(case0, r0);
+  builder.ret(case1, r1);
+  builder.ret(fallback, rd);
+  EXPECT_TRUE(builder.verify(error)) << error;
+
+  Handle floatFunctionType =
+      builder.functionType(doubleType, {doubleType, doubleType});
+  Handle floatFunction = builder.function(floatFunctionType, "float_fn");
+  Handle floatBlock = builder.block(floatFunction, "entry");
+  Handle fa = builder.parameter(floatBlock, doubleType, "a");
+  Handle fb = builder.parameter(floatBlock, doubleType, "b");
+  Handle neg = builder.fneg(floatBlock, fa);
+  Handle cmp = builder.fcmp(llvm::CmpInst::FCMP_OEQ, floatBlock, neg, fb);
+  (void)cmp;
+  Handle zero = builder.constantZero(doubleType);
+  builder.ret(floatBlock, zero);
+  EXPECT_TRUE(builder.verify(error)) << error;
+
+  // Attributes, metadata, and reflection.
+  Handle nounwind = builder.attributeEnum("nounwind");
+  Handle stringAttr = builder.attributeString("target-cpu", "generic");
+  Handle integerAttr = builder.attributeInteger("align", 8);
+  Handle byvalAttr = builder.attributeType("byval", i32);
+  ASSERT_TRUE(builder.addFunctionAttribute(memory, nounwind));
+  EXPECT_FALSE(builder.lastError().empty() == false);
+  Handle mdString = builder.metadataString("pllvm.test");
+  Handle mdInt = builder.metadataInteger(1);
+  ASSERT_NE(mdString, InvalidHandle);
+  ASSERT_NE(mdInt, InvalidHandle);
+  Handle mdNode = builder.metadataNode({mdString, mdInt});
+  ASSERT_NE(mdNode, InvalidHandle);
+  EXPECT_TRUE(builder.attachMetadata(loaded, "pllvm.test", mdNode));
+  EXPECT_EQ(builder.namedMetadata("llvm.test", {mdNode}), InvalidHandle);
+  EXPECT_EQ(builder.functionName(memory), "memory");
+  (void)stringAttr;
+  (void)integerAttr;
+  (void)byvalAttr;
+
+  EXPECT_EQ(builder.gep(0, i32, 0, {}), InvalidHandle);
+  EXPECT_FALSE(builder.lastError().empty());
+  ASSERT_EQ(builder.phi(0, i32, {one}, {}), InvalidHandle);
+  EXPECT_FALSE(builder.lastError().empty());
+}
+
+TEST(Builder, MetadataAndAttributeConstructors) {
+  llvm::LLVMContext context;
+  Builder builder(context, "attrs");
+  Handle i32 = builder.integerType(32);
+  Handle fnType = builder.functionType(i32, {});
+  Handle fn = builder.function(fnType, "f");
+  Handle block = builder.block(fn, "entry");
+  Handle value = builder.constantInteger(i32, 0);
+  Handle load = builder.load(block, i32, builder.createAlloca(block, i32));
+  builder.ret(block, value);
+  Handle str = builder.metadataString("kind");
+  Handle integer = builder.metadataInteger(7);
+  Handle node = builder.metadataNode({str, integer});
+  ASSERT_TRUE(builder.attachMetadata(load, "pllvm.test", node));
+  EXPECT_EQ(builder.attributeEnum("noundef") != InvalidHandle, true);
+  EXPECT_EQ(builder.attributeAlignment(16) != InvalidHandle, true);
+  EXPECT_TRUE(
+      builder.addFunctionAttribute(fn, builder.attributeString("test", "x")));
+  std::string error;
+  EXPECT_TRUE(builder.verify(error)) << error;
 }

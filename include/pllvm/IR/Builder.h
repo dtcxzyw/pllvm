@@ -61,12 +61,21 @@ public:
   Handle parameter(Handle block, Handle type, llvm::StringRef name = {});
 
   Handle attributeEnum(llvm::StringRef name);
+  Handle attributeString(llvm::StringRef name, llvm::StringRef value);
+  Handle attributeInteger(llvm::StringRef name, uint64_t value);
+  Handle attributeType(llvm::StringRef name, Handle type);
+  Handle attributeAlignment(uint64_t alignment);
   bool addFunctionAttribute(Handle function, Handle attribute);
   Handle metadataString(llvm::StringRef text);
   Handle metadataInteger(uint32_t value);
+  Handle metadataNode(llvm::ArrayRef<Handle> operands);
+  bool attachMetadata(Handle instruction, llvm::StringRef kind,
+                      Handle metadata);
+  Handle namedMetadata(llvm::StringRef name, llvm::ArrayRef<Handle> operands);
   bool addModuleFlag(Handle metadata, llvm::StringRef name, unsigned behavior);
   llvm::StringRef functionName(Handle function) const;
   bool eraseFunction(Handle function);
+  bool isValidHandle(Handle handle) const;
 
   Handle constantInteger(Handle type, uint64_t value);
   Handle constantZero(Handle type);
@@ -87,8 +96,60 @@ public:
   Handle sub(Handle block, Handle lhs, Handle rhs, llvm::StringRef name = {});
   Handle mul(Handle block, Handle lhs, Handle rhs, llvm::StringRef name = {});
   Handle icmp(unsigned predicate, Handle block, Handle lhs, Handle rhs);
+  Handle fcmp(unsigned predicate, Handle block, Handle lhs, Handle rhs);
+  Handle fneg(Handle block, Handle value, llvm::StringRef name = {});
   Handle call(Handle block, Handle callee, llvm::ArrayRef<Handle> arguments,
               llvm::StringRef name = {});
+
+  Handle createAlloca(Handle block, Handle allocatedType,
+                      Handle count = InvalidHandle, uint32_t alignment = 0);
+  Handle load(Handle block, Handle type, Handle pointer, uint32_t alignment = 0,
+              bool isVolatile = false);
+  Handle store(Handle block, Handle value, Handle pointer,
+               uint32_t alignment = 0, bool isVolatile = false);
+  Handle gep(Handle block, Handle sourceType, Handle pointer,
+             llvm::ArrayRef<Handle> indices, bool inbounds = false);
+  Handle cast(unsigned opcode, Handle block, Handle value, Handle targetType);
+  Handle select(Handle block, Handle condition, Handle trueValue,
+                Handle falseValue);
+  Handle phi(Handle block, Handle type, llvm::ArrayRef<Handle> incomingValues,
+             llvm::ArrayRef<Handle> incomingBlocks);
+  Handle switchInst(Handle block, Handle condition, Handle defaultBlock,
+                    llvm::ArrayRef<Handle> caseValues,
+                    llvm::ArrayRef<Handle> caseBlocks);
+  Handle indirectBr(Handle block, Handle address,
+                    llvm::ArrayRef<Handle> destinations);
+  Handle invoke(Handle block, Handle callee, llvm::ArrayRef<Handle> arguments,
+                Handle normalBlock, Handle unwindBlock,
+                llvm::StringRef name = {});
+  Handle callBr(Handle block, Handle callee, llvm::ArrayRef<Handle> arguments,
+                Handle fallthroughBlock, llvm::ArrayRef<Handle> indirectBlocks,
+                llvm::StringRef name = {});
+  Handle resume(Handle block, Handle value);
+  Handle unreachable(Handle block);
+  Handle fence(Handle block, unsigned ordering, llvm::StringRef syncScope = {});
+  Handle cmpxchg(Handle block, Handle pointer, Handle compare, Handle newValue,
+                 unsigned successOrdering, unsigned failureOrdering,
+                 bool weak = false);
+  Handle atomicrmw(Handle block, unsigned operation, Handle pointer,
+                   Handle value, unsigned ordering, bool volatileFlag = false);
+  Handle extractElement(Handle block, Handle vector, Handle index);
+  Handle insertElement(Handle block, Handle vector, Handle value, Handle index);
+  Handle shuffleVector(Handle block, Handle first, Handle second, Handle mask);
+  Handle extractValue(Handle block, Handle aggregate, unsigned index);
+  Handle insertValue(Handle block, Handle aggregate, Handle value,
+                     unsigned index);
+  Handle vaArg(Handle block, Handle list, Handle type);
+  Handle landingPad(Handle block, Handle type, Handle personality,
+                    Handle clause);
+  Handle catchPad(Handle block, Handle type, llvm::ArrayRef<Handle> args);
+  Handle cleanupPad(Handle block, Handle type, llvm::ArrayRef<Handle> args);
+  Handle catchSwitch(Handle block, Handle parentPad, Handle defaultPad,
+                     llvm::ArrayRef<Handle> handlers);
+  Handle catchRet(Handle block, Handle catchPad, Handle target);
+  Handle cleanupRet(Handle block, Handle cleanupPad,
+                    Handle unwindTarget = InvalidHandle);
+  Handle freeze(Handle block, Handle value, llvm::StringRef name = {});
 
   bool verify(std::string &error);
   std::string print();

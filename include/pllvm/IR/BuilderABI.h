@@ -38,6 +38,21 @@ uint64_t pllvm_builder_constant_int(void *builder, uint64_t type,
 uint64_t pllvm_builder_instruction(void *builder, unsigned opcode,
                                    uint64_t block, const uint64_t *operands,
                                    size_t count, uint64_t type);
+uint64_t pllvm_builder_attribute_string(void *builder, const char *name,
+                                        size_t nameLength, const char *value,
+                                        size_t valueLength);
+uint64_t pllvm_builder_attribute_int(void *builder, const char *name,
+                                     size_t nameLength, uint64_t value);
+uint64_t pllvm_builder_attribute_type(void *builder, const char *name,
+                                      size_t nameLength, uint64_t type);
+uint64_t pllvm_builder_metadata_node(void *builder, const uint64_t *operands,
+                                     size_t count);
+uint64_t pllvm_builder_attach_metadata(void *builder, uint64_t instruction,
+                                       const char *kind, size_t kindLength,
+                                       uint64_t metadata);
+uint64_t pllvm_builder_named_metadata(void *builder, const char *name,
+                                      size_t nameLength,
+                                      const uint64_t *operands, size_t count);
 uint64_t pllvm_builder_attribute_enum(void *builder, const char *name,
                                       size_t nameLength);
 int pllvm_builder_add_function_attr(void *builder, uint64_t function,
@@ -70,6 +85,20 @@ uint64_t pllvm_sub(uint64_t block, uint64_t lhs, uint64_t rhs, const char *name,
 uint64_t pllvm_mul(uint64_t block, uint64_t lhs, uint64_t rhs, const char *name,
                    size_t nameLength);
 uint64_t pllvm_attribute(const char *name, size_t nameLength);
+uint64_t pllvm_attribute_string(const char *name, size_t nameLength,
+                                const char *value, size_t valueLength);
+uint64_t pllvm_attribute_int(const char *name, size_t nameLength,
+                             uint64_t value);
+uint64_t pllvm_attribute_type(const char *name, size_t nameLength,
+                              uint64_t type);
+uint64_t pllvm_instruction(unsigned opcode, uint64_t block,
+                           const uint64_t *operands, size_t count,
+                           uint64_t type);
+uint64_t pllvm_metadata_node(const uint64_t *operands, size_t count);
+uint64_t pllvm_attach_metadata(uint64_t instruction, const char *kind,
+                               size_t kindLength, uint64_t metadata);
+uint64_t pllvm_named_metadata(const char *name, size_t nameLength,
+                              const uint64_t *operands, size_t count);
 uint64_t pllvm_metadata_string(const char *text, size_t textLength);
 uint64_t pllvm_metadata_int(uint32_t value);
 uint64_t pllvm_ret(uint64_t block, uint64_t value);

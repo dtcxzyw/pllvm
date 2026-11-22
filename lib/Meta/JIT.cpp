@@ -58,6 +58,17 @@ void registerBuilderSymbols(llvm::orc::LLJIT &jit) {
   addBoth("pllvm.metadata_string", "pllvm_metadata_string",
           &pllvm_metadata_string);
   addBoth("pllvm.metadata_int", "pllvm_metadata_int", &pllvm_metadata_int);
+  addBoth("pllvm.instruction", "pllvm_instruction", &pllvm_instruction);
+  addBoth("pllvm.attribute_string", "pllvm_attribute_string",
+          &pllvm_attribute_string);
+  addBoth("pllvm.attribute_int", "pllvm_attribute_int", &pllvm_attribute_int);
+  addBoth("pllvm.attribute_type", "pllvm_attribute_type",
+          &pllvm_attribute_type);
+  addBoth("pllvm.metadata_node", "pllvm_metadata_node", &pllvm_metadata_node);
+  addBoth("pllvm.attach_metadata", "pllvm_attach_metadata",
+          &pllvm_attach_metadata);
+  addBoth("pllvm.named_metadata", "pllvm_named_metadata",
+          &pllvm_named_metadata);
   addBoth("pllvm.ret", "pllvm_ret", &pllvm_ret);
   addBoth("pllvm.error", "pllvm_error", &pllvm_error);
   addBoth("pllvm.verify_module", "pllvm_verify_module", &pllvm_verify_module);
