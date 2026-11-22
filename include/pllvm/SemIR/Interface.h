@@ -4,7 +4,10 @@
 
 #include "pllvm/SemIR/SemIR.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/Error.h"
 #include "llvm/Support/raw_ostream.h"
+
+#include <memory>
 
 namespace pllvm::semir {
 
@@ -22,6 +25,9 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
 /// source.
 bool interfaceIsCompatible(llvm::StringRef header, llvm::StringRef target,
                            llvm::StringRef configuration);
+
+/// Parses a versioned interface into a declaration-only SemIR module.
+llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text);
 
 } // namespace pllvm::semir
 

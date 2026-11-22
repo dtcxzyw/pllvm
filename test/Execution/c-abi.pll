@@ -1,0 +1,31 @@
+; RUN: %clang -c %S/../Inputs/c_abi.c -o %t.types.o
+; RUN: %clang %S/../Inputs/c_abi_check.c %t.types.o -o %t.c
+; RUN: sh -c '%t.c; test $? -eq 123'
+; RUN: %pllvm --emit-obj -I %S/../Inputs %s -o %t.o
+; RUN: %clang %t.o %t.types.o -o %t
+; RUN: sh -c '%t; test $? -eq 123'
+
+importC "c_abi.h" as c
+
+define i32 @main() {
+entry:
+  %p = call i32 @c.point_sum_byval({ i32, i32 } { i32 20, i32 22 })
+  %s12 = call { i32, i32, i32 } @c.make12(i32 1, i32 2, i32 3)
+  %v12 = call i32 @c.sum12({ i32, i32, i32 } %s12)
+  %s16 = call { i64, i64 } @c.make16(i64 4, i64 5)
+  %v16 = call i64 @c.sum16({ i64, i64 } %s16)
+  %s24 = call { i64, i64, i64 } @c.make24(i64 6, i64 7, i64 8)
+  %v24 = call i64 @c.sum24({ i64, i64, i64 } %s24)
+  %f = call { [4 x i8] } @c.make_flags(i32 1, i32 2)
+  %vf = call i32 @c.sum_flags({ [4 x i8] } %f)
+  %u = call { [8 x i8] } @c.make_value(i32 42)
+  %vu = call i32 @c.sum_value({ [8 x i8] } %u)
+  %a = add i32 %p, %v12
+  %b = add i32 %a, %vf
+  %c = add i32 %b, %vu
+  %d = trunc i64 %v16 to i32
+  %e = trunc i64 %v24 to i32
+  %f1 = add i32 %c, %d
+  %g = add i32 %f1, %e
+  ret i32 %g
+}

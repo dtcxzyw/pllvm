@@ -1,0 +1,5 @@
+; RUN: rm -rf %t.cache
+; RUN: %pllvm %S/../Execution/package-import.pll --package dep=%S/../Inputs/dep --cache-dir %t.cache -o %t.first
+; RUN: %pllvm -v %S/../Execution/package-import.pll --package dep=%S/../Inputs/dep --cache-dir %t.cache -o %t.second 2>&1 | %FileCheck %s --check-prefix=CACHE
+; CACHE: cache hit
+; RUN: %t.second

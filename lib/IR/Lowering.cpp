@@ -393,7 +393,8 @@ llvm::Attribute Lowering::getAttribute(semir::AttributeId id) {
 llvm::AttributeList
 Lowering::getAttributeList(const semir::Function &function) {
   llvm::SmallVector<llvm::AttributeSet, 4> sets;
-  sets.resize(function.Params.size() + 1);
+  sets.resize(
+      std::max(function.Params.size(), function.ParamAttributes.size()) + 1);
   for (semir::AttributeId id : function.ReturnAttributes) {
     llvm::Attribute attr = getAttribute(id);
     if (!attr.isValid())
@@ -742,7 +743,10 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
     }
     llvm::SmallVector<llvm::Value *, 8> arguments(values.begin() + 1,
                                                   values.end());
-    return builder.CreateCall(functionType, callee, arguments);
+    llvm::CallInst *call = builder.CreateCall(functionType, callee, arguments);
+    if (auto *calleeFunction = llvm::dyn_cast<llvm::Function>(callee))
+      call->setAttributes(calleeFunction->getAttributes());
+    return call;
   }
   case semir::Opcode::ExtractElement:
     return builder.CreateExtractElement(values[0], values[1]);

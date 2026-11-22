@@ -60,6 +60,8 @@ def emit_header : Separate<["--"], "emit-header">, MetaVarName<"<file>">,
 def emit_interface : Separate<["--"], "emit-interface">,
                      MetaVarName<"<file>">,
                      HelpText<"Write a versioned .plli module interface">;
+def cache_dir : Separate<["--"], "cache-dir">, MetaVarName<"<dir>">,
+                HelpText<"Use a directory for module interface/object caches">;
 def S : Flag<["-"], "S">, HelpText<"Emit target assembly">;
 def c : Flag<["-"], "c">, HelpText<"Emit an object file">;
 
