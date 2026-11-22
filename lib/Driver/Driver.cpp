@@ -12,6 +12,7 @@
 #include "pllvm/SemIR/SemIRDump.h"
 #include "pllvm/Sema/Sema.h"
 #include "pllvm/Support/Config.h"
+#include "pllvm/Support/Demangle.h"
 #include "pllvm/Support/Diagnostics.h"
 #include "pllvm/Support/SourceManager.h"
 #include "pllvm/Support/Version.h"
@@ -610,7 +611,7 @@ bool ModuleCompiler::checkDuplicateExternalSymbols() {
     if (inserted)
       return true;
     Diagnostics.report(DiagnosticID::err_duplicate_symbol, SourceLocation(),
-                       {name.str(), it->second.str(), module.str()});
+                       {demangle(name), it->second.str(), module.str()});
     return false;
   };
   for (const auto &unitPtr : Units) {
@@ -1028,13 +1029,19 @@ int compileProgram(const Options &options, llvm::StringRef input) {
       if (function.IsDeclaration || function.Link == semir::Linkage::Internal ||
           function.Link == semir::Linkage::Private)
         continue;
-      llvm::outs() << "function " << interface.Names.get(function.Name) << "\n";
+      std::string name = interface.Names.get(function.Name).str();
+      if (options.Demangle)
+        name = demangle(name);
+      llvm::outs() << "function " << name << "\n";
     }
     for (const semir::Global &global : interface.Globals) {
       if (global.IsDeclaration || global.Link == semir::Linkage::Internal ||
           global.Link == semir::Linkage::Private)
         continue;
-      llvm::outs() << "global " << interface.Names.get(global.Name) << "\n";
+      std::string name = interface.Names.get(global.Name).str();
+      if (options.Demangle)
+        name = demangle(name);
+      llvm::outs() << "global " << name << "\n";
     }
     return 0;
   }

@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef PLLVM_SUPPORT_MANGLING_H
+#define PLLVM_SUPPORT_MANGLING_H
+
+#include "llvm/ADT/StringRef.h"
+
+namespace pllvm {
+
+/// Version of the `_pllvm_vN_` template mangling scheme.
+inline constexpr unsigned ManglingVersion = 1;
+
+/// Prefix shared by compiler-generated template symbols.
+inline constexpr llvm::StringLiteral ManglingPrefix = "_pllvm_v1_";
+static_assert(ManglingVersion == 1, "update ManglingPrefix with the version");
+
+} // namespace pllvm
+
+#endif // PLLVM_SUPPORT_MANGLING_H

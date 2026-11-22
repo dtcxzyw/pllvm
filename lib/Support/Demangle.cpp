@@ -1,78 +1,302 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Support/Demangle.h"
 
+#include "pllvm/Support/Mangling.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/raw_ostream.h"
+
+#include <optional>
 
 namespace pllvm {
 
 namespace {
-bool readLength(llvm::StringRef &text, size_t &length) {
-  size_t digits = 0;
-  while (digits < text.size() && llvm::isDigit(text[digits]))
-    ++digits;
-  if (digits == 0)
-    return false;
-  if (text.take_front(digits).getAsInteger(10, length))
-    return false;
-  text = text.drop_front(digits);
-  return length <= text.size();
+
+class Reader {
+public:
+  explicit Reader(llvm::StringRef text) : Text(text) {}
+
+  bool empty() const { return Position >= Text.size(); }
+  char peek() const { return empty() ? '\0' : Text[Position]; }
+  bool consume(char c) {
+    if (peek() != c)
+      return false;
+    ++Position;
+    return true;
+  }
+  bool readNumber(size_t &value) {
+    size_t start = Position;
+    while (!empty() && llvm::isDigit(peek()))
+      ++Position;
+    if (start == Position)
+      return false;
+    return !Text.slice(start, Position).getAsInteger(10, value);
+  }
+  bool readLength(llvm::StringRef &value) {
+    size_t length = 0;
+    if (!readNumber(length) || length > Text.size() - Position)
+      return false;
+    value = Text.substr(Position, length);
+    Position += length;
+    return true;
+  }
+  bool readSeparatedLength(llvm::StringRef &value) {
+    size_t length = 0;
+    if (!readNumber(length) || !consume('_') || length > Text.size() - Position)
+      return false;
+    value = Text.substr(Position, length);
+    Position += length;
+    return true;
+  }
+  bool readUntil(char terminator, llvm::StringRef &value) {
+    size_t start = Position;
+    while (!empty() && peek() != terminator)
+      ++Position;
+    if (empty())
+      return false;
+    value = Text.slice(start, Position);
+    ++Position;
+    return true;
+  }
+
+private:
+  llvm::StringRef Text;
+  size_t Position = 0;
+};
+
+std::optional<std::string> parseType(Reader &reader, unsigned depth);
+
+std::optional<std::string> parseTypeName(Reader &reader, unsigned depth) {
+  if (depth > 64 || reader.empty())
+    return std::nullopt;
+  char kind = reader.peek();
+  switch (kind) {
+  case 'v':
+    reader.consume('v');
+    return "void";
+  case 'h':
+    reader.consume('h');
+    return "half";
+  case 'b':
+    reader.consume('b');
+    return "bfloat";
+  case 'f':
+    reader.consume('f');
+    return "float";
+  case 'd':
+    reader.consume('d');
+    return "double";
+  case 'x':
+    reader.consume('x');
+    return "x86_fp80";
+  case 'q':
+    reader.consume('q');
+    return "fp128";
+  case 'r':
+    reader.consume('r');
+    return "ppc_fp128";
+  case 'l':
+    reader.consume('l');
+    return "label";
+  case 'k':
+    reader.consume('k');
+    return "token";
+  case 'm':
+    reader.consume('m');
+    return "metadata";
+  case 'i': {
+    reader.consume('i');
+    size_t bits = 0;
+    if (!reader.readNumber(bits))
+      return std::nullopt;
+    return "i" + std::to_string(bits);
+  }
+  case 'p': {
+    reader.consume('p');
+    size_t addressSpace = 0;
+    if (!reader.readNumber(addressSpace) || !reader.consume('_'))
+      return std::nullopt;
+    auto pointee = parseType(reader, depth + 1);
+    if (!pointee)
+      return std::nullopt;
+    std::string result = *pointee;
+    if (result == "void")
+      result = "ptr";
+    else
+      result += "*";
+    if (addressSpace != 0)
+      result += " addrspace(" + std::to_string(addressSpace) + ")";
+    return result;
+  }
+  case 'a': {
+    reader.consume('a');
+    size_t count = 0;
+    if (!reader.readNumber(count) || !reader.consume('_'))
+      return std::nullopt;
+    auto element = parseType(reader, depth + 1);
+    if (!element)
+      return std::nullopt;
+    return "[" + std::to_string(count) + " x " + *element + "]";
+  }
+  case 'w':
+  case 'W': {
+    bool scalable = kind == 'W';
+    reader.consume(kind);
+    size_t count = 0;
+    if (!reader.readNumber(count) || !reader.consume('_'))
+      return std::nullopt;
+    auto element = parseType(reader, depth + 1);
+    if (!element)
+      return std::nullopt;
+    std::string result = "<";
+    if (scalable)
+      result += "vscale x ";
+    result += std::to_string(count) + " x " + *element + ">";
+    return result;
+  }
+  case 's': {
+    reader.consume('s');
+    llvm::StringRef name;
+    if (!reader.readSeparatedLength(name))
+      return std::nullopt;
+    return name.str();
+  }
+  case 't': {
+    reader.consume('t');
+    size_t count = 0;
+    if (!reader.readNumber(count) || !reader.consume('_'))
+      return std::nullopt;
+    std::string result = "{";
+    for (size_t i = 0; i != count; ++i) {
+      auto field = parseType(reader, depth + 1);
+      if (!field || !reader.consume('_'))
+        return std::nullopt;
+      if (i)
+        result += ", ";
+      result += *field;
+    }
+    result += "}";
+    return result;
+  }
+  case 'F': {
+    reader.consume('F');
+    auto result = parseType(reader, depth + 1);
+    if (!result || !reader.consume('_'))
+      return std::nullopt;
+    size_t count = 0;
+    if (!reader.readNumber(count) || !reader.consume('_'))
+      return std::nullopt;
+    std::string parameters;
+    for (size_t i = 0; i != count; ++i) {
+      auto parameter = parseType(reader, depth + 1);
+      if (!parameter || !reader.consume('_'))
+        return std::nullopt;
+      if (i)
+        parameters += ", ";
+      parameters += *parameter;
+    }
+    if (!reader.empty() && (reader.peek() == '0' || reader.peek() == '1')) {
+      bool varArg = reader.peek() == '1';
+      reader.consume(reader.peek());
+      if (varArg) {
+        if (!parameters.empty())
+          parameters += ", ";
+        parameters += "...";
+      }
+    }
+    return *result + " (" + parameters + ")";
+  }
+  case 'e': {
+    reader.consume('e');
+    llvm::StringRef name;
+    if (!reader.readSeparatedLength(name))
+      return std::nullopt;
+    return name.str();
+  }
+  default:
+    return std::nullopt;
+  }
 }
+
+std::optional<std::string> parseType(Reader &reader, unsigned depth) {
+  return parseTypeName(reader, depth);
+}
+
+std::optional<std::string> parseArgument(Reader &reader) {
+  if (reader.empty())
+    return std::nullopt;
+  char kind = reader.peek();
+  if (kind == 'T') {
+    reader.consume('T');
+    if (!reader.consume('_'))
+      return std::nullopt;
+    auto type = parseType(reader, 0);
+    if (!type || !reader.consume('_'))
+      return std::nullopt;
+    return type;
+  }
+  if (kind == 'C') {
+    reader.consume('C');
+    size_t bits = 0;
+    if (!reader.readNumber(bits) || !reader.consume('_'))
+      return std::nullopt;
+    llvm::StringRef value;
+    if (!reader.readUntil('_', value))
+      return std::nullopt;
+    (void)bits;
+    return value.str();
+  }
+  if (kind == 'F') {
+    reader.consume('F');
+    size_t bits = 0;
+    if (!reader.readNumber(bits) || !reader.consume('_'))
+      return std::nullopt;
+    llvm::StringRef value;
+    if (!reader.readUntil('_', value))
+      return std::nullopt;
+    (void)bits;
+    return "0x" + value.str();
+  }
+  if (kind == 'S') {
+    reader.consume('S');
+    llvm::StringRef value;
+    if (!reader.readSeparatedLength(value) || !reader.consume('_'))
+      return std::nullopt;
+    std::string escaped;
+    llvm::raw_string_ostream os(escaped);
+    llvm::printEscapedString(value, os);
+    os.flush();
+    return "\"" + escaped + "\"";
+  }
+  return std::nullopt;
+}
+
 } // namespace
 
 std::string demangle(llvm::StringRef symbol) {
-  if (!symbol.starts_with("_pllvm_v1_"))
+  if (!symbol.starts_with(ManglingPrefix))
     return symbol.str();
-  llvm::StringRef text = symbol.drop_front(10);
-  size_t moduleLength = 0;
-  if (!readLength(text, moduleLength))
+  Reader reader(symbol.drop_front(ManglingPrefix.size()));
+  llvm::StringRef module;
+  llvm::StringRef name;
+  if (!reader.readLength(module) || !reader.consume('_') ||
+      !reader.readLength(name) || !reader.consume('_'))
     return symbol.str();
-  llvm::StringRef module = text.take_front(moduleLength);
-  text = text.drop_front(moduleLength);
-  if (text.starts_with("_"))
-    text = text.drop_front();
-  size_t nameLength = 0;
-  if (!readLength(text, nameLength))
-    return symbol.str();
-  llvm::StringRef name = text.take_front(nameLength);
-  text = text.drop_front(nameLength);
-  if (text.starts_with("_"))
-    text = text.drop_front();
   std::string result = module.str();
   result += "::";
   result += name.str();
-  if (!text.empty()) {
-    result += "<";
-    bool first = true;
-    while (!text.empty()) {
-      if (text.starts_with("T_")) {
-        text = text.drop_front(2);
-        size_t end = text.find('_');
-        if (end == llvm::StringRef::npos)
-          break;
-        llvm::StringRef type = text.take_front(end);
-        text = text.drop_front(end + 1);
-        if (!first)
-          result += ", ";
-        result += type.str();
-        first = false;
-      } else if (text.starts_with("C_")) {
-        text = text.drop_front(2);
-        size_t digits = 0;
-        while (digits < text.size() && llvm::isDigit(text[digits]))
-          ++digits;
-        if (!first)
-          result += ", ";
-        result += text.take_front(digits).str();
-        text = text.drop_front(digits);
-        if (text.starts_with("_"))
-          text = text.drop_front();
-        first = false;
-      } else {
-        break;
-      }
-    }
-    result += ">";
+  if (reader.empty())
+    return result;
+  std::string arguments;
+  while (!reader.empty()) {
+    auto argument = parseArgument(reader);
+    if (!argument)
+      return symbol.str();
+    if (!arguments.empty())
+      arguments += ", ";
+    arguments += *argument;
   }
+  if (!arguments.empty())
+    result += "<" + arguments + ">";
   return result;
 }
 

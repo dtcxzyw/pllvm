@@ -84,5 +84,19 @@ TEST(Diagnostics, ClearResetsState) {
 
 TEST(Demangle, TemplateSymbols) {
   EXPECT_EQ(pllvm::demangle("_pllvm_v1_6module_2id_T_i32_"), "module::id<i32>");
+  EXPECT_EQ(pllvm::demangle("_pllvm_v1_6module_2id_T_p0_v_"),
+            "module::id<ptr>");
+  EXPECT_EQ(pllvm::demangle("_pllvm_v1_6module_2id_T_a4_i8_"),
+            "module::id<[4 x i8]>");
+  EXPECT_EQ(pllvm::demangle("_pllvm_v1_6module_2id_T_s4_Pair_"),
+            "module::id<Pair>");
+  EXPECT_EQ(pllvm::demangle("_pllvm_v1_6module_2id_T_t2_i32_i8__"),
+            "module::id<{i32, i8}>");
+  EXPECT_EQ(pllvm::demangle("_pllvm_v1_6module_2id_C64_42_"), "module::id<42>");
+  EXPECT_EQ(pllvm::demangle("_pllvm_v1_6module_2id_F64_3FF8000000000000_"),
+            "module::id<0x3FF8000000000000>");
+  EXPECT_EQ(pllvm::demangle("_pllvm_v1_6module_2id_S3_abc_"),
+            "module::id<\"abc\">");
   EXPECT_EQ(pllvm::demangle("plain_name"), "plain_name");
+  EXPECT_EQ(pllvm::demangle("_pllvm_v1_bad"), "_pllvm_v1_bad");
 }

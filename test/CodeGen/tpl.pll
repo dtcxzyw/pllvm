@@ -1,0 +1,50 @@
+; RUN: %pllvm --module-path pkg.tpl --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm iface dump %s --module-path pkg.tpl --demangle | %FileCheck %s --check-prefix=DEMANGLE
+; DEMANGLE: function pkg.tpl::type_tag<i32>
+; DEMANGLE: function pkg.tpl::int_tag<42>
+; CHECK: define linkonce_odr i32 @_pllvm_v1_7pkg.tpl_8type_tag_T_i32_
+; CHECK: define linkonce_odr i32 @_pllvm_v1_7pkg.tpl_8type_tag_T_p0_v_
+; CHECK: define linkonce_odr i32 @_pllvm_v1_7pkg.tpl_8type_tag_T_a4_i8_
+; CHECK: define linkonce_odr i32 @_pllvm_v1_7pkg.tpl_8type_tag_T_s4_Pair_
+; CHECK: define linkonce_odr i32 @_pllvm_v1_7pkg.tpl_8type_tag_T_t2_i32_i8__
+; CHECK: define linkonce_odr i64 @_pllvm_v1_7pkg.tpl_7int_tag_C64_42_
+; CHECK: define linkonce_odr double @_pllvm_v1_7pkg.tpl_9float_tag_F64_3FF8000000000000_
+; CHECK: define linkonce_odr void @_pllvm_v1_7pkg.tpl_10string_tag_S3_abc_
+
+%Pair = type { i32, i64 }
+
+template define i32 @type_tag<T>(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+template define i64 @int_tag<i64 N>(i64 %x) {
+entry:
+  %r = add i64 %x, $N
+  ret i64 %r
+}
+
+template define double @float_tag<double F>(double %x) {
+entry:
+  %r = fmul double %x, $F
+  ret double %r
+}
+
+template define void @string_tag<str S>() {
+entry:
+  ret void
+}
+
+define i32 @use() {
+entry:
+  %a = call i32 @type_tag<i32>(i32 0)
+  %b = call i32 @type_tag<ptr>(i32 0)
+  %c = call i32 @type_tag<[4 x i8]>(i32 0)
+  %d = call i32 @type_tag<%Pair>(i32 0)
+  %e = call i32 @type_tag<{ i32, i8 }>(i32 0)
+  %g = call i64 @int_tag<42>(i64 0)
+  %h = call double @float_tag<1.500000e+00>(double 0.0)
+  call void @string_tag<"abc">()
+  ret i32 0
+}

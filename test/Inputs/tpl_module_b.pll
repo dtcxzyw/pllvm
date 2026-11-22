@@ -1,0 +1,10 @@
+template define i32 @id<T>(T %x) {
+entry:
+  ret i32 0
+}
+
+define i32 @use_b() {
+entry:
+  %r = call i32 @id<i32>(i32 0)
+  ret i32 %r
+}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/SemIR/Interface.h"
 
+#include "pllvm/Support/Mangling.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/Twine.h"
@@ -82,6 +83,7 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
   os << "module " << modulePath << "\n";
   os << "target " << target << "\n";
   os << "config " << configuration << "\n";
+  os << "mangling " << ManglingVersion << "\n";
   for (const Function &function : module.Functions) {
     if (function.IsDeclaration || function.Link == Linkage::Internal ||
         function.Link == Linkage::Private)
@@ -104,7 +106,7 @@ bool interfaceIsCompatible(llvm::StringRef header, llvm::StringRef target,
                            llvm::StringRef configuration) {
   llvm::SmallVector<llvm::StringRef, 4> lines;
   header.split(lines, "\n");
-  if (lines.size() < 4)
+  if (lines.size() < 5)
     return false;
   if (lines[0] != ("pllvm-interface " + llvm::Twine(InterfaceVersion)).str())
     return false;
@@ -112,7 +114,9 @@ bool interfaceIsCompatible(llvm::StringRef header, llvm::StringRef target,
     return false;
   if (lines[2] != ("target " + target).str())
     return false;
-  return lines[3] == ("config " + configuration).str();
+  if (lines[3] != ("config " + configuration).str())
+    return false;
+  return lines[4] == ("mangling " + llvm::Twine(ManglingVersion)).str();
 }
 
 namespace {

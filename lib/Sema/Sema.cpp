@@ -6,6 +6,7 @@
 #include "pllvm/Meta/MetaPackage.h"
 #include "pllvm/Parse/Parser.h"
 #include "pllvm/Support/Config.h"
+#include "pllvm/Support/Mangling.h"
 
 #include "clang-c/Index.h"
 #include "llvm/Support/FileSystem.h"
@@ -3817,51 +3818,75 @@ std::string Sema::Impl::typeMangling(semir::TypeId type) const {
   const semir::Type &record = Module.Types.get(type);
   switch (record.Kind) {
   case semir::TypeKind::Void:
-    return "void";
+    return "v";
   case semir::TypeKind::Integer:
     return "i" + std::to_string(record.Data0);
   case semir::TypeKind::Float:
     switch (static_cast<semir::FloatKind>(record.Data0)) {
     case semir::FloatKind::Half:
-      return "half";
+      return "h";
     case semir::FloatKind::BFloat:
-      return "bfloat";
+      return "b";
     case semir::FloatKind::Float:
-      return "float";
+      return "f";
     case semir::FloatKind::Double:
-      return "double";
+      return "d";
     case semir::FloatKind::X86_FP80:
-      return "x86_fp80";
+      return "x";
     case semir::FloatKind::FP128:
-      return "fp128";
+      return "q";
     case semir::FloatKind::PPC_FP128:
-      return "ppc_fp128";
+      return "r";
     }
-    return "float";
+    return "f";
   case semir::TypeKind::Pointer:
-    return "ptr";
+    return "p" + std::to_string(record.Data1) + "_" +
+           typeMangling(semir::TypeId(record.Data0));
   case semir::TypeKind::Array:
     return "a" + std::to_string(record.Data1) + "_" +
            typeMangling(semir::TypeId(record.Data0));
   case semir::TypeKind::Vector:
-    return "v" + std::to_string(record.Data1) + "_" +
+    return (record.Flags & 1 ? "W" : "w") + std::to_string(record.Data1) + "_" +
            typeMangling(semir::TypeId(record.Data0));
-  case semir::TypeKind::Struct:
-    if (semir::NameId(record.Data2).isValid())
-      return Module.Names.get(semir::NameId(record.Data2)).str();
-    return "s" + std::to_string(record.Data1);
-  case semir::TypeKind::Function:
-    return "f";
-  case semir::TypeKind::Label:
-    return "label";
-  case semir::TypeKind::Token:
-    return "token";
-  case semir::TypeKind::Metadata:
-    return "metadata";
-  case semir::TypeKind::TargetExt:
-    return Module.Names.get(semir::NameId(record.Data0)).str();
+  case semir::TypeKind::Struct: {
+    if (semir::NameId(record.Data2).isValid()) {
+      llvm::StringRef name = Module.Names.get(semir::NameId(record.Data2));
+      return "s" + std::to_string(name.size()) + "_" + name.str();
+    }
+    std::string result = "t" + std::to_string(record.Data1) + "_";
+    for (semir::TypeId field :
+         Module.Types.getTypeList(record.Data0, record.Data1)) {
+      result += typeMangling(field);
+      result += "_";
+    }
+    return result;
   }
-  return "type";
+  case semir::TypeKind::Function: {
+    std::string result = "F";
+    result += typeMangling(semir::TypeId(record.Data0));
+    result += "_";
+    result += std::to_string(record.Data2);
+    result += "_";
+    for (semir::TypeId param :
+         Module.Types.getTypeList(record.Data1, record.Data2)) {
+      result += typeMangling(param);
+      result += "_";
+    }
+    result += (record.Flags & 1) != 0 ? "1" : "0";
+    return result;
+  }
+  case semir::TypeKind::Label:
+    return "l";
+  case semir::TypeKind::Token:
+    return "k";
+  case semir::TypeKind::Metadata:
+    return "m";
+  case semir::TypeKind::TargetExt: {
+    llvm::StringRef name = Module.Names.get(semir::NameId(record.Data0));
+    return "e" + std::to_string(name.size()) + "_" + name.str();
+  }
+  }
+  return "v";
 }
 
 std::string
@@ -3871,7 +3896,7 @@ Sema::Impl::templateMangling(const TemplateDef &definition,
   std::string module = Options.ModulePath;
   if (module.empty())
     module = "module";
-  std::string result = "_pllvm_v1_";
+  std::string result = ManglingPrefix.str();
   result += std::to_string(module.size());
   result += module;
   result += "_";
@@ -3894,7 +3919,9 @@ Sema::Impl::templateMangling(const TemplateDef &definition,
         llvm::SmallString<32> text;
         Module.Constants.getInteger(valueArgs[valueIndex])
             .toString(text, 10, false);
-        result += "C_";
+        result += "C";
+        result += std::to_string(Module.Types.get(constant.Type).Data0);
+        result += "_";
         result += text.str().str();
         result += "_";
       } else if (constant.Kind == semir::ConstantKind::Float) {
@@ -3902,11 +3929,13 @@ Sema::Impl::templateMangling(const TemplateDef &definition,
             Module.Constants.getFloat(valueArgs[valueIndex]);
         llvm::SmallString<40> bits;
         value.bitcastToAPInt().toString(bits, 16, false);
-        result += "F_";
+        result += "F";
+        result += std::to_string(value.bitcastToAPInt().getBitWidth());
+        result += "_";
         result += bits.str().str();
         result += "_";
       } else if (constant.Kind == semir::ConstantKind::String) {
-        result += "S_";
+        result += "S";
         result += std::to_string(
             Module.Constants.getString(valueArgs[valueIndex]).size());
         result += "_";

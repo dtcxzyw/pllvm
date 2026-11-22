@@ -78,21 +78,33 @@ module `foo.util` produces `linkonce_odr` symbols built from its defining module
 path, name, and canonical arguments:
 
 ```
-_pllvm_v1_8foo.util_2id__T_i32
+_pllvm_v1_8foo.util_2id_T_i32_
 ```
 
 The `_pllvm_` prefix is reserved for compiler-generated symbols. Mangled names
 are part of the ABI; interfaces record the mangling version.
 
-Template argument encoding uses `T_` for types, `C_` for integer constants,
-`F_` for floating-point bit patterns, and `S_` for strings. Length prefixes make
-identifiers self-delimiting. Free functions in a module keep their exact names;
-only template instantiations are mangled.
+The encoding is:
+
+```
+_pllvm_v1_ <module-len> <module> _ <name-len> <name> _ <argument>*
+```
+
+Type arguments use `T_` followed by a self-delimiting type encoding and `_`:
+`v` void, `iN` integer, `h`/`b`/`f`/`d`/`x`/`q`/`r` floating-point kinds,
+`p<as>_T` pointers, `aN_T` arrays, `wN_T`/`WN_T` fixed/scalable vectors,
+`s<len>_Name` named structs, `tN_...` anonymous structs, `FN_...` function
+types, `l` label, `k` token, `m` metadata, and `e<len>_Name` target extension
+types. Value arguments use `C<bits>_<decimal>_` for integers,
+`F<bits>_<hex-bits>_` for floating-point values, and `S<len>_<bytes>_` for
+strings. Length prefixes make identifiers and string values self-delimiting.
+Free functions in a module keep their exact names; only template instantiations
+are mangled.
 
 ## Interfaces
 
-A module interface contains its format and version header, package and module
-path, target triple, data layout, configuration flags, target attributes for
+A module interface contains its format and version header, module path,
+target triple, configuration flags, mangling version, target attributes for
 visible non-external functions, visible names and their link names, external
 declarations, meta items, and evaluated constants.
 
@@ -143,4 +155,4 @@ entry:
 ```
 
 `add` and `main` keep their exact link names. The instantiation of `id<i32>` is
-emitted as `_pllvm_v1_3foo_2id__T_i32` with `linkonce_odr`.
+emitted as `_pllvm_v1_3foo_2id_T_i32_` with `linkonce_odr`.

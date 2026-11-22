@@ -6,6 +6,7 @@
 ; CHECK: pllvm-interface 1
 ; CHECK: module interface
 ; CHECK: target x86_64
+; CHECK: mangling 1
 ; CHECK: function visible Fi32(i32,)
 
 define i32 @visible(i32 %x) {

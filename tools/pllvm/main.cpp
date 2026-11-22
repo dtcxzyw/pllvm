@@ -79,6 +79,8 @@ int main(int argc, char **argv) {
   if (argc > 2 && llvm::StringRef(argv[1]) == "iface" &&
       llvm::StringRef(argv[2]) == "dump" && argc > 3) {
     std::vector<const char *> forwarded = {"--iface", "dump", argv[3]};
+    for (int i = 4; i < argc; ++i)
+      forwarded.push_back(argv[i]);
     auto optionsOrErr = pllvm::Options::parse(forwarded, argv[0]);
     if (!optionsOrErr) {
       llvm::errs() << llvm::toString(optionsOrErr.takeError()) << '\n';
