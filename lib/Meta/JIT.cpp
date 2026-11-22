@@ -70,6 +70,41 @@ void registerBuilderSymbols(llvm::orc::LLJIT &jit) {
   addBoth("pllvm.named_metadata", "pllvm_named_metadata",
           &pllvm_named_metadata);
   addBoth("pllvm.ret", "pllvm_ret", &pllvm_ret);
+  addBoth("pllvm.di_file", "pllvm_di_file", &pllvm_di_file);
+  addBoth("pllvm.di_compile_unit", "pllvm_di_compile_unit",
+          &pllvm_di_compile_unit);
+  addBoth("pllvm.di_basic_type", "pllvm_di_basic_type", &pllvm_di_basic_type);
+  addBoth("pllvm.di_subroutine_type", "pllvm_di_subroutine_type",
+          &pllvm_di_subroutine_type);
+  addBoth("pllvm.di_composite_type", "pllvm_di_composite_type",
+          &pllvm_di_composite_type);
+  addBoth("pllvm.di_member_type", "pllvm_di_member_type",
+          &pllvm_di_member_type);
+  addBoth("pllvm.di_derived_type", "pllvm_di_derived_type",
+          &pllvm_di_derived_type);
+  addBoth("pllvm.di_subprogram", "pllvm_di_subprogram", &pllvm_di_subprogram);
+  addBoth("pllvm.di_location", "pllvm_di_location", &pllvm_di_location);
+  addBoth("pllvm.di_lexical_block", "pllvm_di_lexical_block",
+          &pllvm_di_lexical_block);
+  addBoth("pllvm.di_local_variable", "pllvm_di_local_variable",
+          &pllvm_di_local_variable);
+  addBoth("pllvm.attach_debug_location", "pllvm_attach_debug_location",
+          &pllvm_attach_debug_location);
+  addBoth("pllvm.attach_subprogram", "pllvm_attach_subprogram",
+          &pllvm_attach_subprogram);
+  addBoth("pllvm.finalize_debug_info", "pllvm_finalize_debug_info",
+          &pllvm_finalize_debug_info);
+  addBoth("pllvm.metadata_kind", "pllvm_metadata_kind", &pllvm_metadata_kind);
+  addBoth("pllvm.metadata_operand_count", "pllvm_metadata_operand_count",
+          &pllvm_metadata_operand_count);
+  addBoth("pllvm.metadata_operand", "pllvm_metadata_operand",
+          &pllvm_metadata_operand);
+  addBoth("pllvm.metadata_string_value", "pllvm_metadata_string_value",
+          &pllvm_metadata_string_value);
+  addBoth("pllvm.metadata_int_value", "pllvm_metadata_int_value",
+          &pllvm_metadata_int_value);
+  addBoth("pllvm.instruction_metadata", "pllvm_instruction_metadata",
+          &pllvm_instruction_metadata);
   addBoth("pllvm.error", "pllvm_error", &pllvm_error);
   addBoth("pllvm.verify_module", "pllvm_verify_module", &pllvm_verify_module);
   if (llvm::Error error = jit.getMainJITDylib().define(

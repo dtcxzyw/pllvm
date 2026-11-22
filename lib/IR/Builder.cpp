@@ -3,8 +3,11 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/BinaryFormat/Dwarf.h"
 #include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/DIBuilder.h"
+#include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
@@ -79,6 +82,17 @@ struct Builder::Impl {
     Values.push_back(value);
     return makeHandle(ObjectKind::Value,
                       static_cast<uint32_t>(Values.size() - 1));
+  }
+
+  Handle addMetadata(llvm::Metadata *metadata) {
+    if (!metadata)
+      return InvalidHandle;
+    for (size_t i = 0; i != Metadata.size(); ++i)
+      if (Metadata[i] == metadata)
+        return makeHandle(ObjectKind::Metadata, static_cast<uint32_t>(i));
+    Metadata.push_back(metadata);
+    return makeHandle(ObjectKind::Metadata,
+                      static_cast<uint32_t>(Metadata.size() - 1));
   }
 };
 
@@ -324,6 +338,349 @@ Handle Builder::metadataInteger(uint32_t value) {
   P->Metadata.push_back(metadata);
   return makeHandle(ObjectKind::Metadata,
                     static_cast<uint32_t>(P->Metadata.size() - 1));
+}
+
+llvm::DIBuilder &Builder::debugBuilder() {
+  if (!DebugBuilder)
+    DebugBuilder = std::make_unique<llvm::DIBuilder>(*Module);
+  return *DebugBuilder;
+}
+
+Handle Builder::diFile(llvm::StringRef filename, llvm::StringRef directory) {
+  return P->addMetadata(debugBuilder().createFile(filename, directory));
+}
+
+Handle Builder::diCompileUnit(Handle fileHandle, llvm::StringRef producer,
+                              unsigned language, bool isOptimized,
+                              llvm::StringRef flags, unsigned runtimeVersion,
+                              unsigned emissionKind) {
+  auto *file = P->get(P->Metadata, fileHandle, ObjectKind::Metadata);
+  auto *diFile = llvm::dyn_cast_or_null<llvm::DIFile>(file);
+  if (!diFile) {
+    P->setError("compile unit requires a DIFile");
+    return InvalidHandle;
+  }
+  if (language == 0)
+    language = llvm::dwarf::DW_LANG_C11;
+  auto kind = static_cast<llvm::DICompileUnit::DebugEmissionKind>(emissionKind);
+  if (kind > llvm::DICompileUnit::LastEmissionKind)
+    kind = llvm::DICompileUnit::FullDebug;
+  return P->addMetadata(debugBuilder().createCompileUnit(
+      llvm::DISourceLanguageName(static_cast<uint16_t>(language)), diFile,
+      producer, isOptimized, flags, runtimeVersion, "", kind));
+}
+
+static unsigned toDwarfEncoding(DIBasicTypeEncoding encoding) {
+  switch (encoding) {
+  case DIBasicTypeEncoding::Signed:
+    return llvm::dwarf::DW_ATE_signed;
+  case DIBasicTypeEncoding::Unsigned:
+    return llvm::dwarf::DW_ATE_unsigned;
+  case DIBasicTypeEncoding::Float:
+    return llvm::dwarf::DW_ATE_float;
+  case DIBasicTypeEncoding::Boolean:
+    return llvm::dwarf::DW_ATE_boolean;
+  case DIBasicTypeEncoding::Address:
+    return llvm::dwarf::DW_ATE_address;
+  case DIBasicTypeEncoding::UTF:
+    return llvm::dwarf::DW_ATE_UTF;
+  }
+  return llvm::dwarf::DW_ATE_signed;
+}
+
+Handle Builder::diBasicType(llvm::StringRef name, uint64_t sizeInBits,
+                            DIBasicTypeEncoding encoding, unsigned flags) {
+  return diBasicType(name, sizeInBits, toDwarfEncoding(encoding), flags);
+}
+
+Handle Builder::diBasicType(llvm::StringRef name, uint64_t sizeInBits,
+                            unsigned encoding, unsigned flags) {
+  return P->addMetadata(debugBuilder().createBasicType(
+      name, sizeInBits, encoding, static_cast<llvm::DINode::DIFlags>(flags)));
+}
+
+Handle Builder::diSubroutineType(llvm::ArrayRef<Handle> types, unsigned flags) {
+  llvm::SmallVector<llvm::Metadata *, 8> entries;
+  for (Handle handle : types) {
+    auto *metadata = P->get(P->Metadata, handle, ObjectKind::Metadata);
+    if (!metadata || !llvm::isa<llvm::DIType>(metadata)) {
+      P->setError("subroutine type requires DI type handles");
+      return InvalidHandle;
+    }
+    entries.push_back(metadata);
+  }
+  return P->addMetadata(debugBuilder().createSubroutineType(
+      debugBuilder().getOrCreateTypeArray(entries),
+      static_cast<llvm::DINode::DIFlags>(flags)));
+}
+
+Handle Builder::diCompositeType(DICompositeTypeKind kind, Handle scopeHandle,
+                                llvm::StringRef name, Handle fileHandle,
+                                unsigned line, uint64_t sizeInBits,
+                                uint32_t alignInBits, unsigned flags,
+                                llvm::ArrayRef<Handle> elements) {
+  auto *scope = scopeHandle == InvalidHandle
+                    ? nullptr
+                    : llvm::dyn_cast_or_null<llvm::DIScope>(P->get(
+                          P->Metadata, scopeHandle, ObjectKind::Metadata));
+  auto *file = llvm::dyn_cast_or_null<llvm::DIFile>(
+      P->get(P->Metadata, fileHandle, ObjectKind::Metadata));
+  llvm::SmallVector<llvm::Metadata *, 8> entries;
+  for (Handle handle : elements) {
+    auto *metadata = P->get(P->Metadata, handle, ObjectKind::Metadata);
+    if (!metadata || !llvm::isa<llvm::DINode>(metadata)) {
+      P->setError("composite type requires DI node elements");
+      return InvalidHandle;
+    }
+    entries.push_back(metadata);
+  }
+  llvm::DINodeArray array = debugBuilder().getOrCreateArray(entries);
+  auto diflags = static_cast<llvm::DINode::DIFlags>(flags);
+  if (kind == DICompositeTypeKind::Union)
+    return P->addMetadata(debugBuilder().createUnionType(
+        scope, name, file, line, sizeInBits, alignInBits, diflags, array));
+  return P->addMetadata(
+      debugBuilder().createStructType(scope, name, file, line, sizeInBits,
+                                      alignInBits, diflags, nullptr, array));
+}
+
+Handle Builder::diMemberType(Handle scopeHandle, llvm::StringRef name,
+                             Handle fileHandle, unsigned line,
+                             uint64_t sizeInBits, uint32_t alignInBits,
+                             uint64_t offsetInBits, unsigned flags,
+                             Handle typeHandle) {
+  auto *scope = llvm::dyn_cast_or_null<llvm::DIScope>(
+      P->get(P->Metadata, scopeHandle, ObjectKind::Metadata));
+  auto *file = llvm::dyn_cast_or_null<llvm::DIFile>(
+      P->get(P->Metadata, fileHandle, ObjectKind::Metadata));
+  auto *type = llvm::dyn_cast_or_null<llvm::DIType>(
+      P->get(P->Metadata, typeHandle, ObjectKind::Metadata));
+  if (!scope || !file || !type) {
+    P->setError("member type requires a scope, file, and DI type");
+    return InvalidHandle;
+  }
+  return P->addMetadata(debugBuilder().createMemberType(
+      scope, name, file, line, sizeInBits, alignInBits, offsetInBits,
+      static_cast<llvm::DINode::DIFlags>(flags), type));
+}
+
+Handle Builder::diDerivedType(DIDerivedTypeKind kind, Handle baseHandle,
+                              llvm::StringRef name, Handle fileHandle,
+                              unsigned line, uint64_t sizeInBits,
+                              uint32_t alignInBits, unsigned flags,
+                              Handle scopeHandle) {
+  auto *base = llvm::dyn_cast_or_null<llvm::DIType>(
+      P->get(P->Metadata, baseHandle, ObjectKind::Metadata));
+  auto *file = llvm::dyn_cast_or_null<llvm::DIFile>(
+      P->get(P->Metadata, fileHandle, ObjectKind::Metadata));
+  auto *scope = scopeHandle == InvalidHandle
+                    ? nullptr
+                    : llvm::dyn_cast_or_null<llvm::DIScope>(P->get(
+                          P->Metadata, scopeHandle, ObjectKind::Metadata));
+  if (!base) {
+    P->setError("derived type requires a DI base type");
+    return InvalidHandle;
+  }
+  if (kind == DIDerivedTypeKind::Pointer)
+    return P->addMetadata(debugBuilder().createPointerType(
+        base, sizeInBits, alignInBits, std::nullopt, name));
+  if (!file) {
+    P->setError("typedef requires a DIFile");
+    return InvalidHandle;
+  }
+  return P->addMetadata(
+      debugBuilder().createTypedef(base, name, file, line, scope, alignInBits,
+                                   static_cast<llvm::DINode::DIFlags>(flags)));
+}
+
+Handle Builder::diSubprogram(Handle scopeHandle, llvm::StringRef name,
+                             llvm::StringRef linkageName, Handle fileHandle,
+                             unsigned line, Handle typeHandle,
+                             unsigned scopeLine, unsigned flags,
+                             unsigned spFlags) {
+  auto *scope = llvm::dyn_cast_or_null<llvm::DIScope>(
+      P->get(P->Metadata, scopeHandle, ObjectKind::Metadata));
+  auto *file = llvm::dyn_cast_or_null<llvm::DIFile>(
+      P->get(P->Metadata, fileHandle, ObjectKind::Metadata));
+  auto *type = llvm::dyn_cast_or_null<llvm::DISubroutineType>(
+      P->get(P->Metadata, typeHandle, ObjectKind::Metadata));
+  if (!scope || !file || !type) {
+    P->setError("subprogram requires a scope, file, and subroutine type");
+    return InvalidHandle;
+  }
+  return P->addMetadata(debugBuilder().createFunction(
+      scope, name, linkageName, file, line, type, scopeLine,
+      static_cast<llvm::DINode::DIFlags>(flags),
+      static_cast<llvm::DISubprogram::DISPFlags>(spFlags)));
+}
+
+Handle Builder::diLocation(unsigned line, unsigned column, Handle scopeHandle,
+                           Handle inlinedAtHandle) {
+  auto *scope = llvm::dyn_cast_or_null<llvm::DILocalScope>(
+      P->get(P->Metadata, scopeHandle, ObjectKind::Metadata));
+  auto *inlinedAt =
+      inlinedAtHandle == InvalidHandle
+          ? nullptr
+          : llvm::dyn_cast_or_null<llvm::DILocation>(
+                P->get(P->Metadata, inlinedAtHandle, ObjectKind::Metadata));
+  if (!scope || (inlinedAtHandle != InvalidHandle && !inlinedAt)) {
+    P->setError("location requires a local scope");
+    return InvalidHandle;
+  }
+  return P->addMetadata(llvm::DILocation::get(Module->getContext(), line,
+                                              column, scope, inlinedAt));
+}
+
+Handle Builder::diLexicalBlock(Handle scopeHandle, Handle fileHandle,
+                               unsigned line, unsigned column) {
+  auto *scope = llvm::dyn_cast_or_null<llvm::DIScope>(
+      P->get(P->Metadata, scopeHandle, ObjectKind::Metadata));
+  auto *file = llvm::dyn_cast_or_null<llvm::DIFile>(
+      P->get(P->Metadata, fileHandle, ObjectKind::Metadata));
+  if (!scope || !file) {
+    P->setError("lexical block requires a scope and file");
+    return InvalidHandle;
+  }
+  return P->addMetadata(
+      debugBuilder().createLexicalBlock(scope, file, line, column));
+}
+
+Handle Builder::diLocalVariable(Handle scopeHandle, llvm::StringRef name,
+                                Handle fileHandle, unsigned line,
+                                Handle typeHandle, unsigned argNumber,
+                                unsigned flags) {
+  auto *scope = llvm::dyn_cast_or_null<llvm::DIScope>(
+      P->get(P->Metadata, scopeHandle, ObjectKind::Metadata));
+  auto *file = llvm::dyn_cast_or_null<llvm::DIFile>(
+      P->get(P->Metadata, fileHandle, ObjectKind::Metadata));
+  auto *type = llvm::dyn_cast_or_null<llvm::DIType>(
+      P->get(P->Metadata, typeHandle, ObjectKind::Metadata));
+  if (!scope || !file || !type) {
+    P->setError("local variable requires a scope, file, and DI type");
+    return InvalidHandle;
+  }
+  auto diflags = static_cast<llvm::DINode::DIFlags>(flags);
+  if (argNumber != 0)
+    return P->addMetadata(debugBuilder().createParameterVariable(
+        scope, name, argNumber, file, line, type, true, diflags));
+  return P->addMetadata(debugBuilder().createAutoVariable(
+      scope, name, file, line, type, true, diflags));
+}
+
+bool Builder::attachDebugLocation(Handle instructionHandle,
+                                  Handle locationHandle) {
+  auto *instruction =
+      llvm::dyn_cast_or_null<llvm::Instruction>(P->value(instructionHandle));
+  auto *location = llvm::dyn_cast_or_null<llvm::DILocation>(
+      P->get(P->Metadata, locationHandle, ObjectKind::Metadata));
+  if (!instruction || !location) {
+    P->setError("debug location attachment requires an instruction and a "
+                "DILocation");
+    return false;
+  }
+  instruction->setDebugLoc(llvm::DebugLoc(location));
+  return true;
+}
+
+bool Builder::attachSubprogram(Handle functionHandle, Handle subprogramHandle) {
+  auto *function = P->get(P->Functions, functionHandle, ObjectKind::Function);
+  auto *subprogram = llvm::dyn_cast_or_null<llvm::DISubprogram>(
+      P->get(P->Metadata, subprogramHandle, ObjectKind::Metadata));
+  if (!function || !subprogram) {
+    P->setError("subprogram attachment requires a function and a "
+                "DISubprogram");
+    return false;
+  }
+  function->setSubprogram(subprogram);
+  return true;
+}
+
+bool Builder::finalizeDebugInfoImpl() {
+  if (DebugInfoFinalized)
+    return true;
+  DebugInfoFinalized = true;
+  if (!DebugBuilder)
+    return true;
+  DebugBuilder->finalize();
+  Module->addModuleFlag(llvm::Module::Warning, "Debug Info Version",
+                        llvm::DEBUG_METADATA_VERSION);
+  return true;
+}
+
+bool Builder::finalizeDebugInfo() { return finalizeDebugInfoImpl(); }
+
+llvm::StringRef Builder::metadataKind(Handle metadataHandle) const {
+  auto *metadata = P->get(P->Metadata, metadataHandle, ObjectKind::Metadata);
+  if (!metadata)
+    return {};
+  if (llvm::isa<llvm::DIFile>(metadata))
+    return "di_file";
+  if (llvm::isa<llvm::DICompileUnit>(metadata))
+    return "di_compile_unit";
+  if (llvm::isa<llvm::DISubroutineType>(metadata))
+    return "di_subroutine_type";
+  if (llvm::isa<llvm::DISubprogram>(metadata))
+    return "di_subprogram";
+  if (llvm::isa<llvm::DICompositeType>(metadata))
+    return "di_composite_type";
+  if (llvm::isa<llvm::DIBasicType>(metadata))
+    return "di_basic_type";
+  if (llvm::isa<llvm::DIDerivedType>(metadata))
+    return "di_derived_type";
+  if (llvm::isa<llvm::DILocalVariable>(metadata))
+    return "di_local_variable";
+  if (llvm::isa<llvm::DILexicalBlock>(metadata))
+    return "di_lexical_block";
+  if (llvm::isa<llvm::DILocation>(metadata))
+    return "di_location";
+  if (llvm::isa<llvm::DIType>(metadata))
+    return "di_type";
+  if (llvm::isa<llvm::DINode>(metadata))
+    return "di_node";
+  if (llvm::isa<llvm::MDString>(metadata))
+    return "md_string";
+  if (llvm::isa<llvm::ValueAsMetadata>(metadata))
+    return "value";
+  if (llvm::isa<llvm::MDNode>(metadata))
+    return "md_node";
+  return "metadata";
+}
+
+unsigned Builder::metadataOperandCount(Handle metadataHandle) const {
+  auto *node = llvm::dyn_cast_or_null<llvm::MDNode>(
+      P->get(P->Metadata, metadataHandle, ObjectKind::Metadata));
+  return node ? node->getNumOperands() : 0;
+}
+
+Handle Builder::metadataOperand(Handle metadataHandle, unsigned index) const {
+  auto *node = llvm::dyn_cast_or_null<llvm::MDNode>(
+      P->get(P->Metadata, metadataHandle, ObjectKind::Metadata));
+  if (!node || index >= node->getNumOperands())
+    return InvalidHandle;
+  return P->addMetadata(node->getOperand(index).get());
+}
+
+llvm::StringRef Builder::metadataStringValue(Handle metadataHandle) const {
+  auto *string = llvm::dyn_cast_or_null<llvm::MDString>(
+      P->get(P->Metadata, metadataHandle, ObjectKind::Metadata));
+  return string ? string->getString() : llvm::StringRef();
+}
+
+uint64_t Builder::metadataIntegerValue(Handle metadataHandle) const {
+  auto *value = llvm::dyn_cast_or_null<llvm::ValueAsMetadata>(
+      P->get(P->Metadata, metadataHandle, ObjectKind::Metadata));
+  auto *integer =
+      value ? llvm::dyn_cast<llvm::ConstantInt>(value->getValue()) : nullptr;
+  return integer ? integer->getZExtValue() : 0;
+}
+
+Handle Builder::instructionMetadata(Handle instructionHandle,
+                                    llvm::StringRef kind) const {
+  auto *instruction =
+      llvm::dyn_cast_or_null<llvm::Instruction>(P->value(instructionHandle));
+  if (!instruction)
+    return InvalidHandle;
+  return P->addMetadata(instruction->getMetadata(kind));
 }
 
 bool Builder::addModuleFlag(Handle metadata, llvm::StringRef name,
@@ -1335,6 +1692,7 @@ Handle Builder::freeze(Handle blockHandle, Handle valueHandle,
 }
 
 bool Builder::verify(std::string &error) {
+  finalizeDebugInfoImpl();
   llvm::raw_string_ostream stream(error);
   bool broken = llvm::verifyModule(*Module, &stream);
   stream.flush();
@@ -1342,6 +1700,7 @@ bool Builder::verify(std::string &error) {
 }
 
 std::string Builder::print() {
+  finalizeDebugInfoImpl();
   std::string text;
   llvm::raw_string_ostream stream(text);
   Module->print(stream, nullptr);
@@ -1355,6 +1714,8 @@ void Builder::setError(llvm::StringRef message) { P->setError(message); }
 void Builder::clearError() { P->Error.clear(); }
 
 std::unique_ptr<llvm::Module> Builder::takeModule() {
+  finalizeDebugInfoImpl();
+  DebugBuilder.reset();
   return std::move(Module);
 }
 
@@ -1526,6 +1887,195 @@ uint64_t pllvm_builder_named_metadata(void *opaque, const char *name,
                       llvm::StringRef(name ? name : "", nameLength),
                       llvm::ArrayRef<uint64_t>(operands, count))
                 : InvalidHandle;
+}
+
+uint64_t pllvm_builder_di_file(void *opaque, const char *filename,
+                               size_t filenameLength, const char *directory,
+                               size_t directoryLength) {
+  return opaque
+             ? static_cast<Builder *>(opaque)->diFile(
+                   llvm::StringRef(filename ? filename : "", filenameLength),
+                   llvm::StringRef(directory ? directory : "", directoryLength))
+             : InvalidHandle;
+}
+
+uint64_t pllvm_builder_di_compile_unit(
+    void *opaque, uint64_t file, const char *producer, size_t producerLength,
+    unsigned language, int isOptimized, const char *flags, size_t flagsLength,
+    unsigned runtimeVersion, unsigned emissionKind) {
+  return opaque ? static_cast<Builder *>(opaque)->diCompileUnit(
+                      file,
+                      llvm::StringRef(producer ? producer : "", producerLength),
+                      language, isOptimized != 0,
+                      llvm::StringRef(flags ? flags : "", flagsLength),
+                      runtimeVersion, emissionKind)
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_di_basic_type(void *opaque, const char *name,
+                                     size_t nameLength, uint64_t sizeInBits,
+                                     unsigned encoding, unsigned flags) {
+  return opaque ? static_cast<Builder *>(opaque)->diBasicType(
+                      llvm::StringRef(name ? name : "", nameLength), sizeInBits,
+                      encoding, flags)
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_di_subroutine_type(void *opaque, const uint64_t *types,
+                                          size_t count, unsigned flags) {
+  return opaque ? static_cast<Builder *>(opaque)->diSubroutineType(
+                      llvm::ArrayRef<uint64_t>(types, count), flags)
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_di_composite_type(void *opaque, unsigned kind,
+                                         uint64_t scope, const char *name,
+                                         size_t nameLength, uint64_t file,
+                                         unsigned line, uint64_t sizeInBits,
+                                         unsigned alignInBits, unsigned flags,
+                                         const uint64_t *elements,
+                                         size_t count) {
+  return opaque ? static_cast<Builder *>(opaque)->diCompositeType(
+                      static_cast<DICompositeTypeKind>(kind), scope,
+                      llvm::StringRef(name ? name : "", nameLength), file, line,
+                      sizeInBits, alignInBits, flags,
+                      llvm::ArrayRef<uint64_t>(elements, count))
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_di_member_type(void *opaque, uint64_t scope,
+                                      const char *name, size_t nameLength,
+                                      uint64_t file, unsigned line,
+                                      uint64_t sizeInBits, unsigned alignInBits,
+                                      uint64_t offsetInBits, unsigned flags,
+                                      uint64_t type) {
+  return opaque
+             ? static_cast<Builder *>(opaque)->diMemberType(
+                   scope, llvm::StringRef(name ? name : "", nameLength), file,
+                   line, sizeInBits, alignInBits, offsetInBits, flags, type)
+             : InvalidHandle;
+}
+
+uint64_t pllvm_builder_di_derived_type(void *opaque, unsigned kind,
+                                       uint64_t base, const char *name,
+                                       size_t nameLength, uint64_t file,
+                                       unsigned line, uint64_t sizeInBits,
+                                       unsigned alignInBits, unsigned flags,
+                                       uint64_t scope) {
+  return opaque ? static_cast<Builder *>(opaque)->diDerivedType(
+                      static_cast<DIDerivedTypeKind>(kind), base,
+                      llvm::StringRef(name ? name : "", nameLength), file, line,
+                      sizeInBits, alignInBits, flags, scope)
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_di_subprogram(
+    void *opaque, uint64_t scope, const char *name, size_t nameLength,
+    const char *linkageName, size_t linkageLength, uint64_t file, unsigned line,
+    uint64_t type, unsigned scopeLine, unsigned flags, unsigned spFlags) {
+  return opaque ? static_cast<Builder *>(opaque)->diSubprogram(
+                      scope, llvm::StringRef(name ? name : "", nameLength),
+                      llvm::StringRef(linkageName ? linkageName : "",
+                                      linkageLength),
+                      file, line, type, scopeLine, flags, spFlags)
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_di_location(void *opaque, unsigned line, unsigned column,
+                                   uint64_t scope, uint64_t inlinedAt) {
+  return opaque ? static_cast<Builder *>(opaque)->diLocation(line, column,
+                                                             scope, inlinedAt)
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_di_lexical_block(void *opaque, uint64_t scope,
+                                        uint64_t file, unsigned line,
+                                        unsigned column) {
+  return opaque ? static_cast<Builder *>(opaque)->diLexicalBlock(scope, file,
+                                                                 line, column)
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_di_local_variable(void *opaque, uint64_t scope,
+                                         const char *name, size_t nameLength,
+                                         uint64_t file, unsigned line,
+                                         uint64_t type, unsigned argNumber,
+                                         unsigned flags) {
+  return opaque ? static_cast<Builder *>(opaque)->diLocalVariable(
+                      scope, llvm::StringRef(name ? name : "", nameLength),
+                      file, line, type, argNumber, flags)
+                : InvalidHandle;
+}
+
+int pllvm_builder_attach_debug_location(void *opaque, uint64_t instruction,
+                                        uint64_t location) {
+  return opaque && static_cast<Builder *>(opaque)->attachDebugLocation(
+                       instruction, location)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_attach_subprogram(void *opaque, uint64_t function,
+                                    uint64_t subprogram) {
+  return opaque && static_cast<Builder *>(opaque)->attachSubprogram(function,
+                                                                    subprogram)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_finalize_debug_info(void *opaque) {
+  return opaque && static_cast<Builder *>(opaque)->finalizeDebugInfo() ? 1 : 0;
+}
+
+uint64_t pllvm_builder_metadata_kind(void *opaque, uint64_t metadata,
+                                     char *buffer, size_t capacity) {
+  if (!opaque)
+    return 0;
+  llvm::StringRef kind = static_cast<Builder *>(opaque)->metadataKind(metadata);
+  if (buffer && capacity)
+    std::memcpy(buffer, kind.data(), std::min(kind.size(), capacity - 1));
+  if (buffer && capacity)
+    buffer[std::min(kind.size(), capacity - 1)] = '\0';
+  return kind.size();
+}
+
+uint64_t pllvm_builder_metadata_operand_count(void *opaque, uint64_t metadata) {
+  return opaque ? static_cast<Builder *>(opaque)->metadataOperandCount(metadata)
+                : 0;
+}
+
+uint64_t pllvm_builder_metadata_operand(void *opaque, uint64_t metadata,
+                                        unsigned index) {
+  return opaque
+             ? static_cast<Builder *>(opaque)->metadataOperand(metadata, index)
+             : InvalidHandle;
+}
+
+uint64_t pllvm_builder_metadata_string_value(void *opaque, uint64_t metadata,
+                                             char *buffer, size_t capacity) {
+  if (!opaque)
+    return 0;
+  llvm::StringRef value =
+      static_cast<Builder *>(opaque)->metadataStringValue(metadata);
+  if (buffer && capacity)
+    std::memcpy(buffer, value.data(), std::min(value.size(), capacity - 1));
+  if (buffer && capacity)
+    buffer[std::min(value.size(), capacity - 1)] = '\0';
+  return value.size();
+}
+
+uint64_t pllvm_builder_metadata_int_value(void *opaque, uint64_t metadata) {
+  return opaque ? static_cast<Builder *>(opaque)->metadataIntegerValue(metadata)
+                : 0;
+}
+
+uint64_t pllvm_builder_instruction_metadata(void *opaque, uint64_t instruction,
+                                            const char *kind,
+                                            size_t kindLength) {
+  return opaque
+             ? static_cast<Builder *>(opaque)->instructionMetadata(
+                   instruction, llvm::StringRef(kind ? kind : "", kindLength))
+             : InvalidHandle;
 }
 
 uint64_t pllvm_builder_ret(void *opaque, uint64_t block, uint64_t value) {
@@ -1746,6 +2296,139 @@ uint64_t pllvm_named_metadata(const char *name, size_t nameLength,
                        llvm::StringRef(name ? name : "", nameLength),
                        llvm::ArrayRef<uint64_t>(operands, count))
                  : InvalidHandle;
+}
+
+uint64_t pllvm_di_file(const char *filename, size_t filenameLength,
+                       const char *directory, size_t directoryLength) {
+  return pllvm_builder_di_file(Builder::getCurrent(), filename, filenameLength,
+                               directory, directoryLength);
+}
+
+uint64_t pllvm_di_compile_unit(uint64_t file, const char *producer,
+                               size_t producerLength, unsigned language,
+                               int isOptimized, const char *flags,
+                               size_t flagsLength, unsigned runtimeVersion,
+                               unsigned emissionKind) {
+  return pllvm_builder_di_compile_unit(
+      Builder::getCurrent(), file, producer, producerLength, language,
+      isOptimized, flags, flagsLength, runtimeVersion, emissionKind);
+}
+
+uint64_t pllvm_di_basic_type(const char *name, size_t nameLength,
+                             uint64_t sizeInBits, unsigned encoding,
+                             unsigned flags) {
+  return pllvm_builder_di_basic_type(Builder::getCurrent(), name, nameLength,
+                                     sizeInBits, encoding, flags);
+}
+
+uint64_t pllvm_di_subroutine_type(const uint64_t *types, size_t count,
+                                  unsigned flags) {
+  return pllvm_builder_di_subroutine_type(Builder::getCurrent(), types, count,
+                                          flags);
+}
+
+uint64_t pllvm_di_composite_type(unsigned kind, uint64_t scope,
+                                 const char *name, size_t nameLength,
+                                 uint64_t file, unsigned line,
+                                 uint64_t sizeInBits, unsigned alignInBits,
+                                 unsigned flags, const uint64_t *elements,
+                                 size_t count) {
+  return pllvm_builder_di_composite_type(
+      Builder::getCurrent(), kind, scope, name, nameLength, file, line,
+      sizeInBits, alignInBits, flags, elements, count);
+}
+
+uint64_t pllvm_di_member_type(uint64_t scope, const char *name,
+                              size_t nameLength, uint64_t file, unsigned line,
+                              uint64_t sizeInBits, unsigned alignInBits,
+                              uint64_t offsetInBits, unsigned flags,
+                              uint64_t type) {
+  return pllvm_builder_di_member_type(Builder::getCurrent(), scope, name,
+                                      nameLength, file, line, sizeInBits,
+                                      alignInBits, offsetInBits, flags, type);
+}
+
+uint64_t pllvm_di_derived_type(unsigned kind, uint64_t base, const char *name,
+                               size_t nameLength, uint64_t file, unsigned line,
+                               uint64_t sizeInBits, unsigned alignInBits,
+                               unsigned flags, uint64_t scope) {
+  return pllvm_builder_di_derived_type(Builder::getCurrent(), kind, base, name,
+                                       nameLength, file, line, sizeInBits,
+                                       alignInBits, flags, scope);
+}
+
+uint64_t pllvm_di_subprogram(uint64_t scope, const char *name,
+                             size_t nameLength, const char *linkageName,
+                             size_t linkageLength, uint64_t file, unsigned line,
+                             uint64_t type, unsigned scopeLine, unsigned flags,
+                             unsigned spFlags) {
+  return pllvm_builder_di_subprogram(
+      Builder::getCurrent(), scope, name, nameLength, linkageName,
+      linkageLength, file, line, type, scopeLine, flags, spFlags);
+}
+
+uint64_t pllvm_di_location(unsigned line, unsigned column, uint64_t scope,
+                           uint64_t inlinedAt) {
+  return pllvm_builder_di_location(Builder::getCurrent(), line, column, scope,
+                                   inlinedAt);
+}
+
+uint64_t pllvm_di_lexical_block(uint64_t scope, uint64_t file, unsigned line,
+                                unsigned column) {
+  return pllvm_builder_di_lexical_block(Builder::getCurrent(), scope, file,
+                                        line, column);
+}
+
+uint64_t pllvm_di_local_variable(uint64_t scope, const char *name,
+                                 size_t nameLength, uint64_t file,
+                                 unsigned line, uint64_t type,
+                                 unsigned argNumber, unsigned flags) {
+  return pllvm_builder_di_local_variable(Builder::getCurrent(), scope, name,
+                                         nameLength, file, line, type,
+                                         argNumber, flags);
+}
+
+int pllvm_attach_debug_location(uint64_t instruction, uint64_t location) {
+  return pllvm_builder_attach_debug_location(Builder::getCurrent(), instruction,
+                                             location);
+}
+
+int pllvm_attach_subprogram(uint64_t function, uint64_t subprogram) {
+  return pllvm_builder_attach_subprogram(Builder::getCurrent(), function,
+                                         subprogram);
+}
+
+int pllvm_finalize_debug_info() {
+  return pllvm_builder_finalize_debug_info(Builder::getCurrent());
+}
+
+uint64_t pllvm_metadata_kind(uint64_t metadata, char *buffer, size_t capacity) {
+  return pllvm_builder_metadata_kind(Builder::getCurrent(), metadata, buffer,
+                                     capacity);
+}
+
+uint64_t pllvm_metadata_operand_count(uint64_t metadata) {
+  return pllvm_builder_metadata_operand_count(Builder::getCurrent(), metadata);
+}
+
+uint64_t pllvm_metadata_operand(uint64_t metadata, unsigned index) {
+  return pllvm_builder_metadata_operand(Builder::getCurrent(), metadata, index);
+}
+
+uint64_t pllvm_metadata_string_value(uint64_t metadata, char *buffer,
+                                     size_t capacity) {
+  return pllvm_builder_metadata_string_value(Builder::getCurrent(), metadata,
+                                             buffer, capacity);
+}
+
+uint64_t pllvm_metadata_int_value(uint64_t metadata) {
+  return pllvm_builder_metadata_int_value(Builder::getCurrent(), metadata);
+}
+
+uint64_t pllvm_instruction_metadata(uint64_t instruction, const char *kind,
+                                    size_t kindLength) {
+  return pllvm_builder_instruction_metadata(Builder::getCurrent(), instruction,
+                                            kind, kindLength);
 }
 
 uint64_t pllvm_ret(uint64_t block, uint64_t value) {

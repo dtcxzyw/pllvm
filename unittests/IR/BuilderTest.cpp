@@ -2,6 +2,7 @@
 #include "pllvm/IR/Builder.h"
 #include "pllvm/IR/BuilderABI.h"
 
+#include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/Instruction.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/LLVMContext.h"
@@ -204,4 +205,77 @@ TEST(Builder, MetadataAndAttributeConstructors) {
       builder.addFunctionAttribute(fn, builder.attributeString("test", "x")));
   std::string error;
   EXPECT_TRUE(builder.verify(error)) << error;
+}
+
+TEST(Builder, DebugInfoConstructorsAndAttachments) {
+  llvm::LLVMContext context;
+  Builder builder(context, "debug_info");
+  Handle i32 = builder.integerType(32);
+  Handle fnType = builder.functionType(i32, {i32});
+  Handle function = builder.function(fnType, "add");
+  Handle block = builder.block(function, "entry");
+  Handle argument = builder.parameter(block, i32, "x");
+  Handle sum = builder.add(block, argument, argument, "sum");
+  builder.ret(block, sum);
+
+  Handle file = builder.diFile("debug.pll", "/src");
+  ASSERT_NE(file, InvalidHandle);
+  Handle compileUnit =
+      builder.diCompileUnit(file, "pllvm-test", 0, false, "", 0, 1);
+  ASSERT_NE(compileUnit, InvalidHandle);
+  Handle intType = builder.diBasicType("i32", 32, DIBasicTypeEncoding::Signed);
+  ASSERT_NE(intType, InvalidHandle);
+  Handle subroutineType = builder.diSubroutineType({intType, intType});
+  ASSERT_NE(subroutineType, InvalidHandle);
+  Handle subprogram = builder.diSubprogram(
+      file, "add", "add", file, 1, subroutineType, 1, 0,
+      static_cast<unsigned>(llvm::DISubprogram::SPFlagDefinition));
+  ASSERT_NE(subprogram, InvalidHandle);
+  ASSERT_TRUE(builder.attachSubprogram(function, subprogram));
+
+  Handle location = builder.diLocation(2, 3, subprogram);
+  ASSERT_NE(location, InvalidHandle);
+  ASSERT_TRUE(builder.attachDebugLocation(sum, location));
+  EXPECT_EQ(builder.metadataKind(location), "di_location");
+  EXPECT_EQ(builder.instructionMetadata(sum, "dbg"), location);
+
+  Handle member =
+      builder.diMemberType(file, "a", file, 1, 32, 32, 0, 0, intType);
+  ASSERT_NE(member, InvalidHandle);
+  Handle pair = builder.diCompositeType(DICompositeTypeKind::Struct, file,
+                                        "Pair", file, 1, 64, 32, 0, {member});
+  ASSERT_NE(pair, InvalidHandle);
+  EXPECT_EQ(builder.metadataKind(pair), "di_composite_type");
+  EXPECT_EQ(builder.metadataOperandCount(pair) > 0, true);
+
+  Handle pointer = builder.diDerivedType(DIDerivedTypeKind::Pointer, intType,
+                                         "ptr", file, 1, 64, 64, 0, file);
+  ASSERT_NE(pointer, InvalidHandle);
+  EXPECT_EQ(builder.metadataKind(pointer), "di_derived_type");
+
+  Handle lexical = builder.diLexicalBlock(subprogram, file, 3, 1);
+  ASSERT_NE(lexical, InvalidHandle);
+  Handle local = builder.diLocalVariable(lexical, "tmp", file, 3, intType);
+  ASSERT_NE(local, InvalidHandle);
+  EXPECT_EQ(builder.metadataKind(local), "di_local_variable");
+
+  EXPECT_EQ(builder.metadataKind(file), "di_file");
+  EXPECT_EQ(builder.metadataKind(compileUnit), "di_compile_unit");
+  EXPECT_EQ(builder.metadataKind(intType), "di_basic_type");
+  EXPECT_EQ(builder.metadataKind(subroutineType), "di_subroutine_type");
+  EXPECT_EQ(builder.metadataKind(subprogram), "di_subprogram");
+
+  EXPECT_EQ(builder.diCompileUnit(InvalidHandle, "bad", 0, false, ""),
+            InvalidHandle);
+  EXPECT_FALSE(builder.lastError().empty());
+  EXPECT_EQ(builder.diLocation(1, 1, file), InvalidHandle);
+  EXPECT_FALSE(builder.lastError().empty());
+  EXPECT_FALSE(builder.attachDebugLocation(sum, file));
+  EXPECT_FALSE(builder.lastError().empty());
+
+  std::string error;
+  EXPECT_TRUE(builder.verify(error)) << error;
+  std::string text = builder.print();
+  EXPECT_NE(text.find("!llvm.dbg.cu"), std::string::npos);
+  EXPECT_NE(text.find("!DISubprogram"), std::string::npos);
 }

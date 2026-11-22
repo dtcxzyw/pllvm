@@ -11,12 +11,33 @@
 #include <memory>
 #include <string>
 
+namespace llvm {
+class DIBuilder;
+}
+
 namespace pllvm::builder {
 
 /// Opaque handles are 64-bit values. The high 32 bits identify the object
 /// family and the low 32 bits identify the slot in the builder's object store.
 using Handle = uint64_t;
 inline constexpr Handle InvalidHandle = 0;
+
+/// DWARF basic-type encodings exposed by the builder. LLVM's raw DWARF
+/// encoding values remain available through the integer overloads.
+enum class DIBasicTypeEncoding : uint32_t {
+  Signed,
+  Unsigned,
+  Float,
+  Boolean,
+  Address,
+  UTF,
+};
+
+/// Composite debug-info types the builder can construct.
+enum class DICompositeTypeKind : uint32_t { Struct, Union };
+
+/// Derived debug-info types the builder can construct.
+enum class DIDerivedTypeKind : uint32_t { Pointer, Typedef };
 
 enum class ObjectKind : uint32_t {
   Module = 1,
@@ -73,6 +94,48 @@ public:
                       Handle metadata);
   Handle namedMetadata(llvm::StringRef name, llvm::ArrayRef<Handle> operands);
   bool addModuleFlag(Handle metadata, llvm::StringRef name, unsigned behavior);
+
+  Handle diFile(llvm::StringRef filename, llvm::StringRef directory);
+  Handle diCompileUnit(Handle file, llvm::StringRef producer, unsigned language,
+                       bool isOptimized, llvm::StringRef flags,
+                       unsigned runtimeVersion = 0, unsigned emissionKind = 1);
+  Handle diBasicType(llvm::StringRef name, uint64_t sizeInBits,
+                     DIBasicTypeEncoding encoding, unsigned flags = 0);
+  Handle diBasicType(llvm::StringRef name, uint64_t sizeInBits,
+                     unsigned encoding, unsigned flags = 0);
+  Handle diSubroutineType(llvm::ArrayRef<Handle> types, unsigned flags = 0);
+  Handle diCompositeType(DICompositeTypeKind kind, Handle scope,
+                         llvm::StringRef name, Handle file, unsigned line,
+                         uint64_t sizeInBits, uint32_t alignInBits,
+                         unsigned flags, llvm::ArrayRef<Handle> elements);
+  Handle diMemberType(Handle scope, llvm::StringRef name, Handle file,
+                      unsigned line, uint64_t sizeInBits, uint32_t alignInBits,
+                      uint64_t offsetInBits, unsigned flags, Handle type);
+  Handle diDerivedType(DIDerivedTypeKind kind, Handle base,
+                       llvm::StringRef name, Handle file, unsigned line,
+                       uint64_t sizeInBits, uint32_t alignInBits,
+                       unsigned flags, Handle scope);
+  Handle diSubprogram(Handle scope, llvm::StringRef name,
+                      llvm::StringRef linkageName, Handle file, unsigned line,
+                      Handle type, unsigned scopeLine, unsigned flags = 0,
+                      unsigned spFlags = 0);
+  Handle diLocation(unsigned line, unsigned column, Handle scope,
+                    Handle inlinedAt = InvalidHandle);
+  Handle diLexicalBlock(Handle scope, Handle file, unsigned line,
+                        unsigned column);
+  Handle diLocalVariable(Handle scope, llvm::StringRef name, Handle file,
+                         unsigned line, Handle type, unsigned argNumber = 0,
+                         unsigned flags = 0);
+  bool attachDebugLocation(Handle instruction, Handle location);
+  bool attachSubprogram(Handle function, Handle subprogram);
+  bool finalizeDebugInfo();
+
+  llvm::StringRef metadataKind(Handle metadata) const;
+  unsigned metadataOperandCount(Handle metadata) const;
+  Handle metadataOperand(Handle metadata, unsigned index) const;
+  llvm::StringRef metadataStringValue(Handle metadata) const;
+  uint64_t metadataIntegerValue(Handle metadata) const;
+  Handle instructionMetadata(Handle instruction, llvm::StringRef kind) const;
   llvm::StringRef functionName(Handle function) const;
   bool eraseFunction(Handle function);
   bool isValidHandle(Handle handle) const;
@@ -168,9 +231,14 @@ public:
 
 private:
   struct Impl;
+  llvm::DIBuilder &debugBuilder();
+  bool finalizeDebugInfoImpl();
+
   std::unique_ptr<Impl> P;
   std::unique_ptr<llvm::LLVMContext> OwnedContext;
   std::unique_ptr<llvm::Module> Module;
+  std::unique_ptr<llvm::DIBuilder> DebugBuilder;
+  bool DebugInfoFinalized = false;
 };
 
 } // namespace pllvm::builder

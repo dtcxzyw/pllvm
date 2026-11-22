@@ -81,3 +81,34 @@ TEST(JIT, ReportsMissingSymbols) {
   if (!result)
     llvm::consumeError(result.takeError());
 }
+
+TEST(JIT, DebugMetadataReflectionSymbolsAreCallable) {
+  JITContext state;
+  ASSERT_NE(state.JIT, nullptr);
+  builder::Builder &builder = *state.Builder;
+  builder::Handle first = builder.metadataString("first");
+  builder::Handle second = builder.metadataString("second");
+  builder::Handle node = builder.metadataNode({first, second});
+  ASSERT_NE(node, builder::InvalidHandle);
+
+  builder::Handle i64 = builder.integerType(64);
+  builder::Handle type = builder.functionType(i64, {i64});
+  builder::Handle declaration =
+      builder.function(type, "pllvm.metadata_operand_count");
+  builder::Handle function = builder.function(type, "count_metadata");
+  builder::Handle block = builder.block(function, "entry");
+  builder::Handle argument = builder.parameter(block, i64, "handle");
+  builder::Handle call = builder.call(block, declaration, {argument});
+  builder.ret(block, call);
+
+  std::string error;
+  ASSERT_TRUE(builder.verify(error)) << error;
+  ASSERT_FALSE(state.JIT->addModule(builder.takeModule()));
+  auto result =
+      state.JIT->callInt("count_metadata", {static_cast<int64_t>(node)});
+  if (!result) {
+    ADD_FAILURE() << llvm::toString(result.takeError());
+    return;
+  }
+  EXPECT_EQ(*result, 2);
+}
