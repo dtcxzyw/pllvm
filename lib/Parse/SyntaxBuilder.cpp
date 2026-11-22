@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Parse/SyntaxBuilder.h"
 
+#include "pllvm/Parse/Lexer.h"
+#include "pllvm/Parse/Parser.h"
+
 namespace pllvm {
 
 SyntaxFragment SyntaxBuilder::collect(const TokenizedBuffer &tokens,
@@ -45,6 +48,29 @@ void SyntaxBuilder::splice(SyntaxFragment &destination,
     destination.Spellings.push_back(text);
     destination.Lines[position] = line;
   }
+}
+
+bool SyntaxBuilder::parse(SyntaxFragment &fragment,
+                          SourceManager &sourceManager, FileID file,
+                          DiagnosticEngine &diagnostics, bool functionBody) {
+  (void)file;
+  std::string text;
+  if (functionBody)
+    text = "define void @__pllvm_fragment() {\nentry:\n";
+  for (size_t i = 0; i != fragment.Spellings.size(); ++i) {
+    if (i)
+      text += ' ';
+    text += fragment.Spellings[i];
+  }
+  if (functionBody)
+    text += "\n}\n";
+  FileID fragmentFile = sourceManager.addBuffer("pllvm-fragment", text);
+  ParsedFile parsed = Parser::parse(sourceManager, fragmentFile, diagnostics);
+  if (diagnostics.hasErrors())
+    return false;
+  fragment.Parsed = std::make_shared<ParsedFile>(std::move(parsed));
+  fragment.ParsedAsFunctionBody = functionBody;
+  return true;
 }
 
 TokenizedBuffer SyntaxBuilder::materialize(SourceManager &sourceManager,

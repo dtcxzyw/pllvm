@@ -171,6 +171,7 @@ private:
                     llvm::StringRef text, uint32_t line);
   bool parseInvocation(uint32_t start, uint32_t &end,
                        llvm::SmallVector<Argument, 0> &arguments) const;
+  bool isInsideFunction(uint32_t index) const;
   void expandBody(const MacroDefinition &macro,
                   llvm::ArrayRef<Argument> arguments,
                   llvm::SmallVectorImpl<Token> &output,
@@ -188,6 +189,7 @@ private:
   llvm::DenseMap<uint64_t, std::string> MacroNames;
   llvm::DenseMap<uint64_t, uint64_t (*)(uint64_t)> MacroJitFunctions;
   llvm::SmallVector<Argument, 0> PendingArguments;
+  bool PendingInFunction = false;
   MacroJIT Jit;
   llvm::SmallVector<bool, 0> Removed;
   unsigned ExpansionCounter = 0;
@@ -324,6 +326,28 @@ void Expander::addSynthetic(llvm::SmallVectorImpl<Token> &output,
   lines[static_cast<uint32_t>(output.size() - 1)] = line;
 }
 
+bool Expander::isInsideFunction(uint32_t index) const {
+  unsigned depth = 0;
+  for (uint32_t i = index; i-- > 0;) {
+    if (at(i, TokenKind::RBrace)) {
+      ++depth;
+    } else if (at(i, TokenKind::LBrace)) {
+      if (depth != 0) {
+        --depth;
+        continue;
+      }
+      for (uint32_t j = i; j-- > 0;) {
+        if (keyword(j, "define") || keyword(j, "declare"))
+          return keyword(j, "define");
+        if (at(j, TokenKind::LBrace) || at(j, TokenKind::RBrace))
+          break;
+      }
+      return false;
+    }
+  }
+  return false;
+}
+
 bool Expander::parseInvocation(
     uint32_t start, uint32_t &end,
     llvm::SmallVector<Argument, 0> &arguments) const {
@@ -417,6 +441,9 @@ uint64_t Expander::applyJIT(uint64_t macroId) {
     }
     builder.append(fragment, output[i], spelling, lines.lookup(i));
   }
+  SyntaxBuilder parser;
+  parser.parse(fragment, const_cast<SourceManager &>(Tokens.getSourceManager()),
+               Tokens.getFileID(), Diagnostics, PendingInFunction);
   return fragmentStore().add(std::move(fragment));
 }
 

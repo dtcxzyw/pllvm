@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Parse/SyntaxBuilder.h"
+#include "pllvm/Parse/Lexer.h"
+#include "pllvm/Support/Diagnostics.h"
 #include "pllvm/Support/SourceManager.h"
 
 #include "gtest/gtest.h"
@@ -35,4 +37,27 @@ TEST(SyntaxBuilder, SpliceRenamesLocals) {
   EXPECT_EQ(destination.Spellings[0], "__fresh_%v");
   EXPECT_EQ(destination.Spellings[1], "=");
   EXPECT_EQ(destination.Lines.lookup(0), 9u);
+}
+
+TEST(SyntaxBuilder, ParsesModuleAndFunctionFragments) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  SyntaxBuilder builder;
+  FileID moduleFile = source.addBuffer("module.pll", "@g = global i32 0\n");
+  TokenizedBuffer moduleTokens =
+      Lexer::tokenize(source, moduleFile, diagnostics);
+  SyntaxFragment moduleFragment =
+      builder.collect(moduleTokens, TokenIndex(0), moduleTokens.getEofIndex());
+  ASSERT_TRUE(
+      builder.parse(moduleFragment, source, moduleFile, diagnostics, false));
+  ASSERT_NE(moduleFragment.Parsed, nullptr);
+  EXPECT_FALSE(moduleFragment.ParsedAsFunctionBody);
+
+  FileID bodyFile = source.addBuffer("body.pll", "%x = add i32 1, 2\n");
+  TokenizedBuffer bodyTokens = Lexer::tokenize(source, bodyFile, diagnostics);
+  SyntaxFragment bodyFragment =
+      builder.collect(bodyTokens, TokenIndex(0), bodyTokens.getEofIndex());
+  ASSERT_TRUE(builder.parse(bodyFragment, source, bodyFile, diagnostics, true));
+  ASSERT_NE(bodyFragment.Parsed, nullptr);
+  EXPECT_TRUE(bodyFragment.ParsedAsFunctionBody);
 }

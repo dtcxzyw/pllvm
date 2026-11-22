@@ -2,21 +2,32 @@
 #ifndef PLLVM_PARSE_SYNTAXBUILDER_H
 #define PLLVM_PARSE_SYNTAXBUILDER_H
 
+#include "pllvm/Syntax/ParseTree.h"
 #include "pllvm/Syntax/TokenizedBuffer.h"
+#include "llvm/ADT/StringRef.h"
+
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
+#include <memory>
 
 #include <string>
 
 namespace pllvm {
+
+struct ParsedFile;
+class DiagnosticEngine;
 
 /// A mutable token-level code fragment used by quote and hygienic macros.
 struct SyntaxFragment {
   llvm::SmallVector<Token, 0> Tokens;
   llvm::SmallVector<std::string, 0> Spellings;
   llvm::DenseMap<uint32_t, uint32_t> Lines;
+  /// Parsed tree for this fragment when it has been validated in a module or
+  /// function context.
+  std::shared_ptr<ParsedFile> Parsed;
+  bool ParsedAsFunctionBody = false;
 };
 
 /// Builds syntax fragments without reparsing generated text. The builder is
@@ -43,6 +54,11 @@ public:
   TokenizedBuffer materialize(SourceManager &sourceManager, FileID file,
                               SyntaxFragment fragment,
                               uint32_t eofOffset) const;
+
+  /// Parses a fragment in a module or function-body context and attaches the
+  /// resulting ParseTree. Returns false if the fragment is malformed.
+  bool parse(SyntaxFragment &fragment, SourceManager &sourceManager,
+             FileID file, DiagnosticEngine &diagnostics, bool functionBody);
 };
 
 } // namespace pllvm
