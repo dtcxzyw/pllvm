@@ -94,6 +94,13 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
   locations, notes, and fix-its where possible.
 - Fatal invariants use `llvm_unreachable`; exceptions are forbidden.
 
+### Command-line options
+
+- Maintain command-line flags in TableGen `.td` files and generate the parser
+  with `llvm-tblgen -gen-opt-parser-defs`; do not add ad hoc `cl::opt` globals.
+  Follow "Declaring a Library's Options in TableGen" in LLVM's
+  [CommandLine guide](https://github.com/llvm/llvm-project/blob/main/llvm/docs/CommandLine.md#declaring-a-librarys-options-in-tablegen).
+
 ### Testing
 
 - Use lit + FileCheck under `test/{Parse,Sema,CodeGen,Meta,Driver,Execution}`.
