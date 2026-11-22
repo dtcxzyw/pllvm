@@ -119,7 +119,9 @@ private:
   const MacroInsertion *insertionAt(TokenIndex index) const;
   TokenIndex mapInsertionToken(const MacroInsertion &insertion,
                                TokenIndex token) const;
-  bool spliceFunctionBody(const MacroInsertion &insertion);
+  bool spliceFunctionBody(const MacroInsertion &insertion, bool &inBlock,
+                          TokenIndex &blockLabel, TokenIndex &blockStart,
+                          uint32_t &blockFirstChild);
 
   NodeId addItem(NodeKind kind, TokenIndex start, TokenIndex end) {
     return addItemWithChildren(kind, start, end,
@@ -345,8 +347,9 @@ void ParserImpl::parseDeclaration(bool isDefinition) {
   body.advanceTo(blockStart);
   while (!body.isAtEnd() && body.getIndex() < bodyEnd) {
     if (const MacroInsertion *insertion = insertionAt(body.getIndex());
-        insertion && insertion->FunctionBody && inBlock &&
-        spliceFunctionBody(*insertion)) {
+        insertion && insertion->FunctionBody &&
+        spliceFunctionBody(*insertion, inBlock, blockLabel, blockStart,
+                           blockFirstChild)) {
       body.advancePast(TokenIndex(insertion->TokenEnd));
       continue;
     }
@@ -458,8 +461,11 @@ TokenIndex ParserImpl::mapInsertionToken(const MacroInsertion &insertion,
   return TokenIndex(mapped);
 }
 
-bool ParserImpl::spliceFunctionBody(const MacroInsertion &insertion) {
-  if (!insertion.Parsed)
+bool ParserImpl::spliceFunctionBody(const MacroInsertion &insertion,
+                                    bool &inBlock, TokenIndex &blockLabel,
+                                    TokenIndex &blockStart,
+                                    uint32_t &blockFirstChild) {
+  if (!insertion.Parsed || !inBlock)
     return false;
   NodeId function;
   for (NodeId item : insertion.Parsed->Items) {
@@ -472,20 +478,48 @@ bool ParserImpl::spliceFunctionBody(const MacroInsertion &insertion) {
   if (!function.isValid())
     return false;
   ChildRange blocks = insertion.Parsed->Tree.children(function);
-  if (blocks.size() != 1 || insertion.Parsed->Tree.getNodeKind(
-                                blocks.Children[0]) != NodeKind::BasicBlock)
+  if (blocks.empty())
     return false;
-  for (NodeId instruction :
-       insertion.Parsed->Tree.children(blocks.Children[0])) {
-    NodeKind kind = insertion.Parsed->Tree.getNodeKind(instruction);
-    if (kind != NodeKind::Instruction && kind != NodeKind::Terminator)
+  for (NodeId block : blocks.Children) {
+    if (insertion.Parsed->Tree.getNodeKind(block) != NodeKind::BasicBlock)
       return false;
+    for (NodeId instruction : insertion.Parsed->Tree.children(block)) {
+      NodeKind kind = insertion.Parsed->Tree.getNodeKind(instruction);
+      if (kind != NodeKind::Instruction && kind != NodeKind::Terminator)
+        return false;
+    }
   }
   auto mapToken = [&](TokenIndex token) {
     return mapInsertionToken(insertion, token);
   };
-  for (NodeId instruction : insertion.Parsed->Tree.children(blocks.Children[0]))
-    Tree.appendSubtree(insertion.Parsed->Tree, instruction, mapToken);
+  for (size_t blockIndex = 1; blockIndex < blocks.size(); ++blockIndex) {
+    TokenIndex label =
+        insertion.Parsed->Tree.getTokenIndex(blocks.Children[blockIndex]);
+    uint32_t raw = label.getRawEncoding();
+    if (raw >= insertion.ParsedToFinal.size() ||
+        insertion.ParsedToFinal[raw] == TokenIndex::InvalidIndex)
+      return false;
+  }
+
+  for (size_t blockIndex = 0; blockIndex < blocks.size(); ++blockIndex) {
+    if (blockIndex != 0) {
+      TokenIndex label =
+          insertion.Parsed->Tree.getTokenIndex(blocks.Children[blockIndex]);
+      label = mapInsertionToken(insertion, label);
+      TokenIndex previous = label.getRawEncoding() > blockStart.getRawEncoding()
+                                ? TokenIndex(label.getRawEncoding() - 1)
+                                : blockLabel;
+      if (previous < blockLabel)
+        previous = blockLabel;
+      Tree.addNode(NodeKind::BasicBlock, blockLabel, previous, blockFirstChild);
+      blockLabel = label;
+      blockStart = label;
+      blockFirstChild = static_cast<uint32_t>(Tree.size());
+    }
+    for (NodeId instruction :
+         insertion.Parsed->Tree.children(blocks.Children[blockIndex]))
+      Tree.appendSubtree(insertion.Parsed->Tree, instruction, mapToken);
+  }
   return true;
 }
 

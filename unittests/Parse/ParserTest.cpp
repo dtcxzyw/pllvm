@@ -232,3 +232,68 @@ TEST(Parser, SplicesFunctionBodyFragmentTree) {
   }
   EXPECT_TRUE(found);
 }
+
+TEST(Parser, SplicesMultiBlockFunctionBodyFragmentTree) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file = source.addBuffer(
+      "macro.pll", "macro @splice($body: code) -> code { quote { $body } }\n"
+                   "define void @f() {\n"
+                   "entry:\n"
+                   "  br label %work\n"
+                   "work:\n"
+                   "  @splice!({\n"
+                   "    %cond = icmp eq i32 0, 0\n"
+                   "    br i1 %cond, label %zero, label %nonzero\n"
+                   "  zero:\n"
+                   "    br label %end\n"
+                   "  nonzero:\n"
+                   "    br label %end\n"
+                   "  end:\n"
+                   "    %v = add i32 1, 1\n"
+                   "  })\n"
+                   "  %y = add i32 2, 2\n"
+                   "  ret void\n"
+                   "}\n");
+  TokenizedBuffer tokens = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(tokens, diagnostics);
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 1u);
+  MacroInsertion &insertion = expanded.Insertions[0];
+  ASSERT_TRUE(insertion.FunctionBody);
+  ASSERT_TRUE(insertion.Parsed);
+  unsigned blockCount = 0;
+  bool marked = false;
+  for (NodeId item : insertion.Parsed->Items) {
+    if (insertion.Parsed->Tree.getNodeKind(item) !=
+        NodeKind::FunctionDefinition)
+      continue;
+    for (NodeId block : insertion.Parsed->Tree.children(item)) {
+      ++blockCount;
+      for (NodeId instruction : insertion.Parsed->Tree.children(block)) {
+        insertion.Parsed->Tree.getNode(instruction).Flags = 60;
+        marked = true;
+      }
+    }
+  }
+  ASSERT_TRUE(marked);
+  ASSERT_EQ(blockCount, 4u);
+
+  ParsedFile parsed = Parser::parseTokens(source, std::move(expanded.Tokens),
+                                          diagnostics, expanded.Insertions);
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(parsed.Items.size(), 1u);
+  NodeId function = parsed.Items[0];
+  ASSERT_EQ(parsed.Tree.getNodeKind(function), NodeKind::FunctionDefinition);
+  unsigned splicedInstructions = 0;
+  unsigned parsedBlocks = 0;
+  for (NodeId block : parsed.Tree.children(function)) {
+    ASSERT_EQ(parsed.Tree.getNodeKind(block), NodeKind::BasicBlock);
+    ++parsedBlocks;
+    for (NodeId instruction : parsed.Tree.children(block))
+      if (parsed.Tree.getNode(instruction).Flags == 60)
+        ++splicedInstructions;
+  }
+  EXPECT_EQ(parsedBlocks, 5u);
+  EXPECT_EQ(splicedInstructions, 5u);
+}

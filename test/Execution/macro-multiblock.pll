@@ -1,0 +1,38 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; CHECK: br i1 true
+; CHECK: zero:
+; CHECK: nonzero:
+; CHECK: end:
+
+macro @splice($body: code) -> code {
+  quote {
+    $body
+  }
+}
+
+define i32 @f() {
+entry:
+  br label %work
+work:
+  @splice!({
+    %cond = icmp eq i32 0, 0
+    br i1 %cond, label %zero, label %nonzero
+  zero:
+    br label %end
+  nonzero:
+    br label %end
+  end:
+    %v = add i32 1, 1
+  })
+  %y = add i32 2, 2
+  ret i32 0
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @f()
+  ret i32 %r
+}
