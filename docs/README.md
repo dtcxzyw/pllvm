@@ -16,6 +16,7 @@ version stub.
 | Build and run a first program | [Getting started](guide/getting-started.md) |
 | Look up pllvm-specific syntax or behavior | [Language reference](language/README.md) |
 | Call C libraries or export a C API | [C interoperability](language/ffi.md) |
+| Write IR that optimizes well | [Writing fast IR](guide/performance.md) |
 | Work on the compiler | [Contributor guide](contributing/README.md) |
 
 ## How this manual is organized

@@ -94,3 +94,6 @@ required by the C header.
 Codegen and profile defaults such as `optnone` at `-O0`, `uwtable` on platforms
 that expect unwind tables, and target CPU and features are set by the build
 profile or target, not written per declaration.
+
+For the source-level checklist of facts a conventional frontend would add for
+you, see [Writing Fast IR](../guide/performance.md).

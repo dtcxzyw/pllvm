@@ -9,6 +9,7 @@ This guide is task-oriented. It assumes you know the basics of LLVM IR; the
 | Build the compiler and run a first program | [Getting started](getting-started.md) |
 | Create a package, add dependencies, and choose a build profile | [Packages](packages.md) |
 | Use the compiler and package commands | [Toolchain](toolchain.md) |
+| Write IR that optimizes well | [Writing fast IR](performance.md) |
 | Debug at the source line level | [Debugging](debugging.md) |
 | Optimize with profile-guided optimization | [Profiling](profiling.md) |
 
