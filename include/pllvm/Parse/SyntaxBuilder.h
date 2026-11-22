@@ -28,6 +28,9 @@ struct SyntaxFragment {
   /// function context.
   std::shared_ptr<ParsedFile> Parsed;
   bool ParsedAsFunctionBody = false;
+  /// Maps a token index in `Parsed` to the corresponding token in `Tokens`.
+  /// Context wrappers use `TokenIndex::InvalidIndex`.
+  llvm::SmallVector<uint32_t, 0> ParsedToRaw;
 };
 
 /// Builds syntax fragments without reparsing generated text. The builder is

@@ -82,7 +82,8 @@ itself.
 
 `quote { ... }` is a compile-time expression of meta type `code`. Its body is
 ordinary IR syntax, and evaluating it constructs the corresponding fragment
-through the builder. It never produces text and never invokes the parser again.
+through the builder. It never produces text: the syntax builder builds a token
+stream directly and parses that stream into a tree.
 
 Inside a quote, `$x` inserts a meta value into a syntactic position:
 

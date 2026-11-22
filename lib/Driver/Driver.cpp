@@ -826,9 +826,10 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   }
   TokenizedBuffer tokens = Lexer::tokenize(SourceManagerRef, file, Diagnostics);
   tokens = pruneConditionalTokens(tokens, config, Diagnostics);
-  tokens = expandHygienicMacros(tokens, Diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(tokens, Diagnostics);
   ParsedFile parsed =
-      Parser::parseTokens(SourceManagerRef, std::move(tokens), Diagnostics);
+      Parser::parseTokens(SourceManagerRef, std::move(expanded.Tokens),
+                          Diagnostics, expanded.Insertions);
   if (Diagnostics.hasErrors())
     return nullptr;
   unit.Parsed = std::make_unique<ParsedFile>(std::move(parsed));

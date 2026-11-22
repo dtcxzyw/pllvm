@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Parse/Parser.h"
+#include "pllvm/Parse/Lexer.h"
 #include "pllvm/Support/Diagnostics.h"
 #include "pllvm/Support/SourceManager.h"
 #include "pllvm/Syntax/ParseTreeDump.h"
@@ -160,4 +161,74 @@ TEST(Parser, ParsesUnExpandedMacroSyntax) {
   ParsedFile parsed = Parser::parse(source, file, diagnostics);
   EXPECT_FALSE(diagnostics.hasErrors());
   EXPECT_FALSE(parsed.Items.empty());
+}
+
+TEST(Parser, SplicesModuleFragmentTree) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file = source.addBuffer(
+      "macro.pll", "macro @decl() -> code { quote { @g = global i32 0 } }\n"
+                   "@decl!()\n");
+  TokenizedBuffer tokens = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(tokens, diagnostics);
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 1u);
+  MacroInsertion &insertion = expanded.Insertions[0];
+  ASSERT_FALSE(insertion.FunctionBody);
+  ASSERT_TRUE(insertion.Parsed);
+  ASSERT_EQ(insertion.Parsed->Items.size(), 1u);
+  insertion.Parsed->Tree.getNode(insertion.Parsed->Items[0]).Flags = 77;
+
+  ParsedFile parsed = Parser::parseTokens(source, std::move(expanded.Tokens),
+                                          diagnostics, expanded.Insertions);
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(parsed.Items.size(), 1u);
+  EXPECT_EQ(parsed.Tree.getNode(parsed.Items[0]).Flags, 77u);
+}
+
+TEST(Parser, SplicesFunctionBodyFragmentTree) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file = source.addBuffer(
+      "macro.pll", "macro @emit($body: code) -> code { quote { $body } }\n"
+                   "define void @f() {\n"
+                   "entry:\n"
+                   "  @emit!({ %x = add i32 1, 2 })\n"
+                   "  ret void\n"
+                   "}\n");
+  TokenizedBuffer tokens = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(tokens, diagnostics);
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 1u);
+  MacroInsertion &insertion = expanded.Insertions[0];
+  ASSERT_TRUE(insertion.FunctionBody);
+  ASSERT_TRUE(insertion.Parsed);
+  bool marked = false;
+  for (NodeId item : insertion.Parsed->Items) {
+    if (insertion.Parsed->Tree.getNodeKind(item) !=
+        NodeKind::FunctionDefinition)
+      continue;
+    for (NodeId block : insertion.Parsed->Tree.children(item)) {
+      for (NodeId instruction : insertion.Parsed->Tree.children(block)) {
+        insertion.Parsed->Tree.getNode(instruction).Flags = 55;
+        marked = true;
+      }
+    }
+  }
+  ASSERT_TRUE(marked);
+
+  ParsedFile parsed = Parser::parseTokens(source, std::move(expanded.Tokens),
+                                          diagnostics, expanded.Insertions);
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(parsed.Items.size(), 1u);
+  NodeId function = parsed.Items[0];
+  ASSERT_EQ(parsed.Tree.getNodeKind(function), NodeKind::FunctionDefinition);
+  bool found = false;
+  for (NodeId block : parsed.Tree.children(function)) {
+    for (NodeId instruction : parsed.Tree.children(block)) {
+      if (parsed.Tree.getNodeKind(instruction) == NodeKind::Instruction)
+        found |= parsed.Tree.getNode(instruction).Flags == 55;
+    }
+  }
+  EXPECT_TRUE(found);
 }

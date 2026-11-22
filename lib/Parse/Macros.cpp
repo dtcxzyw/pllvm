@@ -142,7 +142,7 @@ public:
   Expander(const TokenizedBuffer &tokens, DiagnosticEngine &diagnostics)
       : Tokens(tokens), Diagnostics(diagnostics) {}
 
-  TokenizedBuffer run();
+  ExpandedTokens run();
   bool didExpand() const { return DidExpand; }
   uint64_t applyJIT(uint64_t macroId);
 
@@ -617,11 +617,12 @@ void Expander::expandBody(const MacroDefinition &macro,
   }
 }
 
-TokenizedBuffer Expander::run() {
+ExpandedTokens Expander::run() {
   collectDefinitions();
   llvm::SmallVector<Token, 0> output;
   llvm::DenseMap<uint32_t, std::string> synthetic;
   llvm::DenseMap<uint32_t, uint32_t> lines;
+  llvm::SmallVector<MacroInsertion, 0> insertions;
   unsigned expansionLineBase = 0;
   for (uint32_t i = 0; i < Tokens.size(); ++i) {
     if (Removed[i])
@@ -640,6 +641,7 @@ TokenizedBuffer Expander::run() {
           continue;
         }
         PendingArguments = std::move(arguments);
+        PendingInFunction = isInsideFunction(i);
         auto functionIt = MacroJitFunctions.find(macro->second.JitId);
         uint64_t (*function)(uint64_t) = nullptr;
         if (functionIt == MacroJitFunctions.end()) {
@@ -660,33 +662,49 @@ TokenizedBuffer Expander::run() {
         if (fragment.Tokens.empty()) {
           expandBody(macro->second, PendingArguments, output, synthetic, lines,
                      100000000 + (++expansionLineBase) * 10000000);
-        } else if (fragment.Parsed && !fragment.ParsedAsFunctionBody) {
+        } else if (fragment.Parsed && fragment.ParsedToRaw.size() ==
+                                          fragment.Parsed->Tokens.size()) {
           const TokenizedBuffer &parsedTokens = fragment.Parsed->Tokens;
+          MacroInsertion insertion;
+          insertion.Parsed = fragment.Parsed;
+          insertion.FunctionBody = fragment.ParsedAsFunctionBody;
+          insertion.ParsedToFinal.assign(parsedTokens.size(),
+                                         TokenIndex::InvalidIndex);
           uint32_t begin = 0;
-          uint32_t end = static_cast<uint32_t>(parsedTokens.size() - 1);
+          uint32_t end = static_cast<uint32_t>(parsedTokens.size());
           if (fragment.ParsedAsFunctionBody) {
-            for (uint32_t index = 0; index + 1 < end; ++index) {
-              if (parsedTokens.getToken(TokenIndex(index)).Kind ==
-                      TokenKind::Identifier &&
-                  parsedTokens.getSpelling(TokenIndex(index)) == "entry" &&
-                  parsedTokens.getToken(TokenIndex(index + 1)).Kind ==
-                      TokenKind::Colon) {
-                begin = index + 2;
-                break;
-              }
+            begin = end;
+            uint32_t last = 0;
+            for (uint32_t index = 0; index != parsedTokens.size(); ++index) {
+              if (index >= fragment.ParsedToRaw.size() ||
+                  fragment.ParsedToRaw[index] == TokenIndex::InvalidIndex)
+                continue;
+              if (begin == end)
+                begin = index;
+              last = index;
             }
-            end = static_cast<uint32_t>(parsedTokens.size() - 2);
+            end = begin == parsedTokens.size() ? begin : last + 1;
           }
+          insertion.TokenStart = static_cast<uint32_t>(output.size());
           for (uint32_t index = begin; index < end; ++index) {
-            output.push_back(parsedTokens.getToken(TokenIndex(index)));
+            if (index >= fragment.ParsedToRaw.size())
+              continue;
+            uint32_t rawIndex = fragment.ParsedToRaw[index];
+            if (rawIndex == TokenIndex::InvalidIndex ||
+                rawIndex >= fragment.Tokens.size())
+              continue;
+            Token token = fragment.Tokens[rawIndex];
+            token.Kind = parsedTokens.getToken(TokenIndex(index)).Kind;
+            output.push_back(token);
             uint32_t position = static_cast<uint32_t>(output.size() - 1);
-            uint32_t fragmentIndex = index - begin;
-            uint32_t line = fragmentIndex < fragment.Lines.size()
-                                ? fragment.Lines.lookup(fragmentIndex)
-                                : parsedTokens.getLine(TokenIndex(index));
-            lines[position] = 100000000 + expansionLineBase * 1000 + line;
+            lines[position] = fragment.Lines.lookup(rawIndex);
             synthetic[position] =
                 parsedTokens.getSpelling(TokenIndex(index)).str();
+            insertion.ParsedToFinal[index] = position;
+          }
+          if (output.size() > insertion.TokenStart) {
+            insertion.TokenEnd = static_cast<uint32_t>(output.size() - 1);
+            insertions.push_back(std::move(insertion));
           }
           ++expansionLineBase;
         } else {
@@ -723,9 +741,11 @@ TokenizedBuffer Expander::run() {
             static_cast<uint32_t>(
                 Tokens.getSourceManager().getBuffer(Tokens.getFileID()).size()),
             0});
-  return TokenizedBuffer(const_cast<SourceManager &>(Tokens.getSourceManager()),
-                         Tokens.getFileID(), std::move(output),
-                         std::move(synthetic), std::move(lines));
+  return ExpandedTokens{
+      TokenizedBuffer(const_cast<SourceManager &>(Tokens.getSourceManager()),
+                      Tokens.getFileID(), std::move(output),
+                      std::move(synthetic), std::move(lines)),
+      std::move(insertions)};
 }
 
 uint64_t pllvmMacroApply(uint64_t macroId) {
@@ -739,20 +759,20 @@ uint64_t pllvmMacroApply(uint64_t macroId) {
 uint64_t macroJITCallCount() { return MacroJITCallCount.load(); }
 void resetMacroJITCallCount() { MacroJITCallCount.store(0); }
 
-TokenizedBuffer expandHygienicMacros(const TokenizedBuffer &tokens,
-                                     DiagnosticEngine &diagnostics) {
+ExpandedTokens expandHygienicMacros(const TokenizedBuffer &tokens,
+                                    DiagnosticEngine &diagnostics) {
   TokenizedBuffer current = tokens;
   for (unsigned pass = 0; pass != 256; ++pass) {
     Expander expander(current, diagnostics);
-    TokenizedBuffer next = expander.run();
+    ExpandedTokens next = expander.run();
     if (!expander.didExpand())
       return next;
-    current = std::move(next);
+    current = std::move(next.Tokens);
   }
   diagnostics.report(DiagnosticID::err_macro_invalid,
                      tokens.getLocation(TokenIndex(0)),
                      {"macro expansion exceeds 256 passes"});
-  return current;
+  return ExpandedTokens{std::move(current), {}};
 }
 
 } // namespace pllvm

@@ -82,9 +82,12 @@ private:
 class ParserImpl {
 public:
   ParserImpl(SourceManager &sourceManager, TokenizedBuffer tokens,
-             DiagnosticEngine &diagnostics)
+             DiagnosticEngine &diagnostics,
+             llvm::ArrayRef<MacroInsertion> insertions)
       : Tokens(std::move(tokens)), Diagnostics(diagnostics), Cursor(Tokens) {
     (void)sourceManager;
+    for (const MacroInsertion &insertion : insertions)
+      Insertions[insertion.TokenStart] = &insertion;
   }
 
   ParsedFile parse();
@@ -113,6 +116,10 @@ private:
   void parseMetaIf();
   void parseCfgGroup();
   bool isTerminator(TokenIndex start, TokenIndex end) const;
+  const MacroInsertion *insertionAt(TokenIndex index) const;
+  TokenIndex mapInsertionToken(const MacroInsertion &insertion,
+                               TokenIndex token) const;
+  bool spliceFunctionBody(const MacroInsertion &insertion);
 
   NodeId addItem(NodeKind kind, TokenIndex start, TokenIndex end) {
     return addItemWithChildren(kind, start, end,
@@ -130,6 +137,7 @@ private:
   TokenCursor Cursor;
   ParseTree Tree;
   llvm::SmallVector<NodeId, 0> Items;
+  llvm::DenseMap<uint32_t, const MacroInsertion *> Insertions;
 };
 
 bool ParserImpl::atItemStart(TokenIndex index) const {
@@ -336,6 +344,13 @@ void ParserImpl::parseDeclaration(bool isDefinition) {
   TokenCursor body(Tokens);
   body.advanceTo(blockStart);
   while (!body.isAtEnd() && body.getIndex() < bodyEnd) {
+    if (const MacroInsertion *insertion = insertionAt(body.getIndex());
+        insertion && insertion->FunctionBody && inBlock &&
+        spliceFunctionBody(*insertion)) {
+      body.advancePast(TokenIndex(insertion->TokenEnd));
+      continue;
+    }
+
     bool isLabel = body.getIndex().getRawEncoding() + 1 < Tokens.size() &&
                    (body.peek().Kind == TokenKind::Identifier ||
                     body.peek().Kind == TokenKind::String ||
@@ -427,6 +442,53 @@ bool ParserImpl::isTerminator(TokenIndex start, TokenIndex end) const {
       .Default(false);
 }
 
+const MacroInsertion *ParserImpl::insertionAt(TokenIndex index) const {
+  auto it = Insertions.find(index.getRawEncoding());
+  return it == Insertions.end() ? nullptr : it->second;
+}
+
+TokenIndex ParserImpl::mapInsertionToken(const MacroInsertion &insertion,
+                                         TokenIndex token) const {
+  uint32_t index = token.getRawEncoding();
+  if (index >= insertion.ParsedToFinal.size())
+    return token;
+  uint32_t mapped = insertion.ParsedToFinal[index];
+  if (mapped == TokenIndex::InvalidIndex)
+    return token;
+  return TokenIndex(mapped);
+}
+
+bool ParserImpl::spliceFunctionBody(const MacroInsertion &insertion) {
+  if (!insertion.Parsed)
+    return false;
+  NodeId function;
+  for (NodeId item : insertion.Parsed->Items) {
+    if (insertion.Parsed->Tree.getNodeKind(item) ==
+        NodeKind::FunctionDefinition) {
+      function = item;
+      break;
+    }
+  }
+  if (!function.isValid())
+    return false;
+  ChildRange blocks = insertion.Parsed->Tree.children(function);
+  if (blocks.size() != 1 || insertion.Parsed->Tree.getNodeKind(
+                                blocks.Children[0]) != NodeKind::BasicBlock)
+    return false;
+  for (NodeId instruction :
+       insertion.Parsed->Tree.children(blocks.Children[0])) {
+    NodeKind kind = insertion.Parsed->Tree.getNodeKind(instruction);
+    if (kind != NodeKind::Instruction && kind != NodeKind::Terminator)
+      return false;
+  }
+  auto mapToken = [&](TokenIndex token) {
+    return mapInsertionToken(insertion, token);
+  };
+  for (NodeId instruction : insertion.Parsed->Tree.children(blocks.Children[0]))
+    Tree.appendSubtree(insertion.Parsed->Tree, instruction, mapToken);
+  return true;
+}
+
 void ParserImpl::parseMetaBody(NodeKind kind) {
   TokenIndex start = Cursor.getIndex();
   TokenIndex open = findFirstOf(TokenKind::LBrace, start);
@@ -485,6 +547,21 @@ ParsedFile ParserImpl::parse() {
     }
     if (hadAttributes && Cursor.at(TokenKind::LBrace)) {
       parseCfgGroup();
+      continue;
+    }
+
+    if (const MacroInsertion *insertion = insertionAt(Cursor.getIndex());
+        insertion && !insertion->FunctionBody && insertion->Parsed) {
+      auto mapToken = [&](TokenIndex token) {
+        return mapInsertionToken(*insertion, token);
+      };
+      for (NodeId item : insertion->Parsed->Items) {
+        NodeId copied =
+            Tree.appendSubtree(insertion->Parsed->Tree, item, mapToken);
+        if (copied.isValid())
+          Items.push_back(copied);
+      }
+      Cursor.advancePast(TokenIndex(insertion->TokenEnd));
       continue;
     }
 
@@ -607,8 +684,9 @@ ParsedFile Parser::parse(SourceManager &sourceManager, FileID file,
 
 ParsedFile Parser::parseTokens(SourceManager &sourceManager,
                                TokenizedBuffer tokens,
-                               DiagnosticEngine &diagnostics) {
-  ParserImpl parser(sourceManager, std::move(tokens), diagnostics);
+                               DiagnosticEngine &diagnostics,
+                               llvm::ArrayRef<MacroInsertion> insertions) {
+  ParserImpl parser(sourceManager, std::move(tokens), diagnostics, insertions);
   return parser.parse();
 }
 

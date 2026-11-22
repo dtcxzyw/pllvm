@@ -22,12 +22,13 @@ TEST(Macros, ExpandsAndRenamesLocalBindings) {
       "}\n");
   TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
   resetMacroJITCallCount();
-  TokenizedBuffer expanded = expandHygienicMacros(lexed, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
   EXPECT_FALSE(diagnostics.hasErrors());
+  EXPECT_FALSE(expanded.Insertions.empty());
   unsigned addCount = 0;
-  for (TokenIndex i(0); i.getRawEncoding() < expanded.size();
+  for (TokenIndex i(0); i.getRawEncoding() < expanded.Tokens.size();
        i = TokenIndex(i.getRawEncoding() + 1)) {
-    if (expanded.getSpelling(i) == "add")
+    if (expanded.Tokens.getSpelling(i) == "add")
       ++addCount;
   }
   EXPECT_EQ(addCount, 2u);
