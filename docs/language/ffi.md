@@ -34,15 +34,16 @@ convention; other conventions are explicit. Scalars, pointers, and variadics map
 directly to C. C++ ABI, exceptions, and C++ name mangling are out of scope.
 
 Hand-written declarations are an escape hatch, not the normal C boundary. They
-are not validated against a C header, so the user owns the ABI contract. Use
+are not validated against a C header, so the user owns ABI correctness. Use
 `importC` for C headers and `#[c_*]` for exported C APIs. If a C function needs
 different behavior, keep its generated declaration at the boundary and write a
 pllvm wrapper behind it instead of changing ABI attributes by hand.
 
-ABI attributes are target-specific. The same C prototype can require different
-`signext` or `zeroext` lowering on different targets. `importC` derives them for
-the selected target. A cross-target hand-written declaration must use
-`#[cfg(...)]` or, preferably, be replaced by `importC`.
+Extension attributes are target-specific. The same C prototype can require
+different `signext` or `zeroext` lowering on different targets. `importC`
+derives them from the selected target's C ABI and applies them to declarations
+and calls. A cross-target hand-written declaration may need `#[cfg(...)]` or,
+preferably, `importC`.
 
 ## Importing C headers
 
@@ -75,7 +76,8 @@ typedefs, structs, unions, enums, target-width integer types, and simple
 object-like integer, character, and string macros. Struct layout, padding,
 alignment, unions, and bitfields come from clang's record layout. Declarations
 are lowered with clang's target ABI information, so `sret`, `byval`, `signext`,
-`zeroext`, alignment, and varargs match the C header. Function-like macros and
+`zeroext`, alignment, and varargs match the C header. Calls to imported
+functions apply the imported extension attributes. Function-like macros and
 macros that cannot be evaluated are skipped with a diagnostic.
 
 Include paths and defines come from the package `[c]` section or the compiler's
