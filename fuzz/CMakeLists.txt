@@ -3,13 +3,21 @@ if(NOT PLLVM_ENABLE_FUZZERS)
 endif()
 
 set(FUZZ_SOURCES
+  FuzzBuilder.cpp
   FuzzLexer.cpp
-  FuzzParser.cpp)
+  FuzzParser.cpp
+  FuzzSema.cpp)
 
 foreach(source ${FUZZ_SOURCES})
   get_filename_component(name ${source} NAME_WE)
   add_executable(${name} ${source})
-  target_link_libraries(${name} PRIVATE pllvmParse pllvmSyntax pllvmSupport)
+  if(name STREQUAL "FuzzSema")
+    target_link_libraries(${name} PRIVATE pllvmSema)
+  elseif(name STREQUAL "FuzzBuilder")
+    target_link_libraries(${name} PRIVATE pllvmIR)
+  else()
+    target_link_libraries(${name} PRIVATE pllvmParse pllvmSyntax pllvmSupport)
+  endif()
   target_compile_options(${name} PRIVATE -fsanitize=fuzzer,address)
   target_link_options(${name} PRIVATE -fsanitize=fuzzer,address)
 endforeach()
