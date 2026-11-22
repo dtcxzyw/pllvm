@@ -10,7 +10,7 @@ covers the additions and the placement rules.
 
 | Construct | Notation |
 |---|---|
-| Compile-time value | `$x` |
+| Meta value | `$x` |
 | Template definition | `template define ...` |
 | Template instantiation | `@name<i32>` |
 | Hygienic macro definition | `macro @name(...) -> code { ... }` |
@@ -40,7 +40,7 @@ entry:
 Hygienic macros are compile-time functions that return code:
 
 ```llvm
-macro @twice(%body: code) -> code {
+macro @twice($body: code) -> code {
   quote {
     $body
     $body
@@ -67,12 +67,27 @@ entry:
 `meta define` declares a compile-time function used by constants, assertions,
 configuration, and other meta code.
 
-## Compile-time values
+## Meta values and SSA
 
-`$name` refers to a compile-time value. The sigil never appears in generated IR.
-Compile-time scalars use LLVM integer and floating-point types. `str` and
-`list<T>` are compile-time-only convenience types; `"..."` and `[...]` are their
-literals. Runtime string constants keep LLVM's `c"..."` spelling.
+`%name` is an ordinary SSA value in the function currently being defined or
+executed. The function may be a runtime function, a JIT-compiled `meta`
+function, or a `proc_macro` function. Inside `quote`, `%name` is an SSA value
+in the generated fragment.
+
+`$name` is a meta value: an opaque compiler handle, a compile-time constant, a
+template value parameter, a macro or proc-macro parameter, or a quote splice. A
+meta-typed parameter is declared with `$`; an ordinary parameter uses `%`.
+`$name` never appears in generated IR.
+
+A procedural macro body therefore uses `%` for its own scalar and control-flow
+SSA, and `$` for handles to the IR it builds. `$sum` is a `value` handle to a
+generated instruction; it is not that instruction's runtime SSA name. If the
+macro needs a loop counter, that counter is `%i`, not `$i`.
+
+Compile-time scalars that enter the meta layer use LLVM integer and
+floating-point types. `str` and `list<T>` are compile-time-only convenience
+types; `"..."` and `[...]` are their literals. Runtime string constants keep
+LLVM's `c"..."` spelling.
 
 Compile-time handles name compiler objects: `type`, `symbol`, `code`, `module`,
 `function`, `global`, `block`, `value`, `attribute`, and `metadata`. They are
@@ -154,4 +169,4 @@ contents.
 - `[` in meta expression context starts a list literal; `[N x T]` in type
   context is an array type.
 - `quote` is a keyword only in meta expression contexts.
-- `$` always introduces a compile-time value and never appears in runtime IR.
+- `$` always introduces a meta value and never appears in generated IR.

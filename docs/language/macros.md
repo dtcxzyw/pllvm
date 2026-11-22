@@ -11,7 +11,7 @@ A hygienic macro is a compile-time function over `code`, `type`, and `symbol`
 values that returns `code`.
 
 ```llvm
-macro @twice(%body: code) -> code {
+macro @twice($body: code) -> code {
   quote {
     $body
     $body
@@ -66,6 +66,18 @@ functions, globals, types, constants, blocks, instructions, attributes, and
 metadata. Handles are opaque, compiler-owned, and valid until the object is
 erased. The current module is available through `@pllvm.current_module()`.
 
+The sigil distinguishes value categories, not phases. `%name` is an ordinary
+SSA value in the function currently being defined or executed; in a proc macro
+that is the compiler-side macro function. `$name` is a meta value: a builder
+handle, a `type`/`symbol`/`code`, a constant, a macro parameter, or a splice.
+`$sum` is a `value` handle to the generated `add`; the generated function
+receives its own runtime SSA name. A loop counter or scalar computation in the
+macro is `%i`, not `$i`.
+
+Inside a quote, `%name` is runtime code to emit and `$name` splices a meta
+value. The quote boundary is what changes the meaning of `%`, not the sigil
+itself.
+
 ## Quote and splice
 
 `quote { ... }` is a compile-time expression of meta type `code`. Its body is
@@ -90,7 +102,8 @@ function that returns `code` and splice the result.
 constants, static assertions, or configuration predicates must be pure: they may
 use constants, LLVM scalar and aggregate operations, and calls to other pure
 meta functions. They may not call builder intrinsics, inspect the module,
-perform I/O, or mutate compiler state.
+perform I/O, or mutate compiler state. Ordinary SSA computations inside a meta
+function use `%`; meta values use `$`.
 
 ```llvm
 meta define i64 @page_size() {

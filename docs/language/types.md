@@ -8,12 +8,13 @@ and their semantics; pllvm adds no runtime types.
 
 ## Meta types
 
-Compile-time values have a separate, small type system:
+Meta values have a separate, small type system:
 
 - Opaque handles: `type`, `symbol`, `code`, `module`, `function`, `global`,
   `block`, `value`, `attribute`, `metadata`.
-- Compile-time scalars: LLVM integer and floating-point types, written with the
-  `$` sigil.
+- Compile-time scalars: LLVM integer and floating-point types. A scalar that
+  enters the meta layer, such as a template argument, named constant, or macro
+  argument, uses `$`; a scalar computed by a meta function's own SSA uses `%`.
 - `str`: a UTF-8 byte string with an explicit length.
 - `list<T>`: an immutable compile-time sequence of `T`.
 
