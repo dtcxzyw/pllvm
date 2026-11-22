@@ -1,0 +1,153 @@
+# Types, Constants, and Assertions
+
+## Runtime types
+
+Runtime types are exactly LLVM IR types: `void`, `iN`, the floating-point types
+(`half`, `bfloat`, `float`, `double`, `fp128`, `x86_fp80`, `ppc_fp128`), `ptr`,
+arrays, vectors, structs, function types, `label`, `token`, and `metadata`.
+
+pllvm adds no runtime types and changes none of their semantics. Named types use
+LLVM's spelling:
+
+```llvm
+%Pair = type { i32, i64 }
+@items = global [4 x %Pair] zeroinitializer
+```
+
+## Meta types
+
+Compile-time values have a separate, small type system:
+
+- Opaque handles: `type`, `symbol`, `code`, `module`, `function`, `global`,
+  `block`, `value`, `attribute`, `metadata`.
+- Compile-time scalars: LLVM integer and floating-point types, written with the
+  `$` sigil.
+- `str`: a UTF-8 byte string with an explicit length.
+- `list<T>`: an immutable compile-time sequence of `T`.
+
+`str` and `list<T>` exist because the builder API needs names and arrays of
+types, values, and blocks. They never appear in generated IR. There are no
+user-defined meta types and no `map`; meta code can use LLVM aggregates or
+lists when it needs lookup structures.
+
+## Template parameter types
+
+A template parameter is either a type parameter or a value parameter.
+
+- Value parameters have a declared type: `iN`, a scalar floating-point type, or
+  `str`.
+- Integer value parameters accept integer constant expressions and are
+  range-checked against `iN`.
+- Floating-point value parameters accept decimal literals or `0x...` bit
+  patterns. Identity is the resulting bit pattern, so `0.0` and `-0.0` differ
+  and NaN payloads are preserved.
+- String value parameters accept string literals or `str` constants. Identity
+  is the exact UTF-8 byte sequence.
+- Pointer, aggregate, and list constants are not value parameters.
+
+Type parameters may carry one of the built-in constraints:
+
+| Constraint | Accepts |
+|---|---|
+| `any` | any type; the default |
+| `integer` | `iN` for any `N` |
+| `float` | any LLVM floating-point type |
+| `ptr` | `ptr` in any address space |
+| `numeric` | integer or floating-point |
+| `scalar` | numeric or pointer |
+| `vector` | vector with integer, float, or pointer elements |
+| `aggregate` | array or struct, literal or named |
+| `sized` | any sized type; excludes `void`, `label`, `token`, `metadata`, function types, and opaque structs |
+
+Constraints are checked before monomorphization. There are no user-defined
+traits, methods, associated types, or constraint expressions. The body is
+checked after substitution at each instantiation; a constraint gates the
+argument but does not prove the body's operations.
+
+## Named constants
+
+`const` defines an immutable compile-time value. It has no storage and no
+address, and it is erased before code generation.
+
+```llvm
+const $PAGE_SIZE  = i64 4096
+const $MASK       = i32 0xFF
+const $GREETING   = str "hello"
+const $TYPES      = [i32, i64]
+
+@buffer = global [ $PAGE_SIZE x i8 ] zeroinitializer
+
+define i32 @mask(i32 %x) {
+entry:
+  %r = and i32 %x, $MASK
+  ret i32 %r
+}
+```
+
+Constants may appear at module level or inside a function or block. Scope is
+lexical, a definition must precede its use, and inner definitions shadow outer
+ones.
+
+Initializers may be literals, aggregates of literals, references to other
+constants, simple integer expressions, calls to pure meta functions, or an
+inline meta block. The integer expression language supports arbitrary-precision
+`+`, `-`, `*`, `/`, `%`, shifts, and bitwise operators. It has no overflow or
+wrapping during evaluation; the final value is checked against the declared
+type. Division by zero and negative shift counts are errors.
+
+Complex constants use pure meta code:
+
+```llvm
+meta define i64 @page_size() {
+entry:
+  %a = mul i64 4, 1024
+  %b = add i64 %a, 16
+  ret i64 %b
+}
+
+const $PAGE_SIZE = i64 @page_size()
+```
+
+A pure meta block or function may use constants, LLVM scalar and aggregate
+operations, and calls to other pure meta functions. It may not call builder
+intrinsics, inspect the module, perform I/O, or mutate compiler state. The call
+graph is evaluated lazily with memoization and cycle detection.
+
+Addressable constants remain LLVM globals:
+
+```llvm
+@answer = constant i32 42
+```
+
+## Static assertions
+
+`static_assert` is a compile-time check that emits no runtime code:
+
+```llvm
+static_assert <condition>, "message"
+```
+
+The condition is one of:
+
+- A call to a pure `meta define i1` function or a built-in predicate.
+- A configuration predicate: `cfg(name)`, `llvm_version >= N`,
+  `target_arch = "..."`, `target_os = "..."`, `target_env = "..."`,
+  `target_pointer_width = "..."`, `target_feature = "..."`, optionally
+  negated with `!`.
+- An integer comparison over constant expressions: `==`, `!=`, `<`, `<=`,
+  `>`, `>=`.
+
+Examples:
+
+```llvm
+static_assert cfg(fast_path), "fast path must be enabled"
+static_assert target_pointer_width = "64", "requires a 64-bit target"
+static_assert $PAGE_SIZE >= 4096, "page size is too small"
+static_assert @pllvm.meta.size_is(i32, 4), "i32 must be 4 bytes"
+```
+
+Module-level assertions are checked after conditional pruning. Assertions inside
+templates are checked per instantiation after substitution. A failure reports
+the message, source location, and template arguments. There are no `&&` or `||`
+operators in assertion conditions; write separate assertions or a pure meta
+function.

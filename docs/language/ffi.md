@@ -1,0 +1,191 @@
+# C Interoperability
+
+pllvm has no runtime and no standard library. Runtime services come from libc or
+the platform through the C ABI. The clang driver supplies libc, startup files,
+platform libraries, and the target ABI.
+
+There is no separate FFI layer and no name mangling for user symbols. A
+hand-written declaration, an `importC` declaration, and an exported definition
+all bind directly to the C ABI.
+
+## Hand-written declarations
+
+The simplest interface is an ordinary LLVM declaration:
+
+```llvm
+declare ptr @malloc(i64)
+declare void @free(ptr)
+declare i32 @puts(ptr)
+
+@msg = private unnamed_addr constant [6 x i8] c"hello\0A"
+
+define i32 @main() {
+entry:
+  %p = call ptr @malloc(i64 16)
+  %r = call i32 @puts(ptr @msg)
+  call void @free(ptr %p)
+  ret i32 0
+}
+```
+
+User-written symbols keep their exact names, so `@puts` is the C symbol `puts`
+and `@main` is the entry point. The default calling convention is the C calling
+convention; other conventions are explicit. Scalars, pointers, and variadics map
+directly to C. C++ ABI, exceptions, and C++ name mangling are out of scope.
+
+## Importing C headers
+
+`importC` parses C headers with libclang and lowers declarations with clang's
+target ABI information:
+
+```llvm
+importC "stdio.h" as stdio
+importC ["string.h", "stdlib.h"] as libc
+
+@fmt = private unnamed_addr constant [4 x i8] c"%d\0A\00"
+
+define i32 @main() {
+entry:
+  %p = call ptr @libc.malloc(i64 16)
+  %r = call i32 @stdio.printf(ptr @fmt, i32 42)
+  call void @libc.free(ptr %p)
+  ret i32 0
+}
+```
+
+`importC "header" as name` imports one header;
+`importC [headers] as name` imports several into one namespace. `as` is
+required, and the binding is a compile-time namespace with no runtime symbol.
+Access uses the same qualification as modules: `@name.func`, `%name.Type`,
+`$name.CONST`.
+
+The namespace exposes function and global declarations with exact C names,
+typedefs, structs, unions, enums, target-width integer types, and simple
+object-like integer, character, and string macros. Struct layout, padding,
+alignment, unions, and bitfields come from clang's record layout. Function-like
+macros and macros that cannot be evaluated are skipped with a diagnostic.
+
+Include paths and defines come from the package `[c]` section or the compiler's
+`--c-include` and `--c-define` flags. Importing a header does not link a
+library; link flags belong in the package manifest or profile. Results are
+cached by header set, include paths, defines, target, C standard, and compiler
+version. `importC` does not participate in the module import graph.
+
+## Exporting a C API
+
+A C API is declared in pllvm with `#[c_*]` attributes. The compiler validates
+the annotations and generates the header; the header is not maintained by hand.
+
+```llvm
+#[c_header("mylib.h")]
+#[c_include("<stdint.h>")]
+
+#[c_struct("Pair", { a: u32, b: u32 })]
+%Pair = type { i32, i32 }
+
+#[c_typedef("handle_t", ptr)]
+%handle = type ptr
+
+#[c_export]
+define i32 @add(i32 %a, i32 %b) {
+entry:
+  %r = add i32 %a, %b
+  ret i32 %r
+}
+
+#[c_export]
+define %Pair @make_pair(i32 %a, i32 %b) {
+entry:
+  %p = insertvalue %Pair undef, i32 %a, 0
+  %q = insertvalue %Pair %p, i32 %b, 1
+  ret %Pair %q
+}
+
+#[c_global]
+@counter = global i32 0
+```
+
+Generated `mylib.h`:
+
+```c
+#ifndef MYLIB_H
+#define MYLIB_H
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct Pair { uint32_t a; uint32_t b; } Pair;
+typedef void *handle_t;
+
+int32_t add(int32_t a, int32_t b);
+Pair make_pair(int32_t a, int32_t b);
+extern int32_t counter;
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+```
+
+Annotations:
+
+| Annotation | Meaning |
+|---|---|
+| `#[c_header("name.h")]` | Output header name; at most one per module. Default is `<module>.h`. |
+| `#[c_include("...")]` | Extra include line in the generated header. |
+| `#[c_struct("Name", { field: ctype, ... })]` | C struct for a named LLVM type. |
+| `#[c_union("Name", { ... })]` | C union; size and alignment are validated. |
+| `#[c_enum("Name", { A = 0, ... })]` | C enum; values and underlying type are validated. |
+| `#[c_typedef("Name", ctype)]` | C typedef for a named LLVM type. |
+| `#[c_export]` / `#[c_export("name")]` | Function belongs to the C API. |
+| `#[c_global]` / `#[c_global("name")]` | Global belongs to the C API. |
+
+C type syntax inside annotations includes `i8`..`i64`, `u8`..`u64`, `char`,
+`uchar`, `f32`, `f64`, `bool`, `usize`, `isize`, `void`, `ptr`, `ptr<T>`,
+`[N x T]`, `%Name`, and bitfields as `field: ctype @ bits`.
+
+`#[c_export]` uses the natural LLVM signature and derives the C prototype.
+When the natural signature differs from the C ABI, the compiler generates a
+C-ABI wrapper; simple scalar and pointer functions are exported directly.
+Struct and union layouts are computed with clang's target ABI and checked
+against the LLVM data layout. Templates and internal functions cannot be
+exported directly; wrap them in a concrete function.
+
+## The bundled libc package
+
+The toolchain ships `pllvm.libc`, an opt-in, declarations-only subset of libc
+organized by C header or area. It adds no wrappers and keeps exact C symbol
+names.
+
+- `pllvm.libc.string` provides `memmove`, `memset`, `memcmp`, and `memchr`.
+  `memcpy` is excluded because overlap is undefined, and there are no `str*`
+  functions.
+- `pllvm.libc.stdlib` provides `malloc`, `calloc`, `realloc`, `free`, `exit`,
+  `abort`, and `abs`/`labs`/`llabs`.
+- `pllvm.libc.stdio` provides `fread`, `fwrite`, `fflush`, `fclose`, `feof`,
+  `ferror`, `fputc`, `putchar`, and the standard streams.
+- `pllvm.libc.math` provides scalar math functions such as `sqrt`, `sin`,
+  `cos`, `pow`, `floor`, `fabs`, and `copysign`.
+- `pllvm.libc.time` provides `time`, `clock`, `difftime`, and related types.
+- `pllvm.libc.errno` provides platform-selected errno access.
+- `pllvm.libc.posix` provides `read`, `write`, `pread`, `pwrite`, `readv`,
+  `writev`, `close`, `lseek`, `dup`, `dup2`, `pipe`, `getpid`, and
+  `nanosleep`.
+
+"Safe" means no NUL-terminated string scanning, no unbounded reads or writes,
+no variadic format strings, and no hidden type assumptions. It does not mean
+memory-safe against invalid pointers; callers still handle null checks, buffer
+sizes, file descriptors, errno, and return values. Excluded APIs are absent; a
+user who needs one writes a `declare` outside the package.
+
+The package is versioned with the compiler and selected with `#[cfg]` for
+platform-specific declarations. Freestanding targets do not provide it.
+
+## Compile-time helpers
+
+`pllvm.meta` ships with the toolchain and is compile-time only. It provides
+builder wrappers, reflection over types and IR objects, diagnostic helpers, and
+code-generation utilities. It is written in pllvm, compiled by the same
+compiler, and never linked into a runtime program. Users may replace or extend
+it with their own meta packages.

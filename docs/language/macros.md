@@ -1,0 +1,131 @@
+# Macros and Compile-Time Code
+
+pllvm has two macro mechanisms and a shared compile-time builder. Templates
+cover typed parameterized definitions; macros cover code transformation and
+direct IR construction. All three run at compile time and are erased from the
+runtime program.
+
+## Hygienic macros
+
+A hygienic macro is a compile-time function over `code`, `type`, and `symbol`
+values that returns `code`.
+
+```llvm
+macro @twice(%body: code) -> code {
+  quote {
+    $body
+    $body
+  }
+}
+
+define void @call_twice() {
+entry:
+  @twice!({
+    call void @g()
+  })
+  ret void
+}
+```
+
+Expansion rules:
+
+- The macro body is JIT-compiled and executed during the macro-expansion phase.
+- Its result replaces the invocation before type checking.
+- Names introduced by the quote are fresh at every evaluation.
+- Bindings inside a spliced `code` value keep their original identity; splicing
+  the same fragment twice produces two independent copies.
+- There is no implicit capture between the quote and the invocation site.
+- There is no pattern matching and no syntax-rule language.
+
+## Procedural macros
+
+A procedural macro is a compile-time function that calls builder intrinsics and
+constructs IR objects directly. It never returns tokens and nothing is
+reparsed.
+
+```llvm
+proc_macro define void @gen_add(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.add($bb, $a, $b, "sum")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+
+@gen_add!(type i32, symbol @add_i32)
+```
+
+Procedural macros use the function-like invocation `@name!(...)` only. There are
+no attribute or derive forms. Builder intrinsics mirror LLVM IR: modules,
+functions, globals, types, constants, blocks, instructions, attributes, and
+metadata. Handles are opaque, compiler-owned, and valid until the object is
+erased. The current module is available through `@pllvm.current_module()`.
+
+## Quote and splice
+
+`quote { ... }` is a compile-time expression of meta type `code`. Its body is
+ordinary IR syntax, and evaluating it constructs the corresponding fragment
+through the builder. It never produces text and never invokes the parser again.
+
+Inside a quote, `$x` inserts a meta value into a syntactic position:
+
+- `type` in any type position;
+- `symbol` in a global, function, block, or attribute-name position;
+- `code` where an item, block, or instruction sequence is expected;
+- `value` as an operand;
+- integer or floating-point values as constants or literal parameters.
+
+The splice context determines the expected fragment kind. A mismatch is a
+compile-time error. Quotes do not nest; a meta function may call another meta
+function that returns `code` and splice the result.
+
+## Meta functions
+
+`meta define` declares a compile-time function. Meta functions used in
+constants, static assertions, or configuration predicates must be pure: they may
+use constants, LLVM scalar and aggregate operations, and calls to other pure
+meta functions. They may not call builder intrinsics, inspect the module,
+perform I/O, or mutate compiler state.
+
+```llvm
+meta define i64 @page_size() {
+entry:
+  %a = mul i64 4, 1024
+  %b = add i64 %a, 16
+  ret i64 %b
+}
+
+const $PAGE_SIZE = i64 @page_size()
+```
+
+Configuration functions are pure `meta define i1` functions used by `meta if`.
+They may use configuration predicates, scalar operations, and calls to other
+config functions.
+
+## Expansion order
+
+1. Parse the source, including both branches of conditional compilation.
+2. Evaluate configuration predicates and prune `meta if` branches.
+3. Expand hygienic macros.
+4. Resolve names, check types, instantiate templates, and monomorphize.
+5. Execute procedural macros and construct the module.
+6. Verify the module and hand it to clang.
+
+The order is fixed. Hygienic macros see syntax before type checking; procedural
+macros see a checked module and mutate it through the builder.
+
+## Builder and errors
+
+Builder operations are declared as `@pllvm.*` external functions and are
+available only during compile-time execution. Handles cross the JIT boundary as
+opaque pointers. Strings are passed as pointer plus length; arrays as pointer
+plus count. Operations that can fail return `i1` and report a diagnostic through
+`@pllvm.error`; structural errors are caught by `@pllvm.verify_module`.
+
+A failed meta execution fails the compilation. There is no silent fallback, and
+the compiler verifies every generated module before code generation.

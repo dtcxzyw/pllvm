@@ -2,6 +2,9 @@
 
 Portable llvm IR as a general purpose programming language
 
+The language manual is in [docs/](docs/README.md). The compiler is under active
+development; the manual describes the intended language and toolchain.
+
 ## Development setup
 
 ```sh
