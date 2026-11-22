@@ -157,3 +157,28 @@ def test_git_dependency_monorepo_path(tmp_path):
     )
     assert resolved == root / "vendor" / "util" / "pkgs" / "util"
     assert (resolved / "pllvm.toml").exists()
+
+
+def test_git_revision_resolves_tags_and_branches(tmp_path):
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True,
+                   capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"],
+                   cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo,
+                   check=True)
+    (repo / "README").write_text("one\n")
+    subprocess.run(["git", "add", "README"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "one"], cwd=repo, check=True,
+                   capture_output=True)
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, check=True,
+        capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "tag", "v1"], cwd=repo, check=True)
+    subprocess.run(["git", "branch", "stable"], cwd=repo, check=True)
+
+    assert cli.git_revision(str(repo), "v1") == commit
+    assert cli.git_revision(str(repo), "stable") == commit

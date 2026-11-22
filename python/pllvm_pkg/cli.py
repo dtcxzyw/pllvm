@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import tomlkit
@@ -360,29 +362,75 @@ def run_build_script(script: Path, context: BuildContext) -> None:
     build_function(context)
 
 
+class BuildState:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.built: set[Path] = set()
+        self.building: dict[Path, threading.Event] = {}
+        self.failed: dict[Path, BaseException] = {}
+        self.packages: dict[str, Path] = {}
+
+
 def command_build(args: argparse.Namespace) -> int:
     root_override = getattr(args, "root", None)
     start = Path(root_override) if root_override else Path.cwd()
-    manifest_path = find_manifest(start)
-    root = manifest_path.parent
+    root = find_manifest(start).parent
     stack = tuple(getattr(args, "build_stack", ()))
     if root in stack:
         raise SystemExit(f"pllvm: dependency cycle at '{root}'")
-    built_roots = getattr(args, "built_roots", set())
-    if root in built_roots:
+    state = getattr(args, "build_state", None)
+    if state is None:
+        state = BuildState()
+    with state.lock:
+        if root in state.built:
+            return 0
+        event = state.building.get(root)
+        if event is None:
+            event = threading.Event()
+            state.building[root] = event
+            owner = True
+        else:
+            owner = False
+    if not owner:
+        event.wait()
+        if root in state.failed:
+            failure = state.failed[root]
+            raise SystemExit(str(failure)) from failure
         return 0
-    seen_packages = getattr(args, "seen_packages", {})
+    try:
+        result = _build_package(args, state, root)
+    except BaseException as error:
+        with state.lock:
+            state.failed[root] = error
+        raise
+    finally:
+        with state.lock:
+            state.building.pop(root, None)
+            event.set()
+    if result == 0:
+        with state.lock:
+            state.built.add(root)
+    else:
+        with state.lock:
+            state.failed[root] = SystemExit(f"build failed for '{root}'")
+    return result
+
+
+def _build_package(args: argparse.Namespace, state: BuildState,
+                   root: Path) -> int:
+    manifest_path = root / MANIFEST
     document = load_manifest(manifest_path)
     validate_manifest(document, root)
     package = document.get("package", {})
     package_name = str(package.get("name", root.name))
-    previous = seen_packages.get(package_name)
-    if previous is not None and previous != root:
-        raise SystemExit(
-            f"pllvm: package '{package_name}' resolves to both "
-            f"'{previous}' and '{root}'"
-        )
-    seen_packages[package_name] = root
+    with state.lock:
+        previous = state.packages.get(package_name)
+        if previous is not None and previous != root:
+            raise SystemExit(
+                f"pllvm: package '{package_name}' resolves to both "
+                f"'{previous}' and '{root}'"
+            )
+        state.packages[package_name] = root
     requested_profile = getattr(args, "profile", None)
     if requested_profile:
         profile = str(requested_profile)
@@ -392,6 +440,7 @@ def command_build(args: argparse.Namespace) -> int:
     output_dir = root / "build" / profile
     output_dir.mkdir(parents=True, exist_ok=True)
     dependencies = document.get("dependencies", {})
+    dependency_roots: list[Path] = []
     if isinstance(dependencies, dict):
         for name, spec in dependencies.items():
             if not isinstance(spec, dict):
@@ -411,7 +460,15 @@ def command_build(args: argparse.Namespace) -> int:
                     f"pllvm: dependency '{name}' has no {MANIFEST} in "
                     f"'{dependency_root}'"
                 )
-            if dependency_root not in built_roots:
+            if dependency_root not in dependency_roots:
+                dependency_roots.append(dependency_root)
+    stack = tuple(getattr(args, "build_stack", ()))
+    jobs = getattr(args, "jobs", None) or min(32, os.cpu_count() or 1)
+    if dependency_roots:
+        with concurrent.futures.ThreadPoolExecutor(
+                max_workers=max(1, int(jobs))) as executor:
+            futures = []
+            for dependency_root in dependency_roots:
                 nested = argparse.Namespace(
                     release=args.release,
                     profile=getattr(args, "profile", None),
@@ -420,12 +477,12 @@ def command_build(args: argparse.Namespace) -> int:
                     jobs=getattr(args, "jobs", None),
                     root=dependency_root,
                     build_stack=stack + (root,),
-                    built_roots=built_roots,
-                    seen_packages=seen_packages,
+                    build_state=state,
                 )
-                if command_build(nested) != 0:
+                futures.append(executor.submit(command_build, nested))
+            for future in futures:
+                if future.result() != 0:
                     return 1
-    built_roots.add(root)
     flags = dependency_flags(document, root, profile)
     codegen = document.get("codegen", {})
     if isinstance(codegen, dict):

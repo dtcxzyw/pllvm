@@ -1,0 +1,6 @@
+; RUN: rm -rf %t && %pllvm new %t/a --lib && %pllvm new %t/b --lib && %pllvm new %t/app --lib
+; RUN: printf '\n[dependencies]\na = { path = "../a" }\nb = { path = "../b" }\n' >> %t/app/pllvm.toml
+; RUN: cd %t/app && %pllvm build -j 2
+; RUN: test -f %t/a/build/dev/a
+; RUN: test -f %t/b/build/dev/b
+; RUN: test -f %t/app/build/dev/app
