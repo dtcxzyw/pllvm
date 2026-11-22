@@ -1,0 +1,28 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; CHECK: template ok
+
+declare i32 @puts(ptr)
+
+template define T @id<T>(T %x) {
+entry:
+  ret T %x
+}
+
+define i32 @main() {
+entry:
+  %a = call i32 @id<i32>(i32 7)
+  %b = call i64 @id<i64>(i64 35)
+  %c = trunc i64 %b to i32
+  %d = add i32 %a, %c
+  %ok = icmp eq i32 %d, 42
+  br i1 %ok, label %pass, label %fail
+pass:
+  %p = getelementptr [12 x i8], ptr @msg, i64 0, i64 0
+  call i32 @puts(ptr %p)
+  ret i32 0
+fail:
+  ret i32 1
+}
+
+@msg = constant [12 x i8] c"template ok\00"

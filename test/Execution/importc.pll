@@ -1,0 +1,14 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; CHECK: importC ok
+
+importC "stdio.h" as stdio
+
+@msg = constant [11 x i8] c"importC ok\00"
+
+define i32 @main() {
+entry:
+  %p = getelementptr [11 x i8], ptr @msg, i64 0, i64 0
+  %r = call i32 @stdio.puts(ptr %p)
+  ret i32 0
+}

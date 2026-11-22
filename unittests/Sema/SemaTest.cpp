@@ -115,3 +115,80 @@ TEST(Sema, ConstantAggregatesAndNamedTypes) {
   ASSERT_TRUE(result.module.has_value());
   EXPECT_EQ(result.module->Globals.size(), 2u);
 }
+
+TEST(Sema, TemplatesMonomorphize) {
+  SemaResult result(R"(template define T @id<T>(T %x) {
+entry:
+  ret T %x
+}
+define i32 @main() {
+entry:
+  %a = call i32 @id<i32>(i32 1)
+  %b = call i64 @id<i64>(i64 2)
+  %c = trunc i64 %b to i32
+  %d = add i32 %a, %c
+  ret i32 %d
+}
+)",
+                    [] {
+                      SemaOptions options;
+                      options.ModulePath = "test";
+                      return options;
+                    }());
+  if (!result.module)
+    result.diagnostics.print(llvm::errs());
+  ASSERT_TRUE(result.module.has_value());
+  ASSERT_EQ(result.module->Functions.size(), 3u);
+  unsigned instantiations = 0;
+  for (const semir::Function &function : result.module->Functions) {
+    llvm::StringRef name = result.module->Names.get(function.Name);
+    if (name.starts_with("_pllvm_v1_")) {
+      EXPECT_EQ(function.Link, semir::Linkage::LinkOnceODR);
+      EXPECT_EQ(function.Blocks.size(), 1u);
+      ++instantiations;
+    }
+  }
+  EXPECT_EQ(instantiations, 2u);
+  EXPECT_NE(result.module->Names.get(result.module->Functions[1].Name),
+            result.module->Names.get(result.module->Functions[2].Name));
+}
+
+TEST(Sema, ConstantsAndStaticAssertions) {
+  SemaResult result(R"(const $N = i64 4096
+static_assert $N >= 4096, "too small"
+@buffer = global [ $N x i8 ] zeroinitializer
+)");
+  if (!result.module)
+    result.diagnostics.print(llvm::errs());
+  ASSERT_TRUE(result.module.has_value());
+  EXPECT_EQ(result.module->Globals.size(), 1u);
+}
+
+TEST(Sema, ProcMacroBuildsFunction) {
+  SemaResult result(R"(proc_macro define void @gen_add(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.add($bb, $a, $b, "sum")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+@gen_add!(type i32, symbol @add_i32)
+define i32 @main() {
+entry:
+  %r = call i32 @add_i32(i32 20, i32 22)
+  ret i32 %r
+}
+)");
+  if (!result.module)
+    result.diagnostics.print(llvm::errs());
+  ASSERT_TRUE(result.module.has_value());
+  ASSERT_EQ(result.module->Functions.size(), 2u);
+  EXPECT_EQ(result.module->Names.get(result.module->Functions[0].Name), "main");
+  EXPECT_EQ(result.module->Names.get(result.module->Functions[1].Name),
+            "add_i32");
+}

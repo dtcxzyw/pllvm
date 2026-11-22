@@ -1,0 +1,25 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; CHECK: macro ok
+
+declare i32 @puts(ptr)
+
+macro @twice($body: code) -> code {
+  quote {
+    $body
+    $body
+  }
+}
+
+define i32 @main() {
+entry:
+  @twice!({
+    %x = add i32 1, 1
+    %y = add i32 %x, 0
+  })
+  %p = getelementptr [9 x i8], ptr @msg, i64 0, i64 0
+  call i32 @puts(ptr %p)
+  ret i32 0
+}
+
+@msg = constant [9 x i8] c"macro ok\00"

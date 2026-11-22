@@ -1,0 +1,23 @@
+; RUN: %pllvm %s -I %S/../Inputs -o %t
+; RUN: %t
+; CHECK: imports ok
+
+import util::{add as plus}
+import util as u
+
+declare i32 @puts(ptr)
+
+define i32 @main() {
+entry:
+  %a = call i32 @plus(i32 40, i32 2)
+  %b = call i32 @u.add(i32 %a, i32 0)
+  %ok = icmp eq i32 %b, 42
+  br i1 %ok, label %pass, label %fail
+pass:
+  %p = getelementptr [11 x i8], ptr @msg, i64 0, i64 0
+  call i32 @puts(ptr %p)
+  ret i32 0
+fail:
+  ret i32 1
+}
+@msg = constant [11 x i8] c"imports ok\00"

@@ -1,0 +1,4 @@
+; RUN: rm -rf %t.pkg && %pllvm new %t.pkg/hello --bin
+; RUN: cd %t.pkg/hello && %pllvm build
+; RUN: cd %t.pkg/hello && %pllvm run | %FileCheck %s
+; CHECK: hello, world

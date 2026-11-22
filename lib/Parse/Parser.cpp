@@ -83,15 +83,14 @@ class ParserImpl {
 public:
   ParserImpl(SourceManager &sourceManager, TokenizedBuffer tokens,
              DiagnosticEngine &diagnostics)
-      : SourceManagerRef(sourceManager), Tokens(std::move(tokens)),
-        Diagnostics(diagnostics), Cursor(Tokens) {}
+      : Tokens(std::move(tokens)), Diagnostics(diagnostics), Cursor(Tokens) {
+    (void)sourceManager;
+  }
 
   ParsedFile parse();
 
 private:
-  uint32_t lineOf(TokenIndex index) const {
-    return SourceManagerRef.getLineCol(Tokens.getLocation(index)).line;
-  }
+  uint32_t lineOf(TokenIndex index) const { return Tokens.getLine(index); }
 
   bool atItemStart(TokenIndex index) const;
   void skipToNextItem();
@@ -126,7 +125,6 @@ private:
     return id;
   }
 
-  SourceManager &SourceManagerRef;
   TokenizedBuffer Tokens;
   DiagnosticEngine &Diagnostics;
   TokenCursor Cursor;
@@ -557,6 +555,11 @@ ParsedFile ParserImpl::parse() {
     }
     if (Cursor.atKeyword("fastmath_default")) {
       parseSimpleItem(NodeKind::ModuleItem);
+      continue;
+    }
+    if (Cursor.at(TokenKind::GlobalName) &&
+        Cursor.peek(1).Kind == TokenKind::Exclaim) {
+      parseSimpleItem(NodeKind::MetaItem);
       continue;
     }
 

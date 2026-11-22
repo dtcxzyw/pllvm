@@ -6,4 +6,7 @@ config.pllvm_clang = "@PLLVM_CLANG_EXECUTABLE@"
 config.pllvm_filecheck = "@PLLVM_FILECHECK_EXECUTABLE@"
 config.pllvm_target_triple = "@PLLVM_TARGET_TRIPLE@"
 config.pllvm_not = "@PLLVM_NOT_EXECUTABLE@"
+config.pllvm_dwarfdump = "@PLLVM_DWARFDUMP_EXECUTABLE@"
+config.pllvm_readobj = "@PLLVM_READOBJ_EXECUTABLE@"
+config.pllvm_profdata = "@PLLVM_PROFDATA_EXECUTABLE@"
 lit_config.load_config(config, "@PLLVM_SOURCE_DIR@/test/lit.cfg.py")

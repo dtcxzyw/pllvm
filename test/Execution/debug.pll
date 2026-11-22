@@ -1,0 +1,11 @@
+; RUN: %pllvm -g %s -o %t
+; RUN: %llvm-dwarfdump --debug-line %t | %FileCheck %s
+; CHECK: debug.pll
+; CHECK: 5
+
+define i32 @main() {
+entry:
+  %x = add i32 1, 2
+  %y = add i32 %x, 3
+  ret i32 %y
+}

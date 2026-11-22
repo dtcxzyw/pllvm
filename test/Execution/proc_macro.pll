@@ -1,0 +1,35 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; CHECK: proc ok
+
+declare i32 @puts(ptr)
+
+proc_macro define void @gen_add(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.add($bb, $a, $b, "sum")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+
+@gen_add!(type i32, symbol @add_i32)
+
+define i32 @main() {
+entry:
+  %r = call i32 @add_i32(i32 20, i32 22)
+  %ok = icmp eq i32 %r, 42
+  br i1 %ok, label %pass, label %fail
+pass:
+  %p = getelementptr [8 x i8], ptr @msg, i64 0, i64 0
+  call i32 @puts(ptr %p)
+  ret i32 0
+fail:
+  ret i32 1
+}
+
+@msg = constant [8 x i8] c"proc ok\00"

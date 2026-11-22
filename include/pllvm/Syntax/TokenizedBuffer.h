@@ -5,6 +5,7 @@
 #include "pllvm/Support/SourceManager.h"
 #include "pllvm/Syntax/TokenKinds.h"
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 
@@ -53,6 +54,18 @@ public:
                   llvm::SmallVector<Token, 0> tokens)
       : SourceManagerRef(&sourceManager), File(file),
         Tokens(std::move(tokens)) {}
+  TokenizedBuffer(SourceManager &sourceManager, FileID file,
+                  llvm::SmallVector<Token, 0> tokens,
+                  llvm::DenseMap<uint32_t, std::string> syntheticSpellings)
+      : SourceManagerRef(&sourceManager), File(file), Tokens(std::move(tokens)),
+        SyntheticSpellings(std::move(syntheticSpellings)) {}
+  TokenizedBuffer(SourceManager &sourceManager, FileID file,
+                  llvm::SmallVector<Token, 0> tokens,
+                  llvm::DenseMap<uint32_t, std::string> syntheticSpellings,
+                  llvm::DenseMap<uint32_t, uint32_t> syntheticLines)
+      : SourceManagerRef(&sourceManager), File(file), Tokens(std::move(tokens)),
+        SyntheticSpellings(std::move(syntheticSpellings)),
+        SyntheticLines(std::move(syntheticLines)) {}
 
   FileID getFileID() const { return File; }
   const SourceManager &getSourceManager() const { return *SourceManagerRef; }
@@ -64,11 +77,26 @@ public:
     return Tokens[index.getRawEncoding()];
   }
   llvm::StringRef getSpelling(TokenIndex index) const {
+    auto it = SyntheticSpellings.find(index.getRawEncoding());
+    if (it != SyntheticSpellings.end())
+      return it->second;
     const Token &token = getToken(index);
     return SourceManagerRef->getBuffer(File).substr(token.Offset, token.Length);
   }
   llvm::StringRef getSpelling(const Token &token) const {
     return SourceManagerRef->getBuffer(File).substr(token.Offset, token.Length);
+  }
+  bool hasSyntheticSpelling(TokenIndex index) const {
+    return SyntheticSpellings.contains(index.getRawEncoding());
+  }
+  uint32_t getLine(TokenIndex index) const {
+    auto it = SyntheticLines.find(index.getRawEncoding());
+    if (it != SyntheticLines.end())
+      return it->second;
+    return SourceManagerRef
+        ->getLineCol(
+            SourceManagerRef->getLocation(File, getToken(index).Offset))
+        .line;
   }
   SourceLocation getLocation(TokenIndex index) const {
     return SourceManagerRef->getLocation(File, getToken(index).Offset);
@@ -93,6 +121,8 @@ private:
   SourceManager *SourceManagerRef;
   FileID File;
   llvm::SmallVector<Token, 0> Tokens;
+  llvm::DenseMap<uint32_t, std::string> SyntheticSpellings;
+  llvm::DenseMap<uint32_t, uint32_t> SyntheticLines;
 };
 
 } // namespace pllvm

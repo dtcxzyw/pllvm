@@ -201,6 +201,11 @@ enum class ValueKind : uint8_t {
   BlockAddress,
 };
 
+struct DebugLocation {
+  uint32_t Line = 0;
+  uint32_t Column = 0;
+};
+
 struct Value {
   ValueKind Kind = ValueKind::Instruction;
   TypeId Type;
@@ -280,9 +285,11 @@ struct Function {
   NameId Section;
   NameId Comdat;
   NameId Personality;
-  uint32_t TargetCpu = 0;
-  uint32_t TargetFeatures = 0;
-  uint32_t TuneCpu = 0;
+  NameId TargetCpu;
+  NameId TargetFeatures;
+  NameId TuneCpu;
+  uint32_t DebugLine = 0;
+  uint32_t DebugColumn = 0;
 };
 
 struct Global {
@@ -539,6 +546,9 @@ struct Module {
   TypeId TokenType;
   TypeId MetadataType;
   uint32_t SourceFileId = 0;
+  std::string SourceFilename;
+  llvm::SmallVector<DebugLocation, 0> InstDebugLocs;
+  llvm::SmallVector<DebugLocation, 0> BlockDebugLocs;
 };
 
 } // namespace semir

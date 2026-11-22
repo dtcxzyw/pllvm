@@ -1,0 +1,338 @@
+"""Command-line package tool. Manifest edits use tomlkit."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import tomlkit
+
+MANIFEST = "pllvm.toml"
+LOCKFILE = "pllvm.lock"
+
+
+def compiler() -> str:
+    return os.environ.get("PLLVM_COMPILER", "pllvm")
+
+
+def find_manifest(start: Path) -> Path:
+    current = start.resolve()
+    while True:
+        candidate = current / MANIFEST
+        if candidate.exists():
+            return candidate
+        if current.parent == current:
+            raise SystemExit("pllvm: no pllvm.toml found")
+        current = current.parent
+
+
+def load_manifest(path: Path) -> tomlkit.TOMLDocument:
+    return tomlkit.parse(path.read_text())
+
+
+def save_manifest(path: Path, document: tomlkit.TOMLDocument) -> None:
+    path.write_text(tomlkit.dumps(document))
+
+
+def command_new(args: argparse.Namespace) -> int:
+    root = Path(args.path)
+    if root.exists() and any(root.iterdir()):
+        raise SystemExit(f"pllvm: '{root}' already exists and is not empty")
+    (root / "src").mkdir(parents=True, exist_ok=True)
+    name = args.name or root.name
+    is_lib = args.lib
+    document = tomlkit.document()
+    package = tomlkit.table()
+    package["name"] = name
+    package["version"] = "0.1.0"
+    document["package"] = package
+    if is_lib:
+        entry = tomlkit.table()
+        entry["name"] = name
+        entry["path"] = "src/lib.pll"
+        document["lib"] = entry
+        source = "src/lib.pll"
+    else:
+        entry = tomlkit.table()
+        entry["name"] = name
+        entry["path"] = "src/main.pll"
+        document["bin"] = [entry]
+        source = "src/main.pll"
+    (root / MANIFEST).write_text(tomlkit.dumps(document))
+    source_path = root / source
+    if is_lib:
+        source_path.write_text(
+            "define i32 @answer() {\n"
+            "entry:\n"
+            "  ret i32 42\n"
+            "}\n"
+        )
+    else:
+        source_path.write_text(
+            "declare i32 @puts(ptr)\n"
+            "\n"
+            "@msg = constant [14 x i8] c\"hello, world\\00\"\n"
+            "\n"
+            "define i32 @main() {\n"
+            "entry:\n"
+            "  %p = getelementptr [14 x i8], ptr @msg, i64 0, i64 0\n"
+            "  %r = call i32 @puts(ptr %p)\n"
+            "  ret i32 0\n"
+            "}\n"
+        )
+    print(f"created {root} ({'library' if is_lib else 'binary'} '{name}')")
+    return 0
+
+
+def dependency_flags(document: tomlkit.TOMLDocument, root: Path) -> list[str]:
+    flags: list[str] = []
+    dependencies = document.get("dependencies", {})
+    if not isinstance(dependencies, dict):
+        return flags
+    for name, spec in dependencies.items():
+        if isinstance(spec, str):
+            continue
+        if isinstance(spec, dict) and "path" in spec:
+            path = (root / str(spec["path"])).resolve()
+            flags.extend(["--package", f"{name}={path}"])
+            if (path / "src").is_dir():
+                flags.extend(["-I", str(path / "src")])
+        elif isinstance(spec, dict) and "git" in spec:
+            checkout = root / "vendor" / name
+            if checkout.is_dir():
+                flags.extend(["--package", f"{name}={checkout}"])
+                flags.extend(["-I", str(checkout / "src")])
+    return flags
+
+
+def command_build(args: argparse.Namespace) -> int:
+    manifest_path = find_manifest(Path.cwd())
+    root = manifest_path.parent
+    document = load_manifest(manifest_path)
+    package = document.get("package", {})
+    package_name = str(package.get("name", root.name))
+    profile = "release" if args.release else "dev"
+    output_dir = root / "build" / profile
+    output_dir.mkdir(parents=True, exist_ok=True)
+    flags = dependency_flags(document, root)
+    if args.release:
+        flags.append("-O2")
+    if args.target:
+        flags.extend(["--target", args.target])
+    targets: list[tuple[str, Path]] = []
+    lib = document.get("lib")
+    if isinstance(lib, dict):
+        targets.append((str(lib.get("name", package_name)), root / str(lib["path"])))
+    bins = document.get("bin", [])
+    if isinstance(bins, dict):
+        bins = [bins]
+    for entry in bins:
+        if isinstance(entry, dict):
+            targets.append((str(entry.get("name", package_name)), root / str(entry["path"])))
+    if not targets:
+        raise SystemExit("pllvm: manifest has no [[bin]] or [lib]")
+    built: dict[str, Path] = {}
+    for name, source in targets:
+        if not source.exists():
+            raise SystemExit(f"pllvm: source file '{source}' not found")
+        output = output_dir / name
+        command = [
+            compiler(), str(source), "--module-path", name,
+            "-o", str(output), *flags,
+        ]
+        print(" ".join(command))
+        result = subprocess.run(command)
+        if result.returncode != 0:
+            return result.returncode
+        built[name] = output
+    if built:
+        (output_dir / "build.json").write_text(
+            json.dumps({name: str(path) for name, path in built.items()}, indent=2)
+        )
+    return 0
+
+
+def command_run(args: argparse.Namespace) -> int:
+    build_args = argparse.Namespace(
+        release=args.release, target=None
+    )
+    manifest_path = find_manifest(Path.cwd())
+    root = manifest_path.parent
+    document = load_manifest(manifest_path)
+    if command_build(build_args) != 0:
+        return 1
+    package_name = str(document.get("package", {}).get("name", root.name))
+    bins = document.get("bin", [])
+    if isinstance(bins, dict):
+        bins = [bins]
+    name = args.bin or (str(bins[0].get("name", package_name)) if bins else package_name)
+    binary = root / "build" / ("release" if args.release else "dev") / name
+    if not binary.exists():
+        raise SystemExit(f"pllvm: binary '{binary}' was not built")
+    return subprocess.run([str(binary), *args.args]).returncode
+
+
+def command_add(args: argparse.Namespace) -> int:
+    manifest_path = find_manifest(Path.cwd())
+    document = load_manifest(manifest_path)
+    dependencies = document.setdefault("dependencies", tomlkit.table())
+    if args.path:
+        dependencies[args.name] = {"path": args.path}
+    elif args.git:
+        table = tomlkit.inline_table()
+        table["git"] = args.git
+        if args.rev:
+            table["rev"] = args.rev
+        dependencies[args.name] = table
+    else:
+        dependencies[args.name] = args.version or "*"
+    save_manifest(manifest_path, document)
+    print(f"added dependency '{args.name}'")
+    return 0
+
+
+def command_remove(args: argparse.Namespace) -> int:
+    manifest_path = find_manifest(Path.cwd())
+    document = load_manifest(manifest_path)
+    dependencies = document.get("dependencies", {})
+    if args.name not in dependencies:
+        raise SystemExit(f"pllvm: dependency '{args.name}' not found")
+    del dependencies[args.name]
+    save_manifest(manifest_path, document)
+    print(f"removed dependency '{args.name}'")
+    return 0
+
+
+def command_tree(args: argparse.Namespace) -> int:
+    manifest_path = find_manifest(Path.cwd())
+    document = load_manifest(manifest_path)
+    print(str(document.get("package", {}).get("name", manifest_path.parent.name)))
+    dependencies = document.get("dependencies", {})
+    if isinstance(dependencies, dict):
+        for name, spec in dependencies.items():
+            print(f"  {name} {spec}")
+    return 0
+
+
+def command_clean(args: argparse.Namespace) -> int:
+    manifest_path = find_manifest(Path.cwd())
+    build = manifest_path.parent / "build"
+    if build.exists():
+        shutil.rmtree(build)
+    print("removed build directory")
+    return 0
+
+
+def command_vendor(args: argparse.Namespace) -> int:
+    manifest_path = find_manifest(Path.cwd())
+    root = manifest_path.parent
+    document = load_manifest(manifest_path)
+    dependencies = document.get("dependencies", {})
+    vendor = root / "vendor"
+    vendor.mkdir(exist_ok=True)
+    if isinstance(dependencies, dict):
+        for name, spec in dependencies.items():
+            if isinstance(spec, dict) and "path" in spec:
+                source = (root / str(spec["path"])).resolve()
+                target = vendor / name
+                if target.exists():
+                    shutil.rmtree(target)
+                shutil.copytree(source, target)
+                print(f"vendored {name} from {source}")
+            elif isinstance(spec, dict) and "git" in spec:
+                target = vendor / name
+                if target.exists():
+                    shutil.rmtree(target)
+                subprocess.run(["git", "clone", str(spec["git"]), str(target)], check=True)
+                if "rev" in spec:
+                    subprocess.run(["git", "-C", str(target), "checkout", str(spec["rev"])], check=True)
+                print(f"vendored {name} from {spec['git']}")
+    return command_lock(args)
+
+
+def command_lock(args: argparse.Namespace) -> int:
+    manifest_path = find_manifest(Path.cwd())
+    root = manifest_path.parent
+    document = load_manifest(manifest_path)
+    dependencies = document.get("dependencies", {})
+    lock = tomlkit.document()
+    packages = tomlkit.array()
+    if isinstance(dependencies, dict):
+        for name, spec in dependencies.items():
+            entry = tomlkit.inline_table()
+            entry["name"] = name
+            if isinstance(spec, dict) and "path" in spec:
+                entry["path"] = str(spec["path"])
+            elif isinstance(spec, dict) and "git" in spec:
+                entry["git"] = str(spec["git"])
+                if "rev" in spec:
+                    entry["rev"] = str(spec["rev"])
+            else:
+                entry["version"] = str(spec)
+            packages.append(entry)
+    lock["package"] = packages
+    (root / LOCKFILE).write_text(tomlkit.dumps(lock))
+    print(f"wrote {LOCKFILE}")
+    return 0
+
+
+def command_fetch(args: argparse.Namespace) -> int:
+    manifest_path = find_manifest(Path.cwd())
+    document = load_manifest(manifest_path)
+    if args.offline:
+        print("offline: using vendored dependencies")
+    return command_lock(args)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="pllvm")
+    subcommands = parser.add_subparsers(dest="command", required=True)
+    new = subcommands.add_parser("new", help="create a package")
+    new.add_argument("path")
+    new.add_argument("--name")
+    new.add_argument("--lib", action="store_true")
+    new.add_argument("--bin", action="store_true")
+    new.set_defaults(func=command_new)
+    build = subcommands.add_parser("build", help="build the current package")
+    build.add_argument("--release", action="store_true")
+    build.add_argument("--target")
+    build.set_defaults(func=command_build)
+    run = subcommands.add_parser("run", help="build and run the package")
+    run.add_argument("--release", action="store_true")
+    run.add_argument("--bin")
+    run.add_argument("args", nargs=argparse.REMAINDER)
+    run.set_defaults(func=command_run)
+    add = subcommands.add_parser("add", help="add a dependency")
+    add.add_argument("name")
+    add.add_argument("version", nargs="?")
+    add.add_argument("--path")
+    add.add_argument("--git")
+    add.add_argument("--rev")
+    add.set_defaults(func=command_add)
+    remove = subcommands.add_parser("remove", help="remove a dependency")
+    remove.add_argument("name")
+    remove.set_defaults(func=command_remove)
+    tree = subcommands.add_parser("tree", help="print the dependency tree")
+    tree.set_defaults(func=command_tree)
+    clean = subcommands.add_parser("clean", help="remove build artifacts")
+    clean.set_defaults(func=command_clean)
+    vendor = subcommands.add_parser("vendor", help="vendor dependencies")
+    vendor.set_defaults(func=command_vendor)
+    fetch = subcommands.add_parser("fetch", help="fetch dependencies")
+    fetch.add_argument("--offline", action="store_true")
+    fetch.set_defaults(func=command_fetch)
+    update = subcommands.add_parser("update", help="update the lockfile")
+    update.add_argument("--offline", action="store_true")
+    update.set_defaults(func=command_lock)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)

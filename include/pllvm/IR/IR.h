@@ -18,8 +18,10 @@ struct LoweringOptions {
   std::string TargetFeatures;
   std::string TuneCPU;
   bool DebugInfo = false;
+  bool DebugLineTablesOnly = false;
   bool DefaultNounwind = false;
   bool DefaultNoundef = false;
+  uint16_t DefaultFastMathFlags = 0;
 };
 
 /// Lowers SemIR to LLVM IR. The returned module is verified.

@@ -79,3 +79,10 @@ TEST(Diagnostics, ClearResetsState) {
   EXPECT_FALSE(diagnostics.hasErrors());
   EXPECT_TRUE(diagnostics.getDiagnostics().empty());
 }
+
+#include "pllvm/Support/Demangle.h"
+
+TEST(Demangle, TemplateSymbols) {
+  EXPECT_EQ(pllvm::demangle("_pllvm_v1_6module_2id_T_i32_"), "module::id<i32>");
+  EXPECT_EQ(pllvm::demangle("plain_name"), "plain_name");
+}

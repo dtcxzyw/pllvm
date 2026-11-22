@@ -15,12 +15,27 @@
 
 namespace pllvm {
 
+struct ImportedModule {
+  const semir::Module *Module = nullptr;
+  std::string Path;
+  std::string Alias;
+  llvm::SmallVector<std::pair<std::string, std::string>, 0> Selected;
+  bool Glob = false;
+};
+
 struct SemaOptions {
   std::string TargetTriple;
   std::string TargetCPU;
   std::string TargetFeatures;
   std::string TuneCPU;
   std::string ModulePath;
+  std::string SourceDirectory;
+  std::string SourceFilename;
+  llvm::SmallVector<std::string, 0> CIncludePaths;
+  llvm::SmallVector<std::string, 0> CSystemIncludePaths;
+  llvm::SmallVector<std::string, 0> CDefines;
+  std::string CStandard;
+  llvm::SmallVector<ImportedModule, 0> ImportedModules;
   llvm::SmallVector<std::string, 0> Config;
   bool DefaultNounwind = false;
   bool DefaultNoundef = false;

@@ -1,0 +1,11 @@
+; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-obj %s -o %t.aarch64
+; RUN: %llvm-readobj --file-headers %t.aarch64 | %FileCheck %s
+; RUN: %pllvm --target riscv64-unknown-linux-gnu --emit-obj %s -o %t.riscv64
+; RUN: %llvm-readobj --file-headers %t.riscv64 | %FileCheck --check-prefix=RISCV %s
+; CHECK: Format: elf64-littleaarch64
+; RISCV: Format: elf64-littleriscv
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
