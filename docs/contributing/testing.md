@@ -83,8 +83,11 @@ aarch64 and riscv64 through clang; aarch64 binaries also run under QEMU. Layout
 and ABI tests compare against clang for each target.
 
 Source features are gated by the dialect version, which equals the LLVM major
-version. The suite runs against the pinned LLVM release; upgrade branches run
-differential tests between the old and new LLVM releases.
+version. The suite runs against the pinned LLVM release. `test/Driver/llvm-
+differential.test` also assembles and disassembles emitted IR with a previous
+LLVM installation and compares the canonical modules. Point
+`PLLVM_PREVIOUS_LLVM_DIR` at that installation when configuring CMake; the test
+is skipped when no previous `llvm-as` and `llvm-dis` are available.
 
 ## Debug and PGO tests
 
@@ -107,9 +110,10 @@ scope.
 | Functions, attributes, personality, GC, prefix/prologue | `unittests/Sema/SemaTest.cpp` | `test/CodeGen/function-extras.pll`, `test/Driver/attribute-defaults.pll` |
 | Memory, GEP, casts, PHI, select, vector ops | `unittests/IR/BuilderTest.cpp` | `test/CodeGen/aggregate-indices.pll` |
 | Calls, invoke, callbr, operand bundles | `test/CodeGen/invoke-callbr.pll` | `test/Execution/asm-goto.pll` |
-| Inline assembly | `test/Execution/inline-asm.pll` | `test/Execution/asm-goto.pll` |
+| Inline assembly | `test/Driver/inline-asm-target-constraints.pll` | `test/Execution/inline-asm.pll` |
 | Atomics and fences | `test/Execution/atomics.pll` | `test/Execution/atomics.pll` |
-| Intrinsics | `test/Driver/intrinsics.test` | `test/Execution/hello.pll` |
+| Intrinsics | `test/Driver/intrinsic-target-features.pll` | `test/CodeGen/intrinsic-target-features.pll` |
+| Opcode families | `test/CodeGen/opcode-families.pll` | `test/CodeGen/exception-instructions.pll` |
 | Metadata attachments and named metadata | `test/CodeGen/metadata.pll` | `test/Execution/debug-template.pll` |
 | Templates, quotes, hygienic macros | `unittests/Parse/MacrosTest.cpp` | `test/Execution/macro-quote-local.pll`, `test/CodeGen/template-attributes.pll` |
 | C FFI and importC | `test/Execution/c-types2.pll` | `test/Execution/c-export-api.pll` |
