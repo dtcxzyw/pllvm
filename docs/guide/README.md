@@ -1,8 +1,8 @@
 # User Guide
 
 This guide is task-oriented. It assumes you know the basics of LLVM IR; the
-[language reference](../language/README.md) defines the exact syntax and
-semantics.
+[language reference](../language/README.md) covers the pllvm additions, and the
+[LLVM LangRef](https://llvm.org/docs/LangRef.html) defines the IR baseline.
 
 | Task | Page |
 |---|---|

@@ -1,18 +1,10 @@
-# Types, Constants, and Assertions
+# Compile-Time Types and Constants
 
 ## Runtime types
 
-Runtime types are exactly LLVM IR types: `void`, `iN`, the floating-point types
-(`half`, `bfloat`, `float`, `double`, `fp128`, `x86_fp80`, `ppc_fp128`), `ptr`,
-arrays, vectors, structs, function types, `label`, `token`, and `metadata`.
-
-pllvm adds no runtime types and changes none of their semantics. Named types use
-LLVM's spelling:
-
-```llvm
-%Pair = type { i32, i64 }
-@items = global [4 x %Pair] zeroinitializer
-```
+Runtime types are LLVM IR types. The [LLVM Language
+Reference](https://llvm.org/docs/LangRef.html) defines them, their constants,
+and their semantics; pllvm adds no runtime types.
 
 ## Meta types
 

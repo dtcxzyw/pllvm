@@ -118,6 +118,9 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
   model to retrieve.
 - Keep `docs/README.md` as the entry point, with reading paths that match the
   actual organization.
+- Document only what pllvm adds. Do not restate LLVM IR types, instructions,
+  attributes, or semantics; link to the
+  [LLVM LangRef](https://llvm.org/docs/LangRef.html) instead.
 - Never commit working design notes or scratch material; they are not part of
   the documentation.
 - Do not add Doxygen, Sphinx, or other documentation generators.

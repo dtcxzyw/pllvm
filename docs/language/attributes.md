@@ -1,9 +1,9 @@
 # Attributes and Codegen Defaults
 
-Attributes, metadata, and intrinsic calls keep their LLVM IR spelling and
-semantics. pllvm does not maintain a separate attribute vocabulary; the LLVM
-Language Reference at the linked revision is authoritative for the accepted
-attributes and their operands.
+LLVM IR attributes and metadata keep their LLVM spelling and semantics. The
+[LLVM Language Reference](https://llvm.org/docs/LangRef.html) is the reference
+for the attribute vocabulary; pllvm does not maintain a copy. This page covers
+the defaults and opt-outs that pllvm adds.
 
 ## Default policy
 
@@ -61,6 +61,7 @@ There are four levels, highest precedence first:
 
 `none` at any level clears the lower levels instead of inheriting them.
 `strictfp` disables fast-math defaults and rejects explicit fast-math flags.
+`fastmath_default(...)` may appear at most once per file, before other items.
 
 ```llvm
 fastmath_default(nnan, contract)
@@ -80,43 +81,16 @@ arithmetic and compares, not to calls or constrained FP intrinsics. Template
 bodies use the defining file's default, so `linkonce_odr` instantiations are
 consistent across modules.
 
-## Explicit facts
+## Attribute vocabulary
 
-Everything semantic, ABI-specific, or target-specific is explicit:
+Use the LLVM LangRef for function, parameter, call-site, instruction, global,
+and metadata attributes. pllvm accepts them with their LLVM meaning.
 
-- Instruction flags: `nsw`, `nuw`, `exact`, `inbounds`, `nusw`, `nneg`,
-  `disjoint`, `samesign`.
-- ABI attributes: `byval`, `byref`, `sret`, `zeroext`, `signext`, `inreg`,
-  `preallocated`, and related attributes. `importC` generates the ones required
-  by the C header.
-- Aliasing and value facts: `noalias`, `nonnull`, `align`, `dereferenceable`,
-  `range`, `nofpclass`, `captures`.
-- Target attributes: `target-cpu`, `target-features`, `tune-cpu`, and
-  target-specific attributes.
-- Volatile and atomic orderings.
-
-Metadata follows the same rule. `!dbg`, `!prof`, `!alias.scope`, `!noalias`,
-`!tbaa`, `!range`, `!nonnull`, `!noundef`, and other LLVM metadata keep their
-LLVM spelling and semantics. The frontend preserves source-written metadata and
-emits debug and profile metadata when the corresponding build options are
-enabled.
+Everything semantic, ABI-specific, or target-specific is explicit. The frontend
+does not infer overflow flags, fast-math, aliasing, alignment, nullability,
+calling conventions, or ABI attributes; `importC` generates the ABI attributes
+required by the C header.
 
 Codegen and profile defaults such as `optnone` at `-O0`, `uwtable` on platforms
 that expect unwind tables, and target CPU and features are set by the build
 profile or target, not written per declaration.
-
-## Examples
-
-```llvm
-define i32 @add(i32 %a, i32 %b) nounwind {
-entry:
-  %r = add nsw i32 %a, %b
-  ret i32 %r
-}
-
-declare ptr @malloc(i64) nounwind
-```
-
-An explicit `nounwind` is always allowed, whether or not
-`--default-nounwind` is enabled. The opt-out attributes only affect implicit
-defaults.

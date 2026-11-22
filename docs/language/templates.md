@@ -53,7 +53,8 @@ list constants are not value parameters.
 
 Type parameters may carry a built-in constraint: `any`, `integer`, `float`,
 `ptr`, `numeric`, `scalar`, `vector`, `aggregate`, or `sized`. See
-[Types](types.md) for the exact categories. There are no user-defined traits.
+[Compile-time types](types.md) for the exact categories. There are no
+user-defined traits.
 
 ## Checking and monomorphization
 

@@ -2,15 +2,14 @@
 
 pllvm source files use the `.pll` extension. A file is one compilation unit and
 one LLVM module. It contains ordinary LLVM IR items plus the meta notation
-described here. The LLVM Language Reference defines the IR syntax; this page
+described here. The [LLVM Language
+Reference](https://llvm.org/docs/LangRef.html) defines the IR syntax; this page
 covers the additions and the placement rules.
 
 ## Surface notation
 
 | Construct | Notation |
 |---|---|
-| Runtime SSA value | `%x` |
-| Global, function, or symbol | `@name` |
 | Compile-time value | `$x` |
 | Template definition | `template define ...` |
 | Template instantiation | `@name<i32>` |
@@ -23,8 +22,8 @@ covers the additions and the placement rules.
 | C header import | `importC "header.h" as name` |
 | Conditional item or instruction | `#[cfg(...)]` |
 
-Ordinary instructions, types, basic blocks, terminators, linkage, attributes,
-and metadata keep their LLVM spelling.
+Ordinary IR syntax is unchanged. This page covers the meta notation and the
+placement rules.
 
 ## Meta declarations
 
