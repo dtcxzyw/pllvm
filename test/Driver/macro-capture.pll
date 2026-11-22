@@ -1,0 +1,18 @@
+; RUN: %not %pllvm %s -o %t 2>&1 | %FileCheck %s
+; CHECK: macro code fragment captures local '%x'
+
+macro @twice($body: code) -> code {
+  quote {
+    $body
+    $body
+  }
+}
+
+define i32 @main() {
+entry:
+  %x = add i32 1, 2
+  @twice!({
+    %y = add i32 %x, 1
+  })
+  ret i32 0
+}
