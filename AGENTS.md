@@ -137,8 +137,10 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 
 - Compiler dependencies are LLVM, clang, and MLIR only. Do not add Boost or
   heavyweight third-party libraries.
-- Python runtime tooling uses the standard library. Development tools such as
-  pre-commit, lit, and pytest are uv-managed and locked in `uv.lock`.
+- Python runtime tooling uses uv-managed dependencies declared in
+  `pyproject.toml`; keep the set small and prefer the standard library where
+  practical. Development tools such as pre-commit, lit, and pytest are
+  uv-managed and locked in `uv.lock`.
 - Vendored code, if unavoidable, lives under `third_party/` with its license
   and a written reason.
 
