@@ -1,0 +1,26 @@
+{
+    "name": "pllvm Dev Container",
+    "build": {
+        "dockerfile": "../Dockerfile",
+        "context": ".."
+    },
+    "workspaceMount": "source=${localWorkspaceFolder},target=/pllvm,type=bind,consistency=cached",
+    "workspaceFolder": "/pllvm",
+    "features": {
+        "ghcr.io/devcontainers/features/common-utils:2": {
+            "installZsh": "true",
+            "configureZshAsDefaultShell": "true",
+            "username": "pllvm",
+            "upgradePackages": "true"
+        }
+    },
+    "containerUser": "pllvm",
+    "remoteUser": "pllvm",
+    "runArgs": [
+        "--network=host",
+        "--cap-add=SYS_PTRACE",
+        "--cap-add=PERFMON",
+        "--security-opt",
+        "seccomp=unconfined"
+    ]
+}
