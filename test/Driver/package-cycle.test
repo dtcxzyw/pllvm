@@ -1,0 +1,5 @@
+; RUN: rm -rf %t && %pllvm new %t/a --lib && %pllvm new %t/b --lib
+; RUN: printf '\n[dependencies]\nb = { path = "../b" }\n' >> %t/a/pllvm.toml
+; RUN: printf '\n[dependencies]\na = { path = "../a" }\n' >> %t/b/pllvm.toml
+; RUN: cd %t/a && %not %pllvm build 2>&1 | %FileCheck %s
+; CHECK: dependency cycle

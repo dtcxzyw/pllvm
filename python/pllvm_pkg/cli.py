@@ -361,8 +361,16 @@ def run_build_script(script: Path, context: BuildContext) -> None:
 
 
 def command_build(args: argparse.Namespace) -> int:
-    manifest_path = find_manifest(Path.cwd())
+    root_override = getattr(args, "root", None)
+    start = Path(root_override) if root_override else Path.cwd()
+    manifest_path = find_manifest(start)
     root = manifest_path.parent
+    stack = tuple(getattr(args, "build_stack", ()))
+    if root in stack:
+        raise SystemExit(f"pllvm: dependency cycle at '{root}'")
+    built_roots = getattr(args, "built_roots", set())
+    if root in built_roots:
+        return 0
     document = load_manifest(manifest_path)
     validate_manifest(document, root)
     package = document.get("package", {})
@@ -378,9 +386,37 @@ def command_build(args: argparse.Namespace) -> int:
     dependencies = document.get("dependencies", {})
     if isinstance(dependencies, dict):
         for name, spec in dependencies.items():
-            if isinstance(spec, dict) and "git" in spec:
-                ensure_git_dependency(str(name), spec, root,
-                                      bool(getattr(args, "offline", False)))
+            if not isinstance(spec, dict):
+                continue
+            if "git" in spec:
+                dependency_root = ensure_git_dependency(
+                    str(name), spec, root,
+                    bool(getattr(args, "offline", False)))
+            elif "path" in spec:
+                dependency_root = (root / str(spec["path"])).resolve()
+            else:
+                raise SystemExit(
+                    f"pllvm: dependency '{name}' is not a path or git source"
+                )
+            if not (dependency_root / MANIFEST).exists():
+                raise SystemExit(
+                    f"pllvm: dependency '{name}' has no {MANIFEST} in "
+                    f"'{dependency_root}'"
+                )
+            if dependency_root not in built_roots:
+                nested = argparse.Namespace(
+                    release=args.release,
+                    profile=getattr(args, "profile", None),
+                    target=getattr(args, "target", None),
+                    offline=getattr(args, "offline", False),
+                    jobs=getattr(args, "jobs", None),
+                    root=dependency_root,
+                    build_stack=stack + (root,),
+                    built_roots=built_roots,
+                )
+                if command_build(nested) != 0:
+                    return 1
+    built_roots.add(root)
     flags = dependency_flags(document, root, profile)
     codegen = document.get("codegen", {})
     if isinstance(codegen, dict):
