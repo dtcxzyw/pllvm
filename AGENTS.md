@@ -48,9 +48,10 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 - Review each result, run the relevant build and tests, then land the changes on
   `main` as a linear sequence of commits. Use cherry-pick or rebase as
   appropriate; never create merge commits or force push.
-- Integrate one worktree at a time, rerun the checks after each integration, and
-  remove a worktree only after its changes are landed. Do not force-remove a
-  worktree with uncommitted changes without user confirmation.
+- Integrate one worktree at a time and rerun the checks after each
+  integration. Do not remove a worktree unless the user explicitly requests
+  it; leave integrated worktrees in place for inspection. Never force-remove a
+  worktree with uncommitted changes.
 - The main agent remains responsible for the final CI state, a clean worktree,
   and consistent documentation.
 
