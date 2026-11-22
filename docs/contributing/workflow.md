@@ -34,6 +34,9 @@ unit test for the parameter table.
   types and members, and namespace `pllvm`.
 - Use LLVM ADTs and error types: `StringRef`, `ArrayRef`, `SmallVector`,
   `DenseMap`, `unique_ptr`, `Error`, and `Expected`.
+- Avoid unnecessary copies and owning strings in core data structures; prefer
+  views, `SmallVector`, `SmallString`, and LLVM algorithms over local
+  reimplementations.
 - Do not use exceptions or RTTI. Use `llvm_unreachable` for invariants and the
   diagnostic engine for user errors.
 - Run `clang-format` and `clang-tidy`; warnings are errors in CI.

@@ -83,6 +83,21 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 - Reuse LLVM and Clang public APIs and utilities instead of reimplementing
   equivalent logic. Use installed public headers and supported CMake targets;
   do not depend on private LLVM internals.
+- Avoid unnecessary copies. Pass `StringRef`, `ArrayRef`, `MutableArrayRef`, and
+  other views instead of owning containers; pass larger objects by const
+  reference; move when ownership transfers.
+- Avoid stringly-typed interfaces and `std::string` in core data structures and
+  hot paths. Use `StringRef` for views, `SmallString` for scratch storage, and
+  `Twine` for temporary formatting; use an owning string only when a stable
+  owning value is required.
+- Use LLVM containers, allocators, and algorithms instead of local
+  reimplementations: `SmallVector`, `DenseMap`, `DenseSet`, `SmallPtrSet`,
+  `StringMap`, `SetVector`, `BumpPtrAllocator`, `llvm::sort`, `llvm::find`,
+  `llvm::enumerate`, and `llvm::zip`. Do not build a custom container or
+  algorithm when an LLVM one fits.
+- Keep hot paths allocation-light and avoid accidental quadratic behavior.
+  Prefer arenas and small-buffer containers; measure and profile before adding
+  complexity.
 - Do not use exceptions or RTTI. Use `llvm_unreachable` for invariants and the
   diagnostic engine for user errors.
 - Run `clang-format` and `clang-tidy`; warnings are errors in CI.
