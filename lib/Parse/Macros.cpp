@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Parse/Macros.h"
 
+#include "pllvm/Parse/Parser.h"
 #include "pllvm/Parse/SyntaxBuilder.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -442,8 +443,15 @@ uint64_t Expander::applyJIT(uint64_t macroId) {
     builder.append(fragment, output[i], spelling, lines.lookup(i));
   }
   SyntaxBuilder parser;
-  parser.parse(fragment, const_cast<SourceManager &>(Tokens.getSourceManager()),
-               Tokens.getFileID(), Diagnostics, PendingInFunction);
+  SourceManager &sourceManager =
+      const_cast<SourceManager &>(Tokens.getSourceManager());
+  DiagnosticEngine probe(sourceManager);
+  if (!parser.parse(fragment, sourceManager, Tokens.getFileID(), probe,
+                    PendingInFunction)) {
+    fragment.Parsed.reset();
+    parser.parse(fragment, sourceManager, Tokens.getFileID(), Diagnostics,
+                 true);
+  }
   return fragmentStore().add(std::move(fragment));
 }
 

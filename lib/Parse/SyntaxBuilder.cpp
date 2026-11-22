@@ -57,10 +57,13 @@ bool SyntaxBuilder::parse(SyntaxFragment &fragment,
   std::string text;
   if (functionBody)
     text = "define void @__pllvm_fragment() {\nentry:\n";
+  uint32_t previousLine = 0;
   for (size_t i = 0; i != fragment.Spellings.size(); ++i) {
+    uint32_t line = fragment.Lines.lookup(static_cast<uint32_t>(i));
     if (i)
-      text += ' ';
+      text += (line != previousLine ? '\n' : ' ');
     text += fragment.Spellings[i];
+    previousLine = line;
   }
   if (functionBody)
     text += "\n}\n";
