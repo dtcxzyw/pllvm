@@ -7,6 +7,7 @@
 #include "pllvm/Parse/Parser.h"
 #include "pllvm/Support/Config.h"
 #include "pllvm/Support/Mangling.h"
+#include "pllvm/Support/Version.h"
 
 #include "clang-c/Index.h"
 #include "llvm/Support/FileSystem.h"
@@ -23,6 +24,7 @@
 #include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/MemoryBuffer.h"
 
 #include <algorithm>
 #include <functional>
@@ -3086,9 +3088,54 @@ void Sema::Impl::importCHeader(llvm::StringRef header,
   for (const std::string &argument : argumentStorage)
     arguments.push_back(argument.c_str());
 
-  CXTranslationUnit unit = clang_parseTranslationUnit(
-      index, headerPath.c_str(), arguments.data(),
-      static_cast<int>(arguments.size()), nullptr, 0, CXTranslationUnit_None);
+  uint64_t cacheKey = 1469598103934665603ull;
+  auto mix = [&](llvm::StringRef value) {
+    cacheKey ^= value.size();
+    cacheKey *= 1099511628211ull;
+    for (char c : value) {
+      cacheKey ^= static_cast<unsigned char>(c);
+      cacheKey *= 1099511628211ull;
+    }
+  };
+  mix("pllvm.importC");
+  mix(pllvm::version());
+  {
+    CXString version = clang_getClangVersion();
+    mix(clang_getCString(version));
+    clang_disposeString(version);
+  }
+  mix(headerPath);
+  auto headerBuffer = llvm::MemoryBuffer::getFile(headerPath);
+  if (headerBuffer)
+    mix((*headerBuffer)->getBuffer());
+  for (const std::string &argument : argumentStorage)
+    mix(argument);
+
+  llvm::SmallString<256> cachePath;
+  if (!Options.CCacheDir.empty()) {
+    cachePath = Options.CCacheDir;
+    llvm::sys::path::append(cachePath, "importC");
+    llvm::sys::fs::create_directories(cachePath);
+    llvm::sys::path::append(cachePath, llvm::utohexstr(cacheKey) + ".pch");
+  }
+
+  CXTranslationUnit unit = nullptr;
+  bool cacheHit = false;
+  if (!cachePath.empty() && llvm::sys::fs::exists(cachePath)) {
+    unit = clang_createTranslationUnit(index, cachePath.c_str());
+    if (unit) {
+      cacheHit = true;
+      if (Options.Verbose)
+        llvm::errs() << "pllvm: importC cache hit for '" << header << "'\n";
+    }
+  }
+  if (!unit) {
+    unit = clang_parseTranslationUnit(
+        index, headerPath.c_str(), arguments.data(),
+        static_cast<int>(arguments.size()), nullptr, 0, CXTranslationUnit_None);
+    if (Options.Verbose && !cachePath.empty())
+      llvm::errs() << "pllvm: importC cache miss for '" << header << "'\n";
+  }
   if (!unit) {
     Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
                        {"cannot parse C header '" + header.str() + "'"});
@@ -3235,10 +3282,12 @@ void Sema::Impl::importCHeader(llvm::StringRef header,
   };
 
   clang_visitChildren(clang_getTranslationUnitCursor(unit), visitor, &context);
+  bool hadError = false;
   unsigned diagnostics = clang_getNumDiagnostics(unit);
   for (unsigned i = 0; i < diagnostics; ++i) {
     CXDiagnostic diagnostic = clang_getDiagnostic(unit, i);
     if (clang_getDiagnosticSeverity(diagnostic) >= CXDiagnostic_Error) {
+      hadError = true;
       CXString message = clang_getDiagnosticSpelling(diagnostic);
       Diagnostics.report(
           DiagnosticID::err_c_abi, SourceLocation(),
@@ -3246,6 +3295,13 @@ void Sema::Impl::importCHeader(llvm::StringRef header,
       clang_disposeString(message);
     }
     clang_disposeDiagnostic(diagnostic);
+  }
+  if (!cacheHit && !hadError && !cachePath.empty()) {
+    int saved = clang_saveTranslationUnit(unit, cachePath.c_str(),
+                                          clang_defaultSaveOptions(unit));
+    if (saved != CXError_Success && Options.Verbose)
+      llvm::errs() << "pllvm: cannot write importC cache for '" << header
+                   << "'\n";
   }
   clang_disposeTranslationUnit(unit);
   clang_disposeIndex(index);

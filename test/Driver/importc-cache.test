@@ -1,0 +1,26 @@
+; RUN: mkdir -p %t.dir/one %t.dir/two
+; RUN: cp %S/../Inputs/c_cache.h %t.dir/one/header.h
+; RUN: cp %S/../Inputs/c_cache.h %t.dir/two/header.h
+; RUN: rm -rf %t.cache
+; RUN: %pllvm --emit-obj %s -I %t.dir/one -o %t.o --cache-dir %t.cache -v 2>&1 | %FileCheck %s --check-prefix=MISS
+; RUN: %pllvm --emit-obj %s -I %t.dir/one -o %t.o --cache-dir %t.cache -v 2>&1 | %FileCheck %s --check-prefix=HIT
+; RUN: sh -c 'echo "/* changed */" >> %t.dir/one/header.h'
+; RUN: %pllvm --emit-obj %s -I %t.dir/one -o %t.o --cache-dir %t.cache -v 2>&1 | %FileCheck %s --check-prefix=MISS
+; RUN: %pllvm --emit-obj %s -I %t.dir/one -o %t.o --cache-dir %t.cache -v -D EXTRA=1 2>&1 | %FileCheck %s --check-prefix=MISS
+; RUN: %pllvm --emit-obj %s -I %t.dir/one -o %t.o --cache-dir %t.cache -v -std c99 2>&1 | %FileCheck %s --check-prefix=MISS
+; RUN: %pllvm --emit-obj %s -I %t.dir/one -o %t.o --cache-dir %t.cache -v --target aarch64-unknown-linux-gnu 2>&1 | %FileCheck %s --check-prefix=MISS
+; RUN: %pllvm --emit-obj %s -I %t.dir/two -o %t.o --cache-dir %t.cache -v 2>&1 | %FileCheck %s --check-prefix=MISS
+; RUN: sh -c 'test "$(ls %t.cache/importC/*.pch | wc -l)" -ge 5'
+; MISS: importC cache miss
+; HIT: importC cache hit
+
+importC "header.h" as c
+
+define i32 @use(i32 %x) {
+entry:
+  %r = call i32 @c.cache_add(i32 %x, i32 1)
+  ret i32 %r
+}
+; RUN: %clang -c %S/../Inputs/c_cache.c -o %t.c.o
+; RUN: %clang %S/../Inputs/c_cache_check.c %t.o %t.c.o -o %t.exe
+; RUN: %t.exe

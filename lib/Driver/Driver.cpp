@@ -829,6 +829,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   semaOptions.CDefines.assign(OptionsRef.CDefines.begin(),
                               OptionsRef.CDefines.end());
   semaOptions.CStandard = OptionsRef.CStandard;
+  semaOptions.CCacheDir = OptionsRef.CacheDir;
+  semaOptions.Verbose = OptionsRef.Verbose;
   semaOptions.Config.append(OptionsRef.CFG.begin(), OptionsRef.CFG.end());
   semaOptions.DefaultNounwind = OptionsRef.DefaultNounwind;
   semaOptions.DefaultNoundef = OptionsRef.DefaultNoundef;

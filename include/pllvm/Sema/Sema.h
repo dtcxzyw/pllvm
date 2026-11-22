@@ -38,6 +38,8 @@ struct SemaOptions {
   llvm::SmallVector<std::string, 0> CSystemIncludePaths;
   llvm::SmallVector<std::string, 0> CDefines;
   std::string CStandard;
+  std::string CCacheDir;
+  bool Verbose = false;
   llvm::SmallVector<ImportedModule, 0> ImportedModules;
   llvm::SmallVector<std::string, 0> Config;
   bool DefaultNounwind = false;
