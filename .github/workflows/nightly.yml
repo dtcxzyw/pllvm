@@ -22,3 +22,10 @@ jobs:
           cmake --build --preset dev
           ctest --preset dev
           cmake --build --preset dev --target check-pllvm
+      - name: Fuzz smoke
+        run: |
+          cmake -S . -B build/fuzz -G Ninja             -DCMAKE_BUILD_TYPE=Debug             -DCMAKE_CXX_COMPILER=clang++             -DCMAKE_C_COMPILER=clang             -DPLLVM_ENABLE_FUZZERS=ON
+          cmake --build build/fuzz --target FuzzLexer FuzzParser FuzzSema FuzzBuilder
+          for fuzzer in FuzzLexer FuzzParser FuzzSema FuzzBuilder; do
+            ./build/fuzz/bin/$fuzzer -runs=2000
+          done

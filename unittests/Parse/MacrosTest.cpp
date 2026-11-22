@@ -10,7 +10,7 @@ using namespace pllvm;
 
 TEST(Macros, ExpandsAndRenamesLocalBindings) {
   SourceManager source;
-  DiagnosticEngine diagnostics;
+  DiagnosticEngine diagnostics(source);
   FileID file = source.addBuffer(
       "test.pll",
       "macro @twice($body: code) -> code { quote { $body $body } }\n"

@@ -6,6 +6,7 @@ add_executable(pllvmUnitTests
   Support/DiagnosticsTest.cpp
   Syntax/ParseTreeTest.cpp
   Parse/LexerTest.cpp
+  Parse/MacrosTest.cpp
   Parse/ParserTest.cpp
   SemIR/SemIRTest.cpp
   Driver/OptionsTest.cpp

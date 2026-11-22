@@ -67,5 +67,5 @@ jobs:
         run: cmake --preset dev
       - name: clang-tidy
         run: |
-          files=$(git ls-files '*.cpp' '*.h')
+          files=$(git ls-files '*.cpp' '*.h' | grep -v '^test/Inputs/')
           clang-tidy -p build/dev $files
