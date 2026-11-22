@@ -16,6 +16,8 @@ struct LoweringOptions {
   std::string TargetTriple;
   std::string TargetCPU;
   std::string DataLayout;
+  std::string ModuleName;
+  std::string SourceFilename;
   std::string TargetFeatures;
   std::string TuneCPU;
   bool DebugInfo = false;

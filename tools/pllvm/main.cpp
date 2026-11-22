@@ -61,6 +61,17 @@ int main(int argc, char **argv) {
   llvm::InitLLVM init(argc, argv);
   if (argc > 1 && isPackageCommand(argv[1]))
     return runPackageCommand(argc, argv);
+  if (argc > 2 && llvm::StringRef(argv[1]) == "compile") {
+    std::vector<const char *> forwarded = {"--compile"};
+    for (int i = 2; i < argc; ++i)
+      forwarded.push_back(argv[i]);
+    auto optionsOrErr = pllvm::Options::parse(forwarded, argv[0]);
+    if (!optionsOrErr) {
+      llvm::errs() << llvm::toString(optionsOrErr.takeError()) << '\n';
+      return 1;
+    }
+    return pllvm::driver::run(*optionsOrErr);
+  }
   if (argc > 2 && llvm::StringRef(argv[1]) == "demangle") {
     llvm::outs() << pllvm::demangle(argv[2]) << '\n';
     return 0;

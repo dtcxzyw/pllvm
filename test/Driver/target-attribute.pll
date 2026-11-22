@@ -1,0 +1,7 @@
+; RUN: %not %pllvm %s -o %t 2>&1 | %FileCheck %s
+; CHECK: attribute 'aarch64_vector_pcs' is not valid for target
+
+define void @f() "aarch64_vector_pcs" {
+entry:
+  ret void
+}

@@ -499,7 +499,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   llvm::SmallString<256> sourcePath(canonical);
   llvm::sys::path::remove_filename(sourcePath);
   semaOptions.SourceDirectory = sourcePath.str().str();
-  semaOptions.SourceFilename = canonical;
+  semaOptions.SourceFilename = SourceManagerRef.getDisplayName(file);
   semaOptions.CIncludePaths.assign(OptionsRef.SearchPaths.begin(),
                                    OptionsRef.SearchPaths.end());
   semaOptions.CSystemIncludePaths.assign(OptionsRef.SystemSearchPaths.begin(),
@@ -523,6 +523,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   LoweringOptions loweringOptions;
   loweringOptions.TargetTriple = targetTriple;
   loweringOptions.DataLayout = DataLayout;
+  loweringOptions.ModuleName = modulePath.str();
+  loweringOptions.SourceFilename = canonical;
   loweringOptions.TargetCPU = OptionsRef.TargetCPU;
   loweringOptions.TargetFeatures = OptionsRef.TargetFeatures;
   loweringOptions.TuneCPU = OptionsRef.TuneCPU;

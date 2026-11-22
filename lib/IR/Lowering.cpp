@@ -875,7 +875,10 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
     Out->setTargetTriple(llvm::Triple(Options.TargetTriple));
   if (!Options.DataLayout.empty())
     Out->setDataLayout(Options.DataLayout);
-  Out->setModuleIdentifier(Out->getName());
+  if (!Options.ModuleName.empty())
+    Out->setModuleIdentifier(Options.ModuleName);
+  if (!Options.SourceFilename.empty())
+    Out->setSourceFileName(Options.SourceFilename);
 
   Types.resize(Sem.Types.size(), nullptr);
   Values.resize(Sem.Values.size(), nullptr);

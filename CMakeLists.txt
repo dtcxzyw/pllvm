@@ -9,6 +9,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 option(PLLVM_ENABLE_WERROR "Treat warnings as errors" OFF)
 option(PLLVM_ENABLE_ASAN "Build with AddressSanitizer" OFF)
 option(PLLVM_ENABLE_UBSAN "Build with UndefinedBehaviorSanitizer" OFF)
+option(PLLVM_ENABLE_FUZZERS "Build libFuzzer targets" OFF)
 
 find_program(LLVM_CONFIG_EXECUTABLE NAMES llvm-config REQUIRED)
 execute_process(
@@ -60,3 +61,4 @@ add_subdirectory(lib)
 add_subdirectory(tools/pllvm)
 add_subdirectory(unittests)
 add_subdirectory(test)
+add_subdirectory(fuzz)
