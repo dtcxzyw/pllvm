@@ -79,6 +79,9 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
   types and members, and namespace `pllvm`.
 - Use LLVM ADTs and error types: `StringRef`, `ArrayRef`, `SmallVector`,
   `DenseMap`, `unique_ptr`, `Error`, and `Expected`.
+- Reuse LLVM, Clang, and MLIR public APIs and utilities instead of
+  reimplementing equivalent logic. Use installed public headers and supported
+  CMake targets; do not depend on private LLVM internals.
 - Do not use exceptions or RTTI. Use `llvm_unreachable` for invariants and the
   diagnostic engine for user errors.
 - Run `clang-format` and `clang-tidy`; warnings are errors in CI.
