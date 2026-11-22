@@ -1,0 +1,12 @@
+; RUN: %pllvm --package metareexport=%S/../Inputs/metareexport %s -o %t
+; RUN: sh -c '%t; test $? -eq 0'
+
+import metareexport
+
+const $LOCAL_ANSWER = i64 @local_answer()
+static_assert $LOCAL_ANSWER == 7, "local meta function"
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

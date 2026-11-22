@@ -262,6 +262,7 @@ struct Sema::Impl {
   llvm::StringMap<semir::TypeId> NamedTypes;
   llvm::StringMap<semir::FunctionId> FunctionNames;
   llvm::StringMap<semir::GlobalId> GlobalNames;
+  llvm::StringSet<> ImportedSymbols;
   llvm::StringMap<semir::ValueId> NamedValues;
   llvm::StringMap<semir::BlockId> NamedBlocks;
   llvm::StringMap<semir::ComdatId> Comdats;
@@ -1089,6 +1090,10 @@ void Sema::Impl::prepareGlobals() {
     std::string name = stripSigil(cursor.spelling());
     if (name.empty() || GlobalNames.count(name))
       continue;
+    if (ImportedSymbols.contains(name)) {
+      error(DiagnosticID::err_duplicate_definition, item, {name});
+      continue;
+    }
     cursor.advance();
     cursor.consume(TokenKind::Equal);
     semir::Linkage linkage = semir::Linkage::External;
@@ -1463,8 +1468,8 @@ Sema::Impl::importType(const semir::Module &source, semir::TypeId type,
 
 void Sema::Impl::importDeclarations() {
   llvm::DenseMap<uint32_t, semir::TypeId> typeCache;
-  llvm::StringMap<semir::FunctionId> importedFunctions;
-  llvm::StringMap<semir::GlobalId> importedGlobals;
+  llvm::StringMap<std::pair<semir::FunctionId, std::string>> importedFunctions;
+  llvm::StringMap<std::pair<semir::GlobalId, std::string>> importedGlobals;
   for (const ImportedModule &import : Options.ImportedModules) {
     if (!import.Module) {
       if (llvm::StringRef(import.Path).starts_with("pllvm.meta"))
@@ -1494,14 +1499,51 @@ void Sema::Impl::importDeclarations() {
       continue;
     }
     const semir::Module &source = *import.Module;
-    auto registerName = [&](llvm::StringRef sourceName,
-                            llvm::StringRef localName, semir::FunctionId id) {
-      if (!localName.empty())
-        FunctionNames.try_emplace(localName, id);
+    llvm::StringSet<> selectedNames;
+    auto reportCollision = [&](llvm::StringRef name) {
+      Diagnostics.report(DiagnosticID::err_import_collision, import.Location,
+                         {name.str()});
+    };
+    auto registerFunction = [&](llvm::StringRef sourceName,
+                                llvm::StringRef localName,
+                                semir::FunctionId id) {
+      auto add = [&](llvm::StringRef key) {
+        if (key.empty())
+          return;
+        auto existing = FunctionNames.find(key);
+        if (existing != FunctionNames.end()) {
+          if (existing->second != id)
+            reportCollision(key);
+          return;
+        }
+        FunctionNames.try_emplace(key, id);
+        ImportedSymbols.insert(key);
+      };
+      add(localName);
       if (!import.Path.empty())
-        FunctionNames.try_emplace((import.Path + "." + sourceName.str()), id);
+        add(import.Path + "." + sourceName.str());
       if (!import.Alias.empty())
-        FunctionNames.try_emplace((import.Alias + "." + sourceName.str()), id);
+        add(import.Alias + "." + sourceName.str());
+    };
+    auto registerGlobal = [&](llvm::StringRef sourceName,
+                              llvm::StringRef localName, semir::GlobalId id) {
+      auto add = [&](llvm::StringRef key) {
+        if (key.empty())
+          return;
+        auto existing = GlobalNames.find(key);
+        if (existing != GlobalNames.end()) {
+          if (existing->second != id)
+            reportCollision(key);
+          return;
+        }
+        GlobalNames.try_emplace(key, id);
+        ImportedSymbols.insert(key);
+      };
+      add(localName);
+      if (!import.Path.empty())
+        add(import.Path + "." + sourceName.str());
+      if (!import.Alias.empty())
+        add(import.Alias + "." + sourceName.str());
     };
     for (const semir::Function &function : source.Functions) {
       if (function.IsDeclaration)
@@ -1516,15 +1558,21 @@ void Sema::Impl::importDeclarations() {
       if (!import.Selected.empty()) {
         localName = {};
         for (const auto &selected : import.Selected)
-          if (selected.first == name)
+          if (selected.first == name) {
             localName = selected.second.empty() ? name : selected.second;
+            selectedNames.insert(name);
+          }
         if (localName.empty())
           continue;
       }
       semir::FunctionId id;
       auto existing = importedFunctions.find(name);
       if (existing != importedFunctions.end()) {
-        id = existing->second;
+        if (existing->second.second != import.Path) {
+          reportCollision(name);
+          continue;
+        }
+        id = existing->second.first;
       } else {
         semir::Function declaration;
         declaration.Name = Module.Names.add(name);
@@ -1534,9 +1582,9 @@ void Sema::Impl::importDeclarations() {
         declaration.IsExternal = true;
         id = semir::FunctionId(static_cast<uint32_t>(Module.Functions.size()));
         Module.Functions.push_back(declaration);
-        importedFunctions[name] = id;
+        importedFunctions[name] = {id, import.Path};
       }
-      registerName(name, localName, id);
+      registerFunction(name, localName, id);
     }
     for (const semir::Global &global : source.Globals) {
       if (global.IsDeclaration)
@@ -1551,15 +1599,21 @@ void Sema::Impl::importDeclarations() {
       if (!import.Selected.empty()) {
         localName = {};
         for (const auto &selected : import.Selected)
-          if (selected.first == name)
+          if (selected.first == name) {
             localName = selected.second.empty() ? name : selected.second;
+            selectedNames.insert(name);
+          }
         if (localName.empty())
           continue;
       }
       semir::GlobalId id;
       auto existing = importedGlobals.find(name);
       if (existing != importedGlobals.end()) {
-        id = existing->second;
+        if (existing->second.second != import.Path) {
+          reportCollision(name);
+          continue;
+        }
+        id = existing->second.first;
       } else {
         semir::Global declaration;
         declaration.Name = Module.Names.add(name);
@@ -1568,13 +1622,21 @@ void Sema::Impl::importDeclarations() {
         declaration.IsDeclaration = true;
         id = semir::GlobalId(static_cast<uint32_t>(Module.Globals.size()));
         Module.Globals.push_back(declaration);
-        importedGlobals[name] = id;
+        importedGlobals[name] = {id, import.Path};
       }
-      GlobalNames.try_emplace(localName, id);
-      if (!import.Path.empty())
-        GlobalNames.try_emplace(import.Path + "." + name.str(), id);
-      if (!import.Alias.empty())
-        GlobalNames.try_emplace(import.Alias + "." + name.str(), id);
+      registerGlobal(name, localName, id);
+    }
+    for (const auto &selected : import.Selected) {
+      if (selectedNames.contains(selected.first))
+        continue;
+      bool isMeta = false;
+      if (import.Meta) {
+        isMeta = import.Meta->MetaFunctions.contains(selected.first) ||
+                 import.Meta->ProcMacros.contains(selected.first);
+      }
+      if (!isMeta)
+        Diagnostics.report(DiagnosticID::err_import_name_not_found,
+                           import.Location, {import.Path, selected.first});
     }
   }
 }
@@ -5398,6 +5460,10 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
     function.DebugColumn = lineCol.column;
   }
 
+  if (ImportedSymbols.contains(name)) {
+    error(DiagnosticID::err_duplicate_definition, nameIndex, {name});
+    return;
+  }
   if (!FunctionNames.count(name)) {
     semir::FunctionId id(static_cast<uint32_t>(Module.Functions.size()));
     Module.Functions.push_back(function);
@@ -7021,8 +7087,14 @@ llvm::Expected<semir::Module> Sema::run() {
 
 std::unique_ptr<MetaExports> Sema::takeMetaExports() {
   auto exports = std::make_unique<MetaExports>();
-  exports->MetaFunctions = std::move(P->MetaFunctions);
-  exports->ProcMacros = std::move(P->ProcMacros);
+  for (auto &entry : P->MetaFunctions)
+    if (entry.getValue().Tokens == &P->Parsed.Tokens)
+      exports->MetaFunctions.try_emplace(entry.getKey(),
+                                         std::move(entry.getValue()));
+  for (auto &entry : P->ProcMacros)
+    if (entry.getValue().Tokens == &P->Parsed.Tokens)
+      exports->ProcMacros.try_emplace(entry.getKey(),
+                                      std::move(entry.getValue()));
   return exports;
 }
 

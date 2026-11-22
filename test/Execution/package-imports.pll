@@ -1,0 +1,12 @@
+; RUN: %pllvm --package base=%S/../Inputs/reexport/base --package middle=%S/../Inputs/reexport/middle %s -o %t
+; RUN: sh -c '%t; test $? -eq 42'
+
+import middle::{middle_call as call}
+import base as b
+
+define i32 @main() {
+entry:
+  %a = call i32 @call(i32 40, i32 2)
+  %b = call i32 @b.base_add(i32 %a, i32 0)
+  ret i32 %b
+}

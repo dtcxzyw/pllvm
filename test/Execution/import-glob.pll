@@ -1,0 +1,10 @@
+; RUN: %pllvm %s -I %S/../Inputs -o %t
+; RUN: sh -c '%t; test $? -eq 42'
+
+import glob_a::*
+
+define i32 @main() {
+entry:
+  %r = call i32 @glob_add(i32 20, i32 22)
+  ret i32 %r
+}

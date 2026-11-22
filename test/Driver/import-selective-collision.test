@@ -1,0 +1,10 @@
+; RUN: %not %pllvm %s -I %S/../Inputs -o %t 2>&1 | %FileCheck %s
+; CHECK: imported name 'glob_add' collides with a previous definition
+
+import glob_a::{glob_add as plus}
+import glob_b::{glob_add as plus}
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

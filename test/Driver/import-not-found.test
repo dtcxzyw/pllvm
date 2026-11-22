@@ -1,0 +1,9 @@
+; RUN: %not %pllvm %s -o %t 2>&1 | %FileCheck %s
+; CHECK: cannot resolve module 'missing'
+
+import missing
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

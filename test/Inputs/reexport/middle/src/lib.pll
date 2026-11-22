@@ -1,0 +1,7 @@
+import base
+
+define i32 @middle_call(i32 %a, i32 %b) {
+entry:
+  %r = call i32 @base_add(i32 %a, i32 %b)
+  ret i32 %r
+}

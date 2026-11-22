@@ -123,5 +123,9 @@ PLLVM_DIAG(err_module_identity, Error,
            "source file '{0}' is already module '{1}', not '{2}'")
 PLLVM_DIAG(err_module_stem, Error,
            "module path '{0}' does not match file stem '{1}'")
+PLLVM_DIAG(err_import_collision, Error,
+           "imported name '{0}' collides with a previous definition")
+PLLVM_DIAG(err_import_name_not_found, Error,
+           "module '{0}' has no visible name '{1}'")
 
 #undef PLLVM_DIAG

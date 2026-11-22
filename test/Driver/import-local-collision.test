@@ -1,0 +1,10 @@
+; RUN: %not %pllvm %s -I %S/../Inputs -o %t 2>&1 | %FileCheck %s
+; CHECK: redefinition of 'glob_add'
+
+import glob_a
+
+define i32 @glob_add(i32 %a, i32 %b) {
+entry:
+  %r = add i32 %a, %b
+  ret i32 %r
+}

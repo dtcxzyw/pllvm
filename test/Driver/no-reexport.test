@@ -1,0 +1,14 @@
+; RUN: %pllvm --module-path middle --emit-obj %S/../Inputs/reexport/middle/src/lib.pll -I %S/../Inputs/reexport/base/src -o %t.middle.o --emit-interface %t.middle.plli
+; RUN: %pllvm iface dump %t.middle.plli | %FileCheck %s --check-prefix=IFACE
+; RUN: %not %pllvm %s --package base=%S/../Inputs/reexport/base --package middle=%S/../Inputs/reexport/middle -o %t 2>&1 | %FileCheck %s --check-prefix=ERROR
+; IFACE: function middle_call
+; IFACE-NOT: base_add
+; ERROR: use of undeclared symbol 'base_add'
+
+import middle
+
+define i32 @main() {
+entry:
+  %r = call i32 @base_add(i32 20, i32 22)
+  ret i32 %r
+}

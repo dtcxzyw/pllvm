@@ -247,6 +247,7 @@ bool isRootFileStem(llvm::StringRef stem) {
 }
 
 struct ImportSpec {
+  SourceLocation Location;
   std::string Path;
   std::string Alias;
   llvm::SmallVector<std::pair<std::string, std::string>, 0> Selected;
@@ -320,6 +321,7 @@ ModuleCompiler::collectImports(ParsedFile &parsed) const {
     TokenIndex start = parsed.Tree.getTokenIndex(item);
     TokenIndex end = parsed.Tree.getEndTokenIndex(item);
     ImportSpec spec;
+    spec.Location = parsed.Tokens.getLocation(start);
     uint32_t i = start.getRawEncoding();
     while (i <= end.getRawEncoding() &&
            parsed.Tokens.getToken(TokenIndex(i)).Kind != TokenKind::Identifier)
@@ -735,6 +737,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
         imported.Module = dependency->Interface.get();
         imported.Meta = dependency->CompileTimeExports.get();
       }
+      imported.Location = spec.Location;
       imported.Path = spec.Path;
       interfaces.push_back(std::move(imported));
       continue;
@@ -749,8 +752,10 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
       fullPath = currentPackage + "." + spec.Path;
     }
     std::string resolved = resolveImport(canonical, fullPath, localPath);
+    if (resolved.empty() && fullPath != spec.Path)
+      resolved = resolveImport(canonical, spec.Path, spec.Path);
     if (resolved.empty()) {
-      Diagnostics.report(DiagnosticID::err_import_not_found, SourceLocation(),
+      Diagnostics.report(DiagnosticID::err_import_not_found, spec.Location,
                          {spec.Path});
       return nullptr;
     }
@@ -763,6 +768,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     ImportedModule imported;
     imported.Module = dependency->Interface.get();
     imported.Meta = dependency->CompileTimeExports.get();
+    imported.Location = spec.Location;
     imported.Path = spec.Path;
     imported.Alias = spec.Alias;
     imported.Selected.append(spec.Selected.begin(), spec.Selected.end());

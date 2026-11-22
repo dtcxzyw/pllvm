@@ -19,6 +19,7 @@ namespace pllvm {
 struct ImportedModule {
   const semir::Module *Module = nullptr;
   const MetaExports *Meta = nullptr;
+  SourceLocation Location;
   std::string Path;
   std::string Alias;
   llvm::SmallVector<std::pair<std::string, std::string>, 0> Selected;

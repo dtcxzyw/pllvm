@@ -1,0 +1,9 @@
+; RUN: %not %pllvm %s -I %S/../Inputs -o %t 2>&1 | %FileCheck %s
+; CHECK: module 'util' has no visible name 'missing'
+
+import util::{missing}
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
