@@ -8753,6 +8753,122 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
     add(semir::Opcode::Unreachable, Module.VoidType, {});
     return;
   }
+  if (opcodeName == "indirectbr") {
+    semir::TypeId pointerType = parseType(cursor);
+    llvm::SmallVector<semir::ValueId, 0> operands;
+    operands.push_back(parseValue(pointerType, cursor));
+    if (cursor.consume(TokenKind::Comma) &&
+        cursor.consume(TokenKind::LBracket)) {
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RBracket)) {
+        if (cursor.atKeyword("label"))
+          cursor.advance();
+        operands.push_back(parseValue(Module.LabelType, cursor));
+        if (!cursor.consume(TokenKind::Comma))
+          break;
+      }
+      cursor.consume(TokenKind::RBracket);
+    }
+    add(semir::Opcode::IndirectBr, Module.VoidType, operands);
+    return;
+  }
+  if (opcodeName == "va_arg") {
+    semir::TypeId pointerType = parseType(cursor);
+    semir::ValueId pointer = parseValue(pointerType, cursor);
+    cursor.consume(TokenKind::Comma);
+    semir::TypeId resultType = parseType(cursor);
+    add(semir::Opcode::VAArg, resultType, {pointer});
+    return;
+  }
+  if (opcodeName == "catchswitch") {
+    cursor.consumeKeyword("within");
+    bool hasParent = !cursor.atKeyword("none");
+    semir::ValueId parent;
+    if (hasParent)
+      parent = parseValue(Module.TokenType, cursor);
+    else
+      cursor.advance();
+    llvm::SmallVector<semir::ValueId, 0> operands;
+    if (hasParent)
+      operands.push_back(parent);
+    unsigned handlers = 0;
+    if (cursor.consume(TokenKind::LBracket)) {
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RBracket)) {
+        if (cursor.atKeyword("label"))
+          cursor.advance();
+        operands.push_back(parseValue(Module.LabelType, cursor));
+        ++handlers;
+        if (!cursor.consume(TokenKind::Comma))
+          break;
+      }
+      cursor.consume(TokenKind::RBracket);
+    }
+    cursor.consumeKeyword("unwind");
+    bool hasUnwind = cursor.consumeKeyword("label");
+    if (!hasUnwind) {
+      cursor.consumeKeyword("to");
+      cursor.consumeKeyword("caller");
+    }
+    if (hasUnwind)
+      operands.push_back(parseValue(Module.LabelType, cursor));
+    auto added = add(semir::Opcode::CatchSwitch, Module.TokenType, operands);
+    semir::InstExtra &extra = Module.Insts.getExtra(added.first);
+    extra.Extra0 = hasParent ? 1 : 0;
+    extra.Extra1 = handlers;
+    extra.Extra2 = hasUnwind ? 1 : 0;
+    return;
+  }
+  if (opcodeName == "catchpad" || opcodeName == "cleanuppad") {
+    cursor.consumeKeyword("within");
+    bool hasParent = !cursor.atKeyword("none");
+    semir::ValueId parent;
+    if (hasParent)
+      parent = parseValue(Module.TokenType, cursor);
+    else
+      cursor.advance();
+    llvm::SmallVector<semir::ValueId, 0> operands;
+    if (hasParent)
+      operands.push_back(parent);
+    if (cursor.consume(TokenKind::LBracket)) {
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RBracket)) {
+        auto argument = parseTypedValue(cursor);
+        operands.push_back(argument.second);
+        if (!cursor.consume(TokenKind::Comma))
+          break;
+      }
+      cursor.consume(TokenKind::RBracket);
+    }
+    auto added = add(opcodeName == "catchpad" ? semir::Opcode::CatchPad
+                                              : semir::Opcode::CleanupPad,
+                     Module.TokenType, operands);
+    Module.Insts.getExtra(added.first).Extra0 = hasParent ? 1 : 0;
+    return;
+  }
+  if (opcodeName == "catchret") {
+    cursor.consumeKeyword("from");
+    semir::ValueId pad = parseValue(Module.TokenType, cursor);
+    cursor.consumeKeyword("to");
+    cursor.consumeKeyword("label");
+    semir::ValueId destination = parseValue(Module.LabelType, cursor);
+    add(semir::Opcode::CatchRet, Module.VoidType, {pad, destination});
+    return;
+  }
+  if (opcodeName == "cleanupret") {
+    cursor.consumeKeyword("from");
+    semir::ValueId pad = parseValue(Module.TokenType, cursor);
+    cursor.consumeKeyword("unwind");
+    bool hasUnwind = cursor.consumeKeyword("label");
+    if (!hasUnwind) {
+      if (cursor.consumeKeyword("to"))
+        cursor.consumeKeyword("caller");
+    }
+    llvm::SmallVector<semir::ValueId, 0> operands = {pad};
+    if (hasUnwind)
+      operands.push_back(parseValue(Module.LabelType, cursor));
+    auto added = add(semir::Opcode::CleanupRet, Module.VoidType, operands);
+    Module.Insts.getExtra(added.first).Extra0 = hasUnwind ? 1 : 0;
+    return;
+  }
+
   if (opcodeName == "resume") {
     llvm::SmallVector<semir::ValueId, 0> operands;
     operands.push_back(parseTypedValue(cursor).second);

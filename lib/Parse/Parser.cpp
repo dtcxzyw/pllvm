@@ -423,7 +423,7 @@ bool ParserImpl::isTerminator(TokenIndex start, TokenIndex end) const {
       .Cases({"ret", "br", "switch"}, true)
       .Cases({"indirectbr", "invoke", "callbr"}, true)
       .Cases({"resume", "unreachable", "cleanupret"}, true)
-      .Cases({"catchret", "catchswitch", "catchpad", "cleanuppad"}, true)
+      .Cases({"catchret", "catchswitch"}, true)
       .Default(false);
 }
 

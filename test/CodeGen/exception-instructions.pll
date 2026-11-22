@@ -1,0 +1,50 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: invoke void @maythrow()
+; CHECK: catchswitch within none [label %handler] unwind to caller
+; CHECK: catchpad within %{{[0-9]+}} [i32 1]
+; CHECK: catchret from %{{[0-9]+}} to label %done
+; CHECK: cleanuppad within none []
+; CHECK: cleanupret from %{{[0-9]+}} unwind to caller
+; CHECK: indirectbr ptr %p, [label %a, label %b]
+; CHECK: va_arg ptr %ap, i32
+
+declare i32 @pers(...)
+declare void @maythrow()
+
+define void @catches() personality ptr @pers {
+entry:
+  invoke void @maythrow() to label %done unwind label %dispatch
+dispatch:
+  %cs = catchswitch within none [label %handler] unwind to caller
+handler:
+  %cp = catchpad within %cs [i32 1]
+  catchret from %cp to label %done
+done:
+  ret void
+}
+
+define void @cleanups() personality ptr @pers {
+entry:
+  invoke void @maythrow() to label %done unwind label %cleanup
+cleanup:
+  %cp = cleanuppad within none []
+  cleanupret from %cp unwind to caller
+done:
+  ret void
+}
+
+define i32 @ib(ptr %p) {
+entry:
+  indirectbr ptr %p, [label %a, label %b]
+a:
+  ret i32 1
+b:
+  ret i32 2
+}
+
+define i32 @va(ptr %ap) {
+entry:
+  %v = va_arg ptr %ap, i32
+  ret i32 %v
+}

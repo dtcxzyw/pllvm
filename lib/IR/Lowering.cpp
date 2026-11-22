@@ -692,6 +692,57 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
   }
   case semir::Opcode::Unreachable:
     return builder.CreateUnreachable();
+  case semir::Opcode::IndirectBr: {
+    if (values.empty())
+      return nullptr;
+    llvm::IndirectBrInst *branch = builder.CreateIndirectBr(
+        values[0], static_cast<unsigned>(values.size() - 1));
+    for (size_t i = 1; i < values.size(); ++i)
+      branch->addDestination(llvm::cast<llvm::BasicBlock>(values[i]));
+    return branch;
+  }
+  case semir::Opcode::VAArg:
+    if (!require(1))
+      return nullptr;
+    return builder.CreateVAArg(values[0], type);
+  case semir::Opcode::CatchSwitch: {
+    size_t index = 0;
+    llvm::Value *parent =
+        extra.Extra0 ? values[index++] : llvm::ConstantTokenNone::get(Context);
+    llvm::BasicBlock *unwind = nullptr;
+    if (extra.Extra2)
+      unwind = llvm::cast<llvm::BasicBlock>(values[index + extra.Extra1]);
+    llvm::CatchSwitchInst *switchInst =
+        builder.CreateCatchSwitch(parent, unwind, extra.Extra1);
+    for (unsigned i = 0; i != extra.Extra1; ++i)
+      switchInst->addHandler(llvm::cast<llvm::BasicBlock>(values[index + i]));
+    return switchInst;
+  }
+  case semir::Opcode::CatchPad:
+  case semir::Opcode::CleanupPad: {
+    size_t index = 0;
+    llvm::Value *parent =
+        extra.Extra0 ? values[index++] : llvm::ConstantTokenNone::get(Context);
+    llvm::SmallVector<llvm::Value *, 4> arguments(values.begin() + index,
+                                                  values.end());
+    if (inst.Kind == semir::Opcode::CatchPad)
+      return builder.CreateCatchPad(parent, arguments);
+    return builder.CreateCleanupPad(parent, arguments);
+  }
+  case semir::Opcode::CatchRet:
+    if (!require(2))
+      return nullptr;
+    return builder.CreateCatchRet(llvm::cast<llvm::CatchPadInst>(values[0]),
+                                  llvm::cast<llvm::BasicBlock>(values[1]));
+  case semir::Opcode::CleanupRet: {
+    if (values.empty())
+      return nullptr;
+    llvm::BasicBlock *unwind = nullptr;
+    if (extra.Extra0 && values.size() > 1)
+      unwind = llvm::cast<llvm::BasicBlock>(values[1]);
+    return builder.CreateCleanupRet(llvm::cast<llvm::CleanupPadInst>(values[0]),
+                                    unwind);
+  }
   case semir::Opcode::LandingPad: {
     auto *structType = llvm::dyn_cast<llvm::StructType>(getType(inst.Type));
     if (!structType)
@@ -979,8 +1030,6 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
   }
   case semir::Opcode::Freeze:
     return builder.CreateFreeze(values[0]);
-  case semir::Opcode::VAArg:
-    return builder.CreateVAArg(values[0], type);
   default:
     break;
   }
