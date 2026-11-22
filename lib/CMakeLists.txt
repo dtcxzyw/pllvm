@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 add_subdirectory(Support)
 add_subdirectory(AST)
 add_subdirectory(Parse)

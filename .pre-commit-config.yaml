@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
@@ -8,6 +9,11 @@ repos:
       - id: check-added-large-files
   - repo: local
     hooks:
+      - id: check-spdx
+        name: check SPDX license headers
+        entry: python3 tools/check_spdx.py
+        language: system
+        types: [text]
       - id: clang-format
         name: clang-format
         entry: clang-format -i

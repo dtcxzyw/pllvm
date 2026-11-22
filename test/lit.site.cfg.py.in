@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 @LIT_SITE_CFG_IN_HEADER@
 config.pllvm_tool = "@PLLVM_TOOL@"
 config.pllvm_obj_root = "@PLLVM_BINARY_DIR@"

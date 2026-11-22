@@ -155,7 +155,9 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 
 ### License
 
-- Use the Apache-2.0 SPDX header in every source file.
+- Use the Apache-2.0 SPDX header in every source file. The `check-spdx`
+  pre-commit hook enforces it; files with a shebang put the header on the
+  second line.
 
 ## Git Commit Rules
 

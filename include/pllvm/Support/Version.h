@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #ifndef PLLVM_SUPPORT_VERSION_H
 #define PLLVM_SUPPORT_VERSION_H
 
