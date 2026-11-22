@@ -104,7 +104,17 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 
 ### Documentation
 
-- Write repository documentation in Markdown under `docs/`.
+- `docs/` is written for people, not for agents or LLMs. Write it like a
+  normal manual that a human reads to understand or use pllvm; `AGENTS.md`
+  carries the agent instructions.
+- Keep `docs/` concise and readable: focused pages with natural prose, short
+  sections, and concrete examples. A reader should be able to follow a page
+  from start to finish.
+- Link instead of duplicating explanations, and do not pad `docs/` with
+  exhaustive inventories, repeated summaries, or pages written only for a
+  model to retrieve.
+- Keep `docs/README.md` as the entry point, with reading paths that match the
+  actual organization.
 - Keep working design material under `work/`; it is not committed.
 - Do not add Doxygen, Sphinx, or other documentation generators.
 - Comments explain contracts and invariants, not code restatements.
