@@ -1,0 +1,27 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; CHECK: @g = global i32 0
+; CHECK: store i32 42, ptr @g
+
+macro @declare($ty: type, $name: symbol) -> code {
+  quote {
+    $name = global $ty 0
+  }
+}
+
+macro @add_one($v: value) -> code {
+  quote {
+    %x = add i32 $v, 1
+    store i32 %x, ptr @g
+  }
+}
+
+@declare!(type i32, symbol @g)
+
+define i32 @main() {
+entry:
+  @add_one!(value 41)
+  ret i32 0
+}

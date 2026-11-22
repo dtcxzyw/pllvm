@@ -22,9 +22,11 @@ namespace pllvm {
 
 namespace {
 
+enum class MacroValueKind { Code, Type, Symbol, Value };
+
 struct MacroParameter {
   std::string Name;
-  bool IsCode = false;
+  MacroValueKind Kind = MacroValueKind::Code;
 };
 
 struct MacroDefinition {
@@ -37,6 +39,7 @@ struct MacroDefinition {
 };
 
 struct Argument {
+  MacroValueKind Kind = MacroValueKind::Code;
   llvm::SmallVector<Token, 0> Tokens;
   llvm::SmallVector<std::pair<uint32_t, std::string>, 0> Synthetic;
   llvm::SmallVector<uint32_t, 0> Lines;
@@ -242,10 +245,16 @@ void Expander::collectDefinitions() {
             MacroParameter parameter;
             if (at(parameterStart, TokenKind::MetaName))
               parameter.Name = spelling(parameterStart).substr(1);
-            // Optional ": code" annotation.
-            for (uint32_t k = parameterStart; k < end; ++k)
-              if (keyword(k, "code"))
-                parameter.IsCode = true;
+            for (uint32_t k = parameterStart; k < end; ++k) {
+              if (keyword(k, "type"))
+                parameter.Kind = MacroValueKind::Type;
+              else if (keyword(k, "symbol"))
+                parameter.Kind = MacroValueKind::Symbol;
+              else if (keyword(k, "value"))
+                parameter.Kind = MacroValueKind::Value;
+              else if (keyword(k, "code"))
+                parameter.Kind = MacroValueKind::Code;
+            }
             if (!parameter.Name.empty())
               macro.Parameters.push_back(std::move(parameter));
           }
@@ -344,6 +353,17 @@ bool Expander::parseInvocation(
     uint32_t argumentEnd = i;
     Argument argument;
     uint32_t begin = argumentStart;
+    if (begin + 1 < argumentEnd && at(begin, TokenKind::Identifier)) {
+      std::string kind = spelling(begin);
+      if (kind == "type")
+        argument.Kind = MacroValueKind::Type;
+      else if (kind == "symbol")
+        argument.Kind = MacroValueKind::Symbol;
+      else if (kind == "value")
+        argument.Kind = MacroValueKind::Value;
+      if (kind == "type" || kind == "symbol" || kind == "value")
+        ++begin;
+    }
     // A code fragment argument is enclosed in braces; splice its contents.
     if (begin < argumentEnd && at(begin, TokenKind::LBrace) &&
         at(argumentEnd - 1, TokenKind::RBrace)) {
@@ -407,6 +427,8 @@ void Expander::appendSplice(const Argument &argument,
                             llvm::DenseMap<uint32_t, uint32_t> &lines,
                             uint32_t lineBase) {
   std::string suffix = expansionId.str() + "_" + std::to_string(spliceIndex);
+  uint32_t argumentLineBase =
+      argument.Lines.empty() ? 0 : argument.Lines.front();
   llvm::StringMap<std::string> renames;
   auto spellingOf = [&](size_t index) -> llvm::StringRef {
     for (const auto &entry : argument.Synthetic)
@@ -457,15 +479,24 @@ void Expander::appendSplice(const Argument &argument,
       if (token.Kind == TokenKind::LocalName)
         fresh = "%" + fresh;
       uint32_t line =
-          lineBase + (i < argument.Lines.size() ? argument.Lines[i]
-                                                : static_cast<uint32_t>(i));
+          argument.Kind == MacroValueKind::Code
+              ? lineBase + (i < argument.Lines.size()
+                                ? argument.Lines[i]
+                                : static_cast<uint32_t>(i))
+              : lineBase + (i < argument.Lines.size()
+                                ? argument.Lines[i] - argumentLineBase
+                                : static_cast<uint32_t>(i));
       addSynthetic(output, synthetic, lines, token, fresh, line);
       continue;
     }
     output.push_back(token);
     uint32_t line =
-        lineBase + (i < argument.Lines.size() ? argument.Lines[i]
-                                              : static_cast<uint32_t>(i));
+        argument.Kind == MacroValueKind::Code
+            ? lineBase + (i < argument.Lines.size() ? argument.Lines[i]
+                                                    : static_cast<uint32_t>(i))
+            : lineBase + (i < argument.Lines.size()
+                              ? argument.Lines[i] - argumentLineBase
+                              : static_cast<uint32_t>(i));
     lines[static_cast<uint32_t>(output.size() - 1)] = line;
     for (const auto &entry : argument.Synthetic)
       if (entry.first == i)
@@ -499,8 +530,13 @@ void Expander::expandBody(const MacroDefinition &macro,
       llvm::StringRef name = source.drop_front();
       for (uint32_t p = 0; p < macro.Parameters.size(); ++p) {
         if (macro.Parameters[p].Name == name) {
-          appendSplice(arguments[p], expansionId, i, output, synthetic, lines,
-                       lineBase + (i + 1) * 1000);
+          const Argument &argument = arguments[p];
+          uint32_t spliceLine =
+              argument.Kind == MacroValueKind::Code
+                  ? lineBase + (i + 1) * 1000
+                  : lineBase + (i < macro.Lines.size() ? macro.Lines[i] : 0);
+          appendSplice(argument, expansionId, i, output, synthetic, lines,
+                       spliceLine);
           break;
         }
       }
