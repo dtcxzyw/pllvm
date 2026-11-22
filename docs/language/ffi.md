@@ -39,6 +39,11 @@ are not validated against a C header, so the user owns the ABI contract. Use
 different behavior, keep its generated declaration at the boundary and write a
 pllvm wrapper behind it instead of changing ABI attributes by hand.
 
+ABI attributes are target-specific. The same C prototype can require different
+`signext` or `zeroext` lowering on different targets. `importC` derives them for
+the selected target. A cross-target hand-written declaration must use
+`#[cfg(...)]` or, preferably, be replaced by `importC`.
+
 ## Importing C headers
 
 `importC` parses C headers with libclang and lowers declarations with clang's

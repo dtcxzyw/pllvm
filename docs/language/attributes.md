@@ -98,6 +98,11 @@ generated C wrapper. Ordinary internal functions do not need them. Prefer
 `importC` or `#[c_export]` at a C boundary; a hand-written declaration is not
 validated against a C prototype.
 
+These attributes are target-specific ABI contracts, not portability-neutral
+tuning knobs. Do not choose them per target for performance; let `importC` or
+`#[c_export]` derive them, and use `!range` or a known non-negative value when
+the goal is to let LLVM choose a cheaper extension instruction.
+
 ```llvm
 declare void @take_signed(i8 signext)
 declare void @take_unsigned(i8 zeroext)
