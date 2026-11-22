@@ -19,6 +19,7 @@ tables, and profile-guided optimization on the host target.
 | Call C libraries or export a C API | [C interoperability](language/ffi.md) |
 | Write IR that optimizes well | [Writing fast IR](guide/performance.md) |
 | Work on the compiler | [Contributor guide](contributing/README.md) |
+| Read the current release notes | [Release notes](releases.md) |
 
 ## How this manual is organized
 

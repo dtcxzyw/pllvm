@@ -468,6 +468,7 @@ struct Sema::Impl {
                            llvm::DenseMap<uint32_t, semir::TypeId> &cache);
   void parseConst(NodeId node);
   void parseStaticAssert(NodeId node);
+  uint64_t getTypeSize(semir::TypeId type) const;
   llvm::APInt parseMetaIntExpr(Cursor &cursor, unsigned width,
                                unsigned minPrecedence = 0);
   std::optional<semir::ConstantId> getConstValue(llvm::StringRef name) const;
@@ -1173,6 +1174,8 @@ void Sema::Impl::importDeclarations() {
   llvm::StringMap<semir::GlobalId> importedGlobals;
   for (const ImportedModule &import : Options.ImportedModules) {
     if (!import.Module) {
+      if (llvm::StringRef(import.Path).starts_with("pllvm.meta"))
+        continue;
       if (llvm::StringRef(import.Path).starts_with("pllvm.libc")) {
         llvm::StringRef submodule =
             llvm::StringRef(import.Path).rsplit('.').second;
@@ -1692,12 +1695,92 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(Cursor &cursor, unsigned width,
   return lhs;
 }
 
+uint64_t Sema::Impl::getTypeSize(semir::TypeId type) const {
+  const semir::Type &record = Module.Types.get(type);
+  switch (record.Kind) {
+  case semir::TypeKind::Integer:
+    return (record.Data0 + 7) / 8;
+  case semir::TypeKind::Float:
+    switch (static_cast<semir::FloatKind>(record.Data0)) {
+    case semir::FloatKind::Half:
+    case semir::FloatKind::BFloat:
+      return 2;
+    case semir::FloatKind::Float:
+      return 4;
+    case semir::FloatKind::Double:
+      return 8;
+    case semir::FloatKind::X86_FP80:
+      return 10;
+    case semir::FloatKind::FP128:
+    case semir::FloatKind::PPC_FP128:
+      return 16;
+    }
+    return 0;
+  case semir::TypeKind::Pointer:
+    return 8;
+  case semir::TypeKind::Array:
+    return record.Data1 * getTypeSize(semir::TypeId(record.Data0));
+  case semir::TypeKind::Vector:
+    return record.Data1 * getTypeSize(semir::TypeId(record.Data0));
+  case semir::TypeKind::Struct: {
+    uint64_t size = 0;
+    for (semir::TypeId field :
+         Module.Types.getTypeList(record.Data0, record.Data1)) {
+      uint64_t fieldSize = getTypeSize(field);
+      size = (size + fieldSize - 1) / fieldSize * fieldSize;
+      size += fieldSize;
+    }
+    return size;
+  }
+  default:
+    return 0;
+  }
+}
+
 void Sema::Impl::parseStaticAssert(NodeId node) {
   Cursor cursor(Parsed.Tokens, Parsed.Tree.getTokenIndex(node),
                 Parsed.Tree.getEndTokenIndex(node));
   cursor.consumeKeyword("static_assert");
   uint32_t begin = cursor.getIndex().getRawEncoding();
   uint32_t end = cursor.getEnd().getRawEncoding();
+  if (cursor.at(TokenKind::GlobalName) &&
+      cursor.spelling().starts_with("@pllvm.meta.")) {
+    std::string function = stripSigil(cursor.spelling());
+    cursor.advance();
+    bool condition = true;
+    uint64_t actualSize = 0;
+    uint64_t expectedSize = 0;
+    if (cursor.consume(TokenKind::LParen)) {
+      semir::TypeId type = parseType(cursor);
+      actualSize = getTypeSize(type);
+      cursor.consume(TokenKind::Comma);
+      if (cursor.at(TokenKind::Integer)) {
+        cursor.spelling().getAsInteger(10, expectedSize);
+        cursor.advance();
+      }
+      cursor.consume(TokenKind::RParen);
+    }
+    if (function == "pllvm.meta.size_is")
+      condition = actualSize == expectedSize;
+    else if (function == "pllvm.meta.size_le")
+      condition = actualSize <= expectedSize;
+    else if (function == "pllvm.meta.size_ge")
+      condition = actualSize >= expectedSize;
+    if (!condition) {
+      std::string message;
+      while (!cursor.atEnd()) {
+        if (cursor.at(TokenKind::Comma)) {
+          cursor.advance();
+          if (cursor.at(TokenKind::String))
+            message = unquote(cursor.spelling());
+          break;
+        }
+        cursor.advance();
+      }
+      error(DiagnosticID::err_static_assert_failed, node, {message});
+    }
+    return;
+  }
   bool condition = true;
   // Configuration predicates are evaluated from their token spelling first.
   std::string conditionText;
@@ -3367,6 +3450,10 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
     if (!isDefinition)
       error(DiagnosticID::err_c_abi, node,
             {"#[c_export] requires a function definition"});
+    else if (linkage == semir::Linkage::Internal ||
+             linkage == semir::Linkage::Private)
+      error(DiagnosticID::err_c_abi, node,
+            {"#[c_export] requires external linkage"});
     else
       stored.HasCExport = true;
   }

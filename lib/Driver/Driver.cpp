@@ -466,7 +466,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
 
   llvm::SmallVector<ImportedModule, 0> interfaces;
   for (const ImportSpec &spec : collectImports(*unit.Parsed)) {
-    if (llvm::StringRef(spec.Path).starts_with("pllvm.libc")) {
+    if (llvm::StringRef(spec.Path).starts_with("pllvm.libc") ||
+        llvm::StringRef(spec.Path).starts_with("pllvm.meta")) {
       ImportedModule imported;
       imported.Path = spec.Path;
       interfaces.push_back(std::move(imported));

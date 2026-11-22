@@ -33,9 +33,12 @@ unittests/
 python/tests/
 ```
 
-Lit tests use `.test` files and FileCheck. Language-feature subdirectories live
-under the owning component suite, for example `test/Sema/templates/`. Unit tests
-use LLVM's GoogleTest harness under `unittests/`.
+Lit tests use `.test` and `.pll` files with FileCheck. Language-feature
+subdirectories live under the owning component suite, for example
+`test/Sema/templates/`. Unit tests use LLVM's GoogleTest harness under
+`unittests/`. Execution tests cover the host and, when the cross toolchain is
+installed, aarch64 under QEMU. Package-tool tests use pytest under
+`python/tests/`.
 
 ## Running
 
@@ -49,6 +52,8 @@ cmake --build --preset dev --target check-pllvm
 ```sh
 uv run lit -sv build/dev/test/Driver/version.test
 ```
+
+Parser and lexer fuzz targets are built with `-DPLLVM_ENABLE_FUZZERS=ON`.
 
 ## Verification
 

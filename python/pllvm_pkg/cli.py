@@ -120,10 +120,55 @@ def command_build(args: argparse.Namespace) -> int:
     output_dir = root / "build" / profile
     output_dir.mkdir(parents=True, exist_ok=True)
     flags = dependency_flags(document, root)
-    if args.release:
+    codegen = document.get("codegen", {})
+    if isinstance(codegen, dict):
+        if codegen.get("target-cpu"):
+            flags.extend(["--target-cpu", str(codegen["target-cpu"])])
+        if codegen.get("target-features"):
+            features = codegen["target-features"]
+            if isinstance(features, list):
+                features = ",".join(str(feature) for feature in features)
+            flags.extend(["--target-features", str(features)])
+        if codegen.get("tune-cpu"):
+            flags.extend(["--tune-cpu", str(codegen["tune-cpu"])])
+    c_config = document.get("c", {})
+    if isinstance(c_config, dict):
+        for directory in c_config.get("include-dirs", []):
+            flags.extend(["-I", str(directory)])
+        for define in c_config.get("defines", []):
+            flags.extend(["-D", str(define)])
+    profile_table = document.get("profile", {})
+    profile_config = {}
+    if isinstance(profile_table, dict):
+        selected = profile_table.get(profile, {})
+        if isinstance(selected, dict):
+            profile_config = selected
+    opt_level = profile_config.get("opt-level")
+    if opt_level is not None:
+        flags.append(f"-O{opt_level}")
+    elif args.release:
         flags.append("-O2")
+    if profile_config.get("debug"):
+        flags.append("-g")
+    if profile_config.get("lto"):
+        flags.extend(["--lto", str(profile_config["lto"])])
+    if profile_config.get("strip"):
+        flags.extend(["--strip", str(profile_config["strip"])])
+    if profile_config.get("codegen-units"):
+        flags.extend(["--codegen-units", str(profile_config["codegen-units"])])
     if args.target:
         flags.extend(["--target", args.target])
+    build_script = root / "build.py"
+    if build_script.exists():
+        print(f"running build script {build_script}")
+        environment = dict(os.environ)
+        environment["PLLVM_OUT_DIR"] = str(output_dir)
+        environment["PLLVM_PROFILE"] = profile
+        environment["PLLVM_TARGET"] = args.target or ""
+        result = subprocess.run([sys.executable, str(build_script)],
+                                cwd=root, env=environment)
+        if result.returncode != 0:
+            return result.returncode
     targets: list[tuple[str, Path]] = []
     lib = document.get("lib")
     if isinstance(lib, dict):
@@ -174,7 +219,10 @@ def command_run(args: argparse.Namespace) -> int:
     binary = root / "build" / ("release" if args.release else "dev") / name
     if not binary.exists():
         raise SystemExit(f"pllvm: binary '{binary}' was not built")
-    return subprocess.run([str(binary), *args.args]).returncode
+    run_args = list(args.args)
+    if run_args[:1] == ["--"]:
+        run_args = run_args[1:]
+    return subprocess.run([str(binary), *run_args]).returncode
 
 
 def command_add(args: argparse.Namespace) -> int:

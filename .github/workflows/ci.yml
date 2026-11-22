@@ -67,5 +67,5 @@ jobs:
         run: cmake --preset dev
       - name: clang-tidy
         run: |
-          files=$(git ls-files 'lib/*.cpp' 'include/pllvm/*.h')
+          files=$(git ls-files '*.cpp' '*.h')
           clang-tidy -p build/dev $files

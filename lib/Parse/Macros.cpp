@@ -296,6 +296,13 @@ void Expander::appendSplice(const Argument &argument,
                        (definedLocals.contains(original) ||
                         (original.size() > 1 &&
                          definedLabels.contains(original.drop_front())));
+    if (token.Kind == TokenKind::LocalName && !renameLocal &&
+        !(original.size() > 1 &&
+          definedLabels.contains(original.drop_front()))) {
+      Diagnostics.report(
+          DiagnosticID::err_macro_invalid, Tokens.getLocation(TokenIndex(0)),
+          {"macro code fragment captures local '" + original.str() + "'"});
+    }
     if (renameLocal || isLabel) {
       auto inserted = renames.try_emplace(original);
       if (inserted.second)
