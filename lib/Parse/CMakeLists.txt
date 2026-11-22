@@ -1,4 +1,5 @@
 add_library(pllvmParse STATIC
+  Conditional.cpp
   Lexer.cpp
   Parser.cpp
   Parse.cpp)

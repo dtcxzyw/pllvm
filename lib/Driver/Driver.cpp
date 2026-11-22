@@ -2,9 +2,12 @@
 #include "pllvm/Driver/Driver.h"
 
 #include "pllvm/IR/IR.h"
+#include "pllvm/Parse/Conditional.h"
+#include "pllvm/Parse/Lexer.h"
 #include "pllvm/Parse/Parser.h"
 #include "pllvm/SemIR/SemIRDump.h"
 #include "pllvm/Sema/Sema.h"
+#include "pllvm/Support/Config.h"
 #include "pllvm/Support/Diagnostics.h"
 #include "pllvm/Support/SourceManager.h"
 #include "pllvm/Support/Version.h"
@@ -205,7 +208,24 @@ int compileOne(const Options &options, llvm::StringRef input) {
     return 1;
   }
   FileID file = *fileOrErr;
-  ParsedFile parsed = Parser::parse(sourceManager, file, diagnostics);
+  Config config;
+  std::string targetTriple = options.Target;
+  if (targetTriple.empty())
+    targetTriple = llvm::sys::getDefaultTargetTriple();
+  config.setTarget(targetTriple);
+  config.setTargetFeatures(options.TargetFeatures);
+  for (const std::string &definition : options.CFG) {
+    size_t equals = definition.find('=');
+    if (equals == std::string::npos)
+      config.define(definition);
+    else
+      config.define(llvm::StringRef(definition).take_front(equals),
+                    llvm::StringRef(definition).drop_front(equals + 1));
+  }
+  TokenizedBuffer tokens = Lexer::tokenize(sourceManager, file, diagnostics);
+  tokens = pruneConditionalTokens(tokens, config, diagnostics);
+  ParsedFile parsed =
+      Parser::parseTokens(sourceManager, std::move(tokens), diagnostics);
   if (diagnostics.hasErrors()) {
     diagnostics.print(llvm::errs());
     return 1;

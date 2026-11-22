@@ -597,6 +597,12 @@ ParsedFile ParserImpl::parse() {
 ParsedFile Parser::parse(SourceManager &sourceManager, FileID file,
                          DiagnosticEngine &diagnostics) {
   TokenizedBuffer tokens = Lexer::tokenize(sourceManager, file, diagnostics);
+  return parseTokens(sourceManager, std::move(tokens), diagnostics);
+}
+
+ParsedFile Parser::parseTokens(SourceManager &sourceManager,
+                               TokenizedBuffer tokens,
+                               DiagnosticEngine &diagnostics) {
   ParserImpl parser(sourceManager, std::move(tokens), diagnostics);
   return parser.parse();
 }

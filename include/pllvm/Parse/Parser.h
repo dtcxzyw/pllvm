@@ -24,6 +24,9 @@ class Parser {
 public:
   static ParsedFile parse(SourceManager &sourceManager, FileID file,
                           DiagnosticEngine &diagnostics);
+  static ParsedFile parseTokens(SourceManager &sourceManager,
+                                TokenizedBuffer tokens,
+                                DiagnosticEngine &diagnostics);
 };
 
 } // namespace pllvm

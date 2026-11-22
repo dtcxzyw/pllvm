@@ -20,6 +20,7 @@ struct SemaOptions {
   std::string TargetCPU;
   std::string TargetFeatures;
   std::string TuneCPU;
+  std::string ModulePath;
   llvm::SmallVector<std::string, 0> Config;
   bool DefaultNounwind = false;
   bool DefaultNoundef = false;

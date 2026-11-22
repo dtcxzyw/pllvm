@@ -348,8 +348,12 @@ llvm::Attribute Lowering::getAttribute(semir::AttributeId id) {
   const semir::Attribute &attr = Sem.Attributes.get(id);
   llvm::StringRef name = Sem.Names.get(attr.Name);
   switch (attr.Kind) {
-  case semir::AttributeKind::Enum:
+  case semir::AttributeKind::Enum: {
+    llvm::Attribute::AttrKind kind = llvm::Attribute::getAttrKindFromName(name);
+    if (kind != llvm::Attribute::None)
+      return llvm::Attribute::get(Context, kind);
     return llvm::Attribute::get(Context, name);
+  }
   case semir::AttributeKind::String: {
     llvm::StringRef actualName = name;
     llvm::StringRef value;
@@ -400,7 +404,9 @@ Lowering::getAttributeList(const semir::Function &function) {
     functionBuilder.addAttribute(getAttribute(id));
   llvm::AttributeSet functionSet =
       llvm::AttributeSet::get(Context, functionBuilder);
-  return llvm::AttributeList::get(Context, functionSet, sets[0], sets);
+  return llvm::AttributeList::get(
+      Context, functionSet, sets[0],
+      llvm::ArrayRef<llvm::AttributeSet>(sets).drop_front());
 }
 
 void Lowering::applyAttributes(const semir::Function &function,

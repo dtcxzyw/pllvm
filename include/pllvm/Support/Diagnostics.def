@@ -31,6 +31,7 @@ PLLVM_DIAG(err_terminator_not_last, Error,
            "terminator must be the last instruction in a basic block")
 PLLVM_DIAG(err_use_before_def, Error, "'{0}' is used before its definition")
 PLLVM_DIAG(err_invalid_constant, Error, "invalid constant: {0}")
+PLLVM_DIAG(err_constant, Error, "constant error: {0}")
 PLLVM_DIAG(err_duplicate_attribute, Error,
            "attribute '{0}' appears more than once")
 PLLVM_DIAG(err_invalid_attribute, Error, "invalid attribute: {0}")
