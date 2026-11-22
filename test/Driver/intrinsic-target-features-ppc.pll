@@ -1,0 +1,10 @@
+; RUN: %not %pllvm --target powerpc64le-unknown-linux-gnu %s -o %t 2>&1 | %FileCheck %s
+; CHECK: llvm.ppc.aes.encrypt.paired requires target feature 'crypto'
+
+declare <256 x i1> @llvm.ppc.aes.encrypt.paired(<256 x i1>, <256 x i1>, i32)
+
+define <256 x i1> @f(<256 x i1> %a, <256 x i1> %b) {
+entry:
+  %r = call <256 x i1> @llvm.ppc.aes.encrypt.paired(<256 x i1> %a, <256 x i1> %b, i32 0)
+  ret <256 x i1> %r
+}

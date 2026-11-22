@@ -1,0 +1,13 @@
+; RUN: %pllvm --target armv7-unknown-linux-gnueabihf --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: define i32 @f
+; CHECK: "target-features"="+crc"
+
+declare i32 @llvm.arm.crc32b(i32, i32)
+
+#[target(features = ["+crc"])]
+define i32 @f(i32 %a, i32 %b) {
+entry:
+  %r = call i32 @llvm.arm.crc32b(i32 %a, i32 %b)
+  ret i32 %r
+}

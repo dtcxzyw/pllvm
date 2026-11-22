@@ -97,6 +97,89 @@ explicitIntrinsicFeatures(llvm::StringRef name, llvm::StringRef arch) {
       addRequiredFeature(features, "aes");
     else if (name.starts_with("llvm.aarch64.crypto.sm3"))
       addRequiredFeature(features, "sm4");
+  } else if (arch == "arm") {
+    if (name.starts_with("llvm.arm.crc32"))
+      addRequiredFeature(features, "crc");
+    else if (name.starts_with("llvm.arm.cmse."))
+      addRequiredFeature(features, "8msecext");
+    else if (name.starts_with("llvm.arm.vcvt"))
+      addRequiredFeature(features, "vfp3");
+    else if (name.starts_with("llvm.arm.qadd") ||
+             name.starts_with("llvm.arm.qsub") ||
+             name.starts_with("llvm.arm.qasx") ||
+             name.starts_with("llvm.arm.qsax") ||
+             name.starts_with("llvm.arm.sadd") ||
+             name.starts_with("llvm.arm.sasx") ||
+             name.starts_with("llvm.arm.ssax") ||
+             name.starts_with("llvm.arm.shadd") ||
+             name.starts_with("llvm.arm.shasx") ||
+             name.starts_with("llvm.arm.shsax") ||
+             name.starts_with("llvm.arm.shsub") ||
+             name.starts_with("llvm.arm.ssub") ||
+             name.starts_with("llvm.arm.ssat") ||
+             name.starts_with("llvm.arm.smla") ||
+             name.starts_with("llvm.arm.smls") ||
+             name.starts_with("llvm.arm.smul") ||
+             name.starts_with("llvm.arm.smu") ||
+             name.starts_with("llvm.arm.sxtab16") ||
+             name.starts_with("llvm.arm.sxtb16") ||
+             name.starts_with("llvm.arm.uadd") ||
+             name.starts_with("llvm.arm.uasx") ||
+             name.starts_with("llvm.arm.usax") ||
+             name.starts_with("llvm.arm.uhadd") ||
+             name.starts_with("llvm.arm.uhasx") ||
+             name.starts_with("llvm.arm.uhsax") ||
+             name.starts_with("llvm.arm.uhsub") ||
+             name.starts_with("llvm.arm.uqadd") ||
+             name.starts_with("llvm.arm.uqsub") ||
+             name.starts_with("llvm.arm.usad8") ||
+             name.starts_with("llvm.arm.usada8") ||
+             name.starts_with("llvm.arm.usub") ||
+             name.starts_with("llvm.arm.uxtab16") ||
+             name.starts_with("llvm.arm.uxtb16"))
+      addRequiredFeature(features, "dsp");
+  } else if (arch == "ppc") {
+    if (name.starts_with("llvm.ppc.aes."))
+      addRequiredFeature(features, "crypto");
+    else if (name.starts_with("llvm.ppc.bcd"))
+      addRequiredFeature(features, "isa-v206-instructions");
+    else if (name.starts_with("llvm.ppc.darn"))
+      addRequiredFeature(features, "isa-v30-instructions");
+    else if (name.starts_with("llvm.ppc.galois") ||
+             name.starts_with("llvm.ppc.cfuged") ||
+             name.starts_with("llvm.ppc.pdepd") ||
+             name.starts_with("llvm.ppc.pextd") ||
+             name.starts_with("llvm.ppc.setb") ||
+             name.starts_with("llvm.ppc.cntlzdm") ||
+             name.starts_with("llvm.ppc.cnttzdm"))
+      addRequiredFeature(features, "isa-v31-instructions");
+    else if (name.starts_with("llvm.ppc.tbegin") ||
+             name.starts_with("llvm.ppc.tend") ||
+             name.starts_with("llvm.ppc.tabort") ||
+             name.starts_with("llvm.ppc.tcheck") ||
+             name.starts_with("llvm.ppc.treclaim") ||
+             name.starts_with("llvm.ppc.trechkpt") ||
+             name.starts_with("llvm.ppc.tresume") ||
+             name.starts_with("llvm.ppc.tsuspend") ||
+             name.starts_with("llvm.ppc.ttest") ||
+             name.starts_with("llvm.ppc.tsr"))
+      addRequiredFeature(features, "htm");
+    else if (name.starts_with("llvm.ppc.xs") || name.starts_with("llvm.ppc.xx"))
+      addRequiredFeature(features, "vsx");
+    else if (name.starts_with("llvm.ppc.dm"))
+      addRequiredFeature(features, "isa-future-instructions");
+  } else if (arch == "loongarch") {
+    if (name.starts_with("llvm.loongarch.lam"))
+      addRequiredFeature(features, "lam-bh");
+    else if (name.starts_with("llvm.loongarch.ld.seq.sa") ||
+             name.starts_with("llvm.loongarch.st.seq.sa"))
+      addRequiredFeature(features, "ld-seq-sa");
+  } else if (arch == "hexagon") {
+    if (name.starts_with("llvm.hexagon.V"))
+      addRequiredFeature(features, "hvx");
+  } else if (arch == "ve") {
+    if (name.starts_with("llvm.ve."))
+      addRequiredFeature(features, "vpu");
   } else if (arch == "riscv") {
     if (name.starts_with("llvm.riscv.v"))
       addRequiredFeature(features, "v");
@@ -1858,7 +1941,8 @@ void Sema::Impl::validateIntrinsicTarget(llvm::StringRef name,
       !select("llvm.hexagon.", "hexagon",
               triple.getArch() == llvm::Triple::hexagon) &&
       !select("llvm.ve.", "ve", triple.isVE()) &&
-      !select("llvm.spirv.", "spirv", triple.isSPIRV())) {
+      !select("llvm.spirv.", "spirv", triple.isSPIRV()) &&
+      !select("llvm.spv.", "spirv", triple.isSPIRV())) {
     knownTarget = true;
   }
   if (!knownTarget)
@@ -1923,6 +2007,21 @@ void Sema::Impl::validateIntrinsicTarget(llvm::StringRef name,
     }
   }
 
+  if (arch == "mips") {
+    // MIPS target intrinsics are DSP or MSA operations. Their names use
+    // instruction mnemonics rather than extension names, so accept them when
+    // either extension (or a later DSP revision) is enabled.
+    checkedFeature = true;
+    if (!subtarget->checkFeatures("+msa") &&
+        !subtarget->checkFeatures("+dsp") &&
+        !subtarget->checkFeatures("+dspr2") &&
+        !subtarget->checkFeatures("+dspr3")) {
+      error(DiagnosticID::err_invalid_intrinsic, location,
+            {name.str() + " requires a MIPS MSA or DSP target feature"});
+      return;
+    }
+  }
+
   // RISC-V target intrinsics are extension-specific, and most names do not
   // contain the extension token. Reject ones without a known requirement
   // instead of silently accepting unverifiable feature use.
@@ -1930,6 +2029,12 @@ void Sema::Impl::validateIntrinsicTarget(llvm::StringRef name,
     error(DiagnosticID::err_invalid_intrinsic, location,
           {name.str() + " has no known RISC-V target feature requirement"});
   }
+
+  // NVPTX, AMDGPU, and SPIR-V select target features through the target CPU
+  // and ISA rather than function-level feature deltas. Their intrinsics are
+  // therefore accepted after the target-prefix check above.
+  if (arch == "nvvm" || arch == "amdgcn" || arch == "spirv")
+    return;
 }
 
 bool Sema::Impl::validateInlineAsmTarget(llvm::StringRef constraints,

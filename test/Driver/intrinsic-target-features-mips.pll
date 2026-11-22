@@ -1,0 +1,10 @@
+; RUN: %not %pllvm --target mips64el-unknown-linux-gnu %s -o %t 2>&1 | %FileCheck %s
+; CHECK: llvm.mips.add.a.b requires a MIPS MSA or DSP target feature
+
+declare <16 x i8> @llvm.mips.add.a.b(<16 x i8>, <16 x i8>)
+
+define <16 x i8> @f(<16 x i8> %a, <16 x i8> %b) {
+entry:
+  %r = call <16 x i8> @llvm.mips.add.a.b(<16 x i8> %a, <16 x i8> %b)
+  ret <16 x i8> %r
+}

@@ -131,8 +131,11 @@ entry:
   enables codegen features for the function. Target-specific intrinsics for
   those features are allowed in the function. Feature names encoded in the
   intrinsic name are checked directly; families that do not encode a feature
-  use target-specific mappings, and unclassifiable RISC-V intrinsics are
-  rejected.
+  use target-specific mappings for ARM, AArch64, x86, RISC-V, PowerPC, MIPS,
+  LoongArch, Hexagon, VE, and WebAssembly. Unclassifiable RISC-V intrinsics
+  are rejected. NVPTX, AMDGPU, and SPIR-V intrinsics are accepted after
+  target-prefix validation because their ISA features are selected by the
+  target CPU rather than function feature deltas.
 - Calling a function with stronger features is the caller's responsibility.
   There is no automatic target cloning; write manual dispatch with `#[cfg]` and
   function pointers.

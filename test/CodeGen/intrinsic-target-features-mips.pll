@@ -1,0 +1,13 @@
+; RUN: %pllvm --target mips64el-unknown-linux-gnu --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: define <16 x i8> @f
+; CHECK: "target-features"="+msa"
+
+declare <16 x i8> @llvm.mips.add.a.b(<16 x i8>, <16 x i8>)
+
+#[target(features = ["+msa"])]
+define <16 x i8> @f(<16 x i8> %a, <16 x i8> %b) {
+entry:
+  %r = call <16 x i8> @llvm.mips.add.a.b(<16 x i8> %a, <16 x i8> %b)
+  ret <16 x i8> %r
+}
