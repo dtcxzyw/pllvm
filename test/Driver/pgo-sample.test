@@ -1,0 +1,22 @@
+; RUN: %pllvm -g -O2 --pgo-sample %S/../Inputs/sample.prof --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: "use-sample-profile"
+; RUN: %pllvm -g -O2 --pgo-sample %S/../Inputs/sample.prof %s -o %t
+; RUN: %t
+
+define i32 @choose(i1 %c) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  ret i32 1
+no:
+  ret i32 0
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @choose(i1 true)
+  %ok = icmp eq i32 %r, 1
+  %bad = select i1 %ok, i32 0, i32 1
+  ret i32 %bad
+}

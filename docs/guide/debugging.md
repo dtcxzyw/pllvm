@@ -36,7 +36,8 @@ without other debug information. Format and packaging flags include `-gdwarf-4`,
 
 The `[profile.dev]` defaults can set `debug = "full"`; release profiles often
 use `debug = "line-tables"`. `split-debuginfo` and `debug-info-format` are
-profile fields.
+profile fields. `-gsplit-dwarf` writes a sibling `.dwo` file, and `-gz=zlib` or
+`-gz=zstd` asks the backend to compress debug sections.
 
 ## Reproducible paths
 

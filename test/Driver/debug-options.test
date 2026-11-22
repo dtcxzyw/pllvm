@@ -3,7 +3,12 @@
 ; RUN: %pllvm -g -gpubnames --emit-obj %s -o %t.pub.o
 ; RUN: %llvm-readobj --sections %t.pub.o | %FileCheck %s --check-prefix=PUB
 ; RUN: %pllvm -g -gsplit-dwarf --emit-obj %s -o %t.split.o
-; RUN: %llvm-readobj --sections %t.split.o | %FileCheck %s --check-prefix=SPLIT
+; RUN: test -f %t.split.dwo
+; RUN: %llvm-readobj --sections %t.split.o | %FileCheck %s --check-prefix=SPLIT-OBJ
+; RUN: %llvm-readobj --sections %t.split.dwo | %FileCheck %s --check-prefix=SPLIT-DWO
+; RUN: %llvm-dwarfdump --debug-info %t.split.o | %FileCheck %s --check-prefix=DWO-NAME
+; RUN: %pllvm -g -gz=zlib --emit-obj %s -o %t.gz.o
+; RUN: %llvm-readobj --sections %t.gz.o | %FileCheck %s --check-prefix=GZ
 ; RUN: %pllvm --target x86_64-pc-windows-msvc -g -gcodeview --emit-obj %s -o %t.codeview.obj
 ; RUN: %llvm-readobj --codeview %t.codeview.obj | %FileCheck %s --check-prefix=CODEVIEW
 ; RUN: %pllvm -g --emit-obj -fdebug-compilation-dir /build -ffile-prefix-map %S=/src %s -o %t.remap.o
@@ -11,7 +16,11 @@
 ; RUN: %pllvm -g -gz=none --emit-obj %s -o %t.none.o
 ; DWARF5: version = 0x0005
 ; PUB: .debug_gnu_pubnames
-; SPLIT: .debug_info.dwo
+; SPLIT-OBJ-NOT: .debug_info.dwo
+; SPLIT-DWO: .debug_info.dwo
+; DWO-NAME: DW_AT_GNU_dwo_name
+; GZ: Name: .debug_info
+; GZ: SHF_COMPRESSED
 ; CODEVIEW: Procedure
 ; CODEVIEW: Name: main
 ; REMAP: DW_AT_comp_dir	("/build")
@@ -20,4 +29,9 @@ define i32 @main() {
 entry:
   %x = add i32 1, 2
   ret i32 %x
+}
+
+define i32 @helper() {
+entry:
+  ret i32 7
 }

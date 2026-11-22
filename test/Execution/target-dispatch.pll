@@ -1,0 +1,36 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; CHECK: "target-features"="+sse2"
+
+@use_fast = global i1 1
+
+#[target(cpu = "generic", features = ["+sse2"])]
+define i32 @fast(i32 %x) {
+entry:
+  %r = add i32 %x, 1
+  ret i32 %r
+}
+
+define i32 @slow(i32 %x) {
+entry:
+  %r = add i32 %x, 2
+  ret i32 %r
+}
+
+define i32 @main() {
+entry:
+  %fast = load i1, ptr @use_fast
+  br i1 %fast, label %call_fast, label %call_slow
+call_fast:
+  %a = call i32 @fast(i32 41)
+  %aok = icmp eq i32 %a, 42
+  %abad = select i1 %aok, i32 0, i32 1
+  ret i32 %abad
+call_slow:
+  %b = call i32 @slow(i32 40)
+  %bok = icmp eq i32 %b, 42
+  %bbad = select i1 %bok, i32 0, i32 1
+  ret i32 %bbad
+}

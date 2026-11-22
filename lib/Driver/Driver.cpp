@@ -107,9 +107,12 @@ createTargetMachine(llvm::StringRef tripleName, const Options &options,
                                      "unknown debug compression '%s'",
                                      options.DebugCompression.c_str());
   }
-  if (options.SplitDwarf)
+  if (options.SplitDwarf && !options.Output.empty()) {
+    llvm::SmallString<256> dwoPath(options.Output);
+    llvm::sys::path::replace_extension(dwoPath, "dwo");
     targetOptions.MCOptions.SplitDwarfFile =
-        (llvm::sys::path::filename(options.Output) + ".dwo").str();
+        llvm::sys::path::filename(dwoPath).str();
+  }
   std::string cpu = options.TargetCPU;
   if (cpu.empty())
     cpu = "generic";
@@ -168,7 +171,19 @@ llvm::Error writeModule(llvm::Module &module, const Options &options,
   llvm::CodeGenFileType fileType = options.EmitAsm
                                        ? llvm::CodeGenFileType::AssemblyFile
                                        : llvm::CodeGenFileType::ObjectFile;
-  if (machine.addPassesToEmitFile(passManager, stream, nullptr, fileType))
+  std::unique_ptr<llvm::raw_fd_ostream> dwoStream;
+  if (options.SplitDwarf && fileType == llvm::CodeGenFileType::ObjectFile) {
+    llvm::SmallString<256> dwoPath(output);
+    llvm::sys::path::replace_extension(dwoPath, "dwo");
+    std::error_code dwoError;
+    dwoStream = std::make_unique<llvm::raw_fd_ostream>(dwoPath, dwoError,
+                                                       llvm::sys::fs::OF_None);
+    if (dwoError)
+      return llvm::createStringError(dwoError, "cannot write '%s'",
+                                     dwoPath.str().str().c_str());
+  }
+  if (machine.addPassesToEmitFile(passManager, stream, dwoStream.get(),
+                                  fileType))
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(),
         "target cannot emit the requested file type");
@@ -1002,8 +1017,12 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     if (!OptionsRef.PgoUse.empty())
       passManager.addPass(llvm::PGOInstrumentationUse(
           OptionsRef.PgoUse, "", OptionsRef.PgoContextSensitive));
-    if (!OptionsRef.PgoSample.empty())
+    if (!OptionsRef.PgoSample.empty()) {
+      for (llvm::Function &function : *unit.LLVM)
+        if (!function.isDeclaration())
+          function.addFnAttr("use-sample-profile");
       passManager.addPass(llvm::SampleProfileLoaderPass(OptionsRef.PgoSample));
+    }
     passManager.run(*unit.LLVM, moduleAnalyses);
   }
   if (allowCache && !OptionsRef.CacheDir.empty()) {
