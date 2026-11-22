@@ -62,8 +62,10 @@ Access uses the same qualification as modules: `@name.func`, `%name.Type`,
 The namespace exposes function and global declarations with exact C names,
 typedefs, structs, unions, enums, target-width integer types, and simple
 object-like integer, character, and string macros. Struct layout, padding,
-alignment, unions, and bitfields come from clang's record layout. Function-like
-macros and macros that cannot be evaluated are skipped with a diagnostic.
+alignment, unions, and bitfields come from clang's record layout. Declarations
+are lowered with clang's target ABI information, so `sret`, `byval`, `signext`,
+`zeroext`, alignment, and varargs match the C header. Function-like macros and
+macros that cannot be evaluated are skipped with a diagnostic.
 
 Include paths and defines come from the package `[c]` section or the compiler's
 `--c-include` and `--c-define` flags. Importing a header does not link a

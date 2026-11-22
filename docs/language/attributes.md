@@ -91,6 +91,16 @@ does not infer overflow flags, fast-math, aliasing, alignment, nullability,
 calling conventions, or ABI attributes; `importC` generates the ABI attributes
 required by the C header.
 
+`signext` and `zeroext` are ABI facts, not integer-width defaults. A
+hand-written C ABI declaration must spell them to match the target C ABI;
+`importC` derives them from the C header, and `#[c_export]` handles them in the
+generated C wrapper. Ordinary internal functions do not need them.
+
+```llvm
+declare void @take_signed(i8 signext)
+declare void @take_unsigned(i8 zeroext)
+```
+
 Codegen and profile defaults such as `optnone` at `-O0`, `uwtable` on platforms
 that expect unwind tables, and target CPU and features are set by the build
 profile or target, not written per declaration.
