@@ -450,7 +450,7 @@ def command_build(args: argparse.Namespace) -> int:
     if profile_config.get("lto"):
         flags.extend(["--lto", str(profile_config["lto"])])
     if profile_config.get("strip"):
-        flags.extend(["--strip", str(profile_config["strip"])])
+        flags.extend(["--strip", str(profile_config["strip"]).lower()])
     if profile_config.get("codegen-units"):
         flags.extend(["--codegen-units", str(profile_config["codegen-units"])])
     pgo_mode = profile_config.get("pgo")

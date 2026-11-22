@@ -25,6 +25,7 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
+#include "llvm/IR/DebugInfo.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/Module.h"
@@ -167,6 +168,9 @@ llvm::Error writeModule(llvm::Module &module, const Options &options,
   module.setTargetTriple(llvm::Triple(triple));
   module.setDataLayout(machine.createDataLayout());
 
+  if (!options.Strip.empty() && options.Strip != "false" &&
+      options.Strip != "none")
+    llvm::StripDebugInfo(module);
   llvm::legacy::PassManager passManager;
   llvm::CodeGenFileType fileType = options.EmitAsm
                                        ? llvm::CodeGenFileType::AssemblyFile
@@ -219,6 +223,13 @@ int linkExecutable(llvm::ArrayRef<std::string> objects, llvm::StringRef output,
   if (!options.Target.empty()) {
     ownedArguments.push_back("-target");
     ownedArguments.push_back(options.Target);
+  }
+  if (!options.Strip.empty() && options.Strip != "false" &&
+      options.Strip != "none") {
+    if (options.Strip == "all" || options.Strip == "true")
+      ownedArguments.push_back("-s");
+    else
+      ownedArguments.push_back("-Wl,--strip-debug");
   }
   llvm::SmallVector<llvm::StringRef, 16> arguments;
   for (const std::string &argument : ownedArguments)

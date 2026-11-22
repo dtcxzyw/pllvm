@@ -1,0 +1,10 @@
+; RUN: %pllvm -g --strip debug --emit-obj %s -o %t.debug.o
+; RUN: %llvm-readobj --sections %t.debug.o | %FileCheck %s --check-prefix=NODEBUG
+; RUN: %pllvm -g --strip all %s -o %t.bin
+; RUN: %t.bin
+; NODEBUG-NOT: .debug_info
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
