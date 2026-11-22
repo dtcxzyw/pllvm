@@ -312,20 +312,9 @@ struct Sema::Impl {
     std::string MetaType;
     std::string Name;
   };
-  struct ProcMacroDef {
-    std::string Name;
-    TokenIndex ParamsBegin;
-    TokenIndex ParamsEnd;
-    TokenIndex BodyOpen;
-    TokenIndex BodyClose;
-  };
+  using ProcMacroDef = ProcMacroDefinition;
+  using MetaFunctionDef = MetaFunctionDefinition;
   llvm::StringMap<ProcMacroDef> ProcMacros;
-  struct MetaFunctionDef {
-    std::string Name;
-    semir::TypeId ReturnType;
-    TokenIndex BodyOpen;
-    TokenIndex BodyClose;
-  };
   llvm::StringMap<MetaFunctionDef> MetaFunctions;
   llvm::StringMap<llvm::APInt> MetaFunctionCache;
   llvm::StringSet<> MetaFunctionActive;
@@ -401,6 +390,7 @@ struct Sema::Impl {
   void parseTemplateDefinition(NodeId node);
   void prepareProcMacros();
   void prepareMetaFunctions();
+  void importMetaDefinitions();
   void parseMetaFunction(NodeId node);
   std::optional<llvm::APInt> evaluateMetaFunction(llvm::StringRef name,
                                                   TokenIndex location);
@@ -816,6 +806,7 @@ void Sema::Impl::run() {
   prepareTemplates();
   prepareProcMacros();
   prepareMetaFunctions();
+  importMetaDefinitions();
   prepareConstants();
   prepareFunctions();
   prepareGlobals();
@@ -4134,6 +4125,7 @@ void Sema::Impl::parseProcMacroDefinition(NodeId node) {
     return;
   ProcMacroDef definition;
   definition.Name = stripSigil(cursor.spelling());
+  definition.Tokens = &Parsed.Tokens;
   cursor.advance();
   if (cursor.consume(TokenKind::LParen)) {
     definition.ParamsBegin = cursor.getIndex();
@@ -4548,63 +4540,6 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
 void Sema::Impl::executeProcMacro(llvm::StringRef name, Cursor &invocation,
                                   semir::BlockId currentBlock,
                                   TokenIndex location) {
-  if (name == "pllvm.meta.gen_add") {
-    llvm::SmallVector<ProcValue, 4> arguments;
-    if (!invocation.consume(TokenKind::LParen)) {
-      error(DiagnosticID::err_macro_invalid, location,
-            {"expected '(' after @pllvm.meta.gen_add"});
-      return;
-    }
-    while (!invocation.atEnd() && !invocation.at(TokenKind::RParen)) {
-      arguments.push_back(evalProcArg(invocation));
-      if (!invocation.consume(TokenKind::Comma))
-        break;
-    }
-    invocation.consume(TokenKind::RParen);
-    if (arguments.size() != 2 ||
-        arguments[0].ValueKind != ProcValue::Kind::Type ||
-        arguments[1].ValueKind != ProcValue::Kind::Symbol) {
-      error(DiagnosticID::err_macro_invalid, location,
-            {"@pllvm.meta.gen_add expects a type and a symbol"});
-      return;
-    }
-    semir::TypeId element(arguments[0].ID);
-    std::string symbol = arguments[1].Text;
-    if (FunctionNames.count(symbol)) {
-      error(DiagnosticID::err_duplicate_definition, location, {symbol});
-      return;
-    }
-    semir::TypeId functionType =
-        Module.Types.addFunction(element, {element, element}, false);
-    semir::Function function;
-    function.Name = Module.Names.add(symbol);
-    function.Type = functionType;
-    function.IsExternal = false;
-    semir::FunctionId functionId(
-        static_cast<uint32_t>(Module.Functions.size()));
-    Module.Functions.push_back(function);
-    FunctionNames[symbol] = functionId;
-    semir::Function &stored = Module.Functions[functionId.getRawEncoding()];
-    semir::BlockId block =
-        Module.Blocks.add(Module.Names.add("entry"), functionId);
-    stored.Blocks.push_back(block);
-    semir::ValueId params[2];
-    for (unsigned i = 0; i != 2; ++i) {
-      params[i] = Module.Values.add(semir::ValueKind::Argument, element, i);
-      stored.Params.push_back(params[i]);
-      stored.ParamNames.push_back(Module.Names.add(i == 0 ? "a" : "b"));
-      stored.ParamAttributes.emplace_back();
-    }
-    semir::InstId sum = Module.Insts.add(semir::Opcode::Add, element,
-                                         {params[0], params[1]}, NodeId());
-    Module.Blocks.addInstruction(block, sum);
-    semir::ValueId sumValue = Module.Values.add(semir::ValueKind::Instruction,
-                                                element, sum.getRawEncoding());
-    semir::InstId ret = Module.Insts.add(semir::Opcode::Ret, Module.VoidType,
-                                         {sumValue}, NodeId());
-    Module.Blocks.addInstruction(block, ret);
-    return;
-  }
   auto macroIt = ProcMacros.find(name);
   if (macroIt == ProcMacros.end()) {
     error(DiagnosticID::err_macro_invalid, location, {"unknown proc macro"});
@@ -4624,7 +4559,8 @@ void Sema::Impl::executeProcMacro(llvm::StringRef name, Cursor &invocation,
   }
   invocation.consume(TokenKind::RParen);
 
-  Cursor params(Parsed.Tokens, definition.ParamsBegin, definition.ParamsEnd);
+  Cursor params(*definition.Tokens, definition.ParamsBegin,
+                definition.ParamsEnd);
   llvm::SmallVector<ProcMacroParam, 4> parameters;
   while (!params.atEnd()) {
     ProcMacroParam parameter;
@@ -4659,7 +4595,7 @@ void Sema::Impl::executeProcMacro(llvm::StringRef name, Cursor &invocation,
   }
   (void)currentBlock;
 
-  Cursor body(Parsed.Tokens,
+  Cursor body(*definition.Tokens,
               TokenIndex(definition.BodyOpen.getRawEncoding() + 1),
               definition.BodyClose);
   while (!body.atEnd()) {
@@ -4692,14 +4628,14 @@ void Sema::Impl::executeProcMacro(llvm::StringRef name, Cursor &invocation,
         break;
       }
       std::string callee = body.spelling().str();
-      uint32_t callLine = Parsed.Tokens.getLine(body.getIndex());
+      uint32_t callLine = definition.Tokens->getLine(body.getIndex());
       body.advance();
       ProcValue value = evalProcCall(callee, body);
       if (!resultName.empty())
         ProcValueHandles[resultName] = value;
       // Skip trailing attributes or metadata attached to this line.
       while (!body.atEnd() &&
-             Parsed.Tokens.getLine(body.getIndex()) == callLine)
+             definition.Tokens->getLine(body.getIndex()) == callLine)
         body.advance();
       continue;
     }
@@ -4718,19 +4654,24 @@ void Sema::Impl::parseMetaFunction(NodeId node) {
     cursor.advance();
   if (!cursor.at(TokenKind::GlobalName))
     return;
+  (void)returnType;
   MetaFunctionDef definition;
   definition.Name = stripSigil(cursor.spelling());
-  definition.ReturnType = returnType;
+  definition.Tokens = &Parsed.Tokens;
   cursor.advance();
-  if (cursor.at(TokenKind::LParen)) {
-    unsigned depth = 0;
-    do {
+  if (cursor.consume(TokenKind::LParen)) {
+    definition.ParamsBegin = cursor.getIndex();
+    unsigned depth = 1;
+    while (!cursor.atEnd() && depth != 0) {
       if (cursor.at(TokenKind::LParen))
         ++depth;
       else if (cursor.at(TokenKind::RParen))
         --depth;
-      cursor.advance();
-    } while (!cursor.atEnd() && depth != 0);
+      if (depth != 0)
+        cursor.advance();
+    }
+    definition.ParamsEnd = cursor.previousIndex();
+    cursor.advance();
   }
   while (!cursor.atEnd() && !cursor.at(TokenKind::LBrace))
     cursor.advance();
@@ -4751,6 +4692,62 @@ void Sema::Impl::prepareMetaFunctions() {
   }
 }
 
+void Sema::Impl::importMetaDefinitions() {
+  for (const ImportedModule &import : Options.ImportedModules) {
+    if (!import.Meta)
+      continue;
+    auto exposedName = [&](llvm::StringRef sourceName) {
+      if (import.Selected.empty())
+        return sourceName;
+      for (const auto &selected : import.Selected)
+        if (selected.first == sourceName)
+          return llvm::StringRef(selected.second.empty() ? selected.first
+                                                         : selected.second);
+      return llvm::StringRef();
+    };
+    for (const auto &entry : import.Meta->MetaFunctions) {
+      llvm::StringRef localName = exposedName(entry.getKey());
+      if (localName.empty())
+        continue;
+      MetaFunctionDef definition = entry.getValue();
+      definition.Name = localName.str();
+      MetaFunctions.try_emplace(localName, std::move(definition));
+      if (!import.Path.empty()) {
+        std::string qualified = import.Path + "." + entry.getKey().str();
+        MetaFunctionDef qualifiedDefinition = entry.getValue();
+        qualifiedDefinition.Name = qualified;
+        MetaFunctions.try_emplace(qualified, std::move(qualifiedDefinition));
+      }
+      if (!import.Alias.empty()) {
+        std::string qualified = import.Alias + "." + entry.getKey().str();
+        MetaFunctionDef qualifiedDefinition = entry.getValue();
+        qualifiedDefinition.Name = qualified;
+        MetaFunctions.try_emplace(qualified, std::move(qualifiedDefinition));
+      }
+    }
+    for (const auto &entry : import.Meta->ProcMacros) {
+      llvm::StringRef localName = exposedName(entry.getKey());
+      if (localName.empty())
+        continue;
+      ProcMacroDef definition = entry.getValue();
+      definition.Name = localName.str();
+      ProcMacros.try_emplace(localName, std::move(definition));
+      if (!import.Path.empty()) {
+        std::string qualified = import.Path + "." + entry.getKey().str();
+        ProcMacroDef qualifiedDefinition = entry.getValue();
+        qualifiedDefinition.Name = qualified;
+        ProcMacros.try_emplace(qualified, std::move(qualifiedDefinition));
+      }
+      if (!import.Alias.empty()) {
+        std::string qualified = import.Alias + "." + entry.getKey().str();
+        ProcMacroDef qualifiedDefinition = entry.getValue();
+        qualifiedDefinition.Name = qualified;
+        ProcMacros.try_emplace(qualified, std::move(qualifiedDefinition));
+      }
+    }
+  }
+}
+
 std::optional<llvm::APInt>
 Sema::Impl::evaluateMetaFunctionJIT(const MetaFunctionDef &definition) {
   auto jitOrErr = meta::JIT::create();
@@ -4768,7 +4765,7 @@ Sema::Impl::evaluateMetaFunctionJIT(const MetaFunctionDef &definition) {
     return std::nullopt;
 
   llvm::StringMap<builder::Handle> values;
-  Cursor body(Parsed.Tokens,
+  Cursor body(*definition.Tokens,
               TokenIndex(definition.BodyOpen.getRawEncoding() + 1),
               definition.BodyClose);
   auto operand = [&](Cursor &cursor) -> std::optional<builder::Handle> {
@@ -4798,7 +4795,7 @@ Sema::Impl::evaluateMetaFunctionJIT(const MetaFunctionDef &definition) {
     if (body.at(TokenKind::LocalName) &&
         body.peek(1).Kind == TokenKind::Equal) {
       std::string result = stripSigil(body.spelling());
-      uint32_t line = Parsed.Tokens.getLine(body.getIndex());
+      uint32_t line = definition.Tokens->getLine(body.getIndex());
       body.advance(2);
       std::string opcode = body.spelling().str();
       body.advance();
@@ -4823,7 +4820,8 @@ Sema::Impl::evaluateMetaFunctionJIT(const MetaFunctionDef &definition) {
       if (value == builder::InvalidHandle)
         return std::nullopt;
       values[result] = value;
-      while (!body.atEnd() && Parsed.Tokens.getLine(body.getIndex()) == line)
+      while (!body.atEnd() &&
+             definition.Tokens->getLine(body.getIndex()) == line)
         body.advance();
       continue;
     }
@@ -4917,14 +4915,14 @@ Sema::Impl::evaluateMetaFunction(llvm::StringRef name, TokenIndex location) {
     return llvm::APInt(64, 0);
   };
 
-  Cursor body(Parsed.Tokens,
+  Cursor body(*definition.Tokens,
               TokenIndex(definition.BodyOpen.getRawEncoding() + 1),
               definition.BodyClose);
   while (!body.atEnd()) {
     if (body.at(TokenKind::LocalName) &&
         body.peek(1).Kind == TokenKind::Equal) {
       std::string result = stripSigil(body.spelling());
-      uint32_t operationLine = Parsed.Tokens.getLine(body.getIndex());
+      uint32_t operationLine = definition.Tokens->getLine(body.getIndex());
       body.advance(2);
       std::string opcode = body.spelling().str();
       body.advance();
@@ -4959,7 +4957,7 @@ Sema::Impl::evaluateMetaFunction(llvm::StringRef name, TokenIndex location) {
       else
         values[result] = lhs;
       while (!body.atEnd() &&
-             Parsed.Tokens.getLine(body.getIndex()) == operationLine)
+             definition.Tokens->getLine(body.getIndex()) == operationLine)
         body.advance();
       continue;
     }
@@ -7019,6 +7017,13 @@ llvm::Expected<semir::Module> Sema::run() {
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "semantic analysis failed");
   return std::move(P->Module);
+}
+
+std::unique_ptr<MetaExports> Sema::takeMetaExports() {
+  auto exports = std::make_unique<MetaExports>();
+  exports->MetaFunctions = std::move(P->MetaFunctions);
+  exports->ProcMacros = std::move(P->ProcMacros);
+  return exports;
 }
 
 } // namespace pllvm

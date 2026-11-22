@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Meta/MetaPackage.h"
 
+#include "PlvmMetaSource.inc"
+
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/raw_ostream.h"
@@ -77,6 +79,11 @@ bool parseMetaReturnKind(llvm::StringRef text, MetaReturnKind &kind) {
 
 } // namespace
 
+llvm::StringRef getMetaPackageSource() {
+  return llvm::StringRef(reinterpret_cast<const char *>(PlvmMetaSourceData),
+                         sizeof(PlvmMetaSourceData) - 1);
+}
+
 llvm::ArrayRef<MetaFunction> getMetaFunctions() { return Functions; }
 
 const MetaFunction *findMetaFunction(llvm::StringRef name) {
@@ -95,6 +102,12 @@ std::string generateMetaInterface(llvm::StringRef version,
   os << "version " << version << '\n';
   os << "target " << target << '\n';
   os << "config " << configuration << '\n';
+  uint64_t hash = 1469598103934665603ull;
+  for (char c : getMetaPackageSource()) {
+    hash ^= static_cast<unsigned char>(c);
+    hash *= 1099511628211ull;
+  }
+  os << "source " << llvm::Twine::utohexstr(hash) << '\n';
   for (const MetaFunction &function : Functions)
     appendHelper(os, function);
   os.flush();
@@ -110,7 +123,7 @@ bool validateMetaInterface(llvm::StringRef text, llvm::StringRef version,
     error = "unsupported meta interface header";
     return false;
   }
-  if (lines.size() < 4) {
+  if (lines.size() < 5) {
     error = "truncated meta interface";
     return false;
   }
@@ -120,9 +133,18 @@ bool validateMetaInterface(llvm::StringRef text, llvm::StringRef version,
     error = "meta interface does not match the current toolchain or target";
     return false;
   }
+  uint64_t hash = 1469598103934665603ull;
+  for (char c : getMetaPackageSource()) {
+    hash ^= static_cast<unsigned char>(c);
+    hash *= 1099511628211ull;
+  }
+  if (lines[4] != ("source " + llvm::Twine::utohexstr(hash)).str()) {
+    error = "meta interface does not match the current package source";
+    return false;
+  }
 
   size_t helperIndex = 0;
-  for (size_t i = 4; i != lines.size(); ++i) {
+  for (size_t i = 5; i != lines.size(); ++i) {
     llvm::SmallVector<llvm::StringRef, 4> fields;
     lines[i].split(fields, ' ', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
     if (fields.size() < 3 || fields[0] != "helper") {

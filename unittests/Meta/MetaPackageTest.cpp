@@ -23,6 +23,11 @@ TEST(MetaPackage, ExportsHelpersAndCachesInterface) {
 
   EXPECT_EQ(meta::findMetaFunction("pllvm.meta.missing"), nullptr);
 
+  llvm::StringRef source = meta::getMetaPackageSource();
+  EXPECT_FALSE(source.empty());
+  EXPECT_TRUE(source.contains("meta define i64 @max_hfa_members"));
+  EXPECT_TRUE(source.contains("proc_macro define void @gen_add"));
+
   std::string text =
       meta::generateMetaInterface("24.0.0", "x86_64-linux", "fast");
   EXPECT_TRUE(llvm::StringRef(text).starts_with("pllvm-meta 1\n"));

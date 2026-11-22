@@ -19,6 +19,11 @@ static_assert @pllvm.meta.type_is_pointer(ptr), "pointer"
 static_assert @pllvm.meta.type_is_struct({ i32, i8 }), "struct"
 static_assert @pllvm.meta.type_is_array([4 x i8]), "array"
 
+const $MAX_HFA_MEMBERS = i64 @pllvm.meta.max_hfa_members()
+const $DEBUG_METADATA_VERSION = i64 @pllvm.meta.debug_metadata_version()
+static_assert $MAX_HFA_MEMBERS == 4, "source meta function"
+static_assert $DEBUG_METADATA_VERSION == 3, "source meta constant"
+
 const $PAIR_SIZE = i64 @pllvm.meta.type_size({ i32, i64 })
 const $PAIR_ALIGN = i64 @pllvm.meta.type_align({ i32, i64 })
 static_assert $PAIR_SIZE == 16, "constant size reflection"
@@ -45,6 +50,8 @@ entry:
 }
 
 @pllvm.meta.gen_add!(type i32, symbol @add_meta)
+@pllvm.meta.require_size!(type i32, i64 4)
+@pllvm.meta.require_align!(type i32, i64 4)
 @gen_meta_add!(type i32, symbol @add_wrapped)
 @check_meta!(type i32)
 

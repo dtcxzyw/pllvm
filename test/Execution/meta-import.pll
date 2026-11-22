@@ -1,0 +1,27 @@
+; RUN: %pllvm --package helpers=%S/../Inputs/metahelper %s -o %t
+; RUN: %t
+; CHECK: meta import ok
+
+import helpers as h
+
+declare i32 @puts(ptr)
+
+const $ANSWER = i64 @h.pkg_answer()
+static_assert $ANSWER == 42, "imported meta function"
+
+@h.gen_add!(type i32, symbol @add_imported)
+
+define i32 @main() {
+entry:
+  %r = call i32 @add_imported(i32 20, i32 22)
+  %ok = icmp eq i32 %r, 42
+  br i1 %ok, label %pass, label %fail
+pass:
+  %p = getelementptr [15 x i8], ptr @msg, i64 0, i64 0
+  call i32 @puts(ptr %p)
+  ret i32 0
+fail:
+  ret i32 1
+}
+
+@msg = constant [15 x i8] c"meta import ok\00"

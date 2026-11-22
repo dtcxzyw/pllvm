@@ -1,0 +1,18 @@
+; SPDX-License-Identifier: Apache-2.0
+meta define i64 @pkg_answer() {
+entry:
+  ret i64 42
+}
+
+proc_macro define void @gen_add(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.add($bb, $a, $b, "sum")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}

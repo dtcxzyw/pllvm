@@ -22,6 +22,9 @@ struct MetaFunction {
   llvm::ArrayRef<MetaParamKind> Params;
 };
 
+/// Returns the pllvm source of the toolchain-provided `pllvm.meta` module.
+llvm::StringRef getMetaPackageSource();
+
 /// Returns the helpers exported by `pllvm.meta`.
 llvm::ArrayRef<MetaFunction> getMetaFunctions();
 

@@ -219,6 +219,7 @@ struct ModuleUnit {
   std::string Path;
   std::string ModulePath;
   std::unique_ptr<semir::Module> Interface;
+  std::unique_ptr<MetaExports> CompileTimeExports;
   std::unique_ptr<llvm::Module> LLVM;
   std::string ObjectPath;
   bool InProgress = false;
@@ -513,7 +514,8 @@ void ModuleCompiler::ensureMetaInterface() {
 ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
                                     llvm::StringRef modulePath,
                                     bool allowCache) {
-  std::string canonical = canonicalPath(path);
+  bool builtinMeta = path == "pllvm.meta";
+  std::string canonical = builtinMeta ? path.str() : canonicalPath(path);
   if (auto it = ByPath.find(canonical); it != ByPath.end()) {
     if (it->second->InProgress) {
       Diagnostics.report(DiagnosticID::err_import_cycle, SourceLocation(),
@@ -531,8 +533,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   Units.push_back(std::move(unitOwned));
   ByPath[canonical] = &unit;
 
-  uint64_t cacheSourceHash = sourceHash(canonical);
-  if (allowCache && !OptionsRef.CacheDir.empty()) {
+  uint64_t cacheSourceHash = builtinMeta ? 0 : sourceHash(canonical);
+  if (allowCache && !builtinMeta && !OptionsRef.CacheDir.empty()) {
     llvm::SmallString<256> interfacePath =
         cachePath(canonical, ".plli", cacheSourceHash);
     llvm::SmallString<256> objectPath =
@@ -562,12 +564,19 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     }
   }
 
-  auto fileOrErr = SourceManagerRef.addFile(canonical);
-  if (!fileOrErr) {
-    llvm::errs() << "pllvm: " << llvm::toString(fileOrErr.takeError()) << '\n';
-    return nullptr;
+  FileID file;
+  if (builtinMeta) {
+    file =
+        SourceManagerRef.addBuffer("pllvm.meta", meta::getMetaPackageSource());
+  } else {
+    auto fileOrErr = SourceManagerRef.addFile(canonical);
+    if (!fileOrErr) {
+      llvm::errs() << "pllvm: " << llvm::toString(fileOrErr.takeError())
+                   << '\n';
+      return nullptr;
+    }
+    file = *fileOrErr;
   }
-  FileID file = *fileOrErr;
   Config config;
   std::string targetTriple = OptionsRef.Target;
   if (targetTriple.empty())
@@ -595,9 +604,15 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   for (const ImportSpec &spec : collectImports(*unit.Parsed)) {
     if (llvm::StringRef(spec.Path).starts_with("pllvm.libc") ||
         llvm::StringRef(spec.Path).starts_with("pllvm.meta")) {
-      if (llvm::StringRef(spec.Path).starts_with("pllvm.meta"))
-        ensureMetaInterface();
       ImportedModule imported;
+      if (llvm::StringRef(spec.Path).starts_with("pllvm.meta")) {
+        ensureMetaInterface();
+        ModuleUnit *dependency = compile("pllvm.meta", "pllvm.meta", false);
+        if (!dependency)
+          return nullptr;
+        imported.Module = dependency->Interface.get();
+        imported.Meta = dependency->CompileTimeExports.get();
+      }
       imported.Path = spec.Path;
       interfaces.push_back(std::move(imported));
       continue;
@@ -616,6 +631,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
       return nullptr;
     ImportedModule imported;
     imported.Module = dependency->Interface.get();
+    imported.Meta = dependency->CompileTimeExports.get();
     imported.Path = spec.Path;
     imported.Alias = spec.Alias;
     imported.Selected.append(spec.Selected.begin(), spec.Selected.end());
@@ -652,6 +668,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     return nullptr;
   }
   unit.Interface = std::make_unique<semir::Module>(std::move(*semaResult));
+  unit.CompileTimeExports = sema.takeMetaExports();
 
   LoweringOptions loweringOptions;
   loweringOptions.TargetTriple = targetTriple;
@@ -730,17 +747,23 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   }
   if (allowCache && !OptionsRef.CacheDir.empty()) {
     llvm::sys::fs::create_directories(OptionsRef.CacheDir);
-    llvm::SmallString<256> interfacePath =
-        cachePath(canonical, ".plli", cacheSourceHash);
-    std::error_code ec;
-    llvm::raw_fd_ostream interfaceStream(interfacePath, ec,
-                                         llvm::sys::fs::OF_None);
-    if (!ec) {
-      std::string target = OptionsRef.Target;
-      if (target.empty())
-        target = llvm::sys::getDefaultTargetTriple();
-      semir::writeInterface(*unit.Interface, unit.ModulePath, target,
-                            cacheConfiguration(), interfaceStream);
+    bool hasCompileTimeExports =
+        unit.CompileTimeExports &&
+        (!unit.CompileTimeExports->MetaFunctions.empty() ||
+         !unit.CompileTimeExports->ProcMacros.empty());
+    if (!hasCompileTimeExports) {
+      llvm::SmallString<256> interfacePath =
+          cachePath(canonical, ".plli", cacheSourceHash);
+      std::error_code ec;
+      llvm::raw_fd_ostream interfaceStream(interfacePath, ec,
+                                           llvm::sys::fs::OF_None);
+      if (!ec) {
+        std::string target = OptionsRef.Target;
+        if (target.empty())
+          target = llvm::sys::getDefaultTargetTriple();
+        semir::writeInterface(*unit.Interface, unit.ModulePath, target,
+                              cacheConfiguration(), interfaceStream);
+      }
     }
     llvm::SmallString<256> objectPath =
         cachePath(canonical, ".o", cacheSourceHash);

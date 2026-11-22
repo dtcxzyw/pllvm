@@ -146,15 +146,18 @@ the compiler verifies every generated module before code generation.
 ## Meta package
 
 The toolchain ships `pllvm.meta`, a compile-time-only package of helpers for
-meta code, templates, and procedural macros. Import it like any other module:
+meta code, templates, and procedural macros. It is written in pllvm and
+compiled by the same frontend as user code. Import it like any other module:
 
 ```llvm
 import pllvm.meta
 ```
 
-The package adds no runtime symbols. Its interface is cached under
-`--cache-dir` and invalidated when the compiler version, target, or
-configuration changes.
+The package adds no runtime symbols. Its helper interface is cached under
+`--cache-dir` and invalidated when the compiler version, target,
+configuration, or package source changes. The source-defined helpers include
+`max_hfa_members`, `debug_metadata_version`, `@pllvm.meta.gen_add!`,
+`@pllvm.meta.require_size!`, and `@pllvm.meta.require_align!`.
 
 Assertions and constants can use the size, alignment, and type-kind helpers:
 

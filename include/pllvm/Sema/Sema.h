@@ -4,6 +4,7 @@
 
 #include "pllvm/Parse/Parser.h"
 #include "pllvm/SemIR/SemIR.h"
+#include "pllvm/Sema/MetaDefinitions.h"
 #include "pllvm/Support/Diagnostics.h"
 #include "pllvm/Support/SourceManager.h"
 #include "llvm/ADT/SmallVector.h"
@@ -17,6 +18,7 @@ namespace pllvm {
 
 struct ImportedModule {
   const semir::Module *Module = nullptr;
+  const MetaExports *Meta = nullptr;
   std::string Path;
   std::string Alias;
   llvm::SmallVector<std::pair<std::string, std::string>, 0> Selected;
@@ -52,6 +54,7 @@ public:
   Sema &operator=(const Sema &) = delete;
 
   llvm::Expected<semir::Module> run();
+  std::unique_ptr<MetaExports> takeMetaExports();
 
 private:
   struct Impl;

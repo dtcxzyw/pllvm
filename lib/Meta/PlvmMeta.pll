@@ -1,0 +1,38 @@
+; SPDX-License-Identifier: Apache-2.0
+; Toolchain-provided compile-time helpers. This module is compiled by the
+; pllvm frontend and never contributes runtime symbols.
+
+meta define i64 @max_hfa_members() {
+entry:
+  ret i64 4
+}
+
+meta define i64 @debug_metadata_version() {
+entry:
+  ret i64 3
+}
+
+proc_macro define void @gen_add(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.add($bb, $a, $b, "sum")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+
+proc_macro define void @require_size(type $ty, i64 $size) {
+entry:
+  call void @pllvm.meta.require_type_size($ty, $size)
+  ret void
+}
+
+proc_macro define void @require_align(type $ty, i64 $align) {
+entry:
+  call void @pllvm.meta.require_type_align($ty, $align)
+  ret void
+}
