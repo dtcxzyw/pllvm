@@ -1,0 +1,148 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK-DAG: add i32
+; CHECK-DAG: sub i32
+; CHECK-DAG: mul i32
+; CHECK-DAG: sdiv i32
+; CHECK-DAG: udiv i32
+; CHECK-DAG: srem i32
+; CHECK-DAG: urem i32
+; CHECK-DAG: shl i32
+; CHECK-DAG: lshr i32
+; CHECK-DAG: ashr i32
+; CHECK-DAG: and i32
+; CHECK-DAG: or i32
+; CHECK-DAG: xor i32
+; CHECK-DAG: fadd float
+; CHECK-DAG: fsub float
+; CHECK-DAG: fmul float
+; CHECK-DAG: fdiv float
+; CHECK-DAG: frem float
+; CHECK-DAG: fneg float
+; CHECK-DAG: icmp eq i32
+; CHECK-DAG: fcmp oeq float
+; CHECK-DAG: zext i8
+; CHECK-DAG: sext i8
+; CHECK-DAG: trunc i32
+; CHECK-DAG: fpext float
+; CHECK-DAG: fptrunc double
+; CHECK-DAG: fptoui float
+; CHECK-DAG: fptosi float
+; CHECK-DAG: uitofp i32
+; CHECK-DAG: sitofp i32
+; CHECK-DAG: ptrtoint ptr
+; CHECK-DAG: inttoptr i64
+; CHECK-DAG: bitcast i32
+; CHECK-DAG: addrspacecast ptr
+; CHECK-DAG: alloca i32
+; CHECK-DAG: load i32
+; CHECK-DAG: store i32
+; CHECK-DAG: getelementptr [4 x i8]
+; CHECK-DAG: extractelement <4 x i32>
+; CHECK-DAG: insertelement <4 x i32>
+; CHECK-DAG: shufflevector
+; CHECK-DAG: extractvalue
+; CHECK-DAG: insertvalue
+; CHECK-DAG: freeze i32
+; CHECK-DAG: phi i32
+; CHECK-DAG: select i1
+; CHECK-DAG: switch i32
+; CHECK-DAG: indirectbr ptr
+; CHECK-DAG: unreachable
+
+define i32 @integers(i32 %a, i32 %b, i1 %c) {
+entry:
+  %add = add i32 %a, %b
+  %sub = sub i32 %add, %b
+  %mul = mul i32 %sub, %b
+  %sdiv = sdiv i32 %mul, %b
+  %udiv = udiv i32 %sdiv, %b
+  %srem = srem i32 %udiv, %b
+  %urem = urem i32 %srem, %b
+  %shl = shl i32 %urem, %b
+  %lshr = lshr i32 %shl, %b
+  %ashr = ashr i32 %lshr, %b
+  %and = and i32 %ashr, %b
+  %or = or i32 %and, %b
+  %xor = xor i32 %or, %b
+  %cmp = icmp eq i32 %xor, %b
+  %frozen = freeze i32 %xor
+  %selected = select i1 %c, i32 %frozen, i32 %and
+  ret i32 %selected
+}
+
+define float @floats(float %a, float %b) {
+entry:
+  %add = fadd float %a, %b
+  %sub = fsub float %add, %b
+  %mul = fmul float %sub, %b
+  %div = fdiv float %mul, %b
+  %rem = frem float %div, %b
+  %neg = fneg float %rem
+  %cmp = fcmp oeq float %neg, %b
+  %selected = select i1 %cmp, float %neg, float %b
+  ret float %selected
+}
+
+define i64 @casts(i8 %value, float %f, ptr %p) {
+entry:
+  %zext = zext i8 %value to i32
+  %sext = sext i8 %value to i32
+  %trunc = trunc i32 %zext to i8
+  %fpext = fpext float %f to double
+  %fptrunc = fptrunc double %fpext to float
+  %fptoui = fptoui float %fptrunc to i32
+  %fptosi = fptosi float %fptrunc to i32
+  %uitofp = uitofp i32 %fptoui to float
+  %sitofp = sitofp i32 %fptosi to float
+  %ptrtoint = ptrtoint ptr %p to i64
+  %inttoptr = inttoptr i64 %ptrtoint to ptr
+  %bitcast = bitcast i32 %fptosi to float
+  store float %bitcast, ptr %inttoptr
+  %cast = addrspacecast ptr %inttoptr to ptr addrspace(1)
+  store i8 %trunc, ptr addrspace(1) %cast
+  ret i64 %ptrtoint
+}
+
+define i32 @memory(ptr %p, i32 %index, <4 x i32> %vector) {
+entry:
+  %slot = alloca i32
+  store i32 %index, ptr %slot
+  %loaded = load i32, ptr %slot
+  %element = getelementptr i32, ptr %p, i32 %index
+  %loadedElement = load i32, ptr %element
+  %extracted = extractelement <4 x i32> %vector, i32 0
+  %inserted = insertelement <4 x i32> %vector, i32 %extracted, i32 1
+  %shuffled = shufflevector <4 x i32> %inserted, <4 x i32> %vector, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %total = add i32 %loaded, %loadedElement
+  ret i32 %total
+}
+
+define i32 @aggregate(ptr %p, i32 %x, i32 %y) {
+entry:
+  %input = load { i32, i32 }, ptr %p
+  %first = insertvalue { i32, i32 } %input, i32 %x, 0
+  %second = insertvalue { i32, i32 } %first, i32 %y, 1
+  %value = extractvalue { i32, i32 } %second, 1
+  ret i32 %value
+}
+
+define i32 @control(i32 %x, ptr %p) {
+entry:
+  %zero = icmp eq i32 %x, 0
+  br i1 %zero, label %then, label %other
+then:
+  switch i32 %x, label %other [ i32 1, label %one ]
+one:
+  br label %join
+other:
+  indirectbr ptr %p, [label %join]
+join:
+  %value = phi i32 [ 2, %one ], [ 3, %other ]
+  ret i32 %value
+}
+
+define void @stop() {
+entry:
+  unreachable
+}

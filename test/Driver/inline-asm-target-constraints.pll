@@ -1,0 +1,22 @@
+; RUN: %not %pllvm --target x86_64-pc-linux-gnu %s -o %t 2>&1 | %FileCheck %s
+; CHECK-DAG: unknown target register in constraint '{notareg}'
+; CHECK-DAG: invalid target constraint 'Z'
+; CHECK-DAG: unknown target register in constraint '{badclobber}'
+
+define i32 @bad_register(i32 %x) {
+entry:
+  %r = call i32 asm sideeffect "movl $1, $0", "={notareg},r"(i32 %x)
+  ret i32 %r
+}
+
+define i32 @bad_letter(i32 %x) {
+entry:
+  %r = call i32 asm sideeffect "movl $1, $0", "=Z,r"(i32 %x)
+  ret i32 %r
+}
+
+define void @bad_clobber() {
+entry:
+  call void asm sideeffect "", "~{badclobber}"()
+  ret void
+}

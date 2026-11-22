@@ -9,4 +9,5 @@ endif()
 target_link_libraries(pllvmSema PUBLIC
   pllvmSemIR pllvmSyntax pllvmParse pllvmSupport pllvmMeta
   LLVM
+  clangBasic
   "${PLLVM_LIBCLANG_LIBRARY}")

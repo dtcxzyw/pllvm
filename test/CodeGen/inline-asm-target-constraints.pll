@@ -1,0 +1,23 @@
+; RUN: %pllvm --target x86_64-pc-linux-gnu --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK-DAG: call i32 asm sideeffect "movl $1, $0", "={ax},r"
+; CHECK-DAG: call i32 asm sideeffect "movl $1, $0", "=r,0"
+; CHECK-DAG: call i32 asm sideeffect "movl $1, $0", "={ax},0"
+
+define i32 @fixed_register(i32 %x) {
+entry:
+  %r = call i32 asm sideeffect "movl $1, $0", "={ax},r"(i32 %x)
+  ret i32 %r
+}
+
+define i32 @matching_operand(i32 %x) {
+entry:
+  %r = call i32 asm sideeffect "movl $1, $0", "=r,0"(i32 %x)
+  ret i32 %r
+}
+
+define i32 @matching_register(i32 %x) {
+entry:
+  %r = call i32 asm sideeffect "movl $1, $0", "={ax},0"(i32 %x)
+  ret i32 %r
+}

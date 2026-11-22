@@ -10,6 +10,11 @@
 #include "pllvm/Support/Version.h"
 
 #include "clang-c/Index.h"
+#include "clang/Basic/Diagnostic.h"
+#include "clang/Basic/DiagnosticIDs.h"
+#include "clang/Basic/DiagnosticOptions.h"
+#include "clang/Basic/TargetInfo.h"
+#include "clang/Basic/TargetOptions.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Path.h"
 #include "llvm/TargetParser/Host.h"
@@ -742,8 +747,15 @@ struct Sema::Impl {
   void validateTargetSettings(NodeId item, const semir::Function &function);
   bool validateInlineAsm(semir::TypeId functionType,
                          llvm::StringRef constraints, TokenIndex location);
+  bool validateInlineAsmTarget(llvm::StringRef constraints,
+                               TokenIndex location);
   void validateIntrinsicSignature(semir::TypeId functionType,
                                   llvm::StringRef name, TokenIndex location);
+  void validateIntrinsicTarget(llvm::StringRef name,
+                               llvm::StringRef targetFeatures,
+                               TokenIndex location);
+  std::string getEffectiveTriple() const;
+  llvm::StringRef getFunctionTargetFeatures(const FunctionInfo &info) const;
   bool evaluateAttributeRange(TokenIndex begin, TokenIndex end) const;
   bool isTypeKeyword(llvm::StringRef spelling) const;
   size_t getFixedParamCount(semir::TypeId functionType) const;
@@ -1698,9 +1710,208 @@ void Sema::Impl::validateIntrinsicSignature(semir::TypeId functionType,
   }
 }
 
+std::string Sema::Impl::getEffectiveTriple() const {
+  if (!Options.TargetTriple.empty())
+    return Options.TargetTriple;
+  return llvm::sys::getDefaultTargetTriple();
+}
+
+llvm::StringRef
+Sema::Impl::getFunctionTargetFeatures(const FunctionInfo &info) const {
+  if (info.ID.isValid()) {
+    const semir::Function &function =
+        Module.Functions[info.ID.getRawEncoding()];
+    if (function.TargetFeatures.isValid())
+      return Module.Names.get(function.TargetFeatures);
+  }
+  return Options.TargetFeatures;
+}
+
+void Sema::Impl::validateIntrinsicTarget(llvm::StringRef name,
+                                         llvm::StringRef targetFeatures,
+                                         TokenIndex location) {
+  llvm::Intrinsic::ID id = llvm::Intrinsic::lookupIntrinsicID(name);
+  if (id == llvm::Intrinsic::not_intrinsic ||
+      !llvm::Intrinsic::isTargetIntrinsic(id))
+    return;
+
+  std::string tripleText = getEffectiveTriple();
+  llvm::Triple triple(tripleText);
+  bool knownTarget = false;
+  bool available = false;
+  size_t featureOffset = 0;
+  auto select = [&](llvm::StringRef prefix, bool archMatches) {
+    if (!name.starts_with(prefix))
+      return false;
+    knownTarget = true;
+    available = archMatches;
+    featureOffset = prefix.size();
+    return true;
+  };
+  if (!select("llvm.x86.", triple.isX86()) &&
+      !select("llvm.aarch64.", triple.isAArch64()) &&
+      !select("llvm.arm.", triple.isARM()) &&
+      !select("llvm.riscv.", triple.isRISCV()) &&
+      !select("llvm.amdgcn.", triple.isAMDGCN()) &&
+      !select("llvm.nvvm.", triple.isNVPTX()) &&
+      !select("llvm.ppc.", triple.isPPC()) &&
+      !select("llvm.s390.", triple.isSystemZ()) &&
+      !select("llvm.mips.", triple.isMIPS()) &&
+      !select("llvm.wasm.", triple.isWasm()) &&
+      !select("llvm.loongarch.", triple.isLoongArch()) &&
+      !select("llvm.hexagon.", triple.getArch() == llvm::Triple::hexagon) &&
+      !select("llvm.ve.", triple.isVE()) &&
+      !select("llvm.spirv.", triple.isSPIRV())) {
+    knownTarget = true;
+  }
+  if (!knownTarget)
+    return;
+  if (!available) {
+    error(DiagnosticID::err_invalid_intrinsic, location,
+          {name.str() + " is not available for target " + tripleText});
+    return;
+  }
+
+  llvm::InitializeAllTargetInfos();
+  llvm::InitializeAllTargetMCs();
+  std::string lookupError;
+  const llvm::Target *target =
+      llvm::TargetRegistry::lookupTarget(triple, lookupError);
+  if (!target)
+    return;
+  std::unique_ptr<llvm::MCSubtargetInfo> subtarget(
+      target->createMCSubtargetInfo(triple, "", targetFeatures));
+  if (!subtarget)
+    return;
+
+  llvm::StringSet<> features;
+  for (const llvm::SubtargetFeatureKV &feature :
+       subtarget->getAllProcessorFeatures())
+    features.insert(feature.key());
+
+  llvm::StringRef components = name.drop_front(featureOffset);
+  while (!components.empty()) {
+    auto [component, rest] = components.split('.');
+    components = rest;
+    llvm::StringRef feature = component;
+    if (component == "avx512")
+      feature = "avx512f";
+    else if (component == "avx10")
+      feature = "avx10.1";
+    else if (component == "sse41")
+      feature = "sse4.1";
+    else if (component == "sse42")
+      feature = "sse4.2";
+    if (!features.contains(feature))
+      continue;
+    if (!subtarget->checkFeatures(("+" + feature).str())) {
+      error(DiagnosticID::err_invalid_intrinsic, location,
+            {name.str() + " requires target feature '" + feature.str() +
+             "' in function target features"});
+      return;
+    }
+  }
+}
+
+bool Sema::Impl::validateInlineAsmTarget(llvm::StringRef constraints,
+                                         TokenIndex location) {
+  if (constraints.empty())
+    return true;
+  auto parsed = llvm::InlineAsm::ParseConstraints(constraints);
+  if (parsed.empty())
+    return true;
+
+  std::string tripleText = getEffectiveTriple();
+  llvm::Triple triple(tripleText);
+  clang::DiagnosticOptions diagnosticOptions;
+  llvm::IntrusiveRefCntPtr<clang::DiagnosticIDs> diagnosticIDs(
+      new clang::DiagnosticIDs());
+  clang::DiagnosticsEngine diagnostics(diagnosticIDs, diagnosticOptions,
+                                       nullptr, false);
+  clang::TargetOptions targetOptions;
+  targetOptions.Triple = tripleText;
+  std::unique_ptr<clang::TargetInfo> target(
+      clang::targets::AllocateTarget(triple, targetOptions));
+  if (!target)
+    return true;
+
+  auto validRegister = [&](llvm::StringRef code) {
+    if (!code.starts_with("{") || !code.ends_with("}"))
+      return true;
+    llvm::StringRef name = code.drop_front().drop_back();
+    if (name == "memory" || name == "dirflag" || name == "fpsr" ||
+        name == "flags" || name == "cc")
+      return true;
+    return target->isValidGCCRegisterName(name);
+  };
+
+  llvm::SmallVector<clang::TargetInfo::ConstraintInfo, 4> outputs;
+  for (const llvm::InlineAsm::ConstraintInfo &info : parsed) {
+    if (info.Type == llvm::InlineAsm::isLabel)
+      continue;
+    if (info.Type == llvm::InlineAsm::isClobber) {
+      for (const std::string &codeText : info.Codes) {
+        if (!validRegister(codeText)) {
+          error(DiagnosticID::err_inline_asm, location,
+                {"unknown target register in constraint '" + codeText + "'"});
+          return false;
+        }
+      }
+      continue;
+    }
+    bool isOutput = info.Type == llvm::InlineAsm::isOutput;
+    clang::TargetInfo::ConstraintInfo clangInfo("", "");
+    for (const std::string &codeText : info.Codes) {
+      llvm::StringRef code(codeText);
+      if (!validRegister(code)) {
+        error(DiagnosticID::err_inline_asm, location,
+              {"unknown target register in constraint '" + codeText + "'"});
+        return false;
+      }
+      if (code.starts_with("{") || code.empty())
+        continue;
+      // Matching input operands are checked against the output list by
+      // InlineAsm::verify; their target register is validated above.
+      if (!isOutput) {
+        bool matching = !code.empty();
+        for (char character : code)
+          matching &= character >= '0' && character <= '9';
+        if (matching)
+          continue;
+      }
+      std::string clangConstraint;
+      if (isOutput) {
+        clangConstraint = "=";
+        if (info.isEarlyClobber)
+          clangConstraint += "&";
+      } else if (info.isIndirect) {
+        clangConstraint += "*";
+      }
+      clangConstraint += codeText;
+      clang::TargetInfo::ConstraintInfo candidate(clangConstraint, "");
+      bool valid = isOutput
+                       ? target->validateOutputConstraint(candidate)
+                       : target->validateInputConstraint(outputs, candidate);
+      if (!valid) {
+        error(DiagnosticID::err_inline_asm, location,
+              {"invalid target constraint '" + codeText + "'"});
+        return false;
+      }
+      clangInfo = std::move(candidate);
+    }
+    if (isOutput)
+      outputs.push_back(std::move(clangInfo));
+  }
+  return true;
+}
+
 bool Sema::Impl::validateInlineAsm(semir::TypeId functionType,
                                    llvm::StringRef constraints,
                                    TokenIndex location) {
+  if (!validateInlineAsmTarget(constraints, location))
+    return false;
+  // Label constraints are lowered through blockaddress operands and are not
+  // covered by InlineAsm::verify.
   if (constraints.contains("!"))
     return true;
   const semir::Type &record = Module.Types.get(functionType);
@@ -9142,6 +9353,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
     semir::TypeId calleeType;
     bool argumentsParsed = false;
     if (cursor.atKeyword("asm")) {
+      TokenIndex asmLocation = cursor.getIndex();
       cursor.advance();
       bool sideEffects = false;
       while (!cursor.atEnd()) {
@@ -9171,7 +9383,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
         expect(cursor, TokenKind::RParen, ")");
       }
       calleeType = Module.Types.addFunction(returnType, argumentTypes, false);
-      validateInlineAsm(calleeType, constraints, cursor.getIndex());
+      validateInlineAsm(calleeType, constraints, asmLocation);
       operands.insert(
           operands.begin(),
           makeConstantValue(calleeType, Module.Constants.addInlineAsm(
@@ -9183,6 +9395,8 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
       TokenIndex calleeIndex = cursor.getIndex();
       std::string calleeName = stripSigil(cursor.spelling());
       TokenIndex calleeNameIndex = cursor.getIndex();
+      validateIntrinsicTarget(calleeName, getFunctionTargetFeatures(info),
+                              calleeNameIndex);
       cursor.advance();
       llvm::SmallVector<semir::TypeId, 0> templateTypeArgs;
       llvm::SmallVector<semir::ConstantId, 0> templateValueArgs;
@@ -9427,13 +9641,11 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
   if (opcodeName == "insertelement") {
     auto vector = parseTypedValue(cursor);
     cursor.consume(TokenKind::Comma);
-    const semir::Type &vectorType = Module.Types.get(vector.first);
-    semir::TypeId element(vectorType.Data0);
-    semir::ValueId value = parseValue(element, cursor);
+    auto value = parseTypedValue(cursor);
     cursor.consume(TokenKind::Comma);
     auto index = parseTypedValue(cursor);
     add(semir::Opcode::InsertElement, vector.first,
-        {vector.second, value, index.second});
+        {vector.second, value.second, index.second});
     return;
   }
   if (opcodeName == "shufflevector") {

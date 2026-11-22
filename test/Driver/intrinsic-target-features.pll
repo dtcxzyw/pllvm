@@ -1,0 +1,10 @@
+; RUN: %not %pllvm --target x86_64-pc-linux-gnu %s -o %t 2>&1 | %FileCheck %s
+; CHECK: llvm.x86.avx2.psll.d requires target feature 'avx2'
+
+declare <8 x i32> @llvm.x86.avx2.psll.d(<8 x i32>, <4 x i32>)
+
+define <8 x i32> @avx2_shift(<8 x i32> %v, <4 x i32> %n) {
+entry:
+  %r = call <8 x i32> @llvm.x86.avx2.psll.d(<8 x i32> %v, <4 x i32> %n)
+  ret <8 x i32> %r
+}

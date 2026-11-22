@@ -1,0 +1,22 @@
+; RUN: %not %pllvm %s -o %t 2>&1 | %FileCheck %s
+; CHECK-DAG: terminator must be the last instruction in a basic block
+; CHECK-DAG: basic block 'entry' must end with a terminator
+; CHECK-DAG: use of undeclared symbol 'missing'
+
+define i32 @after_terminator(i32 %a) {
+entry:
+  %x = add i32 %a, 1
+  ret i32 %x
+  %y = add i32 %x, 1
+}
+
+define i32 @no_terminator(i32 %a) {
+entry:
+  %x = add i32 %a, 1
+}
+
+define i32 @bad_operand(i32 %a) {
+entry:
+  %x = add i32 %a, %missing
+  ret i32 %x
+}

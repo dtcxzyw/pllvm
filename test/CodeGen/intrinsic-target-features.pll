@@ -1,0 +1,13 @@
+; RUN: %pllvm --target x86_64-pc-linux-gnu --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: define <8 x i32> @avx2_shift
+; CHECK: "target-features"="+avx2"
+
+declare <8 x i32> @llvm.x86.avx2.psll.d(<8 x i32>, <4 x i32>)
+
+#[target(features = ["+avx2"])]
+define <8 x i32> @avx2_shift(<8 x i32> %v, <4 x i32> %n) {
+entry:
+  %r = call <8 x i32> @llvm.x86.avx2.psll.d(<8 x i32> %v, <4 x i32> %n)
+  ret <8 x i32> %r
+}
