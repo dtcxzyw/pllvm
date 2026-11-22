@@ -293,6 +293,8 @@ struct Function {
   NameId TuneCpu;
   uint32_t DebugLine = 0;
   uint32_t DebugColumn = 0;
+  uint16_t FastMathFlags = 0;
+  bool HasFastMathDefaults = false;
 };
 
 struct Global {
@@ -398,6 +400,8 @@ struct Metadata {
   NameId Name;
   uint32_t Data0 = 0;
   uint32_t Data1 = 0;
+  uint64_t IntValue = 0;
+  llvm::SmallVector<MetadataId, 0> Operands;
 };
 
 class NameStore {
@@ -550,6 +554,7 @@ public:
   const Metadata &get(MetadataId id) const {
     return MetadataNodes[id.getRawEncoding()];
   }
+  Metadata &get(MetadataId id) { return MetadataNodes[id.getRawEncoding()]; }
   size_t size() const { return MetadataNodes.size(); }
 
 private:

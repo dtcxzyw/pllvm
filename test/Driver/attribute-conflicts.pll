@@ -1,0 +1,8 @@
+; RUN: %not %pllvm %s -o %t 2>&1 | %FileCheck %s
+; CHECK: 'nounwind' cannot be combined with 'may_unwind'
+; CHECK: 'noundef' cannot be combined with 'maybe_undef'
+
+define i32 @f(i32 noundef maybe_undef %x) nounwind may_unwind {
+entry:
+  ret i32 %x
+}

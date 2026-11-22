@@ -1,0 +1,4 @@
+define i8 @module_small(i8 %x) {
+entry:
+  ret i8 %x
+}

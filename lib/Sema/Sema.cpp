@@ -26,8 +26,11 @@
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DerivedTypes.h"
+#include "llvm/MC/MCSubtargetInfo.h"
+#include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/TargetSelect.h"
 
 #include <algorithm>
 #include <functional>
@@ -381,6 +384,8 @@ struct Sema::Impl {
   llvm::DenseSet<uint32_t> FilledCRecordTypes;
   llvm::StringMap<int64_t> CMacroIntegers;
   std::string CRecordNamespace;
+  bool FileFastMathSeen = false;
+  uint16_t FileFastMathFlags = 0;
   struct CFieldInfo {
     std::string Name;
     std::string Base;
@@ -416,6 +421,7 @@ struct Sema::Impl {
   llvm::SmallVector<CTypedefInfo, 0> CTypedefs;
   llvm::StringMap<std::string> CLinkNames;
   llvm::StringMap<std::string> CIdentifierNames;
+  llvm::StringMap<semir::MetadataId> MetadataDefs;
   struct ConstValue {
     semir::TypeId Type;
     semir::ConstantId Value;
@@ -602,6 +608,8 @@ struct Sema::Impl {
   void parseLinkageAndVisibility(Cursor &cursor, semir::Linkage &linkage,
                                  semir::Visibility &visibility, bool &dsoLocal);
   bool parseFastMath(Cursor &cursor, uint16_t &flags);
+  bool parseFastMathFlags(Cursor &cursor, uint16_t &flags);
+  void prepareFastMathDefault();
   uint16_t parseInstructionFlags(Cursor &cursor);
   llvm::StringRef parseGlobalName(Cursor &cursor);
   llvm::StringRef parseLocalName(Cursor &cursor);
@@ -615,6 +623,7 @@ struct Sema::Impl {
                          unsigned depth);
   semir::Opcode parseOpcode(llvm::StringRef spelling) const;
   void prepareConstants();
+  void prepareMetadata();
   void importDeclarations();
   void importCHeaders();
   void importCHeader(llvm::StringRef header, llvm::StringRef nameSpace);
@@ -684,6 +693,8 @@ struct Sema::Impl {
                              CAbiInfo &returnAbi,
                              llvm::SmallVectorImpl<CAbiInfo> &parameterAbi);
   semir::AttributeId makeCAbiExtensionAttribute(semir::TypeId type);
+  semir::AttributeId makeCImportExtensionAttribute(CXType type, bool parameter);
+  void addTargetExtensionAttributes(semir::Function &function);
   void createCExportWrapper(semir::FunctionId sourceId,
                             llvm::ArrayRef<CAbiInfo> parameterAbi,
                             CAbiInfo returnAbi);
@@ -714,6 +725,7 @@ struct Sema::Impl {
   llvm::SmallVector<std::string, 0>
   getAttributeStrings(NodeId item, llvm::StringRef name) const;
   void parseTargetAttribute(NodeId item, semir::Function &function);
+  void validateTargetSettings(NodeId item, const semir::Function &function);
   bool evaluateAttributeRange(TokenIndex begin, TokenIndex end) const;
   bool isTypeKeyword(llvm::StringRef spelling) const;
   size_t getFixedParamCount(semir::TypeId functionType) const;
@@ -839,6 +851,9 @@ void Sema::Impl::parseTargetAttribute(NodeId item, semir::Function &function) {
               function.TargetCpu = Module.Names.add(value);
             else if (key == "tune")
               function.TuneCpu = Module.Names.add(value);
+            else
+              error(DiagnosticID::err_target_attribute, item,
+                    {"unknown target attribute key '" + key + "'"});
           }
           if (!cursor.consume(TokenKind::Comma))
             break;
@@ -846,6 +861,71 @@ void Sema::Impl::parseTargetAttribute(NodeId item, semir::Function &function) {
       }
     }
     position = open - 1;
+  }
+}
+
+void Sema::Impl::validateTargetSettings(NodeId item,
+                                        const semir::Function &function) {
+  if (!function.TargetCpu.isValid() && !function.TargetFeatures.isValid() &&
+      !function.TuneCpu.isValid())
+    return;
+  llvm::InitializeAllTargetInfos();
+  llvm::InitializeAllTargetMCs();
+  std::string triple = Options.TargetTriple;
+  if (triple.empty())
+    triple = llvm::sys::getDefaultTargetTriple();
+  std::string lookupError;
+  llvm::Triple tripleValue(triple);
+  const llvm::Target *target =
+      llvm::TargetRegistry::lookupTarget(tripleValue, lookupError);
+  if (!target) {
+    error(DiagnosticID::err_target_attribute, item,
+          {"unknown target '" + triple + "'"});
+    return;
+  }
+  std::string cpu = function.TargetCpu.isValid()
+                        ? Module.Names.get(function.TargetCpu).str()
+                        : "";
+  std::string features = function.TargetFeatures.isValid()
+                             ? Module.Names.get(function.TargetFeatures).str()
+                             : "";
+  std::string tune = function.TuneCpu.isValid()
+                         ? Module.Names.get(function.TuneCpu).str()
+                         : "";
+  std::unique_ptr<llvm::MCSubtargetInfo> subtarget(
+      target->createMCSubtargetInfo(tripleValue, "", ""));
+  if (!subtarget) {
+    error(DiagnosticID::err_target_attribute, item,
+          {"cannot validate target settings"});
+    return;
+  }
+  if (!cpu.empty() && !subtarget->isCPUStringValid(cpu))
+    error(DiagnosticID::err_target_attribute, item,
+          {"unknown target CPU '" + cpu + "'"});
+  if (!tune.empty() && !subtarget->isCPUStringValid(tune))
+    error(DiagnosticID::err_target_attribute, item,
+          {"unknown tune CPU '" + tune + "'"});
+  llvm::ArrayRef<llvm::SubtargetFeatureKV> available =
+      subtarget->getAllProcessorFeatures();
+  llvm::SmallVector<llvm::StringRef, 8> featureList;
+  llvm::StringRef(features).split(featureList, ',');
+  for (llvm::StringRef feature : featureList) {
+    feature = feature.trim();
+    if (feature.empty())
+      continue;
+    if (feature[0] == '+' || feature[0] == '-')
+      feature = feature.drop_front();
+    bool known = false;
+    for (const llvm::SubtargetFeatureKV &entry : available)
+      if (llvm::StringRef(entry.key()) == feature) {
+        known = true;
+        break;
+      }
+    if (!known) {
+      error(DiagnosticID::err_target_attribute, item,
+            {"unknown target feature '" + feature.str() + "'"});
+      break;
+    }
   }
 }
 
@@ -1040,6 +1120,8 @@ void Sema::Impl::run() {
   prepareMetaFunctions();
   importMetaDefinitions();
   prepareConstants();
+  prepareMetadata();
+  prepareFastMathDefault();
   prepareFunctions();
   prepareGlobals();
 
@@ -3450,16 +3532,106 @@ semir::AttributeId Sema::Impl::makeCAbiExtensionAttribute(semir::TypeId type) {
   if (record.Kind != semir::TypeKind::Integer)
     return semir::AttributeId();
   llvm::StringRef name;
-  if (record.Data0 == 1)
-    name = "zeroext";
-  else if (record.Data0 > 1 && record.Data0 < 32)
-    name = "signext";
-  else
+  switch (cAbiTarget()) {
+  case CAbiTarget::RISCV64:
+    if (record.Data0 == 1)
+      name = "zeroext";
+    else if (record.Data0 > 1 && record.Data0 < 32)
+      name = "signext";
+    break;
+  case CAbiTarget::X86_64:
+    if (record.Data0 == 1)
+      name = "zeroext";
+    break;
+  case CAbiTarget::AArch64:
+  case CAbiTarget::Other:
+    break;
+  }
+  if (name.empty())
     return semir::AttributeId();
   semir::Attribute attribute;
   attribute.Kind = semir::AttributeKind::Enum;
   attribute.Name = Module.Names.add(name);
   return Module.Attributes.add(attribute);
+}
+
+semir::AttributeId Sema::Impl::makeCImportExtensionAttribute(CXType type,
+                                                             bool parameter) {
+  type = clang_getCanonicalType(type);
+  CAbiTarget target = cAbiTarget();
+  llvm::StringRef name;
+  auto signedInteger = [&](bool isSigned) {
+    if (target == CAbiTarget::RISCV64)
+      name = isSigned ? "signext" : "zeroext";
+  };
+  switch (type.kind) {
+  case CXType_Bool:
+    if (target == CAbiTarget::RISCV64 ||
+        (target == CAbiTarget::X86_64 && !parameter))
+      name = "zeroext";
+    break;
+  case CXType_Char_S:
+  case CXType_SChar:
+  case CXType_Short:
+    signedInteger(true);
+    break;
+  case CXType_Char_U:
+  case CXType_UChar:
+  case CXType_UShort:
+    signedInteger(false);
+    break;
+  default:
+    break;
+  }
+  if (name.empty())
+    return semir::AttributeId();
+  semir::Attribute attribute;
+  attribute.Kind = semir::AttributeKind::Enum;
+  attribute.Name = Module.Names.add(name);
+  return Module.Attributes.add(attribute);
+}
+
+void Sema::Impl::addTargetExtensionAttributes(semir::Function &function) {
+  if (function.IsDeclaration || function.HasCExport)
+    return;
+  CAbiTarget target = cAbiTarget();
+  auto hasExtension = [&](llvm::ArrayRef<semir::AttributeId> attrs) {
+    for (semir::AttributeId id : attrs) {
+      llvm::StringRef name = Module.Names.get(Module.Attributes.get(id).Name);
+      if (name == "signext" || name == "zeroext")
+        return true;
+    }
+    return false;
+  };
+  auto add = [&](llvm::SmallVectorImpl<semir::AttributeId> &attrs,
+                 semir::TypeId type, bool parameter) {
+    const semir::Type &record = Module.Types.get(type);
+    if (record.Kind != semir::TypeKind::Integer || hasExtension(attrs))
+      return;
+    llvm::StringRef name;
+    if (target == CAbiTarget::RISCV64) {
+      if (record.Data0 == 1)
+        name = "zeroext";
+      else if (record.Data0 > 1 && record.Data0 < 32)
+        name = "signext";
+    } else if (target == CAbiTarget::X86_64 && !parameter &&
+               record.Data0 == 1) {
+      name = "zeroext";
+    }
+    if (name.empty())
+      return;
+    semir::Attribute attribute;
+    attribute.Kind = semir::AttributeKind::Enum;
+    attribute.Name = Module.Names.add(name);
+    attrs.push_back(Module.Attributes.add(attribute));
+  };
+  const semir::Type &functionType = Module.Types.get(function.Type);
+  add(function.ReturnAttributes, semir::TypeId(functionType.Data0), false);
+  function.ParamAttributes.resize(function.Params.size());
+  for (size_t i = 0; i != function.Params.size(); ++i) {
+    semir::TypeId type = Module.Values.get(function.Params[i]).Type;
+    add(function.ParamAttributes[i], type, true);
+  }
 }
 
 void Sema::Impl::createCExportWrapper(semir::FunctionId sourceId,
@@ -4499,6 +4671,31 @@ void Sema::Impl::importCHeader(llvm::StringRef header,
         ++abiIndex;
     }
 
+    if (!returnAbi.Aggregate) {
+      semir::AttributeId extension =
+          context.Self->makeCImportExtensionAttribute(
+              clang_getResultType(functionType), false);
+      if (extension.isValid())
+        storedReal.ReturnAttributes.push_back(extension);
+    }
+    size_t extensionIndex = returnAbi.SRet ? 1 : 0;
+    for (int i = 0; i != argumentCount; ++i) {
+      const CAbiInfo &info = parameterAbi[i];
+      if (!info.Aggregate) {
+        semir::AttributeId extension =
+            context.Self->makeCImportExtensionAttribute(
+                clang_getArgType(functionType, i), true);
+        if (extension.isValid() &&
+            extensionIndex < storedReal.ParamAttributes.size())
+          storedReal.ParamAttributes[extensionIndex].push_back(extension);
+        ++extensionIndex;
+      } else if (info.ByVal) {
+        ++extensionIndex;
+      } else {
+        extensionIndex += info.ParamParts.size();
+      }
+    }
+    context.Self->applyDefaultAttributes(storedReal);
     semir::FunctionId exposed = realId;
     if (aggregate)
       context.Self->createCAbiWrapper(realId, realType, logicalParams,
@@ -5431,6 +5628,7 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
   InstantiationCache[key] = functionId;
 
   semir::Function &stored = Module.Functions[functionId.getRawEncoding()];
+  addTargetExtensionAttributes(stored);
   for (size_t i = 0; i != paramTypes.size(); ++i) {
     semir::ValueId value = Module.Values.add(
         semir::ValueKind::Argument, paramTypes[i], static_cast<uint32_t>(i));
@@ -6451,6 +6649,134 @@ Sema::Impl::evaluateMetaFunction(llvm::StringRef name, TokenIndex location) {
   return std::nullopt;
 }
 
+void Sema::Impl::prepareMetadata() {
+  struct Pending {
+    NodeId Item;
+    std::string Name;
+    bool Named = false;
+  };
+  llvm::SmallVector<Pending, 0> pending;
+  for (NodeId item : Parsed.Items) {
+    NodeKind kind = Parsed.Tree.getNodeKind(item);
+    if (kind != NodeKind::MetadataDefinition && kind != NodeKind::NamedMetadata)
+      continue;
+    Cursor cursor(Parsed.Tokens, Parsed.Tree.getTokenIndex(item),
+                  Parsed.Tree.getEndTokenIndex(item));
+    if (!cursor.at(TokenKind::MetadataName))
+      continue;
+    std::string name = cursor.spelling().str();
+    if (MetadataDefs.count(name))
+      continue;
+    semir::MetadataId id(static_cast<uint32_t>(Module.Metadata.size()));
+    semir::Metadata placeholder;
+    placeholder.Kind = semir::MetadataKind::Node;
+    Module.Metadata.add(placeholder);
+    MetadataDefs[name] = id;
+    pending.push_back({item, name, kind == NodeKind::NamedMetadata});
+  }
+
+  std::function<semir::MetadataId(Cursor &)> parseMetadataValue;
+  parseMetadataValue = [&](Cursor &cursor) -> semir::MetadataId {
+    if (cursor.at(TokenKind::MetadataName)) {
+      std::string name = cursor.spelling().str();
+      cursor.advance();
+      auto found = MetadataDefs.find(name);
+      if (found != MetadataDefs.end())
+        return found->second;
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::Node;
+      return Module.Metadata.add(node);
+    }
+    if (cursor.at(TokenKind::Exclaim) &&
+        cursor.peek(1).Kind == TokenKind::String) {
+      cursor.advance();
+    }
+    if (cursor.at(TokenKind::String)) {
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::String;
+      node.Name = Module.Names.add(unquote(cursor.spelling()));
+      cursor.advance();
+      return Module.Metadata.add(node);
+    }
+    if (cursor.at(TokenKind::Identifier) &&
+        isIntegerTypeName(cursor.spelling())) {
+      unsigned width = 32;
+      cursor.spelling().drop_front().getAsInteger(10, width);
+      cursor.advance();
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::Integer;
+      node.Data0 = width;
+      if (cursor.at(TokenKind::Integer)) {
+        cursor.spelling().getAsInteger(0, node.IntValue);
+        cursor.advance();
+      }
+      return Module.Metadata.add(node);
+    }
+    if (cursor.atKeyword("null")) {
+      cursor.advance();
+      return Module.Metadata.add(
+          {semir::MetadataKind::Node, semir::NameId(), 0, 0, 0, {}});
+    }
+    if (cursor.at(TokenKind::Exclaim) &&
+        cursor.peek(1).Kind == TokenKind::LBrace) {
+      cursor.advance(2);
+      llvm::SmallVector<semir::MetadataId, 0> operands;
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RBrace)) {
+        operands.push_back(parseMetadataValue(cursor));
+        if (!cursor.consume(TokenKind::Comma))
+          break;
+      }
+      cursor.consume(TokenKind::RBrace);
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::Node;
+      node.Operands.append(operands.begin(), operands.end());
+      return Module.Metadata.add(node);
+    }
+    cursor.advance();
+    semir::Metadata node;
+    node.Kind = semir::MetadataKind::Node;
+    return Module.Metadata.add(node);
+  };
+
+  for (const Pending &entry : pending) {
+    Cursor cursor(Parsed.Tokens, Parsed.Tree.getTokenIndex(entry.Item),
+                  Parsed.Tree.getEndTokenIndex(entry.Item));
+    cursor.advance();
+    cursor.consume(TokenKind::Equal);
+    while (cursor.atKeyword("distinct"))
+      cursor.advance();
+    semir::MetadataId id = MetadataDefs[entry.Name];
+    if (entry.Named) {
+      cursor.consume(TokenKind::Exclaim);
+      if (!cursor.consume(TokenKind::LBrace))
+        continue;
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::Named;
+      node.Name = Module.Names.add(entry.Name.substr(1));
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RBrace)) {
+        node.Operands.push_back(parseMetadataValue(cursor));
+        if (!cursor.consume(TokenKind::Comma))
+          break;
+      }
+      cursor.consume(TokenKind::RBrace);
+      Module.Metadata.get(id) = std::move(node);
+      continue;
+    }
+    cursor.consume(TokenKind::Exclaim);
+    if (!cursor.consume(TokenKind::LBrace))
+      continue;
+    semir::Metadata node;
+    node.Kind = semir::MetadataKind::Node;
+    while (!cursor.atEnd() && !cursor.at(TokenKind::RBrace)) {
+      node.Operands.push_back(parseMetadataValue(cursor));
+      if (!cursor.consume(TokenKind::Comma))
+        break;
+    }
+    cursor.consume(TokenKind::RBrace);
+    Module.Metadata.get(id) = std::move(node);
+  }
+}
+
 void Sema::Impl::prepareFunctions() {
   for (NodeId item : Parsed.Items) {
     NodeKind kind = Parsed.Tree.getNodeKind(item);
@@ -6547,6 +6873,9 @@ bool Sema::Impl::isAttributeKeyword(llvm::StringRef spelling) const {
               "jumptable",
               "minsize",
               "mustprogress",
+              "may_unwind",
+              "maybe_undef",
+              "no_default_attributes",
               "naked",
               "nobuiltin",
               "nocallback",
@@ -6917,6 +7246,14 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
 
   // Function-level attributes and trailing syntax.
   while (!cursor.atEnd() && !(isDefinition && cursor.at(TokenKind::LBrace))) {
+    if (cursor.atKeyword("fastmath") &&
+        cursor.peek(1).Kind == TokenKind::LParen) {
+      uint16_t flags = 0;
+      parseFastMath(cursor, flags);
+      stored.HasFastMathDefaults = true;
+      stored.FastMathFlags = flags;
+      continue;
+    }
     if (cursor.at(TokenKind::AttrGroup) || cursor.at(TokenKind::String) ||
         (cursor.at(TokenKind::Identifier) &&
          isAttributeKeyword(cursor.spelling()))) {
@@ -6951,6 +7288,17 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
       continue;
     }
     cursor.advance();
+  }
+
+  bool strictFP = false;
+  for (semir::AttributeId id : stored.Attributes)
+    if (Module.Names.get(Module.Attributes.get(id).Name) == "strictfp")
+      strictFP = true;
+  if (strictFP && stored.HasFastMathDefaults) {
+    error(DiagnosticID::err_conflicting_attributes, node,
+          {"strictfp", "fastmath"});
+    stored.HasFastMathDefaults = false;
+    stored.FastMathFlags = 0;
   }
 
   if (isDefinition) {
@@ -7003,8 +7351,10 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
     else if (stored.HasCExport)
       error(DiagnosticID::err_target_attribute, node,
             {"#[target] cannot be combined with #[c_export]"});
-    else
+    else {
       parseTargetAttribute(node, stored);
+      validateTargetSettings(node, stored);
+    }
   }
   llvm::StringRef targetTriple = Options.TargetTriple;
   for (semir::AttributeId attribute : stored.Attributes) {
@@ -7022,6 +7372,7 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
     checkTarget("amdgpu_", "amdgcn");
   }
   applyDefaultAttributes(stored);
+  addTargetExtensionAttributes(stored);
 }
 
 void Sema::Impl::applyDefaultAttributes(semir::Function &function) {
@@ -7055,6 +7406,22 @@ void Sema::Impl::applyDefaultAttributes(semir::Function &function) {
   if (find("nounwind") && mayUnwind)
     Diagnostics.report(DiagnosticID::err_conflicting_attributes,
                        SourceLocation(), {"nounwind", "may_unwind"});
+  auto hasAttributeName = [&](llvm::ArrayRef<semir::AttributeId> attrs,
+                              llvm::StringRef name) {
+    for (semir::AttributeId id : attrs)
+      if (Module.Names.get(Module.Attributes.get(id).Name) == name)
+        return true;
+    return false;
+  };
+  if (hasAttributeName(function.ReturnAttributes, "noundef") &&
+      hasAttributeName(function.ReturnAttributes, "maybe_undef"))
+    Diagnostics.report(DiagnosticID::err_conflicting_attributes,
+                       SourceLocation(), {"noundef", "maybe_undef"});
+  for (llvm::ArrayRef<semir::AttributeId> attrs : function.ParamAttributes)
+    if (hasAttributeName(attrs, "noundef") &&
+        hasAttributeName(attrs, "maybe_undef"))
+      Diagnostics.report(DiagnosticID::err_conflicting_attributes,
+                         SourceLocation(), {"noundef", "maybe_undef"});
   if (Options.DefaultNounwind && !noDefaults && !mayUnwind)
     add("nounwind");
   if (Options.DefaultNoundef && !noDefaults) {
@@ -7073,6 +7440,21 @@ void Sema::Impl::applyDefaultAttributes(semir::Function &function) {
         addTo(function.ParamAttributes[i], "noundef");
     }
   }
+  auto removePseudo = [&](llvm::SmallVectorImpl<semir::AttributeId> &attrs) {
+    for (size_t i = 0; i != attrs.size();) {
+      llvm::StringRef name =
+          Module.Names.get(Module.Attributes.get(attrs[i]).Name);
+      if (name == "may_unwind" || name == "maybe_undef" ||
+          name == "no_default_attributes")
+        attrs.erase(attrs.begin() + i);
+      else
+        ++i;
+    }
+  };
+  removePseudo(function.Attributes);
+  removePseudo(function.ReturnAttributes);
+  for (auto &attrs : function.ParamAttributes)
+    removePseudo(attrs);
 }
 
 void Sema::Impl::parseFunctionBody(FunctionInfo &info) {
@@ -7794,78 +8176,107 @@ uint16_t Sema::Impl::parseInstructionFlags(Cursor &cursor) {
   return flags;
 }
 
-bool Sema::Impl::parseFastMath(Cursor &cursor, uint16_t &flags) {
+bool Sema::Impl::parseFastMathFlags(Cursor &cursor, uint16_t &flags) {
   bool any = false;
+  if (cursor.atKeyword("none")) {
+    flags = 0;
+    cursor.advance();
+    return true;
+  }
+  while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
+    if (cursor.atKeyword("fast"))
+      flags |= FMFFast;
+    else if (cursor.atKeyword("nnan"))
+      flags |= FMFNoNaNs;
+    else if (cursor.atKeyword("ninf"))
+      flags |= FMFNoInfs;
+    else if (cursor.atKeyword("nsz"))
+      flags |= FMFNoSignedZeros;
+    else if (cursor.atKeyword("arcp"))
+      flags |= FMFAllowReciprocal;
+    else if (cursor.atKeyword("contract"))
+      flags |= FMFAllowContract;
+    else if (cursor.atKeyword("afn"))
+      flags |= FMFApproxFunc;
+    else if (cursor.atKeyword("reassoc"))
+      flags |= FMFReassoc;
+    else {
+      cursor.advance();
+      continue;
+    }
+    any = true;
+    cursor.advance();
+  }
+  return any;
+}
+
+bool Sema::Impl::parseFastMath(Cursor &cursor, uint16_t &flags) {
   if (cursor.atKeyword("fastmath") &&
       cursor.peek(1).Kind == TokenKind::LParen) {
     cursor.advance(2);
-    if (cursor.atKeyword("none")) {
-      flags = 0;
-      cursor.advance();
-      cursor.consume(TokenKind::RParen);
-    } else {
-      while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
-        if (cursor.atKeyword("fast"))
-          flags |= FMFFast;
-        else if (cursor.atKeyword("nnan"))
-          flags |= FMFNoNaNs;
-        else if (cursor.atKeyword("ninf"))
-          flags |= FMFNoInfs;
-        else if (cursor.atKeyword("nsz"))
-          flags |= FMFNoSignedZeros;
-        else if (cursor.atKeyword("arcp"))
-          flags |= FMFAllowReciprocal;
-        else if (cursor.atKeyword("contract"))
-          flags |= FMFAllowContract;
-        else if (cursor.atKeyword("afn"))
-          flags |= FMFApproxFunc;
-        else if (cursor.atKeyword("reassoc"))
-          flags |= FMFReassoc;
-        cursor.advance();
-      }
-      cursor.consume(TokenKind::RParen);
-      any = true;
-    }
-    return true;
+    bool parsed = parseFastMathFlags(cursor, flags);
+    cursor.consume(TokenKind::RParen);
+    return parsed;
   }
+  bool any = false;
   while (true) {
-    if (cursor.atKeyword("fast")) {
+    uint16_t previous = flags;
+    if (cursor.atKeyword("fast"))
       flags |= FMFFast;
-      any = true;
-      cursor.advance();
-    } else if (cursor.atKeyword("nnan")) {
+    else if (cursor.atKeyword("nnan"))
       flags |= FMFNoNaNs;
-      any = true;
-      cursor.advance();
-    } else if (cursor.atKeyword("ninf")) {
+    else if (cursor.atKeyword("ninf"))
       flags |= FMFNoInfs;
-      any = true;
-      cursor.advance();
-    } else if (cursor.atKeyword("nsz")) {
+    else if (cursor.atKeyword("nsz"))
       flags |= FMFNoSignedZeros;
-      any = true;
-      cursor.advance();
-    } else if (cursor.atKeyword("arcp")) {
+    else if (cursor.atKeyword("arcp"))
       flags |= FMFAllowReciprocal;
-      any = true;
-      cursor.advance();
-    } else if (cursor.atKeyword("contract")) {
+    else if (cursor.atKeyword("contract"))
       flags |= FMFAllowContract;
-      any = true;
-      cursor.advance();
-    } else if (cursor.atKeyword("afn")) {
+    else if (cursor.atKeyword("afn"))
       flags |= FMFApproxFunc;
-      any = true;
-      cursor.advance();
-    } else if (cursor.atKeyword("reassoc")) {
+    else if (cursor.atKeyword("reassoc"))
       flags |= FMFReassoc;
-      any = true;
-      cursor.advance();
-    } else {
+    else
       break;
-    }
+    if (flags != previous)
+      any = true;
+    cursor.advance();
   }
   return any;
+}
+
+void Sema::Impl::prepareFastMathDefault() {
+  bool seen = false;
+  for (NodeId item : Parsed.Items) {
+    if (Parsed.Tree.getNodeKind(item) != NodeKind::ModuleItem)
+      continue;
+    Cursor cursor(Parsed.Tokens, Parsed.Tree.getTokenIndex(item),
+                  Parsed.Tree.getEndTokenIndex(item));
+    if (!cursor.consumeKeyword("fastmath_default"))
+      continue;
+    if (seen) {
+      error(DiagnosticID::err_duplicate_attribute, item, {"fastmath_default"});
+      continue;
+    }
+    seen = true;
+    if (item != Parsed.Items.front())
+      error(DiagnosticID::err_invalid_attribute, item,
+            {"fastmath_default must appear before other items"});
+    if (!cursor.consume(TokenKind::LParen)) {
+      error(DiagnosticID::err_expected_token, cursor.getIndex(),
+            {"(", cursor.spelling().str()});
+      continue;
+    }
+    uint16_t flags = 0;
+    bool any = parseFastMathFlags(cursor, flags);
+    if (!any)
+      error(DiagnosticID::err_invalid_attribute, item,
+            {"fastmath_default requires at least one flag or 'none'"});
+    cursor.consume(TokenKind::RParen);
+    FileFastMathSeen = true;
+    FileFastMathFlags = flags;
+  }
 }
 
 llvm::StringRef Sema::Impl::parseGlobalName(Cursor &cursor) {
@@ -7933,7 +8344,16 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
 
   uint16_t fastMath = 0;
   bool hasFastMath = parseFastMath(cursor, fastMath);
-  (void)hasFastMath;
+  bool strictFP = false;
+  for (semir::AttributeId id : function.Attributes)
+    if (Module.Names.get(Module.Attributes.get(id).Name) == "strictfp")
+      strictFP = true;
+  bool inheritFastMath =
+      function.HasFastMathDefaults || FileFastMathSeen || strictFP;
+  uint16_t inheritedFastMath = strictFP ? 0
+                               : function.HasFastMathDefaults
+                                   ? function.FastMathFlags
+                                   : FileFastMathFlags;
 
   if (cursor.atEnd()) {
     error(DiagnosticID::err_invalid_instruction, node, {"missing opcode"});
@@ -7945,10 +8365,43 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
   auto add = [&](semir::Opcode kind, semir::TypeId type,
                  llvm::ArrayRef<semir::ValueId> operands, uint16_t flags = 0,
                  uint16_t extraFlags = 0) {
-    if (hasFastMath)
+    uint16_t effectiveFastMath = fastMath;
+    bool explicitFastMath = hasFastMath;
+    if (!explicitFastMath && inheritFastMath) {
+      effectiveFastMath = inheritedFastMath;
+      explicitFastMath = true;
+    }
+    if (strictFP && hasFastMath) {
+      error(DiagnosticID::err_conflicting_attributes, node,
+            {"strictfp", "fastmath"});
+      effectiveFastMath = 0;
+      explicitFastMath = true;
+    }
+    if (explicitFastMath)
       flags |= FlagExplicitFastMath;
     semir::InstId inst = Module.Insts.add(kind, type, operands, node, flags);
-    Module.Insts.getExtra(inst).FastMathFlags = fastMath | extraFlags;
+    Module.Insts.getExtra(inst).FastMathFlags = effectiveFastMath | extraFlags;
+    if (node.isValid()) {
+      uint32_t endToken = Parsed.Tree.getEndTokenIndex(node).getRawEncoding();
+      for (uint32_t i = cursor.getIndex().getRawEncoding(); i + 2 <= endToken;
+           ++i) {
+        if (!Parsed.Tokens.getToken(TokenIndex(i)).is(TokenKind::Comma) ||
+            !Parsed.Tokens.getToken(TokenIndex(i + 1))
+                 .is(TokenKind::MetadataName) ||
+            !Parsed.Tokens.getToken(TokenIndex(i + 2))
+                 .is(TokenKind::MetadataName))
+          continue;
+        llvm::StringRef kindName =
+            Parsed.Tokens.getSpelling(TokenIndex(i + 1)).drop_front();
+        std::string metadataName =
+            Parsed.Tokens.getSpelling(TokenIndex(i + 2)).str();
+        auto found = MetadataDefs.find(metadataName);
+        if (found != MetadataDefs.end())
+          Module.Insts.addMetadataAttachment(
+              inst, {found->second, Module.Names.add(kindName)});
+        i += 2;
+      }
+    }
     if (node.isValid()) {
       SourceLocation sourceLocation =
           Parsed.Tokens.getLocation(Parsed.Tree.getTokenIndex(node));

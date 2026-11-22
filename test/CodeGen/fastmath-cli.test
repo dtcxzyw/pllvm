@@ -1,0 +1,8 @@
+; RUN: %pllvm --emit-llvm-text --default-fast-math nnan %S/../Inputs/fastmath_cli.pll -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK-LABEL: define float @cli
+; CHECK: fadd nnan float
+; CHECK: fmul fast float
+; CHECK: fdiv float
+; CHECK-LABEL: define float @none
+; CHECK: fadd float

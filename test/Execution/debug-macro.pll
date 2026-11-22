@@ -1,0 +1,23 @@
+; RUN: %pllvm -g --emit-obj %s -o %t.o
+; RUN: %llvm-dwarfdump --debug-line %t.o | %FileCheck %s
+
+@buf = global i32 0
+
+macro @twice($body: code) -> code {
+  quote {
+    $body
+    $body
+  }
+}
+
+define i32 @main() {
+entry:
+  @twice!({
+    %x = add i32 1, 1
+    store i32 %x, ptr @buf
+  })
+  ret i32 0
+}
+
+; CHECK: 17      5
+; CHECK: 19      3

@@ -1,0 +1,13 @@
+define float @cli(float %x, float %y) {
+entry:
+  %a = fadd float %x, %y
+  %b = fmul fast float %a, %y
+  %c = fdiv fastmath(none) float %b, %y
+  ret float %c
+}
+
+define float @none(float %x, float %y) fastmath(none) {
+entry:
+  %a = fadd float %x, %y
+  ret float %a
+}

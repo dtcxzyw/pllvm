@@ -85,6 +85,27 @@ def codegen_units : Separate<["--"], "codegen-units">,
 def g : Flag<["-"], "g">, HelpText<"Generate debug information">;
 def gline_tables_only : Flag<["-"], "gline-tables-only">,
                         HelpText<"Generate line tables only">;
+def gmlt : Flag<["-"], "gmlt">,
+           HelpText<"Generate line tables only (clang-compatible alias)">;
+def gdwarf_4 : Flag<["-"], "gdwarf-4">, HelpText<"Emit DWARF version 4">;
+def gdwarf_5 : Flag<["-"], "gdwarf-5">, HelpText<"Emit DWARF version 5">;
+def gsplit_dwarf : Flag<["-"], "gsplit-dwarf">,
+                   HelpText<"Emit split DWARF debug information">;
+def gpubnames : Flag<["-"], "gpubnames">,
+                HelpText<"Emit a DWARF public names table">;
+def gz : JoinedOrSeparate<["-"], "gz">, MetaVarName<"[zlib|zstd|none]">,
+         HelpText<"Compress debug sections">;
+def gcodeview : Flag<["-"], "gcodeview">,
+                HelpText<"Emit CodeView debug information">;
+def fdebug_compilation_dir : Separate<["-"], "fdebug-compilation-dir">,
+                             MetaVarName<"<dir>">,
+                             HelpText<"Compilation directory in debug info">;
+def ffile_prefix_map : Separate<["-"], "ffile-prefix-map">,
+                       MetaVarName<"<from=to>">,
+                       HelpText<"Remap source file paths in debug info">;
+def fdebug_prefix_map : Separate<["-"], "fdebug-prefix-map">,
+                        MetaVarName<"<from=to>">,
+                        HelpText<"Remap source paths in debug info">;
 def dwarf_version : Separate<["--"], "dwarf-version">,
                     MetaVarName<"<version>">,
                     HelpText<"DWARF version for debug info">;

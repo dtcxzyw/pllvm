@@ -36,7 +36,7 @@
 ; RISCV-DAG: declare { i32, double } @make_mixed(i32, double)
 ; RISCV-DAG: declare [2 x i64] @make_f3(float, float, float)
 ; RISCV-DAG: declare { float, double } @make_fd(float, double)
-; RISCV-DAG: declare [2 x i64] @make_it(i64, i8)
+; RISCV-DAG: declare [2 x i64] @make_it(i64, i8 zeroext)
 ; RISCV-DAG: declare float @sum_f1(float)
 ; RISCV-DAG: declare float @sum_f2(float, float)
 ; RISCV-DAG: declare double @sum_d4(ptr byval({{.*}}) align 8)

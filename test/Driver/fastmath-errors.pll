@@ -1,0 +1,17 @@
+; RUN: %not %pllvm %s -o %t 2>&1 | %FileCheck %s
+; CHECK-DAG: 'strictfp' cannot be combined with 'fastmath'
+; CHECK-DAG: fastmath_default must appear before other items
+
+define float @strict(float %x, float %y) strictfp {
+entry:
+  %a = fadd fast float %x, %y
+  ret float %a
+}
+
+define float @func(float %x, float %y) fastmath(nnan) strictfp {
+entry:
+  %a = fadd float %x, %y
+  ret float %a
+}
+
+fastmath_default(nnan)

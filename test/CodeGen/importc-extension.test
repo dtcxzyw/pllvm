@@ -1,0 +1,28 @@
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.x86.ll
+; RUN: %FileCheck %s --check-prefix=X86 --input-file=%t.x86.ll
+; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.aarch64.ll
+; RUN: %FileCheck %s --check-prefix=AARCH64 --input-file=%t.aarch64.ll
+; RUN: %pllvm --target riscv64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.riscv.ll
+; RUN: %FileCheck %s --check-prefix=RISCV --input-file=%t.riscv.ll
+; X86: declare i8 @c_signed_char(i8)
+; X86: declare zeroext i1 @c_bool(i1)
+; X86: call i8 @c_signed_char(i8
+; AARCH64: declare i8 @c_signed_char(i8)
+; AARCH64: declare i1 @c_bool(i1)
+; AARCH64: call i8 @c_signed_char(i8
+; RISCV: declare signext i8 @c_signed_char(i8 signext)
+; RISCV: declare zeroext i8 @c_unsigned_char(i8 zeroext)
+; RISCV: declare zeroext i1 @c_bool(i1 zeroext)
+; RISCV: call signext i8 @c_signed_char(i8 signext
+
+importC "c_extension.h" as c
+
+define i32 @main() {
+entry:
+  %a = call i8 @c.c_signed_char(i8 0)
+  %b = call i8 @c.c_unsigned_char(i8 0)
+  %c1 = call i16 @c.c_signed_short(i16 0)
+  %d = call i16 @c.c_unsigned_short(i16 0)
+  %e = call i1 @c.c_bool(i1 0)
+  ret i32 0
+}

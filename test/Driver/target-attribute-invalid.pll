@@ -1,0 +1,29 @@
+; RUN: %not %pllvm %s -o %t 2>&1 | %FileCheck %s
+; CHECK-DAG: unknown target CPU 'definitely-not-a-cpu'
+; CHECK-DAG: unknown tune CPU 'definitely-not-a-tune'
+; CHECK-DAG: unknown target feature 'not-a-feature'
+; CHECK-DAG: unknown target attribute key 'cache'
+
+#[target(cpu = "definitely-not-a-cpu")]
+define i32 @bad_cpu() {
+entry:
+  ret i32 0
+}
+
+#[target(tune = "definitely-not-a-tune")]
+define i32 @bad_tune() {
+entry:
+  ret i32 0
+}
+
+#[target(features = ["+not-a-feature"])]
+define i32 @bad_feature() {
+entry:
+  ret i32 0
+}
+
+#[target(cache = "none")]
+define i32 @bad_key() {
+entry:
+  ret i32 0
+}

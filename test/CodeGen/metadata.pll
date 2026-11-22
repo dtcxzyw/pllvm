@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: br i1 %c, label %yes, label %no, !prof
+; CHECK: !prof = !{![[NODE:[0-9]+]]}
+; CHECK: ![[NODE]] = !{!"branch_weights", i32 1, i32 10}
+
+!1 = !{!"branch_weights", i32 1, i32 10}
+!prof = !{!1}
+
+define i32 @f(i1 %c) {
+entry:
+  br i1 %c, label %yes, label %no, !prof !1
+yes:
+  ret i32 1
+no:
+  ret i32 0
+}

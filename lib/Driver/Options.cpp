@@ -86,8 +86,18 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
   options.EmitAsm = hasArg(parsed, OPT_emit_asm) || hasArg(parsed, OPT_S);
   options.EmitObj = hasArg(parsed, OPT_emit_obj) || hasArg(parsed, OPT_c);
   options.DebugInfo = hasArg(parsed, OPT_g);
-  options.DebugLineTablesOnly = hasArg(parsed, OPT_gline_tables_only);
-  options.SplitDwarf = hasArg(parsed, OPT_split_dwarf);
+  options.DebugLineTablesOnly =
+      hasArg(parsed, OPT_gline_tables_only) || hasArg(parsed, OPT_gmlt);
+  options.SplitDwarf =
+      hasArg(parsed, OPT_split_dwarf) || hasArg(parsed, OPT_gsplit_dwarf);
+  options.DebugPubnames = hasArg(parsed, OPT_gpubnames);
+  options.DebugCodeView = hasArg(parsed, OPT_gcodeview);
+  options.DebugCompression = getValue(parsed, OPT_gz).str();
+  if (!options.DebugCompression.empty() &&
+      options.DebugCompression.front() == '=')
+    options.DebugCompression.erase(0, 1);
+  options.DebugCompilationDir =
+      getValue(parsed, OPT_fdebug_compilation_dir).str();
   options.DefaultNounwind = hasArg(parsed, OPT_default_nounwind);
   options.DefaultNoundef = hasArg(parsed, OPT_default_noundef);
   options.PgoGenerate = hasArg(parsed, OPT_pgo_generate);
@@ -116,6 +126,10 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
   options.LTO = getValue(parsed, OPT_lto).str();
   options.Strip = getValue(parsed, OPT_strip).str();
   options.DwarfVersion = getValue(parsed, OPT_dwarf_version).str();
+  if (options.DwarfVersion.empty() && hasArg(parsed, OPT_gdwarf_4))
+    options.DwarfVersion = "4";
+  if (options.DwarfVersion.empty() && hasArg(parsed, OPT_gdwarf_5))
+    options.DwarfVersion = "5";
   options.DefaultFastMath = getValue(parsed, OPT_default_fast_math).str();
   options.PgoUse = getValue(parsed, OPT_pgo_use).str();
   options.PgoSample = getValue(parsed, OPT_pgo_sample).str();
@@ -157,6 +171,8 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
       options.LinkLibraries.push_back(llvm::StringRef(arg->getValue()).str());
       break;
     case OPT_path_remap:
+    case OPT_ffile_prefix_map:
+    case OPT_fdebug_prefix_map:
       options.PathRemaps.push_back(llvm::StringRef(arg->getValue()).str());
       break;
     case OPT_O:

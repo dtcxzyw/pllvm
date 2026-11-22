@@ -1,0 +1,55 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+fastmath_default(nnan, contract)
+
+define float @inherit(float %x, float %y) {
+entry:
+  %a = fadd float %x, %y
+  %b = fmul fast float %a, %y
+  %c = fdiv fastmath(none) float %b, %y
+  ret float %c
+}
+
+define float @func(float %x, float %y) fastmath(ninf) {
+entry:
+  %a = fadd float %x, %y
+  ret float %a
+}
+
+define float @none(float %x, float %y) fastmath(none) {
+entry:
+  %a = fadd float %x, %y
+  ret float %a
+}
+
+define float @strict(float %x, float %y) strictfp {
+entry:
+  %a = fadd float %x, %y
+  ret float %a
+}
+
+template define float @tpl<T>(float %x, float %y) {
+entry:
+  %a = fadd float %x, %y
+  ret float %a
+}
+
+define float @use_tpl(float %x, float %y) {
+entry:
+  %r = call float @tpl<i32>(float %x, float %y)
+  ret float %r
+}
+
+; CHECK-LABEL: define float @inherit
+; CHECK: fadd nnan contract float
+; CHECK: fmul fast float
+; CHECK: fdiv float
+; CHECK-LABEL: define float @func
+; CHECK: fadd ninf float
+; CHECK-LABEL: define float @none
+; CHECK: fadd float
+; CHECK-LABEL: define float @strict
+; CHECK: fadd float
+; CHECK-LABEL: define linkonce_odr float @_pllvm_v1_
+; CHECK: fadd nnan contract float

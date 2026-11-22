@@ -1,0 +1,15 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.x86.ll
+; RUN: %FileCheck %s --check-prefix=X86 --input-file=%t.x86.ll
+; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-llvm-text %s -o %t.aarch64.ll
+; RUN: %FileCheck %s --check-prefix=AARCH64 --input-file=%t.aarch64.ll
+; RUN: %pllvm --target riscv64-unknown-linux-gnu --emit-llvm-text %s -o %t.riscv.ll
+; RUN: %FileCheck %s --check-prefix=RISCV --input-file=%t.riscv.ll
+; X86: define i8 @c_export_small(i8 %x)
+; AARCH64: define i8 @c_export_small(i8 %x)
+; RISCV: define signext i8 @c_export_small(i8 signext %x)
+
+#[c_export]
+define i8 @c_export_small(i8 %x) {
+entry:
+  ret i8 %x
+}

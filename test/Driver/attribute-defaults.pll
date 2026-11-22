@@ -1,0 +1,43 @@
+; RUN: %pllvm --emit-llvm-text --default-nounwind --default-noundef %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: define noundef i32 @enabled(i32 noundef %x) #{{[0-9]+}}
+; CHECK: define noundef i32 @unwind(i32 noundef %x) {
+; CHECK: define noundef i32 @undef(i32 %x) #{{[0-9]+}}
+; CHECK: define i32 @retundef(i32 noundef %x) #{{[0-9]+}}
+; CHECK: define i32 @none(i32 %x) {
+; CHECK: define noundef i32 @must(i32 noundef %x) #{{[0-9]+}}
+; CHECK-DAG: attributes #{{[0-9]+}} = { nounwind }
+; CHECK-DAG: attributes #{{[0-9]+}} = { mustprogress nounwind }
+; CHECK-NOT: may_unwind
+; CHECK-NOT: maybe_undef
+; CHECK-NOT: no_default_attributes
+
+define i32 @enabled(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+define i32 @unwind(i32 %x) may_unwind {
+entry:
+  ret i32 %x
+}
+
+define i32 @undef(i32 maybe_undef %x) maybe_undef {
+entry:
+  ret i32 %x
+}
+
+define maybe_undef i32 @retundef(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+define i32 @none(i32 %x) no_default_attributes {
+entry:
+  ret i32 %x
+}
+
+define i32 @must(i32 %x) mustprogress {
+entry:
+  ret i32 %x
+}

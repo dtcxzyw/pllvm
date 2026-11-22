@@ -29,6 +29,10 @@ struct Options {
   bool DebugInfo = false;
   bool DebugLineTablesOnly = false;
   bool SplitDwarf = false;
+  bool DebugPubnames = false;
+  bool DebugCodeView = false;
+  std::string DebugCompression;
+  std::string DebugCompilationDir;
   bool DefaultNounwind = false;
   bool DefaultNoundef = false;
   bool PgoGenerate = false;

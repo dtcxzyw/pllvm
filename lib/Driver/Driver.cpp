@@ -32,6 +32,7 @@
 #include "llvm/Linker/Linker.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Passes/PassBuilder.h"
+#include "llvm/Support/Compression.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
@@ -42,6 +43,7 @@
 #include "llvm/Target/TargetOptions.h"
 #include "llvm/TargetParser/Host.h"
 #include "llvm/TargetParser/Triple.h"
+#include "llvm/Transforms/IPO/SampleProfile.h"
 #include "llvm/Transforms/Instrumentation/InstrProfiling.h"
 #include "llvm/Transforms/Instrumentation/PGOInstrumentation.h"
 
@@ -93,6 +95,21 @@ createTargetMachine(llvm::StringRef tripleName, const Options &options,
                                    "cannot select target '%s': %s",
                                    tripleName.str().c_str(), error.c_str());
   llvm::TargetOptions targetOptions;
+  if (!options.DebugCompression.empty() && options.DebugCompression != "none") {
+    if (options.DebugCompression == "zlib")
+      targetOptions.MCOptions.CompressDebugSections =
+          llvm::DebugCompressionType::Zlib;
+    else if (options.DebugCompression == "zstd")
+      targetOptions.MCOptions.CompressDebugSections =
+          llvm::DebugCompressionType::Zstd;
+    else
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "unknown debug compression '%s'",
+                                     options.DebugCompression.c_str());
+  }
+  if (options.SplitDwarf)
+    targetOptions.MCOptions.SplitDwarfFile =
+        (llvm::sys::path::filename(options.Output) + ".dwo").str();
   std::string cpu = options.TargetCPU;
   if (cpu.empty())
     cpu = "generic";
@@ -177,7 +194,9 @@ int linkExecutable(llvm::ArrayRef<std::string> objects, llvm::StringRef output,
   for (const std::string &library : options.LinkLibraries)
     arguments.push_back("-l" + library);
   if (options.PgoGenerate) {
-    arguments.push_back("-fprofile-instr-generate");
+    arguments.push_back(options.PgoContextSensitive
+                            ? "-fcs-profile-generate"
+                            : "-fprofile-instr-generate");
     arguments.push_back("-no-pie");
   }
   if (!options.Target.empty()) {
@@ -556,6 +575,19 @@ std::string ModuleCompiler::cacheConfiguration() const {
       configuration += ",";
     configuration += cfg;
   }
+  if (OptionsRef.PgoGenerate)
+    configuration += ";pgo=generate";
+  if (!OptionsRef.PgoUse.empty())
+    configuration += ";pgo-use=" + OptionsRef.PgoUse + ":" +
+                     llvm::utohexstr(sourceHash(OptionsRef.PgoUse));
+  if (!OptionsRef.PgoSample.empty())
+    configuration += ";pgo-sample=" + OptionsRef.PgoSample + ":" +
+                     llvm::utohexstr(sourceHash(OptionsRef.PgoSample));
+  if (OptionsRef.PgoContextSensitive)
+    configuration += ";pgo-cs";
+  configuration += ";target-cpu=" + OptionsRef.TargetCPU;
+  configuration += ";target-features=" + OptionsRef.TargetFeatures;
+  configuration += ";tune-cpu=" + OptionsRef.TuneCPU;
   return configuration;
 }
 
@@ -890,6 +922,17 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   loweringOptions.TuneCPU = OptionsRef.TuneCPU;
   loweringOptions.DebugInfo = OptionsRef.DebugInfo;
   loweringOptions.DebugLineTablesOnly = OptionsRef.DebugLineTablesOnly;
+  loweringOptions.DebugPubnames = OptionsRef.DebugPubnames;
+  loweringOptions.DebugCodeView = OptionsRef.DebugCodeView;
+  loweringOptions.SplitDwarf = OptionsRef.SplitDwarf;
+  loweringOptions.DebugCompilationDir = OptionsRef.DebugCompilationDir;
+  if (OptionsRef.SplitDwarf) {
+    llvm::StringRef base = OptionsRef.Output.empty()
+                               ? llvm::StringRef(canonical)
+                               : llvm::StringRef(OptionsRef.Output);
+    loweringOptions.SplitDwarfFile =
+        (llvm::sys::path::filename(base) + ".dwo").str();
+  }
   if (!OptionsRef.DwarfVersion.empty()) {
     unsigned version = 4;
     llvm::StringRef(OptionsRef.DwarfVersion).getAsInteger(10, version);
@@ -946,13 +989,16 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
                                      cgsccAnalyses, moduleAnalyses);
     llvm::ModulePassManager passManager;
     if (OptionsRef.PgoGenerate) {
-      passManager.addPass(llvm::PGOInstrumentationGen());
+      passManager.addPass(llvm::PGOInstrumentationGen(
+          OptionsRef.PgoContextSensitive ? llvm::PGOInstrumentationType::CSFDO
+                                         : llvm::PGOInstrumentationType::FDO));
       passManager.addPass(llvm::InstrProfilingLoweringPass());
     }
     if (!OptionsRef.PgoUse.empty())
-      passManager.addPass(llvm::PGOInstrumentationUse(OptionsRef.PgoUse));
+      passManager.addPass(llvm::PGOInstrumentationUse(
+          OptionsRef.PgoUse, "", OptionsRef.PgoContextSensitive));
     if (!OptionsRef.PgoSample.empty())
-      passManager.addPass(llvm::PGOInstrumentationUse(OptionsRef.PgoSample));
+      passManager.addPass(llvm::SampleProfileLoaderPass(OptionsRef.PgoSample));
     passManager.run(*unit.LLVM, moduleAnalyses);
   }
   if (allowCache && !OptionsRef.CacheDir.empty()) {

@@ -227,6 +227,22 @@ def command_build(args: argparse.Namespace) -> int:
         flags.extend(["--strip", str(profile_config["strip"])])
     if profile_config.get("codegen-units"):
         flags.extend(["--codegen-units", str(profile_config["codegen-units"])])
+    pgo_mode = profile_config.get("pgo")
+    pgo_kind = str(profile_config.get("pgo-kind", "ir"))
+    pgo_profile = profile_config.get("pgo-profile")
+    if pgo_mode == "generate":
+        flags.append("--pgo-generate")
+        if pgo_kind in ("cs", "context", "context-sensitive"):
+            flags.append("--pgo-context-sensitive")
+    elif pgo_mode in ("use", "sample"):
+        if pgo_profile is None:
+            raise SystemExit(
+                f"pllvm: profile '{profile}' enables PGO without pgo-profile"
+            )
+        if pgo_mode == "sample" or pgo_kind == "sample":
+            flags.extend(["--pgo-sample", str(pgo_profile)])
+        else:
+            flags.extend(["--pgo-use", str(pgo_profile)])
     if args.target:
         flags.extend(["--target", args.target])
     build_script = root / "build.py"
@@ -317,7 +333,20 @@ def command_run(args: argparse.Namespace) -> int:
     run_args = list(args.args)
     if run_args[:1] == ["--"]:
         run_args = run_args[1:]
-    return subprocess.run([str(binary), *run_args]).returncode
+    environment = os.environ.copy()
+    profile_table = document.get("profile", {})
+    if isinstance(profile_table, dict):
+        selected = profile_table.get(
+            "release" if args.release else "dev", {})
+        if isinstance(selected, dict) and selected.get("pgo-output"):
+            output = Path(str(selected["pgo-output"]))
+            if not output.is_absolute():
+                output = root / output
+            environment.setdefault(
+                "LLVM_PROFILE_FILE", str(output / "default-%p.profraw")
+            )
+    return subprocess.run([str(binary), *run_args],
+                          env=environment).returncode
 
 
 def command_add(args: argparse.Namespace) -> int:

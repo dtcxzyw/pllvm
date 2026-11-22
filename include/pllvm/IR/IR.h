@@ -22,6 +22,11 @@ struct LoweringOptions {
   std::string TuneCPU;
   bool DebugInfo = false;
   bool DebugLineTablesOnly = false;
+  bool DebugPubnames = false;
+  bool DebugCodeView = false;
+  bool SplitDwarf = false;
+  std::string DebugCompilationDir;
+  std::string SplitDwarfFile;
   unsigned DwarfVersion = 4;
   bool DefaultNounwind = false;
   bool DefaultNoundef = false;

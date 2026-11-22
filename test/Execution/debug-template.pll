@@ -1,0 +1,20 @@
+; RUN: %pllvm -g --emit-obj %s -o %t.o
+; RUN: %llvm-dwarfdump --debug-line %t.o | %FileCheck %s
+
+template define i32 @tpl<T>(i32 %x) {
+entry:
+  %t = add i32 %x, 3
+  ret i32 %t
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @tpl<i32>(i32 4)
+  %s = add i32 %r, 1
+  ret i32 %s
+}
+
+; CHECK: 12      3
+; CHECK: 13      3
+; CHECK: 6      3
+; CHECK: 7      3
