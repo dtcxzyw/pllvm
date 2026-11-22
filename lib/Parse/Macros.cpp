@@ -531,6 +531,13 @@ void Expander::expandBody(const MacroDefinition &macro,
       for (uint32_t p = 0; p < macro.Parameters.size(); ++p) {
         if (macro.Parameters[p].Name == name) {
           const Argument &argument = arguments[p];
+          if (macro.Parameters[p].Kind != argument.Kind) {
+            Diagnostics.report(
+                DiagnosticID::err_macro_invalid,
+                Tokens.getLocation(TokenIndex(i)),
+                {"macro splice kind mismatch for '$" + name.str() + "'"});
+            break;
+          }
           uint32_t spliceLine =
               argument.Kind == MacroValueKind::Code
                   ? lineBase + (i + 1) * 1000
