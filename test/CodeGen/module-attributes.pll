@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text %S/../Inputs/attribute_module.pll -o %t.def.ll
+; RUN: %FileCheck %s --check-prefix=DEF --input-file=%t.def.ll
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll
+; RUN: %FileCheck %s --check-prefix=USE --input-file=%t.ll
+; DEF: define signext i16 @attribute_callee(i16 signext {{.*}})
+; DEF: attributes #{{[0-9]+}} = { "target-cpu"="generic" }
+; USE: call signext i16 @attribute_callee(i16 signext
+; USE: define signext i16 @attribute_callee(i16 signext {{.*}})
+; USE: attributes #{{[0-9]+}} = { "target-cpu"="generic" }
+
+import attribute_module
+
+define i16 @caller(i16 %x) {
+entry:
+  %r = call i16 @attribute_callee(i16 %x)
+  ret i16 %r
+}

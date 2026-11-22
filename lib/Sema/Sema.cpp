@@ -1539,6 +1539,16 @@ void Sema::Impl::importDeclarations() {
       continue;
     }
     const semir::Module &source = *import.Module;
+    auto importAttribute = [&](semir::AttributeId id) {
+      const semir::Attribute &attribute = source.Attributes.get(id);
+      semir::Attribute copy;
+      copy.Kind = attribute.Kind;
+      copy.Name = Module.Names.add(source.Names.get(attribute.Name));
+      copy.Value = attribute.Value;
+      if (attribute.Type.isValid())
+        copy.Type = importType(source, attribute.Type, typeCache);
+      return Module.Attributes.add(copy);
+    };
     llvm::StringSet<> selectedNames;
     auto reportCollision = [&](llvm::StringRef name) {
       Diagnostics.report(DiagnosticID::err_import_collision, import.Location,
@@ -1617,9 +1627,41 @@ void Sema::Impl::importDeclarations() {
         semir::Function declaration;
         declaration.Name = Module.Names.add(name);
         declaration.Type = importType(source, function.Type, typeCache);
+        const semir::Type &importedType = Module.Types.get(declaration.Type);
+        llvm::ArrayRef<semir::TypeId> importedParams =
+            Module.Types.getTypeList(importedType.Data1, importedType.Data2);
+        for (size_t param = 0; param != importedParams.size(); ++param) {
+          semir::ValueId value = Module.Values.add(
+              semir::ValueKind::Argument, importedParams[param],
+              static_cast<uint32_t>(param));
+          declaration.Params.push_back(value);
+          declaration.ParamNames.push_back(Module.Names.add(
+              param < function.ParamNames.size()
+                  ? source.Names.get(function.ParamNames[param])
+                  : llvm::StringRef()));
+        }
         declaration.Link = semir::Linkage::External;
         declaration.IsDeclaration = true;
-        declaration.IsExternal = true;
+        declaration.IsExternal = function.IsDeclaration;
+        if (function.TargetCpu.isValid())
+          declaration.TargetCpu =
+              Module.Names.add(source.Names.get(function.TargetCpu));
+        if (function.TargetFeatures.isValid())
+          declaration.TargetFeatures =
+              Module.Names.add(source.Names.get(function.TargetFeatures));
+        if (function.TuneCpu.isValid())
+          declaration.TuneCpu =
+              Module.Names.add(source.Names.get(function.TuneCpu));
+        for (semir::AttributeId attribute : function.Attributes)
+          declaration.Attributes.push_back(importAttribute(attribute));
+        for (semir::AttributeId attribute : function.ReturnAttributes)
+          declaration.ReturnAttributes.push_back(importAttribute(attribute));
+        declaration.ParamAttributes.resize(function.ParamAttributes.size());
+        for (size_t param = 0; param != function.ParamAttributes.size();
+             ++param)
+          for (semir::AttributeId attribute : function.ParamAttributes[param])
+            declaration.ParamAttributes[param].push_back(
+                importAttribute(attribute));
         id = semir::FunctionId(static_cast<uint32_t>(Module.Functions.size()));
         Module.Functions.push_back(declaration);
         importedFunctions[name] = {id, import.Path};

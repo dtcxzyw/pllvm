@@ -1,0 +1,5 @@
+#[target(cpu = "generic")]
+define i16 @attribute_callee(i16 %x) {
+entry:
+  ret i16 %x
+}

@@ -302,6 +302,17 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
     for (size_t i = 0; i != function.ParamAttributes.size(); ++i)
       writeAttributes(module, "function", name, function.ParamAttributes[i],
                       ("param" + llvm::Twine(i)).str(), os);
+    auto writeTarget = [&](NameId value, llvm::StringRef attributeName) {
+      if (!value.isValid() || module.Names.get(value).empty())
+        return;
+      std::string encoded =
+          hexEncode((attributeName + "=" + module.Names.get(value)).str());
+      os << "attr function " << name << " function s - " << encoded.size()
+         << " " << encoded << "\n";
+    };
+    writeTarget(function.TargetCpu, "target-cpu");
+    writeTarget(function.TargetFeatures, "target-features");
+    writeTarget(function.TuneCpu, "tune-cpu");
   }
   for (const Global &global : module.Globals) {
     if (global.Link == Linkage::Internal || global.Link == Linkage::Private)
