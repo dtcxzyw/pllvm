@@ -14,6 +14,10 @@ namespace pllvm {
 TokenizedBuffer expandHygienicMacros(const TokenizedBuffer &tokens,
                                      DiagnosticEngine &diagnostics);
 
+/// Number of JIT-compiled macro functions invoked during expansion.
+uint64_t macroJITCallCount();
+void resetMacroJITCallCount();
+
 } // namespace pllvm
 
 #endif // PLLVM_PARSE_MACROS_H

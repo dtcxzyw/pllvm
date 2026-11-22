@@ -21,6 +21,7 @@ TEST(Macros, ExpandsAndRenamesLocalBindings) {
       "  ret void\n"
       "}\n");
   TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
+  resetMacroJITCallCount();
   TokenizedBuffer expanded = expandHygienicMacros(lexed, diagnostics);
   EXPECT_FALSE(diagnostics.hasErrors());
   unsigned addCount = 0;
@@ -30,4 +31,5 @@ TEST(Macros, ExpandsAndRenamesLocalBindings) {
       ++addCount;
   }
   EXPECT_EQ(addCount, 2u);
+  EXPECT_GT(macroJITCallCount(), 0u);
 }

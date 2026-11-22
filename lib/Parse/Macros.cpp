@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Parse/Macros.h"
 
+#include "pllvm/Parse/SyntaxBuilder.h"
+
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSet.h"
+#include "llvm/ExecutionEngine/Orc/AbsoluteSymbols.h"
+#include "llvm/ExecutionEngine/Orc/Core.h"
+#include "llvm/ExecutionEngine/Orc/LLJIT.h"
+#include "llvm/ExecutionEngine/Orc/ThreadSafeModule.h"
+#include "llvm/IR/IRBuilder.h"
+#include "llvm/Support/TargetSelect.h"
 
+#include <atomic>
 #include <string>
 
 namespace pllvm {
@@ -20,6 +29,7 @@ struct MacroParameter {
 
 struct MacroDefinition {
   std::string Name;
+  uint64_t JitId = 0;
   llvm::SmallVector<MacroParameter, 0> Parameters;
   llvm::SmallVector<Token, 0> Body;
   llvm::SmallVector<uint32_t, 0> Lines;
@@ -32,6 +42,97 @@ struct Argument {
   llvm::SmallVector<uint32_t, 0> Lines;
 };
 
+struct MacroFragmentStore {
+  std::atomic<uint64_t> Next{1};
+  llvm::DenseMap<uint64_t, SyntaxFragment> Fragments;
+
+  uint64_t add(SyntaxFragment fragment) {
+    uint64_t id = Next.fetch_add(1);
+    Fragments[id] = std::move(fragment);
+    return id;
+  }
+
+  SyntaxFragment take(uint64_t id) {
+    SyntaxFragment fragment;
+    auto it = Fragments.find(id);
+    if (it != Fragments.end()) {
+      fragment = std::move(it->second);
+      Fragments.erase(it);
+    }
+    return fragment;
+  }
+};
+
+MacroFragmentStore &fragmentStore() {
+  static MacroFragmentStore store;
+  return store;
+}
+
+thread_local void *ActiveExpander = nullptr;
+std::atomic<uint64_t> MacroJITCallCount{0};
+
+uint64_t pllvmMacroApply(uint64_t macroId);
+
+class MacroJIT {
+public:
+  MacroJIT() {
+    llvm::InitializeNativeTarget();
+    llvm::InitializeNativeTargetAsmPrinter();
+    auto jitOrErr = llvm::orc::LLJITBuilder().create();
+    if (!jitOrErr) {
+      llvm::consumeError(jitOrErr.takeError());
+      return;
+    }
+    Jit = std::move(*jitOrErr);
+    llvm::orc::ExecutionSession &session = Jit->getExecutionSession();
+    llvm::orc::SymbolMap symbols;
+    auto address = llvm::orc::ExecutorAddr::fromPtr(&pllvmMacroApply);
+    symbols[session.intern("pllvm_macro_apply")] = {
+        address, llvm::JITSymbolFlags::Exported};
+    if (llvm::Error error = Jit->getMainJITDylib().define(
+            llvm::orc::absoluteSymbols(std::move(symbols)))) {
+      llvm::consumeError(std::move(error));
+      Jit.reset();
+    }
+  }
+
+  uint64_t (*compile(uint64_t macroId))(uint64_t) {
+    if (!Jit)
+      return nullptr;
+    auto context = std::make_unique<llvm::LLVMContext>();
+    auto module = std::make_unique<llvm::Module>("pllvm_macro", *context);
+    llvm::FunctionType *type =
+        llvm::FunctionType::get(llvm::Type::getInt64Ty(*context),
+                                {llvm::Type::getInt64Ty(*context)}, false);
+    std::string name = "__pllvm_macro_" + std::to_string(macroId);
+    llvm::Function *function = llvm::Function::Create(
+        type, llvm::Function::ExternalLinkage, name, module.get());
+    llvm::BasicBlock *block =
+        llvm::BasicBlock::Create(*context, "entry", function);
+    llvm::IRBuilder<> builder(block);
+    llvm::Function *apply =
+        llvm::Function::Create(type, llvm::Function::ExternalLinkage,
+                               "pllvm_macro_apply", module.get());
+    llvm::Value *id = llvm::ConstantInt::get(type->getParamType(0), macroId);
+    builder.CreateRet(builder.CreateCall(apply, {id}));
+    auto moduleOrErr = Jit->addIRModule(
+        llvm::orc::ThreadSafeModule(std::move(module), std::move(context)));
+    if (moduleOrErr) {
+      llvm::consumeError(std::move(moduleOrErr));
+      return nullptr;
+    }
+    auto address = Jit->lookup(name);
+    if (!address) {
+      llvm::consumeError(address.takeError());
+      return nullptr;
+    }
+    return address->toPtr<uint64_t (*)(uint64_t)>();
+  }
+
+private:
+  std::unique_ptr<llvm::orc::LLJIT> Jit;
+};
+
 class Expander {
 public:
   Expander(const TokenizedBuffer &tokens, DiagnosticEngine &diagnostics)
@@ -39,6 +140,7 @@ public:
 
   TokenizedBuffer run();
   bool didExpand() const { return DidExpand; }
+  uint64_t applyJIT(uint64_t macroId);
 
 private:
   uint32_t findMatching(uint32_t open, TokenKind openKind,
@@ -80,8 +182,13 @@ private:
   const TokenizedBuffer &Tokens;
   DiagnosticEngine &Diagnostics;
   llvm::StringMap<MacroDefinition> Macros;
+  llvm::DenseMap<uint64_t, std::string> MacroNames;
+  llvm::DenseMap<uint64_t, uint64_t (*)(uint64_t)> MacroJitFunctions;
+  llvm::SmallVector<Argument, 0> PendingArguments;
+  MacroJIT Jit;
   llvm::SmallVector<bool, 0> Removed;
   unsigned ExpansionCounter = 0;
+  uint64_t NextJitId = 1;
   bool DidExpand = false;
 };
 
@@ -174,6 +281,8 @@ void Expander::collectDefinitions() {
     }
     for (uint32_t j = i; j <= close; ++j)
       Removed[j] = true;
+    macro.JitId = NextJitId++;
+    MacroNames[macro.JitId] = macro.Name;
     Macros[macro.Name] = std::move(macro);
     i = close;
   }
@@ -258,6 +367,37 @@ bool Expander::parseInvocation(
     argumentStart = i + 1;
   }
   return true;
+}
+
+uint64_t Expander::applyJIT(uint64_t macroId) {
+  auto name = MacroNames.find(macroId);
+  if (name == MacroNames.end())
+    return 0;
+  auto macro = Macros.find(name->second);
+  if (macro == Macros.end())
+    return 0;
+  llvm::SmallVector<Token, 0> output;
+  llvm::DenseMap<uint32_t, std::string> synthetic;
+  llvm::DenseMap<uint32_t, uint32_t> lines;
+  expandBody(macro->second, PendingArguments, output, synthetic, lines,
+             100000000 + (++ExpansionCounter) * 10000000);
+  SyntaxBuilder builder;
+  SyntaxFragment fragment;
+  for (uint32_t i = 0; i != output.size(); ++i) {
+    std::string spelling;
+    auto syntheticIt = synthetic.find(i);
+    if (syntheticIt != synthetic.end())
+      spelling = syntheticIt->second;
+    else {
+      const Token &token = output[i];
+      spelling = Tokens.getSourceManager()
+                     .getBuffer(Tokens.getFileID())
+                     .substr(token.Offset, token.Length)
+                     .str();
+    }
+    builder.append(fragment, output[i], spelling, lines.lookup(i));
+  }
+  return fragmentStore().add(std::move(fragment));
 }
 
 void Expander::appendSplice(const Argument &argument,
@@ -421,8 +561,37 @@ TokenizedBuffer Expander::run() {
                              {"expected '(' after '!'"});
           continue;
         }
-        expandBody(macro->second, arguments, output, synthetic, lines,
-                   100000000 + (++expansionLineBase) * 10000000);
+        PendingArguments = std::move(arguments);
+        auto functionIt = MacroJitFunctions.find(macro->second.JitId);
+        uint64_t (*function)(uint64_t) = nullptr;
+        if (functionIt == MacroJitFunctions.end()) {
+          function = Jit.compile(macro->second.JitId);
+          if (function)
+            MacroJitFunctions[macro->second.JitId] = function;
+        } else {
+          function = functionIt->second;
+        }
+        SyntaxFragment fragment;
+        if (function) {
+          ActiveExpander = this;
+          MacroJITCallCount.fetch_add(1);
+          uint64_t handle = function(macro->second.JitId);
+          ActiveExpander = nullptr;
+          fragment = fragmentStore().take(handle);
+        }
+        if (fragment.Tokens.empty()) {
+          expandBody(macro->second, PendingArguments, output, synthetic, lines,
+                     100000000 + (++expansionLineBase) * 10000000);
+        } else {
+          for (uint32_t index = 0; index != fragment.Tokens.size(); ++index) {
+            output.push_back(fragment.Tokens[index]);
+            uint32_t position = static_cast<uint32_t>(output.size() - 1);
+            lines[position] = fragment.Lines.lookup(index);
+            if (index < fragment.Spellings.size())
+              synthetic[position] = fragment.Spellings[index];
+          }
+          ++expansionLineBase;
+        }
         i = end;
         continue;
       }
@@ -452,7 +621,16 @@ TokenizedBuffer Expander::run() {
                          std::move(synthetic), std::move(lines));
 }
 
+uint64_t pllvmMacroApply(uint64_t macroId) {
+  if (!ActiveExpander)
+    return 0;
+  return static_cast<Expander *>(ActiveExpander)->applyJIT(macroId);
+}
+
 } // namespace
+
+uint64_t macroJITCallCount() { return MacroJITCallCount.load(); }
+void resetMacroJITCallCount() { MacroJITCallCount.store(0); }
 
 TokenizedBuffer expandHygienicMacros(const TokenizedBuffer &tokens,
                                      DiagnosticEngine &diagnostics) {
