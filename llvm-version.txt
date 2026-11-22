@@ -1,0 +1,3 @@
+# Pinned development toolchain. The major version must match pllvm's major
+# version; nightly CI tracks LLVM main separately.
+24

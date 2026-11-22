@@ -226,9 +226,9 @@ struct ModuleUnit {
 class ModuleCompiler {
 public:
   ModuleCompiler(const Options &options, SourceManager &sourceManager,
-                 DiagnosticEngine &diagnostics)
+                 DiagnosticEngine &diagnostics, std::string dataLayout)
       : OptionsRef(options), SourceManagerRef(sourceManager),
-        Diagnostics(diagnostics) {}
+        Diagnostics(diagnostics), DataLayout(std::move(dataLayout)) {}
 
   ModuleUnit *compile(llvm::StringRef path, llvm::StringRef modulePath);
   llvm::ArrayRef<std::unique_ptr<ModuleUnit>> getUnits() const { return Units; }
@@ -242,6 +242,7 @@ private:
   const Options &OptionsRef;
   SourceManager &SourceManagerRef;
   DiagnosticEngine &Diagnostics;
+  std::string DataLayout;
   llvm::LLVMContext Context;
   llvm::StringMap<ModuleUnit *> ByPath;
   llvm::SmallVector<std::unique_ptr<ModuleUnit>, 0> Units;
@@ -521,11 +522,17 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
 
   LoweringOptions loweringOptions;
   loweringOptions.TargetTriple = targetTriple;
+  loweringOptions.DataLayout = DataLayout;
   loweringOptions.TargetCPU = OptionsRef.TargetCPU;
   loweringOptions.TargetFeatures = OptionsRef.TargetFeatures;
   loweringOptions.TuneCPU = OptionsRef.TuneCPU;
   loweringOptions.DebugInfo = OptionsRef.DebugInfo;
   loweringOptions.DebugLineTablesOnly = OptionsRef.DebugLineTablesOnly;
+  if (!OptionsRef.DwarfVersion.empty()) {
+    unsigned version = 4;
+    llvm::StringRef(OptionsRef.DwarfVersion).getAsInteger(10, version);
+    loweringOptions.DwarfVersion = version;
+  }
   loweringOptions.DefaultNounwind = OptionsRef.DefaultNounwind;
   loweringOptions.DefaultNoundef = OptionsRef.DefaultNoundef;
   if (!OptionsRef.DefaultFastMath.empty()) {
@@ -605,7 +612,21 @@ int compileProgram(const Options &options, llvm::StringRef input) {
   }
 
   DiagnosticEngine diagnostics(sourceManager);
-  ModuleCompiler compiler(options, sourceManager, diagnostics);
+  initializeTargets();
+  std::string targetForLayout = options.Target;
+  if (targetForLayout.empty())
+    targetForLayout = llvm::sys::getDefaultTargetTriple();
+  auto machineOrErr =
+      createTargetMachine(targetForLayout, options, getOptLevel(options));
+  if (!machineOrErr) {
+    llvm::errs() << "pllvm: " << llvm::toString(machineOrErr.takeError())
+                 << '\n';
+    return 1;
+  }
+  std::string dataLayout =
+      (*machineOrErr)->createDataLayout().getStringRepresentation();
+  ModuleCompiler compiler(options, sourceManager, diagnostics,
+                          std::move(dataLayout));
   std::string modulePath = options.ModulePath;
   if (modulePath.empty()) {
     llvm::StringRef stem = llvm::sys::path::stem(input);

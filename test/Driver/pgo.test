@@ -1,0 +1,12 @@
+; RUN: rm -rf %t.dir && mkdir %t.dir
+; RUN: %pllvm --pgo-generate %s -o %t.dir/prog
+; RUN: env LLVM_PROFILE_FILE=%t.dir/prof.raw %t.dir/prog
+; RUN: %llvm-profdata merge -o %t.dir/prof.data %t.dir/prof.raw
+; RUN: %pllvm --pgo-use %t.dir/prof.data %s -o %t.dir/prog-opt
+; RUN: %t.dir/prog-opt
+
+define i32 @main() {
+entry:
+  %x = add i32 1, 2
+  ret i32 0
+}

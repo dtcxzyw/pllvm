@@ -15,10 +15,12 @@ namespace pllvm {
 struct LoweringOptions {
   std::string TargetTriple;
   std::string TargetCPU;
+  std::string DataLayout;
   std::string TargetFeatures;
   std::string TuneCPU;
   bool DebugInfo = false;
   bool DebugLineTablesOnly = false;
+  unsigned DwarfVersion = 4;
   bool DefaultNounwind = false;
   bool DefaultNoundef = false;
   uint16_t DefaultFastMathFlags = 0;

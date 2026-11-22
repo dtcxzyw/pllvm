@@ -1,0 +1,15 @@
+; REQUIRES: aarch64-qemu
+; RUN: %pllvm --target aarch64-unknown-linux-gnu %s -o %t
+; RUN: %qemu-aarch64 -L %aarch64-sysroot %t | %FileCheck %s
+; CHECK: aarch64 ok
+
+declare i32 @puts(ptr)
+
+@msg = constant [11 x i8] c"aarch64 ok\00"
+
+define i32 @main() {
+entry:
+  %p = getelementptr [11 x i8], ptr @msg, i64 0, i64 0
+  %r = call i32 @puts(ptr %p)
+  ret i32 0
+}

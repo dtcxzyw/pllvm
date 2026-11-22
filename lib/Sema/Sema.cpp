@@ -792,6 +792,41 @@ void Sema::Impl::prepareAttributeGroups() {
 
 void Sema::Impl::prepareGlobals() {
   for (NodeId item : Parsed.Items) {
+    if (Parsed.Tree.getNodeKind(item) != NodeKind::Global)
+      continue;
+    if (!isEnabled(item))
+      continue;
+    Cursor cursor(Parsed.Tokens, Parsed.Tree.getTokenIndex(item),
+                  Parsed.Tree.getEndTokenIndex(item));
+    std::string name = stripSigil(cursor.spelling());
+    if (name.empty() || GlobalNames.count(name))
+      continue;
+    cursor.advance();
+    cursor.consume(TokenKind::Equal);
+    semir::Linkage linkage = semir::Linkage::External;
+    semir::Visibility visibility = semir::Visibility::Default;
+    bool dsoLocal = false;
+    parseLinkageAndVisibility(cursor, linkage, visibility, dsoLocal);
+    while (!cursor.atEnd() && !cursor.atKeyword("global") &&
+           !cursor.atKeyword("constant") && !cursor.atKeyword("external"))
+      cursor.advance();
+    if (cursor.atKeyword("external"))
+      cursor.advance();
+    cursor.consumeKeyword("global");
+    cursor.consumeKeyword("constant");
+    semir::TypeId type = parseType(cursor);
+    semir::Global placeholder;
+    placeholder.Name = Module.Names.add(name);
+    placeholder.Type = type;
+    placeholder.Init =
+        Module.Constants.addSimple(semir::ConstantKind::Zero, type);
+    placeholder.IsDeclaration = true;
+    semir::GlobalId id(static_cast<uint32_t>(Module.Globals.size()));
+    Module.Globals.push_back(placeholder);
+    GlobalNames[name] = id;
+  }
+  // Pre-register global names and types so initializers can refer forward.
+  for (NodeId item : Parsed.Items) {
     NodeKind kind = Parsed.Tree.getNodeKind(item);
     if (!isEnabled(item))
       continue;
@@ -1959,6 +1994,14 @@ Sema::Impl::templateMangling(const TemplateDef &definition,
         result += "C_";
         result += text.str().str();
         result += "_";
+      } else if (constant.Kind == semir::ConstantKind::Float) {
+        const llvm::APFloat &value =
+            Module.Constants.getFloat(valueArgs[valueIndex]);
+        llvm::SmallString<40> bits;
+        value.bitcastToAPInt().toString(bits, 16, false);
+        result += "F_";
+        result += bits.str().str();
+        result += "_";
       } else if (constant.Kind == semir::ConstantKind::String) {
         result += "S_";
         result += std::to_string(
@@ -1998,6 +2041,44 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
           {definition.Name, std::to_string(expectedTypes + expectedValues),
            std::to_string(typeArgs.size() + valueArgs.size())});
     return {};
+  }
+
+  size_t typeCheckIndex = 0;
+  for (const TemplateParam &param : definition.Params) {
+    if (param.ParamKind != TemplateParam::Kind::Type)
+      continue;
+    semir::TypeId argument = typeArgs[typeCheckIndex++];
+    const semir::Type &record = Module.Types.get(argument);
+    bool matches = true;
+    if (param.Constraint == "integer")
+      matches = record.Kind == semir::TypeKind::Integer;
+    else if (param.Constraint == "float")
+      matches = record.Kind == semir::TypeKind::Float;
+    else if (param.Constraint == "ptr")
+      matches = record.Kind == semir::TypeKind::Pointer;
+    else if (param.Constraint == "numeric")
+      matches = record.Kind == semir::TypeKind::Integer ||
+                record.Kind == semir::TypeKind::Float;
+    else if (param.Constraint == "scalar")
+      matches = record.Kind == semir::TypeKind::Integer ||
+                record.Kind == semir::TypeKind::Float ||
+                record.Kind == semir::TypeKind::Pointer;
+    else if (param.Constraint == "vector")
+      matches = record.Kind == semir::TypeKind::Vector;
+    else if (param.Constraint == "aggregate")
+      matches = record.Kind == semir::TypeKind::Array ||
+                record.Kind == semir::TypeKind::Struct;
+    else if (param.Constraint == "sized")
+      matches = record.Kind != semir::TypeKind::Void &&
+                record.Kind != semir::TypeKind::Label &&
+                record.Kind != semir::TypeKind::Token &&
+                record.Kind != semir::TypeKind::Metadata &&
+                record.Kind != semir::TypeKind::Function;
+    if (!matches) {
+      error(DiagnosticID::err_template_constraint, useLocation,
+            {typeMangling(argument), param.Constraint});
+      return {};
+    }
   }
 
   // Bind template parameters.
@@ -2951,8 +3032,8 @@ bool Sema::Impl::isAttributeKeyword(llvm::StringRef spelling) const {
 
 bool Sema::Impl::isTypeKeyword(llvm::StringRef spelling) const {
   return spelling == "void" || spelling == "ptr" || spelling == "label" ||
-         spelling == "token" || spelling == "metadata" ||
-         spelling == "target" || spelling == "vscale" ||
+         spelling == "token" || spelling == "metadata" || spelling == "str" ||
+         spelling == "list" || spelling == "target" || spelling == "vscale" ||
          isIntegerTypeName(spelling) || isFloatTypeName(spelling);
 }
 
@@ -3234,7 +3315,7 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
 
   // Function-level attributes and trailing syntax.
   while (!cursor.atEnd() && !(isDefinition && cursor.at(TokenKind::LBrace))) {
-    if (cursor.at(TokenKind::AttrGroup) ||
+    if (cursor.at(TokenKind::AttrGroup) || cursor.at(TokenKind::String) ||
         (cursor.at(TokenKind::Identifier) &&
          isAttributeKeyword(cursor.spelling()))) {
       llvm::SmallVector<semir::AttributeId, 0> parsed;
@@ -3293,8 +3374,26 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
     if (!isDefinition)
       error(DiagnosticID::err_target_attribute, node,
             {"#[target] is only allowed on function definitions"});
+    else if (stored.HasCExport)
+      error(DiagnosticID::err_target_attribute, node,
+            {"#[target] cannot be combined with #[c_export]"});
     else
       parseTargetAttribute(node, stored);
+  }
+  llvm::StringRef targetTriple = Options.TargetTriple;
+  for (semir::AttributeId attribute : stored.Attributes) {
+    llvm::StringRef name =
+        Module.Names.get(Module.Attributes.get(attribute).Name);
+    auto checkTarget = [&](llvm::StringRef prefix, llvm::StringRef expected) {
+      if (name.starts_with(prefix) && !targetTriple.starts_with(expected))
+        error(DiagnosticID::err_target_attribute, node,
+              {"attribute '" + name.str() + "' is not valid for target '" +
+               targetTriple.str() + "'"});
+    };
+    checkTarget("aarch64_", "aarch64");
+    checkTarget("x86_", "x86_64");
+    checkTarget("riscv_", "riscv");
+    checkTarget("amdgpu_", "amdgcn");
   }
   applyDefaultAttributes(stored);
 }

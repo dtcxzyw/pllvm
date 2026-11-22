@@ -1,5 +1,7 @@
-; RUN: %pllvm --emit-obj %s -o %t.o --emit-header %t.h
-; RUN: %FileCheck %s --input-file=%t.h
+; RUN: mkdir -p %t.dir && %pllvm --emit-obj %s -o %t.dir/export.o --emit-header %t.dir/export.h
+; RUN: %FileCheck %s --input-file=%t.dir/export.h
+; RUN: %clang %S/../Inputs/c_caller.c -I%t.dir %t.dir/export.o -o %t.dir/caller
+; RUN: %t.dir/caller
 ; CHECK: int32_t add(int32_t a, int32_t b);
 
 #[c_export]

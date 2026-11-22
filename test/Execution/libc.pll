@@ -1,0 +1,14 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; CHECK: libc module ok
+
+import pllvm.libc.stdio
+
+@msg = constant [15 x i8] c"libc module ok\00"
+
+define i32 @main() {
+entry:
+  %p = getelementptr [15 x i8], ptr @msg, i64 0, i64 0
+  %r = call i32 @puts(ptr %p)
+  ret i32 0
+}

@@ -415,7 +415,7 @@ Lowering::getAttributeList(const semir::Function &function) {
     if (any)
       sets[i + 1] = llvm::AttributeSet::get(Context, builder);
   }
-  if (!function.IsExternal && !function.HasCExport) {
+  if (!function.IsExternal) {
     const semir::Type &functionType = Sem.Types.get(function.Type);
     const semir::Type &returnRecord =
         Sem.Types.get(semir::TypeId(functionType.Data0));
@@ -873,6 +873,8 @@ void Lowering::lowerFunction(semir::FunctionId id) {
 llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
   if (!Options.TargetTriple.empty())
     Out->setTargetTriple(llvm::Triple(Options.TargetTriple));
+  if (!Options.DataLayout.empty())
+    Out->setDataLayout(Options.DataLayout);
   Out->setModuleIdentifier(Out->getName());
 
   Types.resize(Sem.Types.size(), nullptr);
@@ -979,8 +981,13 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
   for (const semir::NameId assembly : Sem.ModuleAsm)
     Out->appendModuleInlineAsm(Sem.Names.get(assembly));
 
-  if (DebugBuilder)
+  if (DebugBuilder) {
+    Out->addModuleFlag(llvm::Module::Max, "Dwarf Version",
+                       Options.DwarfVersion);
+    Out->addModuleFlag(llvm::Module::Warning, "Debug Info Version",
+                       llvm::DEBUG_METADATA_VERSION);
     DebugBuilder->finalize();
+  }
 
   std::string error;
   llvm::raw_string_ostream stream(error);

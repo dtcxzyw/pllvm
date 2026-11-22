@@ -1,0 +1,30 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; CHECK: hygiene ok
+
+declare i32 @puts(ptr)
+
+macro @twice($body: code) -> code {
+  quote {
+    $body
+    $body
+  }
+}
+
+define i32 @use(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+define i32 @main() {
+entry:
+  @twice!({
+    %t = add i32 20, 1
+    call i32 @use(i32 %t)
+  })
+  %p = getelementptr [11 x i8], ptr @msg, i64 0, i64 0
+  call i32 @puts(ptr %p)
+  ret i32 0
+}
+
+@msg = constant [11 x i8] c"hygiene ok\00"

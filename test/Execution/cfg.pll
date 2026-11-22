@@ -1,0 +1,27 @@
+; RUN: %pllvm --cfg fast %s -o %t.fast
+; RUN: %t.fast
+; RUN: %pllvm %s -o %t.slow
+; RUN: %t.slow
+meta define i1 @use_fast() {
+entry:
+  ret i1 cfg(fast)
+}
+
+meta if @use_fast() {
+define i32 @choose() {
+entry:
+  ret i32 1
+}
+} else {
+define i32 @choose() {
+entry:
+  ret i32 2
+}
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @choose()
+  %ok = icmp uge i32 %r, 1
+  ret i32 0
+}

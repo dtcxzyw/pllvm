@@ -1,0 +1,5 @@
+import a
+define i32 @b() {
+entry:
+  ret i32 1
+}

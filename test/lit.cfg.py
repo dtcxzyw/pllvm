@@ -18,3 +18,11 @@ if config.pllvm_not:
 config.substitutions.append(("%llvm-dwarfdump", config.pllvm_dwarfdump))
 config.substitutions.append(("%llvm-readobj", config.pllvm_readobj))
 config.substitutions.append(("%llvm-profdata", config.pllvm_profdata))
+if config.pllvm_qemu_aarch64 and os.path.isdir(config.pllvm_aarch64_sysroot):
+    config.available_features.add("aarch64-qemu")
+    config.substitutions.append(("%qemu-aarch64", config.pllvm_qemu_aarch64))
+    config.substitutions.append(("%aarch64-sysroot", config.pllvm_aarch64_sysroot))
+if config.pllvm_qemu_riscv64 and os.path.isdir(config.pllvm_riscv64_sysroot):
+    config.available_features.add("riscv64-qemu")
+    config.substitutions.append(("%qemu-riscv64", config.pllvm_qemu_riscv64))
+    config.substitutions.append(("%riscv64-sysroot", config.pllvm_riscv64_sysroot))

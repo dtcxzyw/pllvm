@@ -1,0 +1,14 @@
+; RUN: %pllvm iface dump %s | %FileCheck %s
+; CHECK: module iface
+; CHECK: function visible
+; CHECK-NOT: hidden
+
+define i32 @visible(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+define internal i32 @hidden(i32 %x) {
+entry:
+  ret i32 %x
+}

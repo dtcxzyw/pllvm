@@ -1,0 +1,21 @@
+; RUN: %pllvm %s --package dep=%S/../Inputs/dep -o %t
+; RUN: %t
+; CHECK: package import ok
+
+import dep
+
+declare i32 @puts(ptr)
+
+define i32 @main() {
+entry:
+  %r = call i32 @dep_add(i32 40, i32 2)
+  %ok = icmp eq i32 %r, 42
+  br i1 %ok, label %pass, label %fail
+pass:
+  %p = getelementptr [18 x i8], ptr @msg, i64 0, i64 0
+  call i32 @puts(ptr %p)
+  ret i32 0
+fail:
+  ret i32 1
+}
+@msg = constant [18 x i8] c"package import ok\00"

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Parse/Conditional.h"
 
+#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 
 namespace pllvm {
@@ -14,6 +15,7 @@ public:
       : Tokens(tokens), ConfigRef(config), Diagnostics(diagnostics) {}
 
   TokenizedBuffer run() {
+    collectConfigFunctions();
     llvm::SmallVector<Token, 0> output;
     filter(0, static_cast<uint32_t>(Tokens.size() - 1), output);
     output.push_back(Token{
@@ -70,6 +72,9 @@ private:
       if (paren != llvm::StringRef::npos)
         name = name.take_front(paren);
       name = name.trim();
+      auto it = ConfigFunctions.find(name);
+      if (it != ConfigFunctions.end())
+        return it->second;
       return ConfigRef.has(name);
     }
     return ConfigRef.evaluate(text);
@@ -139,9 +144,55 @@ private:
     }
   }
 
+  void collectConfigFunctions() {
+    for (uint32_t i = 0; i + 2 < Tokens.size(); ++i) {
+      if (!(keyword(i, "meta") && keyword(i + 1, "define")))
+        continue;
+      uint32_t nameIndex = i + 2;
+      while (nameIndex < Tokens.size() && !at(nameIndex, TokenKind::GlobalName))
+        ++nameIndex;
+      if (nameIndex >= Tokens.size())
+        continue;
+      std::string name = Tokens.getSpelling(TokenIndex(nameIndex)).str();
+      name = name.substr(1);
+      uint32_t open = nameIndex;
+      while (open < Tokens.size() && !at(open, TokenKind::LBrace))
+        ++open;
+      if (open >= Tokens.size())
+        continue;
+      uint32_t close = findMatching(open, TokenKind::LBrace, TokenKind::RBrace);
+      for (uint32_t j = open + 1; j < close; ++j) {
+        if (!keyword(j, "ret"))
+          continue;
+        uint32_t value = j + 1;
+        while (value < close && at(value, TokenKind::Identifier) &&
+               (Tokens.getSpelling(TokenIndex(value)) != "true" &&
+                Tokens.getSpelling(TokenIndex(value)) != "false" &&
+                Tokens.getSpelling(TokenIndex(value)) != "cfg"))
+          ++value;
+        if (value >= close)
+          break;
+        if (Tokens.getSpelling(TokenIndex(value)) == "true")
+          ConfigFunctions[name] = true;
+        else if (Tokens.getSpelling(TokenIndex(value)) == "false")
+          ConfigFunctions[name] = false;
+        else {
+          uint32_t conditionBegin = value;
+          uint32_t conditionEnd = value;
+          while (conditionEnd < close && !at(conditionEnd, TokenKind::RBrace))
+            ++conditionEnd;
+          ConfigFunctions[name] =
+              ConfigRef.evaluate(conditionText(conditionBegin, conditionEnd));
+        }
+        break;
+      }
+    }
+  }
+
   const TokenizedBuffer &Tokens;
   const Config &ConfigRef;
   DiagnosticEngine &Diagnostics;
+  llvm::StringMap<bool> ConfigFunctions;
 };
 
 } // namespace

@@ -5,9 +5,10 @@ LLVM IR abstract machine. Programs are written in LLVM IR syntax, extended with
 templates, hygienic macros, and procedural macros that construct IR in memory
 at compile time.
 
-The compiler is under active development. This manual describes the intended
-language and toolchain; the current tree contains the compiler scaffold and a
-version stub.
+The compiler is under active development. This manual describes the language
+and toolchain. The current tree compiles ordinary IR, conditional compilation,
+templates, hygienic and procedural macros, imports, C headers, debug line
+tables, and profile-guided optimization on the host target.
 
 ## Where to start
 

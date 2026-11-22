@@ -54,9 +54,9 @@ entry:
 }
 ```
 
-The program declares the POSIX `write` function from the bundled libc
-declarations, writes six bytes to standard output, and returns zero. There is no
-hidden startup or runtime: clang supplies the C startup files and libc.
+The program imports the bundled `pllvm.libc.posix` declarations, writes six
+bytes to standard output, and returns zero. There is no hidden startup or
+runtime: clang supplies the C startup files and libc.
 
 ## Build and run
 
@@ -69,9 +69,10 @@ pllvm build
 pllvm run
 ```
 
-`pllvm build` compiles modules to objects and links binaries through the clang
-driver. `pllvm run` builds the default binary and executes it with the remaining
-arguments.
+The package tool is a uv-managed Python program that reads and edits
+`pllvm.toml` with tomlkit. `pllvm build` compiles modules to objects and links
+binaries through the clang driver. `pllvm run` builds the default binary and
+executes it with the remaining arguments.
 
 To compile one module directly, pass its full module path and output file:
 

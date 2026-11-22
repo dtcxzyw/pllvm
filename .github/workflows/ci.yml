@@ -17,6 +17,11 @@ jobs:
           ./setup.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      - name: Cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends             qemu-user gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+
       - name: Pre-commit
         run: uv run pre-commit run --all-files
 
@@ -30,6 +35,13 @@ jobs:
           ctest --preset dev
           cmake --build --preset dev --target check-pllvm
 
+      - name: Build and test (release)
+        run: |
+          cmake --preset release
+          cmake --build --preset release
+          ctest --preset release
+          cmake --build --preset release --target check-pllvm
+
       - name: Build and test (ASan)
         run: |
           cmake --preset asan
@@ -41,3 +53,19 @@ jobs:
           cmake --preset ubsan
           cmake --build --preset ubsan
           ctest --preset ubsan
+
+  clang-tidy:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set up toolchain
+        run: |
+          ./setup.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Configure
+        run: cmake --preset dev
+      - name: clang-tidy
+        run: |
+          files=$(git ls-files 'lib/*.cpp' 'include/pllvm/*.h')
+          clang-tidy -p build/dev $files

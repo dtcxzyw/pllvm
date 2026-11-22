@@ -1,0 +1,8 @@
+; RUN: %not %pllvm %s -I %S/../Inputs/cycle 2>&1 | %FileCheck %s
+; CHECK: cyclic import
+
+import a
+define i32 @main() {
+entry:
+  ret i32 0
+}
