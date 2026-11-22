@@ -1,0 +1,19 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+@x = global i32 0
+
+define i32 @main() {
+entry:
+  %old = atomicrmw add ptr @x, i32 1 seq_cst
+  fence seq_cst
+  %v = load atomic i32, ptr @x seq_cst, align 4
+  store atomic i32 5, ptr @x seq_cst, align 4
+  %pair = cmpxchg ptr @x, i32 5, i32 6 seq_cst seq_cst
+  %new = extractvalue { i32, i1 } %pair, 0
+  %ok = icmp eq i32 %v, 1
+  %ok2 = icmp eq i32 %new, 5
+  %and = and i1 %ok, %ok2
+  %bad = select i1 %and, i32 0, i32 1
+  ret i32 %bad
+}

@@ -1,0 +1,10 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+define i32 @main() {
+entry:
+  %r = call i32 asm "movl $1, $0", "=r,r"(i32 41)
+  %ok = icmp eq i32 %r, 41
+  %bad = select i1 %ok, i32 0, i32 1
+  ret i32 %bad
+}

@@ -1,0 +1,31 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: define i32 @inv(i32 %x) personality ptr @personality
+; CHECK: invoke i32 @callee(i32 %x)
+; CHECK: to label %ok unwind label %err
+; CHECK: landingpad { ptr, i32 }
+; CHECK: resume { ptr, i32 }
+; CHECK: callbr void asm sideeffect
+; CHECK: to label %fall [label %ind]
+
+declare i32 @personality(...)
+declare i32 @callee(i32)
+
+define i32 @inv(i32 %x) personality ptr @personality {
+entry:
+  %r = invoke i32 @callee(i32 %x) to label %ok unwind label %err
+ok:
+  ret i32 %r
+err:
+  %lp = landingpad { ptr, i32 } cleanup
+  resume { ptr, i32 } %lp
+}
+
+define i32 @main() {
+entry:
+  callbr void asm sideeffect "jmp ${0:l}", "!i"(ptr blockaddress(@main, %ind)) to label %fall [label %ind]
+fall:
+  ret i32 0
+ind:
+  ret i32 0
+}

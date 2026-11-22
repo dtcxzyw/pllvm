@@ -196,6 +196,24 @@ ConstantId ConstantStore::addGlobal(TypeId type, GlobalId global) {
   return ConstantId(id);
 }
 
+ConstantId ConstantStore::addInlineAsm(TypeId type, llvm::StringRef asmString,
+                                       llvm::StringRef constraints,
+                                       bool sideEffects) {
+  uint32_t asmIndex = static_cast<uint32_t>(Strings.size());
+  Strings.push_back(asmString.str());
+  uint32_t constraintIndex = static_cast<uint32_t>(Strings.size());
+  Strings.push_back(constraints.str());
+  Constant constant;
+  constant.Kind = ConstantKind::InlineAsm;
+  constant.Type = type;
+  constant.Data0 = asmIndex;
+  constant.Data1 = constraintIndex;
+  constant.Data2 = sideEffects ? 1 : 0;
+  uint32_t id = static_cast<uint32_t>(Constants.size());
+  Constants.push_back(constant);
+  return ConstantId(id);
+}
+
 ConstantId ConstantStore::addFunction(TypeId type, FunctionId function) {
   Constant constant;
   constant.Kind = ConstantKind::Function;
@@ -231,6 +249,9 @@ const llvm::APFloat &ConstantStore::getFloat(ConstantId id) const {
 
 llvm::StringRef ConstantStore::getString(ConstantId id) const {
   return Strings[get(id).Data0];
+}
+llvm::StringRef ConstantStore::getInlineAsmConstraints(ConstantId id) const {
+  return Strings[Constants[id.getRawEncoding()].Data1];
 }
 
 llvm::ArrayRef<ConstantId> ConstantStore::getElements(ConstantId id) const {

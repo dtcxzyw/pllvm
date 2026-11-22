@@ -1,0 +1,11 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+define i32 @main() {
+entry:
+  callbr void asm sideeffect "jmp ${0:l}", "!i"(ptr blockaddress(@main, %target)) to label %fallthrough [label %target]
+fallthrough:
+  ret i32 1
+target:
+  ret i32 0
+}

@@ -194,6 +194,8 @@ std::string encodeConstant(const Module &module, ConstantId id) {
     result += std::to_string(block.size()) + ":" + block.str();
     return result;
   }
+  case ConstantKind::InlineAsm:
+    return "z";
   case ConstantKind::Expr: {
     llvm::ArrayRef<ConstantId> operands = module.Constants.getElements(id);
     std::string result = "x" + std::to_string(constant.Data0) + ":" +

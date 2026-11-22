@@ -255,6 +255,7 @@ struct InstExtra {
   uint32_t IndexCount = 0;
   uint32_t Extra0 = 0;
   uint32_t Extra1 = 0;
+  uint32_t Extra2 = 0;
 };
 
 struct MetadataAttachment {
@@ -363,6 +364,7 @@ enum class ConstantKind : uint8_t {
   Global,
   Function,
   BlockAddress,
+  InlineAsm,
   Expr,
 };
 
@@ -453,6 +455,8 @@ public:
                           llvm::ArrayRef<ConstantId> elements);
   ConstantId addGlobal(TypeId type, GlobalId global);
   ConstantId addFunction(TypeId type, FunctionId function);
+  ConstantId addInlineAsm(TypeId type, llvm::StringRef asmString,
+                          llvm::StringRef constraints, bool sideEffects);
   ConstantId addExpr(TypeId type, unsigned opcode,
                      llvm::ArrayRef<ConstantId> operands);
 
@@ -463,6 +467,7 @@ public:
   const llvm::APInt &getInteger(ConstantId id) const;
   const llvm::APFloat &getFloat(ConstantId id) const;
   llvm::StringRef getString(ConstantId id) const;
+  llvm::StringRef getInlineAsmConstraints(ConstantId id) const;
   llvm::ArrayRef<ConstantId> getElements(ConstantId id) const;
   size_t size() const { return Constants.size(); }
 

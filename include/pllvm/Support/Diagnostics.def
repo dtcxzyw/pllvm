@@ -52,6 +52,7 @@ PLLVM_DIAG(err_conflicting_attributes, Error,
            "'{0}' cannot be combined with '{1}'")
 PLLVM_DIAG(err_target_attribute, Error, "invalid target attribute: {0}")
 PLLVM_DIAG(err_c_abi, Error, "C interoperability error: {0}")
+PLLVM_DIAG(err_invalid_intrinsic, Error, "invalid intrinsic: {0}")
 PLLVM_DIAG(err_unsupported, Error, "unsupported: {0}")
 PLLVM_DIAG(err_invalid_option, Error, "invalid option: {0}")
 PLLVM_DIAG(err_missing_input, Error, "no input files")
@@ -87,7 +88,6 @@ PLLVM_DIAG(err_missing_terminator, Error,
 PLLVM_DIAG(err_block_redefinition, Error, "redefinition of block '{0}'")
 PLLVM_DIAG(err_invalid_phi, Error, "invalid phi node: {0}")
 PLLVM_DIAG(err_invalid_gep, Error, "invalid getelementptr: {0}")
-PLLVM_DIAG(err_invalid_intrinsic, Error, "invalid intrinsic: {0}")
 PLLVM_DIAG(err_target_intrinsic, Error,
            "intrinsic '{0}' is not available for the selected target")
 PLLVM_DIAG(err_meta_value_in_ir, Error,
