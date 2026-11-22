@@ -224,6 +224,8 @@ int linkExecutable(llvm::ArrayRef<std::string> objects, llvm::StringRef output,
     ownedArguments.push_back("-target");
     ownedArguments.push_back(options.Target);
   }
+  if (!options.LTO.empty() && options.LTO != "false" && options.LTO != "none")
+    ownedArguments.push_back(options.LTO == "thin" ? "-flto=thin" : "-flto");
   if (!options.Strip.empty() && options.Strip != "false" &&
       options.Strip != "none") {
     if (options.Strip == "all" || options.Strip == "true")
@@ -1285,6 +1287,8 @@ int compileProgram(const Options &options, llvm::StringRef input) {
   }
 
   // Executable: emit one object per module and let clang link them.
+  bool lto =
+      !options.LTO.empty() && options.LTO != "false" && options.LTO != "none";
   for (auto &unitPtr : compiler.getUnits()) {
     ModuleUnit &unit = *unitPtr;
     if (!unit.ObjectPath.empty()) {
@@ -1292,14 +1296,15 @@ int compileProgram(const Options &options, llvm::StringRef input) {
       continue;
     }
     llvm::SmallString<128> objectPath;
-    if (llvm::sys::fs::createTemporaryFile("pllvm", "o", objectPath)) {
-      llvm::errs() << "pllvm: cannot create temporary object file\n";
+    if (llvm::sys::fs::createTemporaryFile("pllvm", lto ? "bc" : "o",
+                                           objectPath)) {
+      llvm::errs() << "pllvm: cannot create temporary output file\n";
       return 1;
     }
     Options objectOptions = options;
-    objectOptions.EmitObj = true;
+    objectOptions.EmitObj = !lto;
     objectOptions.EmitAsm = false;
-    objectOptions.EmitLLVM = false;
+    objectOptions.EmitLLVM = lto;
     objectOptions.EmitLLVMText = false;
     llvm::Error error = writeModule(*unit.LLVM, objectOptions, objectPath);
     if (error) {

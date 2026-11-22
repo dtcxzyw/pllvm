@@ -129,3 +129,31 @@ def test_profile_resolution_inherits_and_overrides():
     assert profile["opt-level"] == 3
     assert profile["cfg"]["feature"] == "on"
     assert cli.resolve_profile(document, "release")["opt-level"] == 2
+
+
+def test_git_dependency_monorepo_path(tmp_path):
+    import subprocess
+
+    repo = tmp_path / "mono"
+    package = repo / "pkgs" / "util"
+    package.mkdir(parents=True)
+    (package / "pllvm.toml").write_text(
+        "[package]\nname = \"util\"\nversion = \"0.1.0\"\n"
+    )
+    subprocess.run(["git", "init"], cwd=repo, check=True,
+                   capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"],
+                   cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo,
+                   check=True)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True,
+                   capture_output=True)
+
+    root = tmp_path / "app"
+    root.mkdir()
+    resolved = cli.ensure_git_dependency(
+        "util", {"git": str(repo), "path": "pkgs/util"}, root, False
+    )
+    assert resolved == root / "vendor" / "util" / "pkgs" / "util"
+    assert (resolved / "pllvm.toml").exists()
