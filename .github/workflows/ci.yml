@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up toolchain
+        run: |
+          ./setup.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Pre-commit
+        run: uv run pre-commit run --all-files
+
+      - name: Build and test (dev)
+        run: |
+          cmake --preset dev
+          cmake --build --preset dev
+          ctest --preset dev
+          cmake --build --preset dev --target check-pllvm
+
+      - name: Build and test (ASan)
+        run: |
+          cmake --preset asan
+          cmake --build --preset asan
+          ctest --preset asan
+
+      - name: Build and test (UBSan)
+        run: |
+          cmake --preset ubsan
+          cmake --build --preset ubsan
+          ctest --preset ubsan
