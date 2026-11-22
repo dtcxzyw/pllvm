@@ -87,8 +87,9 @@ only template instantiations are mangled.
 ## Interfaces
 
 A module interface contains its format and version header, package and module
-path, target triple, data layout, configuration flags, visible names and their
-link names, external declarations, meta items, and evaluated constants.
+path, target triple, data layout, configuration flags, target attributes for
+visible non-external functions, visible names and their link names, external
+declarations, meta items, and evaluated constants.
 
 The baseline implementation parses the imported source's top level and extracts
 the interface without emitting code. A `.plli` cache may be written to avoid

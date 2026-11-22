@@ -21,6 +21,7 @@ covers the additions and the placement rules.
 | Module import | `import foo.util` |
 | C header import | `importC "header.h" as name` |
 | Conditional item or instruction | `#[cfg(...)]` |
+| Function target override | `#[target(cpu = "...", features = [...], tune = "...")]` |
 
 Ordinary IR syntax is unchanged. This page covers the meta notation and the
 placement rules.

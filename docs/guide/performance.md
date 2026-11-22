@@ -39,6 +39,12 @@ follow the C ABI. A hand-written `declare` is an external function and gets no
 implicit `signext` or `zeroext`; write it yourself at the declaration and call
 sites if the external ABI requires it.
 
+Target CPU and features use the same split. Set module defaults in `[codegen]`
+and override them on a non-external function with `#[target(...)]`. Use
+target-specific LLVM attributes with `#[cfg]`, and write manual dispatch when a
+function needs features beyond the baseline; there is no automatic target
+cloning.
+
 ## Module shape
 
 Keep the module close to what clang would produce. The target triple and data

@@ -81,6 +81,74 @@ arithmetic and compares, not to calls or constrained FP intrinsics. Template
 bodies use the defining file's default, so `linkonce_odr` instantiations are
 consistent across modules.
 
+## Target attributes
+
+Target settings have three levels: the build target, per-function overrides, and
+target-specific LLVM attributes.
+
+### Build target
+
+`--target <triple>` selects the target triple and data layout. The package
+`[codegen]` table sets the module defaults for CPU, features, and tuning:
+
+```toml
+[codegen]
+target-cpu = "x86-64-v3"
+target-features = ["+avx2", "-avx512f"]
+tune-cpu = "generic"
+```
+
+The defaults apply to every function that does not override them.
+
+### Function target
+
+A non-external function definition may override the defaults:
+
+```llvm
+#[target(cpu = "x86-64-v3", features = ["+avx2", "-avx512f"], tune = "generic")]
+define void @f() {
+entry:
+  ret void
+}
+```
+
+- `cpu`, `tune`, and `features` are optional; omitted fields inherit the build
+  target.
+- `features` is a list of LLVM feature deltas: `+` enables, `-` disables.
+- The compiler validates CPU and feature names against the selected target and
+  maps the attribute to LLVM's `"target-cpu"`, `"target-features"`, and
+  `"tune-cpu"` function attributes.
+- `#[target]` is allowed only on non-external function definitions. It is not
+  an ABI escape hatch. `importC`, `#[c_export]`, and hand-written `declare` use
+  the C ABI; use a wrapper if a C-facing function needs different target
+  settings.
+- The selection is recorded in the module interface for functions visible to
+  importers.
+- `#[target]` does not change `#[cfg]` evaluation.
+  `#[cfg(target_feature = "...")]` still tests the build target; the attribute
+  enables codegen features for the function. Target-specific intrinsics for
+  those features are allowed in the function.
+- Calling a function with stronger features is the caller's responsibility.
+  There is no automatic target cloning; write manual dispatch with `#[cfg]` and
+  function pointers.
+
+### Target-specific attributes
+
+Target-specific LLVM attributes use their LLVM spelling and are gated with
+`#[cfg]`:
+
+```llvm
+#[cfg(target_arch = "aarch64")]
+define void @f() "aarch64_vector_pcs" {
+entry:
+  ret void
+}
+```
+
+The compiler checks that the attribute is known for the selected target and
+linked LLVM version. Attributes that change the ABI are ABI facts, not
+performance hints; at a C boundary, ABI lowering owns them.
+
 ## Attribute vocabulary
 
 Use the LLVM LangRef for function, parameter, call-site, instruction, global,

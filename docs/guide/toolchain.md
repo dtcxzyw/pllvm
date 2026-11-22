@@ -28,6 +28,9 @@ Linking is delegated to clang.
 | `--default-fast-math=<flags>` | Set the compiler-wide fast-math default. |
 | `-g`, `-gline-tables-only`, `-gdwarf-4`, `-gdwarf-5` | Debug info options. |
 | `--target <triple>` | Target triple passed to clang. |
+| `--target-cpu <cpu>` | Module default CPU. |
+| `--target-features <list>` | Module default LLVM feature deltas. |
+| `--tune-cpu <cpu>` | Module default tuning CPU. |
 | `--pgo-generate`, `--pgo-use=<file>`, `--pgo-sample-use=<file>` | PGO modes. |
 | `--pgo-kind` (`ir` or `sample`), `--pgo-cs` | PGO kind and context sensitivity. |
 
@@ -71,6 +74,10 @@ The compiler emits object files, assembly, or bitcode. The clang driver performs
 code generation, assembly, and linking, and supplies libc, startup files,
 platform libraries, and the C ABI. Link flags belong in the package manifest or
 profile, not in a language declaration.
+
+The package tool maps `[codegen] target-cpu`, `target-features`, and `tune-cpu`
+to the compiler defaults. A non-external function can override them with
+`#[target(...)]`; see [Attributes](../language/attributes.md).
 
 ## Configuration
 

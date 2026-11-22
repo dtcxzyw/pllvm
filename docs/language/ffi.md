@@ -52,6 +52,10 @@ write it at the declaration and call sites.
 Extension attributes are target-specific. A cross-target hand-written
 declaration may need `#[cfg(...)]` or, preferably, `importC`.
 
+Target attributes are codegen settings, not C ABI facts. `importC` and
+`#[c_export]` use the build target; target-specific ABI attributes come from ABI
+lowering. Use a wrapper if a C-facing function needs different target settings.
+
 ## Importing C headers
 
 `importC` parses C headers with libclang and lowers declarations with clang's
