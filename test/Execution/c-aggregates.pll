@@ -1,0 +1,22 @@
+; RUN: %clang -c %S/../Inputs/c_types.c -o %t.types.o
+; RUN: %pllvm --emit-obj -I %S/../Inputs %s -o %t.o
+; RUN: %clang %t.o %t.types.o -o %t
+; RUN: %t
+
+importC "c_types.h" as c
+
+@point = global { i32, i32 } { i32 20, i32 22 }
+@flags = global i32 3
+@value = global i32 42
+
+define i32 @main() {
+entry:
+  %a = call i32 @c.point_sum(ptr @point)
+  %b = call i32 @c.flags_value(ptr @flags)
+  %c = call i32 @c.union_value(ptr @value)
+  %sum = add i32 %a, %b
+  %sum2 = add i32 %sum, %c
+  %ok = icmp eq i32 %sum2, 86
+  %r = select i1 %ok, i32 0, i32 1
+  ret i32 %r
+}

@@ -74,6 +74,20 @@ Sema uses Meta as a compile-time evaluation service. Meta depends on Syntax,
 SemIR, and IR, but never on Sema. Builder interfaces live in `pllvmIR`, so
 `pllvmMeta` does not depend on `pllvmCodeGen`.
 
+## Meta execution and builder ABI
+
+Eligible pure meta functions are lowered to LLVM IR and executed with LLVM ORC
+`LLJIT`; forms the JIT path does not support fall back to the tree interpreter.
+The JIT registers the `pllvmIR` builder C ABI on its main JITDylib. Handles are
+opaque 64-bit values; strings cross the boundary as pointer plus length and
+handle lists as pointer plus count. Builder calls use the current builder,
+which also backs `@pllvm.current_module` and `@pllvm.verify_module`.
+
+Module interfaces are emitted in a versioned `pllvm-interface 1` format that
+records the module path, target, configuration, visible functions, globals, and
+type encodings. `pllvm iface dump` reads either source or an emitted `.plli`
+file.
+
 ## Meta execution
 
 Meta code is JIT-compiled with LLVM ORC and runs in the compiler process with

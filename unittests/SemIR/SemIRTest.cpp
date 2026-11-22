@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/SemIR/SemIR.h"
+#include "pllvm/SemIR/Interface.h"
 
 #include "gtest/gtest.h"
 
@@ -84,4 +85,13 @@ TEST(SemIR, BlocksAndFunctions) {
   module.Blocks.addInstruction(block, ret);
   ASSERT_EQ(module.Blocks.get(block).Insts.size(), 1u);
   EXPECT_EQ(module.Blocks.get(block).Insts[0], ret);
+}
+
+TEST(SemIR, InterfaceVersionCompatibility) {
+  std::string header =
+      "pllvm-interface 1\nmodule foo\ntarget x86_64\nconfig fast\n";
+  EXPECT_TRUE(interfaceIsCompatible(header, "x86_64", "fast"));
+  EXPECT_FALSE(interfaceIsCompatible(header, "aarch64", "fast"));
+  EXPECT_FALSE(interfaceIsCompatible(header, "x86_64", "slow"));
+  EXPECT_FALSE(interfaceIsCompatible("pllvm-interface 2", "x86_64", "fast"));
 }

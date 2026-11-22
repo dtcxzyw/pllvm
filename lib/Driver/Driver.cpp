@@ -7,6 +7,7 @@
 #include "pllvm/Parse/Lexer.h"
 #include "pllvm/Parse/Macros.h"
 #include "pllvm/Parse/Parser.h"
+#include "pllvm/SemIR/Interface.h"
 #include "pllvm/SemIR/SemIRDump.h"
 #include "pllvm/Sema/Sema.h"
 #include "pllvm/Support/Config.h"
@@ -29,6 +30,7 @@
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
 #include "llvm/Support/TargetSelect.h"
@@ -614,6 +616,16 @@ int compileProgram(const Options &options, llvm::StringRef input) {
                                  remap.drop_front(equals + 1));
   }
 
+  if (input.ends_with(".plli")) {
+    auto bufferOrErr = llvm::MemoryBuffer::getFile(input);
+    if (!bufferOrErr) {
+      llvm::errs() << "pllvm: cannot read interface '" << input << "'\n";
+      return 1;
+    }
+    llvm::outs() << (*bufferOrErr)->getBuffer();
+    return 0;
+  }
+
   DiagnosticEngine diagnostics(sourceManager);
   initializeTargets();
   std::string targetForLayout = options.Target;
@@ -682,12 +694,37 @@ int compileProgram(const Options &options, llvm::StringRef input) {
                    << "'\n";
       return 1;
     }
-    llvm::Error error = writeCHeader(*mainUnit->Interface, headerStream,
-                                     options.EmitHeaderPath);
+    std::string headerName = options.EmitHeaderPath;
+    if (!mainUnit->Interface->CHeaderName.empty())
+      headerName = mainUnit->Interface->CHeaderName;
+    llvm::Error error =
+        writeCHeader(*mainUnit->Interface, headerStream, headerName);
     if (error) {
       llvm::errs() << "pllvm: " << llvm::toString(std::move(error)) << '\n';
       return 1;
     }
+  }
+
+  if (!options.EmitInterfacePath.empty()) {
+    std::error_code ec;
+    llvm::raw_fd_ostream interfaceStream(options.EmitInterfacePath, ec,
+                                         llvm::sys::fs::OF_None);
+    if (ec) {
+      llvm::errs() << "pllvm: cannot write interface '"
+                   << options.EmitInterfacePath << "'\n";
+      return 1;
+    }
+    std::string configuration;
+    for (const std::string &cfg : options.CFG) {
+      if (!configuration.empty())
+        configuration += ",";
+      configuration += cfg;
+    }
+    std::string interfaceTarget = options.Target;
+    if (interfaceTarget.empty())
+      interfaceTarget = llvm::sys::getDefaultTargetTriple();
+    semir::writeInterface(*mainUnit->Interface, modulePath, interfaceTarget,
+                          configuration, interfaceStream);
   }
 
   std::string output = defaultOutputPath(input, options);

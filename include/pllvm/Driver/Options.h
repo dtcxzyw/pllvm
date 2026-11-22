@@ -68,6 +68,7 @@ struct Options {
   std::string RemoveDependency;
   std::string CStandard;
   std::string EmitHeaderPath;
+  std::string EmitInterfacePath;
   llvm::SmallVector<std::string, 0> Inputs;
   llvm::SmallVector<std::string, 0> SearchPaths;
   llvm::SmallVector<std::string, 0> SystemSearchPaths;

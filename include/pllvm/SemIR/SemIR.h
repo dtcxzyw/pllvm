@@ -275,6 +275,7 @@ struct Function {
   bool IsDeclaration = false;
   bool IsExternal = false;
   bool HasCExport = false;
+  NameId CExportName;
   llvm::SmallVector<ValueId, 0> Params;
   llvm::SmallVector<NameId, 0> ParamNames;
   llvm::SmallVector<llvm::SmallVector<AttributeId, 0>, 0> ParamAttributes;
@@ -301,6 +302,7 @@ struct Global {
   bool IsConstant = false;
   bool IsDeclaration = false;
   bool HasCExport = false;
+  NameId CExportName;
   uint32_t Alignment = 0;
   uint32_t AddressSpace = 0;
   NameId Section;
@@ -547,6 +549,9 @@ struct Module {
   TypeId MetadataType;
   uint32_t SourceFileId = 0;
   std::string SourceFilename;
+  std::string CHeaderName;
+  llvm::SmallVector<NameId, 0> CIncludes;
+  llvm::SmallVector<std::string, 0> CDeclarations;
   llvm::SmallVector<DebugLocation, 0> InstDebugLocs;
   llvm::SmallVector<DebugLocation, 0> BlockDebugLocs;
 };

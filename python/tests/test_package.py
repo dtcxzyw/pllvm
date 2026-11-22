@@ -41,3 +41,29 @@ def test_manifest_edit_preserves_comments(tmp_path, monkeypatch):
     monkeypatch.chdir(root)
     assert cli.main(["add", "dep", "--path", "../dep"]) == 0
     assert manifest.read_text().startswith("# package identity")
+
+
+def test_git_dependency_is_pinned(tmp_path, monkeypatch):
+    import subprocess
+
+    repo = tmp_path / "dep"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"],
+                   cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo,
+                   check=True)
+    (repo / "README").write_text("dep\n")
+    subprocess.run(["git", "add", "README"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True,
+                   capture_output=True)
+
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["new", "app", "--bin"]) == 0
+    app = tmp_path / "app"
+    monkeypatch.chdir(app)
+    assert cli.main(["add", "dep", "--git", str(repo)]) == 0
+    assert cli.main(["fetch"]) == 0
+    lock = (app / "pllvm.lock").read_text()
+    assert "commit =" in lock
+    assert (app / "vendor" / "dep" / ".git").is_dir()

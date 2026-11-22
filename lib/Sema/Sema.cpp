@@ -261,6 +261,7 @@ struct Sema::Impl {
   llvm::StringMap<semir::ValueId> NamedValues;
   llvm::StringMap<semir::BlockId> NamedBlocks;
   llvm::StringMap<semir::ComdatId> Comdats;
+  llvm::StringMap<semir::TypeId> CRecordTypes;
   struct ConstValue {
     semir::TypeId Type;
     semir::ConstantId Value;
@@ -389,6 +390,7 @@ struct Sema::Impl {
   void run();
   void prepareTypes();
   void prepareAttributeGroups();
+  void collectCDeclarations();
   void prepareGlobals();
   void prepareFunctions();
   void prepareTemplates();
@@ -487,6 +489,7 @@ struct Sema::Impl {
   bool isEnabled(NodeId item) const;
   bool isInstructionEnabled(NodeId item) const;
   bool hasAttribute(NodeId item, llvm::StringRef name) const;
+  std::string getAttributeString(NodeId item, llvm::StringRef name) const;
   void parseTargetAttribute(NodeId item, semir::Function &function);
   bool evaluateAttributeRange(TokenIndex begin, TokenIndex end) const;
   bool isTypeKeyword(llvm::StringRef spelling) const;
@@ -623,6 +626,45 @@ void Sema::Impl::parseTargetAttribute(NodeId item, semir::Function &function) {
   }
 }
 
+std::string Sema::Impl::getAttributeString(NodeId item,
+                                           llvm::StringRef name) const {
+  uint32_t position = Parsed.Tree.getTokenIndex(item).getRawEncoding();
+  while (position >= 2) {
+    uint32_t close = position - 1;
+    if (!Parsed.Tokens.getToken(TokenIndex(close)).is(TokenKind::RBracket))
+      break;
+    unsigned depth = 0;
+    uint32_t open = close;
+    for (; open > 0; --open) {
+      if (Parsed.Tokens.getToken(TokenIndex(open)).is(TokenKind::RBracket))
+        ++depth;
+      else if (Parsed.Tokens.getToken(TokenIndex(open))
+                   .is(TokenKind::LBracket)) {
+        if (--depth == 0)
+          break;
+      }
+    }
+    if (open == 0 ||
+        !Parsed.Tokens.getToken(TokenIndex(open - 1)).is(TokenKind::Hash))
+      break;
+    for (uint32_t i = open + 1; i < close; ++i) {
+      if (Parsed.Tokens.getSpelling(TokenIndex(i)) != name)
+        continue;
+      uint32_t value = i + 1;
+      if (value < close &&
+          Parsed.Tokens.getToken(TokenIndex(value)).is(TokenKind::LParen)) {
+        ++value;
+        if (value < close &&
+            Parsed.Tokens.getToken(TokenIndex(value)).is(TokenKind::String))
+          return unquote(Parsed.Tokens.getSpelling(TokenIndex(value)));
+      }
+      return name.str();
+    }
+    position = open - 1;
+  }
+  return {};
+}
+
 bool Sema::Impl::isInstructionEnabled(NodeId item) const {
   uint32_t position = Parsed.Tree.getTokenIndex(item).getRawEncoding();
   uint32_t end = Parsed.Tree.getEndTokenIndex(item).getRawEncoding();
@@ -687,7 +729,20 @@ bool Sema::Impl::isEnabled(NodeId item) const {
 
 void Sema::Impl::run() {
   prepareTypes();
+  for (NodeId item : Parsed.Items) {
+    if (hasAttribute(item, "c_header")) {
+      std::string header = getAttributeString(item, "c_header");
+      if (!header.empty() && header != "c_header")
+        Module.CHeaderName = header;
+    }
+    if (hasAttribute(item, "c_include")) {
+      std::string include = getAttributeString(item, "c_include");
+      if (!include.empty() && include != "c_include")
+        Module.CIncludes.push_back(Module.Names.add(include));
+    }
+  }
   prepareAttributeGroups();
+  collectCDeclarations();
   importCHeaders();
   importDeclarations();
   prepareTemplates();
@@ -792,6 +847,169 @@ void Sema::Impl::prepareAttributeGroups() {
     llvm::SmallVector<semir::AttributeId, 0> attrs;
     parseAttributes(cursor, attrs, true);
     AttributeGroups[group] = std::move(attrs);
+  }
+}
+
+void Sema::Impl::collectCDeclarations() {
+  auto ctype = [](llvm::StringRef spelling) -> std::string {
+    if (spelling == "i8")
+      return "int8_t";
+    if (spelling == "i16")
+      return "int16_t";
+    if (spelling == "i32")
+      return "int32_t";
+    if (spelling == "i64")
+      return "int64_t";
+    if (spelling == "u8")
+      return "uint8_t";
+    if (spelling == "u16")
+      return "uint16_t";
+    if (spelling == "u32")
+      return "uint32_t";
+    if (spelling == "u64")
+      return "uint64_t";
+    if (spelling == "f32")
+      return "float";
+    if (spelling == "f64")
+      return "double";
+    if (spelling == "bool")
+      return "bool";
+    if (spelling == "char")
+      return "char";
+    if (spelling == "uchar")
+      return "unsigned char";
+    if (spelling == "void")
+      return "void";
+    if (spelling == "ptr")
+      return "void *";
+    if (spelling.starts_with("%"))
+      return spelling.drop_front().str();
+    return spelling.str();
+  };
+
+  for (NodeId item : Parsed.Items) {
+    if (Parsed.Tree.getNodeKind(item) != NodeKind::TypeDefinition)
+      continue;
+    for (const char *attribute :
+         {"c_struct", "c_union", "c_enum", "c_typedef"}) {
+      if (!hasAttribute(item, attribute))
+        continue;
+      uint32_t position = Parsed.Tree.getTokenIndex(item).getRawEncoding();
+      uint32_t close = position - 1;
+      unsigned depth = 0;
+      uint32_t open = close;
+      for (; open > 0; --open) {
+        if (Parsed.Tokens.getToken(TokenIndex(open)).is(TokenKind::RBracket))
+          ++depth;
+        else if (Parsed.Tokens.getToken(TokenIndex(open))
+                     .is(TokenKind::LBracket)) {
+          if (--depth == 0)
+            break;
+        }
+      }
+      uint32_t nameToken = open + 1;
+      while (nameToken < close &&
+             Parsed.Tokens.getSpelling(TokenIndex(nameToken)) != attribute)
+        ++nameToken;
+      if (nameToken + 2 >= close)
+        continue;
+      uint32_t cursor = nameToken + 1;
+      if (!Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::LParen))
+        continue;
+      ++cursor;
+      std::string name;
+      if (Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::String)) {
+        name = unquote(Parsed.Tokens.getSpelling(TokenIndex(cursor)));
+        ++cursor;
+      }
+      if (name.empty())
+        continue;
+      if (llvm::StringRef(attribute) == "c_typedef") {
+        if (cursor < close &&
+            Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::Comma))
+          ++cursor;
+        if (cursor < close) {
+          Module.CDeclarations.push_back(
+              "typedef " +
+              ctype(Parsed.Tokens.getSpelling(TokenIndex(cursor))) + " " +
+              name + ";");
+        }
+        continue;
+      }
+      while (cursor < close &&
+             !Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::LBrace))
+        ++cursor;
+      if (cursor >= close)
+        continue;
+      ++cursor;
+      std::string declaration;
+      if (llvm::StringRef(attribute) == "c_enum") {
+        declaration = "enum " + name + " {";
+        bool first = true;
+        while (
+            cursor < close &&
+            !Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::RBrace)) {
+          if (Parsed.Tokens.getToken(TokenIndex(cursor))
+                  .is(TokenKind::Identifier)) {
+            if (!first)
+              declaration += ", ";
+            declaration += Parsed.Tokens.getSpelling(TokenIndex(cursor)).str();
+            ++cursor;
+            if (cursor < close && Parsed.Tokens.getToken(TokenIndex(cursor))
+                                      .is(TokenKind::Equal)) {
+              declaration += " = ";
+              ++cursor;
+              if (cursor < close)
+                declaration +=
+                    Parsed.Tokens.getSpelling(TokenIndex(cursor)).str();
+            }
+            first = false;
+          }
+          ++cursor;
+        }
+        declaration += "};";
+      } else {
+        bool isUnion = llvm::StringRef(attribute) == "c_union";
+        declaration = "typedef ";
+        declaration += isUnion ? "union " : "struct ";
+        declaration += name;
+        declaration += " {";
+        while (
+            cursor < close &&
+            !Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::RBrace)) {
+          if (!Parsed.Tokens.getToken(TokenIndex(cursor))
+                   .is(TokenKind::Identifier)) {
+            ++cursor;
+            continue;
+          }
+          std::string fieldName =
+              Parsed.Tokens.getSpelling(TokenIndex(cursor)).str();
+          ++cursor;
+          if (cursor >= close || !Parsed.Tokens.getToken(TokenIndex(cursor))
+                                      .is(TokenKind::Colon)) {
+            continue;
+          }
+          ++cursor;
+          if (cursor >= close)
+            break;
+          std::string fieldType =
+              ctype(Parsed.Tokens.getSpelling(TokenIndex(cursor)));
+          ++cursor;
+          declaration += " " + fieldType + " " + fieldName;
+          if (cursor < close &&
+              Parsed.Tokens.getToken(TokenIndex(cursor)).is(TokenKind::At)) {
+            ++cursor;
+            if (cursor < close)
+              declaration +=
+                  " : " + Parsed.Tokens.getSpelling(TokenIndex(cursor)).str();
+            ++cursor;
+          }
+          declaration += ";";
+        }
+        declaration += "} " + name + ";";
+      }
+      Module.CDeclarations.push_back(std::move(declaration));
+    }
   }
 }
 
@@ -1000,6 +1218,12 @@ void Sema::Impl::parseGlobal(NodeId node) {
     }
   }
 
+  if (hasAttribute(node, "c_global")) {
+    global.HasCExport = true;
+    std::string cname = getAttributeString(node, "c_global");
+    if (!cname.empty() && cname != "c_global")
+      global.CExportName = Module.Names.add(cname);
+  }
   auto existing = GlobalNames.find(name);
   if (existing != GlobalNames.end()) {
     semir::Global &stored = Module.Globals[existing->second.getRawEncoding()];
@@ -1300,15 +1524,26 @@ void Sema::Impl::importCHeaders() {
                   Parsed.Tree.getEndTokenIndex(item));
     if (!cursor.consumeKeyword("importC"))
       continue;
-    std::string header;
-    if (cursor.at(TokenKind::String))
-      header = unquote(cursor.spelling());
-    else {
+    llvm::SmallVector<std::string, 0> headers;
+    if (cursor.at(TokenKind::LBracket)) {
+      cursor.advance();
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RBracket)) {
+        if (cursor.at(TokenKind::String)) {
+          headers.push_back(unquote(cursor.spelling()));
+          cursor.advance();
+        }
+        if (!cursor.consume(TokenKind::Comma))
+          break;
+      }
+      cursor.consume(TokenKind::RBracket);
+    } else if (cursor.at(TokenKind::String)) {
+      headers.push_back(unquote(cursor.spelling()));
+      cursor.advance();
+    } else {
       error(DiagnosticID::err_expected_token, cursor.getIndex(),
             {"header string", cursor.spelling().str()});
       continue;
     }
-    cursor.advance();
     std::string nameSpace;
     if (cursor.consumeKeyword("as") && cursor.at(TokenKind::Identifier)) {
       nameSpace = cursor.spelling().str();
@@ -1319,7 +1554,8 @@ void Sema::Impl::importCHeaders() {
             {"importC requires an 'as' namespace"});
       continue;
     }
-    importCHeader(header, nameSpace);
+    for (const std::string &header : headers)
+      importCHeader(header, nameSpace);
   }
 }
 
@@ -1367,6 +1603,76 @@ semir::TypeId Sema::Impl::convertCType(CXType type) {
     return Module.Types.addInteger(32);
   case CXType_Elaborated:
     return convertCType(clang_Type_getNamedType(type));
+  case CXType_Attributed:
+    return convertCType(clang_Type_getModifiedType(type));
+  case CXType_ConstantArray: {
+    CXType element = clang_getArrayElementType(type);
+    long long count = clang_getArraySize(type);
+    return count > 0 ? Module.Types.addArray(convertCType(element),
+                                             static_cast<uint64_t>(count))
+                     : Module.Types.addPointer(Module.VoidType, 0);
+  }
+  case CXType_IncompleteArray:
+  case CXType_VariableArray:
+    return Module.Types.addPointer(Module.VoidType, 0);
+  case CXType_Vector: {
+    CXType element = clang_getElementType(type);
+    long long count = clang_getNumElements(type);
+    return count > 0
+               ? Module.Types.addVector(convertCType(element),
+                                        static_cast<uint64_t>(count), false)
+               : Module.Types.addInteger(32);
+  }
+  case CXType_FunctionProto: {
+    semir::TypeId result = convertCType(clang_getResultType(type));
+    llvm::SmallVector<semir::TypeId, 0> parameters;
+    int argumentCount = clang_getNumArgTypes(type);
+    for (int i = 0; i < argumentCount; ++i)
+      parameters.push_back(convertCType(clang_getArgType(type, i)));
+    return Module.Types.addFunction(result, parameters,
+                                    clang_isFunctionTypeVariadic(type) != 0);
+  }
+  case CXType_Record: {
+    CXCursor declaration = clang_getTypeDeclaration(type);
+    CXString spelling = clang_getTypeSpelling(type);
+    std::string name = clang_getCString(spelling);
+    clang_disposeString(spelling);
+    if (name.empty())
+      name = "anonymous";
+    auto existing = CRecordTypes.find(name);
+    if (existing != CRecordTypes.end())
+      return existing->second;
+    long long size = clang_Type_getSizeOf(type);
+    bool isUnion = clang_getCursorKind(declaration) == CXCursor_UnionDecl;
+    bool hasBitField = false;
+    llvm::SmallVector<semir::TypeId, 0> fields;
+    struct FieldContext {
+      Sema::Impl *Self;
+      llvm::SmallVector<semir::TypeId, 0> *Fields;
+      bool *HasBitField;
+    } fieldContext{this, &fields, &hasBitField};
+    auto fieldVisitor = [](CXCursor cursor, CXClientData data) {
+      FieldContext &context = *static_cast<FieldContext *>(data);
+      if (clang_Cursor_isBitField(cursor))
+        *context.HasBitField = true;
+      semir::TypeId field =
+          context.Self->convertCType(clang_getCursorType(cursor));
+      context.Fields->push_back(field);
+      return CXVisit_Continue;
+    };
+    clang_Type_visitFields(type, fieldVisitor, &fieldContext);
+    if (isUnion || hasBitField || fields.empty() || size <= 0) {
+      semir::TypeId byte = Module.Types.addInteger(8);
+      semir::TypeId bytes = Module.Types.addArray(
+          byte, size > 0 ? static_cast<uint64_t>(size) : 1);
+      fields.clear();
+      fields.push_back(bytes);
+    }
+    semir::TypeId record =
+        Module.Types.addStruct(fields, false, semir::NameId());
+    CRecordTypes[name] = record;
+    return record;
+  }
   default:
     return Module.Types.addInteger(32);
   }
@@ -1449,10 +1755,30 @@ void Sema::Impl::importCHeader(llvm::StringRef header,
       return CXChildVisit_Continue;
 
     CXType functionType = clang_getCursorType(cursor);
+    auto isAggregate = [](CXType type) {
+      type = clang_getCanonicalType(type);
+      return type.kind == CXType_Record || type.kind == CXType_Complex;
+    };
+    if (isAggregate(clang_getResultType(functionType))) {
+      context.Self->Diagnostics.report(
+          DiagnosticID::warn_unused, SourceLocation(),
+          {"skipping C function '" + functionName +
+           "': aggregate return by value requires a pointer or wrapper"});
+      return CXChildVisit_Continue;
+    }
+    int argumentCount = clang_getNumArgTypes(functionType);
+    for (int i = 0; i < argumentCount; ++i) {
+      if (isAggregate(clang_getArgType(functionType, i))) {
+        context.Self->Diagnostics.report(
+            DiagnosticID::warn_unused, SourceLocation(),
+            {"skipping C function '" + functionName +
+             "': aggregate parameter by value requires a pointer or wrapper"});
+        return CXChildVisit_Continue;
+      }
+    }
     semir::TypeId returnType =
         context.Self->convertCType(clang_getResultType(functionType));
     llvm::SmallVector<semir::TypeId, 0> paramTypes;
-    int argumentCount = clang_getNumArgTypes(functionType);
     for (int i = 0; i < argumentCount; ++i)
       paramTypes.push_back(
           context.Self->convertCType(clang_getArgType(functionType, i)));
@@ -3565,8 +3891,12 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
              linkage == semir::Linkage::Private)
       error(DiagnosticID::err_c_abi, node,
             {"#[c_export] requires external linkage"});
-    else
+    else {
       stored.HasCExport = true;
+      std::string cname = getAttributeString(node, "c_export");
+      if (!cname.empty() && cname != "c_export")
+        stored.CExportName = Module.Names.add(cname);
+    }
   }
   if (hasAttribute(node, "target")) {
     if (!isDefinition)

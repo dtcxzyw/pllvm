@@ -474,16 +474,18 @@ void ParserImpl::parseCfgGroup() {
 ParsedFile ParserImpl::parse() {
   while (!Cursor.isAtEnd()) {
     TokenIndex attributeStart = Cursor.getIndex();
-    if (Cursor.at(TokenKind::Hash) &&
-        Cursor.peek(1).Kind == TokenKind::LBracket) {
+    bool hadAttributes = false;
+    while (Cursor.at(TokenKind::Hash) &&
+           Cursor.peek(1).Kind == TokenKind::LBracket) {
+      hadAttributes = true;
       Cursor.advance(2);
       TokenIndex close = findMatching(TokenKind::LBracket, TokenKind::RBracket,
                                       Cursor.previousIndex());
       Cursor.advancePast(close);
-      if (Cursor.at(TokenKind::LBrace)) {
-        parseCfgGroup();
-        continue;
-      }
+    }
+    if (hadAttributes && Cursor.at(TokenKind::LBrace)) {
+      parseCfgGroup();
+      continue;
     }
 
     TokenIndex start = Cursor.getIndex();

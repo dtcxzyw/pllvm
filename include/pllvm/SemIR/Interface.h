@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef PLLVM_SEMIR_INTERFACE_H
+#define PLLVM_SEMIR_INTERFACE_H
+
+#include "pllvm/SemIR/SemIR.h"
+#include "llvm/ADT/StringRef.h"
+#include "llvm/Support/raw_ostream.h"
+
+namespace pllvm::semir {
+
+inline constexpr unsigned InterfaceVersion = 1;
+
+/// Writes the visible runtime interface of a module. The format is versioned
+/// and records the module path, target, and configuration so stale caches can
+/// be rejected before use.
+void writeInterface(const Module &module, llvm::StringRef modulePath,
+                    llvm::StringRef target, llvm::StringRef configuration,
+                    llvm::raw_ostream &os);
+
+/// Returns true when the header names the supported format and matching
+/// target/configuration. A missing or mismatched cache must fall back to the
+/// source.
+bool interfaceIsCompatible(llvm::StringRef header, llvm::StringRef target,
+                           llvm::StringRef configuration);
+
+} // namespace pllvm::semir
+
+#endif // PLLVM_SEMIR_INTERFACE_H

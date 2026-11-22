@@ -89,6 +89,62 @@ def command_new(args: argparse.Namespace) -> int:
     return 0
 
 
+def load_lock_commits(root: Path) -> dict[str, str]:
+    lock_path = root / LOCKFILE
+    if not lock_path.exists():
+        return {}
+    document = tomlkit.parse(lock_path.read_text())
+    commits: dict[str, str] = {}
+    packages = document.get("package", [])
+    if isinstance(packages, dict):
+        packages = [packages]
+    for entry in packages:
+        if isinstance(entry, dict) and "name" in entry and "commit" in entry:
+            commits[str(entry["name"])] = str(entry["commit"])
+    return commits
+
+
+def git_revision(url: str, reference: str | None) -> str:
+    ref = reference or "HEAD"
+    result = subprocess.run(
+        ["git", "ls-remote", url, ref],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        raise SystemExit(f"pllvm: cannot resolve git revision '{ref}' of {url}")
+    return result.stdout.splitlines()[0].split()[0]
+
+
+def ensure_git_dependency(name: str, spec: dict, root: Path,
+                          offline: bool) -> Path:
+    target = root / "vendor" / name
+    if (target / ".git").is_dir():
+        return target
+    if offline:
+        raise SystemExit(
+            f"pllvm: dependency '{name}' is not vendored and --offline is set"
+        )
+    url = str(spec["git"])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        shutil.rmtree(target)
+    subprocess.run(["git", "clone", url, str(target)], check=True)
+    commits = load_lock_commits(root)
+    reference = (
+        commits.get(name)
+        or spec.get("rev")
+        or spec.get("tag")
+        or spec.get("branch")
+    )
+    if reference:
+        subprocess.run(
+            ["git", "-C", str(target), "checkout", str(reference)], check=True
+        )
+    return target
+
+
 def dependency_flags(document: tomlkit.TOMLDocument, root: Path) -> list[str]:
     flags: list[str] = []
     dependencies = document.get("dependencies", {})
@@ -107,6 +163,11 @@ def dependency_flags(document: tomlkit.TOMLDocument, root: Path) -> list[str]:
             if checkout.is_dir():
                 flags.extend(["--package", f"{name}={checkout}"])
                 flags.extend(["-I", str(checkout / "src")])
+            else:
+                raise SystemExit(
+                    f"pllvm: dependency '{name}' is not fetched; run "
+                    f"'pllvm fetch' or 'pllvm vendor'"
+                )
     return flags
 
 
@@ -119,6 +180,12 @@ def command_build(args: argparse.Namespace) -> int:
     profile = "release" if args.release else "dev"
     output_dir = root / "build" / profile
     output_dir.mkdir(parents=True, exist_ok=True)
+    dependencies = document.get("dependencies", {})
+    if isinstance(dependencies, dict):
+        for name, spec in dependencies.items():
+            if isinstance(spec, dict) and "git" in spec:
+                ensure_git_dependency(str(name), spec, root,
+                                      bool(getattr(args, "offline", False)))
     flags = dependency_flags(document, root)
     codegen = document.get("codegen", {})
     if isinstance(codegen, dict):
@@ -204,7 +271,7 @@ def command_build(args: argparse.Namespace) -> int:
 
 def command_run(args: argparse.Namespace) -> int:
     build_args = argparse.Namespace(
-        release=args.release, target=None
+        release=args.release, target=None, offline=args.offline
     )
     manifest_path = find_manifest(Path.cwd())
     root = manifest_path.parent
@@ -293,12 +360,7 @@ def command_vendor(args: argparse.Namespace) -> int:
                 shutil.copytree(source, target)
                 print(f"vendored {name} from {source}")
             elif isinstance(spec, dict) and "git" in spec:
-                target = vendor / name
-                if target.exists():
-                    shutil.rmtree(target)
-                subprocess.run(["git", "clone", str(spec["git"]), str(target)], check=True)
-                if "rev" in spec:
-                    subprocess.run(["git", "-C", str(target), "checkout", str(spec["rev"])], check=True)
+                ensure_git_dependency(str(name), spec, root, False)
                 print(f"vendored {name} from {spec['git']}")
     return command_lock(args)
 
@@ -308,21 +370,37 @@ def command_lock(args: argparse.Namespace) -> int:
     root = manifest_path.parent
     document = load_manifest(manifest_path)
     dependencies = document.get("dependencies", {})
+    old_commits = load_lock_commits(root)
     lock = tomlkit.document()
     packages = tomlkit.array()
+    offline = bool(getattr(args, "offline", False))
     if isinstance(dependencies, dict):
         for name, spec in dependencies.items():
             entry = tomlkit.inline_table()
-            entry["name"] = name
+            entry["name"] = str(name)
             if isinstance(spec, dict) and "path" in spec:
                 entry["path"] = str(spec["path"])
             elif isinstance(spec, dict) and "git" in spec:
                 entry["git"] = str(spec["git"])
-                if "rev" in spec:
-                    entry["rev"] = str(spec["rev"])
+                for key in ("rev", "tag", "branch"):
+                    if key in spec:
+                        entry[key] = str(spec[key])
+                commit = old_commits.get(str(name))
+                if commit is None:
+                    if offline:
+                        raise SystemExit(
+                            f"pllvm: no pinned commit for '{name}' in "
+                            f"{LOCKFILE} and --offline is set"
+                        )
+                    commit = git_revision(
+                        str(spec["git"]), spec.get("rev") or spec.get("tag")
+                        or spec.get("branch")
+                    )
+                entry["commit"] = commit
             else:
                 entry["version"] = str(spec)
             packages.append(entry)
+    lock["version"] = 1
     lock["package"] = packages
     (root / LOCKFILE).write_text(tomlkit.dumps(lock))
     print(f"wrote {LOCKFILE}")
@@ -331,7 +409,13 @@ def command_lock(args: argparse.Namespace) -> int:
 
 def command_fetch(args: argparse.Namespace) -> int:
     manifest_path = find_manifest(Path.cwd())
+    root = manifest_path.parent
     document = load_manifest(manifest_path)
+    dependencies = document.get("dependencies", {})
+    if isinstance(dependencies, dict):
+        for name, spec in dependencies.items():
+            if isinstance(spec, dict) and "git" in spec:
+                ensure_git_dependency(str(name), spec, root, args.offline)
     if args.offline:
         print("offline: using vendored dependencies")
     return command_lock(args)
@@ -349,10 +433,12 @@ def build_parser() -> argparse.ArgumentParser:
     build = subcommands.add_parser("build", help="build the current package")
     build.add_argument("--release", action="store_true")
     build.add_argument("--target")
+    build.add_argument("--offline", action="store_true")
     build.set_defaults(func=command_build)
     run = subcommands.add_parser("run", help="build and run the package")
     run.add_argument("--release", action="store_true")
     run.add_argument("--bin")
+    run.add_argument("--offline", action="store_true")
     run.add_argument("args", nargs=argparse.REMAINDER)
     run.set_defaults(func=command_run)
     add = subcommands.add_parser("add", help="add a dependency")
