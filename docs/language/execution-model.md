@@ -37,10 +37,11 @@ targets LLVM 24.
 The same source is valid on every supported target, subject only to target
 facts that the source expresses explicitly. Target triple, data layout, address
 spaces, calling conventions, target-specific attributes, and target-specific
-intrinsics follow LLVM mechanisms. Default CPU, features, and tuning come from
-the build target; a non-external function may override them with
-`#[target(...)]`. Portable code does not depend on target facts implicitly.
-Binary portability is not a goal.
+intrinsics follow LLVM mechanisms. The compiler sets the target triple and data
+layout from the build target; source files cannot override them. Default CPU,
+features, and tuning come from the build target; a non-external function may
+override them with `#[target(...)]`. Portable code does not depend on target
+facts implicitly. Binary portability is not a goal.
 
 ## Safety
 

@@ -88,8 +88,10 @@ target-specific LLVM attributes.
 
 ### Build target
 
-`--target <triple>` selects the target triple and data layout. The package
-`[codegen]` table sets the module defaults for CPU, features, and tuning:
+`--target <triple>` selects the target triple and data layout. Source files
+cannot override either; the compiler sets them from the build target. The
+package `[codegen]` table sets the module defaults for CPU, features, and
+tuning:
 
 ```toml
 [codegen]

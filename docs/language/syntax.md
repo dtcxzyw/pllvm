@@ -26,6 +26,14 @@ covers the additions and the placement rules.
 Ordinary IR syntax is unchanged. This page covers the meta notation and the
 placement rules.
 
+## External module facts
+
+The compiler sets the module target triple, data layout, module identifier, and
+source filename from the build target and module path. Source files must not
+contain `target triple`, `target datalayout`, or `source_filename`; the parser
+diagnoses them. `uselistorder` and `uselistorder_bb` directives are not
+accepted.
+
 ## Meta declarations
 
 Templates define typed, parameterized IR definitions:

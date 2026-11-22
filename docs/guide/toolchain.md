@@ -67,7 +67,8 @@ default binary. `pllvm tree` prints the resolved dependency graph.
 
 Targets follow clang. `--target <triple>` selects the target; the target
 triple, data layout, calling conventions, and available features are passed to
-the compiler and clang. Cross-compilation uses the target's normal clang
+the compiler and clang. Source files cannot set the target triple or data
+layout; use `--target`. Cross-compilation uses the target's normal clang
 toolchain and sysroot. There is no separate platform matrix.
 
 The compiler emits object files, assembly, or bitcode. The clang driver performs

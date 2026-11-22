@@ -8,8 +8,9 @@ packages, the module path is `<package>.<module>`; a package's library root uses
 the package name alone.
 
 The compiler receives `--module-path foo.util` for the module it compiles.
-Interfaces record the full module path. Duplicate file stems within a package
-are errors.
+Interfaces record the full module path. The compiler also sets the module
+identifier and source filename from the module path and source file. Duplicate
+file stems within a package are errors.
 
 ## Imports
 
