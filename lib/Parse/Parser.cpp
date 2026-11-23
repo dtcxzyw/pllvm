@@ -763,6 +763,10 @@ NodeId ParserImpl::parseTypeNode(TokenIndex limit) {
   };
   llvm::SmallVector<Task, 8> tasks;
   llvm::SmallVector<NodeId, 8> values;
+  auto markType = [&](NodeId id, TypeNodeKind kind) {
+    Tree.getNode(id).Flags = static_cast<uint16_t>(kind);
+    return id;
+  };
   auto atLimit = [&] {
     return Cursor.isAtEnd() ||
            Cursor.getIndex().getRawEncoding() >= limit.getRawEncoding();
@@ -787,8 +791,9 @@ NodeId ParserImpl::parseTypeNode(TokenIndex limit) {
     case Task::Action::Parse: {
       if (atLimit()) {
         TokenIndex here = Cursor.getIndex();
-        NodeId type = Tree.addNode(NodeKind::Type, here, here,
-                                   static_cast<uint32_t>(Tree.size()));
+        NodeId type = markType(Tree.addNode(NodeKind::Type, here, here,
+                                            static_cast<uint32_t>(Tree.size())),
+                               TypeNodeKind::Unknown);
         pushPostfix(type, here);
         break;
       }
@@ -796,8 +801,9 @@ NodeId ParserImpl::parseTypeNode(TokenIndex limit) {
       if (Cursor.at(TokenKind::LocalName) || Cursor.at(TokenKind::MetaName)) {
         Cursor.advance();
         NodeId type =
-            Tree.addNode(NodeKind::Type, start, Cursor.previousIndex(),
-                         static_cast<uint32_t>(Tree.size()));
+            markType(Tree.addNode(NodeKind::Type, start, Cursor.previousIndex(),
+                                  static_cast<uint32_t>(Tree.size())),
+                     TypeNodeKind::Named);
         pushPostfix(type, start);
         break;
       }
@@ -817,9 +823,25 @@ NodeId ParserImpl::parseTypeNode(TokenIndex limit) {
             Cursor.advance();
           Cursor.consume(TokenKind::RParen);
         }
+        TypeNodeKind kind = TypeNodeKind::Named;
+        if (word == "void")
+          kind = TypeNodeKind::Void;
+        else if (word == "ptr")
+          kind = TypeNodeKind::Pointer;
+        else if (word == "target")
+          kind = TypeNodeKind::TargetExt;
+        else if (llvm::StringRef(word).starts_with("i") && word.size() > 1 &&
+                 llvm::all_of(llvm::StringRef(word).drop_front(),
+                              [](char c) { return c >= '0' && c <= '9'; }))
+          kind = TypeNodeKind::Integer;
+        else if (word == "half" || word == "bfloat" || word == "float" ||
+                 word == "double" || word == "x86_fp80" || word == "fp128" ||
+                 word == "ppc_fp128")
+          kind = TypeNodeKind::Float;
         NodeId type =
-            Tree.addNode(NodeKind::Type, start, Cursor.previousIndex(),
-                         static_cast<uint32_t>(Tree.size()));
+            markType(Tree.addNode(NodeKind::Type, start, Cursor.previousIndex(),
+                                  static_cast<uint32_t>(Tree.size())),
+                     kind);
         pushPostfix(type, start);
         break;
       }
@@ -938,8 +960,9 @@ NodeId ParserImpl::parseTypeNode(TokenIndex limit) {
     case Task::Action::ArrayEnd: {
       Cursor.consume(TokenKind::RBracket);
       TokenIndex end = Cursor.previousIndex();
-      NodeId type =
-          Tree.addNode(NodeKind::Type, task.Start, end, task.FirstChild);
+      NodeId type = markType(
+          Tree.addNode(NodeKind::Type, task.Start, end, task.FirstChild),
+          TypeNodeKind::Array);
       pushPostfix(type, task.Start);
       break;
     }
@@ -964,15 +987,21 @@ NodeId ParserImpl::parseTypeNode(TokenIndex limit) {
         Cursor.consume(TokenKind::Greater);
       (void)Tree.addNode(NodeKind::TypeList, task.Start, Cursor.previousIndex(),
                          task.FirstChild);
-      NodeId type = Tree.addNode(NodeKind::Type, task.Start,
-                                 Cursor.previousIndex(), task.FirstChild);
+      NodeId type =
+          markType(Tree.addNode(NodeKind::Type, task.Start,
+                                Cursor.previousIndex(), task.FirstChild),
+                   TypeNodeKind::Struct);
       pushPostfix(type, task.Start);
       break;
     }
     case Task::Action::VectorEnd: {
       Cursor.consume(TokenKind::Greater);
-      NodeId type = Tree.addNode(NodeKind::Type, task.Start,
-                                 Cursor.previousIndex(), task.FirstChild);
+      NodeId type =
+          markType(Tree.addNode(NodeKind::Type, task.Start,
+                                Cursor.previousIndex(), task.FirstChild),
+                   static_cast<TypeNodeKind>(
+                       static_cast<uint16_t>(TypeNodeKind::Vector) |
+                       (task.Packed ? 0x100 : 0)));
       pushPostfix(type, task.Start);
       break;
     }
@@ -1008,9 +1037,10 @@ NodeId ParserImpl::parseTypeNode(TokenIndex limit) {
         (void)values.pop_back_val();
       NodeId list = Tree.addNode(NodeKind::TypeList, task.Start,
                                  Cursor.previousIndex(), task.FirstChild);
-      NodeId function =
-          Tree.addNode(NodeKind::Type, task.Start, Cursor.previousIndex(),
-                       task.Result.getRawEncoding());
+      NodeId function = markType(Tree.addNode(NodeKind::Type, task.Start,
+                                              Cursor.previousIndex(),
+                                              task.Result.getRawEncoding()),
+                                 TypeNodeKind::Function);
       (void)list;
       values.push_back(function);
       break;

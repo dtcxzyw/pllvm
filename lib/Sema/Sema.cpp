@@ -7090,8 +7090,100 @@ Sema::Impl::parseTypedConstant(Cursor &cursor, unsigned depth) {
 }
 
 semir::TypeId Sema::Impl::parseNodeType(NodeId node) {
-  Cursor cursor(this->syntax().Tokens, this->syntax().Tree.getTokenIndex(node),
-                this->syntax().Tree.getEndTokenIndex(node));
+  if (!node.isValid())
+    return Module.VoidType;
+  const ParseTree &tree = this->syntax().Tree;
+  const TokenizedBuffer &tokens = this->syntax().Tokens;
+  uint16_t flags = tree.getNode(node).Flags;
+  TypeNodeKind kind = static_cast<TypeNodeKind>(flags & 0xff);
+  auto tokenCount = [&](NodeId countNode, uint64_t &count) -> bool {
+    if (!countNode.isValid())
+      return false;
+    TokenIndex begin = tree.getTokenIndex(countNode);
+    TokenIndex end = tree.getEndTokenIndex(countNode);
+    if (tokens.getToken(begin).Kind == TokenKind::MetaName) {
+      std::string name = stripSigil(tokens.getSpelling(begin));
+      auto constant = getConstValue(name);
+      if (!constant)
+        return false;
+      const semir::Constant &record = Module.Constants.get(*constant);
+      if (record.Kind != semir::ConstantKind::Integer)
+        return false;
+      count = Module.Constants.getInteger(*constant).getZExtValue();
+      return true;
+    }
+    std::string text;
+    for (uint32_t i = begin.getRawEncoding(); i <= end.getRawEncoding(); ++i)
+      text += tokens.getSpelling(TokenIndex(i)).str();
+    return !llvm::StringRef(text).getAsInteger(10, count);
+  };
+  if (kind == TypeNodeKind::Array) {
+    NodeId countNode;
+    NodeId elementNode;
+    for (NodeId child : tree.children(node)) {
+      if (tree.getNodeKind(child) != NodeKind::Type) {
+        if (tree.getNodeKind(child) == NodeKind::Constant &&
+            !countNode.isValid())
+          countNode = child;
+        continue;
+      }
+      elementNode = child;
+    }
+    uint64_t count = 0;
+    (void)tokenCount(countNode, count);
+    return Module.Types.addArray(parseNodeType(elementNode), count);
+  }
+  if (kind == TypeNodeKind::Vector) {
+    NodeId elementNode;
+    for (NodeId child : tree.children(node))
+      if (tree.getNodeKind(child) == NodeKind::Type)
+        elementNode = child;
+    TokenIndex begin = tree.getTokenIndex(node);
+    TokenIndex end = tree.getEndTokenIndex(node);
+    uint64_t count = 0;
+    bool scalable = (flags & 0x100) != 0;
+    for (uint32_t i = begin.getRawEncoding(); i <= end.getRawEncoding(); ++i) {
+      TokenIndex index(i);
+      if (tokens.getToken(index).Kind == TokenKind::Integer)
+        tokens.getSpelling(index).getAsInteger(10, count);
+      if (tokens.getToken(index).Kind == TokenKind::Greater)
+        break;
+    }
+    return Module.Types.addVector(parseNodeType(elementNode), count, scalable);
+  }
+  if (kind == TypeNodeKind::Struct) {
+    llvm::SmallVector<semir::TypeId, 0> fields;
+    for (NodeId child : tree.children(node))
+      if (tree.getNodeKind(child) == NodeKind::Type)
+        fields.push_back(parseNodeType(child));
+    bool packed =
+        (flags & 0x100) != 0 ||
+        (tokens.getToken(tree.getTokenIndex(node)).Kind == TokenKind::Less);
+    return Module.Types.addStruct(fields, packed, semir::NameId());
+  }
+  if (kind == TypeNodeKind::Function) {
+    semir::TypeId result = Module.VoidType;
+    llvm::SmallVector<semir::TypeId, 0> params;
+    bool sawResult = false;
+    for (NodeId child : tree.children(node)) {
+      if (tree.getNodeKind(child) != NodeKind::Type)
+        continue;
+      semir::TypeId type = parseNodeType(child);
+      if (!sawResult) {
+        result = type;
+        sawResult = true;
+      } else {
+        params.push_back(type);
+      }
+    }
+    bool varArg = false;
+    for (uint32_t i = tree.getTokenIndex(node).getRawEncoding();
+         i <= tree.getEndTokenIndex(node).getRawEncoding(); ++i)
+      if (tokens.getToken(TokenIndex(i)).Kind == TokenKind::Ellipsis)
+        varArg = true;
+    return Module.Types.addFunction(result, params, varArg);
+  }
+  Cursor cursor(tokens, tree.getTokenIndex(node), tree.getEndTokenIndex(node));
   return parseType(cursor);
 }
 

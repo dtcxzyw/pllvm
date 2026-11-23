@@ -1,0 +1,17 @@
+; RUN: rm -rf %t.cache
+; RUN: %pllvm --cache-dir %t.cache --package helpers=%S/../Inputs/macro_import_helper %s -o %t
+; RUN: sh -c '%t; test $? -eq 42'
+; RUN: %pllvm --cache-dir %t.cache --package helpers=%S/../Inputs/macro_import_helper --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+import helpers as h
+
+@h.declare_add!(type i32, symbol @sum)
+
+define i32 @main() {
+entry:
+  %r = call i32 @sum(i32 20, i32 22)
+  ret i32 %r
+}
+
+; CHECK: define i32 @sum(i32

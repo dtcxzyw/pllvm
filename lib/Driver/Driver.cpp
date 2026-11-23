@@ -26,6 +26,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/StringSet.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PassManager.h"
@@ -584,6 +585,58 @@ bool ModuleCompiler::checkDuplicateExternalSymbols() {
   return true;
 }
 
+struct MacroSource {
+  std::string Name;
+  std::string Text;
+};
+
+static llvm::SmallVector<MacroSource, 0>
+collectMacroSources(const TokenizedBuffer &tokens) {
+  llvm::SmallVector<MacroSource, 0> result;
+  for (uint32_t i = 0; i + 1 < tokens.size(); ++i) {
+    const Token &token = tokens.getToken(TokenIndex(i));
+    if (token.Kind != TokenKind::Identifier ||
+        tokens.getSpelling(TokenIndex(i)) != "macro")
+      continue;
+    const Token &nameToken = tokens.getToken(TokenIndex(i + 1));
+    if (nameToken.Kind != TokenKind::GlobalName)
+      continue;
+    uint32_t open = i + 2;
+    while (open < tokens.size() &&
+           tokens.getToken(TokenIndex(open)).Kind != TokenKind::LBrace)
+      ++open;
+    if (open >= tokens.size())
+      continue;
+    unsigned depth = 0;
+    uint32_t close = open;
+    for (; close < tokens.size(); ++close) {
+      TokenKind kind = tokens.getToken(TokenIndex(close)).Kind;
+      if (kind == TokenKind::LBrace)
+        ++depth;
+      else if (kind == TokenKind::RBrace) {
+        if (--depth == 0)
+          break;
+      }
+    }
+    if (close >= tokens.size())
+      continue;
+    MacroSource source;
+    source.Name = tokens.getSpelling(TokenIndex(i + 1)).drop_front().str();
+    uint32_t previousLine = 0;
+    for (uint32_t j = i; j <= close; ++j) {
+      TokenIndex index(j);
+      uint32_t line = tokens.getLine(index);
+      if (!source.Text.empty())
+        source.Text += line != previousLine ? '\n' : ' ';
+      source.Text += tokens.getSpelling(index).str();
+      previousLine = line;
+    }
+    result.push_back(std::move(source));
+    i = close;
+  }
+  return result;
+}
+
 static std::unique_ptr<MetaExports>
 buildCachedMetaExports(ModuleUnit &unit, semir::Module &module,
                        SourceManager &sourceManager,
@@ -807,6 +860,83 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   }
   TokenizedBuffer tokens = Lexer::tokenize(SourceManagerRef, file, Diagnostics);
   tokens = pruneConditionalTokens(tokens, config, Diagnostics);
+  bool cacheDependencies = !OptionsRef.EmitLLVM && !OptionsRef.EmitLLVMText &&
+                           !OptionsRef.EmitAsm && !OptionsRef.EmitObj &&
+                           !OptionsRef.Compile && OptionsRef.LTO.empty();
+  llvm::SmallVector<MacroSource, 0> macroSources =
+      builtinMeta || builtinLibc ? llvm::SmallVector<MacroSource, 0>()
+                                 : collectMacroSources(tokens);
+  if (!builtinMeta && !builtinLibc) {
+    TokenizedBuffer probeTokens = tokens;
+    ParsedFile probe = Parser::parseTokens(SourceManagerRef,
+                                           std::move(probeTokens), Diagnostics);
+    std::string probePackage = packageNameFor(modulePathText, canonical);
+    for (const ImportSpec &spec : collectImports(probe)) {
+      if (llvm::StringRef(spec.Path).starts_with("pllvm.meta") ||
+          libc::isLibcPackage(spec.Path))
+        continue;
+      std::string fullPath = spec.Path;
+      std::string localPath = spec.Path;
+      if (llvm::StringRef(spec.Path).contains('.')) {
+        llvm::StringRef prefix = llvm::StringRef(spec.Path).split('.').first;
+        if (isMappedPackage(prefix))
+          localPath = llvm::StringRef(spec.Path).drop_front(prefix.size() + 1);
+      } else if (!probePackage.empty() && !isMappedPackage(spec.Path)) {
+        fullPath = probePackage + "." + spec.Path;
+      }
+      std::string resolved = resolveImport(canonical, fullPath, localPath);
+      if (resolved.empty() && fullPath != spec.Path)
+        resolved = resolveImport(canonical, spec.Path, spec.Path);
+      if (resolved.empty())
+        continue;
+      ModuleUnit *dependency = compile(resolved, fullPath, cacheDependencies);
+      if (!dependency || !dependency->Interface)
+        continue;
+      for (const semir::MetaItem &item : dependency->Interface->MetaItems) {
+        if (item.Kind != semir::MetaItemKind::Macro || item.Text.empty())
+          continue;
+        std::string macroName =
+            dependency->Interface->Names.get(item.Name).str();
+        llvm::SmallVector<std::string, 4> exposed;
+        if (!spec.Selected.empty()) {
+          for (const auto &selected : spec.Selected)
+            if (selected.first == macroName)
+              exposed.push_back(selected.second.empty() ? selected.first
+                                                        : selected.second);
+        } else {
+          exposed.push_back(macroName);
+        }
+        if (!spec.Path.empty())
+          exposed.push_back(spec.Path + "." + macroName);
+        if (!spec.Alias.empty())
+          exposed.push_back(spec.Alias + "." + macroName);
+        llvm::StringSet<> seen;
+        for (const std::string &name : exposed) {
+          if (name.empty() || !seen.insert(name).second)
+            continue;
+          MacroSource source;
+          source.Name = name;
+          source.Text = item.Text;
+          std::string from = "@" + macroName;
+          std::string to = "@" + name;
+          size_t position = source.Text.find(from);
+          if (position != std::string::npos)
+            source.Text.replace(position, from.size(), to);
+          macroSources.push_back(std::move(source));
+        }
+      }
+    }
+    if (!macroSources.empty()) {
+      std::string combined = SourceManagerRef.getBuffer(file).str();
+      for (const MacroSource &source : macroSources) {
+        combined += "\n";
+        combined += source.Text;
+      }
+      FileID combinedFile = SourceManagerRef.addBuffer(
+          SourceManagerRef.getDisplayName(file), combined);
+      tokens = Lexer::tokenize(SourceManagerRef, combinedFile, Diagnostics);
+    }
+  }
   ExpandedTokens expanded = expandHygienicMacros(tokens, Diagnostics);
   ParsedFile parsed =
       Parser::parseTokens(SourceManagerRef, std::move(expanded.Tokens),
@@ -873,9 +1003,6 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
                          {spec.Path});
       return nullptr;
     }
-    bool cacheDependencies = !OptionsRef.EmitLLVM && !OptionsRef.EmitLLVMText &&
-                             !OptionsRef.EmitAsm && !OptionsRef.EmitObj &&
-                             !OptionsRef.Compile && OptionsRef.LTO.empty();
     ModuleUnit *dependency = compile(resolved, fullPath, cacheDependencies);
     if (!dependency)
       return nullptr;
@@ -929,6 +1056,13 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   unit.Interface->DataLayout = DataLayout;
   unit.Interface->Configuration = cacheConfiguration();
   unit.CompileTimeExports = sema.takeMetaExports();
+  for (const MacroSource &source : macroSources) {
+    semir::MetaItem item;
+    item.Name = unit.Interface->Names.add(source.Name);
+    item.Kind = semir::MetaItemKind::Macro;
+    item.Text = source.Text;
+    unit.Interface->MetaItems.push_back(std::move(item));
+  }
 
   LoweringOptions loweringOptions;
   loweringOptions.TargetTriple = targetTriple;
@@ -1151,6 +1285,8 @@ int compileProgram(const Options &options, llvm::StringRef input) {
         kind = "template";
       else if (item.Kind == semir::MetaItemKind::ProcMacro)
         kind = "proc_macro";
+      else if (item.Kind == semir::MetaItemKind::Macro)
+        kind = "macro";
       llvm::outs() << "meta " << kind << " " << interface.Names.get(item.Name)
                    << "\n";
     }

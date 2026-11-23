@@ -354,6 +354,8 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
       kind = "template";
     else if (item.Kind == MetaItemKind::ProcMacro)
       kind = "proc_macro";
+    else if (item.Kind == MetaItemKind::Macro)
+      kind = "macro";
     os << "meta " << kind << " " << module.Names.get(item.Name) << " "
        << hexEncode(item.Text) << "\n";
   }
@@ -1000,6 +1002,8 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
       metaKind = MetaItemKind::Template;
     else if (kind == "proc_macro")
       metaKind = MetaItemKind::ProcMacro;
+    else if (kind == "macro")
+      metaKind = MetaItemKind::Macro;
     MetaItem item;
     item.Name = module->Names.add(name);
     item.Kind = metaKind;

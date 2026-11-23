@@ -196,3 +196,25 @@ The package also provides `@pllvm.meta.gen_add!` and matching `gen_sub!`,
 `gen_lshr!`, `gen_ashr!`, `gen_and!`, `gen_or!`, and `gen_xor!` codegen
 helpers for binary functions. `@pllvm.meta.error!` and
 `@pllvm.meta.warning!` report source-located diagnostics.
+
+## Imports
+
+Hygienic and procedural macro definitions are part of the module interface.
+An importer can invoke them with the qualified or aliased name:
+
+```llvm
+import helpers as h
+
+@h.declare_add!(type i32, symbol @sum)
+
+define i32 @main() {
+entry:
+  %r = call i32 @sum(i32 20, i32 22)
+  ret i32 %r
+}
+```
+
+Hygienic expansion still renames macro-local SSA names; arguments and symbols
+provided by the caller keep their spelling. Procedural macros receive the same
+typed arguments and mutate the importing module. Both forms survive interface
+cache hits because the interface records their source text.

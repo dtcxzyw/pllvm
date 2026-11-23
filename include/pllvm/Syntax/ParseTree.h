@@ -108,6 +108,21 @@ private:
   uint32_t Index = InvalidIndex;
 };
 
+/// Type forms recorded in Node::Flags on Type nodes.
+enum class TypeNodeKind : uint16_t {
+  Unknown = 0,
+  Named,
+  Void,
+  Integer,
+  Float,
+  Pointer,
+  Array,
+  Vector,
+  Struct,
+  Function,
+  TargetExt,
+};
+
 /// A postorder parse-tree node. Children immediately precede their parent and
 /// are skipped in constant time through SubtreeSize.
 struct Node {

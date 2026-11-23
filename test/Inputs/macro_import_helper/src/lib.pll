@@ -1,0 +1,9 @@
+macro @declare_add($ty: type, $name: symbol) -> code {
+  quote {
+    define $ty $name($ty %a, $ty %b) {
+    entry:
+      %r = add $ty %a, %b
+      ret $ty %r
+    }
+  }
+}

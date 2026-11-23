@@ -380,6 +380,7 @@ enum class MetaItemKind : uint8_t {
   MetaFunction,
   Template,
   ProcMacro,
+  Macro,
 };
 
 struct MetaItem {
