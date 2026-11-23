@@ -84,6 +84,7 @@ struct Options {
   llvm::SmallVector<std::string, 0> CFG;
   llvm::SmallVector<std::string, 0> Packages;
   llvm::SmallVector<std::string, 0> CDefines;
+  llvm::SmallVector<std::string, 0> CIncludePaths;
   llvm::SmallVector<std::string, 0> PathRemaps;
   llvm::SmallVector<std::string, 0> RunArgs;
 

@@ -125,6 +125,11 @@ def default_fast_math : Separate<["--"], "default-fast-math">,
                         MetaVarName<"<flags>">,
                         HelpText<"Default fast-math flags">;
 
+def c_include : Separate<["--"], "c-include">, MetaVarName<"<dir>">,
+                HelpText<"Add a directory to the C header search path">;
+def c_define : Separate<["--"], "c-define">, MetaVarName<"<name[=value]>">,
+               HelpText<"Define a preprocessor macro for C header import">;
+
 def pgo_generate : Flag<["--"], "pgo-generate">,
                    HelpText<"Instrument for profile-guided optimization">;
 def pgo_use : Separate<["--"], "pgo-use">, MetaVarName<"<profile>">,
@@ -133,6 +138,12 @@ def pgo_sample : Separate<["--"], "pgo-sample">, MetaVarName<"<profile>">,
                  HelpText<"Use a sample profile">;
 def pgo_context_sensitive : Flag<["--"], "pgo-context-sensitive">,
                             HelpText<"Enable context-sensitive PGO">;
+def pgo_kind : Separate<["--"], "pgo-kind">, MetaVarName<"<kind>">,
+               HelpText<"PGO kind: ir, cs, or sample">;
+def pgo_sample_use : Separate<["--"], "pgo-sample-use">, MetaVarName<"<profile>">,
+                     HelpText<"Use a sample profile (alias for --pgo-sample)">;
+def pgo_cs : Flag<["--"], "pgo-cs">,
+             HelpText<"Enable context-sensitive PGO (alias for --pgo-context-sensitive)">;
 
 def v : Flag<["-"], "v">, HelpText<"Print commands and version">;
 def quiet : Flag<["-", "--"], "quiet">, HelpText<"Suppress informational output">;

@@ -85,8 +85,35 @@ jobs:
 
       - name: Cross-target tests
         run: |
-          uv run lit -sv build/dev/test \
-            --filter='aarch64|riscv64|cross-target|c-abi|c-export'
+          cmake --build --preset dev --target check-pllvm
+
+  package:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up toolchain
+        run: |
+          ./setup.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: |
+          cmake --preset dev
+          cmake --build --preset dev
+
+      - name: Package workflow
+        run: |
+          work=$(mktemp -d)
+          build/dev/bin/pllvm new "$work/hello" --bin
+          (cd "$work/hello" && /pllvm/build/dev/bin/pllvm build)
+          "$work/hello/build/dev/hello" > "$work/hello.out"
+          grep -q "hello, world" "$work/hello.out"
+          (cd "$work/hello" && /pllvm/build/dev/bin/pllvm vendor --offline || true)
+          (cd "$work/hello" && /pllvm/build/dev/bin/pllvm clean)
+          test ! -d "$work/hello/build"
 
   fuzz:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

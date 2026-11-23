@@ -21,6 +21,7 @@
 #include "pllvm/Syntax/ParseTreeDump.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/Hashing.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
@@ -448,6 +449,13 @@ ModuleCompiler::cachePath(llvm::StringRef canonical, llvm::StringRef suffix,
   }
   llvm::sys::path::append(result, encoded);
   result += "." + llvm::Twine(sourceHashValue).str();
+  llvm::StringRef target = OptionsRef.Target;
+  std::string targetText =
+      target.empty() ? llvm::sys::getDefaultTargetTriple() : target.str();
+  uint64_t configurationHash =
+      llvm::hash_value((cacheConfiguration() + "|" + targetText + "|" +
+                        DataLayout + "|" + std::string(pllvm::version())));
+  result += "." + llvm::utohexstr(configurationHash);
   result += suffix;
   return result;
 }
@@ -794,6 +802,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   semaOptions.SourceFilename = SourceManagerRef.getDisplayName(file);
   semaOptions.CIncludePaths.assign(OptionsRef.SearchPaths.begin(),
                                    OptionsRef.SearchPaths.end());
+  semaOptions.CIncludePaths.append(OptionsRef.CIncludePaths.begin(),
+                                   OptionsRef.CIncludePaths.end());
   semaOptions.CSystemIncludePaths.assign(OptionsRef.SystemSearchPaths.begin(),
                                          OptionsRef.SystemSearchPaths.end());
   semaOptions.CDefines.assign(OptionsRef.CDefines.begin(),

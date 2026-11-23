@@ -101,7 +101,8 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
   options.DefaultNounwind = hasArg(parsed, OPT_default_nounwind);
   options.DefaultNoundef = hasArg(parsed, OPT_default_noundef);
   options.PgoGenerate = hasArg(parsed, OPT_pgo_generate);
-  options.PgoContextSensitive = hasArg(parsed, OPT_pgo_context_sensitive);
+  options.PgoContextSensitive =
+      hasArg(parsed, OPT_pgo_context_sensitive) || hasArg(parsed, OPT_pgo_cs);
   options.Verbose = hasArg(parsed, OPT_v);
   options.Quiet = hasArg(parsed, OPT_quiet);
   options.Offline = hasArg(parsed, OPT_offline);
@@ -134,6 +135,25 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
   options.DefaultFastMath = getValue(parsed, OPT_default_fast_math).str();
   options.PgoUse = getValue(parsed, OPT_pgo_use).str();
   options.PgoSample = getValue(parsed, OPT_pgo_sample).str();
+  if (options.PgoSample.empty())
+    options.PgoSample = getValue(parsed, OPT_pgo_sample_use).str();
+  std::string pgoKind = getValue(parsed, OPT_pgo_kind).str();
+  if (!pgoKind.empty()) {
+    if (pgoKind == "ir")
+      options.PgoGenerate = true;
+    else if (pgoKind == "cs") {
+      options.PgoGenerate = true;
+      options.PgoContextSensitive = true;
+    } else if (pgoKind == "sample") {
+      if (options.PgoSample.empty())
+        return llvm::createStringError(
+            llvm::inconvertibleErrorCode(),
+            "--pgo-kind=sample requires --pgo-sample-use");
+    } else {
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "unknown PGO kind '%s'", pgoKind.c_str());
+    }
+  }
   options.Iface = getValue(parsed, OPT_iface).str();
   options.Pgo = getValue(parsed, OPT_pgo).str();
   options.NewCommand = getValue(parsed, OPT_new_command).str();
@@ -166,7 +186,11 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
       options.Packages.push_back(llvm::StringRef(arg->getValue()).str());
       break;
     case OPT_D:
+    case OPT_c_define:
       options.CDefines.push_back(llvm::StringRef(arg->getValue()).str());
+      break;
+    case OPT_c_include:
+      options.CIncludePaths.push_back(llvm::StringRef(arg->getValue()).str());
       break;
     case OPT_l:
       options.LinkLibraries.push_back(llvm::StringRef(arg->getValue()).str());

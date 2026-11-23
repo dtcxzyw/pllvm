@@ -182,3 +182,70 @@ def test_git_revision_resolves_tags_and_branches(tmp_path):
 
     assert cli.git_revision(str(repo), "v1") == commit
     assert cli.git_revision(str(repo), "stable") == commit
+
+
+def test_manifest_accepts_documented_fields(tmp_path):
+    manifest = tmp_path / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"fields\"\nversion = \"0.1.0\"\n"
+        "[c]\nsystem-include-dirs = [\"/usr/include\"]\n"
+        "standard = \"c11\"\n"
+        "[codegen]\ndefault-nounwind = true\ndefault-noundef = true\n"
+        "default-fast-math = [\"nnan\", \"ninf\"]\n"
+        "[build]\nscript = \"tools/build.py\"\n"
+        "[profile.fast]\ninherits = \"release\"\n"
+        "debug = \"line-tables\"\nsplit-debuginfo = \"packed\"\n"
+        "debug-info-format = \"dwarf\"\n"
+    )
+    document = cli.load_manifest(manifest)
+    cli.validate_manifest(document, tmp_path)
+
+
+def test_manifest_rejects_empty_and_conflicting_tables(tmp_path):
+    manifest = tmp_path / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"bad\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nfoo = {}\n"
+    )
+    document = cli.load_manifest(manifest)
+    try:
+        cli.validate_manifest(document, tmp_path)
+    except SystemExit as error:
+        assert "empty" in str(error)
+    else:
+        raise AssertionError("empty dependency was accepted")
+
+    manifest.write_text(
+        "[package]\nname = \"bad\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nfoo = { path = \"../foo\", rev = \"a\" }\n"
+    )
+    document = cli.load_manifest(manifest)
+    try:
+        cli.validate_manifest(document, tmp_path)
+    except SystemExit as error:
+        assert "path dependency" in str(error)
+    else:
+        raise AssertionError("path dependency with revision was accepted")
+
+
+def test_add_git_tag_branch_and_update_selection(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["new", "app", "--bin"]) == 0
+    root = tmp_path / "app"
+    monkeypatch.chdir(root)
+    assert cli.main(["add", "tagged", "--git", "https://example/x",
+                     "--tag", "v1"]) == 0
+    assert "tag = \"v1\"" in (root / "pllvm.toml").read_text()
+    try:
+        cli.main(["add", "bad", "--git", "https://example/x",
+                  "--tag", "v1", "--branch", "main"])
+    except SystemExit as error:
+        assert "mutually exclusive" in str(error)
+    else:
+        raise AssertionError("conflicting references were accepted")
+
+    calls = []
+    monkeypatch.setattr(cli, "git_revision",
+                        lambda url, reference: calls.append(reference) or "a" * 40)
+    assert cli.main(["update", "tagged"]) == 0
+    assert calls[-1] == "v1"

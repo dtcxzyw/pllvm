@@ -195,14 +195,24 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
             continue
         if not isinstance(spec, dict):
             raise SystemExit(f"pllvm: dependency '{dep}' must be a string or table")
+        if not spec:
+            raise SystemExit(f"pllvm: dependency '{dep}' is empty")
         if "path" in spec and "git" not in spec:
-            pass
+            if not str(spec.get("path", "")).strip():
+                raise SystemExit(
+                    f"pllvm: dependency '{dep}' has an empty path")
+            if any(key in spec for key in ("rev", "tag", "branch")):
+                raise SystemExit(
+                    f"pllvm: path dependency '{dep}' cannot pin a git revision")
         if "git" in spec:
             references = [key for key in ("rev", "tag", "branch")
                           if key in spec]
             if len(references) > 1:
                 raise SystemExit(
                     f"pllvm: dependency '{dep}' specifies multiple references")
+            if not str(spec.get("git", "")).strip():
+                raise SystemExit(
+                    f"pllvm: dependency '{dep}' has an empty git URL")
     codegen = document.get("codegen", {})
     if isinstance(codegen, dict):
         for key in ("target-cpu", "tune-cpu"):
@@ -214,9 +224,61 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
                 raise SystemExit(
                     "pllvm: [codegen].target-features must be a string or list"
                 )
+        for key in ("default-nounwind", "default-noundef"):
+            if key in codegen and not isinstance(codegen[key], bool):
+                raise SystemExit(f"pllvm: [codegen].{key} must be a boolean")
+        if "default-fast-math" in codegen:
+            value = codegen["default-fast-math"]
+            if not isinstance(value, (str, list)):
+                raise SystemExit(
+                    "pllvm: [codegen].default-fast-math must be a string or list"
+                )
+    c_config = document.get("c", {})
+    if c_config is not None:
+        if not isinstance(c_config, dict):
+            raise SystemExit("pllvm: [c] must be a table")
+        for key in ("include-dirs", "system-include-dirs", "defines"):
+            value = c_config.get(key, [])
+            if not isinstance(value, list):
+                raise SystemExit(f"pllvm: [c].{key} must be an array")
+        if "standard" in c_config and not isinstance(c_config["standard"], str):
+            raise SystemExit("pllvm: [c].standard must be a string")
+    build = document.get("build", {})
+    if build is not None:
+        if not isinstance(build, dict):
+            raise SystemExit("pllvm: [build] must be a table")
+        if "script" in build and not isinstance(build["script"], str):
+            raise SystemExit("pllvm: [build].script must be a string")
     profile = document.get("profile", {})
     if profile and not isinstance(profile, dict):
         raise SystemExit("pllvm: [profile] must be a table")
+    if isinstance(profile, dict):
+        for profile_name, table in profile.items():
+            if not isinstance(table, dict):
+                raise SystemExit(
+                    f"pllvm: profile '{profile_name}' must be a table")
+            debug = table.get("debug")
+            if debug is not None and not isinstance(debug, (bool, str)):
+                raise SystemExit(
+                    f"pllvm: [profile.{profile_name}].debug must be a "
+                    "boolean or string")
+            if isinstance(debug, str) and debug not in (
+                    "full", "line-tables", "line-tables-only"):
+                raise SystemExit(
+                    f"pllvm: [profile.{profile_name}].debug value '{debug}' "
+                    "is not supported")
+            split = table.get("split-debuginfo")
+            if split is not None and str(split) not in ("off", "packed",
+                                                        "unpacked"):
+                raise SystemExit(
+                    f"pllvm: [profile.{profile_name}].split-debuginfo must be "
+                    "off, packed, or unpacked")
+            info_format = table.get("debug-info-format")
+            if info_format is not None and str(info_format) not in (
+                    "dwarf", "codeview"):
+                raise SystemExit(
+                    f"pllvm: [profile.{profile_name}].debug-info-format must "
+                    "be dwarf or codeview")
 
 
 def dependency_flags(document: tomlkit.TOMLDocument, root: Path,
@@ -495,12 +557,25 @@ def _build_package(args: argparse.Namespace, state: BuildState,
             flags.extend(["--target-features", str(features)])
         if codegen.get("tune-cpu"):
             flags.extend(["--tune-cpu", str(codegen["tune-cpu"])])
+        if codegen.get("default-nounwind"):
+            flags.append("--default-nounwind")
+        if codegen.get("default-noundef"):
+            flags.append("--default-noundef")
+        if codegen.get("default-fast-math"):
+            value = codegen["default-fast-math"]
+            if isinstance(value, list):
+                value = ",".join(str(flag) for flag in value)
+            flags.extend(["--default-fast-math", str(value)])
     c_config = document.get("c", {})
     if isinstance(c_config, dict):
         for directory in c_config.get("include-dirs", []):
             flags.extend(["-I", str(directory)])
+        for directory in c_config.get("system-include-dirs", []):
+            flags.extend(["-isystem", str(directory)])
         for define in c_config.get("defines", []):
             flags.extend(["-D", str(define)])
+        if c_config.get("standard"):
+            flags.extend(["--std", str(c_config["standard"])])
     flags.extend(["--cfg", f"profile={profile}"])
     profile_cfgs = profile_config.get("cfg", {})
     if isinstance(profile_cfgs, dict):
@@ -511,8 +586,16 @@ def _build_package(args: argparse.Namespace, state: BuildState,
         flags.append(f"-O{opt_level}")
     elif args.release:
         flags.append("-O2")
-    if profile_config.get("debug"):
+    debug = profile_config.get("debug")
+    if debug is True or debug in ("full", True):
         flags.append("-g")
+    elif debug in ("line-tables", "line-tables-only"):
+        flags.append("-gline-tables-only")
+    split_debug = profile_config.get("split-debuginfo")
+    if split_debug and str(split_debug) != "off":
+        flags.append("--split-dwarf")
+    if str(profile_config.get("debug-info-format", "dwarf")) == "codeview":
+        flags.append("-gcodeview")
     if profile_config.get("lto"):
         flags.extend(["--lto", str(profile_config["lto"])])
     if profile_config.get("strip"):
@@ -539,7 +622,11 @@ def _build_package(args: argparse.Namespace, state: BuildState,
         flags.extend(["--target", args.target])
     cache_dir = output_dir / "cache"
     flags.extend(["--cache-dir", str(cache_dir)])
-    build_script = root / "build.py"
+    build_config = document.get("build", {})
+    script_name = "build.py"
+    if isinstance(build_config, dict) and build_config.get("script"):
+        script_name = str(build_config["script"])
+    build_script = root / script_name
     if build_script.exists():
         print(f"running build script {build_script}")
         environment = dict(os.environ)
@@ -628,10 +715,16 @@ def _build_package(args: argparse.Namespace, state: BuildState,
         built[name] = output
         headers[name] = header
     if built:
+        metadata = {
+            "targets": {name: str(path) for name, path in built.items()},
+            "headers": {name: str(path) for name, path in headers.items()},
+        }
+        if profile_config.get("pgo-output"):
+            metadata["pgo-output"] = str(profile_config["pgo-output"])
+        if profile_config.get("pgo-profile"):
+            metadata["pgo-profile"] = str(profile_config["pgo-profile"])
         (output_dir / "build.json").write_text(
-            json.dumps({"targets": {name: str(path) for name, path in built.items()},
-                        "headers": {name: str(path) for name, path in headers.items()}},
-                       indent=2)
+            json.dumps(metadata, indent=2)
         )
     return 0
 
@@ -677,16 +770,35 @@ def command_add(args: argparse.Namespace) -> int:
     manifest_path = find_manifest(Path.cwd())
     document = load_manifest(manifest_path)
     dependencies = document.setdefault("dependencies", tomlkit.table())
-    if args.path:
+    references = [key for key in ("rev", "tag", "branch")
+                  if getattr(args, key, None)]
+    if len(references) > 1:
+        raise SystemExit(
+            "pllvm: --rev, --tag, and --branch are mutually exclusive")
+    if args.path and args.git:
+        table = tomlkit.inline_table()
+        table["git"] = args.git
+        table["path"] = args.path
+        for key in references:
+            table[key] = getattr(args, key)
+        dependencies[args.name] = table
+    elif args.path:
+        if references:
+            raise SystemExit(
+                "pllvm: a path dependency cannot specify a git reference")
         dependencies[args.name] = {"path": args.path}
     elif args.git:
         table = tomlkit.inline_table()
         table["git"] = args.git
-        if args.rev:
-            table["rev"] = args.rev
+        for key in references:
+            table[key] = getattr(args, key)
         dependencies[args.name] = table
     else:
+        if references:
+            raise SystemExit(
+                "pllvm: --rev, --tag, and --branch require --git")
         dependencies[args.name] = args.version or "*"
+    validate_manifest(document, manifest_path.parent)
     save_manifest(manifest_path, document)
     print(f"added dependency '{args.name}'")
     return 0
@@ -741,12 +853,15 @@ def command_vendor(args: argparse.Namespace) -> int:
                 shutil.copytree(source, target)
                 print(f"vendored {name} from {source}")
             elif isinstance(spec, dict) and "git" in spec:
-                ensure_git_dependency(str(name), spec, root, False)
+                ensure_git_dependency(
+                    str(name), spec, root,
+                    bool(getattr(args, "offline", False)))
                 print(f"vendored {name} from {spec['git']}")
     return command_lock(args)
 
 
 def command_lock(args: argparse.Namespace, refresh: bool = False) -> int:
+    update_name = getattr(args, "update_name", None)
     manifest_path = find_manifest(Path.cwd())
     root = manifest_path.parent
     document = load_manifest(manifest_path)
@@ -766,7 +881,9 @@ def command_lock(args: argparse.Namespace, refresh: bool = False) -> int:
                 for key in ("rev", "tag", "branch"):
                     if key in spec:
                         entry[key] = str(spec[key])
-                commit = None if refresh else old_commits.get(str(name))
+                refresh_this = refresh and (not update_name or
+                                             str(name) == update_name)
+                commit = None if refresh_this else old_commits.get(str(name))
                 if commit is None:
                     if offline:
                         raise SystemExit(
@@ -802,6 +919,11 @@ def command_fetch(args: argparse.Namespace) -> int:
     return command_lock(args)
 
 
+def command_update(args: argparse.Namespace) -> int:
+    args.update_name = args.name
+    return command_lock(args, refresh=True)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pllvm")
     subcommands = parser.add_subparsers(dest="command", required=True)
@@ -831,6 +953,8 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("--path")
     add.add_argument("--git")
     add.add_argument("--rev")
+    add.add_argument("--tag")
+    add.add_argument("--branch")
     add.set_defaults(func=command_add)
     remove = subcommands.add_parser("remove", help="remove a dependency")
     remove.add_argument("name")
@@ -840,13 +964,15 @@ def build_parser() -> argparse.ArgumentParser:
     clean = subcommands.add_parser("clean", help="remove build artifacts")
     clean.set_defaults(func=command_clean)
     vendor = subcommands.add_parser("vendor", help="vendor dependencies")
+    vendor.add_argument("--offline", action="store_true")
     vendor.set_defaults(func=command_vendor)
     fetch = subcommands.add_parser("fetch", help="fetch dependencies")
     fetch.add_argument("--offline", action="store_true")
     fetch.set_defaults(func=command_fetch)
     update = subcommands.add_parser("update", help="update the lockfile")
+    update.add_argument("name", nargs="?")
     update.add_argument("--offline", action="store_true")
-    update.set_defaults(func=lambda args: command_lock(args, refresh=True))
+    update.set_defaults(func=command_update)
     return parser
 
 
