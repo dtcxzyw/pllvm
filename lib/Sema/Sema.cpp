@@ -9,6 +9,7 @@
 #include "pllvm/Parse/ConstantSyntax.h"
 #include "pllvm/Parse/InstructionParser.h"
 #include "pllvm/Parse/Parser.h"
+#include "pllvm/Parse/TypeParser.h"
 #include "pllvm/Support/Config.h"
 #include "pllvm/Support/Mangling.h"
 #include "pllvm/Support/Version.h"
@@ -29,6 +30,7 @@
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/FloatingPointMode.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
@@ -43,6 +45,7 @@
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Signals.h"
 #include "llvm/Support/TargetSelect.h"
 
 #include <algorithm>
@@ -513,7 +516,8 @@ unsigned getPredicate(llvm::StringRef name);
 
 struct Sema::Impl : codegen::CImportHooks,
                     meta::InterpreterHost,
-                    InstructionParserHost {
+                    InstructionParserHost,
+                    TypeParserHost {
   SourceManager &SourceManagerRef;
   ParsedFile &Parsed;
   DiagnosticEngine &Diagnostics;
@@ -890,7 +894,12 @@ struct Sema::Impl : codegen::CImportHooks,
                         semir::BlockId block);
 
   semir::TypeId parseType(Cursor &cursor, unsigned depth = 0);
-  semir::TypeId parseTypeAtom(Cursor &cursor, unsigned depth);
+  semir::TypeId lookupNamedType(llvm::StringRef name,
+                                TokenIndex location) override;
+  semir::TypeId lookupTypeBinding(llvm::StringRef name) override;
+  bool lookupMetaInteger(llvm::StringRef name, uint64_t &value) override;
+  void reportTypeError(DiagnosticID id, TokenIndex location,
+                       llvm::ArrayRef<std::string> args) override;
   semir::ConstantId parseConstant(semir::TypeId type, Cursor &cursor,
                                   unsigned depth = 0);
   semir::ConstantId lowerConstant(const ConstantSyntax &syntax,
@@ -900,6 +909,10 @@ struct Sema::Impl : codegen::CImportHooks,
   parseTypedConstant(Cursor &cursor, unsigned depth = 0);
   semir::ValueId parseValue(semir::TypeId type, Cursor &cursor,
                             unsigned depth = 0);
+  semir::MetadataId parseMetadataOperand(Cursor &cursor, unsigned depth = 0);
+  bool parseMetadataAttachment(
+      Cursor &cursor,
+      llvm::SmallVectorImpl<semir::MetadataAttachment> &attachments);
   std::pair<semir::TypeId, semir::ValueId> parseTypedValue(Cursor &cursor,
                                                            unsigned depth = 0);
   semir::ValueId makeConstantValue(semir::TypeId type,
@@ -2816,23 +2829,38 @@ void Sema::Impl::parseGlobal(NodeId node) {
   }
 
   bool isThreadLocal = false;
+  semir::TLSModel tlsModel = semir::TLSModel::GeneralDynamic;
   while (cursor.atKeyword("thread_local")) {
     isThreadLocal = true;
     cursor.advance();
     if (cursor.at(TokenKind::LParen)) {
-      unsigned depth = 0;
-      do {
-        if (cursor.at(TokenKind::LParen))
-          ++depth;
-        else if (cursor.at(TokenKind::RParen))
-          --depth;
+      cursor.advance();
+      if (cursor.atKeyword("localdynamic"))
+        tlsModel = semir::TLSModel::LocalDynamic;
+      else if (cursor.atKeyword("initialexec"))
+        tlsModel = semir::TLSModel::InitialExec;
+      else if (cursor.atKeyword("localexec"))
+        tlsModel = semir::TLSModel::LocalExec;
+      else
+        tlsModel = semir::TLSModel::GeneralDynamic;
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RParen))
         cursor.advance();
-      } while (!cursor.atEnd() && depth != 0);
+      cursor.consume(TokenKind::RParen);
     }
   }
-  while (cursor.atKeyword("unnamed_addr") ||
-         cursor.atKeyword("local_unnamed_addr"))
+  uint8_t unnamedAddr = 0;
+  if (cursor.atKeyword("unnamed_addr")) {
+    unnamedAddr = 1;
     cursor.advance();
+  } else if (cursor.atKeyword("local_unnamed_addr")) {
+    unnamedAddr = 2;
+    cursor.advance();
+  }
+  bool externallyInitialized = false;
+  while (cursor.atKeyword("externally_initialized")) {
+    externallyInitialized = true;
+    cursor.advance();
+  }
 
   unsigned addressSpace = 0;
   if (cursor.atKeyword("addrspace")) {
@@ -2891,7 +2919,11 @@ void Sema::Impl::parseGlobal(NodeId node) {
   global.IsConstant = isConstant;
   global.IsDeclaration = isDeclaration;
   global.IsThreadLocal = isThreadLocal;
+  global.TLS = tlsModel;
   global.AddressSpace = addressSpace;
+  global.DsoLocal = dsoLocal;
+  global.ExternallyInitialized = externallyInitialized;
+  global.UnnamedAddr = unnamedAddr;
 
   while (!cursor.atEnd()) {
     if (cursor.at(TokenKind::AttrGroup) || cursor.at(TokenKind::String) ||
@@ -2924,6 +2956,8 @@ void Sema::Impl::parseGlobal(NodeId node) {
           global.Comdat = Module.Names.add(stripSigil(cursor.spelling()));
           cursor.advance();
         }
+      } else if (cursor.at(TokenKind::MetadataName)) {
+        parseMetadataAttachment(cursor, global.MetadataAttachments);
       } else {
         cursor.advance();
       }
@@ -3146,9 +3180,19 @@ Sema::Impl::importType(const semir::Module &source, semir::TypeId type,
   case semir::TypeKind::Metadata:
     result = Module.MetadataType;
     break;
-  case semir::TypeKind::TargetExt:
-    result = Module.Types.add(record);
+  case semir::TypeKind::TargetExt: {
+    llvm::SmallVector<semir::TypeId, 0> parameters;
+    for (semir::TypeId parameter :
+         source.Types.getTypeList(record.Data1, record.Data2))
+      parameters.push_back(importType(source, parameter, cache));
+    llvm::SmallVector<uint32_t, 0> integers;
+    for (uint32_t value : source.Types.getTargetExtIntegers(type))
+      integers.push_back(value);
+    result = Module.Types.addTargetExt(
+        Module.Names.add(source.Names.get(semir::NameId(record.Data0))),
+        parameters, integers);
     break;
+  }
   }
   cache[type.getRawEncoding()] = result;
   return result;
@@ -4086,7 +4130,18 @@ std::string Sema::Impl::typeMangling(semir::TypeId type) const {
     return "m";
   case semir::TypeKind::TargetExt: {
     llvm::StringRef name = Module.Names.get(semir::NameId(record.Data0));
-    return "e" + std::to_string(name.size()) + "_" + name.str();
+    std::string result = "e" + std::to_string(name.size()) + "_" + name.str();
+    result += "_" + std::to_string(record.Data2);
+    for (semir::TypeId parameter :
+         Module.Types.getTypeList(record.Data1, record.Data2)) {
+      result += "_";
+      result += typeMangling(parameter);
+    }
+    llvm::ArrayRef<uint32_t> integers = Module.Types.getTargetExtIntegers(type);
+    result += "_" + std::to_string(integers.size());
+    for (uint32_t value : integers)
+      result += "_" + std::to_string(value);
+    return result;
   }
   }
   return "v";
@@ -5562,54 +5617,257 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(Cursor &cursor) {
     attr.Name = Module.Names.add(text);
     return Module.Attributes.add(attr);
   }
-  if (cursor.atKeyword("align")) {
-    cursor.advance();
+  if (!cursor.at(TokenKind::Identifier) && !cursor.at(TokenKind::AttrGroup))
+    return {};
+  std::string name = cursor.spelling().str();
+  cursor.advance();
+  semir::Attribute attr;
+  attr.Kind = semir::AttributeKind::Enum;
+  attr.Name = Module.Names.add(name);
+  auto parseUnsigned = [&]() -> uint64_t {
     uint64_t value = 0;
-    cursor.spelling().getAsInteger(10, value);
+    if (cursor.at(TokenKind::Integer))
+      cursor.spelling().getAsInteger(10, value);
     cursor.advance();
-    semir::Attribute attr;
-    attr.Kind = semir::AttributeKind::Integer;
-    attr.Name = Module.Names.add("align");
-    attr.Value = value;
-    return Module.Attributes.add(attr);
-  }
-  if (cursor.at(TokenKind::Identifier) || cursor.at(TokenKind::AttrGroup)) {
-    std::string name = cursor.spelling().str();
+    return value;
+  };
+  auto parseUnsignedList = [&]() {
+    llvm::SmallVector<uint64_t, 0> values;
+    while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
+      if (cursor.at(TokenKind::Integer))
+        values.push_back(parseUnsigned());
+      else
+        cursor.advance();
+      if (!cursor.consume(TokenKind::Comma))
+        break;
+    }
+    return values;
+  };
+  if (cursor.at(TokenKind::LParen)) {
     cursor.advance();
-    semir::Attribute attr;
-    attr.Kind = semir::AttributeKind::Enum;
-    attr.Name = Module.Names.add(name);
-    if (cursor.at(TokenKind::LParen)) {
-      cursor.advance();
+    if (name == "memory") {
+      attr.Kind = semir::AttributeKind::Memory;
+      // Two bits per location in IRMemLocation order: argmem,
+      // inaccessiblemem, errnomem, other, target_mem0, target_mem1.
+      constexpr unsigned LocationCount = 6;
+      uint32_t effects = 0;
+      auto parseModRef = [&](llvm::StringRef text, uint32_t &info) -> bool {
+        info = llvm::StringSwitch<uint32_t>(text)
+                   .Case("none", 0)
+                   .Case("read", 1)
+                   .Case("write", 2)
+                   .Case("readwrite", 3)
+                   .Default(4);
+        return info != 4;
+      };
+      auto setLocation = [&](unsigned location, uint32_t info) {
+        effects &= ~(3u << (location * 2));
+        effects |= info << (location * 2);
+      };
+      auto parseLocation = [&](llvm::StringRef text,
+                               unsigned &location) -> bool {
+        if (text == "argmem")
+          location = 0;
+        else if (text == "inaccessiblemem")
+          location = 1;
+        else if (text == "errnomem")
+          location = 2;
+        else if (text == "othermem")
+          location = 3;
+        else if (text == "target_mem0")
+          location = 4;
+        else if (text == "target_mem1")
+          location = 5;
+        else
+          return false;
+        return true;
+      };
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
+        std::string key = cursor.spelling().str();
+        cursor.advance();
+        uint32_t info = 0;
+        unsigned location = 0;
+        if (parseModRef(key, info)) {
+          for (unsigned i = 0; i != LocationCount; ++i)
+            if ((effects & (3u << (i * 2))) == 0)
+              setLocation(i, info);
+        } else if (parseLocation(key, location) &&
+                   cursor.consume(TokenKind::Colon)) {
+          std::string access = cursor.spelling().str();
+          cursor.advance();
+          if (!parseModRef(access, info))
+            info = 3;
+          setLocation(location, info);
+        }
+        cursor.consume(TokenKind::Comma);
+      }
+      attr.Data0 = effects;
+    } else if (name == "captures") {
+      attr.Kind = semir::AttributeKind::Captures;
+      uint32_t other = 0;
+      uint32_t ret = 0;
+      bool inRet = false;
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
+        std::string component = cursor.spelling().str();
+        cursor.advance();
+        if (component == "ret" && cursor.consume(TokenKind::Colon)) {
+          inRet = true;
+          continue;
+        }
+        uint32_t bits = 0;
+        if (component == "none")
+          bits = 0;
+        else if (component == "address")
+          bits = 2;
+        else if (component == "address_is_null")
+          bits = 1;
+        else if (component == "provenance")
+          bits = 8;
+        else if (component == "read_provenance")
+          bits = 4;
+        else if (component == "all")
+          bits = 10;
+        if (inRet)
+          ret |= bits;
+        else
+          other |= bits;
+        cursor.consume(TokenKind::Comma);
+      }
+      attr.Data0 = (other << 4) | ret;
+    } else if (name == "allocsize") {
+      attr.Kind = semir::AttributeKind::AllocSize;
+      llvm::SmallVector<uint64_t, 0> values = parseUnsignedList();
+      if (!values.empty())
+        attr.Value = values[0];
+      if (values.size() > 1)
+        attr.Values.push_back(values[1]);
+    } else if (name == "vscale_range") {
+      attr.Kind = semir::AttributeKind::VScaleRange;
+      llvm::SmallVector<uint64_t, 0> values = parseUnsignedList();
+      if (!values.empty())
+        attr.Value = values[0];
+      if (values.size() > 1)
+        attr.Values.push_back(values[1]);
+    } else if (name == "range") {
+      attr.Kind = semir::AttributeKind::Range;
+      if (isTypeStart(cursor.peek()))
+        attr.Type = parseType(cursor);
+      std::string payload;
+      bool pendingSign = false;
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
+        TokenKind kind = cursor.peek().Kind;
+        if (kind == TokenKind::Comma) {
+          cursor.advance();
+          continue;
+        }
+        if (kind == TokenKind::Minus || kind == TokenKind::Plus) {
+          payload += cursor.spelling().str();
+          pendingSign = true;
+          cursor.advance();
+          continue;
+        }
+        if (!payload.empty() && !pendingSign)
+          payload += ' ';
+        payload += cursor.spelling().str();
+        pendingSign = false;
+        cursor.advance();
+      }
+      attr.Text = Module.Names.add(payload);
+    } else if (name == "allockind") {
+      attr.Kind = semir::AttributeKind::AllocKind;
+      std::string payload;
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
+        if (!payload.empty())
+          payload += ' ';
+        if (cursor.at(TokenKind::String))
+          payload += unquote(cursor.spelling());
+        else
+          payload += cursor.spelling().str();
+        cursor.advance();
+      }
+      attr.Text = Module.Names.add(payload);
+    } else if (name == "nofpclass") {
+      attr.Kind = semir::AttributeKind::NoFPClass;
+      uint32_t mask = 0;
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
+        llvm::StringRef component = cursor.spelling();
+        uint32_t bits = llvm::StringSwitch<uint32_t>(component)
+                            .Case("snan", llvm::fcSNan)
+                            .Case("qnan", llvm::fcQNan)
+                            .Case("nan", llvm::fcNan)
+                            .Case("ninf", llvm::fcNegInf)
+                            .Case("nnorm", llvm::fcNegNormal)
+                            .Case("nsub", llvm::fcNegSubnormal)
+                            .Case("nzero", llvm::fcNegZero)
+                            .Case("pzero", llvm::fcPosZero)
+                            .Case("psub", llvm::fcPosSubnormal)
+                            .Case("pnorm", llvm::fcPosNormal)
+                            .Case("pinf", llvm::fcPosInf)
+                            .Case("inf", llvm::fcInf)
+                            .Case("norm", llvm::fcNormal)
+                            .Case("sub", llvm::fcSubnormal)
+                            .Case("zero", llvm::fcZero)
+                            .Case("all", llvm::fcAllFlags)
+                            .Default(0);
+        mask |= bits;
+        cursor.advance();
+      }
+      attr.Data0 = mask;
+    } else if (name == "align") {
+      attr.Kind = semir::AttributeKind::Alignment;
+      attr.Value = parseUnsigned();
+    } else if (name == "alignstack") {
+      attr.Kind = semir::AttributeKind::StackAlignment;
+      attr.Value = parseUnsigned();
+    } else if (name == "dereferenceable") {
+      attr.Kind = semir::AttributeKind::Dereferenceable;
+      attr.Value = parseUnsigned();
+    } else if (name == "dereferenceable_or_null") {
+      attr.Kind = semir::AttributeKind::DereferenceableOrNull;
+      attr.Value = parseUnsigned();
+    } else if (name == "byval" || name == "byref" || name == "sret" ||
+               name == "preallocated" || name == "inalloca") {
+      attr.Kind = name == "byval"      ? semir::AttributeKind::ByVal
+                  : name == "byref"    ? semir::AttributeKind::ByRef
+                  : name == "sret"     ? semir::AttributeKind::StructRet
+                  : name == "inalloca" ? semir::AttributeKind::InAlloca
+                                       : semir::AttributeKind::Preallocated;
       if (isTypeStart(cursor.peek())) {
         attr.Type = parseType(cursor);
-        attr.Kind = semir::AttributeKind::Type;
+        attr.Types.push_back(attr.Type);
       }
-      if (cursor.at(TokenKind::Integer)) {
-        uint64_t value = 0;
-        cursor.spelling().getAsInteger(10, value);
-        attr.Value = value;
-        attr.Kind = semir::AttributeKind::Integer;
-        cursor.advance();
-      }
-      while (!cursor.atEnd() && !cursor.at(TokenKind::RParen))
-        cursor.advance();
-      cursor.consume(TokenKind::RParen);
-    } else if (cursor.consume(TokenKind::Equal)) {
-      if (cursor.at(TokenKind::String)) {
-        std::string value = unquote(cursor.spelling());
-        attr.Kind = semir::AttributeKind::String;
-        attr.Name = Module.Names.add(name + "=" + value);
-        cursor.advance();
-      } else if (cursor.at(TokenKind::Integer)) {
-        cursor.spelling().getAsInteger(10, attr.Value);
-        attr.Kind = semir::AttributeKind::Integer;
+      // Optional trailing alignment operand.
+      if (cursor.consume(TokenKind::Comma))
+        attr.Value = parseUnsigned();
+    } else {
+      // Preserve unknown parenthesized payloads instead of silently dropping
+      // them. Known LLVM attributes use the structured kinds above.
+      std::string payload;
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
+        if (!payload.empty())
+          payload += ' ';
+        payload += cursor.spelling().str();
         cursor.advance();
       }
+      attr.Kind = semir::AttributeKind::String;
+      attr.Name = Module.Names.add(name + "=" + payload);
     }
+    cursor.consume(TokenKind::RParen);
     return Module.Attributes.add(attr);
   }
-  return {};
+  if (cursor.consume(TokenKind::Equal)) {
+    if (cursor.at(TokenKind::String)) {
+      std::string value = unquote(cursor.spelling());
+      attr.Kind = semir::AttributeKind::String;
+      attr.Name = Module.Names.add(name + "=" + value);
+      cursor.advance();
+    } else if (cursor.at(TokenKind::Integer)) {
+      cursor.spelling().getAsInteger(10, attr.Value);
+      attr.Kind = semir::AttributeKind::Integer;
+      cursor.advance();
+    }
+  }
+  return Module.Attributes.add(attr);
 }
 
 void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
@@ -5630,30 +5888,50 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
 
   semir::CallingConv cc = semir::CallingConv::C;
   while (!cursor.atEnd()) {
-    if (cursor.atKeyword("ccc")) {
-      cc = semir::CallingConv::C;
-      cursor.advance();
-    } else if (cursor.atKeyword("fastcc")) {
-      cc = semir::CallingConv::Fast;
-      cursor.advance();
-    } else if (cursor.atKeyword("coldcc")) {
-      cc = semir::CallingConv::Cold;
-      cursor.advance();
-    } else if (cursor.atKeyword("swiftcc")) {
-      cc = semir::CallingConv::Swift;
-      cursor.advance();
-    } else if (cursor.atKeyword("tailcc")) {
-      cc = semir::CallingConv::Tail;
-      cursor.advance();
-    } else if (cursor.atKeyword("cc")) {
+    llvm::StringRef convention = cursor.spelling();
+    if (convention == "cc") {
       cursor.advance();
       uint64_t value = 0;
       cursor.spelling().getAsInteger(10, value);
       cc = static_cast<semir::CallingConv>(value);
       cursor.advance();
-    } else {
-      break;
+      continue;
     }
+    auto named = llvm::StringSwitch<std::optional<unsigned>>(convention)
+                     .Case("ccc", 0)
+                     .Case("fastcc", 8)
+                     .Case("coldcc", 9)
+                     .Case("ghccc", 10)
+                     .Case("anyregcc", 13)
+                     .Case("preserve_mostcc", 14)
+                     .Case("preserve_allcc", 15)
+                     .Case("swiftcc", 16)
+                     .Case("cxx_fast_tlscc", 17)
+                     .Case("tailcc", 18)
+                     .Case("cfguard_checkcc", 19)
+                     .Case("swifttailcc", 20)
+                     .Case("preserve_nonecc", 21)
+                     .Case("x86_stdcallcc", 64)
+                     .Case("x86_fastcallcc", 65)
+                     .Case("arm_apcscc", 66)
+                     .Case("arm_aapcscc", 67)
+                     .Case("arm_aapcs_vfpcc", 68)
+                     .Case("msp430_intrcc", 69)
+                     .Case("x86_thiscallcc", 70)
+                     .Case("ptx_kernelcc", 71)
+                     .Case("ptx_devicecc", 72)
+                     .Case("spir_funccc", 75)
+                     .Case("spir_kernelcc", 76)
+                     .Case("intel_ocl_bicc", 77)
+                     .Case("x86_64_sysvcc", 78)
+                     .Case("win64cc", 79)
+                     .Case("x86_vectorcallcc", 80)
+                     .Case("x86_regcallcc", 92)
+                     .Default(std::nullopt);
+    if (!named)
+      break;
+    cc = static_cast<semir::CallingConv>(*named);
+    cursor.advance();
   }
 
   auto consumeAttributeNodes =
@@ -5676,6 +5954,19 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
     }
     return false;
   };
+
+  uint8_t headerUnnamedAddr = 0;
+  while (!cursor.atEnd()) {
+    if (cursor.atKeyword("unnamed_addr")) {
+      headerUnnamedAddr = 1;
+      cursor.advance();
+    } else if (cursor.atKeyword("local_unnamed_addr")) {
+      headerUnnamedAddr = 2;
+      cursor.advance();
+    } else {
+      break;
+    }
+  }
 
   llvm::SmallVector<semir::AttributeId, 0> returnAttrs;
   if (!consumeAttributeNodes(returnAttrs, false)) {
@@ -5854,6 +6145,8 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
   function.CC = cc;
   function.IsDeclaration = !isDefinition;
   function.IsExternal = !isDefinition;
+  function.DsoLocal = dsoLocal;
+  function.UnnamedAddr = headerUnnamedAddr;
   function.ReturnAttributes = std::move(returnAttrs);
   {
     SourceLocation sourceLocation =
@@ -5938,6 +6231,30 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
         stored.Comdat = Module.Names.add(stripSigil(cursor.spelling()));
         cursor.advance();
       }
+      continue;
+    }
+    if (cursor.atKeyword("unnamed_addr")) {
+      stored.UnnamedAddr = 1;
+      cursor.advance();
+      continue;
+    }
+    if (cursor.atKeyword("local_unnamed_addr")) {
+      stored.UnnamedAddr = 2;
+      cursor.advance();
+      continue;
+    }
+    if (cursor.atKeyword("dso_local")) {
+      stored.DsoLocal = true;
+      cursor.advance();
+      continue;
+    }
+    if (cursor.atKeyword("dso_preemptable")) {
+      stored.DsoLocal = false;
+      cursor.advance();
+      continue;
+    }
+    if (cursor.at(TokenKind::MetadataName)) {
+      parseMetadataAttachment(cursor, stored.MetadataAttachments);
       continue;
     }
     if (cursor.atKeyword("gc")) {
@@ -6196,173 +6513,43 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &info) {
 }
 
 semir::TypeId Sema::Impl::parseType(Cursor &cursor, unsigned depth) {
-  if (depth > 256) {
-    error(DiagnosticID::err_unsupported, cursor.getIndex(),
-          {"type nesting is too deep"});
-    return Module.VoidType;
-  }
-  semir::TypeId base = parseTypeAtom(cursor, depth);
-  bool functionTypeStart = cursor.at(TokenKind::LParen) &&
-                           (cursor.peek(1).Kind == TokenKind::RParen ||
-                            cursor.peek(1).Kind == TokenKind::Ellipsis ||
-                            isTypeStart(cursor.peek(1)));
-  if (functionTypeStart &&
-      Module.Types.get(base).Kind != semir::TypeKind::Function) {
-    cursor.advance();
-    llvm::SmallVector<semir::TypeId, 0> params;
-    bool varArg = false;
-    while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
-      if (cursor.at(TokenKind::Ellipsis)) {
-        varArg = true;
-        cursor.advance();
-        break;
-      }
-      params.push_back(parseType(cursor, depth + 1));
-      if (!cursor.consume(TokenKind::Comma))
-        break;
-    }
-    cursor.consume(TokenKind::RParen);
-    return Module.Types.addFunction(base, params, varArg);
-  }
-  return base;
+  TypeParser parser(cursor.getTokens(), Module, *this);
+  TokenIndex next;
+  semir::TypeId type =
+      parser.parse(cursor.getIndex(), cursor.getEnd(), next, depth);
+  cursor.advanceTo(next);
+  return type;
 }
 
-semir::TypeId Sema::Impl::parseTypeAtom(Cursor &cursor, unsigned depth) {
-  if (cursor.atEnd()) {
-    error(DiagnosticID::err_unexpected_eof, cursor.getIndex());
-    return Module.VoidType;
+semir::TypeId Sema::Impl::lookupNamedType(llvm::StringRef name,
+                                          TokenIndex location) {
+  auto it = NamedTypes.find(name.str());
+  if (it == NamedTypes.end()) {
+    reportUnknownType(location, name);
+    return semir::TypeId();
   }
-  TokenIndex start = cursor.getIndex();
-  if (cursor.at(TokenKind::LocalName)) {
-    std::string name = stripSigil(cursor.spelling());
-    cursor.advance();
-    auto it = NamedTypes.find(name);
-    if (it == NamedTypes.end()) {
-      reportUnknownType(start, name);
-      return Module.VoidType;
-    }
-    return it->second;
-  }
-  if (cursor.at(TokenKind::LBracket)) {
-    cursor.advance();
-    uint64_t count = 0;
-    if (cursor.at(TokenKind::MetaName)) {
-      std::string name = stripSigil(cursor.spelling());
-      cursor.advance();
-      if (auto value = getConstValue(name)) {
-        const semir::Constant &constant = Module.Constants.get(*value);
-        if (constant.Kind == semir::ConstantKind::Integer)
-          count = Module.Constants.getInteger(*value).getZExtValue();
-      }
-    } else {
-      cursor.spelling().getAsInteger(10, count);
-      cursor.advance();
-    }
-    cursor.consumeKeyword("x");
-    semir::TypeId element = parseType(cursor, depth + 1);
-    expect(cursor, TokenKind::RBracket, "]");
-    return Module.Types.addArray(element, count);
-  }
-  if (cursor.at(TokenKind::LBrace)) {
-    cursor.advance();
-    llvm::SmallVector<semir::TypeId, 0> fields;
-    while (!cursor.atEnd() && !cursor.at(TokenKind::RBrace)) {
-      fields.push_back(parseType(cursor, depth + 1));
-      if (!cursor.consume(TokenKind::Comma))
-        break;
-    }
-    expect(cursor, TokenKind::RBrace, "}");
-    return Module.Types.addStruct(fields, false, semir::NameId());
-  }
-  if (cursor.at(TokenKind::Less) && cursor.peek(1).Kind == TokenKind::LBrace) {
-    cursor.advance(2);
-    llvm::SmallVector<semir::TypeId, 0> fields;
-    while (!cursor.atEnd() && !cursor.at(TokenKind::RBrace)) {
-      fields.push_back(parseType(cursor, depth + 1));
-      if (!cursor.consume(TokenKind::Comma))
-        break;
-    }
-    expect(cursor, TokenKind::RBrace, "}");
-    expect(cursor, TokenKind::Greater, ">");
-    return Module.Types.addStruct(fields, true, semir::NameId());
-  }
-  if (cursor.at(TokenKind::Less)) {
-    cursor.advance();
-    bool scalable = false;
-    if (cursor.atKeyword("vscale")) {
-      scalable = true;
-      cursor.advance();
-      cursor.consumeKeyword("x");
-    }
-    uint64_t count = 0;
-    cursor.spelling().getAsInteger(10, count);
-    cursor.advance();
-    cursor.consumeKeyword("x");
-    semir::TypeId element = parseType(cursor, depth + 1);
-    expect(cursor, TokenKind::Greater, ">");
-    return Module.Types.addVector(element, count, scalable);
-  }
-  if (cursor.at(TokenKind::Identifier)) {
-    std::string word = cursor.spelling().str();
-    cursor.advance();
-    if (word == "void")
-      return Module.VoidType;
-    if (word == "label")
-      return Module.LabelType;
-    if (word == "token")
-      return Module.TokenType;
-    if (word == "metadata")
-      return Module.MetadataType;
-    if (isIntegerTypeName(word)) {
-      uint64_t bits = 0;
-      llvm::StringRef(word).drop_front().getAsInteger(10, bits);
-      if (bits == 0 || bits > (1u << 23)) {
-        error(DiagnosticID::err_invalid_type, start, {word});
-        bits = 32;
-      }
-      return Module.Types.addInteger(static_cast<unsigned>(bits));
-    }
-    if (isFloatTypeName(word))
-      return Module.Types.addFloat(getFloatKind(word));
-    if (word == "ptr") {
-      unsigned addressSpace = 0;
-      if (cursor.atKeyword("addrspace")) {
-        cursor.advance();
-        if (cursor.consume(TokenKind::LParen)) {
-          uint64_t value = 0;
-          cursor.spelling().getAsInteger(10, value);
-          addressSpace = static_cast<unsigned>(value);
-          cursor.advance();
-          cursor.consume(TokenKind::RParen);
-        }
-      }
-      return Module.Types.addPointer(Module.VoidType, addressSpace);
-    }
-    if (word == "str" || word == "list") {
-      semir::Type type;
-      type.Kind = semir::TypeKind::TargetExt;
-      type.Data0 = Module.Names.add(word).getRawEncoding();
-      return Module.Types.add(type);
-    }
-    if (word == "target") {
-      if (cursor.consume(TokenKind::LParen)) {
-        semir::NameId name = Module.Names.add(parseString(cursor));
-        cursor.consume(TokenKind::RParen);
-        semir::Type type;
-        type.Kind = semir::TypeKind::TargetExt;
-        type.Data0 = name.getRawEncoding();
-        return Module.Types.add(type);
-      }
-    }
-    auto binding = TypeBindings.find(word);
-    if (binding != TypeBindings.end())
-      return binding->second;
-    error(DiagnosticID::err_unknown_type, start, {word});
-    return Module.VoidType;
-  }
-  error(DiagnosticID::err_expected_type, start);
-  cursor.advance();
-  return Module.VoidType;
+  return it->second;
+}
+
+semir::TypeId Sema::Impl::lookupTypeBinding(llvm::StringRef name) {
+  auto it = TypeBindings.find(name.str());
+  return it == TypeBindings.end() ? semir::TypeId() : it->second;
+}
+
+bool Sema::Impl::lookupMetaInteger(llvm::StringRef name, uint64_t &value) {
+  auto constant = getConstValue(name.str());
+  if (!constant)
+    return false;
+  const semir::Constant &record = Module.Constants.get(*constant);
+  if (record.Kind != semir::ConstantKind::Integer)
+    return false;
+  value = Module.Constants.getInteger(*constant).getZExtValue();
+  return true;
+}
+
+void Sema::Impl::reportTypeError(DiagnosticID id, TokenIndex location,
+                                 llvm::ArrayRef<std::string> args) {
+  error(id, location, args);
 }
 
 semir::ConstantId Sema::Impl::parseIntegerConstant(semir::TypeId type,
@@ -6516,13 +6703,80 @@ semir::ConstantId Sema::Impl::lowerConstant(const ConstantSyntax &syntax,
     return Module.Constants.addAggregate(kind, resultType, elements);
   }
   if (syntax.isExpression()) {
-    semir::Opcode opcode = parseOpcode(syntax.Opcode);
+    llvm::StringRef opcodeText = syntax.Opcode;
+    llvm::StringRef opcodeName = opcodeText.split(' ').first;
+    semir::Opcode opcode = parseOpcode(opcodeName);
+    bool supported =
+        llvm::StringSwitch<bool>(opcodeName)
+            .Cases({"add", "sub", "xor"}, true)
+            .Cases({"trunc", "zext", "sext", "fptrunc", "fpext"}, true)
+            .Cases({"fptoui", "fptosi", "uitofp", "sitofp"}, true)
+            .Cases({"ptrtoint", "inttoptr", "bitcast", "addrspacecast"}, true)
+            .Cases({"getelementptr", "shufflevector"}, true)
+            .Cases({"dso_local_equivalent", "no_cfi", "ptrauth"}, true)
+            .Default(false);
+    if (!supported) {
+      error(DiagnosticID::err_unsupported_construct, syntax.Begin,
+            {"constant expression '" + opcodeName.str() + "'"});
+      return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
+    }
     llvm::SmallVector<semir::ConstantId, 0> operands;
     semir::TypeId lastType;
+    semir::TypeId sourceType;
+    unsigned predicate = 0;
+    if (opcode == semir::Opcode::GetElementPtr) {
+      llvm::StringRef rest = opcodeText.drop_front(opcodeName.size()).trim();
+      while (!rest.empty()) {
+        llvm::StringRef word = rest.split(' ').first;
+        rest = rest.drop_front(word.size()).trim();
+        if (word == "inbounds")
+          predicate |= 1;
+      }
+    } else if (opcode == semir::Opcode::ICmp || opcode == semir::Opcode::FCmp) {
+      llvm::StringRef rest = opcodeText.drop_front(opcodeName.size()).trim();
+      if (!rest.empty()) {
+        llvm::StringRef word = rest.split(' ').first;
+        predicate =
+            opcode == semir::Opcode::ICmp
+                ? static_cast<unsigned>(llvm::StringSwitch<unsigned>(word)
+                                            .Case("eq", 0)
+                                            .Case("ne", 1)
+                                            .Case("ugt", 2)
+                                            .Case("uge", 3)
+                                            .Case("ult", 4)
+                                            .Case("ule", 5)
+                                            .Case("sgt", 6)
+                                            .Case("sge", 7)
+                                            .Case("slt", 8)
+                                            .Case("sle", 9)
+                                            .Default(0))
+                : static_cast<unsigned>(llvm::StringSwitch<unsigned>(word)
+                                            .Case("false", 0)
+                                            .Case("oeq", 1)
+                                            .Case("ogt", 2)
+                                            .Case("oge", 3)
+                                            .Case("olt", 4)
+                                            .Case("ole", 5)
+                                            .Case("one", 6)
+                                            .Case("ord", 7)
+                                            .Case("uno", 8)
+                                            .Case("ueq", 9)
+                                            .Case("ugt", 10)
+                                            .Case("uge", 11)
+                                            .Case("ult", 12)
+                                            .Case("ule", 13)
+                                            .Case("une", 14)
+                                            .Case("true", 15)
+                                            .Default(0));
+      }
+    }
     for (const auto &child : syntax.Children) {
       if (!child || child->isType()) {
-        if (child)
+        if (child) {
           lastType = parseSyntaxType(*child);
+          if (!sourceType.isValid())
+            sourceType = lastType;
+        }
         continue;
       }
       semir::TypeId operandType =
@@ -6530,8 +6784,11 @@ semir::ConstantId Sema::Impl::lowerConstant(const ConstantSyntax &syntax,
       operands.push_back(lowerConstant(*child, operandType, depth + 1));
       lastType = semir::TypeId();
     }
-    return Module.Constants.addExpr(type, static_cast<unsigned>(opcode),
-                                    operands);
+    semir::ConstantId result =
+        Module.Constants.addExpr(type, static_cast<unsigned>(opcode), operands);
+    Module.Constants.get(result).Data3 = sourceType.getRawEncoding();
+    Module.Constants.get(result).Data4 = predicate;
+    return result;
   }
 
   TokenIndex start = syntax.Begin;
@@ -6680,8 +6937,189 @@ semir::ValueId Sema::Impl::lookupGlobal(llvm::StringRef name, TokenIndex index,
                                          semir::ConstantKind::Undef, expected));
 }
 
+bool Sema::Impl::parseMetadataAttachment(
+    Cursor &cursor,
+    llvm::SmallVectorImpl<semir::MetadataAttachment> &attachments) {
+  if (!cursor.at(TokenKind::MetadataName))
+    return false;
+  std::string kind = cursor.spelling().str();
+  if (kind.empty() || kind.front() != '!')
+    return false;
+  cursor.advance();
+  if (cursor.atEnd())
+    return false;
+  semir::MetadataId metadata = parseMetadataOperand(cursor);
+  attachments.push_back(
+      {metadata, Module.Names.add(llvm::StringRef(kind).drop_front())});
+  return true;
+}
+
+semir::MetadataId Sema::Impl::parseMetadataOperand(Cursor &cursor,
+                                                   unsigned depth) {
+  if (depth > 256) {
+    error(DiagnosticID::err_unsupported, cursor.getIndex(),
+          {"metadata nesting is too deep"});
+    semir::Metadata node;
+    node.Kind = semir::MetadataKind::Null;
+    return Module.Metadata.add(node);
+  }
+  if (cursor.at(TokenKind::MetadataName)) {
+    std::string name = cursor.spelling().str();
+    TokenIndex location = cursor.getIndex();
+    cursor.advance();
+    if (cursor.at(TokenKind::LParen)) {
+      llvm::StringRef base = llvm::StringRef(name).drop_front();
+      if (base == "DIExpression") {
+        while (!cursor.atEnd() && !cursor.at(TokenKind::RParen))
+          cursor.advance();
+        cursor.consume(TokenKind::RParen);
+        semir::Metadata node;
+        node.Kind = semir::MetadataKind::DIExpression;
+        return Module.Metadata.add(node);
+      }
+      unsigned nesting = 0;
+      do {
+        if (cursor.at(TokenKind::LParen))
+          ++nesting;
+        else if (cursor.at(TokenKind::RParen))
+          --nesting;
+        cursor.advance();
+      } while (!cursor.atEnd() && nesting != 0);
+    }
+    auto found = MetadataDefs.find(name);
+    if (found != MetadataDefs.end())
+      return found->second;
+    semir::Metadata node;
+    node.Kind = semir::MetadataKind::Node;
+    node.Name = Module.Names.add(llvm::StringRef(name).drop_front());
+    (void)location;
+    return Module.Metadata.add(node);
+  }
+  if (cursor.at(TokenKind::Exclaim) &&
+      cursor.peek(1).Kind == TokenKind::LBrace) {
+    cursor.advance(2);
+    llvm::SmallVector<semir::MetadataId, 0> operands;
+    while (!cursor.atEnd() && !cursor.at(TokenKind::RBrace)) {
+      operands.push_back(parseMetadataOperand(cursor, depth + 1));
+      if (!cursor.consume(TokenKind::Comma))
+        break;
+    }
+    cursor.consume(TokenKind::RBrace);
+    semir::Metadata node;
+    node.Kind = semir::MetadataKind::Node;
+    node.Operands.append(operands.begin(), operands.end());
+    return Module.Metadata.add(node);
+  }
+  if (cursor.at(TokenKind::LocalName)) {
+    TokenIndex location = cursor.getIndex();
+    std::string name = stripSigil(cursor.spelling());
+    cursor.advance();
+    semir::ValueId value = lookupValue(name, location, semir::TypeId());
+    semir::Metadata node;
+    node.Kind = semir::MetadataKind::Value;
+    node.Data0 = value.getRawEncoding();
+    return Module.Metadata.add(node);
+  }
+  if (cursor.at(TokenKind::GlobalName)) {
+    semir::Metadata node;
+    node.Kind = semir::MetadataKind::Global;
+    llvm::StringRef name = cursor.spelling();
+    if (name.starts_with("@"))
+      name = name.drop_front();
+    node.Name = Module.Names.add(name);
+    cursor.advance();
+    return Module.Metadata.add(node);
+  }
+  if (cursor.at(TokenKind::String)) {
+    semir::Metadata node;
+    node.Kind = semir::MetadataKind::String;
+    node.Name = Module.Names.add(unquote(cursor.spelling()));
+    cursor.advance();
+    return Module.Metadata.add(node);
+  }
+  if (cursor.atKeyword("null") || cursor.atKeyword("none")) {
+    cursor.advance();
+    semir::Metadata node;
+    node.Kind = semir::MetadataKind::Null;
+    return Module.Metadata.add(node);
+  }
+  if (cursor.atKeyword("true") || cursor.atKeyword("false")) {
+    semir::Metadata node;
+    node.Kind = semir::MetadataKind::Integer;
+    node.Data0 = 1;
+    node.IntValue = cursor.atKeyword("true") ? 1 : 0;
+    cursor.advance();
+    return Module.Metadata.add(node);
+  }
+  if (cursor.at(TokenKind::Identifier) &&
+      isIntegerTypeName(cursor.spelling())) {
+    unsigned width = 32;
+    cursor.spelling().drop_front().getAsInteger(10, width);
+    cursor.advance();
+    if (cursor.at(TokenKind::LocalName)) {
+      TokenIndex location = cursor.getIndex();
+      std::string name = stripSigil(cursor.spelling());
+      cursor.advance();
+      semir::ValueId value = lookupValue(name, location, semir::TypeId());
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::Value;
+      node.Data0 = value.getRawEncoding();
+      return Module.Metadata.add(node);
+    }
+    if (cursor.at(TokenKind::GlobalName)) {
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::Global;
+      llvm::StringRef name = cursor.spelling();
+      if (name.starts_with("@"))
+        name = name.drop_front();
+      node.Name = Module.Names.add(name);
+      cursor.advance();
+      return Module.Metadata.add(node);
+    }
+    semir::Metadata node;
+    node.Kind = semir::MetadataKind::Integer;
+    node.Data0 = width;
+    if (cursor.at(TokenKind::Integer)) {
+      cursor.spelling().getAsInteger(0, node.IntValue);
+      cursor.advance();
+    }
+    return Module.Metadata.add(node);
+  }
+  if (cursor.at(TokenKind::Identifier) && isFloatTypeName(cursor.spelling())) {
+    semir::FloatKind kind = getFloatKind(cursor.spelling());
+    cursor.advance();
+    semir::Metadata node;
+    node.Kind = semir::MetadataKind::Float;
+    node.Data0 = static_cast<uint32_t>(kind);
+    if (cursor.at(TokenKind::Float)) {
+      const llvm::fltSemantics &semantics = getFloatSemantics(kind);
+      llvm::APFloat value(semantics);
+      llvm::Expected<llvm::APFloat::opStatus> status = value.convertFromString(
+          cursor.spelling(), llvm::APFloat::rmNearestTiesToEven);
+      if (status)
+        node.IntValue = value.bitcastToAPInt().getZExtValue();
+      else
+        llvm::consumeError(status.takeError());
+      cursor.advance();
+    }
+    return Module.Metadata.add(node);
+  }
+  cursor.advance();
+  semir::Metadata node;
+  node.Kind = semir::MetadataKind::Null;
+  return Module.Metadata.add(node);
+}
+
 semir::ValueId Sema::Impl::parseValue(semir::TypeId type, Cursor &cursor,
                                       unsigned depth) {
+  if (Module.Types.get(type).Kind == semir::TypeKind::Metadata) {
+    semir::MetadataId metadata = parseMetadataOperand(cursor, depth);
+    semir::Value value;
+    value.Kind = semir::ValueKind::Metadata;
+    value.Type = type;
+    value.Data = metadata.getRawEncoding();
+    return Module.Values.add(value.Kind, value.Type, value.Data);
+  }
   TokenIndex next;
   auto syntax =
       parseValueSyntax(Parsed.Tokens, cursor.getIndex(), cursor.getEnd(), next);
@@ -6790,6 +7228,9 @@ semir::Opcode Sema::Impl::parseOpcode(llvm::StringRef spelling) const {
       .Case("catchret", semir::Opcode::CatchRet)
       .Case("catchswitch", semir::Opcode::CatchSwitch)
       .Case("freeze", semir::Opcode::Freeze)
+      .Case("dso_local_equivalent", semir::Opcode::DsoLocalEquivalent)
+      .Case("no_cfi", semir::Opcode::NoCFI)
+      .Case("ptrauth", semir::Opcode::PtrAuth)
       .Default(semir::Opcode::Unreachable);
 }
 

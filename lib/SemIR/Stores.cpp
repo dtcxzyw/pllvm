@@ -114,6 +114,24 @@ void TypeStore::setStructOpaque(TypeId id, bool opaque) {
     type.Flags &= ~2;
 }
 
+TypeId TypeStore::addTargetExt(NameId name, llvm::ArrayRef<TypeId> types,
+                               llvm::ArrayRef<uint32_t> integers) {
+  uint32_t typeStart = static_cast<uint32_t>(TypeList.size());
+  TypeList.append(types.begin(), types.end());
+  uint32_t integerStart = static_cast<uint32_t>(TargetExtIntegers.size());
+  TargetExtIntegers.append(integers.begin(), integers.end());
+  Type type;
+  type.Kind = TypeKind::TargetExt;
+  type.Data0 = name.getRawEncoding();
+  type.Data1 = typeStart;
+  type.Data2 = static_cast<uint32_t>(types.size());
+  type.Data3 = integerStart;
+  if (integers.size() > 0xffff)
+    llvm_unreachable("target extension integer parameter count overflow");
+  type.Reserved = static_cast<uint16_t>(integers.size());
+  return add(type);
+}
+
 TypeId TypeStore::addFunction(TypeId result, llvm::ArrayRef<TypeId> params,
                               bool varArg) {
   uint32_t start = static_cast<uint32_t>(TypeList.size());
@@ -256,8 +274,13 @@ llvm::StringRef ConstantStore::getInlineAsmConstraints(ConstantId id) const {
 
 llvm::ArrayRef<ConstantId> ConstantStore::getElements(ConstantId id) const {
   const Constant &constant = get(id);
-  return llvm::ArrayRef<ConstantId>(Elements).slice(constant.Data0,
-                                                    constant.Data1);
+  uint32_t start =
+      constant.Kind == ConstantKind::Expr ? constant.Data1 : constant.Data0;
+  uint32_t count =
+      constant.Kind == ConstantKind::Expr ? constant.Data2 : constant.Data1;
+  if (start > Elements.size() || count > Elements.size() - start)
+    return {};
+  return llvm::ArrayRef<ConstantId>(Elements).slice(start, count);
 }
 
 ValueId ValueStore::add(ValueKind kind, TypeId type, uint32_t data) {

@@ -366,7 +366,7 @@ void ParserImpl::parseFunctionHeaderNodes(TokenIndex start,
     parseAttributeRange(parameterRangeStart, paramEnd, false);
     Cursor.advanceTo(paramStart);
     parseTypeNode(TokenIndex(paramEnd.getRawEncoding() + 1));
-    Cursor.advanceTo(paramEnd);
+    Cursor.advanceTo(TokenIndex(paramEnd.getRawEncoding() + 1));
     while (!Cursor.isAtEnd() && !Cursor.at(TokenKind::Comma) &&
            !Cursor.at(TokenKind::RParen))
       Cursor.advance();

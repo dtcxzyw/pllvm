@@ -8,6 +8,7 @@
 #include "llvm/ADT/StringSwitch.h"
 
 #include <algorithm>
+#include <functional>
 #include <string>
 
 namespace pllvm {
@@ -403,6 +404,10 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
       typeNodes.push_back(child);
   size_t typeNodeIndex = 0;
   auto parseInstructionType = [&](Cursor &cursor) -> semir::TypeId {
+    while (typeNodeIndex < typeNodes.size() &&
+           Context.Tree.getEndTokenIndex(typeNodes[typeNodeIndex])
+                   .getRawEncoding() < cursor.getIndex().getRawEncoding())
+      ++typeNodeIndex;
     if (typeNodeIndex < typeNodes.size() &&
         Context.Tree.getTokenIndex(typeNodes[typeNodeIndex]) ==
             cursor.getIndex()) {
@@ -566,6 +571,102 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
   std::string opcodeName = cursor.spelling().str();
   cursor.advance();
 
+  std::function<semir::MetadataId(Cursor &)> parseMetadataValue;
+  parseMetadataValue = [&](Cursor &metadataCursor) -> semir::MetadataId {
+    semir::Module &module = Context.Module;
+    auto simple = [&](semir::MetadataKind kind) {
+      semir::Metadata node;
+      node.Kind = kind;
+      return module.Metadata.add(node);
+    };
+    if (metadataCursor.at(TokenKind::MetadataName)) {
+      std::string name = metadataCursor.spelling().str();
+      metadataCursor.advance();
+      auto found = Context.MetadataDefs.find(name);
+      if (found != Context.MetadataDefs.end())
+        return found->second;
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::Node;
+      return module.Metadata.add(node);
+    }
+    if (metadataCursor.at(TokenKind::Exclaim) &&
+        metadataCursor.peek(1).Kind == TokenKind::LBrace) {
+      metadataCursor.advance(2);
+      llvm::SmallVector<semir::MetadataId, 0> operands;
+      while (!metadataCursor.atEnd() && !metadataCursor.at(TokenKind::RBrace)) {
+        operands.push_back(parseMetadataValue(metadataCursor));
+        if (!metadataCursor.consume(TokenKind::Comma))
+          break;
+      }
+      metadataCursor.consume(TokenKind::RBrace);
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::Node;
+      node.Operands.append(operands.begin(), operands.end());
+      return module.Metadata.add(node);
+    }
+    if (metadataCursor.at(TokenKind::String)) {
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::String;
+      llvm::StringRef text = metadataCursor.spelling();
+      if (text.size() >= 2 && text.front() == '"' && text.back() == '"')
+        text = text.drop_front().drop_back();
+      node.Name = module.Names.add(text);
+      metadataCursor.advance();
+      return module.Metadata.add(node);
+    }
+    if (metadataCursor.at(TokenKind::GlobalName)) {
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::Global;
+      llvm::StringRef name = metadataCursor.spelling();
+      if (name.starts_with("@"))
+        name = name.drop_front();
+      node.Name = module.Names.add(name);
+      metadataCursor.advance();
+      return module.Metadata.add(node);
+    }
+    if (metadataCursor.atKeyword("null")) {
+      metadataCursor.advance();
+      return simple(semir::MetadataKind::Null);
+    }
+    if (metadataCursor.at(TokenKind::Identifier) &&
+        metadataCursor.spelling().starts_with("i")) {
+      unsigned width = 32;
+      metadataCursor.spelling().drop_front().getAsInteger(10, width);
+      metadataCursor.advance();
+      if (metadataCursor.at(TokenKind::LocalName)) {
+        TokenIndex location = metadataCursor.getIndex();
+        std::string name = stripSigil(metadataCursor.spelling()).str();
+        metadataCursor.advance();
+        semir::ValueId value =
+            Context.Host.lookupValue(name, location, semir::TypeId());
+        semir::Metadata node;
+        node.Kind = semir::MetadataKind::Value;
+        node.Data0 = value.getRawEncoding();
+        return module.Metadata.add(node);
+      }
+      if (metadataCursor.at(TokenKind::GlobalName)) {
+        semir::Metadata node;
+        node.Kind = semir::MetadataKind::Global;
+        llvm::StringRef name = metadataCursor.spelling();
+        if (name.starts_with("@"))
+          name = name.drop_front();
+        node.Name = module.Names.add(name);
+        metadataCursor.advance();
+        return module.Metadata.add(node);
+      }
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::Integer;
+      node.Data0 = width;
+      if (metadataCursor.at(TokenKind::Integer)) {
+        metadataCursor.spelling().getAsInteger(0, node.IntValue);
+        metadataCursor.advance();
+      }
+      return module.Metadata.add(node);
+    }
+    metadataCursor.advance();
+    return simple(semir::MetadataKind::Null);
+  };
+
   auto add = [&](semir::Opcode kind, semir::TypeId type,
                  llvm::ArrayRef<semir::ValueId> operands, uint16_t flags = 0,
                  uint16_t extraFlags = 0) {
@@ -590,23 +691,23 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
         effectiveFastMath | extraFlags;
     if (node.isValid()) {
       uint32_t endToken = Context.Tree.getEndTokenIndex(node).getRawEncoding();
-      for (uint32_t i = cursor.getIndex().getRawEncoding(); i + 2 <= endToken;
+      for (uint32_t i = cursor.getIndex().getRawEncoding(); i + 1 <= endToken;
            ++i) {
         if (!Context.Tokens.getToken(TokenIndex(i)).is(TokenKind::Comma) ||
             !Context.Tokens.getToken(TokenIndex(i + 1))
-                 .is(TokenKind::MetadataName) ||
-            !Context.Tokens.getToken(TokenIndex(i + 2))
                  .is(TokenKind::MetadataName))
           continue;
         llvm::StringRef kindName =
             Context.Tokens.getSpelling(TokenIndex(i + 1)).drop_front();
-        std::string metadataName =
-            Context.Tokens.getSpelling(TokenIndex(i + 2)).str();
-        auto found = Context.MetadataDefs.find(metadataName);
-        if (found != Context.MetadataDefs.end())
-          Context.Module.Insts.addMetadataAttachment(
-              inst, {found->second, Context.Module.Names.add(kindName)});
-        i += 2;
+        TokenIndex valueStart(i + 2);
+        if (valueStart.getRawEncoding() > endToken)
+          break;
+        Cursor metadataCursor(Context.Tokens, valueStart, TokenIndex(endToken));
+        semir::MetadataId metadata = parseMetadataValue(metadataCursor);
+        Context.Module.Insts.addMetadataAttachment(
+            inst, {metadata, Context.Module.Names.add(kindName)});
+        uint32_t consumed = metadataCursor.getIndex().getRawEncoding();
+        i = consumed == 0 ? i : consumed - 1;
       }
     }
     if (node.isValid()) {
@@ -1095,6 +1196,53 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
   }
   if (opcodeName == "call" || opcodeName == "invoke" ||
       opcodeName == "callbr") {
+    uint16_t callingConv = 0;
+    while (!cursor.atEnd()) {
+      llvm::StringRef convention = cursor.spelling();
+      if (convention == "cc") {
+        cursor.advance();
+        uint64_t value = 0;
+        cursor.spelling().getAsInteger(10, value);
+        callingConv = static_cast<uint16_t>(value);
+        cursor.advance();
+        continue;
+      }
+      auto named = llvm::StringSwitch<std::optional<unsigned>>(convention)
+                       .Case("ccc", 0)
+                       .Case("fastcc", 8)
+                       .Case("coldcc", 9)
+                       .Case("ghccc", 10)
+                       .Case("anyregcc", 13)
+                       .Case("preserve_mostcc", 14)
+                       .Case("preserve_allcc", 15)
+                       .Case("swiftcc", 16)
+                       .Case("cxx_fast_tlscc", 17)
+                       .Case("tailcc", 18)
+                       .Case("cfguard_checkcc", 19)
+                       .Case("swifttailcc", 20)
+                       .Case("preserve_nonecc", 21)
+                       .Case("x86_stdcallcc", 64)
+                       .Case("x86_fastcallcc", 65)
+                       .Case("arm_apcscc", 66)
+                       .Case("arm_aapcscc", 67)
+                       .Case("arm_aapcs_vfpcc", 68)
+                       .Case("msp430_intrcc", 69)
+                       .Case("x86_thiscallcc", 70)
+                       .Case("ptx_kernelcc", 71)
+                       .Case("ptx_devicecc", 72)
+                       .Case("spir_funccc", 75)
+                       .Case("spir_kernelcc", 76)
+                       .Case("intel_ocl_bicc", 77)
+                       .Case("x86_64_sysvcc", 78)
+                       .Case("win64cc", 79)
+                       .Case("x86_vectorcallcc", 80)
+                       .Case("x86_regcallcc", 92)
+                       .Default(std::nullopt);
+      if (!named)
+        break;
+      callingConv = static_cast<uint16_t>(*named);
+      cursor.advance();
+    }
     semir::TypeId returnType = parseInstructionType(cursor);
     llvm::SmallVector<semir::ValueId, 0> operands;
     semir::TypeId calleeType;
@@ -1304,6 +1452,7 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
       Context.Module.Insts.addOperandBundle(inst, bundle.first, bundle.second);
     Context.Module.Insts.getExtra(inst).Extra0 = calleeType.getRawEncoding();
     Context.Module.Insts.getExtra(inst).Extra1 = argumentCount;
+    Context.Module.Insts.getExtra(inst).CallingConv = callingConv;
     // Call-site attributes.
     while (!cursor.atEnd()) {
       if (cursor.at(TokenKind::Hash) || cursor.at(TokenKind::String) ||

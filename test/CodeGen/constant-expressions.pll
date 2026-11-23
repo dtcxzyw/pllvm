@@ -1,0 +1,28 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+@g = global i32 7
+@add = global i32 add (i32 2, i32 3)
+@sub = global i32 sub (i32 2, i32 3)
+@xor = global i32 xor (i32 2, i32 3)
+@cast = global i64 ptrtoint (ptr @g to i64)
+@gep = global ptr getelementptr inbounds (i8, ptr @g, i64 1)
+@shuffle = global <2 x i32> shufflevector (<2 x i32> <i32 1, i32 2>, <2 x i32> <i32 3, i32 4>, <2 x i32> <i32 1, i32 0>)
+@equivalent = global ptr dso_local_equivalent @f
+@no_cfi = global ptr no_cfi @f
+@auth = global ptr ptrauth (ptr @f, i32 0, i64 42, ptr null)
+
+define void @f() {
+entry:
+  ret void
+}
+
+; CHECK: @add = global i32 5
+; CHECK: @sub = global i32 -1
+; CHECK: @xor = global i32 1
+; CHECK: @cast = global i64 ptrtoint (ptr @g to i64)
+; CHECK: @gep = global ptr getelementptr inbounds (i8, ptr @g, i64 1)
+; CHECK: @shuffle = global <2 x i32> <i32 2, i32 1>
+; CHECK: @equivalent = global ptr dso_local_equivalent @f
+; CHECK: @no_cfi = global ptr no_cfi @f
+; CHECK: @auth = global ptr ptrauth (ptr @f, i32 0, i64 42)

@@ -186,6 +186,9 @@ enum class Opcode : uint16_t {
   CatchRet,
   CatchSwitch,
   Freeze,
+  DsoLocalEquivalent,
+  NoCFI,
+  PtrAuth,
 };
 
 bool isTerminator(Opcode opcode);
@@ -199,6 +202,7 @@ enum class ValueKind : uint8_t {
   Function,
   BasicBlock,
   BlockAddress,
+  Metadata,
 };
 
 struct DebugLocation {
@@ -219,6 +223,8 @@ struct Type {
   uint32_t Data0 = 0;
   uint32_t Data1 = 0;
   uint32_t Data2 = 0;
+  /// Target extension types use this for the integer-parameter list start.
+  uint32_t Data3 = 0;
 };
 
 /// Fixed-size instruction header. Operands and source information live in side
@@ -246,6 +252,7 @@ struct OperandRange {
 struct InstExtra {
   uint16_t Predicate = 0;
   uint16_t FastMathFlags = 0;
+  uint16_t CallingConv = 0;
   uint32_t Alignment = 0;
   uint32_t MetadataStart = 0;
   uint32_t MetadataCount = 0;
@@ -260,15 +267,15 @@ struct InstExtra {
   uint32_t BundleCount = 0;
 };
 
-struct MetadataAttachment {
-  MetadataId ID;
-  NameId Kind;
-};
-
 struct OperandBundle {
   NameId Tag;
   uint32_t InputStart = 0;
   uint32_t InputCount = 0;
+};
+
+struct MetadataAttachment {
+  MetadataId ID;
+  NameId Kind;
 };
 
 struct Block {
@@ -307,6 +314,16 @@ struct Function {
   uint32_t DebugColumn = 0;
   uint16_t FastMathFlags = 0;
   bool HasFastMathDefaults = false;
+  bool DsoLocal = false;
+  uint8_t UnnamedAddr = 0; // 0 none, 1 unnamed_addr, 2 local_unnamed_addr
+  llvm::SmallVector<MetadataAttachment, 0> MetadataAttachments;
+};
+
+enum class TLSModel : uint8_t {
+  GeneralDynamic,
+  LocalDynamic,
+  InitialExec,
+  LocalExec,
 };
 
 struct Global {
@@ -318,13 +335,18 @@ struct Global {
   bool IsConstant = false;
   bool IsDeclaration = false;
   bool IsThreadLocal = false;
+  TLSModel TLS = TLSModel::GeneralDynamic;
   bool HasCExport = false;
   NameId CExportName;
   uint32_t Alignment = 0;
   uint32_t AddressSpace = 0;
   NameId Section;
   NameId Comdat;
+  bool DsoLocal = false;
+  bool ExternallyInitialized = false;
+  uint8_t UnnamedAddr = 0; // 0 none, 1 unnamed_addr, 2 local_unnamed_addr
   llvm::SmallVector<AttributeId, 0> Attributes;
+  llvm::SmallVector<MetadataAttachment, 0> MetadataAttachments;
 };
 
 struct Alias {
@@ -387,6 +409,10 @@ struct Constant {
   uint32_t Data0 = 0;
   uint32_t Data1 = 0;
   uint32_t Data2 = 0;
+  /// Extra payload for constant expressions: source element type and encoded
+  /// flags/predicate.
+  uint32_t Data3 = 0;
+  uint32_t Data4 = 0;
 };
 
 enum class AttributeKind : uint8_t {
@@ -394,6 +420,22 @@ enum class AttributeKind : uint8_t {
   Integer,
   Type,
   Enum,
+  Memory,
+  Captures,
+  AllocSize,
+  Range,
+  VScaleRange,
+  AllocKind,
+  NoFPClass,
+  Alignment,
+  StackAlignment,
+  Dereferenceable,
+  DereferenceableOrNull,
+  ByVal,
+  ByRef,
+  StructRet,
+  Preallocated,
+  InAlloca,
 };
 
 struct Attribute {
@@ -401,6 +443,18 @@ struct Attribute {
   NameId Name;
   uint64_t Value = 0;
   TypeId Type;
+  /// Additional integer payload for multi-argument attributes. Value stays the
+  /// first argument so simple attributes keep their single-word encoding.
+  llvm::SmallVector<uint64_t, 1> Values;
+  /// Additional type payload for attributes such as target extension
+  /// attributes that take more than one type.
+  llvm::SmallVector<TypeId, 1> Types;
+  /// Encoded semantic payload, such as memory effect bits or capture
+  /// components.
+  uint32_t Data0 = 0;
+  uint32_t Data1 = 0;
+  /// Text payload for attributes whose LLVM API takes a string.
+  NameId Text;
 };
 
 enum class MetadataKind : uint8_t {
@@ -412,7 +466,9 @@ enum class MetadataKind : uint8_t {
   DistinctNode,
   Global,
   FunctionValue,
+  Value,
   Named,
+  DIExpression,
 };
 
 struct Metadata {
@@ -450,6 +506,13 @@ public:
   void setStructBody(TypeId id, llvm::ArrayRef<TypeId> fields, bool packed);
   void setStructOpaque(TypeId id, bool opaque);
   TypeId addFunction(TypeId result, llvm::ArrayRef<TypeId> params, bool varArg);
+  TypeId addTargetExt(NameId name, llvm::ArrayRef<TypeId> types,
+                      llvm::ArrayRef<uint32_t> integers);
+  llvm::ArrayRef<uint32_t> getTargetExtIntegers(TypeId id) const {
+    const Type &type = get(id);
+    return llvm::ArrayRef<uint32_t>(TargetExtIntegers)
+        .slice(type.Data3, type.Reserved);
+  }
 
   const Type &get(TypeId id) const { return Types[id.getRawEncoding()]; }
   Type &get(TypeId id) { return Types[id.getRawEncoding()]; }
@@ -461,6 +524,7 @@ public:
 private:
   llvm::SmallVector<Type, 0> Types;
   llvm::SmallVector<TypeId, 0> TypeList;
+  llvm::SmallVector<uint32_t, 0> TargetExtIntegers;
 };
 
 class ConstantStore {

@@ -188,24 +188,54 @@ std::unique_ptr<ConstantSyntax> parseExpression(Cursor &cursor,
   TokenIndex begin = cursor.getIndex();
   std::string opcode = cursor.spelling().str();
   cursor.advance();
+  if (opcode == "dso_local_equivalent" || opcode == "no_cfi") {
+    auto expression = std::make_unique<ConstantSyntax>();
+    expression->SyntaxKind = ConstantSyntax::Kind::Expression;
+    expression->Begin = begin;
+    expression->Opcode = opcode;
+    if (auto child = parseConstant(cursor, depth + 1))
+      expression->Children.push_back(std::move(child));
+    expression->End = TokenIndex(cursor.getIndex().getRawEncoding() - 1);
+    return expression;
+  }
+  std::string prefix = opcode;
+  while (!cursor.atEnd() && !cursor.at(TokenKind::LParen)) {
+    if (cursor.at(TokenKind::Greater) || cursor.at(TokenKind::LBrace) ||
+        cursor.at(TokenKind::Comma))
+      break;
+    prefix += " ";
+    prefix += cursor.spelling().str();
+    cursor.advance();
+  }
   if (!cursor.consume(TokenKind::LParen))
     return nullptr;
   auto expression = std::make_unique<ConstantSyntax>();
   expression->SyntaxKind = ConstantSyntax::Kind::Expression;
   expression->Begin = begin;
-  expression->Opcode = opcode;
+  expression->Opcode = prefix;
+  bool expectType = true;
   while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
-    if (isTypeStart(cursor)) {
+    if (expectType && isTypeStart(cursor)) {
       if (auto type = parseTypeAtom(cursor))
         expression->Children.push_back(std::move(type));
-      cursor.consume(TokenKind::Comma);
+      expectType = false;
+      if (cursor.consume(TokenKind::Comma))
+        expectType = true;
+      continue;
     }
     auto value = parseConstant(cursor, depth + 1);
     if (!value)
       break;
     expression->Children.push_back(std::move(value));
-    if (!cursor.consume(TokenKind::Comma))
-      break;
+    if (cursor.consumeKeyword("to")) {
+      expectType = true;
+      continue;
+    }
+    if (cursor.consume(TokenKind::Comma)) {
+      expectType = true;
+      continue;
+    }
+    break;
   }
   cursor.consume(TokenKind::RParen);
   expression->End = TokenIndex(cursor.getIndex().getRawEncoding() - 1);
@@ -245,6 +275,8 @@ std::unique_ptr<ConstantSyntax> parseConstant(Cursor &cursor, unsigned depth) {
       cursor.at(TokenKind::Less))
     return parseAggregate(cursor, depth);
   if (cursor.at(TokenKind::Identifier)) {
+    if (cursor.atKeyword("dso_local_equivalent") || cursor.atKeyword("no_cfi"))
+      return parseExpression(cursor, depth);
     if (cursor.atKeyword("blockaddress")) {
       cursor.advance();
       if (cursor.at(TokenKind::LParen))
@@ -256,6 +288,8 @@ std::unique_ptr<ConstantSyntax> parseConstant(Cursor &cursor, unsigned depth) {
     }
     Cursor probe(cursor);
     probe.advance();
+    while (!probe.atEnd() && probe.at(TokenKind::Identifier))
+      probe.advance();
     if (probe.at(TokenKind::LParen))
       return parseExpression(cursor, depth);
     cursor.advance();

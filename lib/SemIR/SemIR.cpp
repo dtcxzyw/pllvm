@@ -99,6 +99,9 @@ llvm::StringRef getOpcodeName(Opcode opcode) {
     PLLVM_OPCODE(CatchRet)
     PLLVM_OPCODE(CatchSwitch)
     PLLVM_OPCODE(Freeze)
+    PLLVM_OPCODE(DsoLocalEquivalent)
+    PLLVM_OPCODE(NoCFI)
+    PLLVM_OPCODE(PtrAuth)
   }
 #undef PLLVM_OPCODE
   return "unknown";

@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef PLLVM_PARSE_TYPEPARSER_H
+#define PLLVM_PARSE_TYPEPARSER_H
+
+#include "pllvm/SemIR/SemIR.h"
+#include "pllvm/Support/Diagnostics.h"
+#include "pllvm/Syntax/TokenizedBuffer.h"
+
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/StringRef.h"
+
+#include <string>
+
+namespace pllvm {
+
+/// Semantic services required by the type grammar. The parser owns the syntax;
+/// the host resolves names and meta constants and records diagnostics.
+class TypeParserHost {
+public:
+  virtual ~TypeParserHost() = default;
+
+  /// Returns the type bound to a named type or an invalid id when the name is
+  /// unknown. The host reports the diagnostic.
+  virtual semir::TypeId lookupNamedType(llvm::StringRef name,
+                                        TokenIndex location) = 0;
+  /// Returns a template type binding or an invalid id.
+  virtual semir::TypeId lookupTypeBinding(llvm::StringRef name) = 0;
+  /// Evaluates a meta integer used as an array or vector bound.
+  virtual bool lookupMetaInteger(llvm::StringRef name, uint64_t &value) = 0;
+  virtual void reportTypeError(DiagnosticID id, TokenIndex location,
+                               llvm::ArrayRef<std::string> args) = 0;
+};
+
+/// Parses LLVM IR type syntax, including pointer address spaces, arrays,
+/// vectors, packed structs, function types, and target extension types.
+class TypeParser {
+public:
+  TypeParser(const TokenizedBuffer &tokens, semir::Module &module,
+             TypeParserHost &host)
+      : Tokens(tokens), Module(module), Host(host) {}
+
+  /// Parses one type starting at `begin` and bounded by `end`. `next` receives
+  /// the first token after the type.
+  semir::TypeId parse(TokenIndex begin, TokenIndex end, TokenIndex &next,
+                      unsigned depth = 0);
+
+private:
+  const TokenizedBuffer &Tokens;
+  semir::Module &Module;
+  TypeParserHost &Host;
+};
+
+bool isIntegerTypeSpelling(llvm::StringRef spelling);
+bool isFloatTypeSpelling(llvm::StringRef spelling);
+semir::FloatKind getFloatKindSpelling(llvm::StringRef spelling);
+
+} // namespace pllvm
+
+#endif // PLLVM_PARSE_TYPEPARSER_H

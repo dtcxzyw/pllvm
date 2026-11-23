@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/IR/IR.h"
 
+#include "llvm/ADT/FloatingPointMode.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/BinaryFormat/Dwarf.h"
 #include "llvm/IR/Attributes.h"
+#include "llvm/IR/ConstantRange.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DIBuilder.h"
 #include "llvm/IR/DebugInfoMetadata.h"
@@ -19,6 +21,7 @@
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/ModRef.h"
 #include "llvm/TargetParser/Triple.h"
 
 namespace pllvm {
@@ -71,6 +74,20 @@ const llvm::fltSemantics &getFloatSemantics(semir::FloatKind kind) {
     return llvm::APFloat::PPCDoubleDouble();
   }
   llvm_unreachable("unknown float kind");
+}
+
+llvm::GlobalValue::ThreadLocalMode toLLVMTLSModel(semir::TLSModel model) {
+  switch (model) {
+  case semir::TLSModel::GeneralDynamic:
+    return llvm::GlobalValue::GeneralDynamicTLSModel;
+  case semir::TLSModel::LocalDynamic:
+    return llvm::GlobalValue::LocalDynamicTLSModel;
+  case semir::TLSModel::InitialExec:
+    return llvm::GlobalValue::InitialExecTLSModel;
+  case semir::TLSModel::LocalExec:
+    return llvm::GlobalValue::LocalExecTLSModel;
+  }
+  return llvm::GlobalValue::GeneralDynamicTLSModel;
 }
 
 llvm::GlobalValue::VisibilityTypes
@@ -234,9 +251,19 @@ llvm::Type *Lowering::getType(semir::TypeId id) {
   case semir::TypeKind::Metadata:
     result = llvm::Type::getMetadataTy(Context);
     break;
-  case semir::TypeKind::TargetExt:
-    result = llvm::Type::getInt8Ty(Context);
+  case semir::TypeKind::TargetExt: {
+    llvm::SmallVector<llvm::Type *, 0> parameters;
+    for (semir::TypeId parameter :
+         Sem.Types.getTypeList(type.Data1, type.Data2))
+      parameters.push_back(getType(parameter));
+    llvm::SmallVector<unsigned, 0> integers;
+    for (uint32_t value : Sem.Types.getTargetExtIntegers(id))
+      integers.push_back(value);
+    result = llvm::TargetExtType::get(Context,
+                                      Sem.Names.get(semir::NameId(type.Data0)),
+                                      parameters, integers);
     break;
+  }
   }
   Types[index] = result;
   return result;
@@ -360,9 +387,149 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId id) {
       result = llvm::Constant::getNullValue(type);
     break;
   }
-  case semir::ConstantKind::Expr:
-    result = llvm::Constant::getNullValue(type);
+  case semir::ConstantKind::Expr: {
+    llvm::SmallVector<llvm::Constant *, 0> operands;
+    for (semir::ConstantId operand : Sem.Constants.getElements(id))
+      operands.push_back(getConstant(operand));
+    auto opcode = static_cast<semir::Opcode>(constant.Data0);
+    auto binary = [&](bool arithmetic) -> llvm::Constant * {
+      if (operands.size() != 2)
+        return nullptr;
+      switch (opcode) {
+      case semir::Opcode::Add:
+        return llvm::ConstantExpr::getAdd(operands[0], operands[1]);
+      case semir::Opcode::Sub:
+        return llvm::ConstantExpr::getSub(operands[0], operands[1]);
+      case semir::Opcode::Xor:
+        return llvm::ConstantExpr::getXor(operands[0], operands[1]);
+      default:
+        (void)arithmetic;
+        return nullptr;
+      }
+    };
+    switch (opcode) {
+    case semir::Opcode::Add:
+    case semir::Opcode::Sub:
+    case semir::Opcode::Xor:
+      result = binary(true);
+      break;
+    case semir::Opcode::Trunc:
+    case semir::Opcode::ZExt:
+    case semir::Opcode::SExt:
+    case semir::Opcode::FPTrunc:
+    case semir::Opcode::FPExt:
+    case semir::Opcode::FPToUI:
+    case semir::Opcode::FPToSI:
+    case semir::Opcode::UIToFP:
+    case semir::Opcode::SIToFP:
+    case semir::Opcode::PtrToInt:
+    case semir::Opcode::IntToPtr:
+    case semir::Opcode::BitCast:
+    case semir::Opcode::AddrSpaceCast: {
+      if (operands.size() != 1)
+        break;
+      llvm::Instruction::CastOps castOp = llvm::Instruction::BitCast;
+      switch (opcode) {
+      case semir::Opcode::Trunc:
+        castOp = llvm::Instruction::Trunc;
+        break;
+      case semir::Opcode::ZExt:
+        castOp = llvm::Instruction::ZExt;
+        break;
+      case semir::Opcode::SExt:
+        castOp = llvm::Instruction::SExt;
+        break;
+      case semir::Opcode::FPTrunc:
+        castOp = llvm::Instruction::FPTrunc;
+        break;
+      case semir::Opcode::FPExt:
+        castOp = llvm::Instruction::FPExt;
+        break;
+      case semir::Opcode::FPToUI:
+        castOp = llvm::Instruction::FPToUI;
+        break;
+      case semir::Opcode::FPToSI:
+        castOp = llvm::Instruction::FPToSI;
+        break;
+      case semir::Opcode::UIToFP:
+        castOp = llvm::Instruction::UIToFP;
+        break;
+      case semir::Opcode::SIToFP:
+        castOp = llvm::Instruction::SIToFP;
+        break;
+      case semir::Opcode::PtrToInt:
+        castOp = llvm::Instruction::PtrToInt;
+        break;
+      case semir::Opcode::IntToPtr:
+        castOp = llvm::Instruction::IntToPtr;
+        break;
+      case semir::Opcode::AddrSpaceCast:
+        castOp = llvm::Instruction::AddrSpaceCast;
+        break;
+      default:
+        break;
+      }
+      result = llvm::ConstantExpr::getCast(castOp, operands[0], type);
+      break;
+    }
+    case semir::Opcode::GetElementPtr: {
+      if (operands.size() < 2)
+        break;
+      llvm::Type *sourceType =
+          Sem.Types.get(semir::TypeId(constant.Data3)).Kind ==
+                  semir::TypeKind::Void
+              ? llvm::Type::getInt8Ty(Context)
+              : getType(semir::TypeId(constant.Data3));
+      result = llvm::ConstantExpr::getGetElementPtr(
+          Out->getDataLayout(), sourceType, operands[0],
+          llvm::ArrayRef<llvm::Constant *>(operands).drop_front(),
+          (constant.Data4 & 1) != 0 ? llvm::GEPNoWrapFlags::inBounds()
+                                    : llvm::GEPNoWrapFlags::none());
+      break;
+    }
+    case semir::Opcode::ShuffleVector: {
+      if (operands.size() != 3)
+        break;
+      auto *mask = llvm::dyn_cast<llvm::ConstantDataVector>(operands[2]);
+      if (!mask)
+        break;
+      llvm::SmallVector<int, 8> maskValues;
+      for (unsigned i = 0; i != mask->getNumElements(); ++i)
+        maskValues.push_back(
+            static_cast<int>(mask->getElementAsAPInt(i).getSExtValue()));
+      result = llvm::ConstantExpr::getShuffleVector(operands[0], operands[1],
+                                                    maskValues);
+      break;
+    }
+    case semir::Opcode::DsoLocalEquivalent:
+      if (operands.size() == 1)
+        if (auto *globalValue = llvm::dyn_cast<llvm::GlobalValue>(operands[0]))
+          result = llvm::DSOLocalEquivalent::get(globalValue);
+      break;
+    case semir::Opcode::NoCFI:
+      if (operands.size() == 1)
+        if (auto *globalValue = llvm::dyn_cast<llvm::GlobalValue>(operands[0]))
+          result = llvm::NoCFIValue::get(globalValue);
+      break;
+    case semir::Opcode::PtrAuth:
+      if (operands.size() >= 3)
+        result = llvm::ConstantPtrAuth::get(
+            operands[0], llvm::cast<llvm::ConstantInt>(operands[1]),
+            llvm::cast<llvm::ConstantInt>(operands[2]),
+            operands.size() > 3 ? operands[3]
+                                : llvm::ConstantPointerNull::get(
+                                      llvm::PointerType::get(Context, 0)),
+            operands.size() > 4 ? operands[4]
+                                : llvm::ConstantPointerNull::get(
+                                      llvm::PointerType::get(Context, 0)));
+      break;
+    default:
+      break;
+    }
+    if (!result)
+      result = llvm::Constant::getNullValue(type);
     break;
+  }
   }
   Constants[index] = result;
   return result;
@@ -397,6 +564,10 @@ llvm::Value *Lowering::getValue(semir::ValueId id) {
   const semir::Value &value = Sem.Values.get(id);
   llvm::Value *result = nullptr;
   switch (value.Kind) {
+  case semir::ValueKind::Metadata:
+    result = llvm::MetadataAsValue::get(
+        Context, getMetadata(semir::MetadataId(value.Data)));
+    break;
   case semir::ValueKind::Constant: {
     semir::ConstantId constantId(value.Data);
     const semir::Constant &constant = Sem.Constants.get(constantId);
@@ -461,6 +632,90 @@ llvm::Attribute Lowering::getAttribute(semir::AttributeId id) {
     if (name == "byref")
       return llvm::Attribute::getWithByRefType(Context, getType(attr.Type));
     return llvm::Attribute::get(Context, name);
+  case semir::AttributeKind::Memory:
+    return llvm::Attribute::getWithMemoryEffects(
+        Context, llvm::MemoryEffects::createFromIntValue(attr.Data0));
+  case semir::AttributeKind::Captures:
+    return llvm::Attribute::getWithCaptureInfo(
+        Context, llvm::CaptureInfo::createFromIntValue(attr.Data0));
+  case semir::AttributeKind::AllocSize: {
+    std::optional<unsigned> numElems;
+    if (!attr.Values.empty())
+      numElems = static_cast<unsigned>(attr.Values[0]);
+    return llvm::Attribute::getWithAllocSizeArgs(
+        Context, static_cast<unsigned>(attr.Value), numElems);
+  }
+  case semir::AttributeKind::Range: {
+    llvm::Type *rangeType = getType(attr.Type);
+    auto *integerType = llvm::dyn_cast<llvm::IntegerType>(rangeType);
+    if (!integerType)
+      return llvm::Attribute();
+    llvm::StringRef payload = Sem.Names.get(attr.Text);
+    llvm::SmallVector<llvm::StringRef, 2> parts;
+    payload.split(parts, ' ', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
+    if (parts.size() != 2)
+      return llvm::Attribute();
+    unsigned width = integerType->getBitWidth();
+    llvm::APInt low(width, parts[0], 10);
+    llvm::APInt high(width, parts[1], 10);
+    llvm::ConstantRange range(low, high);
+    return llvm::Attribute::get(Context, llvm::Attribute::Range, range);
+  }
+  case semir::AttributeKind::VScaleRange: {
+    unsigned maximum = attr.Values.empty() ? 0 : attr.Values[0];
+    if (attr.Values.empty())
+      maximum = static_cast<unsigned>(attr.Value);
+    return llvm::Attribute::getWithVScaleRangeArgs(
+        Context, static_cast<unsigned>(attr.Value), maximum);
+  }
+  case semir::AttributeKind::AllocKind: {
+    uint64_t kind = 0;
+    llvm::StringRef payload = Sem.Names.get(attr.Text);
+    llvm::SmallVector<llvm::StringRef, 4> parts;
+    payload.split(parts, ',', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
+    for (llvm::StringRef part : parts) {
+      part = part.trim();
+      kind |=
+          llvm::StringSwitch<uint64_t>(part)
+              .Case("alloc", static_cast<uint64_t>(llvm::AllocFnKind::Alloc))
+              .Case("realloc",
+                    static_cast<uint64_t>(llvm::AllocFnKind::Realloc))
+              .Case("free", static_cast<uint64_t>(llvm::AllocFnKind::Free))
+              .Case("uninitialized",
+                    static_cast<uint64_t>(llvm::AllocFnKind::Uninitialized))
+              .Case("zeroed", static_cast<uint64_t>(llvm::AllocFnKind::Zeroed))
+              .Case("aligned",
+                    static_cast<uint64_t>(llvm::AllocFnKind::Aligned))
+              .Default(0);
+    }
+    return llvm::Attribute::getWithAllocKind(
+        Context, static_cast<llvm::AllocFnKind>(kind));
+  }
+  case semir::AttributeKind::NoFPClass:
+    return llvm::Attribute::getWithNoFPClass(
+        Context, static_cast<llvm::FPClassTest>(attr.Data0));
+  case semir::AttributeKind::Alignment:
+    return llvm::Attribute::getWithAlignment(
+        Context, llvm::Align(attr.Value ? attr.Value : 1));
+  case semir::AttributeKind::StackAlignment:
+    return llvm::Attribute::getWithStackAlignment(
+        Context, llvm::Align(attr.Value ? attr.Value : 1));
+  case semir::AttributeKind::Dereferenceable:
+    return llvm::Attribute::getWithDereferenceableBytes(Context, attr.Value);
+  case semir::AttributeKind::DereferenceableOrNull:
+    return llvm::Attribute::getWithDereferenceableOrNullBytes(Context,
+                                                              attr.Value);
+  case semir::AttributeKind::ByVal:
+    return llvm::Attribute::getWithByValType(Context, getType(attr.Type));
+  case semir::AttributeKind::ByRef:
+    return llvm::Attribute::getWithByRefType(Context, getType(attr.Type));
+  case semir::AttributeKind::StructRet:
+    return llvm::Attribute::getWithStructRetType(Context, getType(attr.Type));
+  case semir::AttributeKind::Preallocated:
+    return llvm::Attribute::getWithPreallocatedType(Context,
+                                                    getType(attr.Type));
+  case semir::AttributeKind::InAlloca:
+    return llvm::Attribute::getWithInAllocaType(Context, getType(attr.Type));
   }
   return llvm::Attribute();
 }
@@ -668,6 +923,15 @@ llvm::Metadata *Lowering::getMetadata(semir::MetadataId id) {
   case semir::MetadataKind::FunctionValue:
     if (llvm::Function *function = Out->getFunction(Sem.Names.get(node.Name)))
       result = llvm::ValueAsMetadata::get(function);
+    break;
+  case semir::MetadataKind::Value: {
+    llvm::Value *value = getValue(semir::ValueId(node.Data0));
+    if (value)
+      result = llvm::ValueAsMetadata::get(value);
+    break;
+  }
+  case semir::MetadataKind::DIExpression:
+    result = llvm::DIExpression::get(Context, {});
     break;
   case semir::MetadataKind::Node:
   case semir::MetadataKind::DistinctNode:
@@ -1046,6 +1310,9 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
       call = builder.CreateCallBr(functionType, callee, defaultDest,
                                   indirectDests, arguments, bundleDefs);
     }
+    if (extra.CallingConv != 0)
+      call->setCallingConv(
+          static_cast<llvm::CallingConv::ID>(extra.CallingConv));
     if (auto *calleeFunction = llvm::dyn_cast<llvm::Function>(callee))
       call->setAttributes(calleeFunction->getAttributes());
     llvm::ArrayRef<semir::AttributeId> callAttributes =
@@ -1147,6 +1414,19 @@ void Lowering::lowerFunction(semir::FunctionId id) {
   llvmFn->setVisibility(
       static_cast<llvm::GlobalValue::VisibilityTypes>(function.Vis));
   llvmFn->setCallingConv(static_cast<llvm::CallingConv::ID>(function.CC));
+  llvmFn->setDSOLocal(function.DsoLocal ||
+                      function.Link == semir::Linkage::Internal ||
+                      function.Link == semir::Linkage::Private ||
+                      function.Vis != semir::Visibility::Default);
+  llvmFn->setUnnamedAddr(
+      function.UnnamedAddr == 1   ? llvm::GlobalValue::UnnamedAddr::Global
+      : function.UnnamedAddr == 2 ? llvm::GlobalValue::UnnamedAddr::Local
+                                  : llvm::GlobalValue::UnnamedAddr::None);
+  for (const semir::MetadataAttachment &attachment :
+       function.MetadataAttachments)
+    if (auto *metadata =
+            llvm::dyn_cast_or_null<llvm::MDNode>(getMetadata(attachment.ID)))
+      llvmFn->setMetadata(Sem.Names.get(attachment.Kind), metadata);
   applyAttributes(function, llvmFn);
   if (function.Section.isValid())
     llvmFn->setSection(Sem.Names.get(function.Section));
@@ -1293,10 +1573,24 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
     auto *variable = new llvm::GlobalVariable(
         *Out, type, global.IsConstant, toLLVMLinkage(global.Link), nullptr,
         Sem.Names.get(global.Name), nullptr,
-        global.IsThreadLocal ? llvm::GlobalVariable::GeneralDynamicTLSModel
+        global.IsThreadLocal ? toLLVMTLSModel(global.TLS)
                              : llvm::GlobalVariable::NotThreadLocal,
         global.AddressSpace);
     variable->setVisibility(toLLVMVisibility(global.Vis));
+    variable->setDSOLocal(global.DsoLocal ||
+                          global.Link == semir::Linkage::Internal ||
+                          global.Link == semir::Linkage::Private ||
+                          global.Vis != semir::Visibility::Default);
+    variable->setExternallyInitialized(global.ExternallyInitialized);
+    variable->setUnnamedAddr(
+        global.UnnamedAddr == 1   ? llvm::GlobalValue::UnnamedAddr::Global
+        : global.UnnamedAddr == 2 ? llvm::GlobalValue::UnnamedAddr::Local
+                                  : llvm::GlobalValue::UnnamedAddr::None);
+    for (const semir::MetadataAttachment &attachment :
+         global.MetadataAttachments)
+      if (auto *metadata =
+              llvm::dyn_cast_or_null<llvm::MDNode>(getMetadata(attachment.ID)))
+        variable->setMetadata(Sem.Names.get(attachment.Kind), metadata);
     if (!global.Attributes.empty()) {
       llvm::AttributeSet set = getAttributeSet(global.Attributes);
       variable->setAttributes(set);
@@ -1334,10 +1628,15 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
             Sem.Names.get(alias.Name), resolver, Out.get());
       continue;
     }
-    if (auto *globalValue = llvm::dyn_cast_or_null<llvm::GlobalValue>(value))
-      llvm::GlobalAlias::create(
+    if (auto *globalValue = llvm::dyn_cast_or_null<llvm::GlobalValue>(value)) {
+      llvm::GlobalAlias *created = llvm::GlobalAlias::create(
           getType(alias.Type), 0, toLLVMLinkage(alias.Link),
           Sem.Names.get(alias.Name), globalValue, Out.get());
+      created->setVisibility(toLLVMVisibility(alias.Vis));
+      created->setDSOLocal(alias.Link == semir::Linkage::Internal ||
+                           alias.Link == semir::Linkage::Private ||
+                           alias.Vis != semir::Visibility::Default);
+    }
   }
 
   for (const semir::NameId assembly : Sem.ModuleAsm)

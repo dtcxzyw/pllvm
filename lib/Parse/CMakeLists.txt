@@ -5,7 +5,7 @@ add_library(pllvmParse STATIC
   ConstantSyntax.cpp
   InstructionParser.cpp
   Parser.cpp
-  Parse.cpp
+  TypeParser.cpp
   SyntaxBuilder.cpp)
 target_include_directories(pllvmParse PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_link_libraries(pllvmParse PUBLIC pllvmSyntax pllvmSemIR pllvmSupport LLVM)

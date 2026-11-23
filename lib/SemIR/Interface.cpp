@@ -106,9 +106,22 @@ void writeType(const Module &module, TypeId type, llvm::raw_ostream &os) {
   case TypeKind::Metadata:
     os << "m";
     break;
-  case TypeKind::TargetExt:
+  case TypeKind::TargetExt: {
     os << "e{" << module.Names.get(NameId(record.Data0)) << "}";
+    if (record.Data2 == 0 && record.Reserved == 0)
+      break;
+    os << "(";
+    for (TypeId parameter :
+         module.Types.getTypeList(record.Data1, record.Data2)) {
+      writeType(module, parameter, os);
+      os << ",";
+    }
+    os << ")(";
+    for (uint32_t value : module.Types.getTargetExtIntegers(type))
+      os << value << ",";
+    os << ")";
     break;
+  }
   }
 }
 
@@ -232,6 +245,75 @@ void writeAttribute(const Module &module, const Attribute &attribute,
     break;
   case AttributeKind::Type:
     kind = 't';
+    value = typeText(module, attribute.Type);
+    break;
+  case AttributeKind::Memory:
+    kind = 'm';
+    value = std::to_string(attribute.Data0);
+    break;
+  case AttributeKind::Captures:
+    kind = 'c';
+    value = std::to_string(attribute.Data0);
+    break;
+  case AttributeKind::AllocSize:
+    kind = 'a';
+    value = std::to_string(attribute.Value);
+    if (!attribute.Values.empty())
+      value += ";" + std::to_string(attribute.Values[0]);
+    break;
+  case AttributeKind::Range:
+    kind = 'r';
+    value = typeText(module, attribute.Type) + ";" +
+            module.Names.get(attribute.Text).str();
+    break;
+  case AttributeKind::VScaleRange:
+    kind = 'v';
+    value = std::to_string(attribute.Value);
+    if (!attribute.Values.empty())
+      value += ";" + std::to_string(attribute.Values[0]);
+    break;
+  case AttributeKind::AllocKind:
+    kind = 'k';
+    value = hexEncode(module.Names.get(attribute.Text));
+    break;
+  case AttributeKind::NoFPClass:
+    kind = 'n';
+    value = std::to_string(attribute.Data0);
+    break;
+  case AttributeKind::Alignment:
+    kind = 'A';
+    value = std::to_string(attribute.Value);
+    break;
+  case AttributeKind::StackAlignment:
+    kind = 'S';
+    value = std::to_string(attribute.Value);
+    break;
+  case AttributeKind::Dereferenceable:
+    kind = 'D';
+    value = std::to_string(attribute.Value);
+    break;
+  case AttributeKind::DereferenceableOrNull:
+    kind = 'O';
+    value = std::to_string(attribute.Value);
+    break;
+  case AttributeKind::ByVal:
+    kind = 'B';
+    value = typeText(module, attribute.Type);
+    break;
+  case AttributeKind::ByRef:
+    kind = 'b';
+    value = typeText(module, attribute.Type);
+    break;
+  case AttributeKind::StructRet:
+    kind = 'R';
+    value = typeText(module, attribute.Type);
+    break;
+  case AttributeKind::Preallocated:
+    kind = 'P';
+    value = typeText(module, attribute.Type);
+    break;
+  case AttributeKind::InAlloca:
+    kind = 'I';
     value = typeText(module, attribute.Type);
     break;
   }
@@ -427,10 +509,39 @@ public:
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed target extension type");
       llvm::StringRef name = readUntil('}');
-      Type type;
-      type.Kind = TypeKind::TargetExt;
-      type.Data0 = M.Names.add(name).getRawEncoding();
-      return M.Types.add(type);
+      llvm::SmallVector<TypeId, 0> parameters;
+      llvm::SmallVector<uint32_t, 0> integers;
+      if (Position < Text.size() && Text[Position] == '(') {
+        ++Position;
+        while (Position < Text.size() && Text[Position] != ')') {
+          auto parameter = parse();
+          if (!parameter)
+            return parameter.takeError();
+          parameters.push_back(*parameter);
+          if (Position < Text.size() && Text[Position] == ',')
+            ++Position;
+          else
+            break;
+        }
+        if (Position < Text.size() && Text[Position] == ')')
+          ++Position;
+      }
+      if (Position < Text.size() && Text[Position] == '(') {
+        ++Position;
+        while (Position < Text.size() && Text[Position] != ')') {
+          uint64_t value = 0;
+          if (llvm::Error error = parseNumber(value))
+            return std::move(error);
+          integers.push_back(static_cast<uint32_t>(value));
+          if (Position < Text.size() && Text[Position] == ',')
+            ++Position;
+          else
+            break;
+        }
+        if (Position < Text.size() && Text[Position] == ')')
+          ++Position;
+      }
+      return M.Types.addTargetExt(M.Names.add(name), parameters, integers);
     }
     case 'n': {
       llvm::StringRef name = readUntil('}');
@@ -951,6 +1062,84 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
                                        "malformed string attribute");
       attribute.Kind = AttributeKind::String;
       attribute.Name = module->Names.add(decoded);
+    } else if (kind == "m" || kind == "c" || kind == "n" || kind == "A" ||
+               kind == "S" || kind == "D" || kind == "O") {
+      uint64_t number = 0;
+      if (value.getAsInteger(10, number))
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "malformed attribute payload");
+      attribute.Name = module->Names.add(name);
+      if (kind == "m") {
+        attribute.Kind = AttributeKind::Memory;
+        attribute.Data0 = static_cast<uint32_t>(number);
+      } else if (kind == "c") {
+        attribute.Kind = AttributeKind::Captures;
+        attribute.Data0 = static_cast<uint32_t>(number);
+      } else if (kind == "n") {
+        attribute.Kind = AttributeKind::NoFPClass;
+        attribute.Data0 = static_cast<uint32_t>(number);
+      } else {
+        attribute.Value = number;
+        attribute.Kind = kind == "A"   ? AttributeKind::Alignment
+                         : kind == "S" ? AttributeKind::StackAlignment
+                         : kind == "D" ? AttributeKind::Dereferenceable
+                                       : AttributeKind::DereferenceableOrNull;
+      }
+    } else if (kind == "a" || kind == "v") {
+      llvm::SmallVector<llvm::StringRef, 2> parts;
+      value.split(parts, ';');
+      uint64_t first = 0;
+      if (parts[0].getAsInteger(10, first))
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "malformed attribute argument");
+      attribute.Name = module->Names.add(name);
+      attribute.Value = first;
+      attribute.Kind =
+          kind == "a" ? AttributeKind::AllocSize : AttributeKind::VScaleRange;
+      if (parts.size() > 1) {
+        uint64_t second = 0;
+        if (parts[1].getAsInteger(10, second))
+          return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                         "malformed attribute argument");
+        attribute.Values.push_back(second);
+      }
+    } else if (kind == "r") {
+      llvm::StringRef typePart = value;
+      llvm::StringRef textPart;
+      size_t semicolon = value.find(';');
+      if (semicolon != llvm::StringRef::npos) {
+        typePart = value.take_front(semicolon);
+        textPart = value.drop_front(semicolon + 1);
+      }
+      attribute.Kind = AttributeKind::Range;
+      attribute.Name = module->Names.add(name);
+      TypeReader typeReader(typePart, *module);
+      auto type = typeReader.parse();
+      if (!type)
+        return type.takeError();
+      attribute.Type = *type;
+      attribute.Text = module->Names.add(textPart);
+    } else if (kind == "k") {
+      std::string decoded;
+      if (!hexDecode(value, decoded))
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "malformed string attribute");
+      attribute.Kind = AttributeKind::AllocKind;
+      attribute.Name = module->Names.add(name);
+      attribute.Text = module->Names.add(decoded);
+    } else if (kind == "B" || kind == "b" || kind == "R" || kind == "P" ||
+               kind == "I") {
+      attribute.Name = module->Names.add(name);
+      attribute.Kind = kind == "B"   ? AttributeKind::ByVal
+                       : kind == "b" ? AttributeKind::ByRef
+                       : kind == "R" ? AttributeKind::StructRet
+                       : kind == "P" ? AttributeKind::Preallocated
+                                     : AttributeKind::InAlloca;
+      TypeReader typeReader(value, *module);
+      auto type = typeReader.parse();
+      if (!type)
+        return type.takeError();
+      attribute.Type = *type;
     } else {
       continue;
     }
