@@ -106,6 +106,10 @@ private:
   void diagnoseRejected(TokenIndex index);
 
   void parseTypeDefinition();
+  bool isTypeStartToken(TokenIndex index) const;
+  bool isTypeKeywordToken(TokenIndex index) const;
+  NodeId parseTypeNode(TokenIndex limit);
+  void parseFunctionHeaderNodes(TokenIndex start, TokenIndex nameIndex);
   void parseComdat();
   void parseAttributeGroup();
   void parseMetadataItem();
@@ -244,8 +248,398 @@ void ParserImpl::parseTypeDefinition() {
     return;
   }
   TokenIndex end = findEndOfLine(start);
+  Cursor.consumeKeyword("type");
+  uint32_t firstChild = static_cast<uint32_t>(Tree.size());
+  if (Cursor.getIndex().getRawEncoding() <= end.getRawEncoding())
+    parseTypeNode(TokenIndex(end.getRawEncoding() + 1));
   Cursor.advancePast(end);
-  addItem(NodeKind::TypeDefinition, start, end);
+  addItemWithChildren(NodeKind::TypeDefinition, start, end, firstChild);
+}
+
+bool ParserImpl::isTypeStartToken(TokenIndex index) const {
+  switch (Tokens.getToken(index).Kind) {
+  case TokenKind::LocalName:
+  case TokenKind::MetaName:
+  case TokenKind::Identifier:
+  case TokenKind::LBracket:
+  case TokenKind::LBrace:
+  case TokenKind::Less:
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool ParserImpl::isTypeKeywordToken(TokenIndex index) const {
+  const Token &token = Tokens.getToken(index);
+  switch (token.Kind) {
+  case TokenKind::LocalName:
+  case TokenKind::MetaName:
+  case TokenKind::LBracket:
+  case TokenKind::LBrace:
+  case TokenKind::Less:
+    return true;
+  case TokenKind::Identifier: {
+    llvm::StringRef spelling = Tokens.getSpelling(index);
+    if (spelling == "void" || spelling == "ptr" || spelling == "label" ||
+        spelling == "token" || spelling == "metadata" || spelling == "str" ||
+        spelling == "list" || spelling == "target" || spelling == "half" ||
+        spelling == "bfloat" || spelling == "float" || spelling == "double" ||
+        spelling == "x86_fp80" || spelling == "fp128" ||
+        spelling == "ppc_fp128")
+      return true;
+    if (spelling.size() > 1 && spelling.front() == 'i') {
+      uint64_t bits = 0;
+      if (!spelling.drop_front().getAsInteger(10, bits) && bits != 0)
+        return true;
+    }
+    return false;
+  }
+  default:
+    return false;
+  }
+}
+
+void ParserImpl::parseFunctionHeaderNodes(TokenIndex start,
+                                          TokenIndex nameIndex) {
+  TokenCursor header(Tokens);
+  header.advanceTo(TokenIndex(start.getRawEncoding() + 1));
+  while (!header.isAtEnd() && header.getIndex() < nameIndex &&
+         !isTypeKeywordToken(header.getIndex()))
+    header.advance();
+  if (header.getIndex() < nameIndex) {
+    Cursor.advanceTo(header.getIndex());
+    parseTypeNode(nameIndex);
+  }
+  Cursor.advanceTo(nameIndex);
+  if (!Cursor.consume(TokenKind::GlobalName))
+    return;
+  if (!Cursor.at(TokenKind::LParen))
+    return;
+  TokenIndex paramsOpen = Cursor.getIndex();
+  Cursor.advance();
+  uint32_t paramFirst = static_cast<uint32_t>(Tree.size());
+  while (!Cursor.isAtEnd() && !Cursor.at(TokenKind::RParen)) {
+    while (!Cursor.isAtEnd() && !Cursor.at(TokenKind::RParen) &&
+           !Cursor.at(TokenKind::Ellipsis) &&
+           !isTypeKeywordToken(Cursor.getIndex()))
+      Cursor.advance();
+    if (Cursor.at(TokenKind::RParen) || Cursor.at(TokenKind::Ellipsis))
+      break;
+    TokenIndex paramStart = Cursor.getIndex();
+    unsigned depth = 0;
+    TokenIndex paramEnd = paramStart;
+    TokenCursor scan(Tokens);
+    scan.advanceTo(paramStart);
+    while (!scan.isAtEnd()) {
+      TokenKind kind = scan.peek().Kind;
+      if (depth == 0 && (kind == TokenKind::Comma || kind == TokenKind::RParen))
+        break;
+      if (kind == TokenKind::LParen || kind == TokenKind::LBracket ||
+          kind == TokenKind::LBrace || kind == TokenKind::Less)
+        ++depth;
+      else if (kind == TokenKind::RParen || kind == TokenKind::RBracket ||
+               kind == TokenKind::RBrace || kind == TokenKind::Greater) {
+        if (depth != 0)
+          --depth;
+      }
+      paramEnd = scan.getIndex();
+      scan.advance();
+    }
+    uint32_t firstChild = static_cast<uint32_t>(Tree.size());
+    Cursor.advanceTo(paramStart);
+    parseTypeNode(TokenIndex(paramEnd.getRawEncoding() + 1));
+    Cursor.advanceTo(paramEnd);
+    while (!Cursor.isAtEnd() && !Cursor.at(TokenKind::Comma) &&
+           !Cursor.at(TokenKind::RParen))
+      Cursor.advance();
+    Tree.addNode(NodeKind::Parameter, paramStart, paramEnd, firstChild);
+    if (!Cursor.consume(TokenKind::Comma))
+      break;
+  }
+  TokenIndex paramsEnd = Cursor.getIndex();
+  Tree.addNode(NodeKind::ParameterList, paramsOpen, paramsEnd, paramFirst);
+  Cursor.advanceTo(nameIndex);
+  Cursor.advance();
+}
+
+NodeId ParserImpl::parseTypeNode(TokenIndex limit) {
+  struct Task {
+    enum class Action {
+      Parse,
+      Postfix,
+      ArrayEnd,
+      ListNext,
+      ListEnd,
+      VectorEnd,
+      FunctionNext,
+      FunctionEnd,
+    } Action = Action::Parse;
+    TokenIndex Start;
+    uint32_t FirstChild = 0;
+    NodeId Result;
+    NodeId Count;
+    TokenKind Close = TokenKind::RBrace;
+    bool Packed = false;
+    size_t ValueBase = 0;
+  };
+  llvm::SmallVector<Task, 8> tasks;
+  llvm::SmallVector<NodeId, 8> values;
+  auto atLimit = [&] {
+    return Cursor.isAtEnd() ||
+           Cursor.getIndex().getRawEncoding() >= limit.getRawEncoding();
+  };
+  auto pushPostfix = [&](NodeId type, TokenIndex start) {
+    Task task;
+    task.Action = Task::Action::Postfix;
+    task.Result = type;
+    task.Start = start;
+    tasks.push_back(task);
+  };
+  auto pushParse = [&] {
+    Task task;
+    task.Action = Task::Action::Parse;
+    tasks.push_back(task);
+  };
+  pushParse();
+
+  while (!tasks.empty()) {
+    Task task = tasks.pop_back_val();
+    switch (task.Action) {
+    case Task::Action::Parse: {
+      if (atLimit()) {
+        TokenIndex here = Cursor.getIndex();
+        NodeId type = Tree.addNode(NodeKind::Type, here, here,
+                                   static_cast<uint32_t>(Tree.size()));
+        pushPostfix(type, here);
+        break;
+      }
+      TokenIndex start = Cursor.getIndex();
+      if (Cursor.at(TokenKind::LocalName) || Cursor.at(TokenKind::MetaName)) {
+        Cursor.advance();
+        NodeId type =
+            Tree.addNode(NodeKind::Type, start, Cursor.previousIndex(),
+                         static_cast<uint32_t>(Tree.size()));
+        pushPostfix(type, start);
+        break;
+      }
+      if (Cursor.at(TokenKind::Identifier)) {
+        std::string word = Cursor.spelling().str();
+        Cursor.advance();
+        if (word == "ptr" && Cursor.atKeyword("addrspace")) {
+          Cursor.advance();
+          if (Cursor.consume(TokenKind::LParen)) {
+            while (!Cursor.isAtEnd() && !Cursor.at(TokenKind::RParen))
+              Cursor.advance();
+            Cursor.consume(TokenKind::RParen);
+          }
+        } else if (word == "target" && Cursor.at(TokenKind::LParen)) {
+          Cursor.advance();
+          while (!Cursor.isAtEnd() && !Cursor.at(TokenKind::RParen))
+            Cursor.advance();
+          Cursor.consume(TokenKind::RParen);
+        }
+        NodeId type =
+            Tree.addNode(NodeKind::Type, start, Cursor.previousIndex(),
+                         static_cast<uint32_t>(Tree.size()));
+        pushPostfix(type, start);
+        break;
+      }
+      if (Cursor.at(TokenKind::LBracket)) {
+        Cursor.advance();
+        TokenIndex countStart = Cursor.getIndex();
+        while (!Cursor.isAtEnd() && !Cursor.at(TokenKind::RBracket) &&
+               !Cursor.atKeyword("x"))
+          Cursor.advance();
+        TokenIndex countEnd = Cursor.previousIndex();
+        NodeId count;
+        if (countStart.getRawEncoding() <= countEnd.getRawEncoding()) {
+          count = Tree.addNode(NodeKind::Constant, countStart, countEnd,
+                               static_cast<uint32_t>(Tree.size()));
+        }
+        Cursor.consumeKeyword("x");
+        Task end;
+        end.Action = Task::Action::ArrayEnd;
+        end.Start = start;
+        end.FirstChild = count.isValid() ? count.getRawEncoding() : Tree.size();
+        end.Count = count;
+        tasks.push_back(end);
+        pushParse();
+        break;
+      }
+      if (Cursor.at(TokenKind::LBrace)) {
+        Cursor.advance();
+        Task end;
+        end.Action = Task::Action::ListEnd;
+        end.Start = start;
+        end.FirstChild = static_cast<uint32_t>(Tree.size());
+        end.Close = TokenKind::RBrace;
+        if (Cursor.at(TokenKind::RBrace)) {
+          tasks.push_back(end);
+        } else {
+          Task next;
+          next.Action = Task::Action::ListNext;
+          next.Start = start;
+          next.FirstChild = end.FirstChild;
+          next.Close = TokenKind::RBrace;
+          tasks.push_back(next);
+          pushParse();
+        }
+        break;
+      }
+      if (Cursor.at(TokenKind::Less)) {
+        Cursor.advance();
+        if (Cursor.at(TokenKind::LBrace)) {
+          Cursor.advance();
+          Task end;
+          end.Action = Task::Action::ListEnd;
+          end.Start = start;
+          end.FirstChild = static_cast<uint32_t>(Tree.size());
+          end.Close = TokenKind::RBrace;
+          end.Packed = true;
+          if (Cursor.at(TokenKind::RBrace)) {
+            tasks.push_back(end);
+          } else {
+            Task next;
+            next.Action = Task::Action::ListNext;
+            next.Start = start;
+            next.FirstChild = end.FirstChild;
+            next.Close = TokenKind::RBrace;
+            next.Packed = true;
+            tasks.push_back(next);
+            pushParse();
+          }
+          break;
+        }
+        bool vscale = Cursor.consumeKeyword("vscale");
+        if (vscale)
+          Cursor.consumeKeyword("x");
+        while (!Cursor.isAtEnd() && !Cursor.atKeyword("x") &&
+               !Cursor.at(TokenKind::Greater))
+          Cursor.advance();
+        Cursor.consumeKeyword("x");
+        Task end;
+        end.Action = Task::Action::VectorEnd;
+        end.Start = start;
+        end.FirstChild = static_cast<uint32_t>(Tree.size());
+        end.Packed = vscale;
+        tasks.push_back(end);
+        pushParse();
+        break;
+      }
+      Cursor.advance();
+      NodeId type = Tree.addNode(NodeKind::Type, start, Cursor.previousIndex(),
+                                 static_cast<uint32_t>(Tree.size()));
+      pushPostfix(type, start);
+      break;
+    }
+    case Task::Action::Postfix: {
+      if (!atLimit() && Cursor.at(TokenKind::LParen) &&
+          (Cursor.peek(1).Kind == TokenKind::RParen ||
+           Cursor.peek(1).Kind == TokenKind::Ellipsis ||
+           isTypeStartToken(Cursor.peekIndex(1)))) {
+        Cursor.advance();
+        Task end;
+        end.Action = Task::Action::FunctionEnd;
+        end.Start = task.Start;
+        end.Result = task.Result;
+        end.FirstChild = static_cast<uint32_t>(Tree.size());
+        end.ValueBase = values.size();
+        tasks.push_back(end);
+        Task next;
+        next.Action = Task::Action::FunctionNext;
+        next.Start = task.Start;
+        next.FirstChild = end.FirstChild;
+        next.ValueBase = end.ValueBase;
+        tasks.push_back(next);
+        break;
+      }
+      values.push_back(task.Result);
+      break;
+    }
+    case Task::Action::ArrayEnd: {
+      Cursor.consume(TokenKind::RBracket);
+      TokenIndex end = Cursor.previousIndex();
+      NodeId type =
+          Tree.addNode(NodeKind::Type, task.Start, end, task.FirstChild);
+      pushPostfix(type, task.Start);
+      break;
+    }
+    case Task::Action::ListNext: {
+      if (Cursor.consume(TokenKind::Comma)) {
+        tasks.push_back(task);
+        pushParse();
+      } else {
+        Task end;
+        end.Action = Task::Action::ListEnd;
+        end.Start = task.Start;
+        end.FirstChild = task.FirstChild;
+        end.Close = task.Close;
+        end.Packed = task.Packed;
+        tasks.push_back(end);
+      }
+      break;
+    }
+    case Task::Action::ListEnd: {
+      Cursor.consume(task.Close);
+      if (task.Packed)
+        Cursor.consume(TokenKind::Greater);
+      (void)Tree.addNode(NodeKind::TypeList, task.Start, Cursor.previousIndex(),
+                         task.FirstChild);
+      NodeId type = Tree.addNode(NodeKind::Type, task.Start,
+                                 Cursor.previousIndex(), task.FirstChild);
+      pushPostfix(type, task.Start);
+      break;
+    }
+    case Task::Action::VectorEnd: {
+      Cursor.consume(TokenKind::Greater);
+      NodeId type = Tree.addNode(NodeKind::Type, task.Start,
+                                 Cursor.previousIndex(), task.FirstChild);
+      pushPostfix(type, task.Start);
+      break;
+    }
+    case Task::Action::FunctionNext: {
+      auto pushEnd = [&] {
+        Task end;
+        end.Action = Task::Action::FunctionEnd;
+        end.Start = task.Start;
+        end.Result = task.Result;
+        end.FirstChild = task.FirstChild;
+        end.ValueBase = task.ValueBase;
+        tasks.push_back(end);
+      };
+      if (Cursor.consume(TokenKind::Ellipsis)) {
+        pushEnd();
+        break;
+      }
+      if (Cursor.at(TokenKind::RParen)) {
+        pushEnd();
+        break;
+      }
+      if (Cursor.consume(TokenKind::Comma)) {
+        tasks.push_back(task);
+        pushParse();
+        break;
+      }
+      pushEnd();
+      break;
+    }
+    case Task::Action::FunctionEnd: {
+      Cursor.consume(TokenKind::RParen);
+      while (values.size() > task.ValueBase)
+        (void)values.pop_back_val();
+      NodeId list = Tree.addNode(NodeKind::TypeList, task.Start,
+                                 Cursor.previousIndex(), task.FirstChild);
+      NodeId function =
+          Tree.addNode(NodeKind::Type, task.Start, Cursor.previousIndex(),
+                       task.Result.getRawEncoding());
+      (void)list;
+      values.push_back(function);
+      break;
+    }
+    }
+  }
+  return values.empty() ? NodeId() : values.back();
 }
 
 void ParserImpl::parseComdat() {
@@ -292,19 +686,32 @@ void ParserImpl::parseGlobalItem() {
   TokenIndex start = Cursor.getIndex();
   TokenIndex end = findEndOfLine(start);
   NodeKind kind = NodeKind::Global;
+  TokenIndex typeStart;
   for (uint32_t i = start.getRawEncoding(); i < end.getRawEncoding(); ++i) {
     llvm::StringRef spelling = Tokens.getSpelling(TokenIndex(i));
     if (spelling == "alias") {
       kind = NodeKind::Alias;
+      typeStart = TokenIndex(i + 1);
       break;
     }
     if (spelling == "ifunc") {
       kind = NodeKind::IFunc;
+      typeStart = TokenIndex(i + 1);
+      break;
+    }
+    if (spelling == "global" || spelling == "constant") {
+      typeStart = TokenIndex(i + 1);
       break;
     }
   }
+  uint32_t firstChild = static_cast<uint32_t>(Tree.size());
+  if (typeStart.isValid() &&
+      typeStart.getRawEncoding() <= end.getRawEncoding()) {
+    Cursor.advanceTo(typeStart);
+    parseTypeNode(TokenIndex(end.getRawEncoding() + 1));
+  }
   Cursor.advancePast(end);
-  addItem(kind, start, end);
+  addItemWithChildren(kind, start, end, firstChild);
 }
 
 void ParserImpl::parseSimpleItem(NodeKind kind) {
@@ -318,10 +725,17 @@ void ParserImpl::parseDeclaration(bool isDefinition) {
   TokenIndex start = Cursor.getIndex();
   Cursor.advance(); // define or declare
 
+  TokenIndex end = findEndOfLine(start);
+  TokenIndex nameIndex = findFirstOf(TokenKind::GlobalName, start);
+  if (nameIndex.getRawEncoding() > end.getRawEncoding())
+    nameIndex = start;
+  uint32_t firstChild = static_cast<uint32_t>(Tree.size());
+  if (nameIndex.isValid() && nameIndex != start)
+    parseFunctionHeaderNodes(start, nameIndex);
+
   if (!isDefinition) {
-    TokenIndex end = findEndOfLine(start);
     Cursor.advancePast(end);
-    addItem(NodeKind::FunctionDecl, start, end);
+    addItemWithChildren(NodeKind::FunctionDecl, start, end, firstChild);
     return;
   }
 
@@ -337,7 +751,6 @@ void ParserImpl::parseDeclaration(bool isDefinition) {
 
   TokenIndex bodyEnd =
       findMatching(TokenKind::LBrace, TokenKind::RBrace, bodyOpen);
-  uint32_t firstChild = static_cast<uint32_t>(Tree.size());
   TokenIndex blockStart = TokenIndex(bodyOpen.getRawEncoding() + 1);
   TokenIndex blockLabel;
   uint32_t blockFirstChild = firstChild;
@@ -478,11 +891,23 @@ bool ParserImpl::spliceFunctionBody(const MacroInsertion &insertion,
   if (!function.isValid())
     return false;
   ChildRange blocks = insertion.Parsed->Tree.children(function);
-  if (blocks.empty())
-    return false;
+  llvm::SmallVector<NodeId, 0> bodyBlocks;
   for (NodeId block : blocks.Children) {
-    if (insertion.Parsed->Tree.getNodeKind(block) != NodeKind::BasicBlock)
-      return false;
+    NodeKind kind = insertion.Parsed->Tree.getNodeKind(block);
+    if (kind == NodeKind::BasicBlock) {
+      bodyBlocks.push_back(block);
+      continue;
+    }
+    if (kind == NodeKind::Type || kind == NodeKind::ParameterList ||
+        kind == NodeKind::Parameter || kind == NodeKind::Attribute ||
+        kind == NodeKind::AttributeList || kind == NodeKind::Metadata ||
+        kind == NodeKind::MetadataAttachment)
+      continue;
+    return false;
+  }
+  if (bodyBlocks.empty())
+    return false;
+  for (NodeId block : bodyBlocks) {
     for (NodeId instruction : insertion.Parsed->Tree.children(block)) {
       NodeKind kind = insertion.Parsed->Tree.getNodeKind(instruction);
       if (kind != NodeKind::Instruction && kind != NodeKind::Terminator)
@@ -492,19 +917,19 @@ bool ParserImpl::spliceFunctionBody(const MacroInsertion &insertion,
   auto mapToken = [&](TokenIndex token) {
     return mapInsertionToken(insertion, token);
   };
-  for (size_t blockIndex = 1; blockIndex < blocks.size(); ++blockIndex) {
+  for (size_t blockIndex = 1; blockIndex < bodyBlocks.size(); ++blockIndex) {
     TokenIndex label =
-        insertion.Parsed->Tree.getTokenIndex(blocks.Children[blockIndex]);
+        insertion.Parsed->Tree.getTokenIndex(bodyBlocks[blockIndex]);
     uint32_t raw = label.getRawEncoding();
     if (raw >= insertion.ParsedToFinal.size() ||
         insertion.ParsedToFinal[raw] == TokenIndex::InvalidIndex)
       return false;
   }
 
-  for (size_t blockIndex = 0; blockIndex < blocks.size(); ++blockIndex) {
+  for (size_t blockIndex = 0; blockIndex < bodyBlocks.size(); ++blockIndex) {
     if (blockIndex != 0) {
       TokenIndex label =
-          insertion.Parsed->Tree.getTokenIndex(blocks.Children[blockIndex]);
+          insertion.Parsed->Tree.getTokenIndex(bodyBlocks[blockIndex]);
       label = mapInsertionToken(insertion, label);
       TokenIndex previous = label.getRawEncoding() > blockStart.getRawEncoding()
                                 ? TokenIndex(label.getRawEncoding() - 1)
@@ -517,7 +942,7 @@ bool ParserImpl::spliceFunctionBody(const MacroInsertion &insertion,
       blockFirstChild = static_cast<uint32_t>(Tree.size());
     }
     for (NodeId instruction :
-         insertion.Parsed->Tree.children(blocks.Children[blockIndex]))
+         insertion.Parsed->Tree.children(bodyBlocks[blockIndex]))
       Tree.appendSubtree(insertion.Parsed->Tree, instruction, mapToken);
   }
   return true;

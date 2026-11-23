@@ -269,6 +269,8 @@ TEST(Parser, SplicesMultiBlockFunctionBodyFragmentTree) {
         NodeKind::FunctionDefinition)
       continue;
     for (NodeId block : insertion.Parsed->Tree.children(item)) {
+      if (insertion.Parsed->Tree.getNodeKind(block) != NodeKind::BasicBlock)
+        continue;
       ++blockCount;
       for (NodeId instruction : insertion.Parsed->Tree.children(block)) {
         insertion.Parsed->Tree.getNode(instruction).Flags = 60;
@@ -288,7 +290,8 @@ TEST(Parser, SplicesMultiBlockFunctionBodyFragmentTree) {
   unsigned splicedInstructions = 0;
   unsigned parsedBlocks = 0;
   for (NodeId block : parsed.Tree.children(function)) {
-    ASSERT_EQ(parsed.Tree.getNodeKind(block), NodeKind::BasicBlock);
+    if (parsed.Tree.getNodeKind(block) != NodeKind::BasicBlock)
+      continue;
     ++parsedBlocks;
     for (NodeId instruction : parsed.Tree.children(block))
       if (parsed.Tree.getNode(instruction).Flags == 60)

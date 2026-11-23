@@ -2804,6 +2804,15 @@ void Sema::Impl::parseGlobal(NodeId node) {
     return;
   }
 
+  for (NodeId child : Parsed.Tree.children(node)) {
+    if (Parsed.Tree.getNodeKind(child) != NodeKind::Type)
+      continue;
+    Cursor typeCursor(Parsed.Tokens, Parsed.Tree.getTokenIndex(child),
+                      Parsed.Tree.getEndTokenIndex(child));
+    cursor = Cursor(Parsed.Tokens, typeCursor.getIndex(),
+                    Parsed.Tree.getEndTokenIndex(node));
+    break;
+  }
   semir::TypeId type = parseType(cursor);
   semir::ConstantId init =
       Module.Constants.addSimple(semir::ConstantKind::Zero, type);
@@ -2926,6 +2935,13 @@ void Sema::Impl::parseTypeBody(NodeId node) {
     error(DiagnosticID::err_expected_token, cursor.getIndex(),
           {"type", cursor.spelling().str()});
     return;
+  }
+  for (NodeId child : Parsed.Tree.children(node)) {
+    if (Parsed.Tree.getNodeKind(child) != NodeKind::Type)
+      continue;
+    cursor = Cursor(Parsed.Tokens, Parsed.Tree.getTokenIndex(child),
+                    Parsed.Tree.getEndTokenIndex(child));
+    break;
   }
   auto it = NamedTypes.find(name);
   if (it == NamedTypes.end())
@@ -5664,6 +5680,13 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
   if (cursor.atEnd()) {
     error(DiagnosticID::err_unexpected_eof, cursor.getIndex());
     return;
+  }
+  for (NodeId child : Parsed.Tree.children(node)) {
+    if (Parsed.Tree.getNodeKind(child) != NodeKind::Type)
+      continue;
+    cursor = Cursor(Parsed.Tokens, Parsed.Tree.getTokenIndex(child),
+                    Parsed.Tree.getEndTokenIndex(node));
+    break;
   }
   semir::TypeId returnType = parseType(cursor);
   if (!cursor.at(TokenKind::GlobalName)) {

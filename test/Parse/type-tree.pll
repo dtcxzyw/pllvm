@@ -1,0 +1,16 @@
+; RUN: %pllvm --dump-parse-tree %s | %FileCheck %s
+
+%pair = type { i32, [4 x i8], ptr }
+%vec = type <4 x float>
+
+; CHECK: TypeDefinition '%pair'
+; CHECK-NEXT: Type '{{.*}}'
+; CHECK-NEXT: TypeList
+; CHECK-NEXT: Type 'i32'
+; CHECK-NEXT: Type '{{.*}}'
+; CHECK-NEXT: Constant '4'
+; CHECK-NEXT: Type 'i8'
+; CHECK-NEXT: Type 'ptr'
+; CHECK: TypeDefinition '%vec'
+; CHECK-NEXT: Type '{{.*}}'
+; CHECK-NEXT: Type 'float'

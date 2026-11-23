@@ -87,8 +87,10 @@ TEST(Macros, UsesFunctionBodyParseTreeFragmentsWithMultipleBlocks) {
   EXPECT_EQ(insertion.Parsed->Tree.getNodeKind(function),
             NodeKind::FunctionDefinition);
   ChildRange blocks = insertion.Parsed->Tree.children(function);
-  ASSERT_GE(blocks.size(), 3u);
+  llvm::SmallVector<NodeId, 0> bodyBlocks;
   for (NodeId block : blocks)
-    EXPECT_EQ(insertion.Parsed->Tree.getNodeKind(block), NodeKind::BasicBlock);
-  EXPECT_GT(insertion.Parsed->Tree.children(blocks.Children[1]).size(), 0u);
+    if (insertion.Parsed->Tree.getNodeKind(block) == NodeKind::BasicBlock)
+      bodyBlocks.push_back(block);
+  ASSERT_GE(bodyBlocks.size(), 3u);
+  EXPECT_GT(insertion.Parsed->Tree.children(bodyBlocks[1]).size(), 0u);
 }
