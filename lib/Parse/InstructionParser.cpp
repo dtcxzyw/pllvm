@@ -514,7 +514,9 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
       return true;
     if (!cursor.at(TokenKind::Identifier))
       return false;
-    if (cursor.atKeyword("addrspace"))
+    if (cursor.atKeyword("addrspace") || cursor.atKeyword("to") ||
+        cursor.atKeyword("unwind") || cursor.atKeyword("catch") ||
+        cursor.atKeyword("cleanup"))
       return false;
     return !isValueKeyword(cursor.spelling()) && !isTypeKeyword();
   };
@@ -1707,6 +1709,14 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
                                                     explicitVarArg);
     }
     uint32_t argumentCount = static_cast<uint32_t>(operands.size() - 1);
+    // invoke and callbr place call-site attributes before the destination
+    // labels; call allows attributes after operand bundles and handles them
+    // below.
+    llvm::SmallVector<semir::AttributeId, 0> earlyCallAttributes;
+    llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0>
+        earlyCallAttributeRanges;
+    if (opcodeName != "call")
+      parseCallAttributes(earlyCallAttributes, &earlyCallAttributeRanges);
     llvm::SmallVector<
         std::pair<semir::NameId, llvm::SmallVector<semir::ValueId, 0>>, 0>
         bundles;
@@ -1772,6 +1782,10 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
       inst->ReturnAttributeRanges = std::move(returnAttributeRanges);
       inst->ArgumentAttributes = std::move(argumentAttributes);
       inst->ArgumentAttributeRanges = std::move(argumentAttributeRanges);
+      for (semir::AttributeId attribute : earlyCallAttributes)
+        inst->Attributes.push_back(attribute);
+      inst->AttributeRanges.append(earlyCallAttributeRanges.begin(),
+                                   earlyCallAttributeRanges.end());
     }
     for (auto &bundle : bundles)
       inst->Bundles.push_back({bundle.first, std::move(bundle.second)});
@@ -1783,7 +1797,8 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     inst->CallAddressSpace = callAddressSpace;
     // Call-site attributes.
     while (!cursor.atEnd()) {
-      if (cursor.at(TokenKind::Hash) || cursor.at(TokenKind::String) ||
+      if (cursor.at(TokenKind::Hash) || cursor.at(TokenKind::AttrGroup) ||
+          cursor.at(TokenKind::String) ||
           (cursor.at(TokenKind::Identifier) &&
            isKnownAttributeName(cursor.spelling()))) {
         llvm::SmallVector<semir::AttributeId, 0> callAttributes;

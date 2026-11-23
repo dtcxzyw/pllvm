@@ -1,0 +1,38 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+; CHECK-DAG: call void @f(ptr byval(i32) align 8 %p) #[[CALL:[0-9]+]]
+; CHECK-DAG: call void @f(ptr null) #[[MERGED:[0-9]+]]
+; CHECK-DAG: %{{[0-9]+}} = call dereferenceable(4) ptr @h()
+; CHECK-DAG: invoke void @maythrow(ptr %p) #[[ONE:[0-9]+]]
+; CHECK-DAG: invoke void @maythrow(ptr byval(i32) align 8 %p)
+; CHECK-DAG: attributes #[[CALL]] = { "bar" "foo" }
+; CHECK-DAG: attributes #[[ONE]] = { nounwind }
+; CHECK-DAG: attributes #[[MERGED]] = { noinline nounwind }
+
+declare void @f(ptr)
+declare ptr @h()
+declare void @maythrow(ptr)
+declare i32 @pers(...)
+attributes #0 = { nounwind }
+attributes #1 = { noinline }
+
+define void @calls(ptr %p) {
+entry:
+  call void @f(ptr byval(i32) align 8 %p) "foo"="bar"
+  call void @f(ptr null) #0 #1
+  %x = call dereferenceable(4) ptr @h()
+  ret void
+}
+
+define void @invokes(ptr %p) personality ptr @pers {
+entry:
+  invoke void @maythrow(ptr %p) #0 to label %ok unwind label %err
+ok:
+  invoke void @maythrow(ptr byval(i32) align 8 %p) to label %second unwind label %err
+second:
+  ret void
+err:
+  %lp = landingpad { ptr, i32 } cleanup
+  resume { ptr, i32 } %lp
+}
