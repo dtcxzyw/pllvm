@@ -109,11 +109,13 @@ boundary as pointer plus length, arrays as pointer plus count. No runtime
 library is involved.
 
 Hygienic macro bodies and procedural macros share the JIT executor. Quotes
-construct code fragments through the quote builder ABI; the hygienic expander
-materializes splices, applies fresh names, and parses the expanded source before
-Sema. Procedural macros run in their post-check phase and construct IR directly
-through the builder. The lowered module is verified after procedural macro
-execution.
+construct code fragments through the quote builder ABI. The macro path
+assembles a `SyntaxFragment` with `SyntaxBuilder::append`, applies hygiene and
+splice names, and emits its tokens into the expanded stream. The main parser
+parses that stream once, so quote expansion has no separate fragment parse and
+no `SyntaxBuilder::parse` step. Procedural macros run in their post-check phase
+and construct IR directly through the builder. The lowered module is verified
+after procedural macro execution.
 
 Every compilation unit owns one `LLVMContext` and one `Module`. Handles are
 compiler-owned and stable until the object is erased. Erasing an object
