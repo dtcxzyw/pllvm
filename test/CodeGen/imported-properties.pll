@@ -2,8 +2,8 @@
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; RUN: %llvm-as %t.ll -o %t.bc
 
-; CHECK: @pg = global i32 7, partition "import.g"
-; CHECK-DAG: define i32 @pf(i32 %x) addrspace(1) partition "import.f"
+; CHECK: @pg = external global i32, partition "import.g"
+; CHECK-DAG: declare i32 @pf(i32) addrspace(1) partition "import.f"
 ; CHECK-DAG: call addrspace(1) i32 @pf(i32 %x)
 
 import property_module

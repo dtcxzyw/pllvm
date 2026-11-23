@@ -2,7 +2,7 @@
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; RUN: %llvm-as %t.ll -o %t.bc
 
-; CHECK-DAG: @base = global i32 40
+; CHECK-DAG: @base = external global i32
 ; CHECK-DAG: declare i32 @adjust(i32)
 ; CHECK-DAG: define linkonce_odr noundef i32 @{{.*}}attrs{{.*}}(i32 noundef %x, ...)
 ; CHECK-DAG: load i32, ptr @base

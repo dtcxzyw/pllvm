@@ -1401,15 +1401,6 @@ int compileProgram(const Options &options, llvm::StringRef input) {
   llvm::SmallVector<std::string, 0> objects;
   llvm::SmallVector<std::string, 0> temporaryObjects;
   if (!link) {
-    for (auto &unit : compiler.getUnits()) {
-      if (unit.get() == mainUnit || !unit->LLVM)
-        continue;
-      if (llvm::Error error =
-              codegen::linkModule(std::move(unit->LLVM), *mainUnit->LLVM)) {
-        llvm::errs() << "pllvm: " << llvm::toString(std::move(error)) << '\n';
-        return 1;
-      }
-    }
     if (llvm::Error error = codegen::writeModule(
             *mainUnit->LLVM, output, makeEmissionSettings(options))) {
       llvm::errs() << "pllvm: " << llvm::toString(std::move(error)) << '\n';

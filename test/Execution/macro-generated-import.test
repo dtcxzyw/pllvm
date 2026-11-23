@@ -3,7 +3,7 @@
 ; RUN: %pllvm --package helpers=%S/../Inputs/macro_import_runtime %s -o %t
 ; RUN: sh -c '%t; test $? -eq 42'
 
-; CHECK-DAG: define i32 @sum(i32
+; CHECK-DAG: declare i32 @sum(i32
 ; CHECK-DAG: call i32 @sum(i32 20, i32 22)
 
 macro @imports($name: symbol) -> code {

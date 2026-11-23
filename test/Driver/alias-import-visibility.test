@@ -2,8 +2,8 @@
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; RUN: %pllvm --emit-interface %t.plli --package helper=%S/../Inputs/alias_helper %s -o %t.o
 ; RUN: %FileCheck %s --check-prefix=IFACE --input-file=%t.plli
-; CHECK-DAG: @vis = alias i32, ptr @base
-; CHECK-DAG: @fastalias = alias i32 (i32), ptr @fast
+; CHECK-DAG: @vis = external global i32
+; CHECK-DAG: declare i32 @fastalias(i32)
 ; IFACE-NOT: alias vis
 ; IFACE-NOT: alias hidden
 ; IFACE-NOT: alias fastalias

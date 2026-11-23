@@ -3,7 +3,7 @@
 ; RUN: %pllvm --emit-llvm-text --cfg enabled --package cfg_helper=%S/../Inputs/cfg_helper %s -o %t.enabled.ll
 ; RUN: %FileCheck %s --check-prefix=ENABLED --input-file=%t.enabled.ll
 ; CHECK-NOT: @helper
-; ENABLED-DAG: define i32 @helper()
+; ENABLED-DAG: declare i32 @helper()
 ; ENABLED-DAG: call i32 @helper()
 
 #[cfg(enabled)]

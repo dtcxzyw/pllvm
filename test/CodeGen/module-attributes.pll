@@ -4,8 +4,8 @@
 ; RUN: %FileCheck %s --check-prefix=USE --input-file=%t.ll
 ; DEF: define signext i16 @attribute_callee(i16 signext {{.*}})
 ; DEF: attributes #{{[0-9]+}} = { "target-cpu"="generic" }
-; USE: call signext i16 @attribute_callee(i16 signext
-; USE: define signext i16 @attribute_callee(i16 signext {{.*}})
+; USE-DAG: declare signext i16 @attribute_callee(i16 signext)
+; USE-DAG: call signext i16 @attribute_callee(i16 signext
 ; USE: attributes #{{[0-9]+}} = { "target-cpu"="generic" }
 
 import attribute_module

@@ -1,7 +1,7 @@
 ; RUN: %pllvm --emit-llvm-text --package helper=%S/../Inputs/cc_helper %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; RUN: %llvm-as %t.ll -o %t.bc
-; CHECK-DAG: define fastcc i32 @fast(i32 %x)
+; CHECK-DAG: declare fastcc i32 @fast(i32)
 ; CHECK-DAG: call fastcc i32 @fast(i32
 
 import helper::fast
