@@ -3235,13 +3235,18 @@ Handle Builder::indirectBr(Handle blockHandle, Handle address,
 
 Handle Builder::invoke(Handle blockHandle, Handle callee,
                        llvm::ArrayRef<Handle> arguments, Handle normalBlock,
-                       Handle unwindBlock, llvm::StringRef name) {
+                       Handle unwindBlock, llvm::StringRef name,
+                       Handle functionTypeHandle) {
   llvm::BasicBlock *block = P->block(blockHandle);
   llvm::Value *calleeValue = P->value(callee);
   llvm::BasicBlock *normal = P->block(normalBlock);
   llvm::BasicBlock *unwind = P->block(unwindBlock);
   auto *function = llvm::dyn_cast_or_null<llvm::Function>(calleeValue);
-  if (!block || !function || !normal || !unwind) {
+  llvm::FunctionType *functionType =
+      function ? function->getFunctionType()
+               : llvm::dyn_cast_or_null<llvm::FunctionType>(
+                     P->get(P->Types, functionTypeHandle, ObjectKind::Type));
+  if (!block || !calleeValue || !functionType || !normal || !unwind) {
     P->setError("invalid invoke operand");
     return InvalidHandle;
   }
@@ -3255,9 +3260,10 @@ Handle Builder::invoke(Handle blockHandle, Handle callee,
     values.push_back(value);
   }
   llvm::IRBuilder<> builder(block);
-  llvm::InvokeInst *result = builder.CreateInvoke(
-      function->getFunctionType(), function, normal, unwind, values, name);
-  result->setAttributes(function->getAttributes());
+  llvm::InvokeInst *result = builder.CreateInvoke(functionType, calleeValue,
+                                                  normal, unwind, values, name);
+  if (function)
+    result->setAttributes(function->getAttributes());
   return P->addValue(result);
 }
 
@@ -3265,12 +3271,16 @@ Handle Builder::callBr(Handle blockHandle, Handle callee,
                        llvm::ArrayRef<Handle> arguments,
                        Handle fallthroughBlock,
                        llvm::ArrayRef<Handle> indirectBlocks,
-                       llvm::StringRef name) {
+                       llvm::StringRef name, Handle functionTypeHandle) {
   llvm::BasicBlock *block = P->block(blockHandle);
   llvm::Value *calleeValue = P->value(callee);
   llvm::BasicBlock *fallthroughDest = P->block(fallthroughBlock);
   auto *function = llvm::dyn_cast_or_null<llvm::Function>(calleeValue);
-  if (!block || !function || !fallthroughDest) {
+  llvm::FunctionType *functionType =
+      function ? function->getFunctionType()
+               : llvm::dyn_cast_or_null<llvm::FunctionType>(
+                     P->get(P->Types, functionTypeHandle, ObjectKind::Type));
+  if (!block || !calleeValue || !functionType || !fallthroughDest) {
     P->setError("invalid callbr operand");
     return InvalidHandle;
   }
@@ -3293,10 +3303,10 @@ Handle Builder::callBr(Handle blockHandle, Handle callee,
     destinations.push_back(dest);
   }
   llvm::IRBuilder<> builder(block);
-  llvm::CallBrInst *result =
-      builder.CreateCallBr(function->getFunctionType(), function,
-                           fallthroughDest, destinations, values, name);
-  result->setAttributes(function->getAttributes());
+  llvm::CallBrInst *result = builder.CreateCallBr(
+      functionType, calleeValue, fallthroughDest, destinations, values, name);
+  if (function)
+    result->setAttributes(function->getAttributes());
   return P->addValue(result);
 }
 

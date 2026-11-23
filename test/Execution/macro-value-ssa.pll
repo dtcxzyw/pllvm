@@ -1,0 +1,18 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: store i32 42, ptr @g
+
+@g = global i32 0
+
+macro @use_value($v: value) -> code {
+  quote {
+    store i32 $v, ptr @g
+  }
+}
+
+define i32 @main() {
+entry:
+  %v = add i32 40, 2
+  @use_value!(value %v)
+  ret i32 0
+}

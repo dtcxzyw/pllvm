@@ -1714,14 +1714,24 @@ struct Engine::Impl {
         }
 
         llvm::StringRef operation = opcode;
+        bool flagNUW = false;
+        bool flagNSW = false;
+        bool flagExact = false;
         while (cursor.at(TokenKind::Identifier) &&
                llvm::StringSwitch<bool>(cursor.spelling())
                    .Cases({"nuw", "nsw", "exact", "nneg", "disjoint",
                            "samesign", "inbounds", "fast", "nnan", "ninf",
                            "nsz", "arcp", "contract", "afn", "reassoc"},
                           true)
-                   .Default(false))
+                   .Default(false)) {
+          if (cursor.spelling() == "nuw")
+            flagNUW = true;
+          else if (cursor.spelling() == "nsw")
+            flagNSW = true;
+          else if (cursor.spelling() == "exact")
+            flagExact = true;
           cursor.advance();
+        }
         if (operation == "fneg") {
           TypeSpec type;
           if (!parseTypeSpec(cursor, type))
@@ -1858,13 +1868,33 @@ struct Engine::Impl {
           return errorAt("integer operation requires integers", location);
         unsigned width = type.Bits ? type.Bits : 64;
         llvm::APInt result(width, 0);
-        if (operation == "add")
-          result = lhs->Integer + rhs->Integer;
-        else if (operation == "sub")
-          result = lhs->Integer - rhs->Integer;
-        else if (operation == "mul")
-          result = lhs->Integer * rhs->Integer;
-        else if (operation == "udiv")
+        if (operation == "add") {
+          bool overflow = false;
+          result = lhs->Integer.sadd_ov(rhs->Integer, overflow);
+          if (flagNUW)
+            overflow = overflow || result.ult(lhs->Integer);
+          if (overflow)
+            return errorAt("signed overflow under nuw/nsw", location);
+          if (flagNSW && overflow)
+            return errorAt("signed overflow under nsw", location);
+        } else if (operation == "sub") {
+          bool overflow = false;
+          result = lhs->Integer.ssub_ov(rhs->Integer, overflow);
+          if (flagNUW)
+            overflow = overflow || lhs->Integer.ult(rhs->Integer);
+          if (overflow)
+            return errorAt("signed overflow under nuw/nsw", location);
+        } else if (operation == "mul") {
+          bool overflow = false;
+          result = lhs->Integer.smul_ov(rhs->Integer, overflow);
+          if (flagNUW)
+            overflow = overflow || (rhs->Integer != 0 &&
+                                    result.udiv(rhs->Integer) != lhs->Integer);
+          if (flagNSW && overflow)
+            return errorAt("signed overflow under nsw", location);
+          if (flagNUW && overflow)
+            return errorAt("unsigned overflow under nuw", location);
+        } else if (operation == "udiv")
           result = rhs->Integer.isZero() ? llvm::APInt(width, 0)
                                          : lhs->Integer.udiv(rhs->Integer);
         else if (operation == "sdiv")
@@ -1876,10 +1906,19 @@ struct Engine::Impl {
         else if (operation == "srem")
           result = rhs->Integer.isZero() ? llvm::APInt(width, 0)
                                          : lhs->Integer.srem(rhs->Integer);
-        else if (operation == "shl")
+        else if (operation == "shl") {
           result = lhs->Integer.shl(
               rhs->Integer.getLimitedValue(width ? width - 1 : 0));
-        else if (operation == "lshr")
+          if (flagNUW && result.lshr(rhs->Integer.getLimitedValue(
+                             width ? width - 1 : 0)) != lhs->Integer)
+            return errorAt("shift overflow under nuw", location);
+          if (flagNSW) {
+            llvm::APInt restored = result.ashr(
+                rhs->Integer.getLimitedValue(width ? width - 1 : 0));
+            if (restored != lhs->Integer)
+              return errorAt("shift overflow under nsw", location);
+          }
+        } else if (operation == "lshr")
           result = lhs->Integer.lshr(
               rhs->Integer.getLimitedValue(width ? width - 1 : 0));
         else if (operation == "ashr")
@@ -1900,6 +1939,14 @@ struct Engine::Impl {
             rhs->Integer.isZero())
           return errorAt("division by zero in a compile-time function",
                          location);
+        if (flagExact && (operation == "udiv" || operation == "sdiv" ||
+                          operation == "urem" || operation == "srem")) {
+          llvm::APInt remainder = operation == "udiv" || operation == "urem"
+                                      ? lhs->Integer.urem(rhs->Integer)
+                                      : lhs->Integer.srem(rhs->Integer);
+          if (!remainder.isZero())
+            return errorAt("inexact division under exact", location);
+        }
         ssaValues[resultName] = Value::integer(std::move(result));
       }
       if (returned) {

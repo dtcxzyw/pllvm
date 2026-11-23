@@ -1,0 +1,8 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: uses the reserved '_pllvm_' prefix
+
+define i32 @main() {
+entry:
+  %__pllvm_user = add i32 1, 2
+  ret i32 0
+}

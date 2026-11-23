@@ -26,6 +26,7 @@ using meta::ValueKind;
 
 struct MacroDefinition {
   std::string Name;
+  std::string Origin;
   std::shared_ptr<TokenizedBuffer> Buffer;
   TokenIndex BodyOpen;
   TokenIndex BodyClose;
@@ -116,9 +117,10 @@ class Expander {
 public:
   Expander(const TokenizedBuffer &tokens, DiagnosticEngine &diagnostics,
            llvm::StringMap<MacroDefinition> &macros,
-           llvm::StringMap<MetaDefinition> &metaFunctions)
-      : Tokens(tokens), Diagnostics(diagnostics), Macros(macros),
-        MetaFunctions(metaFunctions), RuntimeImpl(*this),
+           llvm::StringMap<MetaDefinition> &metaFunctions,
+           llvm::ArrayRef<MacroOrigin> origins)
+      : Tokens(tokens), Diagnostics(diagnostics), Origins(origins),
+        Macros(macros), MetaFunctions(metaFunctions), RuntimeImpl(*this),
         Engine(RuntimeImpl, diagnostics) {}
 
   ExpandedTokens run();
@@ -186,6 +188,7 @@ private:
 
   const TokenizedBuffer &Tokens;
   DiagnosticEngine &Diagnostics;
+  llvm::ArrayRef<MacroOrigin> Origins;
   llvm::StringMap<MacroDefinition> &Macros;
   llvm::StringMap<MetaDefinition> &MetaFunctions;
   llvm::StringSet<> NamedTypeNames;
@@ -302,6 +305,13 @@ void Expander::collectMacroDefinitions() {
 
     MacroDefinition macro;
     macro.Name = spelling(nameIndex).substr(1);
+    uint32_t tokenOffset = Tokens.getToken(TokenIndex(nameIndex)).Offset;
+    for (const MacroOrigin &origin : Origins)
+      if (tokenOffset >= origin.BeginOffset &&
+          tokenOffset <= origin.EndOffset) {
+        macro.Origin = origin.Display;
+        break;
+      }
     macro.Buffer = std::move(buffer);
     macro.BodyOpen = TokenIndex(localCursor);
     macro.BodyClose = TokenIndex(macro.Buffer->size() - 2);
@@ -1232,9 +1242,13 @@ ExpandedTokens Expander::run() {
         MacroExecutionCount.fetch_add(1);
         auto result = Engine.execute(function, values);
         if (!result) {
-          Diagnostics.report(DiagnosticID::err_macro_invalid,
-                             Tokens.getLocation(TokenIndex(i)),
-                             {llvm::toString(result.takeError())});
+          DiagnosticBuilder builder =
+              Diagnostics.report(DiagnosticID::err_macro_invalid,
+                                 Tokens.getLocation(TokenIndex(i)),
+                                 {llvm::toString(result.takeError())});
+          if (!macro->second.Origin.empty())
+            builder.addNote(Tokens.getLocation(TokenIndex(i)),
+                            "macro defined in " + macro->second.Origin);
           i = end;
           continue;
         }
@@ -1312,13 +1326,14 @@ uint64_t macroJITCallCount() { return MacroExecutionCount.load(); }
 void resetMacroJITCallCount() { MacroExecutionCount.store(0); }
 
 ExpandedTokens expandHygienicMacros(const TokenizedBuffer &tokens,
-                                    DiagnosticEngine &diagnostics) {
+                                    DiagnosticEngine &diagnostics,
+                                    llvm::ArrayRef<MacroOrigin> origins) {
   llvm::StringMap<MacroDefinition> macros;
   llvm::StringMap<MetaDefinition> metaFunctions;
   TokenizedBuffer current = tokens;
   std::optional<ExpandedTokens> last;
   for (unsigned pass = 0; pass != 256; ++pass) {
-    Expander expander(current, diagnostics, macros, metaFunctions);
+    Expander expander(current, diagnostics, macros, metaFunctions, origins);
     ExpandedTokens next = expander.run();
     if (!expander.didExpand()) {
       if (last && last->Tokens.size() == next.Tokens.size())

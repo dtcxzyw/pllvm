@@ -6752,6 +6752,45 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
   ProcValue result;
   llvm::SmallVector<ProcValue, 8> args(arguments.begin(), arguments.end());
   (void)location;
+  for (const ProcValue &argument : args) {
+    bool valid = true;
+    switch (argument.ValueKind) {
+    case ProcValue::Kind::Type:
+      valid = argument.ID < Module.Types.size();
+      break;
+    case ProcValue::Kind::Function:
+      valid = argument.ID < Module.Functions.size();
+      break;
+    case ProcValue::Kind::Global:
+      valid = argument.ID < Module.Globals.size();
+      break;
+    case ProcValue::Kind::Block:
+      valid = argument.ID < Module.Blocks.size();
+      break;
+    case ProcValue::Kind::Value:
+      valid = argument.ID < Module.Values.size();
+      break;
+    case ProcValue::Kind::Attribute:
+      valid = argument.ID < Module.Attributes.size();
+      break;
+    case ProcValue::Kind::Metadata:
+      valid = argument.ID < Module.Metadata.size();
+      break;
+    case ProcValue::Kind::DebugMetadata:
+      valid = argument.ID < Module.DebugMetadata.size();
+      break;
+    case ProcValue::Kind::Alias:
+      valid = argument.ID < Module.Aliases.size();
+      break;
+    default:
+      break;
+    }
+    if (!valid) {
+      error(DiagnosticID::err_builder, location,
+            {"invalid compile-time handle"});
+      return result;
+    }
+  }
 
   std::string rewrittenCallee;
   if (callee.starts_with("@pllvm.meta.")) {
@@ -7381,6 +7420,20 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
     }
     semir::Function &function = Module.Functions[args[0].ID];
     uint32_t value = static_cast<uint32_t>(procInt(args[1]));
+    auto invalidEnum = [&](uint32_t limit) {
+      if (value <= limit)
+        return false;
+      error(DiagnosticID::err_builder, location, {"enum value out of range"});
+      return true;
+    };
+    if (callee == "@pllvm.set_function_linkage" && invalidEnum(10))
+      return result;
+    if (callee == "@pllvm.set_function_visibility" && invalidEnum(2))
+      return result;
+    if (callee == "@pllvm.set_function_dso_local" && invalidEnum(1))
+      return result;
+    if (callee == "@pllvm.set_function_unnamed_addr" && invalidEnum(2))
+      return result;
     if (callee == "@pllvm.set_function_linkage")
       function.Link = static_cast<semir::Linkage>(value);
     else if (callee == "@pllvm.set_function_visibility")
@@ -7407,6 +7460,20 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
     semir::Global &global = Module.Globals[args[0].ID];
     uint32_t value =
         args.size() > 1 ? static_cast<uint32_t>(procInt(args[1])) : 0;
+    auto invalidEnum = [&](uint32_t limit) {
+      if (value <= limit)
+        return false;
+      error(DiagnosticID::err_builder, location, {"enum value out of range"});
+      return true;
+    };
+    if (callee == "@pllvm.set_global_linkage" && invalidEnum(10))
+      return result;
+    if (callee == "@pllvm.set_global_visibility" && invalidEnum(2))
+      return result;
+    if (callee == "@pllvm.set_global_dso_local" && invalidEnum(1))
+      return result;
+    if (callee == "@pllvm.set_global_unnamed_addr" && invalidEnum(2))
+      return result;
     if (callee == "@pllvm.set_global_linkage")
       global.Link = static_cast<semir::Linkage>(value);
     else if (callee == "@pllvm.set_global_visibility")
@@ -7644,6 +7711,20 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
       attribute.Values.push_back(procInt(args[1]));
     return addAttribute(std::move(attribute));
   }
+  if (callee == "@pllvm.attribute_range") {
+    semir::Attribute attribute;
+    attribute.Kind = semir::AttributeKind::Range;
+    attribute.Type = Module.Types.addInteger(64);
+    attribute.Text = Module.Names.add(
+        std::to_string(args.empty() ? 0 : procInt(args[0])) + " " +
+        std::to_string(args.size() > 1 ? procInt(args[1]) : 0));
+    return addAttribute(std::move(attribute));
+  }
+  if (callee == "@pllvm.attribute_dead_on_return") {
+    semir::Attribute attribute;
+    attribute.Kind = semir::AttributeKind::DeadOnReturn;
+    return addAttribute(std::move(attribute));
+  }
   if (callee == "@pllvm.attribute_denormal") {
     semir::Attribute attribute;
     attribute.Kind = semir::AttributeKind::DenormalFPEnv;
@@ -7762,6 +7843,42 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
       result.ValueKind = ProcValue::Kind::Attribute;
       result.ID = attributes[index].getRawEncoding();
     }
+    return result;
+  }
+  if (callee == "@pllvm.constant_apint" ||
+      callee == "@pllvm.constant_float_bits") {
+    if (!require(2) || args[0].ValueKind != ProcValue::Kind::Type)
+      return result;
+    semir::TypeId type(static_cast<uint32_t>(args[0].ID));
+    semir::ConstantId constant;
+    if (callee == "@pllvm.constant_apint") {
+      unsigned bits = 64;
+      if (Module.Types.get(type).Kind == semir::TypeKind::Integer ||
+          Module.Types.get(type).Kind == semir::TypeKind::Byte)
+        bits = Module.Types.get(type).Data0;
+      llvm::StringRef text = symbolText(1);
+      if (text.starts_with("0x") || text.starts_with("0X"))
+        text = text.drop_front(2);
+      constant = Module.Constants.addInteger(type, llvm::APInt(bits, text, 16));
+    } else {
+      unsigned width =
+          args.size() > 2 ? static_cast<unsigned>(procInt(args[2])) : 64;
+      llvm::APInt bits(width ? width : 64, procInt(args[1]));
+      const semir::Type &typeRecord = Module.Types.get(type);
+      if (typeRecord.Kind != semir::TypeKind::Float) {
+        error(DiagnosticID::err_builder, location,
+              {"constant_float_bits requires a floating-point type"});
+        return result;
+      }
+      llvm::APFloat value(
+          getFloatSemantics(static_cast<semir::FloatKind>(typeRecord.Data0)),
+          bits);
+      constant = Module.Constants.addFloat(type, value);
+    }
+    semir::ValueId value = Module.Values.add(semir::ValueKind::Constant, type,
+                                             constant.getRawEncoding());
+    result.ValueKind = ProcValue::Kind::Value;
+    result.ID = value.getRawEncoding();
     return result;
   }
   if (callee == "@pllvm.constant_int" || callee == "@pllvm.constant_zero" ||
@@ -8804,6 +8921,15 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
       result.ValueKind = ProcValue::Kind::Integer;
       result.Integer = llvm::APInt(64, node.IntValue);
     }
+    return result;
+  }
+  if (callee == "@pllvm.metadata_int_width") {
+    semir::Metadata node;
+    node.Kind = semir::MetadataKind::Integer;
+    node.Data0 = args.empty() ? 32 : static_cast<uint32_t>(procInt(args[0]));
+    node.IntValue = args.size() > 1 ? procInt(args[1]) : 0;
+    result.ValueKind = ProcValue::Kind::Metadata;
+    result.ID = Module.Metadata.add(std::move(node)).getRawEncoding();
     return result;
   }
   if (callee == "@pllvm.metadata_distinct_node") {

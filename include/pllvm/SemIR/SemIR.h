@@ -396,6 +396,8 @@ struct Function {
   uint32_t DebugColumn = 0;
   uint16_t FastMathFlags = 0;
   bool HasFastMathDefaults = false;
+  std::string Origin;
+  uint32_t OriginLine = 0;
   bool DsoLocal = false;
   uint8_t UnnamedAddr = 0; // 0 none, 1 unnamed_addr, 2 local_unnamed_addr
   llvm::SmallVector<MetadataAttachment, 0> MetadataAttachments;
@@ -478,6 +480,8 @@ struct MetaItem {
   MetaItemKind Kind = MetaItemKind::MetaFunction;
   uint16_t FastMathFlags = 0;
   bool HasFastMathDefaults = false;
+  std::string Origin;
+  uint32_t OriginLine = 0;
   /// Canonical source text of the definition, used to reconstruct compile-time
   /// definitions when an interface is loaded from cache.
   std::string Text;

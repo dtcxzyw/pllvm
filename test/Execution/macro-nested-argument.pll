@@ -1,0 +1,20 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK-DAG: store i32 1, ptr @g
+; CHECK-DAG: store i32 2, ptr @g
+
+@g = global i32 0
+
+macro @inner($v: value) -> code {
+  quote { store i32 $v, ptr @g }
+}
+
+macro @outer($body: code) -> code {
+  quote { $body }
+}
+
+define i32 @main() {
+entry:
+  @outer!({ @inner!(value 1) @inner!(value 2) })
+  ret i32 0
+}

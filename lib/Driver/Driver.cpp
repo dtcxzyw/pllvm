@@ -589,6 +589,8 @@ bool ModuleCompiler::checkDuplicateExternalSymbols() {
 struct MacroSource {
   std::string Name;
   std::string Text;
+  std::string Display;
+  uint32_t Line = 0;
 };
 
 static llvm::SmallVector<MacroSource, 0>
@@ -623,6 +625,7 @@ collectMacroSources(const TokenizedBuffer &tokens) {
       continue;
     MacroSource source;
     source.Name = tokens.getSpelling(TokenIndex(i + 1)).drop_front().str();
+    source.Line = tokens.getLine(TokenIndex(i));
     uint32_t previousLine = 0;
     for (uint32_t j = i; j <= close; ++j) {
       TokenIndex index(j);
@@ -830,6 +833,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
       builtinMeta || builtinLibc ? llvm::SmallVector<MacroSource, 0>()
                                  : collectMacroSources(tokens);
   llvm::SmallVector<MacroSource, 0> importedMacroSources;
+  std::optional<ExpandedTokens> expandedHolder;
   if (!builtinMeta && !builtinLibc) {
     TokenizedBuffer probeTokens = tokens;
     ParsedFile probe = Parser::parseTokens(SourceManagerRef,
@@ -881,6 +885,9 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
           MacroSource source;
           source.Name = name;
           source.Text = item.Text;
+          source.Display =
+              item.Origin.empty() ? dependency->ModulePath : item.Origin;
+          source.Line = item.OriginLine;
           std::string from = "@" + macroName;
           std::string to = "@" + name;
           size_t position = source.Text.find(from);
@@ -890,18 +897,28 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
         }
       }
     }
+    llvm::SmallVector<MacroOrigin, 0> origins;
     if (!importedMacroSources.empty()) {
       std::string combined = SourceManagerRef.getBuffer(file).str();
       for (const MacroSource &source : importedMacroSources) {
         combined += "\n";
+        uint32_t begin = static_cast<uint32_t>(combined.size());
         combined += source.Text;
+        std::string display = source.Display;
+        if (source.Line != 0)
+          display += ":" + std::to_string(source.Line);
+        origins.push_back(
+            {begin, static_cast<uint32_t>(combined.size()), display});
       }
       FileID combinedFile = SourceManagerRef.addBuffer(
           SourceManagerRef.getDisplayName(file), combined);
       tokens = Lexer::tokenize(SourceManagerRef, combinedFile, Diagnostics);
     }
+    expandedHolder = expandHygienicMacros(tokens, Diagnostics, origins);
+  } else {
+    expandedHolder = expandHygienicMacros(tokens, Diagnostics);
   }
-  ExpandedTokens expanded = expandHygienicMacros(tokens, Diagnostics);
+  ExpandedTokens expanded = std::move(*expandedHolder);
   ParsedFile parsed =
       Parser::parseTokens(SourceManagerRef, std::move(expanded.Tokens),
                           Diagnostics, expanded.Insertions);
@@ -1066,6 +1083,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     item.Name = unit.Interface->Names.add(source.Name);
     item.Kind = semir::MetaItemKind::Macro;
     item.Text = source.Text;
+    item.Origin = SourceManagerRef.getDisplayName(file);
+    item.OriginLine = source.Line;
     unit.Interface->MetaItems.push_back(std::move(item));
   }
 

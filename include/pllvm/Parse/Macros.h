@@ -36,8 +36,17 @@ struct ExpandedTokens {
 /// so the parser can splice the tree instead of reparsing generated syntax.
 /// When a macro function is unavailable or returns no fragment, expansion
 /// falls back to token substitution; that fallback never claims a parse tree.
+/// The source range and display name of an imported macro definition that
+/// was appended to the token buffer.
+struct MacroOrigin {
+  uint32_t BeginOffset = 0;
+  uint32_t EndOffset = 0;
+  std::string Display;
+};
+
 ExpandedTokens expandHygienicMacros(const TokenizedBuffer &tokens,
-                                    DiagnosticEngine &diagnostics);
+                                    DiagnosticEngine &diagnostics,
+                                    llvm::ArrayRef<MacroOrigin> origins = {});
 
 /// Number of JIT-compiled macro functions invoked during expansion.
 uint64_t macroJITCallCount();

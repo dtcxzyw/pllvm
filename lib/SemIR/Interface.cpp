@@ -1156,16 +1156,25 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
     if (!encoded.empty() && !hexDecode(encoded, item.Text))
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed meta text");
-    size_t flagsEnd = options.find(' ');
-    if (!options.empty()) {
+    llvm::SmallVector<llvm::StringRef, 4> fields;
+    options.split(fields, ' ', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
+    if (fields.size() > 0) {
       uint64_t hasDefaults = 0;
-      if (!options.take_front(flagsEnd).getAsInteger(10, hasDefaults))
+      if (!fields[0].getAsInteger(10, hasDefaults))
         item.HasFastMathDefaults = hasDefaults != 0;
-      if (flagsEnd != llvm::StringRef::npos) {
-        uint64_t flags = 0;
-        if (!options.drop_front(flagsEnd + 1).getAsInteger(10, flags))
-          item.FastMathFlags = static_cast<uint16_t>(flags);
-      }
+    }
+    if (fields.size() > 1) {
+      uint64_t flags = 0;
+      if (!fields[1].getAsInteger(10, flags))
+        item.FastMathFlags = static_cast<uint16_t>(flags);
+    }
+    if (fields.size() > 2 && !hexDecode(fields[2], item.Origin))
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "malformed meta origin");
+    if (fields.size() > 3) {
+      uint64_t line = 0;
+      if (!fields[3].getAsInteger(10, line))
+        item.OriginLine = static_cast<uint32_t>(line);
     }
     module->MetaItems.push_back(std::move(item));
   }

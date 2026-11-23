@@ -378,10 +378,10 @@ public:
                     llvm::ArrayRef<Handle> destinations);
   Handle invoke(Handle block, Handle callee, llvm::ArrayRef<Handle> arguments,
                 Handle normalBlock, Handle unwindBlock,
-                llvm::StringRef name = {});
+                llvm::StringRef name = {}, Handle functionType = InvalidHandle);
   Handle callBr(Handle block, Handle callee, llvm::ArrayRef<Handle> arguments,
                 Handle fallthroughBlock, llvm::ArrayRef<Handle> indirectBlocks,
-                llvm::StringRef name = {});
+                llvm::StringRef name = {}, Handle functionType = InvalidHandle);
   Handle resume(Handle block, Handle value);
   Handle unreachable(Handle block);
   Handle fence(Handle block, unsigned ordering, llvm::StringRef syncScope = {});
