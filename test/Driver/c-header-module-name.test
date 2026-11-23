@@ -1,0 +1,13 @@
+; RUN: rm -rf %t.dir && mkdir -p %t.dir
+; RUN: %pllvm --module-path foo.c-header-module-name --emit-obj %s -o %t.dir/api.o
+; RUN: test -f %t.dir/c-header-module-name.h
+; RUN: test ! -f %t.dir/foo.c-header-module-name.h
+; RUN: %FileCheck %s --input-file=%t.dir/c-header-module-name.h
+; CHECK: int32_t add(int32_t a, int32_t b);
+
+#[c_export]
+define i32 @add(i32 %a, i32 %b) {
+entry:
+  %r = add i32 %a, %b
+  ret i32 %r
+}

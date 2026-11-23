@@ -1,0 +1,21 @@
+; RUN: rm -rf %t.dir && mkdir -p %t.dir
+; RUN: %pllvm --module-path plli_meta_dep --emit-obj %S/../Inputs/plli_meta_dep.pll -o %t.dir/dep.o --emit-interface %t.dir/dep.plli
+; RUN: cp %t.dir/dep.plli %t.dir/plli_meta_dep.plli
+; RUN: %pllvm --emit-llvm-text -I %t.dir %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK-COUNT-2: store i32 2, ptr @g
+
+import plli_meta_dep
+
+@g = global i32 0
+
+define i32 @main() {
+entry:
+  %v = call i32 @id<i32>(i32 3)
+  @twice!({
+    %x = add i32 1, 1
+    store i32 %x, ptr @g
+  })
+  %use = add i32 %v, 0
+  ret i32 0
+}

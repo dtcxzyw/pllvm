@@ -23,8 +23,8 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
 /// Returns true when the header names the supported format and matching
 /// target/configuration. A missing or mismatched cache must fall back to the
 /// source.
-bool interfaceIsCompatible(llvm::StringRef header, llvm::StringRef target,
-                           llvm::StringRef dataLayout,
+bool interfaceIsCompatible(llvm::StringRef header, llvm::StringRef modulePath,
+                           llvm::StringRef target, llvm::StringRef dataLayout,
                            llvm::StringRef configuration);
 
 /// Parses a versioned interface into a declaration-only SemIR module.

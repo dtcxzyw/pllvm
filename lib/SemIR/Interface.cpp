@@ -583,8 +583,8 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
   }
 }
 
-bool interfaceIsCompatible(llvm::StringRef header, llvm::StringRef target,
-                           llvm::StringRef dataLayout,
+bool interfaceIsCompatible(llvm::StringRef header, llvm::StringRef modulePath,
+                           llvm::StringRef target, llvm::StringRef dataLayout,
                            llvm::StringRef configuration) {
   llvm::SmallVector<llvm::StringRef, 16> lines;
   header.split(lines, "\n");
@@ -598,6 +598,8 @@ bool interfaceIsCompatible(llvm::StringRef header, llvm::StringRef target,
   bool sawMangling = false;
   for (llvm::StringRef line : lines) {
     if (line.starts_with("module ")) {
+      if (!modulePath.empty() && line.drop_front(7) != modulePath)
+        return false;
       sawModule = true;
     } else if (line == ("target " + target).str()) {
       sawTarget = true;

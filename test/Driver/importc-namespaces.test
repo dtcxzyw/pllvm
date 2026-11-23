@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK-DAG: declare i32 @a_only()
+; CHECK-DAG: declare i32 @b_only()
+; CHECK-DAG: declare i32 @shared_value()
+
+importC "c_namespace_a.h" as a
+importC "c_namespace_b.h" as b
+
+define i32 @main() {
+entry:
+  %a = call i32 @a.shared_value()
+  %b = call i32 @b.shared_value()
+  %ao = call i32 @a.a_only()
+  %bo = call i32 @b.b_only()
+  ret i32 0
+}

@@ -59,6 +59,21 @@ public:
     ++Position;
     return true;
   }
+  bool readHexBytes(size_t byteCount, std::string &value) {
+    if (byteCount > (Text.size() - Position) / 2)
+      return false;
+    value.clear();
+    value.reserve(byteCount);
+    for (size_t i = 0; i != byteCount; ++i) {
+      int high = llvm::hexDigitValue(peek());
+      int low = llvm::hexDigitValue(peek(1));
+      if (high < 0 || low < 0)
+        return false;
+      value.push_back(static_cast<char>((high << 4) | low));
+      Position += 2;
+    }
+    return true;
+  }
 
 private:
   llvm::StringRef Text;
@@ -322,6 +337,8 @@ std::optional<std::string> parseArgument(Reader &reader) {
     if (!reader.readUntil('_', value))
       return std::nullopt;
     (void)bits;
+    if (value.starts_with("n"))
+      return "-" + value.drop_front().str();
     return value.str();
   }
   if (kind == 'F') {
@@ -337,8 +354,10 @@ std::optional<std::string> parseArgument(Reader &reader) {
   }
   if (kind == 'S') {
     reader.consume('S');
-    llvm::StringRef value;
-    if (!reader.readSeparatedLength(value) || !reader.consume('_'))
+    size_t length = 0;
+    std::string value;
+    if (!reader.readNumber(length) || !reader.consume('_') ||
+        !reader.readHexBytes(length, value) || !reader.consume('_'))
       return std::nullopt;
     std::string escaped;
     llvm::raw_string_ostream os(escaped);

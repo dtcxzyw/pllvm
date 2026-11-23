@@ -121,6 +121,7 @@ codegen::LinkSettings makeLinkSettings(const Options &options) {
   settings.Verbose = options.Verbose;
   settings.ExtraObjects = options.LinkObjects;
   settings.Libraries = options.LinkLibraries;
+  settings.Freestanding = options.Freestanding;
   return settings;
 }
 
@@ -200,6 +201,7 @@ public:
                       bool allowCache, bool interfaceOnly = false);
   std::string cacheConfiguration() const;
   llvm::SmallString<256> cachePath(llvm::StringRef canonical,
+                                   llvm::StringRef modulePath,
                                    llvm::StringRef suffix,
                                    uint64_t sourceHash) const;
   static uint64_t sourceHash(llvm::StringRef path);
@@ -249,7 +251,9 @@ ModuleCompiler::collectImports(ParsedFile &parsed, bool warnPlacement) const {
       sawNonImport = true;
       continue;
     }
-    if (itemKind == NodeKind::MetaImport && sawNonImport && warnPlacement)
+    if ((itemKind == NodeKind::MetaImport ||
+         itemKind == NodeKind::MetaImportC) &&
+        sawNonImport && warnPlacement)
       Diagnostics.report(DiagnosticID::warn_import_placement,
                          parsed.Tree.getLocation(parsed.Tokens, item));
     if (itemKind != NodeKind::MetaImport)
@@ -473,9 +477,18 @@ std::string ModuleCompiler::resolveImport(llvm::StringRef importer,
     llvm::sys::path::replace_extension(candidate, ".pll");
     if (std::string result = tryCandidate(candidate); !result.empty())
       return result;
+    candidate = directory;
+    llvm::sys::path::append(candidate, last);
+    llvm::sys::path::replace_extension(candidate, ".plli");
+    if (std::string result = tryCandidate(candidate); !result.empty())
+      return result;
     if (!modulePath.contains('.')) {
       candidate = directory;
       llvm::sys::path::append(candidate, "lib.pll");
+      if (std::string result = tryCandidate(candidate); !result.empty())
+        return result;
+      candidate = directory;
+      llvm::sys::path::append(candidate, "lib.plli");
       if (std::string result = tryCandidate(candidate); !result.empty())
         return result;
     }
@@ -506,7 +519,8 @@ uint64_t ModuleCompiler::sourceHash(llvm::StringRef path) {
 }
 
 llvm::SmallString<256>
-ModuleCompiler::cachePath(llvm::StringRef canonical, llvm::StringRef suffix,
+ModuleCompiler::cachePath(llvm::StringRef canonical, llvm::StringRef modulePath,
+                          llvm::StringRef suffix,
                           uint64_t sourceHashValue) const {
   llvm::SmallString<256> result(OptionsRef.CacheDir);
   if (result.empty())
@@ -521,9 +535,9 @@ ModuleCompiler::cachePath(llvm::StringRef canonical, llvm::StringRef suffix,
   llvm::StringRef target = OptionsRef.Target;
   std::string targetText =
       target.empty() ? llvm::sys::getDefaultTargetTriple() : target.str();
-  uint64_t configurationHash =
-      llvm::hash_value((cacheConfiguration() + "|" + targetText + "|" +
-                        DataLayout + "|" + std::string(pllvm::version())));
+  uint64_t configurationHash = llvm::hash_value(
+      (cacheConfiguration() + "|" + modulePath.str() + "|" + targetText + "|" +
+       DataLayout + "|" + std::string(pllvm::version())));
   result += "." + llvm::utohexstr(configurationHash);
   result += suffix;
   return result;
@@ -539,11 +553,11 @@ std::string ModuleCompiler::cacheConfiguration() const {
   if (OptionsRef.PgoGenerate)
     configuration += ";pgo=generate";
   if (!OptionsRef.PgoUse.empty())
-    configuration += ";pgo-use=" + OptionsRef.PgoUse + ":" +
-                     llvm::utohexstr(sourceHash(OptionsRef.PgoUse));
+    configuration +=
+        ";pgo-use=" + llvm::utohexstr(sourceHash(OptionsRef.PgoUse));
   if (!OptionsRef.PgoSample.empty())
-    configuration += ";pgo-sample=" + OptionsRef.PgoSample + ":" +
-                     llvm::utohexstr(sourceHash(OptionsRef.PgoSample));
+    configuration +=
+        ";pgo-sample=" + llvm::utohexstr(sourceHash(OptionsRef.PgoSample));
   if (OptionsRef.PgoContextSensitive)
     configuration += ";pgo-cs";
   configuration += ";target-cpu=" + OptionsRef.TargetCPU;
@@ -569,6 +583,30 @@ std::string ModuleCompiler::cacheConfiguration() const {
     configuration += ";default-nounwind";
   if (OptionsRef.DefaultNoundef)
     configuration += ";default-noundef";
+  if (!OptionsRef.DefaultFastMath.empty())
+    configuration += ";default-fast-math=" + OptionsRef.DefaultFastMath;
+  if (!OptionsRef.OptLevel.empty())
+    configuration += ";opt=" + OptionsRef.OptLevel;
+  if (!OptionsRef.CodegenUnits.empty())
+    configuration += ";codegen-units=" + OptionsRef.CodegenUnits;
+  if (OptionsRef.Freestanding)
+    configuration += ";freestanding";
+  for (const std::string &sanitizer : OptionsRef.Sanitizers)
+    configuration += ";sanitize=" + sanitizer;
+  if (!OptionsRef.PathRemaps.empty()) {
+    std::string remaps;
+    for (const std::string &remap : OptionsRef.PathRemaps) {
+      if (!remaps.empty())
+        remaps += "\0";
+      remaps += remap;
+    }
+    configuration +=
+        ";path-remaps=" + llvm::utohexstr(llvm::hash_value(remaps));
+  }
+  if (!OptionsRef.DebugCompilationDir.empty())
+    configuration +=
+        ";debug-compilation-dir=" +
+        llvm::utohexstr(llvm::hash_value(OptionsRef.DebugCompilationDir));
   if (!OptionsRef.DefaultFastMath.empty())
     configuration += ";fast-math=" + OptionsRef.DefaultFastMath;
   return configuration;
@@ -845,7 +883,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     if (target.empty())
       target = llvm::sys::getDefaultTargetTriple();
     llvm::StringRef text = (*bufferOrErr)->getBuffer();
-    if (!semir::interfaceIsCompatible(text, target, DataLayout,
+    if (!semir::interfaceIsCompatible(text, modulePath, target, DataLayout,
                                       cacheConfiguration())) {
       Diagnostics.report(DiagnosticID::err_invalid_interface, SourceLocation(),
                          {interfacePath, "incompatible target, configuration, "
@@ -865,6 +903,9 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     unit.ModulePath = modulePath.str();
     unit.Interface = std::move(*interfaceOrErr);
     unit.Interface->ModulePath = unit.ModulePath;
+    unit.CacheHash = unit.Interface->CacheHash;
+    unit.CompileTimeExports = buildCachedMetaExports(
+        unit, *unit.Interface, SourceManagerRef, Diagnostics);
     unit.InProgress = false;
     unit.Compiled = true;
     ModuleUnit *unitPtr = unitOwned.get();
@@ -976,8 +1017,9 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   std::optional<ExpandedTokens> expandedHolder;
   if (!builtinMeta && !builtinLibc) {
     TokenizedBuffer probeTokens = tokens;
-    ParsedFile probe = Parser::parseTokens(SourceManagerRef,
-                                           std::move(probeTokens), Diagnostics);
+    DiagnosticEngine probeDiagnostics(SourceManagerRef);
+    ParsedFile probe = Parser::parseTokens(
+        SourceManagerRef, std::move(probeTokens), probeDiagnostics);
     std::string probePackage = packageNameFor(modulePathText, canonical);
     for (const ImportSpec &spec : collectImports(probe, false)) {
       if (llvm::StringRef(spec.Path).starts_with("pllvm.meta") ||
@@ -1088,7 +1130,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
       if (libcTriple.empty())
         libcTriple = llvm::sys::getDefaultTargetTriple();
       llvm::Triple parsedTriple(libcTriple);
-      if (parsedTriple.getOS() == llvm::Triple::UnknownOS) {
+      if (OptionsRef.Freestanding ||
+          parsedTriple.getOS() == llvm::Triple::UnknownOS) {
         Diagnostics.report(
             DiagnosticID::err_c_abi, spec.Location,
             {"the pllvm.libc package is not available for freestanding "
@@ -1155,9 +1198,9 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   unit.CacheHash = combinedHash;
   if (allowCache && (!builtin || builtinLibc) && !OptionsRef.CacheDir.empty()) {
     llvm::SmallString<256> interfacePath =
-        cachePath(canonical, ".plli", unit.CacheHash);
+        cachePath(canonical, modulePathText, ".plli", unit.CacheHash);
     llvm::SmallString<256> objectPath =
-        cachePath(canonical, ".o", unit.CacheHash);
+        cachePath(canonical, modulePathText, ".o", unit.CacheHash);
     if (llvm::sys::fs::exists(interfacePath) &&
         (builtinLibc || llvm::sys::fs::exists(objectPath))) {
       auto bufferOrErr = llvm::MemoryBuffer::getFile(interfacePath);
@@ -1166,8 +1209,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
         if (target.empty())
           target = llvm::sys::getDefaultTargetTriple();
         llvm::StringRef text = (*bufferOrErr)->getBuffer();
-        if (semir::interfaceIsCompatible(text, target, DataLayout,
-                                         cacheConfiguration())) {
+        if (semir::interfaceIsCompatible(text, modulePathText, target,
+                                         DataLayout, cacheConfiguration())) {
           auto interfaceOrErr = semir::readInterface(text);
           if (interfaceOrErr) {
             unit.Interface = std::move(*interfaceOrErr);
@@ -1243,7 +1286,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     if (builtinLibc && allowCache && !OptionsRef.CacheDir.empty()) {
       llvm::sys::fs::create_directories(OptionsRef.CacheDir);
       llvm::SmallString<256> interfacePath =
-          cachePath(canonical, ".plli", unit.CacheHash);
+          cachePath(canonical, modulePathText, ".plli", unit.CacheHash);
       std::error_code ec;
       llvm::raw_fd_ostream interfaceStream(interfacePath, ec,
                                            llvm::sys::fs::OF_None);
@@ -1278,7 +1321,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   if (OptionsRef.SplitDwarf) {
     llvm::SmallString<256> dwoPath;
     if (allowCache && !builtin && !OptionsRef.CacheDir.empty()) {
-      dwoPath = cachePath(canonical, ".o", unit.CacheHash);
+      dwoPath = cachePath(canonical, modulePathText, ".o", unit.CacheHash);
       llvm::sys::path::replace_extension(dwoPath, "dwo");
     } else if (LinkMode) {
       dwoPath = OutputPath;
@@ -1336,8 +1379,12 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   unit.LLVM = std::move(*moduleOrErr);
   codegen::applyTargetAttributes(*unit.LLVM, makeTargetSettings(OptionsRef));
 
-  if (OptionsRef.PgoGenerate || !OptionsRef.PgoUse.empty() ||
-      !OptionsRef.PgoSample.empty()) {
+  // For IR outputs the frontend applies PGO passes so the emitted IR carries
+  // profile metadata. Object, assembly, and executable outputs leave PGO to
+  // the clang driver, avoiding double instrumentation/use.
+  const bool frontendPgo = OptionsRef.EmitLLVM || OptionsRef.EmitLLVMText;
+  if (frontendPgo && (OptionsRef.PgoGenerate || !OptionsRef.PgoUse.empty() ||
+                      !OptionsRef.PgoSample.empty())) {
     llvm::LoopAnalysisManager loopAnalyses;
     llvm::FunctionAnalysisManager functionAnalyses;
     llvm::CGSCCAnalysisManager cgsccAnalyses;
@@ -1370,7 +1417,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   if (allowCache && !OptionsRef.CacheDir.empty()) {
     llvm::sys::fs::create_directories(OptionsRef.CacheDir);
     llvm::SmallString<256> interfacePath =
-        cachePath(canonical, ".plli", unit.CacheHash);
+        cachePath(canonical, modulePathText, ".plli", unit.CacheHash);
     std::error_code ec;
     llvm::raw_fd_ostream interfaceStream(interfacePath, ec,
                                          llvm::sys::fs::OF_None);
@@ -1382,7 +1429,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
                             DataLayout, cacheConfiguration(), interfaceStream);
     }
     llvm::SmallString<256> objectPath =
-        cachePath(canonical, ".o", unit.CacheHash);
+        cachePath(canonical, modulePathText, ".o", unit.CacheHash);
     Options objectOptions = OptionsRef;
     objectOptions.EmitObj = true;
     objectOptions.EmitAsm = false;
@@ -1587,9 +1634,12 @@ int compileProgram(const Options &options, llvm::StringRef input) {
       !options.NoEmitHeader &&
       (mainUnit->Interface->CHeaderName.size() != 0 ||
        mainUnit->Interface->HasCExports)) {
+    llvm::StringRef moduleName = llvm::StringRef(modulePath).rsplit('.').second;
+    if (moduleName.empty())
+      moduleName = modulePath;
     llvm::SmallString<256> path(output);
     if (mainUnit->Interface->CHeaderName.empty())
-      path = modulePath;
+      path = moduleName;
     llvm::sys::path::replace_extension(path, "h");
     if (mainUnit->Interface->CHeaderName.empty()) {
       llvm::SmallString<256> outputDir(output);
@@ -1601,8 +1651,13 @@ int compileProgram(const Options &options, llvm::StringRef input) {
   }
   if (headerPath.empty() && !options.EmitHeaderDir.empty()) {
     std::string headerName = mainUnit->Interface->CHeaderName;
-    if (headerName.empty())
-      headerName = modulePath + ".h";
+    if (headerName.empty()) {
+      llvm::StringRef moduleName =
+          llvm::StringRef(modulePath).rsplit('.').second;
+      if (moduleName.empty())
+        moduleName = modulePath;
+      headerName = moduleName.str() + ".h";
+    }
     llvm::SmallString<256> path(options.EmitHeaderDir);
     llvm::sys::fs::create_directories(path);
     llvm::sys::path::append(path, headerName);

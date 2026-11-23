@@ -1,0 +1,4 @@
+define i32 @bounded(i32 range(i32 0, 10) %x) memory(argmem: read) {
+entry:
+  ret i32 %x
+}

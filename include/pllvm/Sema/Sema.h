@@ -25,6 +25,7 @@ struct ImportedModule {
   std::string Alias;
   llvm::SmallVector<std::pair<std::string, std::string>, 0> Selected;
   llvm::SmallVector<SourceRange, 0> SelectedRanges;
+  llvm::SmallVector<std::string, 0> ExposedNames;
   bool Glob = false;
 };
 

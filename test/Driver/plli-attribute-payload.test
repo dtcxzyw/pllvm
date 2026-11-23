@@ -1,0 +1,15 @@
+; RUN: rm -rf %t.dir && mkdir -p %t.dir
+; RUN: %pllvm --module-path attr_payload_dep --emit-obj %S/../Inputs/attr_payload_dep.pll -o %t.dir/dep.o --emit-interface %t.dir/attr_payload_dep.plli
+; RUN: %pllvm --emit-llvm-text -I %t.dir %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; CHECK: declare i32 @bounded(i32 range(i32 0, 10)) #{{[0-9]+}}
+; CHECK-DAG: attributes #{{[0-9]+}} = { memory(argmem: read) }
+
+import attr_payload_dep
+
+define i32 @main() {
+entry:
+  %r = call i32 @bounded(i32 5)
+  ret i32 %r
+}

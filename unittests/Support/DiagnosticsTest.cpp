@@ -96,9 +96,11 @@ TEST(Demangle, TemplateSymbols) {
   EXPECT_EQ(pllvm::demangle("_pllvm_v2_6module_2id_T_tP2_i32_i8__"),
             "module::id<{i32, i8} packed>");
   EXPECT_EQ(pllvm::demangle("_pllvm_v2_6module_2id_C64_42_"), "module::id<42>");
-  EXPECT_EQ(pllvm::demangle("_pllvm_v2_6module_2id_F64_3FF8000000000000_"),
-            "module::id<0x3FF8000000000000>");
-  EXPECT_EQ(pllvm::demangle("_pllvm_v2_6module_2id_S3_abc_"),
+  EXPECT_EQ(pllvm::demangle("_pllvm_v2_6module_2id_C64_n42_"),
+            "module::id<-42>");
+  EXPECT_EQ(pllvm::demangle("_pllvm_v2_6module_2id_F64_3ff8000000000000_"),
+            "module::id<0x3ff8000000000000>");
+  EXPECT_EQ(pllvm::demangle("_pllvm_v2_6module_2id_S3_616263_"),
             "module::id<\"abc\">");
   EXPECT_EQ(pllvm::demangle("plain_name"), "plain_name");
   EXPECT_EQ(pllvm::demangle("_pllvm_v2_bad"), "_pllvm_v2_bad");

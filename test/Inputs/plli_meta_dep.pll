@@ -1,0 +1,16 @@
+macro @twice($body: code) -> code {
+  quote {
+    $body
+    $body
+  }
+}
+
+meta define i64 @twice_num() {
+entry:
+  ret i64 2
+}
+
+template define i32 @id<T>(T %x) {
+entry:
+  ret i32 %x
+}

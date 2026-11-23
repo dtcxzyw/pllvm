@@ -1,0 +1,17 @@
+; RUN: %pllvm --module-path mangling-negative --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm demangle _pllvm_v2_17mangling-negative_3neg_C64_n1_ | %FileCheck %s --check-prefix=DEMANGLE
+
+; CHECK: define linkonce_odr i64 @_pllvm_v2_17mangling-negative_3neg_C64_n1_()
+; DEMANGLE: mangling-negative::neg<-1>
+
+template define i64 @neg<i64 N>() {
+entry:
+  ret i64 $N
+}
+
+define i64 @use() {
+entry:
+  %r = call i64 @neg<-1>()
+  ret i64 %r
+}

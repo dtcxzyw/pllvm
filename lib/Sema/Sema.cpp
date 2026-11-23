@@ -2067,7 +2067,7 @@ void Sema::Impl::run() {
 
   if (!Diagnostics.hasErrors()) {
     for (const ImportedModule &import : Options.ImportedModules) {
-      if (import.Selected.empty())
+      if (llvm::StringRef(import.Path).starts_with("pllvm."))
         continue;
       auto isUsed = [&](llvm::StringRef key) {
         if (UsedImportedSymbols.contains(key))
@@ -2091,9 +2091,19 @@ void Sema::Impl::run() {
         return false;
       };
       bool anyUsed = false;
-      for (const auto &selected : import.Selected)
-        anyUsed |=
-            isUsed(selected.second.empty() ? selected.first : selected.second);
+      if (import.Selected.empty()) {
+        for (const std::string &name : import.ExposedNames)
+          if (isUsed(name)) {
+            anyUsed = true;
+            break;
+          }
+        if (!anyUsed && import.ExposedNames.empty())
+          anyUsed = true;
+      } else {
+        for (const auto &selected : import.Selected)
+          anyUsed |= isUsed(selected.second.empty() ? selected.first
+                                                    : selected.second);
+      }
       if (!anyUsed) {
         DiagnosticBuilder builder = Diagnostics.report(
             DiagnosticID::warn_import_unused, import.Location, {import.Path});
@@ -4441,7 +4451,7 @@ Sema::Impl::importConstant(const semir::Module &source,
 void Sema::Impl::importDeclarations() {
   llvm::StringMap<std::pair<semir::FunctionId, std::string>> importedFunctions;
   llvm::StringMap<std::pair<semir::GlobalId, std::string>> importedGlobals;
-  for (const ImportedModule &import : Options.ImportedModules) {
+  for (ImportedModule &import : Options.ImportedModules) {
     if (!import.Module)
       continue;
     bool isLibcPackage =
@@ -4457,6 +4467,13 @@ void Sema::Impl::importDeclarations() {
       copy.Value = attribute.Value;
       if (attribute.Type.isValid())
         copy.Type = importType(source, attribute.Type, typeCache);
+      copy.Values = attribute.Values;
+      for (semir::TypeId type : attribute.Types)
+        copy.Types.push_back(importType(source, type, typeCache));
+      copy.Data0 = attribute.Data0;
+      copy.Data1 = attribute.Data1;
+      if (attribute.Text.isValid())
+        copy.Text = Module.Names.add(source.Names.get(attribute.Text));
       return Module.Attributes.add(copy);
     };
     llvm::StringSet<> selectedNames;
@@ -4471,6 +4488,27 @@ void Sema::Impl::importDeclarations() {
           return selected.second.empty() ? selected.first : selected.second;
       return import.Selected.empty() ? sourceName.str() : std::string();
     };
+    auto registerType = [&](llvm::StringRef key, semir::TypeId type) {
+      if (key.empty())
+        return;
+      if (NamedTypes.count(key)) {
+        if (NamedTypes.lookup(key) != type)
+          reportCollision(key);
+        return;
+      }
+      NamedTypes.try_emplace(key, type);
+    };
+    auto registerConstant = [&](llvm::StringRef key, ConstValue value) {
+      if (key.empty())
+        return;
+      auto existing = ConstValues.find(key);
+      if (existing != ConstValues.end()) {
+        if (existing->second.Value != value.Value)
+          reportCollision(key);
+        return;
+      }
+      ConstValues.try_emplace(key, value);
+    };
     for (const semir::ExportedType &exported : source.ExportedTypes) {
       llvm::StringRef sourceName = source.Names.get(exported.Name);
       std::string name = exposeName(sourceName);
@@ -4480,12 +4518,14 @@ void Sema::Impl::importDeclarations() {
         selectedNames.insert(sourceName);
         ImportedSymbols.insert(name);
       }
-      if (NamedTypes.count(name)) {
-        reportCollision(name);
-        continue;
-      }
       semir::TypeId imported = importType(source, exported.Type, typeCache);
-      NamedTypes[name] = imported;
+      registerType(name, imported);
+      if (import.Selected.empty())
+        import.ExposedNames.push_back(name);
+      if (!import.Path.empty())
+        registerType(import.Path + "." + sourceName.str(), imported);
+      if (!import.Alias.empty())
+        registerType(import.Alias + "." + sourceName.str(), imported);
     }
     for (const semir::ExportedConstant &exported : source.ExportedConstants) {
       llvm::StringRef sourceName = source.Names.get(exported.Name);
@@ -4496,13 +4536,16 @@ void Sema::Impl::importDeclarations() {
         selectedNames.insert(sourceName);
         ImportedSymbols.insert(name);
       }
-      if (ConstValues.count(name)) {
-        reportCollision(name);
-        continue;
-      }
-      ConstValues[name] = ConstValue{
+      ConstValue value{
           importType(source, exported.Type, typeCache),
           importConstant(source, exported.Value, constantCache, typeCache)};
+      registerConstant(name, value);
+      if (import.Selected.empty())
+        import.ExposedNames.push_back(name);
+      if (!import.Path.empty())
+        registerConstant(import.Path + "." + sourceName.str(), value);
+      if (!import.Alias.empty())
+        registerConstant(import.Alias + "." + sourceName.str(), value);
     }
 
     auto registerFunction = [&](llvm::StringRef sourceName,
@@ -4519,6 +4562,8 @@ void Sema::Impl::importDeclarations() {
         }
         FunctionNames.try_emplace(key, id);
         ImportedSymbols.insert(key);
+        if (import.Selected.empty() && key == localName)
+          import.ExposedNames.push_back(key.str());
       };
       add(localName);
       if (!import.Path.empty())
@@ -4539,6 +4584,8 @@ void Sema::Impl::importDeclarations() {
         }
         GlobalNames.try_emplace(key, id);
         ImportedSymbols.insert(key);
+        if (import.Selected.empty() && key == localName)
+          import.ExposedNames.push_back(key.str());
       };
       add(localName);
       if (!import.Path.empty())
@@ -6187,6 +6234,17 @@ std::string Sema::Impl::typeMangling(semir::TypeId type) const {
   return "v";
 }
 
+static std::string hexBytes(llvm::StringRef bytes) {
+  static const char Digits[] = "0123456789abcdef";
+  std::string result;
+  result.reserve(bytes.size() * 2);
+  for (unsigned char byte : bytes) {
+    result.push_back(Digits[byte >> 4]);
+    result.push_back(Digits[byte & 0xf]);
+  }
+  return result;
+}
+
 std::string
 Sema::Impl::templateMangling(const TemplateDef &definition,
                              llvm::ArrayRef<semir::TypeId> typeArgs,
@@ -6214,30 +6272,41 @@ Sema::Impl::templateMangling(const TemplateDef &definition,
       const semir::Constant &constant =
           Module.Constants.get(valueArgs[valueIndex]);
       if (constant.Kind == semir::ConstantKind::Integer) {
+        llvm::APInt value = Module.Constants.getInteger(valueArgs[valueIndex]);
+        bool negative = value.isNegative();
+        if (negative)
+          value = -value;
         llvm::SmallString<32> text;
-        Module.Constants.getInteger(valueArgs[valueIndex])
-            .toString(text, 10, false);
+        value.toString(text, 10, false);
         result += "C";
         result += std::to_string(Module.Types.get(constant.Type).Data0);
         result += "_";
+        if (negative)
+          result += "n";
         result += text.str().str();
         result += "_";
       } else if (constant.Kind == semir::ConstantKind::Float) {
         const llvm::APFloat &value =
             Module.Constants.getFloat(valueArgs[valueIndex]);
+        unsigned width = value.bitcastToAPInt().getBitWidth();
         llvm::SmallString<40> bits;
-        value.bitcastToAPInt().toString(bits, 16, false);
+        value.bitcastToAPInt().toString(bits, 16, false, false, false);
+        unsigned digits = (width + 3) / 4;
+        std::string padded(digits > bits.size() ? digits - bits.size() : 0,
+                           '0');
+        padded += bits.str().str();
         result += "F";
-        result += std::to_string(value.bitcastToAPInt().getBitWidth());
+        result += std::to_string(width);
         result += "_";
-        result += bits.str().str();
+        result += padded;
         result += "_";
       } else if (constant.Kind == semir::ConstantKind::String) {
+        llvm::StringRef bytes =
+            Module.Constants.getString(valueArgs[valueIndex]);
         result += "S";
-        result += std::to_string(
-            Module.Constants.getString(valueArgs[valueIndex]).size());
+        result += std::to_string(bytes.size());
         result += "_";
-        result += Module.Constants.getString(valueArgs[valueIndex]).str();
+        result += hexBytes(bytes);
         result += "_";
       }
       ++valueIndex;
@@ -9997,7 +10066,7 @@ void Sema::Impl::prepareMetaFunctions() {
 }
 
 void Sema::Impl::importMetaDefinitions() {
-  for (const ImportedModule &import : Options.ImportedModules) {
+  for (ImportedModule &import : Options.ImportedModules) {
     if (!import.Meta)
       continue;
     auto exposedName = [&](llvm::StringRef sourceName) {
@@ -10013,6 +10082,8 @@ void Sema::Impl::importMetaDefinitions() {
       llvm::StringRef localName = exposedName(entry.getKey());
       if (localName.empty())
         continue;
+      if (import.Selected.empty())
+        import.ExposedNames.push_back(localName.str());
       MetaFunctionDef definition = entry.getValue();
       definition.Name = localName.str();
       MetaFunctions.try_emplace(localName, std::move(definition));
@@ -10033,6 +10104,8 @@ void Sema::Impl::importMetaDefinitions() {
       llvm::StringRef localName = exposedName(entry.getKey());
       if (localName.empty())
         continue;
+      if (import.Selected.empty())
+        import.ExposedNames.push_back(localName.str());
       ProcMacroDef definition = entry.getValue();
       definition.Name = localName.str();
       ProcMacros.try_emplace(localName, std::move(definition));
@@ -10051,6 +10124,9 @@ void Sema::Impl::importMetaDefinitions() {
     }
     if (import.Module) {
       for (const semir::MetaItem &item : import.Module->MetaItems) {
+        if (item.Kind == semir::MetaItemKind::Macro && import.Selected.empty())
+          import.ExposedNames.push_back(
+              import.Module->Names.get(item.Name).str());
         if (item.Kind != semir::MetaItemKind::Template || item.Text.empty())
           continue;
         FileID file = SourceManagerRef.addBuffer(

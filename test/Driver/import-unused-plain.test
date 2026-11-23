@@ -1,0 +1,10 @@
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: warning: unused import 'util'
+; CHECK: fix-it:{{.*}}import-unused-plain.test:5:1: ""
+
+import util
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

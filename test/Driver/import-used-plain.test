@@ -1,0 +1,12 @@
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2> %t.err
+; RUN: test ! -s %t.err
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: define i32 @main
+
+import util
+
+define i32 @main() {
+entry:
+  %r = call i32 @add(i32 20, i32 22)
+  ret i32 %r
+}
