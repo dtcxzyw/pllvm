@@ -197,7 +197,10 @@ The package also provides `@pllvm.meta.gen_add!` and matching `gen_sub!`,
 helpers for binary functions. `@pllvm.meta.gen_global!` creates a dso-local
 global with alignment, and the builder wrappers include integer, float, pointer,
 array, vector, and struct type construction plus function and global property
-setters. `@pllvm.meta.error!` and `@pllvm.meta.warning!` report source-located
+setters. Debug metadata wrappers build files, compile units, basic and
+composite types, members, derived types, subprograms, locations, lexical
+blocks, and local variables, and attach subprograms and locations.
+`@pllvm.meta.error!` and `@pllvm.meta.warning!` report source-located
 diagnostics.
 
 ## Imports

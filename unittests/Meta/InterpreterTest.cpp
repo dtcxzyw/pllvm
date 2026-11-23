@@ -283,3 +283,17 @@ TEST_F(InterpreterTest, EvaluatesCastsFreezeAndSwitch) {
   ASSERT_TRUE(static_cast<bool>(result)) << llvm::toString(result.takeError());
   EXPECT_EQ(result->getZExtValue(), 13u);
 }
+
+TEST_F(InterpreterTest, ReportsSourceLocationsForFailures) {
+  Source = "meta define i64 @bad() {\n"
+           "entry:\n"
+           "  %a = udiv i64 1, 0\n"
+           "  ret i64 %a\n"
+           "}\n";
+  host.Functions["bad"] = define("bad");
+  meta::Interpreter interpreter(host, Diagnostics);
+  auto result = interpreter.evaluate("bad");
+  ASSERT_FALSE(static_cast<bool>(result));
+  std::string message = llvm::toString(result.takeError());
+  EXPECT_NE(message.find("line 3:"), std::string::npos) << message;
+}

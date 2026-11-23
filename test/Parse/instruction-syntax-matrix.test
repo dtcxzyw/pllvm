@@ -1,0 +1,9 @@
+; RUN: %pllvm --dump-parse-tree %S/../CodeGen/opcode-families.pll | %FileCheck %s --check-prefix=SYNTAX
+; RUN: %pllvm --dump-parse-tree %S/../CodeGen/exception-instructions.pll | %FileCheck %s --check-prefix=SYNTAX
+; RUN: %pllvm --dump-parse-tree %S/../CodeGen/invoke-callbr.pll | %FileCheck %s --check-prefix=SYNTAX
+; RUN: %pllvm --dump-parse-tree %S/../CodeGen/atomics.pll | %FileCheck %s --check-prefix=SYNTAX
+; RUN: %pllvm --dump-parse-tree %S/../CodeGen/llvm-surface.pll | %FileCheck %s --check-prefix=SYNTAX
+
+; SYNTAX-DAG: InstructionSyntax
+; SYNTAX-DAG: Operand
+; SYNTAX-DAG: role=
