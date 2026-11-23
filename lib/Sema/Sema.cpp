@@ -7635,12 +7635,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
         attribute.Value = number;
       } else if (name == "nofpclass") {
         attribute.Kind = semir::AttributeKind::NoFPClass;
-        attribute.Value = number;
+        attribute.Data0 = static_cast<uint32_t>(number);
       } else if (name == "uwtable") {
         attribute.Kind = semir::AttributeKind::UWTable;
-        attribute.Value = number;
-      } else if (name == "allockind") {
-        attribute.Kind = semir::AttributeKind::AllocKind;
         attribute.Value = number;
       } else if (name == "memory") {
         attribute.Kind = semir::AttributeKind::Memory;
@@ -7723,6 +7720,18 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
   if (callee == "@pllvm.attribute_dead_on_return") {
     semir::Attribute attribute;
     attribute.Kind = semir::AttributeKind::DeadOnReturn;
+    return addAttribute(std::move(attribute));
+  }
+  if (callee == "@pllvm.attribute_allockind") {
+    semir::Attribute attribute;
+    attribute.Kind = semir::AttributeKind::AllocKind;
+    attribute.Text = Module.Names.add(symbolText(0));
+    return addAttribute(std::move(attribute));
+  }
+  if (callee == "@pllvm.attribute_initializes") {
+    semir::Attribute attribute;
+    attribute.Kind = semir::AttributeKind::Initializes;
+    attribute.Text = Module.Names.add(symbolText(0));
     return addAttribute(std::move(attribute));
   }
   if (callee == "@pllvm.attribute_denormal") {
