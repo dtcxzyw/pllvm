@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Meta/Engine.h"
 
+#include "pllvm/Meta/ValueABI.h"
+
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
@@ -416,24 +418,22 @@ Token syntheticToken(llvm::StringRef text) {
   return Token{classifySpelling(text), 0, static_cast<uint32_t>(text.size())};
 }
 
-void appendTextPiece(CodeFragment &fragment, llvm::StringRef text,
-                     uint32_t line) {
-  CodeFragment::Piece piece;
-  piece.Tok = syntheticToken(text);
-  piece.Spelling = text.str();
-  piece.Line = line;
-  fragment.Pieces.push_back(std::move(piece));
+void appendTextPiece(uint64_t quote, llvm::StringRef text, uint32_t line) {
+  Token token = syntheticToken(text);
+  ::pllvm_meta_quote_append(quote, static_cast<uint64_t>(token.Kind),
+                            text.data(), text.size(), line);
 }
 
-void appendFragmentPiece(CodeFragment &fragment,
+void appendFragmentPiece(uint64_t quote,
                          std::shared_ptr<const CodeFragment> source,
                          bool isCode, uint32_t line) {
-  CodeFragment::Piece piece;
-  piece.Tok = Token{TokenKind::Identifier, 0, 0};
-  piece.Splice = std::move(source);
-  piece.SpliceIsCode = isCode;
-  piece.Line = line;
-  fragment.Pieces.push_back(std::move(piece));
+  if (!source)
+    return;
+  Value value;
+  value.Kind = isCode ? ValueKind::Code : ValueKind::Symbol;
+  value.Fragment = std::move(source);
+  uint64_t handle = boxValue(std::move(value));
+  ::pllvm_meta_quote_splice(quote, handle, line);
 }
 
 } // namespace
@@ -905,7 +905,7 @@ struct Engine::Impl {
     uint32_t close = findMatchingBrace(open);
     if (close == UINT32_MAX)
       return errorAt("unterminated quote", location);
-    auto fragment = std::make_shared<CodeFragment>();
+    uint64_t quote = ::pllvm_meta_quote_begin();
     const TokenizedBuffer &tokens = *ActiveTokens;
     for (uint32_t index = open + 1; index < close; ++index) {
       TokenIndex token(index);
@@ -923,24 +923,27 @@ struct Engine::Impl {
             return errorAt("unknown macro parameter '$" + name.str() + "'",
                            token);
           }
-          if (auto append = appendValue(*fragment, *constant, token))
+          if (auto append = appendValue(quote, *constant, token))
             return append;
         } else {
-          if (auto append = appendValue(*fragment, found->second, token))
+          if (auto append = appendValue(quote, found->second, token))
             return append;
         }
         continue;
       }
-      CodeFragment::Piece piece;
-      piece.Tok = tokens.getToken(token);
-      piece.Spelling = tokens.getSpelling(token).str();
-      piece.Line = tokens.getLine(token);
-      fragment->Pieces.push_back(std::move(piece));
+      ::pllvm_meta_quote_append(
+          quote, static_cast<uint64_t>(tokens.getToken(token).Kind),
+          tokens.getSpelling(token).data(), tokens.getSpelling(token).size(),
+          tokens.getLine(token));
     }
     // Position the cursor after the closing brace.
     while (!cursor.atEnd() && cursor.getIndex().getRawEncoding() <= close)
       cursor.advance();
-    return Value::code(fragment);
+    uint64_t result = ::pllvm_meta_quote_finish(quote);
+    Value *boxed = getValue(result);
+    if (!boxed)
+      return errorAt("failed to construct quote", location);
+    return *boxed;
   }
 
   uint32_t findMatchingBrace(uint32_t open) const {
@@ -959,12 +962,12 @@ struct Engine::Impl {
     return UINT32_MAX;
   }
 
-  llvm::Error appendValue(CodeFragment &fragment, const Value &value,
+  llvm::Error appendValue(uint64_t quote, const Value &value,
                           TokenIndex location) {
     if (value.Kind == ValueKind::Code) {
       if (!value.Fragment)
         return llvm::Error::success();
-      appendFragmentPiece(fragment, value.Fragment, true,
+      appendFragmentPiece(quote, value.Fragment, true,
                           ActiveTokens->getLine(location));
       return llvm::Error::success();
     }
@@ -974,41 +977,41 @@ struct Engine::Impl {
     case ValueKind::String:
     case ValueKind::Value: {
       if (value.Fragment) {
-        appendFragmentPiece(fragment, value.Fragment, false,
+        appendFragmentPiece(quote, value.Fragment, false,
                             ActiveTokens->getLine(location));
         return llvm::Error::success();
       }
       if (value.Text.empty())
         return errorAt("value cannot be spliced into a quote", location);
-      appendTextPiece(fragment, value.Text, ActiveTokens->getLine(location));
+      appendTextPiece(quote, value.Text, ActiveTokens->getLine(location));
       return llvm::Error::success();
     }
     case ValueKind::Integer: {
       llvm::SmallString<64> text;
       value.Integer.toString(text, 10, true);
-      appendTextPiece(fragment, text, ActiveTokens->getLine(location));
+      appendTextPiece(quote, text, ActiveTokens->getLine(location));
       return llvm::Error::success();
     }
     case ValueKind::Float:
-      appendTextPiece(fragment, renderFloat(value.Float),
+      appendTextPiece(quote, renderFloat(value.Float),
                       ActiveTokens->getLine(location));
       return llvm::Error::success();
     case ValueKind::Aggregate:
     case ValueKind::List: {
-      appendTextPiece(fragment, "{", ActiveTokens->getLine(location));
+      appendTextPiece(quote, "{", ActiveTokens->getLine(location));
       bool first = true;
       for (const Value &element : value.Elements) {
         if (!first)
-          appendTextPiece(fragment, ",", ActiveTokens->getLine(location));
+          appendTextPiece(quote, ",", ActiveTokens->getLine(location));
         first = false;
-        if (auto append = appendValue(fragment, element, location))
+        if (auto append = appendValue(quote, element, location))
           return append;
       }
-      appendTextPiece(fragment, "}", ActiveTokens->getLine(location));
+      appendTextPiece(quote, "}", ActiveTokens->getLine(location));
       return llvm::Error::success();
     }
     case ValueKind::Null:
-      appendTextPiece(fragment, "null", ActiveTokens->getLine(location));
+      appendTextPiece(quote, "null", ActiveTokens->getLine(location));
       return llvm::Error::success();
     default:
       return errorAt("builder handle cannot be spliced into a quote", location);
@@ -1279,10 +1282,12 @@ struct Engine::Impl {
               hasImplicitResult = true;
             } else if (implicitResult.Kind == ValueKind::Code &&
                        value->Kind == ValueKind::Code) {
-              auto combined = std::make_shared<CodeFragment>();
-              appendFragmentPiece(*combined, implicitResult.Fragment, true, 0);
-              appendFragmentPiece(*combined, value->Fragment, true, 0);
-              implicitResult = Value::code(std::move(combined));
+              uint64_t combined = ::pllvm_meta_quote_begin();
+              appendFragmentPiece(combined, implicitResult.Fragment, true, 0);
+              appendFragmentPiece(combined, value->Fragment, true, 0);
+              uint64_t finished = ::pllvm_meta_quote_finish(combined);
+              if (Value *boxed = getValue(finished))
+                implicitResult = *boxed;
             }
             continue;
           }

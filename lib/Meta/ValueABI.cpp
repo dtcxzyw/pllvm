@@ -174,7 +174,8 @@ uint64_t pllvm_meta_quote_append(uint64_t quote, uint64_t kind,
   return 1;
 }
 
-uint64_t pllvm_meta_quote_splice(uint64_t quote, uint64_t value) {
+uint64_t pllvm_meta_quote_splice(uint64_t quote, uint64_t value,
+                                 uint64_t line) {
   auto *fragment = pllvm::meta::getFragment(quote);
   auto *boxed = pllvm::meta::getValue(value);
   if (!fragment || !boxed || !boxed->Fragment)
@@ -182,6 +183,7 @@ uint64_t pllvm_meta_quote_splice(uint64_t quote, uint64_t value) {
   pllvm::meta::CodeFragment::Piece piece;
   piece.Splice = boxed->Fragment;
   piece.SpliceIsCode = boxed->Kind == pllvm::meta::ValueKind::Code;
+  piece.Line = static_cast<uint32_t>(line);
   fragment->Pieces.push_back(std::move(piece));
   return 1;
 }

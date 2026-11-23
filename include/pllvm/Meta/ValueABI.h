@@ -42,7 +42,7 @@ uint64_t pllvm_meta_quote_begin(void);
 uint64_t pllvm_meta_quote_append(uint64_t quote, uint64_t kind,
                                  const char *text, size_t length,
                                  uint64_t line);
-uint64_t pllvm_meta_quote_splice(uint64_t quote, uint64_t value);
+uint64_t pllvm_meta_quote_splice(uint64_t quote, uint64_t value, uint64_t line);
 uint64_t pllvm_meta_quote_merge(uint64_t quote, uint64_t fragment);
 uint64_t pllvm_meta_quote_finish(uint64_t quote);
 uint64_t pllvm_meta_quote_size(uint64_t quote);
