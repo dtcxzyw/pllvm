@@ -217,6 +217,23 @@ int pllvm_builder_add_module_flag(void *builder, uint64_t metadata,
 uint64_t pllvm_builder_function_name(void *builder, uint64_t function,
                                      char *buffer, size_t capacity);
 int pllvm_builder_erase_function(void *builder, uint64_t function);
+int pllvm_builder_erase_instruction(void *builder, uint64_t instruction);
+int pllvm_builder_erase_block(void *builder, uint64_t block);
+int pllvm_builder_erase_global(void *builder, uint64_t global);
+int pllvm_builder_replace_all_uses(void *builder, uint64_t value,
+                                   uint64_t replacement);
+uint64_t pllvm_builder_module_triple(void *builder, char *buffer,
+                                     size_t capacity);
+uint64_t pllvm_builder_module_data_layout(void *builder, char *buffer,
+                                          size_t capacity);
+void pllvm_builder_set_module_data_layout(void *builder, const char *layout,
+                                          size_t length);
+int pllvm_builder_add_call_function_attr(void *builder, uint64_t call,
+                                         uint64_t attribute);
+int pllvm_builder_add_call_return_attr(void *builder, uint64_t call,
+                                       uint64_t attribute);
+int pllvm_builder_add_call_param_attr(void *builder, uint64_t call,
+                                      unsigned index, uint64_t attribute);
 int pllvm_builder_is_valid(void *builder, uint64_t handle);
 uint64_t pllvm_builder_print(void *builder, char *buffer, size_t capacity);
 uint64_t pllvm_builder_last_error(void *builder, char *buffer, size_t capacity);

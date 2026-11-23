@@ -63,6 +63,8 @@ bool validDLLStorage(unsigned storage) {
 
 bool validUnnamedAddr(unsigned kind) { return kind <= 2; }
 
+uint64_t copyString(llvm::StringRef text, char *buffer, size_t capacity);
+
 } // namespace
 
 struct Builder::Impl {
@@ -224,6 +226,236 @@ void applyInstructionFacts(llvm::Module &module, llvm::Instruction *inst,
         static_cast<llvm::AtomicOrdering>(facts.Extra0));
     if (facts.SyncScope != ~0u)
       cmpxchg->setSyncScopeID(facts.SyncScope);
+  }
+}
+
+llvm::CmpInst::Predicate decodeICmpPredicate(unsigned predicate) {
+  if (predicate < 10)
+    return static_cast<llvm::CmpInst::Predicate>(
+        static_cast<unsigned>(llvm::CmpInst::ICMP_EQ) + predicate);
+  return static_cast<llvm::CmpInst::Predicate>(predicate);
+}
+
+llvm::CmpInst::Predicate decodeFCmpPredicate(unsigned predicate) {
+  switch (predicate) {
+  case 10:
+    return llvm::CmpInst::FCMP_FALSE;
+  case 11:
+    return llvm::CmpInst::FCMP_OEQ;
+  case 12:
+    return llvm::CmpInst::FCMP_OGT;
+  case 13:
+    return llvm::CmpInst::FCMP_OGE;
+  case 14:
+    return llvm::CmpInst::FCMP_OLT;
+  case 15:
+    return llvm::CmpInst::FCMP_OLE;
+  case 16:
+    return llvm::CmpInst::FCMP_ONE;
+  case 17:
+    return llvm::CmpInst::FCMP_ORD;
+  case 18:
+    return llvm::CmpInst::FCMP_UEQ;
+  case 23:
+    return llvm::CmpInst::FCMP_UNE;
+  case 24:
+    return llvm::CmpInst::FCMP_UNO;
+  case 25:
+    return llvm::CmpInst::FCMP_TRUE;
+  default:
+    return static_cast<llvm::CmpInst::Predicate>(predicate);
+  }
+}
+
+bool isIntegerLike(llvm::Type *type) {
+  return type && (type->isIntegerTy() ||
+                  (type->isVectorTy() && llvm::cast<llvm::VectorType>(type)
+                                             ->getElementType()
+                                             ->isIntegerTy()));
+}
+
+bool isFloatLike(llvm::Type *type) {
+  return type && (type->isFloatingPointTy() ||
+                  (type->isVectorTy() && llvm::cast<llvm::VectorType>(type)
+                                             ->getElementType()
+                                             ->isFloatingPointTy()));
+}
+
+bool isConditionType(llvm::Type *type) {
+  if (!type)
+    return false;
+  if (type->isIntegerTy(1))
+    return true;
+  return type->isVectorTy() &&
+         llvm::cast<llvm::VectorType>(type)->getElementType()->isIntegerTy(1);
+}
+
+bool validateCallArguments(llvm::FunctionType *functionType,
+                           llvm::ArrayRef<llvm::Value *> arguments,
+                           std::string &error) {
+  if (!functionType) {
+    error = "callee does not have a function type";
+    return false;
+  }
+  if (!functionType->isVarArg() &&
+      arguments.size() != functionType->getNumParams()) {
+    error = "call argument count does not match the function type";
+    return false;
+  }
+  size_t fixed = functionType->getNumParams();
+  for (size_t i = 0; i != arguments.size() && i < fixed; ++i) {
+    if (arguments[i]->getType() != functionType->getParamType(i)) {
+      error = "call argument " + std::to_string(i) +
+              " does not match the function type";
+      return false;
+    }
+  }
+  return true;
+}
+
+bool validateInstructionOperands(unsigned opcode,
+                                 llvm::ArrayRef<llvm::Value *> values,
+                                 llvm::Type *resultType,
+                                 llvm::BasicBlock *block, std::string &error) {
+  auto fail = [&](const llvm::Twine &message) {
+    error = ("invalid operand for '" +
+             llvm::StringRef(llvm::Instruction::getOpcodeName(opcode)) +
+             "': " + message)
+                .str();
+    return false;
+  };
+  auto require = [&](size_t count) {
+    if (values.size() != count)
+      return fail("expected " + llvm::Twine(count) + " operands, got " +
+                  llvm::Twine(values.size()));
+    return true;
+  };
+  switch (opcode) {
+  case llvm::Instruction::Add:
+  case llvm::Instruction::Sub:
+  case llvm::Instruction::Mul:
+  case llvm::Instruction::UDiv:
+  case llvm::Instruction::SDiv:
+  case llvm::Instruction::URem:
+  case llvm::Instruction::SRem:
+  case llvm::Instruction::And:
+  case llvm::Instruction::Or:
+  case llvm::Instruction::Xor:
+  case llvm::Instruction::Shl:
+  case llvm::Instruction::LShr:
+  case llvm::Instruction::AShr:
+    if (!require(2))
+      return false;
+    if (values[0]->getType() != values[1]->getType())
+      return fail("both operands must have the same type");
+    if (!isIntegerLike(values[0]->getType()))
+      return fail("operands must be integers or integer vectors");
+    if (resultType && resultType != values[0]->getType())
+      return fail("result type does not match the operand type");
+    return true;
+  case llvm::Instruction::FAdd:
+  case llvm::Instruction::FSub:
+  case llvm::Instruction::FMul:
+  case llvm::Instruction::FDiv:
+  case llvm::Instruction::FRem:
+    if (!require(2))
+      return false;
+    if (values[0]->getType() != values[1]->getType())
+      return fail("both operands must have the same type");
+    if (!isFloatLike(values[0]->getType()))
+      return fail("operands must be floating-point values");
+    if (resultType && resultType != values[0]->getType())
+      return fail("result type does not match the operand type");
+    return true;
+  case llvm::Instruction::Store:
+    if (!require(2))
+      return false;
+    if (!values[1]->getType()->isPointerTy())
+      return fail("the destination must be a pointer");
+    return true;
+  case llvm::Instruction::Load:
+    if (!require(1))
+      return false;
+    if (!values[0]->getType()->isPointerTy())
+      return fail("the address must be a pointer");
+    if (!resultType || resultType->isVoidTy() || resultType->isFunctionTy() ||
+        resultType->isLabelTy() || resultType->isMetadataTy() ||
+        resultType->isTokenTy())
+      return fail("load requires a first-class result type");
+    return true;
+  case llvm::Instruction::Select:
+    if (!require(3))
+      return false;
+    if (!isConditionType(values[0]->getType()))
+      return fail("the condition must be i1 or a vector of i1");
+    if (values[1]->getType() != values[2]->getType())
+      return fail("both selected values must have the same type");
+    if (resultType && resultType != values[1]->getType())
+      return fail("result type does not match the selected values");
+    return true;
+  case llvm::Instruction::Freeze:
+    if (!require(1))
+      return false;
+    if (resultType && resultType != values[0]->getType())
+      return fail("result type does not match the frozen value");
+    return true;
+  case llvm::Instruction::UncondBr:
+    if (!require(1))
+      return false;
+    if (!llvm::isa<llvm::BasicBlock>(values[0]))
+      return fail("the target must be a basic block");
+    return true;
+  case llvm::Instruction::CondBr:
+    if (!require(3))
+      return false;
+    if (!isConditionType(values[0]->getType()))
+      return fail("the condition must be i1 or a vector of i1");
+    if (!llvm::isa<llvm::BasicBlock>(values[1]) ||
+        !llvm::isa<llvm::BasicBlock>(values[2]))
+      return fail("branch targets must be basic blocks");
+    return true;
+  case llvm::Instruction::Ret: {
+    llvm::Function *function = block ? block->getParent() : nullptr;
+    if (!function)
+      return fail("the block has no parent function");
+    if (function->getReturnType()->isVoidTy())
+      return values.empty() ? true
+                            : fail("a void function must return no value");
+    if (values.size() != 1)
+      return fail("a non-void function must return exactly one value");
+    if (values[0]->getType() != function->getReturnType())
+      return fail("returned value does not match the function return type");
+    return true;
+  }
+  case llvm::Instruction::ZExt:
+  case llvm::Instruction::SExt:
+  case llvm::Instruction::Trunc:
+  case llvm::Instruction::PtrToInt:
+  case llvm::Instruction::IntToPtr:
+  case llvm::Instruction::BitCast:
+    if (!require(1))
+      return false;
+    if (!resultType)
+      return fail("a cast requires a result type");
+    if (!llvm::CastInst::castIsValid(
+            static_cast<llvm::Instruction::CastOps>(opcode), values[0],
+            resultType))
+      return fail("the source and destination types are not cast-compatible");
+    return true;
+  case llvm::Instruction::Call: {
+    if (values.empty())
+      return fail("a call requires a callee");
+    auto *function = llvm::dyn_cast<llvm::Function>(values[0]);
+    if (!function)
+      return fail("the generic call instruction requires a direct function");
+    llvm::ArrayRef<llvm::Value *> arguments(values.begin() + 1, values.end());
+    std::string message;
+    if (!validateCallArguments(function->getFunctionType(), arguments, message))
+      return fail(message);
+    return true;
+  }
+  default:
+    return true;
   }
 }
 
@@ -1861,6 +2093,44 @@ bool Builder::replaceAllUsesWith(Handle valueHandle, Handle replacementHandle) {
   return true;
 }
 
+bool Builder::addCallFunctionAttribute(Handle callHandle, Handle attribute) {
+  auto *call = llvm::dyn_cast_or_null<llvm::CallBase>(P->value(callHandle));
+  if (!call ||
+      kindOf(attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
+      slotOf(attribute) >= P->Attributes.size()) {
+    P->setError("call-site function attribute requires a call and attribute");
+    return false;
+  }
+  call->addFnAttr(P->Attributes[slotOf(attribute)]);
+  return true;
+}
+
+bool Builder::addCallReturnAttribute(Handle callHandle, Handle attribute) {
+  auto *call = llvm::dyn_cast_or_null<llvm::CallBase>(P->value(callHandle));
+  if (!call ||
+      kindOf(attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
+      slotOf(attribute) >= P->Attributes.size()) {
+    P->setError("call-site return attribute requires a call and attribute");
+    return false;
+  }
+  call->addRetAttr(P->Attributes[slotOf(attribute)]);
+  return true;
+}
+
+bool Builder::addCallParameterAttribute(Handle callHandle, unsigned index,
+                                        Handle attribute) {
+  auto *call = llvm::dyn_cast_or_null<llvm::CallBase>(P->value(callHandle));
+  if (!call ||
+      kindOf(attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
+      slotOf(attribute) >= P->Attributes.size() || index >= call->arg_size()) {
+    P->setError("call-site parameter attribute requires a valid call, index, "
+                "and attribute");
+    return false;
+  }
+  call->addParamAttr(index, P->Attributes[slotOf(attribute)]);
+  return true;
+}
+
 unsigned Builder::functionArgumentCount(Handle functionHandle) const {
   auto *function = lookup(const_cast<Impl *>(P.get())->Functions,
                           functionHandle, ObjectKind::Function);
@@ -2740,6 +3010,15 @@ Handle Builder::instruction(unsigned opcode, Handle blockHandle,
     return InvalidHandle;
   }
   llvm::Type *type = P->get(P->Types, resultType, ObjectKind::Type);
+  if (resultType != InvalidHandle && !type) {
+    P->setError("invalid result type handle");
+    return InvalidHandle;
+  }
+  std::string operandError;
+  if (!validateInstructionOperands(opcode, values, type, block, operandError)) {
+    P->setError(operandError);
+    return InvalidHandle;
+  }
   llvm::IRBuilder<> builder(block);
   llvm::Value *result = nullptr;
   switch (opcode) {
@@ -2941,9 +3220,25 @@ Handle Builder::icmp(unsigned predicate, Handle blockHandle, Handle lhs,
     P->setError("invalid icmp operand");
     return InvalidHandle;
   }
+  auto predicateValue = static_cast<llvm::CmpInst::Predicate>(predicate);
+  if (!llvm::CmpInst::isIntPredicate(predicateValue)) {
+    P->setError("invalid integer comparison predicate");
+    return InvalidHandle;
+  }
+  if (left->getType() != right->getType() ||
+      !(left->getType()->isIntegerTy() || left->getType()->isPointerTy() ||
+        (left->getType()->isVectorTy() &&
+         (llvm::cast<llvm::VectorType>(left->getType())
+              ->getElementType()
+              ->isIntegerTy() ||
+          llvm::cast<llvm::VectorType>(left->getType())
+              ->getElementType()
+              ->isPointerTy())))) {
+    P->setError("icmp operands must have the same integer or pointer type");
+    return InvalidHandle;
+  }
   llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateICmp(
-      static_cast<llvm::CmpInst::Predicate>(predicate), left, right));
+  return P->addValue(builder.CreateICmp(predicateValue, left, right));
 }
 
 Handle Builder::call(Handle block, Handle callee,
@@ -2984,6 +3279,11 @@ Handle Builder::callWithFacts(Handle blockHandle, Handle callee,
     P->setError("call needs a direct function or a function type");
     return InvalidHandle;
   }
+  std::string argumentError;
+  if (!validateCallArguments(functionType, values, argumentError)) {
+    P->setError(argumentError);
+    return InvalidHandle;
+  }
   llvm::IRBuilder<> builder(block);
   llvm::CallInst *call =
       builder.CreateCall(functionType, calleeValue, values, name);
@@ -3000,6 +3300,10 @@ Handle Builder::fneg(Handle blockHandle, Handle valueHandle,
     P->setError("invalid fneg operand");
     return InvalidHandle;
   }
+  if (!isFloatLike(value->getType())) {
+    P->setError("fneg requires a floating-point operand");
+    return InvalidHandle;
+  }
   llvm::IRBuilder<> builder(block);
   return P->addValue(builder.CreateFNeg(value, name));
 }
@@ -3013,9 +3317,17 @@ Handle Builder::fcmp(unsigned predicate, Handle blockHandle, Handle lhs,
     P->setError("invalid fcmp operand");
     return InvalidHandle;
   }
+  auto predicateValue = static_cast<llvm::CmpInst::Predicate>(predicate);
+  if (!llvm::CmpInst::isFPPredicate(predicateValue)) {
+    P->setError("invalid floating-point comparison predicate");
+    return InvalidHandle;
+  }
+  if (left->getType() != right->getType() || !isFloatLike(left->getType())) {
+    P->setError("fcmp operands must have the same floating-point type");
+    return InvalidHandle;
+  }
   llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateFCmp(
-      static_cast<llvm::CmpInst::Predicate>(predicate), left, right));
+  return P->addValue(builder.CreateFCmp(predicateValue, left, right));
 }
 
 Handle Builder::createAlloca(Handle blockHandle, Handle allocatedType,
@@ -3026,6 +3338,19 @@ Handle Builder::createAlloca(Handle blockHandle, Handle allocatedType,
   llvm::Value *countValue = count == InvalidHandle ? nullptr : P->value(count);
   if (!block || !type || (count != InvalidHandle && !countValue)) {
     P->setError("invalid alloca operand");
+    return InvalidHandle;
+  }
+  if (!type->isSized() || type->isVoidTy() || type->isFunctionTy()) {
+    P->setError("alloca requires a sized first-class allocated type");
+    return InvalidHandle;
+  }
+  if (countValue && (!countValue->getType()->isIntegerTy() ||
+                     countValue->getType()->getIntegerBitWidth() < 32)) {
+    P->setError("alloca count must be an integer of at least 32 bits");
+    return InvalidHandle;
+  }
+  if (alignment != 0 && !llvm::isPowerOf2_32(alignment)) {
+    P->setError("alloca alignment must be a power of two");
     return InvalidHandle;
   }
   llvm::IRBuilder<> builder(block);
@@ -3115,6 +3440,17 @@ Handle Builder::cast(unsigned opcode, Handle blockHandle, Handle valueHandle,
     P->setError("invalid cast operand");
     return InvalidHandle;
   }
+  if (opcode != llvm::Instruction::PtrToAddr &&
+      !llvm::CastInst::castIsValid(
+          static_cast<llvm::Instruction::CastOps>(opcode), value, type)) {
+    P->setError("cast source and destination types are not compatible");
+    return InvalidHandle;
+  }
+  if (opcode == llvm::Instruction::PtrToAddr &&
+      !value->getType()->isPointerTy()) {
+    P->setError("ptrtoaddr requires a pointer operand");
+    return InvalidHandle;
+  }
   llvm::IRBuilder<> builder(block);
   llvm::Value *result = nullptr;
   switch (opcode) {
@@ -3177,6 +3513,11 @@ Handle Builder::select(Handle blockHandle, Handle condition, Handle trueValue,
     P->setError("invalid select operand");
     return InvalidHandle;
   }
+  if (!isConditionType(cond->getType()) ||
+      trueV->getType() != falseV->getType()) {
+    P->setError("select requires an i1 condition and matching value types");
+    return InvalidHandle;
+  }
   llvm::IRBuilder<> builder(block);
   return P->addValue(builder.CreateSelect(cond, trueV, falseV));
 }
@@ -3190,6 +3531,10 @@ Handle Builder::phi(Handle blockHandle, Handle typeHandle,
     P->setError("invalid phi operand");
     return InvalidHandle;
   }
+  if (!type->isFirstClassType() || type->isVoidTy()) {
+    P->setError("phi requires a first-class value type");
+    return InvalidHandle;
+  }
   llvm::IRBuilder<> builder(block);
   llvm::PHINode *phi = builder.CreatePHI(type, incomingValues.size());
   for (size_t i = 0; i != incomingValues.size(); ++i) {
@@ -3197,6 +3542,10 @@ Handle Builder::phi(Handle blockHandle, Handle typeHandle,
     llvm::BasicBlock *incoming = P->block(incomingBlocks[i]);
     if (!value || !incoming) {
       P->setError("invalid phi incoming edge");
+      return InvalidHandle;
+    }
+    if (value->getType() != type) {
+      P->setError("phi incoming value does not match the result type");
       return InvalidHandle;
     }
     phi->addIncoming(value, incoming);
@@ -3216,6 +3565,10 @@ Handle Builder::switchInst(Handle blockHandle, Handle condition,
     P->setError("invalid switch operand");
     return InvalidHandle;
   }
+  if (!cond->getType()->isIntegerTy()) {
+    P->setError("switch condition must be an integer");
+    return InvalidHandle;
+  }
   llvm::IRBuilder<> builder(block);
   llvm::SwitchInst *result = builder.CreateSwitch(cond, defaultDest);
   for (size_t i = 0; i != caseValues.size(); ++i) {
@@ -3223,6 +3576,10 @@ Handle Builder::switchInst(Handle blockHandle, Handle condition,
     llvm::BasicBlock *dest = P->block(caseBlocks[i]);
     if (!value || !dest) {
       P->setError("invalid switch case");
+      return InvalidHandle;
+    }
+    if (value->getType() != cond->getType()) {
+      P->setError("switch case value type does not match the condition");
       return InvalidHandle;
     }
     result->addCase(value, dest);
@@ -3236,6 +3593,10 @@ Handle Builder::indirectBr(Handle blockHandle, Handle address,
   llvm::Value *value = P->value(address);
   if (!block || !value) {
     P->setError("invalid indirectbr operand");
+    return InvalidHandle;
+  }
+  if (!value->getType()->isPointerTy()) {
+    P->setError("indirectbr address must be a pointer");
     return InvalidHandle;
   }
   llvm::IRBuilder<> builder(block);
@@ -3278,6 +3639,11 @@ Handle Builder::invoke(Handle blockHandle, Handle callee,
     }
     values.push_back(value);
   }
+  std::string argumentError;
+  if (!validateCallArguments(functionType, values, argumentError)) {
+    P->setError(argumentError);
+    return InvalidHandle;
+  }
   llvm::IRBuilder<> builder(block);
   llvm::InvokeInst *result = builder.CreateInvoke(functionType, calleeValue,
                                                   normal, unwind, values, name);
@@ -3311,6 +3677,11 @@ Handle Builder::callBr(Handle blockHandle, Handle callee,
       return InvalidHandle;
     }
     values.push_back(value);
+  }
+  std::string argumentError;
+  if (!validateCallArguments(functionType, values, argumentError)) {
+    P->setError(argumentError);
+    return InvalidHandle;
   }
   llvm::SmallVector<llvm::BasicBlock *, 8> destinations;
   for (Handle destination : indirectBlocks) {
@@ -4755,6 +5126,69 @@ int pllvm_builder_erase_function(void *opaque, uint64_t function) {
   return b && b->eraseFunction(function) ? 1 : 0;
 }
 
+int pllvm_builder_erase_instruction(void *opaque, uint64_t instruction) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b && b->eraseInstruction(instruction) ? 1 : 0;
+}
+
+int pllvm_builder_erase_block(void *opaque, uint64_t block) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b && b->eraseBlock(block) ? 1 : 0;
+}
+
+int pllvm_builder_erase_global(void *opaque, uint64_t global) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b && b->eraseGlobal(global) ? 1 : 0;
+}
+
+int pllvm_builder_replace_all_uses(void *opaque, uint64_t value,
+                                   uint64_t replacement) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b && b->replaceAllUsesWith(value, replacement) ? 1 : 0;
+}
+
+uint64_t pllvm_builder_module_triple(void *opaque, char *buffer,
+                                     size_t capacity) {
+  auto *b = static_cast<Builder *>(opaque);
+  if (!b)
+    return 0;
+  return copyString(b->getModule()->getTargetTriple().str(), buffer, capacity);
+}
+
+uint64_t pllvm_builder_module_data_layout(void *opaque, char *buffer,
+                                          size_t capacity) {
+  auto *b = static_cast<Builder *>(opaque);
+  if (!b)
+    return 0;
+  return copyString(b->getModule()->getDataLayoutStr(), buffer, capacity);
+}
+
+void pllvm_builder_set_module_data_layout(void *opaque, const char *layout,
+                                          size_t length) {
+  auto *b = static_cast<Builder *>(opaque);
+  if (b)
+    b->getModule()->setDataLayout(
+        llvm::StringRef(layout ? layout : "", length));
+}
+
+int pllvm_builder_add_call_function_attr(void *opaque, uint64_t call,
+                                         uint64_t attribute) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b && b->addCallFunctionAttribute(call, attribute) ? 1 : 0;
+}
+
+int pllvm_builder_add_call_return_attr(void *opaque, uint64_t call,
+                                       uint64_t attribute) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b && b->addCallReturnAttribute(call, attribute) ? 1 : 0;
+}
+
+int pllvm_builder_add_call_param_attr(void *opaque, uint64_t call,
+                                      unsigned index, uint64_t attribute) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b && b->addCallParameterAttribute(call, index, attribute) ? 1 : 0;
+}
+
 int pllvm_builder_is_valid(void *opaque, uint64_t handle) {
   auto *b = static_cast<Builder *>(opaque);
   return b && b->isValidHandle(handle) ? 1 : 0;
@@ -4997,25 +5431,29 @@ uint64_t pllvm_cond_br(uint64_t block, uint64_t condition, uint64_t trueBlock,
 uint64_t pllvm_builder_icmp(void *opaque, unsigned predicate, uint64_t block,
                             uint64_t lhs, uint64_t rhs) {
   auto *b = static_cast<Builder *>(opaque);
-  return b ? b->icmp(predicate, block, lhs, rhs) : InvalidHandle;
+  return b ? b->icmp(decodeICmpPredicate(predicate), block, lhs, rhs)
+           : InvalidHandle;
 }
 
 uint64_t pllvm_icmp(unsigned predicate, uint64_t block, uint64_t lhs,
                     uint64_t rhs) {
   Builder *b = Builder::getCurrent();
-  return b ? b->icmp(predicate, block, lhs, rhs) : InvalidHandle;
+  return b ? b->icmp(decodeICmpPredicate(predicate), block, lhs, rhs)
+           : InvalidHandle;
 }
 
 uint64_t pllvm_builder_fcmp(void *opaque, unsigned predicate, uint64_t block,
                             uint64_t lhs, uint64_t rhs) {
   auto *b = static_cast<Builder *>(opaque);
-  return b ? b->fcmp(predicate, block, lhs, rhs) : InvalidHandle;
+  return b ? b->fcmp(decodeFCmpPredicate(predicate), block, lhs, rhs)
+           : InvalidHandle;
 }
 
 uint64_t pllvm_fcmp(unsigned predicate, uint64_t block, uint64_t lhs,
                     uint64_t rhs) {
   Builder *b = Builder::getCurrent();
-  return b ? b->fcmp(predicate, block, lhs, rhs) : InvalidHandle;
+  return b ? b->fcmp(decodeFCmpPredicate(predicate), block, lhs, rhs)
+           : InvalidHandle;
 }
 
 uint64_t pllvm_builder_fneg(void *opaque, uint64_t block, uint64_t value,

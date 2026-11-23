@@ -239,6 +239,30 @@ void registerBuilderSymbols(llvm::orc::LLJIT &jit) {
           &pllvm_metadata_int_value);
   addBoth("pllvm.instruction_metadata", "pllvm_instruction_metadata",
           &pllvm_instruction_metadata);
+  addBoth("pllvm.erase_function", "pllvm_builder_erase_function",
+          &pllvm_builder_erase_function);
+  addBoth("pllvm.erase_instruction", "pllvm_builder_erase_instruction",
+          &pllvm_builder_erase_instruction);
+  addBoth("pllvm.erase_block", "pllvm_builder_erase_block",
+          &pllvm_builder_erase_block);
+  addBoth("pllvm.erase_global", "pllvm_builder_erase_global",
+          &pllvm_builder_erase_global);
+  addBoth("pllvm.replace_all_uses", "pllvm_builder_replace_all_uses",
+          &pllvm_builder_replace_all_uses);
+  addBoth("pllvm.module_triple", "pllvm_builder_module_triple",
+          &pllvm_builder_module_triple);
+  addBoth("pllvm.module_data_layout", "pllvm_builder_module_data_layout",
+          &pllvm_builder_module_data_layout);
+  addBoth("pllvm.set_module_data_layout",
+          "pllvm_builder_set_module_data_layout",
+          &pllvm_builder_set_module_data_layout);
+  addBoth("pllvm.add_call_function_attr",
+          "pllvm_builder_add_call_function_attr",
+          &pllvm_builder_add_call_function_attr);
+  addBoth("pllvm.add_call_return_attr", "pllvm_builder_add_call_return_attr",
+          &pllvm_builder_add_call_return_attr);
+  addBoth("pllvm.add_call_param_attr", "pllvm_builder_add_call_param_attr",
+          &pllvm_builder_add_call_param_attr);
   addBoth("pllvm.error", "pllvm_error", &pllvm_error);
   addBoth("pllvm.verify_module", "pllvm_verify_module", &pllvm_verify_module);
 

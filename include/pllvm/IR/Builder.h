@@ -268,6 +268,9 @@ public:
   bool eraseBlock(Handle block);
   bool eraseGlobal(Handle global);
   bool replaceAllUsesWith(Handle value, Handle replacement);
+  bool addCallFunctionAttribute(Handle call, Handle attribute);
+  bool addCallReturnAttribute(Handle call, Handle attribute);
+  bool addCallParameterAttribute(Handle call, unsigned index, Handle attribute);
   bool isValidHandle(Handle handle) const;
   unsigned functionArgumentCount(Handle function) const;
   Handle functionArgument(Handle function, unsigned index) const;

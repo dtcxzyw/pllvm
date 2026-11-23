@@ -77,6 +77,39 @@ TEST(Builder, ErasedHandlesBecomeInvalid) {
   EXPECT_FALSE(builder.isValidHandle(block2));
 }
 
+TEST(Builder, RejectsInvalidOperandTypes) {
+  llvm::LLVMContext context;
+  Builder builder(context, "operand-validation");
+  Handle i32 = builder.integerType(32);
+  Handle i64 = builder.integerType(64);
+  Handle params[] = {i32};
+  Handle functionType = builder.functionType(i32, params);
+  Handle function = builder.function(functionType, "f");
+  Handle block = builder.block(function, "entry");
+  Handle argument = builder.parameter(block, i32, "x");
+  ASSERT_NE(argument, InvalidHandle);
+
+  Handle sixtyFour = builder.constantInteger(i64, 1);
+  EXPECT_EQ(builder.add(block, argument, sixtyFour), InvalidHandle);
+  EXPECT_NE(builder.lastError().find("same type"), llvm::StringRef::npos);
+
+  EXPECT_EQ(builder.store(block, argument, argument), InvalidHandle);
+  EXPECT_NE(builder.lastError().find("pointer"), llvm::StringRef::npos);
+
+  EXPECT_EQ(builder.condBr(block, argument, block, block), InvalidHandle);
+  EXPECT_NE(builder.lastError().find("i1"), llvm::StringRef::npos);
+
+  EXPECT_EQ(builder.ret(block, sixtyFour), InvalidHandle);
+  EXPECT_NE(builder.lastError().find("return type"), llvm::StringRef::npos);
+
+  EXPECT_EQ(builder.cast(llvm::Instruction::FPToSI, block, argument, i64),
+            InvalidHandle);
+  EXPECT_NE(builder.lastError().find("cast"), llvm::StringRef::npos);
+
+  EXPECT_EQ(builder.call(block, function, {sixtyFour}), InvalidHandle);
+  EXPECT_NE(builder.lastError().find("argument"), llvm::StringRef::npos);
+}
+
 TEST(Builder, CoversConstantExpressionsAddressSpacesAndFloats) {
   llvm::LLVMContext context;
   Builder builder(context, "constant-expr");
@@ -440,6 +473,54 @@ TEST(Builder, CAbiReflectionAndControlFlow) {
   char error[8] = {};
   EXPECT_EQ(pllvm_builder_last_error(raw, error, sizeof(error)), 0u);
   EXPECT_EQ(pllvm_builder_erase_function(raw, function), 1);
+  pllvm_builder_destroy(raw);
+}
+
+TEST(Builder, CAbiErasureModuleAndCallAttributes) {
+  void *raw = pllvm_builder_create("cabi-erasure", 12, nullptr, 0);
+  ASSERT_NE(raw, nullptr);
+  Handle i32 = pllvm_builder_integer_type(raw, 32);
+  uint64_t params[] = {i32, i32};
+  Handle fnType = pllvm_builder_function_type(raw, i32, params, 2, 0);
+  Handle function = pllvm_builder_function(raw, fnType, "f", 1, 0);
+  Handle block = pllvm_builder_block(raw, function, "entry", 5);
+  Handle lhs = pllvm_builder_param(raw, block, i32, "lhs", 3);
+  Handle rhs = pllvm_builder_param(raw, block, i32, "rhs", 3);
+  uint64_t addOperands[] = {lhs, rhs};
+  Handle sum = pllvm_builder_instruction(raw, llvm::Instruction::Add, block,
+                                         addOperands, 2, i32);
+  ASSERT_NE(sum, InvalidHandle);
+  EXPECT_EQ(pllvm_builder_replace_all_uses(raw, sum, lhs), 1);
+  EXPECT_EQ(pllvm_builder_erase_instruction(raw, sum), 1);
+  EXPECT_EQ(pllvm_builder_is_valid(raw, sum), 0);
+  (void)pllvm_builder_ret(raw, block, lhs);
+  ASSERT_EQ(pllvm_builder_verify(raw), 1);
+
+  const char *layout = "e-p:64:64";
+  pllvm_builder_set_module_data_layout(raw, layout, std::strlen(layout));
+  char buffer[128] = {};
+  EXPECT_EQ(pllvm_builder_module_data_layout(raw, buffer, sizeof(buffer)),
+            std::strlen(layout));
+  EXPECT_STREQ(buffer, layout);
+
+  Handle voidFnType = pllvm_builder_function_type(raw, i32, nullptr, 0, 0);
+  Handle callee = pllvm_builder_function(raw, voidFnType, "callee", 6, 0);
+  Handle caller = pllvm_builder_function(raw, voidFnType, "caller", 6, 0);
+  Handle callerBlock = pllvm_builder_block(raw, caller, "entry", 5);
+  Handle call =
+      pllvm_builder_call(raw, callerBlock, callee, nullptr, 0, nullptr, 0);
+  ASSERT_NE(call, InvalidHandle)
+      << pllvm_builder_last_error(raw, buffer, 128) << buffer;
+  Handle nounwind = pllvm_builder_attribute_enum(raw, "nounwind", 8);
+  ASSERT_NE(nounwind, InvalidHandle);
+  EXPECT_EQ(pllvm_builder_add_call_function_attr(raw, call, nounwind), 1);
+  (void)pllvm_builder_ret(raw, callerBlock, i32);
+  EXPECT_EQ(pllvm_builder_erase_function(raw, caller), 1);
+  EXPECT_EQ(pllvm_builder_is_valid(raw, caller), 0);
+  Handle global = pllvm_builder_global(raw, i32, "g", 1, 0);
+  ASSERT_NE(global, InvalidHandle);
+  EXPECT_EQ(pllvm_builder_erase_global(raw, global), 1);
+  EXPECT_EQ(pllvm_builder_is_valid(raw, global), 0);
   pllvm_builder_destroy(raw);
 }
 
