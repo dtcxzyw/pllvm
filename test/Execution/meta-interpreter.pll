@@ -44,6 +44,19 @@ entry:
   ret i64 %r
 }
 
+meta define i64 @vector_math() {
+entry:
+  %a = insertelement <4 x i64> zeroinitializer, i64 10, i32 1
+  %b = insertelement <4 x i64> %a, i64 32, i32 2
+  %x = extractelement <4 x i64> %b, i32 1
+  %y = extractelement <4 x i64> %b, i32 2
+  %s = add i64 %x, %y
+  %m = shufflevector <2 x i64> <i64 1, i64 2>, <2 x i64> <i64 3, i64 4>, <2 x i32> <i32 3, i32 0>
+  %e = extractelement <2 x i64> %m, i32 0
+  %r = add i64 %s, %e
+  ret i64 %r
+}
+
 meta define i64 @memory() {
 entry:
   %p = alloca i64
@@ -57,11 +70,13 @@ const $CALLED = i64 @caller()
 const $FLOAT = i64 @float_math()
 const $AGGREGATE = i64 @aggregate()
 const $MEMORY = i64 @memory()
+const $VECTOR = i64 @vector_math()
 static_assert $COMPUTED == 28, "interpreter branch result"
 static_assert $CALLED == 14, "interpreter call result"
 static_assert $FLOAT == 1, "interpreter float result"
 static_assert $AGGREGATE == 42, "interpreter aggregate result"
 static_assert $MEMORY == 42, "interpreter memory result"
+static_assert $VECTOR == 46, "interpreter vector result"
 
 define i32 @main() {
 entry:

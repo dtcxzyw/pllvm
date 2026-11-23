@@ -352,7 +352,8 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
       kind = "template";
     else if (item.Kind == MetaItemKind::ProcMacro)
       kind = "proc_macro";
-    os << "meta " << kind << " " << module.Names.get(item.Name) << "\n";
+    os << "meta " << kind << " " << module.Names.get(item.Name) << " "
+       << hexEncode(item.Text) << "\n";
   }
   for (const ExportedConstant &constant : module.ExportedConstants) {
     os << "constant " << module.Names.get(constant.Name) << " "
@@ -931,13 +932,25 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
     if (space == llvm::StringRef::npos)
       continue;
     llvm::StringRef kind = line.take_front(space);
-    llvm::StringRef name = line.drop_front(space + 1);
+    llvm::StringRef rest = line.drop_front(space + 1);
+    size_t nameEnd = rest.find(' ');
+    llvm::StringRef name =
+        nameEnd == llvm::StringRef::npos ? rest : rest.take_front(nameEnd);
+    llvm::StringRef encodedText = nameEnd == llvm::StringRef::npos
+                                      ? llvm::StringRef()
+                                      : rest.drop_front(nameEnd + 1);
     MetaItemKind metaKind = MetaItemKind::MetaFunction;
     if (kind == "template")
       metaKind = MetaItemKind::Template;
     else if (kind == "proc_macro")
       metaKind = MetaItemKind::ProcMacro;
-    module->MetaItems.push_back({module->Names.add(name), metaKind});
+    MetaItem item;
+    item.Name = module->Names.add(name);
+    item.Kind = metaKind;
+    if (!encodedText.empty() && !hexDecode(encodedText, item.Text))
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "malformed meta text");
+    module->MetaItems.push_back(std::move(item));
   }
 
   llvm::StringMap<FunctionId> functions;

@@ -383,6 +383,9 @@ enum class MetaItemKind : uint8_t {
 struct MetaItem {
   NameId Name;
   MetaItemKind Kind = MetaItemKind::MetaFunction;
+  /// Canonical source text of the definition, used to reconstruct compile-time
+  /// definitions when an interface is loaded from cache.
+  std::string Text;
 };
 
 enum class ConstantKind : uint8_t {

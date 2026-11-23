@@ -15,6 +15,8 @@ namespace pllvm {
 struct MetaFunctionDefinition {
   std::string Name;
   const TokenizedBuffer *Tokens = nullptr;
+  TokenIndex Begin;
+  TokenIndex End;
   TokenIndex ParamsBegin;
   TokenIndex ParamsEnd;
   TokenIndex BodyOpen;
@@ -25,6 +27,8 @@ struct MetaFunctionDefinition {
 struct ProcMacroDefinition {
   std::string Name;
   const TokenizedBuffer *Tokens = nullptr;
+  TokenIndex Begin;
+  TokenIndex End;
   TokenIndex ParamsBegin;
   TokenIndex ParamsEnd;
   TokenIndex BodyOpen;

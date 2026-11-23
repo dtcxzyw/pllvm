@@ -145,7 +145,10 @@ TEST(SemIR, InterfaceRoundTripsVisibleFacts) {
   data.Init = module.Constants.addSimple(ConstantKind::Zero, i32);
   module.Globals.push_back(data);
 
-  module.MetaItems.push_back({module.Names.add("id"), MetaItemKind::Template});
+  MetaItem item;
+  item.Name = module.Names.add("id");
+  item.Kind = MetaItemKind::Template;
+  module.MetaItems.push_back(std::move(item));
   module.DataLayout = "dl";
   module.ModulePath = "facts";
   module.TargetTriple = "x86_64";

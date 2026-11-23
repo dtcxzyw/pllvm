@@ -936,6 +936,8 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::StringRef parseGlobalName(Cursor &cursor);
   llvm::StringRef parseLocalName(Cursor &cursor);
   std::string parseString(Cursor &cursor);
+  std::string sourceText(const TokenizedBuffer &tokens, TokenIndex begin,
+                         TokenIndex end);
   semir::ConstantId parseIntegerConstant(semir::TypeId type,
                                          llvm::StringRef spelling);
   semir::ConstantId parseFloatConstant(semir::TypeId type,
@@ -974,6 +976,9 @@ struct Sema::Impl : codegen::CImportHooks,
   getAttributeStrings(NodeId item, llvm::StringRef name) const;
   void parseTargetAttribute(NodeId item, semir::Function &function);
   void validateTargetSettings(NodeId item, const semir::Function &function);
+  void
+  validateTargetAttributeTargets(llvm::ArrayRef<semir::AttributeId> attributes,
+                                 TokenIndex location);
   bool validateInlineAsm(semir::TypeId functionType,
                          llvm::StringRef constraints,
                          TokenIndex location) override;
@@ -1122,6 +1127,57 @@ void Sema::Impl::parseTargetAttribute(NodeId item, semir::Function &function) {
       }
     }
     position = open - 1;
+  }
+}
+
+void Sema::Impl::validateTargetAttributeTargets(
+    llvm::ArrayRef<semir::AttributeId> attributes, TokenIndex location) {
+  llvm::Triple triple(getEffectiveTriple());
+  for (semir::AttributeId id : attributes) {
+    const semir::Attribute &attribute = Module.Attributes.get(id);
+    if (attribute.Kind != semir::AttributeKind::String &&
+        attribute.Kind != semir::AttributeKind::Enum)
+      continue;
+    llvm::StringRef name = Module.Names.get(attribute.Name);
+    size_t dash = name.find('-');
+    if (dash == llvm::StringRef::npos)
+      continue;
+    llvm::StringRef prefix = name.take_front(dash);
+    llvm::StringRef arch;
+    if (prefix == "x86")
+      arch = "x86";
+    else if (prefix == "aarch64")
+      arch = "aarch64";
+    else if (prefix == "arm")
+      arch = "arm";
+    else if (prefix == "riscv")
+      arch = "riscv";
+    else if (prefix == "amdgpu")
+      arch = "amdgcn";
+    else if (prefix == "nvptx")
+      arch = "nvptx";
+    else if (prefix == "wasm")
+      arch = "wasm";
+    else if (prefix == "sparc")
+      arch = "sparc";
+    else if (prefix == "mips")
+      arch = "mips";
+    else if (prefix == "ppc" || prefix == "powerpc")
+      arch = "ppc";
+    else if (prefix == "s390x")
+      arch = "systemz";
+    else if (prefix == "hexagon")
+      arch = "hexagon";
+    else if (prefix == "bpf")
+      arch = "bpf";
+    else if (prefix == "loongarch")
+      arch = "loongarch";
+    if (arch.empty())
+      continue;
+    if (!triple.getArchName().starts_with(arch))
+      error(
+          DiagnosticID::err_unsupported_construct, location,
+          {"attribute '" + name.str() + "' for target " + triple.getTriple()});
   }
 }
 
@@ -1444,25 +1500,44 @@ void Sema::Impl::run() {
   for (const auto &entry : Templates)
     metaNames.push_back(entry.getKey());
   llvm::sort(metaNames);
-  for (llvm::StringRef name : metaNames)
-    Module.MetaItems.push_back(
-        {Module.Names.add(name), semir::MetaItemKind::Template});
+  for (llvm::StringRef name : metaNames) {
+    const TemplateDef &definition = Templates.find(name)->second;
+    semir::MetaItem item;
+    item.Name = Module.Names.add(name);
+    item.Kind = semir::MetaItemKind::Template;
+    item.Text =
+        sourceText(Parsed.Tokens, Parsed.Tree.getTokenIndex(definition.Node),
+                   Parsed.Tree.getEndTokenIndex(definition.Node));
+    Module.MetaItems.push_back(std::move(item));
+  }
   metaNames.clear();
   for (const auto &entry : MetaFunctions)
     if (entry.getValue().Tokens == &Parsed.Tokens)
       metaNames.push_back(entry.getKey());
   llvm::sort(metaNames);
-  for (llvm::StringRef name : metaNames)
-    Module.MetaItems.push_back(
-        {Module.Names.add(name), semir::MetaItemKind::MetaFunction});
+  for (llvm::StringRef name : metaNames) {
+    const MetaFunctionDef &definition = MetaFunctions.find(name)->second;
+    semir::MetaItem item;
+    item.Name = Module.Names.add(name);
+    item.Kind = semir::MetaItemKind::MetaFunction;
+    item.Text =
+        sourceText(*definition.Tokens, definition.Begin, definition.End);
+    Module.MetaItems.push_back(std::move(item));
+  }
   metaNames.clear();
   for (const auto &entry : ProcMacros)
     if (entry.getValue().Tokens == &Parsed.Tokens)
       metaNames.push_back(entry.getKey());
   llvm::sort(metaNames);
-  for (llvm::StringRef name : metaNames)
-    Module.MetaItems.push_back(
-        {Module.Names.add(name), semir::MetaItemKind::ProcMacro});
+  for (llvm::StringRef name : metaNames) {
+    const ProcMacroDef &definition = ProcMacros.find(name)->second;
+    semir::MetaItem item;
+    item.Name = Module.Names.add(name);
+    item.Kind = semir::MetaItemKind::ProcMacro;
+    item.Text =
+        sourceText(*definition.Tokens, definition.Begin, definition.End);
+    Module.MetaItems.push_back(std::move(item));
+  }
 }
 
 void Sema::Impl::prepareTypes() {
@@ -2965,6 +3040,8 @@ void Sema::Impl::parseGlobal(NodeId node) {
       break;
     }
   }
+
+  validateTargetAttributeTargets(global.Attributes, nameIndex);
 
   if (hasAttribute(node, "c_global")) {
     std::string cname = getAttributeString(node, "c_global");
@@ -4505,6 +4582,8 @@ void Sema::Impl::parseProcMacroDefinition(NodeId node) {
     return;
   ProcMacroDef definition;
   definition.Name = stripSigil(cursor.spelling());
+  definition.Begin = Parsed.Tree.getTokenIndex(node);
+  definition.End = Parsed.Tree.getEndTokenIndex(node);
   TokenIndex nameIndex = cursor.getIndex();
   if (llvm::StringRef(definition.Name).starts_with("_pllvm_"))
     error(DiagnosticID::err_reserved_symbol, nameIndex, {definition.Name});
@@ -5086,6 +5165,8 @@ void Sema::Impl::parseMetaFunction(NodeId node) {
   (void)returnType;
   MetaFunctionDef definition;
   definition.Name = stripSigil(cursor.spelling());
+  definition.Begin = Parsed.Tree.getTokenIndex(node);
+  definition.End = Parsed.Tree.getEndTokenIndex(node);
   TokenIndex nameIndex = cursor.getIndex();
   if (llvm::StringRef(definition.Name).starts_with("_pllvm_"))
     error(DiagnosticID::err_reserved_symbol, nameIndex, {definition.Name});
@@ -6288,6 +6369,11 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
     cursor.advance();
   }
 
+  validateTargetAttributeTargets(stored.ReturnAttributes, nameIndex);
+  validateTargetAttributeTargets(stored.Attributes, nameIndex);
+  for (const auto &parameterAttributes : stored.ParamAttributes)
+    validateTargetAttributeTargets(parameterAttributes, nameIndex);
+
   bool strictFP = false;
   for (semir::AttributeId id : stored.Attributes)
     if (Module.Names.get(Module.Attributes.get(id).Name) == "strictfp")
@@ -7355,6 +7441,21 @@ llvm::StringRef Sema::Impl::parseLocalName(Cursor &cursor) {
   std::string name = stripSigil(cursor.spelling());
   cursor.advance();
   return Module.Names.get(Module.Names.add(name));
+}
+
+std::string Sema::Impl::sourceText(const TokenizedBuffer &tokens,
+                                   TokenIndex begin, TokenIndex end) {
+  std::string text;
+  uint32_t previousLine = 0;
+  for (uint32_t i = begin.getRawEncoding(); i <= end.getRawEncoding(); ++i) {
+    TokenIndex index(i);
+    uint32_t line = tokens.getLine(index);
+    if (!text.empty())
+      text += line != previousLine ? '\n' : ' ';
+    text += tokens.getSpelling(index).str();
+    previousLine = line;
+  }
+  return text;
 }
 
 std::string Sema::Impl::parseString(Cursor &cursor) {

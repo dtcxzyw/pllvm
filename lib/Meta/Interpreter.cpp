@@ -202,6 +202,7 @@ struct Interpreter::Impl {
 
   InterpreterHost &Host;
   DiagnosticEngine &Diagnostics;
+  const TokenizedBuffer *ActiveTokens = nullptr;
   llvm::StringMap<Value> Cache;
   llvm::StringSet<> Active;
   llvm::DenseMap<const MetaFunctionDefinition *,
@@ -214,8 +215,19 @@ struct Interpreter::Impl {
   }
 
   llvm::Error errorAt(const llvm::Twine &message, TokenIndex location) {
-    return error(message + " at token " +
-                 llvm::Twine(location.getRawEncoding()));
+    if (ActiveTokens && location.isValid()) {
+      uint32_t line = ActiveTokens->getLine(location);
+      const Token &token = ActiveTokens->getToken(location);
+      uint32_t column = 1;
+      if (const SourceManager *manager = &ActiveTokens->getSourceManager()) {
+        SourceLocation sourceLocation =
+            manager->getLocation(ActiveTokens->getFileID(), token.Offset);
+        column = manager->getLineCol(sourceLocation).column;
+      }
+      return error(message + " at line " + llvm::Twine(line) + ":" +
+                   llvm::Twine(column));
+    }
+    return error(message);
   }
 
   std::string valueKey(const Value &value) const {
@@ -394,6 +406,7 @@ struct Interpreter::Impl {
     }
     llvm::DenseMap<uint64_t, Value> memory;
     uint64_t nextAddress = 1;
+    ActiveTokens = &tokens;
 
     unsigned blockIndex = 0;
     std::string predecessor;
@@ -737,6 +750,116 @@ struct Interpreter::Impl {
             elements.push_back(zeroValue(TypeInfo()));
           elements[index] = *element;
           values[resultName] = Value::aggregate(std::move(elements));
+          continue;
+        }
+        if (opcode == "extractelement") {
+          TypeInfo vectorType;
+          if (!parseType(cursor, vectorType))
+            return errorAt("expected a vector type", location);
+          auto vector = parseValue(cursor, vectorType, values, memory,
+                                   nextAddress, location);
+          if (!vector)
+            return vector.takeError();
+          cursor.consume(TokenKind::Comma);
+          TypeInfo indexType;
+          if (!parseType(cursor, indexType))
+            return errorAt("expected an index type", location);
+          auto index = parseValue(cursor, indexType, values, memory,
+                                  nextAddress, location);
+          if (!index)
+            return index.takeError();
+          if (vector->Kind != Value::Kind::Aggregate ||
+              index->Kind != Value::Kind::Integer)
+            return errorAt("extractelement requires a vector and an integer",
+                           location);
+          uint64_t position = index->Integer.getZExtValue();
+          if (position >= vector->Elements.size())
+            return errorAt("extractelement index out of range", location);
+          values[resultName] = vector->Elements[position];
+          continue;
+        }
+        if (opcode == "insertelement") {
+          TypeInfo vectorType;
+          if (!parseType(cursor, vectorType))
+            return errorAt("expected a vector type", location);
+          auto vector = parseValue(cursor, vectorType, values, memory,
+                                   nextAddress, location);
+          if (!vector)
+            return vector.takeError();
+          cursor.consume(TokenKind::Comma);
+          TypeInfo elementType;
+          if (!parseType(cursor, elementType))
+            return errorAt("expected an element type", location);
+          auto element = parseValue(cursor, elementType, values, memory,
+                                    nextAddress, location);
+          if (!element)
+            return element.takeError();
+          cursor.consume(TokenKind::Comma);
+          TypeInfo indexType;
+          if (!parseType(cursor, indexType))
+            return errorAt("expected an index type", location);
+          auto index = parseValue(cursor, indexType, values, memory,
+                                  nextAddress, location);
+          if (!index)
+            return index.takeError();
+          if (vector->Kind != Value::Kind::Aggregate ||
+              index->Kind != Value::Kind::Integer)
+            return errorAt("insertelement requires a vector and an integer",
+                           location);
+          uint64_t position = index->Integer.getZExtValue();
+          std::vector<Value> elements = vector->Elements;
+          while (elements.size() <= position)
+            elements.push_back(zeroValue(TypeInfo()));
+          elements[position] = *element;
+          values[resultName] = Value::aggregate(std::move(elements));
+          continue;
+        }
+        if (opcode == "shufflevector") {
+          TypeInfo vectorType;
+          if (!parseType(cursor, vectorType))
+            return errorAt("expected a vector type", location);
+          auto first = parseValue(cursor, vectorType, values, memory,
+                                  nextAddress, location);
+          if (!first)
+            return first.takeError();
+          cursor.consume(TokenKind::Comma);
+          TypeInfo secondType;
+          if (!parseType(cursor, secondType))
+            return errorAt("expected a second vector type", location);
+          auto second = parseValue(cursor, secondType, values, memory,
+                                   nextAddress, location);
+          if (!second)
+            return second.takeError();
+          cursor.consume(TokenKind::Comma);
+          TypeInfo maskType;
+          if (!parseType(cursor, maskType))
+            return errorAt("expected a mask type", location);
+          auto mask = parseValue(cursor, maskType, values, memory, nextAddress,
+                                 location);
+          if (!mask)
+            return mask.takeError();
+          if (first->Kind != Value::Kind::Aggregate ||
+              second->Kind != Value::Kind::Aggregate ||
+              mask->Kind != Value::Kind::Aggregate)
+            return errorAt("shufflevector requires vectors and a mask",
+                           location);
+          std::vector<Value> combined = first->Elements;
+          combined.insert(combined.end(), second->Elements.begin(),
+                          second->Elements.end());
+          std::vector<Value> result;
+          for (const Value &entry : mask->Elements) {
+            if (entry.Kind != Value::Kind::Integer)
+              return errorAt("shuffle mask must contain integers", location);
+            uint64_t index = entry.Integer.getZExtValue();
+            if ((entry.Integer.getBitWidth() > 0 &&
+                 entry.Integer.isAllOnes()) ||
+                index >= combined.size()) {
+              result.push_back(zeroValue(TypeInfo()));
+              continue;
+            }
+            result.push_back(combined[index]);
+          }
+          values[resultName] = Value::aggregate(std::move(result));
           continue;
         }
         if (opcode == "alloca") {

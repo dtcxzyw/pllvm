@@ -168,6 +168,7 @@ struct ModuleUnit {
   bool InProgress = false;
   bool Compiled = false;
   std::unique_ptr<ParsedFile> Parsed;
+  llvm::SmallVector<std::unique_ptr<TokenizedBuffer>, 0> MetaBuffers;
 };
 
 class ModuleCompiler {
@@ -583,6 +584,98 @@ bool ModuleCompiler::checkDuplicateExternalSymbols() {
   return true;
 }
 
+static std::unique_ptr<MetaExports>
+buildCachedMetaExports(ModuleUnit &unit, semir::Module &module,
+                       SourceManager &sourceManager,
+                       DiagnosticEngine &diagnostics) {
+  auto exports = std::make_unique<MetaExports>();
+  for (const semir::MetaItem &item : module.MetaItems) {
+    if (item.Text.empty() || item.Kind == semir::MetaItemKind::Template)
+      continue;
+    FileID file = sourceManager.addBuffer(
+        ("<cache>." + module.Names.get(item.Name)).str(), item.Text);
+    TokenizedBuffer tokens = Lexer::tokenize(sourceManager, file, diagnostics);
+    auto buffer = std::make_unique<TokenizedBuffer>(std::move(tokens));
+    TokenIndex nameIndex;
+    TokenIndex paramsBegin;
+    TokenIndex paramsEnd;
+    TokenIndex bodyOpen;
+    TokenIndex bodyClose;
+    unsigned depth = 0;
+    for (uint32_t i = 0; i != buffer->size(); ++i) {
+      TokenIndex index(i);
+      const Token &token = buffer->getToken(index);
+      if (!nameIndex.isValid() && token.Kind == TokenKind::GlobalName) {
+        llvm::StringRef spelling = buffer->getSpelling(index);
+        if (spelling.drop_front() == module.Names.get(item.Name))
+          nameIndex = index;
+        continue;
+      }
+      if (!nameIndex.isValid())
+        continue;
+      if (!paramsBegin.isValid() && token.Kind == TokenKind::LParen) {
+        paramsBegin = index;
+        depth = 1;
+        continue;
+      }
+      if (paramsBegin.isValid() && !paramsEnd.isValid()) {
+        if (token.Kind == TokenKind::LParen)
+          ++depth;
+        else if (token.Kind == TokenKind::RParen) {
+          if (--depth == 0)
+            paramsEnd = index;
+        }
+        continue;
+      }
+      if (paramsEnd.isValid() && !bodyOpen.isValid() &&
+          token.Kind == TokenKind::LBrace) {
+        bodyOpen = index;
+        depth = 1;
+        continue;
+      }
+      if (bodyOpen.isValid() && !bodyClose.isValid()) {
+        if (token.Kind == TokenKind::LBrace)
+          ++depth;
+        else if (token.Kind == TokenKind::RBrace) {
+          if (--depth == 0) {
+            bodyClose = index;
+            break;
+          }
+        }
+      }
+    }
+    if (!nameIndex.isValid() || !paramsBegin.isValid() ||
+        !paramsEnd.isValid() || !bodyOpen.isValid() || !bodyClose.isValid())
+      continue;
+    if (item.Kind == semir::MetaItemKind::MetaFunction) {
+      MetaFunctionDefinition definition;
+      definition.Name = module.Names.get(item.Name).str();
+      definition.Tokens = buffer.get();
+      definition.Begin = TokenIndex(0);
+      definition.End = bodyClose;
+      definition.ParamsBegin = TokenIndex(paramsBegin.getRawEncoding() + 1);
+      definition.ParamsEnd = TokenIndex(paramsEnd.getRawEncoding() - 1);
+      definition.BodyOpen = bodyOpen;
+      definition.BodyClose = bodyClose;
+      exports->MetaFunctions.try_emplace(definition.Name,
+                                         std::move(definition));
+    } else {
+      ProcMacroDefinition definition;
+      definition.Name = module.Names.get(item.Name).str();
+      definition.Tokens = buffer.get();
+      definition.Begin = TokenIndex(0);
+      definition.End = bodyClose;
+      definition.ParamsBegin = TokenIndex(paramsBegin.getRawEncoding() + 1);
+      definition.ParamsEnd = TokenIndex(paramsEnd.getRawEncoding() - 1);
+      definition.BodyOpen = bodyOpen;
+      definition.BodyClose = bodyClose;
+      exports->ProcMacros.try_emplace(definition.Name, std::move(definition));
+    }
+    unit.MetaBuffers.push_back(std::move(buffer));
+  }
+  return exports;
+}
+
 ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
                                     llvm::StringRef modulePath,
                                     bool allowCache) {
@@ -661,6 +754,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
           auto interfaceOrErr = semir::readInterface(text);
           if (interfaceOrErr) {
             unit.Interface = std::move(*interfaceOrErr);
+            unit.CompileTimeExports = buildCachedMetaExports(
+                unit, *unit.Interface, SourceManagerRef, Diagnostics);
             unit.ObjectPath = objectPath.str().str();
             unit.InProgress = false;
             unit.Compiled = true;
@@ -937,24 +1032,17 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   }
   if (allowCache && !OptionsRef.CacheDir.empty()) {
     llvm::sys::fs::create_directories(OptionsRef.CacheDir);
-    bool hasCompileTimeExports =
-        unit.CompileTimeExports &&
-        (!unit.CompileTimeExports->MetaFunctions.empty() ||
-         !unit.CompileTimeExports->ProcMacros.empty());
-    if (!hasCompileTimeExports) {
-      llvm::SmallString<256> interfacePath =
-          cachePath(canonical, ".plli", cacheSourceHash);
-      std::error_code ec;
-      llvm::raw_fd_ostream interfaceStream(interfacePath, ec,
-                                           llvm::sys::fs::OF_None);
-      if (!ec) {
-        std::string target = OptionsRef.Target;
-        if (target.empty())
-          target = llvm::sys::getDefaultTargetTriple();
-        semir::writeInterface(*unit.Interface, unit.ModulePath, target,
-                              DataLayout, cacheConfiguration(),
-                              interfaceStream);
-      }
+    llvm::SmallString<256> interfacePath =
+        cachePath(canonical, ".plli", cacheSourceHash);
+    std::error_code ec;
+    llvm::raw_fd_ostream interfaceStream(interfacePath, ec,
+                                         llvm::sys::fs::OF_None);
+    if (!ec) {
+      std::string target = OptionsRef.Target;
+      if (target.empty())
+        target = llvm::sys::getDefaultTargetTriple();
+      semir::writeInterface(*unit.Interface, unit.ModulePath, target,
+                            DataLayout, cacheConfiguration(), interfaceStream);
     }
     llvm::SmallString<256> objectPath =
         cachePath(canonical, ".o", cacheSourceHash);

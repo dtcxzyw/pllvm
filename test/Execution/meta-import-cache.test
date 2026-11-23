@@ -1,0 +1,5 @@
+; RUN: mkdir -p %t.cache
+; RUN: %pllvm --cache-dir %t.cache --package helpers=%S/../Inputs/metahelper %S/meta-import.pll -o %t.first
+; RUN: %pllvm --cache-dir %t.cache --package helpers=%S/../Inputs/metahelper %S/meta-import.pll -o %t.second
+; RUN: %t.second | %FileCheck %s
+; CHECK: meta import ok
