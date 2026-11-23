@@ -4363,15 +4363,25 @@ void Sema::Impl::importDeclarations() {
                   ? source.Names.get(function.ParamNames[param])
                   : llvm::StringRef()));
         }
-        declaration.Link = semir::Linkage::External;
+        declaration.Link = function.Link;
         declaration.Vis = function.Vis;
+        declaration.DLLStorage = function.DLLStorage;
+        declaration.CC = function.CC;
+        declaration.DsoLocal = function.DsoLocal;
+        declaration.UnnamedAddr = function.UnnamedAddr;
         declaration.IsDeclaration = true;
         declaration.IsExternal = function.IsDeclaration;
         declaration.IsImported = true;
         declaration.AddressSpace = function.AddressSpace;
-        if (function.Partition.isValid())
-          declaration.Partition =
-              Module.Names.add(source.Names.get(function.Partition));
+        auto importName = [&](semir::NameId name) {
+          return name.isValid() ? Module.Names.add(source.Names.get(name))
+                                : semir::NameId();
+        };
+        declaration.Partition = importName(function.Partition);
+        declaration.Section = importName(function.Section);
+        declaration.Comdat = importName(function.Comdat);
+        declaration.GC = importName(function.GC);
+        declaration.Personality = importName(function.Personality);
         if (function.TargetCpu.isValid())
           declaration.TargetCpu =
               Module.Names.add(source.Names.get(function.TargetCpu));

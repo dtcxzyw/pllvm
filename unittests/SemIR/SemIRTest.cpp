@@ -89,20 +89,20 @@ TEST(SemIR, BlocksAndFunctions) {
 
 TEST(SemIR, InterfaceVersionCompatibility) {
   std::string header =
-      "pllvm-interface 6\nmodule foo\ntarget x86_64\ndatalayout dl\n"
+      "pllvm-interface 7\nmodule foo\ntarget x86_64\ndatalayout dl\n"
       "config fast\nmangling 2\n";
   EXPECT_TRUE(interfaceIsCompatible(header, "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(header, "aarch64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(header, "x86_64", "other", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(header, "x86_64", "dl", "slow"));
   EXPECT_FALSE(
-      interfaceIsCompatible("pllvm-interface 6", "x86_64", "dl", "fast"));
+      interfaceIsCompatible("pllvm-interface 7", "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(
-      "pllvm-interface 6\nmodule foo\ntarget x86_64\ndatalayout dl\n"
+      "pllvm-interface 7\nmodule foo\ntarget x86_64\ndatalayout dl\n"
       "config fast\n",
       "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(
-      "pllvm-interface 6\nmodule foo\ntarget x86_64\ndatalayout dl\n"
+      "pllvm-interface 7\nmodule foo\ntarget x86_64\ndatalayout dl\n"
       "config fast\nmangling 1\n",
       "x86_64", "dl", "fast"));
 }
@@ -128,6 +128,14 @@ TEST(SemIR, InterfaceRoundTripsVisibleFacts) {
   nounwind.Kind = AttributeKind::Enum;
   nounwind.Name = module.Names.add("nounwind");
   visible.Attributes.push_back(module.Attributes.add(nounwind));
+  visible.CC = CallingConv::Fast;
+  visible.DLLStorage = DLLStorageClass::Export;
+  visible.DsoLocal = true;
+  visible.UnnamedAddr = 1;
+  visible.Section = module.Names.add("sec");
+  visible.Comdat = module.Names.add("com");
+  visible.GC = module.Names.add("gc");
+  visible.Personality = module.Names.add("pers");
   module.Functions.push_back(visible);
 
   NameId externalName = module.Names.add("external");
@@ -189,6 +197,14 @@ TEST(SemIR, InterfaceRoundTripsVisibleFacts) {
   EXPECT_EQ(parsed.Names.get(
                 parsed.Attributes.get(parsed.Functions[0].Attributes[0]).Name),
             "nounwind");
+  EXPECT_EQ(parsed.Functions[0].CC, CallingConv::Fast);
+  EXPECT_EQ(parsed.Functions[0].DLLStorage, DLLStorageClass::Export);
+  EXPECT_TRUE(parsed.Functions[0].DsoLocal);
+  EXPECT_EQ(parsed.Functions[0].UnnamedAddr, 1u);
+  EXPECT_EQ(parsed.Names.get(parsed.Functions[0].Section), "sec");
+  EXPECT_EQ(parsed.Names.get(parsed.Functions[0].Comdat), "com");
+  EXPECT_EQ(parsed.Names.get(parsed.Functions[0].GC), "gc");
+  EXPECT_EQ(parsed.Names.get(parsed.Functions[0].Personality), "pers");
   ASSERT_EQ(parsed.Globals.size(), 1u);
   EXPECT_EQ(parsed.Names.get(parsed.Globals[0].Name), "data");
   ASSERT_EQ(parsed.MetaItems.size(), 1u);

@@ -447,6 +447,21 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
        << (function.Partition.isValid()
                ? hexEncode(module.Names.get(function.Partition))
                : std::string("-"))
+       << " "
+       << (function.Section.isValid()
+               ? hexEncode(module.Names.get(function.Section))
+               : std::string("-"))
+       << " "
+       << (function.Comdat.isValid()
+               ? hexEncode(module.Names.get(function.Comdat))
+               : std::string("-"))
+       << " "
+       << (function.GC.isValid() ? hexEncode(module.Names.get(function.GC))
+                                 : std::string("-"))
+       << " "
+       << (function.Personality.isValid()
+               ? hexEncode(module.Names.get(function.Personality))
+               : std::string("-"))
        << "\n";
   }
   for (const Global &global : module.Globals) {
@@ -1273,9 +1288,9 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
     if (!line.starts_with("function-props "))
       continue;
     line = line.drop_front(15);
-    llvm::SmallVector<llvm::StringRef, 10> fields;
-    line.split(fields, ' ', 9, true);
-    if (fields.size() < 9)
+    llvm::SmallVector<llvm::StringRef, 13> fields;
+    line.split(fields, ' ', 13, true);
+    if (fields.size() < 13)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed function properties");
     auto found = functions.find(fields[0]);
@@ -1296,11 +1311,18 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
     function.UnnamedAddr = static_cast<uint8_t>(number);
     fields[7].getAsInteger(10, number);
     function.AddressSpace = static_cast<uint32_t>(number);
-    if (fields[8] != "-") {
+    auto decodeName = [&](llvm::StringRef field, semir::NameId &name) {
+      if (field == "-")
+        return;
       std::string decoded;
-      if (hexDecode(fields[8], decoded))
-        function.Partition = module->Names.add(decoded);
-    }
+      if (hexDecode(field, decoded))
+        name = module->Names.add(decoded);
+    };
+    decodeName(fields[8], function.Partition);
+    decodeName(fields[9], function.Section);
+    decodeName(fields[10], function.Comdat);
+    decodeName(fields[11], function.GC);
+    decodeName(fields[12], function.Personality);
   }
   for (llvm::StringRef line : lines) {
     if (!line.starts_with("global-props "))
