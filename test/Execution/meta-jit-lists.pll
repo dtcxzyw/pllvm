@@ -1,0 +1,29 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; CHECK: define i32 @main()
+
+meta define i64 @list_length(list<i64> $xs) {
+entry:
+  %n = call i64 @pllvm.meta.value_element_count($xs)
+  ret i64 %n
+}
+
+meta define i64 @list_first(list<i64> $xs) {
+entry:
+  %v = call i64 @pllvm.meta.value_element($xs, i64 0)
+  %i = call i64 @pllvm.meta.value_integer_data($v)
+  ret i64 %i
+}
+
+const $XS = list<i64> [7, 8, 9]
+const $N = i64 @list_length($XS)
+const $F = i64 @list_first($XS)
+static_assert $N == 3, "jit list length"
+static_assert $F == 7, "jit list element"
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

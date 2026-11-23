@@ -338,6 +338,8 @@ bool parseTypeSpec(Cursor &cursor, TypeSpec &type) {
     type.TypeKind = TypeSpec::Kind::List;
     type.Spelling = "list";
     cursor.advance();
+    if (cursor.at(TokenKind::Less))
+      skipBalanced(cursor, TokenKind::Less, TokenKind::Greater);
     return true;
   }
   // Named or target-extension type spelling.
