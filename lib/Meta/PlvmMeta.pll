@@ -67,3 +67,165 @@ entry:
   call void @pllvm.meta.warning($message)
   ret void
 }
+
+proc_macro define void @gen_sub(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.sub($bb, $a, $b, "result")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+
+proc_macro define void @gen_mul(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.mul($bb, $a, $b, "result")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+
+proc_macro define void @gen_udiv(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.udiv($bb, $a, $b, "result")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+
+proc_macro define void @gen_sdiv(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.sdiv($bb, $a, $b, "result")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+
+proc_macro define void @gen_urem(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.urem($bb, $a, $b, "result")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+
+proc_macro define void @gen_srem(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.srem($bb, $a, $b, "result")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+
+proc_macro define void @gen_shl(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.shl($bb, $a, $b, "result")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+
+proc_macro define void @gen_lshr(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.lshr($bb, $a, $b, "result")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+
+proc_macro define void @gen_ashr(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.ashr($bb, $a, $b, "result")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+
+proc_macro define void @gen_and(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.and($bb, $a, $b, "result")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+
+proc_macro define void @gen_or(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.or($bb, $a, $b, "result")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+
+proc_macro define void @gen_xor(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sum = call value @pllvm.xor($bb, $a, $b, "result")
+  call void @pllvm.ret($bb, $sum)
+  ret void
+}
+
+proc_macro define void @error(string $message) {
+entry:
+  call void @pllvm.meta.error($message)
+  ret void
+}

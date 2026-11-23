@@ -191,5 +191,8 @@ entry:
 }
 ```
 
-The package also provides `@pllvm.meta.gen_add!` as a ready-made codegen
-helper for binary add functions.
+The package also provides `@pllvm.meta.gen_add!` and matching `gen_sub!`,
+`gen_mul!`, `gen_udiv!`, `gen_sdiv!`, `gen_urem!`, `gen_srem!`, `gen_shl!`,
+`gen_lshr!`, `gen_ashr!`, `gen_and!`, `gen_or!`, and `gen_xor!` codegen
+helpers for binary functions. `@pllvm.meta.error!` and
+`@pllvm.meta.warning!` report source-located diagnostics.

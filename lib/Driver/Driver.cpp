@@ -753,15 +753,21 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
                                          cacheConfiguration())) {
           auto interfaceOrErr = semir::readInterface(text);
           if (interfaceOrErr) {
-            unit.Interface = std::move(*interfaceOrErr);
-            unit.CompileTimeExports = buildCachedMetaExports(
-                unit, *unit.Interface, SourceManagerRef, Diagnostics);
-            unit.ObjectPath = objectPath.str().str();
-            unit.InProgress = false;
-            unit.Compiled = true;
+            if ((*interfaceOrErr)->ImportPaths.empty()) {
+              unit.Interface = std::move(*interfaceOrErr);
+              unit.CompileTimeExports = buildCachedMetaExports(
+                  unit, *unit.Interface, SourceManagerRef, Diagnostics);
+              unit.ObjectPath = objectPath.str().str();
+              unit.InProgress = false;
+              unit.Compiled = true;
+              if (OptionsRef.Verbose)
+                llvm::errs() << "pllvm: cache hit for " << canonical << "\n";
+              return &unit;
+            }
+            unit.Interface.reset();
             if (OptionsRef.Verbose)
-              llvm::errs() << "pllvm: cache hit for " << canonical << "\n";
-            return &unit;
+              llvm::errs() << "pllvm: dependency cache miss for " << canonical
+                           << "\n";
           }
           llvm::consumeError(interfaceOrErr.takeError());
         }
@@ -1149,7 +1155,7 @@ int compileProgram(const Options &options, llvm::StringRef input) {
                    << "\n";
     }
     for (const semir::Function &function : interface.Functions) {
-      if (function.Link == semir::Linkage::Internal ||
+      if (function.IsImported || function.Link == semir::Linkage::Internal ||
           function.Link == semir::Linkage::Private)
         continue;
       std::string name = interface.Names.get(function.Name).str();
@@ -1160,7 +1166,7 @@ int compileProgram(const Options &options, llvm::StringRef input) {
                    << name << "\n";
     }
     for (const semir::Global &global : interface.Globals) {
-      if (global.Link == semir::Linkage::Internal ||
+      if (global.IsImported || global.Link == semir::Linkage::Internal ||
           global.Link == semir::Linkage::Private)
         continue;
       std::string name = interface.Names.get(global.Name).str();
