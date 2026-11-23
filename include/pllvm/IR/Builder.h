@@ -206,6 +206,8 @@ public:
   Handle constantInlineAsm(Handle functionType, llvm::StringRef asmString,
                            llvm::StringRef constraints, bool sideEffects);
   Handle constantBlockAddress(Handle function, Handle block);
+  Handle constantExpr(unsigned opcode, Handle type,
+                      llvm::ArrayRef<Handle> operands);
   Handle constantZero(Handle type);
   Handle constantNull(Handle type);
   Handle undef(Handle type);

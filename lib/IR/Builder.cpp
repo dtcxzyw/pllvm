@@ -1493,6 +1493,78 @@ Handle Builder::poison(Handle type) {
   return P->addValue(llvm::PoisonValue::get(valueType));
 }
 
+Handle Builder::constantExpr(unsigned opcode, Handle typeHandle,
+                             llvm::ArrayRef<Handle> operands) {
+  llvm::Type *type = P->get(P->Types, typeHandle, ObjectKind::Type);
+  if (!type) {
+    P->setError("constant expression requires a result type");
+    return InvalidHandle;
+  }
+  llvm::SmallVector<llvm::Constant *, 4> values;
+  for (Handle operand : operands) {
+    auto *constant = llvm::dyn_cast_or_null<llvm::Constant>(P->value(operand));
+    if (!constant) {
+      P->setError("constant expression operands must be constants");
+      return InvalidHandle;
+    }
+    values.push_back(constant);
+  }
+  llvm::Constant *result = nullptr;
+  switch (opcode) {
+  case llvm::Instruction::Add:
+    if (values.size() == 2)
+      result = llvm::ConstantExpr::getAdd(values[0], values[1]);
+    break;
+  case llvm::Instruction::Sub:
+    if (values.size() == 2)
+      result = llvm::ConstantExpr::getSub(values[0], values[1]);
+    break;
+  case llvm::Instruction::Xor:
+    if (values.size() == 2)
+      result = llvm::ConstantExpr::getXor(values[0], values[1]);
+    break;
+  case llvm::Instruction::Trunc:
+  case llvm::Instruction::ZExt:
+  case llvm::Instruction::SExt:
+  case llvm::Instruction::FPTrunc:
+  case llvm::Instruction::FPExt:
+  case llvm::Instruction::FPToUI:
+  case llvm::Instruction::FPToSI:
+  case llvm::Instruction::UIToFP:
+  case llvm::Instruction::SIToFP:
+  case llvm::Instruction::PtrToInt:
+  case llvm::Instruction::IntToPtr:
+  case llvm::Instruction::BitCast:
+  case llvm::Instruction::AddrSpaceCast:
+    if (values.size() == 1)
+      result = llvm::ConstantExpr::getCast(
+          static_cast<llvm::Instruction::CastOps>(opcode), values[0], type);
+    break;
+  case llvm::Instruction::ShuffleVector:
+    if (values.size() == 3) {
+      auto *mask = llvm::dyn_cast<llvm::ConstantDataVector>(values[2]);
+      if (mask) {
+        llvm::SmallVector<int, 8> maskValues;
+        for (unsigned i = 0; i != mask->getNumElements(); ++i)
+          maskValues.push_back(
+              static_cast<int>(mask->getElementAsAPInt(i).getSExtValue()));
+        result = llvm::ConstantExpr::getShuffleVector(values[0], values[1],
+                                                      maskValues);
+      }
+    }
+    break;
+  default:
+    break;
+  }
+  if (!result) {
+    P->setError("unsupported constant expression opcode or operands");
+    return InvalidHandle;
+  }
+  if (result->getType() != type)
+    return P->addValue(result);
+  return P->addValue(result);
+}
+
 Handle Builder::instruction(unsigned opcode, Handle blockHandle,
                             llvm::ArrayRef<Handle> operands, Handle resultType,
                             llvm::StringRef name) {
@@ -2662,6 +2734,14 @@ uint64_t pllvm_builder_constant_block_address(void *opaque, uint64_t function,
                                               uint64_t block) {
   return opaque ? static_cast<Builder *>(opaque)->constantBlockAddress(function,
                                                                        block)
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_constant_expr(void *opaque, unsigned opcode,
+                                     uint64_t type, const uint64_t *operands,
+                                     size_t count) {
+  return opaque ? static_cast<Builder *>(opaque)->constantExpr(
+                      opcode, type, llvm::ArrayRef<uint64_t>(operands, count))
                 : InvalidHandle;
 }
 

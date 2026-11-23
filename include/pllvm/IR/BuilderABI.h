@@ -94,6 +94,9 @@ uint64_t pllvm_builder_constant_inline_asm(void *builder, uint64_t functionType,
                                            int sideEffects);
 uint64_t pllvm_builder_constant_block_address(void *builder, uint64_t function,
                                               uint64_t block);
+uint64_t pllvm_builder_constant_expr(void *builder, unsigned opcode,
+                                     uint64_t type, const uint64_t *operands,
+                                     size_t count);
 uint64_t pllvm_builder_metadata_distinct_node(void *builder,
                                               const uint64_t *operands,
                                               size_t count);
