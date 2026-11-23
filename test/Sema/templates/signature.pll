@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; CHECK-DAG: define linkonce_odr noundef i32 @{{.*}}f{{.*}}(i32 noundef %x, ...)
+; CHECK-DAG: call noundef i32 (i32, ...) @{{.*}}f{{.*}}(i32 noundef 1, i32 2)
+
+template define noundef i32 @f<T>(i32 noundef %x, ...) {
+entry:
+  ret i32 %x
+}
+
+define i32 @use() {
+entry:
+  %r = call noundef i32 @f<i32>(i32 noundef 1, i32 2)
+  ret i32 %r
+}

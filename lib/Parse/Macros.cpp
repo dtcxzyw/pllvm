@@ -187,6 +187,7 @@ private:
   const TokenizedBuffer &Tokens;
   DiagnosticEngine &Diagnostics;
   llvm::StringMap<MacroDefinition> Macros;
+  llvm::StringSet<> NamedTypeNames;
   llvm::DenseMap<uint64_t, std::string> MacroNames;
   llvm::DenseMap<uint64_t, uint64_t (*)(uint64_t)> MacroJitFunctions;
   llvm::SmallVector<Argument, 0> PendingArguments;
@@ -421,7 +422,8 @@ bool Expander::parseInvocation(
     }
     // A code fragment argument is enclosed in braces; splice its contents.
     bool hadBraces = false;
-    if (begin < argumentEnd && at(begin, TokenKind::LBrace) &&
+    if (argument.Kind == MacroValueKind::Code && begin < argumentEnd &&
+        at(begin, TokenKind::LBrace) &&
         at(argumentEnd - 1, TokenKind::RBrace)) {
       uint32_t braceClose =
           findMatching(begin, TokenKind::LBrace, TokenKind::RBrace);
@@ -508,6 +510,8 @@ void Expander::appendSplice(const Argument &argument,
   };
   llvm::StringSet<> definedLocals;
   llvm::StringSet<> definedLabels;
+  bool inFunctionHeader = false;
+  unsigned parameterDepth = 0;
   for (size_t i = 0; i < argument.Tokens.size(); ++i) {
     Token token = argument.Tokens[i];
     if (token.Kind == TokenKind::LocalName && i + 1 < argument.Tokens.size() &&
@@ -516,18 +520,50 @@ void Expander::appendSplice(const Argument &argument,
     if (token.Kind == TokenKind::Identifier && i + 1 < argument.Tokens.size() &&
         argument.Tokens[i + 1].Kind == TokenKind::Colon)
       definedLabels.insert(spellingOf(i));
+    if (token.Kind == TokenKind::Identifier &&
+        (spellingOf(i) == "define" || spellingOf(i) == "declare")) {
+      inFunctionHeader = true;
+      parameterDepth = 0;
+      continue;
+    }
+    if (!inFunctionHeader)
+      continue;
+    if (token.Kind == TokenKind::LParen) {
+      ++parameterDepth;
+    } else if (token.Kind == TokenKind::RParen) {
+      if (parameterDepth != 0)
+        --parameterDepth;
+    } else if (token.Kind == TokenKind::LBrace) {
+      inFunctionHeader = false;
+    } else if (token.Kind == TokenKind::LocalName && parameterDepth != 0) {
+      definedLocals.insert(spellingOf(i));
+    }
   }
   for (size_t i = 0; i < argument.Tokens.size(); ++i) {
     Token token = argument.Tokens[i];
+    if (argument.Kind != MacroValueKind::Code) {
+      output.push_back(token);
+      uint32_t line = lineBase + (i < argument.Lines.size()
+                                      ? argument.Lines[i] - argumentLineBase
+                                      : static_cast<uint32_t>(i));
+      lines[static_cast<uint32_t>(output.size() - 1)] = line;
+      for (const auto &entry : argument.Synthetic)
+        if (entry.first == i)
+          synthetic[static_cast<uint32_t>(output.size() - 1)] = entry.second;
+      continue;
+    }
     bool isLabel = token.Kind == TokenKind::Identifier &&
                    i + 1 < argument.Tokens.size() &&
                    argument.Tokens[i + 1].Kind == TokenKind::Colon;
     llvm::StringRef original = spellingOf(i);
-    bool renameLocal = token.Kind == TokenKind::LocalName &&
+    bool isNamedType = token.Kind == TokenKind::LocalName &&
+                       original.size() > 1 &&
+                       NamedTypeNames.contains(original.drop_front());
+    bool renameLocal = token.Kind == TokenKind::LocalName && !isNamedType &&
                        (definedLocals.contains(original) ||
                         (original.size() > 1 &&
                          definedLabels.contains(original.drop_front())));
-    if (token.Kind == TokenKind::LocalName && !renameLocal &&
+    if (token.Kind == TokenKind::LocalName && !renameLocal && !isNamedType &&
         !(original.size() > 1 &&
           definedLabels.contains(original.drop_front()))) {
       Diagnostics.report(
@@ -633,6 +669,16 @@ void Expander::expandBody(const MacroDefinition &macro,
       for (const auto &entry : macro.Synthetic)
         if (entry.first == i)
           original = entry.second;
+      if (token.Kind == TokenKind::LocalName && original.size() > 1 &&
+          NamedTypeNames.contains(original.drop_front())) {
+        output.push_back(token);
+        lines[static_cast<uint32_t>(output.size() - 1)] =
+            lineBase + (i < macro.Lines.size() ? macro.Lines[i] : 0);
+        for (const auto &entry : macro.Synthetic)
+          if (entry.first == i)
+            synthetic[static_cast<uint32_t>(output.size() - 1)] = entry.second;
+        continue;
+      }
       auto inserted = renames.try_emplace(original);
       if (inserted.second) {
         llvm::StringRef base = original;
@@ -658,6 +704,16 @@ void Expander::expandBody(const MacroDefinition &macro,
 }
 
 ExpandedTokens Expander::run() {
+  for (uint32_t i = 0; i + 2 < Tokens.size(); ++i) {
+    if (at(i, TokenKind::LocalName) && at(i + 1, TokenKind::Equal) &&
+        keyword(i + 2, "type")) {
+      std::string name = spelling(i);
+      llvm::StringRef view = name;
+      if (view.starts_with("%"))
+        view = view.drop_front();
+      NamedTypeNames.insert(view);
+    }
+  }
   collectDefinitions();
   llvm::SmallVector<Token, 0> output;
   llvm::DenseMap<uint32_t, std::string> synthetic;

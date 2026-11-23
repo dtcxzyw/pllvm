@@ -1,0 +1,18 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; CHECK: @g = global { i32, i64 } zeroinitializer
+
+macro @declare($ty: type, $name: symbol) -> code {
+  quote {
+    $name = global $ty zeroinitializer
+  }
+}
+
+@declare!(type { i32, i64 }, symbol @g)
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

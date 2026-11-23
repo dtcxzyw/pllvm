@@ -5095,12 +5095,43 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
 
   ParsedFile *savedFile = ActiveFile;
   ActiveFile = definition.File;
+  auto parseTemplateAttributes =
+      [&](Cursor &cursor,
+          llvm::SmallVectorImpl<semir::AttributeId> &attributes) {
+        while (!cursor.atEnd()) {
+          if (cursor.at(TokenKind::AttrGroup)) {
+            unsigned group = 0;
+            llvm::StringRef number = cursor.spelling().drop_front();
+            if (!number.getAsInteger(10, group)) {
+              auto found = AttributeGroups.find(group);
+              if (found != AttributeGroups.end())
+                attributes.append(found->second.begin(), found->second.end());
+            }
+            cursor.advance();
+            continue;
+          }
+          if (!cursor.at(TokenKind::Identifier) ||
+              !isAttributeKeyword(cursor.spelling()) ||
+              isTypeKeyword(cursor.spelling()))
+            break;
+          semir::AttributeId attribute = parseSingleAttribute(cursor);
+          if (!attribute.isValid())
+            break;
+          attributes.push_back(attribute);
+        }
+      };
+
   // Parse the return type and parameter list with substitutions active.
   Cursor returnCursor(this->syntax().Tokens, definition.ReturnBegin,
                       definition.ReturnEnd);
+  llvm::SmallVector<semir::AttributeId, 0> returnAttributes;
+  parseTemplateAttributes(returnCursor, returnAttributes);
   semir::TypeId returnType = parseType(returnCursor);
   llvm::SmallVector<semir::TypeId, 0> paramTypes;
   llvm::SmallVector<std::string, 0> paramNames;
+  llvm::SmallVector<llvm::SmallVector<semir::AttributeId, 0>, 0>
+      paramAttributes;
+  bool varArg = false;
 
   Cursor header(this->syntax().Tokens, definition.ReturnEnd,
                 definition.BodyOpen);
@@ -5109,24 +5140,23 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
   if (header.consume(TokenKind::LParen)) {
     while (!header.atEnd() && !header.at(TokenKind::RParen)) {
       if (header.at(TokenKind::Ellipsis)) {
+        varArg = true;
         header.advance();
         break;
       }
-      while (!header.atEnd() && isAttributeKeyword(header.spelling()) &&
-             !isTypeKeyword(header.spelling()))
-        header.advance();
+      llvm::SmallVector<semir::AttributeId, 0> attributes;
+      parseTemplateAttributes(header, attributes);
       semir::TypeId paramType = parseType(header);
+      parseTemplateAttributes(header, attributes);
       std::string paramName;
       if (header.at(TokenKind::LocalName)) {
         paramName = stripSigil(header.spelling());
         header.advance();
       }
-      while (!header.atEnd() && isAttributeKeyword(header.spelling()) &&
-             !header.at(TokenKind::LocalName) &&
-             !isTypeKeyword(header.spelling()))
-        header.advance();
+      parseTemplateAttributes(header, attributes);
       paramTypes.push_back(paramType);
       paramNames.push_back(std::move(paramName));
+      paramAttributes.push_back(std::move(attributes));
       if (!header.consume(TokenKind::Comma))
         break;
     }
@@ -5135,7 +5165,7 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
   std::string mangled = key;
   semir::NameId nameId = Module.Names.add(mangled);
   semir::TypeId functionType =
-      Module.Types.addFunction(returnType, paramTypes, false);
+      Module.Types.addFunction(returnType, paramTypes, varArg);
   semir::Function function;
   function.Name = nameId;
   function.Type = functionType;
@@ -5149,6 +5179,7 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
   semir::Function &stored = Module.Functions[functionId.getRawEncoding()];
   stored.Attributes.append(definition.Attributes.begin(),
                            definition.Attributes.end());
+  stored.ReturnAttributes = std::move(returnAttributes);
   stored.HasFastMathDefaults = definition.HasFastMathDefaults;
   stored.FastMathFlags = definition.FastMathFlags;
   stored.TargetCpu = definition.TargetCpu;
@@ -5159,8 +5190,14 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
         semir::ValueKind::Argument, paramTypes[i], static_cast<uint32_t>(i));
     stored.Params.push_back(value);
     stored.ParamNames.push_back(Module.Names.add(paramNames[i]));
-    stored.ParamAttributes.emplace_back();
+    stored.ParamAttributes.push_back(std::move(paramAttributes[i]));
   }
+  TokenIndex definitionToken =
+      this->syntax().Tree.getTokenIndex(definition.Node);
+  validateTargetAttributeTargets(stored.ReturnAttributes, definitionToken);
+  validateTargetAttributeTargets(stored.Attributes, definitionToken);
+  for (const auto &attributes : stored.ParamAttributes)
+    validateTargetAttributeTargets(attributes, definitionToken);
   applyDefaultAttributes(stored);
   getCImporter().addTargetExtensionAttributes(stored);
   validateTargetSettings(definition.Node, stored);
