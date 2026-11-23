@@ -182,11 +182,6 @@ private:
   llvm::SmallVector<Node, 0> Nodes;
 };
 
-/// A fragment of parse-tree syntax used by quote and hygienic macros.
-struct CodeFragment {
-  NodeId Root;
-};
-
 llvm::StringRef getNodeKindName(NodeKind kind);
 
 } // namespace pllvm

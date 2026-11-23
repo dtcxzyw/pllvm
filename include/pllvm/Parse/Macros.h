@@ -34,6 +34,8 @@ struct ExpandedTokens {
 /// lexer or builds IR. Definitions and invocations are erased from the result.
 /// Each expansion records the parse-tree fragment returned by the JIT function
 /// so the parser can splice the tree instead of reparsing generated syntax.
+/// When a macro function is unavailable or returns no fragment, expansion
+/// falls back to token substitution; that fallback never claims a parse tree.
 ExpandedTokens expandHygienicMacros(const TokenizedBuffer &tokens,
                                     DiagnosticEngine &diagnostics);
 

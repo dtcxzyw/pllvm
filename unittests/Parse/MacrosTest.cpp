@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Parse/Macros.h"
 #include "pllvm/Parse/Lexer.h"
+#include "pllvm/Parse/Parser.h"
 #include "pllvm/Support/Diagnostics.h"
 #include "pllvm/Support/SourceManager.h"
 
@@ -33,4 +34,61 @@ TEST(Macros, ExpandsAndRenamesLocalBindings) {
   }
   EXPECT_EQ(addCount, 2u);
   EXPECT_GT(macroJITCallCount(), 0u);
+}
+
+TEST(Macros, UsesModuleLevelParseTreeFragments) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file = source.addBuffer(
+      "test.pll", "macro @declare($ty: type, $name: symbol) -> code {\n"
+                  "  quote { $name = global $ty 0 }\n"
+                  "}\n"
+                  "@declare!(type i32, symbol @g)\n");
+  TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 1u);
+  const MacroInsertion &insertion = expanded.Insertions[0];
+  EXPECT_FALSE(insertion.FunctionBody);
+  ASSERT_TRUE(insertion.Parsed);
+  ASSERT_EQ(insertion.Parsed->Items.size(), 1u);
+  NodeId item = insertion.Parsed->Items[0];
+  EXPECT_EQ(insertion.Parsed->Tree.getNodeKind(item), NodeKind::Global);
+}
+
+TEST(Macros, UsesFunctionBodyParseTreeFragmentsWithMultipleBlocks) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file = source.addBuffer(
+      "test.pll", "macro @splice($body: code) -> code { quote { $body } }\n"
+                  "define void @f() {\n"
+                  "entry:\n"
+                  "  @splice!({\n"
+                  "    %c = icmp eq i32 0, 0\n"
+                  "    br i1 %c, label %zero, label %nonzero\n"
+                  "  zero:\n"
+                  "    br label %end\n"
+                  "  nonzero:\n"
+                  "    br label %end\n"
+                  "  end:\n"
+                  "    %v = add i32 1, 1\n"
+                  "  })\n"
+                  "  ret void\n"
+                  "}\n");
+  TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 1u);
+  const MacroInsertion &insertion = expanded.Insertions[0];
+  EXPECT_TRUE(insertion.FunctionBody);
+  ASSERT_TRUE(insertion.Parsed);
+  ASSERT_EQ(insertion.Parsed->Items.size(), 1u);
+  NodeId function = insertion.Parsed->Items[0];
+  EXPECT_EQ(insertion.Parsed->Tree.getNodeKind(function),
+            NodeKind::FunctionDefinition);
+  ChildRange blocks = insertion.Parsed->Tree.children(function);
+  ASSERT_GE(blocks.size(), 3u);
+  for (NodeId block : blocks)
+    EXPECT_EQ(insertion.Parsed->Tree.getNodeKind(block), NodeKind::BasicBlock);
+  EXPECT_GT(insertion.Parsed->Tree.children(blocks.Children[1]).size(), 0u);
 }

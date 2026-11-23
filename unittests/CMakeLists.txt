@@ -15,6 +15,7 @@ add_executable(pllvmUnitTests
   IR/LoweringTest.cpp
   IR/BuilderTest.cpp
   Meta/JITTest.cpp
+  Meta/InterpreterTest.cpp
   Meta/MetaPackageTest.cpp
   CodeGen/CodeGenTest.cpp
   CodeGen/CImportTest.cpp)

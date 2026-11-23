@@ -1,0 +1,36 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+meta define i64 @compute() {
+entry:
+  %a = udiv i64 100, 7
+  %b = icmp eq i64 %a, 14
+  br i1 %b, label %yes, label %no
+yes:
+  %c = mul i64 %a, 2
+  ret i64 %c
+no:
+  ret i64 0
+}
+
+meta define i64 @helper() {
+entry:
+  ret i64 5
+}
+
+meta define i64 @caller() {
+entry:
+  %v = call i64 @helper()
+  %w = add i64 %v, 9
+  ret i64 %w
+}
+
+const $COMPUTED = i64 @compute()
+const $CALLED = i64 @caller()
+static_assert $COMPUTED == 28, "interpreter branch result"
+static_assert $CALLED == 14, "interpreter call result"
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

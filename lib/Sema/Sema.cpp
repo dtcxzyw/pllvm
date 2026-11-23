@@ -3,6 +3,7 @@
 
 #include "pllvm/CodeGen/CImport.h"
 #include "pllvm/IR/Builder.h"
+#include "pllvm/Meta/Interpreter.h"
 #include "pllvm/Meta/JIT.h"
 #include "pllvm/Meta/MetaPackage.h"
 #include "pllvm/Parse/Parser.h"
@@ -523,7 +524,7 @@ const llvm::fltSemantics &getFloatSemantics(semir::FloatKind kind) {
 
 unsigned getPredicate(llvm::StringRef name);
 
-struct Sema::Impl : codegen::CImportHooks {
+struct Sema::Impl : codegen::CImportHooks, meta::InterpreterHost {
   SourceManager &SourceManagerRef;
   ParsedFile &Parsed;
   DiagnosticEngine &Diagnostics;
@@ -550,6 +551,29 @@ struct Sema::Impl : codegen::CImportHooks {
           Module, std::move(importOptions), *this, Diagnostics);
     }
     return *CImporterState;
+  }
+
+  meta::Interpreter &getMetaInterpreter() {
+    if (!MetaInterpreter)
+      MetaInterpreter = std::make_unique<meta::Interpreter>(*this, Diagnostics);
+    return *MetaInterpreter;
+  }
+
+  const MetaFunctionDefinition *
+  findMetaFunction(llvm::StringRef name) const override {
+    auto found = MetaFunctions.find(name);
+    return found == MetaFunctions.end() ? nullptr : &found->second;
+  }
+
+  std::optional<llvm::APInt>
+  findMetaConstant(llvm::StringRef name) const override {
+    auto found = ConstValues.find(name);
+    if (found == ConstValues.end())
+      return std::nullopt;
+    const semir::Constant &constant = Module.Constants.get(found->second.Value);
+    if (constant.Kind != semir::ConstantKind::Integer)
+      return std::nullopt;
+    return Module.Constants.getInteger(found->second.Value);
   }
 
   bool hasFunction(llvm::StringRef name) const override {
@@ -601,6 +625,7 @@ struct Sema::Impl : codegen::CImportHooks {
   llvm::StringMap<semir::BlockId> NamedBlocks;
   llvm::StringMap<semir::ComdatId> Comdats;
   std::unique_ptr<codegen::CImporter> CImporterState;
+  std::unique_ptr<meta::Interpreter> MetaInterpreter;
   bool FileFastMathSeen = false;
   uint16_t FileFastMathFlags = 0;
   struct CFieldInfo {
@@ -696,7 +721,6 @@ struct Sema::Impl : codegen::CImportHooks {
   llvm::StringMap<ProcMacroDef> ProcMacros;
   llvm::StringMap<MetaFunctionDef> MetaFunctions;
   llvm::StringMap<llvm::APInt> MetaFunctionCache;
-  llvm::StringSet<> MetaFunctionActive;
   llvm::StringMap<ProcValue> ProcValueHandles;
   llvm::StringMap<semir::TypeId> TypeBindings;
   llvm::StringMap<semir::ConstantId> ConstBindings;
@@ -5088,122 +5112,14 @@ Sema::Impl::evaluateMetaFunction(llvm::StringRef name, TokenIndex location) {
     MetaFunctionCache[name] = *jitValue;
     return jitValue;
   }
-  if (MetaFunctionActive.contains(name)) {
-    error(DiagnosticID::err_meta_cycle, location, {name.str()});
+  auto value = getMetaInterpreter().evaluate(name);
+  if (!value) {
+    std::string message = llvm::toString(value.takeError());
+    error(DiagnosticID::err_meta_type, location, {message});
     return std::nullopt;
   }
-  MetaFunctionActive.insert(name);
-  const MetaFunctionDef &definition = definitionIt->second;
-
-  llvm::StringMap<llvm::APInt> values;
-  std::function<llvm::APInt(Cursor &)> readOperand;
-  readOperand = [&](Cursor &cursor) -> llvm::APInt {
-    if (cursor.at(TokenKind::MetaName)) {
-      std::string variable = stripSigil(cursor.spelling());
-      cursor.advance();
-      auto it = ConstValues.find(variable);
-      if (it != ConstValues.end()) {
-        const semir::Constant &constant =
-            Module.Constants.get(it->second.Value);
-        if (constant.Kind == semir::ConstantKind::Integer)
-          return Module.Constants.getInteger(it->second.Value);
-      }
-      auto bound = values.find(variable);
-      if (bound != values.end())
-        return bound->second;
-      return llvm::APInt(64, 0);
-    }
-    if (cursor.at(TokenKind::LocalName)) {
-      std::string variable = stripSigil(cursor.spelling());
-      cursor.advance();
-      auto it = values.find(variable);
-      if (it != values.end())
-        return it->second;
-      return llvm::APInt(64, 0);
-    }
-    if (cursor.at(TokenKind::Integer)) {
-      llvm::StringRef text = cursor.spelling();
-      cursor.advance();
-      unsigned radix = 10;
-      if (text.starts_with("0x") || text.starts_with("0X")) {
-        text = text.drop_front(2);
-        radix = 16;
-      }
-      return llvm::APInt(64, text, radix);
-    }
-    if (cursor.at(TokenKind::Minus)) {
-      cursor.advance();
-      return -readOperand(cursor);
-    }
-    cursor.advance();
-    return llvm::APInt(64, 0);
-  };
-
-  Cursor body(*definition.Tokens,
-              TokenIndex(definition.BodyOpen.getRawEncoding() + 1),
-              definition.BodyClose);
-  while (!body.atEnd()) {
-    if (body.at(TokenKind::LocalName) &&
-        body.peek(1).Kind == TokenKind::Equal) {
-      std::string result = stripSigil(body.spelling());
-      uint32_t operationLine = definition.Tokens->getLine(body.getIndex());
-      body.advance(2);
-      std::string opcode = body.spelling().str();
-      body.advance();
-      while (!body.atEnd() && body.at(TokenKind::Identifier) &&
-             isTypeKeyword(body.spelling()))
-        (void)parseType(body);
-      llvm::APInt lhs = readOperand(body);
-      body.consume(TokenKind::Comma);
-      llvm::APInt rhs = readOperand(body);
-      if (opcode == "add")
-        values[result] = lhs + rhs;
-      else if (opcode == "sub")
-        values[result] = lhs - rhs;
-      else if (opcode == "mul")
-        values[result] = lhs * rhs;
-      else if (opcode == "udiv" || opcode == "sdiv")
-        values[result] = rhs.isZero() ? llvm::APInt(64, 0) : lhs.udiv(rhs);
-      else if (opcode == "urem" || opcode == "srem")
-        values[result] = rhs.isZero() ? llvm::APInt(64, 0) : lhs.urem(rhs);
-      else if (opcode == "shl")
-        values[result] = lhs << rhs.getLimitedValue(63);
-      else if (opcode == "lshr")
-        values[result] = lhs.lshr(rhs.getLimitedValue(63));
-      else if (opcode == "ashr")
-        values[result] = lhs.ashr(rhs.getLimitedValue(63));
-      else if (opcode == "and")
-        values[result] = lhs & rhs;
-      else if (opcode == "or")
-        values[result] = lhs | rhs;
-      else if (opcode == "xor")
-        values[result] = lhs ^ rhs;
-      else
-        values[result] = lhs;
-      while (!body.atEnd() &&
-             definition.Tokens->getLine(body.getIndex()) == operationLine)
-        body.advance();
-      continue;
-    }
-    if (body.atKeyword("ret")) {
-      body.advance();
-      while (!body.atEnd() && body.at(TokenKind::Identifier) &&
-             isTypeKeyword(body.spelling()))
-        (void)parseType(body);
-      if (body.atKeyword("void")) {
-        body.advance();
-        MetaFunctionActive.erase(name);
-        return llvm::APInt(1, 0);
-      }
-      llvm::APInt result = readOperand(body);
-      MetaFunctionCache[name] = result;
-      MetaFunctionActive.erase(name);
-      return result;
-    }
-    body.advance();
-  }
-  MetaFunctionActive.erase(name);
-  return std::nullopt;
+  MetaFunctionCache[name] = *value;
+  return *value;
 }
 
 void Sema::Impl::prepareMetadata() {
