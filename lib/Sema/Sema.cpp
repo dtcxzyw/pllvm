@@ -1193,7 +1193,9 @@ struct Sema::Impl : codegen::CImportHooks,
                             llvm::ArrayRef<meta::Value> args,
                             TokenIndex location);
   std::optional<llvm::APInt>
-  evaluateMetaFunctionJIT(const MetaFunctionDef &definition);
+  evaluateMetaFunctionJIT(const MetaFunctionDef &definition,
+                          llvm::ArrayRef<llvm::APInt> arguments,
+                          meta::ValueKind returnKind, unsigned returnBits);
   void parseProcMacroDefinition(NodeId node);
   void executeProcMacro(llvm::StringRef name, Cursor &invocation,
                         semir::BlockId currentBlock, TokenIndex location);
@@ -7017,6 +7019,21 @@ Sema::Impl::evaluateMetaFunctionValue(llvm::StringRef name,
       function.ReturnKind = meta::ValueKind::String;
     }
   }
+  if (function.ReturnKind == meta::ValueKind::Integer &&
+      llvm::all_of(args, [](const meta::Value &value) {
+        return value.Kind == meta::ValueKind::Integer;
+      })) {
+    llvm::SmallVector<llvm::APInt, 4> integerArgs;
+    for (const meta::Value &value : args)
+      integerArgs.push_back(value.Integer);
+    if (auto evaluated =
+            evaluateMetaFunctionJIT(definition, integerArgs,
+                                    function.ReturnKind, function.ReturnBits)) {
+      MetaFunctionCache[key] = meta::Value::integer(*evaluated);
+      ActiveMetaCalls.erase(key);
+      return MetaFunctionCache[key];
+    }
+  }
   CompileTimeRuntime runtime(*this, false);
   meta::Engine engine(runtime, Diagnostics);
   auto result = engine.execute(function, args);
@@ -9949,16 +9966,21 @@ void Sema::Impl::importMetaDefinitions() {
   }
 }
 
-std::optional<llvm::APInt>
-Sema::Impl::evaluateMetaFunctionJIT(const MetaFunctionDef &definition) {
-  auto jitOrErr = meta::JIT::create();
-  if (!jitOrErr)
+std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
+    const MetaFunctionDef &definition, llvm::ArrayRef<llvm::APInt> arguments,
+    meta::ValueKind returnKind, unsigned returnBits) {
+  if (returnKind != meta::ValueKind::Integer)
     return std::nullopt;
+  auto jitOrErr = meta::JIT::create();
+  if (!jitOrErr) {
+    llvm::consumeError(jitOrErr.takeError());
+    return std::nullopt;
+  }
   std::unique_ptr<meta::JIT> jit = std::move(*jitOrErr);
   builder::Builder builder(jit->getContext(), "pllvm-meta");
   builder::Handle i64 = builder.integerType(64);
-  builder::Handle functionType =
-      builder.functionType(i64, llvm::ArrayRef<builder::Handle>());
+  llvm::SmallVector<builder::Handle, 4> parameterTypes(arguments.size(), i64);
+  builder::Handle functionType = builder.functionType(i64, parameterTypes);
   builder::Handle function = builder.function(functionType, definition.Name);
   builder::Handle block = builder.block(function, "entry");
   if (i64 == builder::InvalidHandle || function == builder::InvalidHandle ||
@@ -9966,10 +9988,28 @@ Sema::Impl::evaluateMetaFunctionJIT(const MetaFunctionDef &definition) {
     return std::nullopt;
 
   llvm::StringMap<builder::Handle> values;
+  auto parameters = meta::parseParameters(
+      *definition.Tokens, definition.ParamsBegin, definition.ParamsEnd, false);
+  if (!parameters || parameters->size() != arguments.size())
+    return std::nullopt;
+  for (size_t i = 0; i != arguments.size(); ++i) {
+    builder::Handle parameter =
+        builder.parameter(block, i64, (*parameters)[i].Name);
+    if (parameter == builder::InvalidHandle)
+      return std::nullopt;
+    builder::Handle constant = builder.constantInteger(i64, arguments[i]);
+    if (constant == builder::InvalidHandle)
+      return std::nullopt;
+    values[(*parameters)[i].Name] = parameter;
+  }
+
   Cursor body(*definition.Tokens,
               TokenIndex(definition.BodyOpen.getRawEncoding() + 1),
               definition.BodyClose);
   auto operand = [&](Cursor &cursor) -> std::optional<builder::Handle> {
+    bool negative = cursor.at(TokenKind::Minus);
+    if (negative)
+      cursor.advance();
     if (cursor.at(TokenKind::LocalName)) {
       std::string name = stripSigil(cursor.spelling());
       cursor.advance();
@@ -9984,7 +10024,10 @@ Sema::Impl::evaluateMetaFunctionJIT(const MetaFunctionDef &definition) {
       uint64_t value = 0;
       if (text.getAsInteger(10, value))
         return std::nullopt;
-      builder::Handle constant = builder.constantInteger(i64, value);
+      llvm::APInt constantValue(64, value);
+      if (negative)
+        constantValue = -constantValue;
+      builder::Handle constant = builder.constantInteger(i64, constantValue);
       return constant == builder::InvalidHandle
                  ? std::nullopt
                  : std::optional<builder::Handle>(constant);
@@ -10000,24 +10043,96 @@ Sema::Impl::evaluateMetaFunctionJIT(const MetaFunctionDef &definition) {
       body.advance(2);
       std::string opcode = body.spelling().str();
       body.advance();
-      while (!body.atEnd() && body.at(TokenKind::Identifier) &&
-             isTypeKeyword(body.spelling()))
-        body.advance();
-      auto lhs = operand(body);
-      if (!lhs || !body.consume(TokenKind::Comma))
-        return std::nullopt;
-      auto rhs = operand(body);
-      if (!rhs)
-        return std::nullopt;
       builder::Handle value = builder::InvalidHandle;
-      if (opcode == "add")
-        value = builder.add(block, *lhs, *rhs);
-      else if (opcode == "sub")
-        value = builder.sub(block, *lhs, *rhs);
-      else if (opcode == "mul")
-        value = builder.mul(block, *lhs, *rhs);
-      else
-        return std::nullopt;
+      if (opcode == "icmp") {
+        std::string predicate = body.spelling().str();
+        body.advance();
+        while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+               isTypeKeyword(body.spelling()))
+          body.advance();
+        auto lhs = operand(body);
+        if (!lhs || !body.consume(TokenKind::Comma))
+          return std::nullopt;
+        auto rhs = operand(body);
+        if (!rhs)
+          return std::nullopt;
+        unsigned predicateValue = 0;
+        if (predicate == "eq")
+          predicateValue = llvm::CmpInst::ICMP_EQ;
+        else if (predicate == "ne")
+          predicateValue = llvm::CmpInst::ICMP_NE;
+        else if (predicate == "slt")
+          predicateValue = llvm::CmpInst::ICMP_SLT;
+        else if (predicate == "sle")
+          predicateValue = llvm::CmpInst::ICMP_SLE;
+        else if (predicate == "sgt")
+          predicateValue = llvm::CmpInst::ICMP_SGT;
+        else if (predicate == "sge")
+          predicateValue = llvm::CmpInst::ICMP_SGE;
+        else if (predicate == "ult")
+          predicateValue = llvm::CmpInst::ICMP_ULT;
+        else if (predicate == "ule")
+          predicateValue = llvm::CmpInst::ICMP_ULE;
+        else if (predicate == "ugt")
+          predicateValue = llvm::CmpInst::ICMP_UGT;
+        else if (predicate == "uge")
+          predicateValue = llvm::CmpInst::ICMP_UGE;
+        else
+          return std::nullopt;
+        value = builder.icmp(predicateValue, block, *lhs, *rhs);
+      } else if (opcode == "select") {
+        auto condition = operand(body);
+        if (!condition || !body.consume(TokenKind::Comma))
+          return std::nullopt;
+        auto trueValue = operand(body);
+        if (!trueValue || !body.consume(TokenKind::Comma))
+          return std::nullopt;
+        auto falseValue = operand(body);
+        if (!falseValue)
+          return std::nullopt;
+        value = builder.select(block, *condition, *trueValue, *falseValue);
+      } else {
+        unsigned instructionOpcode = 0;
+        if (opcode == "add")
+          instructionOpcode = llvm::Instruction::Add;
+        else if (opcode == "sub")
+          instructionOpcode = llvm::Instruction::Sub;
+        else if (opcode == "mul")
+          instructionOpcode = llvm::Instruction::Mul;
+        else if (opcode == "udiv")
+          instructionOpcode = llvm::Instruction::UDiv;
+        else if (opcode == "sdiv")
+          instructionOpcode = llvm::Instruction::SDiv;
+        else if (opcode == "urem")
+          instructionOpcode = llvm::Instruction::URem;
+        else if (opcode == "srem")
+          instructionOpcode = llvm::Instruction::SRem;
+        else if (opcode == "and")
+          instructionOpcode = llvm::Instruction::And;
+        else if (opcode == "or")
+          instructionOpcode = llvm::Instruction::Or;
+        else if (opcode == "xor")
+          instructionOpcode = llvm::Instruction::Xor;
+        else if (opcode == "shl")
+          instructionOpcode = llvm::Instruction::Shl;
+        else if (opcode == "lshr")
+          instructionOpcode = llvm::Instruction::LShr;
+        else if (opcode == "ashr")
+          instructionOpcode = llvm::Instruction::AShr;
+        else
+          return std::nullopt;
+        while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+               isTypeKeyword(body.spelling()))
+          body.advance();
+        auto lhs = operand(body);
+        if (!lhs || !body.consume(TokenKind::Comma))
+          return std::nullopt;
+        auto rhs = operand(body);
+        if (!rhs)
+          return std::nullopt;
+        value =
+            builder.instruction(instructionOpcode, block, {*lhs, *rhs}, i64);
+      }
       if (value == builder::InvalidHandle)
         return std::nullopt;
       values[result] = value;
@@ -10041,12 +10156,16 @@ Sema::Impl::evaluateMetaFunctionJIT(const MetaFunctionDef &definition) {
         llvm::consumeError(std::move(error));
         return std::nullopt;
       }
-      auto value = jit->callInt(definition.Name, {});
+      llvm::SmallVector<int64_t, 4> callArguments;
+      for (const llvm::APInt &argument : arguments)
+        callArguments.push_back(static_cast<int64_t>(argument.getSExtValue()));
+      auto value = jit->callInt(definition.Name, callArguments);
       if (!value) {
         llvm::consumeError(value.takeError());
         return std::nullopt;
       }
-      return llvm::APInt(64, static_cast<uint64_t>(*value), true);
+      return llvm::APInt(returnBits ? returnBits : 64,
+                         static_cast<uint64_t>(*value), true);
     }
     body.advance();
   }

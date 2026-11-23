@@ -1,0 +1,22 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: sh -c '%t; test $? -eq 0'
+; CHECK: define i32 @main()
+
+meta define i64 @calc(i64 %a, i64 %b) {
+entry:
+  %x = sdiv i64 %a, %b
+  %y = add i64 %x, 1
+  %ok = icmp sgt i64 %y, 20
+  %r = select i1 %ok, i64 %y, i64 0
+  ret i64 %r
+}
+
+const $V = i64 @calc(42, 2)
+static_assert $V == 22, "jit scalar evaluation"
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
