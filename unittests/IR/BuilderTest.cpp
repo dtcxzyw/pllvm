@@ -324,6 +324,12 @@ TEST(Builder, CAbiReflectionAndControlFlow) {
   (void)pllvm_builder_cond_br(raw, entry, condition, yes, no);
   (void)pllvm_builder_ret(raw, yes, one);
   (void)pllvm_builder_ret(raw, no, two);
+  EXPECT_EQ(pllvm_builder_is_valid(raw, i32), 1);
   EXPECT_EQ(pllvm_builder_verify(raw), 1);
+  char text[64] = {};
+  EXPECT_GT(pllvm_builder_print(raw, text, sizeof(text)), 0u);
+  char error[8] = {};
+  EXPECT_EQ(pllvm_builder_last_error(raw, error, sizeof(error)), 0u);
+  EXPECT_EQ(pllvm_builder_erase_function(raw, function), 1);
   pllvm_builder_destroy(raw);
 }

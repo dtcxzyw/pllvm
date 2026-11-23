@@ -127,6 +127,11 @@ int pllvm_builder_add_module_flag(void *builder, uint64_t metadata,
                                   unsigned behavior);
 uint64_t pllvm_builder_function_name(void *builder, uint64_t function,
                                      char *buffer, size_t capacity);
+int pllvm_builder_erase_function(void *builder, uint64_t function);
+int pllvm_builder_is_valid(void *builder, uint64_t handle);
+uint64_t pllvm_builder_print(void *builder, char *buffer, size_t capacity);
+uint64_t pllvm_builder_last_error(void *builder, char *buffer, size_t capacity);
+void pllvm_builder_clear_error(void *builder);
 
 uint64_t pllvm_builder_type_kind(void *builder, uint64_t type);
 uint64_t pllvm_builder_type_size(void *builder, uint64_t type);

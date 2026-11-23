@@ -2578,6 +2578,46 @@ uint64_t pllvm_verify_module() {
   return builder->verify(error) ? 1 : 0;
 }
 
+int pllvm_builder_erase_function(void *opaque, uint64_t function) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b && b->eraseFunction(function) ? 1 : 0;
+}
+
+int pllvm_builder_is_valid(void *opaque, uint64_t handle) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b && b->isValidHandle(handle) ? 1 : 0;
+}
+
+namespace {
+uint64_t copyString(llvm::StringRef text, char *buffer, size_t capacity) {
+  if (buffer && capacity) {
+    size_t copy = text.size() < capacity - 1 ? text.size() : capacity - 1;
+    std::memcpy(buffer, text.data(), copy);
+    buffer[copy] = '\0';
+  }
+  return text.size();
+}
+} // namespace
+
+uint64_t pllvm_builder_print(void *opaque, char *buffer, size_t capacity) {
+  if (!opaque)
+    return 0;
+  std::string text = static_cast<Builder *>(opaque)->print();
+  return copyString(text, buffer, capacity);
+}
+
+uint64_t pllvm_builder_last_error(void *opaque, char *buffer, size_t capacity) {
+  if (!opaque)
+    return 0;
+  return copyString(static_cast<Builder *>(opaque)->lastError(), buffer,
+                    capacity);
+}
+
+void pllvm_builder_clear_error(void *opaque) {
+  if (opaque)
+    static_cast<Builder *>(opaque)->clearError();
+}
+
 uint64_t pllvm_builder_type_kind(void *opaque, uint64_t type) {
   auto *b = static_cast<Builder *>(opaque);
   if (!b)
