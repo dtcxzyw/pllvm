@@ -3,6 +3,7 @@
 
 #include "pllvm/CodeGen/CImport.h"
 #include "pllvm/IR/Builder.h"
+#include "pllvm/Meta/Engine.h"
 #include "pllvm/Meta/Interpreter.h"
 #include "pllvm/Meta/JIT.h"
 #include "pllvm/Meta/MetaPackage.h"
@@ -954,16 +955,25 @@ struct Sema::Impl : codegen::CImportHooks,
       DebugMetadata,
       Block,
       Value,
+      Attribute,
       Type,
       Symbol,
       String,
       Integer,
+      Float,
       List,
+      Code,
     } ValueKind = Kind::Invalid;
-    uint32_t ID = 0;
+    uint64_t ID = 0;
+    llvm::APInt Integer{64, 0};
+    llvm::APFloat Float{llvm::APFloat::IEEEdouble()};
     std::string Text;
-    llvm::SmallVector<uint32_t, 0> Elements;
+    llvm::SmallVector<uint64_t, 0> Elements;
+    std::shared_ptr<const meta::CodeFragment> Fragment;
   };
+  static uint64_t procInt(const ProcValue &value) {
+    return value.Integer.getZExtValue();
+  }
   struct ProcMacroParam {
     std::string MetaType;
     std::string Name;
@@ -972,8 +982,31 @@ struct Sema::Impl : codegen::CImportHooks,
   using MetaFunctionDef = MetaFunctionDefinition;
   llvm::StringMap<ProcMacroDef> ProcMacros;
   llvm::StringMap<MetaFunctionDef> MetaFunctions;
-  llvm::StringMap<llvm::APInt> MetaFunctionCache;
+  llvm::StringMap<meta::Value> MetaFunctionCache;
   llvm::StringMap<ProcValue> ProcValueHandles;
+  semir::BlockId ActiveProcBlock;
+
+  struct CompileTimeRuntime : meta::Runtime {
+    Impl &Self;
+    bool AllowBuilder;
+    CompileTimeRuntime(Impl &self, bool allowBuilder)
+        : Self(self), AllowBuilder(allowBuilder) {}
+    llvm::Expected<meta::Value> findConstant(llvm::StringRef name) override {
+      return Self.findMetaConstantValue(name);
+    }
+    llvm::Expected<meta::Value> call(llvm::StringRef callee,
+                                     llvm::ArrayRef<meta::Value> arguments,
+                                     TokenIndex location) override {
+      return Self.callCompileTime(callee, arguments, location, AllowBuilder);
+    }
+    llvm::Expected<meta::Value> resolveType(llvm::StringRef spelling,
+                                            TokenIndex location) override {
+      return Self.resolveTypeValue(spelling, location);
+    }
+    bool allowsBuilderCalls() const override { return AllowBuilder; }
+  };
+  llvm::StringSet<> ActiveMetaCalls;
+
   llvm::StringMap<semir::TypeId> TypeBindings;
   llvm::StringMap<semir::ConstantId> ConstBindings;
   llvm::StringMap<semir::FunctionId> InstantiationCache;
@@ -1053,8 +1086,13 @@ struct Sema::Impl : codegen::CImportHooks,
   void prepareMetaFunctions();
   void importMetaDefinitions();
   void parseMetaFunction(NodeId node);
-  std::optional<llvm::APInt> evaluateMetaFunction(llvm::StringRef name,
-                                                  TokenIndex location);
+  std::optional<llvm::APInt>
+  evaluateMetaFunction(llvm::StringRef name, llvm::ArrayRef<llvm::APInt> args,
+                       TokenIndex location);
+  llvm::Expected<meta::Value>
+  evaluateMetaFunctionValue(llvm::StringRef name,
+                            llvm::ArrayRef<meta::Value> args,
+                            TokenIndex location);
   std::optional<llvm::APInt>
   evaluateMetaFunctionJIT(const MetaFunctionDef &definition);
   void parseProcMacroDefinition(NodeId node);
@@ -1062,7 +1100,30 @@ struct Sema::Impl : codegen::CImportHooks,
                         semir::BlockId currentBlock, TokenIndex location);
   ProcValue evalProcArg(Cursor &cursor);
   ProcValue evalProcCall(llvm::StringRef name, Cursor &cursor);
+  ProcValue evalProcCallValues(llvm::StringRef name,
+                               llvm::ArrayRef<ProcValue> args,
+                               TokenIndex location);
+  ProcValue emitProcInstruction(semir::BlockId block, semir::Opcode kind,
+                                semir::TypeId type,
+                                llvm::ArrayRef<semir::ValueId> operands,
+                                TokenIndex location, uint16_t flags = 0,
+                                uint32_t alignment = 0, uint16_t predicate = 0,
+                                uint32_t extra0 = 0, uint32_t extra1 = 0,
+                                uint32_t extra2 = 0, uint8_t tail = 0,
+                                uint16_t callingConv = 0, uint16_t fastMath = 0,
+                                llvm::StringRef name = {});
   ProcValue toHandle(semir::TypeId type);
+  meta::Value toMetaValue(const ProcValue &value) const;
+  ProcValue fromMetaValue(const meta::Value &value) const;
+  meta::Value procSpanValue(meta::ValueKind kind, uint64_t handle,
+                            TokenIndex begin, TokenIndex end);
+  llvm::Expected<meta::Value> findMetaConstantValue(llvm::StringRef name);
+  llvm::Expected<meta::Value> resolveTypeValue(llvm::StringRef spelling,
+                                               TokenIndex location);
+  llvm::Expected<meta::Value> callCompileTime(llvm::StringRef callee,
+                                              llvm::ArrayRef<meta::Value> args,
+                                              TokenIndex location,
+                                              bool allowBuilder);
 
   semir::FunctionId instantiateTemplate(
       const TemplateDef &definition, llvm::ArrayRef<semir::TypeId> typeArgs,
@@ -4214,7 +4275,7 @@ void Sema::Impl::parseConst(NodeId node) {
     } else {
       cursor.advance(2);
       cursor.consume(TokenKind::RParen);
-      result = evaluateMetaFunction(functionName, callLocation);
+      result = evaluateMetaFunction(functionName, {}, callLocation);
     }
     if (!result) {
       error(DiagnosticID::err_meta_type, callLocation,
@@ -4499,7 +4560,7 @@ void Sema::Impl::parseStaticAssert(NodeId node) {
             {"static assertion predicate arguments"});
       return;
     }
-    auto value = evaluateMetaFunction(function, location);
+    auto value = evaluateMetaFunction(function, {}, location);
     if (!value)
       return;
     bool condition = !value->isZero();
@@ -5407,11 +5468,390 @@ void Sema::Impl::prepareProcMacros() {
   }
 }
 
+Sema::Impl::ProcValue Sema::Impl::emitProcInstruction(
+    semir::BlockId block, semir::Opcode kind, semir::TypeId type,
+    llvm::ArrayRef<semir::ValueId> operands, TokenIndex location,
+    uint16_t flags, uint32_t alignment, uint16_t predicate, uint32_t extra0,
+    uint32_t extra1, uint32_t extra2, uint8_t tail, uint16_t callingConv,
+    uint16_t fastMath, llvm::StringRef name) {
+  InstructionEmission emission;
+  emission.Kind = kind;
+  emission.Type = type;
+  emission.Block = block;
+  emission.Location = location;
+  emission.OpcodeToken = location;
+  emission.ResultName = name.str();
+  emission.Operands.append(operands.begin(), operands.end());
+  emission.Flags = flags;
+  emission.Alignment = alignment;
+  emission.Predicate = predicate;
+  emission.Extra0 = extra0;
+  emission.Extra1 = extra1;
+  emission.Extra2 = extra2;
+  emission.TailCallKind = tail;
+  emission.CallingConv = callingConv;
+  emission.FastMathFlags = fastMath;
+  semir::ValueId value = emitInstruction(emission);
+  if (!value.isValid()) {
+    ProcValue result;
+    return result;
+  }
+  ProcValue result;
+  result.ValueKind = ProcValue::Kind::Value;
+  result.ID = value.getRawEncoding();
+  return result;
+}
+
 Sema::Impl::ProcValue Sema::Impl::toHandle(semir::TypeId type) {
   ProcValue value;
   value.ValueKind = ProcValue::Kind::Type;
   value.ID = type.getRawEncoding();
   return value;
+}
+
+meta::Value Sema::Impl::procSpanValue(meta::ValueKind kind, uint64_t handle,
+                                      TokenIndex begin, TokenIndex end) {
+  meta::Value value = meta::Value::handle(kind, handle);
+  auto fragment = std::make_shared<meta::CodeFragment>();
+  std::string text;
+  if (begin.isValid() && end.isValid() &&
+      begin.getRawEncoding() <= end.getRawEncoding()) {
+    for (uint32_t i = begin.getRawEncoding(); i <= end.getRawEncoding(); ++i) {
+      meta::CodeFragment::Piece piece;
+      piece.Tok = this->syntax().Tokens.getToken(TokenIndex(i));
+      piece.Spelling = this->syntax().Tokens.getSpelling(TokenIndex(i)).str();
+      piece.Line = this->syntax().Tokens.getLine(TokenIndex(i));
+      if (!text.empty())
+        text += " ";
+      text += piece.Spelling;
+      fragment->Pieces.push_back(std::move(piece));
+    }
+  }
+  value.Text = std::move(text);
+  value.Fragment = std::move(fragment);
+  return value;
+}
+
+meta::Value Sema::Impl::toMetaValue(const ProcValue &value) const {
+  switch (value.ValueKind) {
+  case ProcValue::Kind::Invalid:
+    return meta::Value();
+  case ProcValue::Kind::Module:
+    return meta::Value::handle(meta::ValueKind::Module, value.ID);
+  case ProcValue::Kind::Function:
+    return meta::Value::handle(meta::ValueKind::Function, value.ID);
+  case ProcValue::Kind::Global:
+    return meta::Value::handle(meta::ValueKind::Global, value.ID);
+  case ProcValue::Kind::Metadata:
+    return meta::Value::handle(meta::ValueKind::Metadata, value.ID);
+  case ProcValue::Kind::DebugMetadata:
+    return meta::Value::handle(meta::ValueKind::DebugMetadata, value.ID);
+  case ProcValue::Kind::Block:
+    return meta::Value::handle(meta::ValueKind::Block, value.ID);
+  case ProcValue::Kind::Value:
+    return meta::Value::handle(meta::ValueKind::Value, value.ID);
+  case ProcValue::Kind::Attribute:
+    return meta::Value::handle(meta::ValueKind::Attribute, value.ID);
+  case ProcValue::Kind::Type: {
+    meta::Value result = meta::Value::handle(meta::ValueKind::Type, value.ID);
+    result.Text = value.Text;
+    return result;
+  }
+  case ProcValue::Kind::Symbol:
+    return meta::Value::text(meta::ValueKind::Symbol, value.Text);
+  case ProcValue::Kind::String:
+    return meta::Value::text(meta::ValueKind::String, value.Text);
+  case ProcValue::Kind::Integer:
+    return meta::Value::integer(value.Integer);
+  case ProcValue::Kind::Float:
+    return meta::Value::floating(value.Float);
+  case ProcValue::Kind::Code:
+    return meta::Value::code(value.Fragment);
+  case ProcValue::Kind::List: {
+    std::vector<meta::Value> elements;
+    for (uint64_t id : value.Elements)
+      elements.push_back(meta::Value::handle(meta::ValueKind::Type, id));
+    return meta::Value::list(std::move(elements));
+  }
+  }
+  return meta::Value();
+}
+
+Sema::Impl::ProcValue
+Sema::Impl::fromMetaValue(const meta::Value &value) const {
+  ProcValue result;
+  switch (value.Kind) {
+  case meta::ValueKind::Void:
+    break;
+  case meta::ValueKind::Integer:
+    result.ValueKind = ProcValue::Kind::Integer;
+    result.Integer = value.Integer;
+    break;
+  case meta::ValueKind::Float:
+    result.ValueKind = ProcValue::Kind::Float;
+    result.Float = value.Float;
+    break;
+  case meta::ValueKind::String:
+    result.ValueKind = ProcValue::Kind::String;
+    result.Text = unquote(value.Text);
+    break;
+  case meta::ValueKind::Symbol:
+    result.ValueKind = ProcValue::Kind::Symbol;
+    result.Text = value.Text;
+    if (!result.Text.empty() && result.Text.front() == '@')
+      result.Text.erase(result.Text.begin());
+    break;
+  case meta::ValueKind::Type:
+    result.ValueKind = ProcValue::Kind::Type;
+    result.ID = value.Handle;
+    result.Text = value.Text;
+    break;
+  case meta::ValueKind::Module:
+    result.ValueKind = ProcValue::Kind::Module;
+    result.ID = value.Handle;
+    break;
+  case meta::ValueKind::Function:
+    result.ValueKind = ProcValue::Kind::Function;
+    result.ID = value.Handle;
+    break;
+  case meta::ValueKind::Global:
+    result.ValueKind = ProcValue::Kind::Global;
+    result.ID = value.Handle;
+    break;
+  case meta::ValueKind::Block:
+    result.ValueKind = ProcValue::Kind::Block;
+    result.ID = value.Handle;
+    break;
+  case meta::ValueKind::Value:
+    result.ValueKind = ProcValue::Kind::Value;
+    result.ID = value.Handle;
+    break;
+  case meta::ValueKind::Attribute:
+    result.ValueKind = ProcValue::Kind::Attribute;
+    result.ID = value.Handle;
+    break;
+  case meta::ValueKind::Metadata:
+    result.ValueKind = ProcValue::Kind::Metadata;
+    result.ID = value.Handle;
+    break;
+  case meta::ValueKind::DebugMetadata:
+    result.ValueKind = ProcValue::Kind::DebugMetadata;
+    result.ID = value.Handle;
+    break;
+  case meta::ValueKind::Code:
+    result.ValueKind = ProcValue::Kind::Code;
+    result.Fragment = value.Fragment;
+    break;
+  case meta::ValueKind::Aggregate:
+  case meta::ValueKind::List:
+    result.ValueKind = ProcValue::Kind::List;
+    for (const meta::Value &element : value.Elements) {
+      if (element.isHandle() || element.Kind == meta::ValueKind::Type)
+        result.Elements.push_back(element.Handle);
+      else if (element.Kind == meta::ValueKind::Integer)
+        result.Elements.push_back(element.Integer.getZExtValue());
+      else
+        result.Elements.push_back(0);
+    }
+    break;
+  case meta::ValueKind::Null:
+    result.ValueKind = ProcValue::Kind::Integer;
+    result.Integer = llvm::APInt(64, 0);
+    break;
+  }
+  return result;
+}
+
+llvm::Expected<meta::Value>
+Sema::Impl::resolveTypeValue(llvm::StringRef spelling, TokenIndex location) {
+  (void)location;
+  FileID file = SourceManagerRef.addBuffer("<meta-type>", spelling);
+  TokenizedBuffer tokens = Lexer::tokenize(SourceManagerRef, file, Diagnostics);
+  if (tokens.size() < 2)
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "empty type spelling");
+  Cursor cursor(tokens, TokenIndex(0), TokenIndex(tokens.size() - 2));
+  semir::TypeId type = parseType(cursor);
+  if (!type.isValid())
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "invalid type spelling '" + spelling.str() +
+                                       "'");
+  return procSpanValue(meta::ValueKind::Type, type.getRawEncoding(),
+                       TokenIndex(0), TokenIndex(tokens.size() - 2));
+}
+
+llvm::Expected<meta::Value>
+Sema::Impl::findMetaConstantValue(llvm::StringRef name) {
+  auto found = ConstValues.find(name);
+  if (found == ConstValues.end())
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "unknown meta constant '$" + name.str() +
+                                       "'");
+  const semir::Constant &constant = Module.Constants.get(found->second.Value);
+  switch (constant.Kind) {
+  case semir::ConstantKind::Integer:
+    return meta::Value::integer(
+        Module.Constants.getInteger(found->second.Value));
+  case semir::ConstantKind::Float:
+    return meta::Value::floating(
+        Module.Constants.getFloat(found->second.Value));
+  case semir::ConstantKind::String:
+    return meta::Value::text(
+        meta::ValueKind::String,
+        Module.Constants.getString(found->second.Value).str());
+  default:
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "meta constant '$" + name.str() +
+                                       "' has no compile-time value");
+  }
+}
+
+namespace {
+struct MetaValueKey {
+  static void append(std::string &key, const meta::Value &value) {
+    switch (value.Kind) {
+    case meta::ValueKind::Integer: {
+      llvm::SmallString<40> text;
+      value.Integer.toString(text, 10, true);
+      key += "i" + std::to_string(value.Integer.getBitWidth()) + ":" +
+             text.str().str();
+      break;
+    }
+    case meta::ValueKind::Float: {
+      llvm::SmallString<40> text;
+      value.Float.bitcastToAPInt().toString(text, 16, false);
+      key += "f" + text.str().str();
+      break;
+    }
+    case meta::ValueKind::String:
+    case meta::ValueKind::Symbol:
+    case meta::ValueKind::Type:
+      key += "t" + value.Text;
+      break;
+    case meta::ValueKind::Aggregate:
+    case meta::ValueKind::List:
+      key += "a[";
+      for (const meta::Value &element : value.Elements)
+        append(key, element);
+      key += "]";
+      break;
+    case meta::ValueKind::Code:
+      key += "code";
+      break;
+    default:
+      key += "h" + std::to_string(value.Handle);
+      break;
+    }
+  }
+};
+} // namespace
+
+llvm::Expected<meta::Value>
+Sema::Impl::evaluateMetaFunctionValue(llvm::StringRef name,
+                                      llvm::ArrayRef<meta::Value> args,
+                                      TokenIndex location) {
+  (void)location;
+  std::string key = name.str();
+  for (const meta::Value &argument : args) {
+    key += ":";
+    MetaValueKey::append(key, argument);
+  }
+  auto cached = MetaFunctionCache.find(key);
+  if (cached != MetaFunctionCache.end())
+    return cached->second;
+  if (!ActiveMetaCalls.insert(key).second)
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "recursive meta function '" + name.str() +
+                                       "'");
+  auto definitionIt = MetaFunctions.find(name);
+  if (definitionIt == MetaFunctions.end()) {
+    ActiveMetaCalls.erase(key);
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "unknown meta function '@" + name.str() +
+                                       "'");
+  }
+  const MetaFunctionDef &definition = definitionIt->second;
+  meta::FunctionDefinition function;
+  function.Name = name.str();
+  function.Tokens = definition.Tokens;
+  function.ParamsBegin = definition.ParamsBegin;
+  function.ParamsEnd = definition.ParamsEnd;
+  function.BodyOpen = definition.BodyOpen;
+  function.BodyClose = definition.BodyClose;
+  auto parameters = meta::parseParameters(
+      *definition.Tokens, definition.ParamsBegin, definition.ParamsEnd, false);
+  if (!parameters) {
+    ActiveMetaCalls.erase(key);
+    return parameters.takeError();
+  }
+  function.Parameters = std::move(*parameters);
+  // Determine the declared return category by scanning the header.
+  uint32_t begin = definition.Begin.getRawEncoding();
+  uint32_t end = definition.BodyOpen.getRawEncoding();
+  bool sawDefine = false;
+  for (uint32_t i = begin; i < end; ++i) {
+    llvm::StringRef spelling = definition.Tokens->getSpelling(TokenIndex(i));
+    if (spelling == "define") {
+      sawDefine = true;
+      continue;
+    }
+    if (!sawDefine)
+      continue;
+    if (definition.Tokens->getToken(TokenIndex(i)).Kind ==
+        TokenKind::GlobalName)
+      break;
+    if (definition.Tokens->getToken(TokenIndex(i)).Kind !=
+        TokenKind::Identifier)
+      continue;
+    unsigned bits = 0;
+    if (spelling == "void") {
+      function.ReturnKind = meta::ValueKind::Void;
+    } else if (spelling == "code") {
+      function.ReturnKind = meta::ValueKind::Code;
+    } else if (spelling.starts_with("i") &&
+               !spelling.drop_front().getAsInteger(10, bits)) {
+      function.ReturnKind = meta::ValueKind::Integer;
+      function.ReturnBits = bits;
+    } else if (spelling == "float" || spelling == "double" ||
+               spelling == "half" || spelling == "bfloat" ||
+               spelling == "fp128" || spelling == "x86_fp80" ||
+               spelling == "ppc_fp128") {
+      function.ReturnKind = meta::ValueKind::Float;
+    } else if (spelling == "str") {
+      function.ReturnKind = meta::ValueKind::String;
+    }
+  }
+  CompileTimeRuntime runtime(*this, false);
+  meta::Engine engine(runtime, Diagnostics);
+  auto result = engine.execute(function, args);
+  ActiveMetaCalls.erase(key);
+  if (!result)
+    return result.takeError();
+  MetaFunctionCache[key] = *result;
+  return *result;
+}
+
+llvm::Expected<meta::Value>
+Sema::Impl::callCompileTime(llvm::StringRef callee,
+                            llvm::ArrayRef<meta::Value> args,
+                            TokenIndex location, bool allowBuilder) {
+  std::string name = callee.str();
+  if (llvm::StringRef(name).starts_with("@"))
+    name.erase(0, 1);
+  bool metaReflection = llvm::StringRef(name).starts_with("pllvm.meta.");
+  if (llvm::StringRef(name).starts_with("pllvm.")) {
+    if (!allowBuilder && !metaReflection)
+      return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
+          "builder intrinsic '@" + name +
+              "' is not available in a pure meta function");
+    llvm::SmallVector<ProcValue, 8> procArgs;
+    for (const meta::Value &argument : args)
+      procArgs.push_back(fromMetaValue(argument));
+    ProcValue result = evalProcCallValues("@" + name, procArgs, location);
+    return toMetaValue(result);
+  }
+  return evaluateMetaFunctionValue(name, args, location);
 }
 
 Sema::Impl::ProcValue Sema::Impl::evalProcArg(Cursor &cursor) {
@@ -5533,7 +5973,18 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
     if (!cursor.consume(TokenKind::Comma))
       break;
   }
+  TokenIndex location = cursor.getIndex();
   cursor.consume(TokenKind::RParen);
+  return evalProcCallValues(callee, args, location);
+}
+
+Sema::Impl::ProcValue
+Sema::Impl::evalProcCallValues(llvm::StringRef callee,
+                               llvm::ArrayRef<ProcValue> arguments,
+                               TokenIndex location) {
+  ProcValue result;
+  llvm::SmallVector<ProcValue, 8> args(arguments.begin(), arguments.end());
+  (void)location;
 
   std::string rewrittenCallee;
   if (callee.starts_with("@pllvm.meta.")) {
@@ -5549,15 +6000,15 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
         suffix.starts_with("type_is_")) {
       std::optional<semir::TypeId> type = typeArgument(0);
       if (!type) {
-        error(DiagnosticID::err_builder, cursor.getIndex(),
+        error(DiagnosticID::err_builder, location,
               {"meta reflection expects a type handle"});
         return result;
       }
       result.ValueKind = ProcValue::Kind::Integer;
       if (suffix == "type_size")
-        result.ID = static_cast<uint32_t>(getTypeSize(*type));
+        result.Integer = llvm::APInt(64, getTypeSize(*type));
       else if (suffix == "type_align")
-        result.ID = static_cast<uint32_t>(getTypeAlign(*type));
+        result.Integer = llvm::APInt(64, getTypeAlign(*type));
       else {
         semir::TypeKind kind = Module.Types.get(*type).Kind;
         bool matches = false;
@@ -5577,7 +6028,7 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
           matches = kind == semir::TypeKind::Struct;
         else if (suffix == "type_is_function")
           matches = kind == semir::TypeKind::Function;
-        result.ID = matches ? 1 : 0;
+        result.Integer = llvm::APInt(64, matches ? 1 : 0);
       }
       return result;
     }
@@ -5585,18 +6036,21 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
         suffix == "function_param_count") {
       std::optional<semir::TypeId> type = typeArgument(0);
       if (!type) {
-        error(DiagnosticID::err_builder, cursor.getIndex(),
+        error(DiagnosticID::err_builder, location,
               {"meta reflection expects a type handle"});
         return result;
       }
       const semir::Type &record = Module.Types.get(*type);
       result.ValueKind = ProcValue::Kind::Integer;
       if (suffix == "struct_field_count")
-        result.ID = record.Kind == semir::TypeKind::Struct ? record.Data1 : 0;
+        result.Integer = llvm::APInt(
+            64, record.Kind == semir::TypeKind::Struct ? record.Data1 : 0);
       else if (suffix == "array_length")
-        result.ID = record.Kind == semir::TypeKind::Array ? record.Data1 : 0;
+        result.Integer = llvm::APInt(
+            64, record.Kind == semir::TypeKind::Array ? record.Data1 : 0);
       else
-        result.ID = record.Kind == semir::TypeKind::Function ? record.Data2 : 0;
+        result.Integer = llvm::APInt(
+            64, record.Kind == semir::TypeKind::Function ? record.Data2 : 0);
       return result;
     }
     if (suffix == "struct_field_type") {
@@ -5604,54 +6058,54 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
       const semir::Type &record =
           type ? Module.Types.get(*type) : semir::Type();
       if (!type || args.size() < 2 || record.Kind != semir::TypeKind::Struct ||
-          args[1].ID >= record.Data1) {
-        error(DiagnosticID::err_builder, cursor.getIndex(),
+          procInt(args[1]) >= record.Data1) {
+        error(DiagnosticID::err_builder, location,
               {"struct_field_type expects a struct and a valid index"});
         return result;
       }
-      return toHandle(
-          Module.Types.getTypeList(record.Data0, record.Data1)[args[1].ID]);
+      return toHandle(Module.Types.getTypeList(record.Data0,
+                                               record.Data1)[procInt(args[1])]);
     }
     if (suffix == "function_return_type" || suffix == "function_param_type") {
       std::optional<semir::TypeId> type = typeArgument(0);
       const semir::Type &record =
           type ? Module.Types.get(*type) : semir::Type();
       if (!type || record.Kind != semir::TypeKind::Function) {
-        error(DiagnosticID::err_builder, cursor.getIndex(),
+        error(DiagnosticID::err_builder, location,
               {"meta reflection expects a function type"});
         return result;
       }
       if (suffix == "function_return_type")
         return toHandle(semir::TypeId(record.Data0));
-      if (args.size() < 2 || args[1].ID >= record.Data2) {
-        error(DiagnosticID::err_builder, cursor.getIndex(),
+      if (args.size() < 2 || procInt(args[1]) >= record.Data2) {
+        error(DiagnosticID::err_builder, location,
               {"function_param_type expects a valid parameter index"});
         return result;
       }
-      return toHandle(
-          Module.Types.getTypeList(record.Data1, record.Data2)[args[1].ID]);
+      return toHandle(Module.Types.getTypeList(record.Data1,
+                                               record.Data2)[procInt(args[1])]);
     }
     if (suffix == "type_kind") {
       std::optional<semir::TypeId> type = typeArgument(0);
       if (!type) {
-        error(DiagnosticID::err_builder, cursor.getIndex(),
+        error(DiagnosticID::err_builder, location,
               {"meta reflection expects a type handle"});
         return result;
       }
       result.ValueKind = ProcValue::Kind::Integer;
-      result.ID = static_cast<uint32_t>(Module.Types.get(*type).Kind);
+      result.Integer =
+          llvm::APInt(64, static_cast<uint32_t>(Module.Types.get(*type).Kind));
       return result;
     }
     if (suffix == "require_true" || suffix == "require_false") {
       if (args.empty() || args[0].ValueKind != ProcValue::Kind::Integer) {
-        error(DiagnosticID::err_builder, cursor.getIndex(),
+        error(DiagnosticID::err_builder, location,
               {"meta require expects an integer condition"});
         return result;
       }
       bool expected = suffix == "require_true";
-      if ((args[0].ID != 0) != expected)
-        error(DiagnosticID::err_builder, cursor.getIndex(),
-              {"meta requirement failed"});
+      if ((procInt(args[0]) != 0) != expected)
+        error(DiagnosticID::err_builder, location, {"meta requirement failed"});
       return result;
     }
     if (suffix == "require_field_count" || suffix == "require_array_length" ||
@@ -5659,7 +6113,7 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
       std::optional<semir::TypeId> type = typeArgument(0);
       if (!type || args.size() < 2 ||
           args[1].ValueKind != ProcValue::Kind::Integer) {
-        error(DiagnosticID::err_builder, cursor.getIndex(),
+        error(DiagnosticID::err_builder, location,
               {"meta reflection check expects a type and an integer"});
         return result;
       }
@@ -5671,26 +6125,28 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
         actual = record.Kind == semir::TypeKind::Array ? record.Data1 : 0;
       else
         actual = record.Kind == semir::TypeKind::Function ? record.Data2 : 0;
-      if (actual != args[1].ID)
-        error(DiagnosticID::err_builder, cursor.getIndex(),
+      if (actual != procInt(args[1]))
+        error(DiagnosticID::err_builder, location,
               {"meta reflection check failed: expected " +
-               std::to_string(args[1].ID) + ", got " + std::to_string(actual)});
+               std::to_string(procInt(args[1])) + ", got " +
+               std::to_string(actual)});
       return result;
     }
     if (suffix == "require_type_size" || suffix == "require_type_align") {
       std::optional<semir::TypeId> type = typeArgument(0);
       if (!type || args.size() < 2 ||
           args[1].ValueKind != ProcValue::Kind::Integer) {
-        error(DiagnosticID::err_builder, cursor.getIndex(),
+        error(DiagnosticID::err_builder, location,
               {"meta reflection check expects a type and an integer"});
         return result;
       }
       uint64_t actual = suffix == "require_type_size" ? getTypeSize(*type)
                                                       : getTypeAlign(*type);
-      if (actual != args[1].ID) {
-        error(DiagnosticID::err_builder, cursor.getIndex(),
+      if (actual != procInt(args[1])) {
+        error(DiagnosticID::err_builder, location,
               {"meta reflection check failed: expected " +
-               std::to_string(args[1].ID) + ", got " + std::to_string(actual)});
+               std::to_string(procInt(args[1])) + ", got " +
+               std::to_string(actual)});
       }
       return result;
     }
@@ -5698,10 +6154,10 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
       std::string message =
           args.empty() ? "meta package diagnostic" : args[0].Text;
       if (suffix == "error")
-        error(DiagnosticID::err_builder, cursor.getIndex(), {message});
+        error(DiagnosticID::err_builder, location, {message});
       else
         Diagnostics.report(DiagnosticID::warn_unused,
-                           this->syntax().Tokens.getLocation(cursor.getIndex()),
+                           this->syntax().Tokens.getLocation(location),
                            {message});
       return result;
     }
@@ -5714,30 +6170,40 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
     result.ValueKind = ProcValue::Kind::Module;
     return result;
   }
+  if (callee == "@pllvm.current_block") {
+    if (!ActiveProcBlock.isValid()) {
+      error(DiagnosticID::err_builder, location,
+            {"current_block is only available inside a function body"});
+      return result;
+    }
+    result.ValueKind = ProcValue::Kind::Block;
+    result.ID = ActiveProcBlock.getRawEncoding();
+    return result;
+  }
   if (callee == "@pllvm.function_type") {
     if (!require(2)) {
-      error(DiagnosticID::err_builder, cursor.getIndex(),
+      error(DiagnosticID::err_builder, location,
             {"function_type expects a result type and parameter list"});
       return result;
     }
     semir::TypeId returnType(args[0].ID);
     llvm::SmallVector<semir::TypeId, 0> params;
     if (args[1].ValueKind == ProcValue::Kind::List)
-      for (uint32_t id : args[1].Elements)
-        params.push_back(semir::TypeId(id));
-    bool varArg = args.size() > 2 && args[2].ID != 0;
+      for (uint64_t id : args[1].Elements)
+        params.push_back(semir::TypeId(static_cast<uint32_t>(id)));
+    bool varArg = args.size() > 2 && procInt(args[2]) != 0;
     return toHandle(Module.Types.addFunction(returnType, params, varArg));
   }
   if (callee == "@pllvm.function") {
     if (!require(3)) {
-      error(DiagnosticID::err_builder, cursor.getIndex(),
+      error(DiagnosticID::err_builder, location,
             {"function expects a module, symbol, and function type"});
       return result;
     }
     semir::TypeId functionType(args[2].ID);
     std::string name = args[1].Text;
     if (FunctionNames.count(name)) {
-      error(DiagnosticID::err_duplicate_definition, cursor.getIndex(), {name});
+      error(DiagnosticID::err_duplicate_definition, location, {name});
       return result;
     }
     semir::Function function;
@@ -5762,7 +6228,8 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
                                : llvm::StringRef();
   };
   auto debugInteger = [&](size_t index) -> uint32_t {
-    return args.size() > index ? args[index].ID : 0;
+    return args.size() > index ? static_cast<uint32_t>(procInt(args[index]))
+                               : 0;
   };
   if (callee == "@pllvm.di_file") {
     semir::DebugMetadata node;
@@ -5803,8 +6270,9 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
     node.Kind = semir::DebugMetadataKind::SubroutineType;
     node.FlagsBits = debugInteger(1);
     if (!args.empty())
-      for (uint32_t element : args[0].Elements)
-        node.Elements.push_back(semir::DebugMetadataId(element));
+      for (uint64_t element : args[0].Elements)
+        node.Elements.push_back(
+            semir::DebugMetadataId(static_cast<uint32_t>(element)));
     result.ValueKind = ProcValue::Kind::DebugMetadata;
     result.ID = Module.DebugMetadata.add(std::move(node)).getRawEncoding();
     return result;
@@ -5821,8 +6289,9 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
     node.AlignInBits = debugInteger(6);
     node.FlagsBits = debugInteger(7);
     if (args.size() > 8)
-      for (uint32_t element : args[8].Elements)
-        node.Elements.push_back(semir::DebugMetadataId(element));
+      for (uint64_t element : args[8].Elements)
+        node.Elements.push_back(
+            semir::DebugMetadataId(static_cast<uint32_t>(element)));
     result.ValueKind = ProcValue::Kind::DebugMetadata;
     result.ID = Module.DebugMetadata.add(std::move(node)).getRawEncoding();
     return result;
@@ -5937,7 +6406,7 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
     if (!require(4) || args[1].ValueKind != ProcValue::Kind::Symbol ||
         args[2].ValueKind != ProcValue::Kind::Type ||
         args[3].ValueKind != ProcValue::Kind::Symbol) {
-      error(DiagnosticID::err_builder, cursor.getIndex(),
+      error(DiagnosticID::err_builder, location,
             {"alias expects a name, type, and target symbol"});
       return result;
     }
@@ -5952,7 +6421,7 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
     else if (global != GlobalNames.end())
       aliasee = Module.Constants.addGlobal(type, global->second);
     else {
-      error(DiagnosticID::err_unknown_symbol, cursor.getIndex(), {targetName});
+      error(DiagnosticID::err_unknown_symbol, location, {targetName});
       return result;
     }
     semir::Alias alias;
@@ -5974,12 +6443,12 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
     } else if (callee == "@pllvm.metadata_int") {
       node.Kind = semir::MetadataKind::Integer;
       node.Data0 = 32;
-      node.IntValue = args.empty() ? 0 : args[0].ID;
+      node.IntValue = args.empty() ? 0 : procInt(args[0]);
     } else {
       node.Kind = semir::MetadataKind::Node;
       if (!args.empty())
-        for (uint32_t id : args[0].Elements)
-          node.Operands.push_back(semir::MetadataId(id));
+        for (uint64_t id : args[0].Elements)
+          node.Operands.push_back(semir::MetadataId(static_cast<uint32_t>(id)));
     }
     result.ValueKind = ProcValue::Kind::Metadata;
     result.ID = Module.Metadata.add(std::move(node)).getRawEncoding();
@@ -6009,16 +6478,17 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
   if (callee == "@pllvm.integer_type") {
     if (!require(1) || args[0].ValueKind != ProcValue::Kind::Integer)
       return result;
-    return toHandle(Module.Types.addInteger(static_cast<unsigned>(args[0].ID)));
+    return toHandle(
+        Module.Types.addInteger(static_cast<unsigned>(procInt(args[0]))));
   }
   if (callee == "@pllvm.float_type") {
     if (!require(1) || args[0].ValueKind != ProcValue::Kind::Integer)
       return result;
     return toHandle(
-        Module.Types.addFloat(static_cast<semir::FloatKind>(args[0].ID)));
+        Module.Types.addFloat(static_cast<semir::FloatKind>(procInt(args[0]))));
   }
   if (callee == "@pllvm.pointer_type") {
-    unsigned addressSpace = args.empty() ? 0 : args[0].ID;
+    unsigned addressSpace = args.empty() ? 0 : procInt(args[0]);
     return toHandle(Module.Types.addPointer(Module.VoidType, addressSpace));
   }
   if (callee == "@pllvm.array_type") {
@@ -6026,25 +6496,25 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
         args[1].ValueKind != ProcValue::Kind::Integer)
       return result;
     return toHandle(
-        Module.Types.addArray(semir::TypeId(args[0].ID), args[1].ID));
+        Module.Types.addArray(semir::TypeId(args[0].ID), procInt(args[1])));
   }
   if (callee == "@pllvm.vector_type") {
     if (!require(2) || args[0].ValueKind != ProcValue::Kind::Type ||
         args[1].ValueKind != ProcValue::Kind::Integer)
       return result;
-    bool scalable = args.size() > 2 && args[2].ID != 0;
+    bool scalable = args.size() > 2 && procInt(args[2]) != 0;
     return toHandle(Module.Types.addVector(semir::TypeId(args[0].ID),
-                                           args[1].ID, scalable));
+                                           procInt(args[1]), scalable));
   }
   if (callee == "@pllvm.struct_type") {
     if (!require(2) || args[0].ValueKind != ProcValue::Kind::List ||
         args[1].ValueKind != ProcValue::Kind::Integer)
       return result;
     llvm::SmallVector<semir::TypeId, 0> fields;
-    for (uint32_t id : args[0].Elements)
-      fields.push_back(semir::TypeId(id));
+    for (uint64_t id : args[0].Elements)
+      fields.push_back(semir::TypeId(static_cast<uint32_t>(id)));
     return toHandle(
-        Module.Types.addStruct(fields, args[1].ID != 0, semir::NameId()));
+        Module.Types.addStruct(fields, procInt(args[1]) != 0, semir::NameId()));
   }
   if (callee == "@pllvm.global") {
     if (!require(3) || args[1].ValueKind != ProcValue::Kind::Symbol ||
@@ -6052,14 +6522,14 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
       return result;
     std::string name = args[1].Text;
     if (GlobalNames.count(name)) {
-      error(DiagnosticID::err_duplicate_definition, cursor.getIndex(), {name});
+      error(DiagnosticID::err_duplicate_definition, location, {name});
       return result;
     }
     semir::Global global;
     global.Name = Module.Names.add(name);
     global.Type = semir::TypeId(args[2].ID);
     global.Link = semir::Linkage::External;
-    global.IsConstant = args.size() > 3 && args[3].ID != 0;
+    global.IsConstant = args.size() > 3 && procInt(args[3]) != 0;
     global.Init =
         Module.Constants.addSimple(semir::ConstantKind::Zero, global.Type);
     semir::GlobalId id(static_cast<uint32_t>(Module.Globals.size()));
@@ -6079,11 +6549,11 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
       callee == "@pllvm.set_function_unnamed_addr") {
     if (!propertyHandle(0, ProcValue::Kind::Function) ||
         !propertyHandle(1, ProcValue::Kind::Integer)) {
-      error(DiagnosticID::err_builder, cursor.getIndex(), {});
+      error(DiagnosticID::err_builder, location, {});
       return result;
     }
     semir::Function &function = Module.Functions[args[0].ID];
-    uint32_t value = args[1].ID;
+    uint32_t value = static_cast<uint32_t>(procInt(args[1]));
     if (callee == "@pllvm.set_function_linkage")
       function.Link = static_cast<semir::Linkage>(value);
     else if (callee == "@pllvm.set_function_visibility")
@@ -6104,11 +6574,12 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
       callee == "@pllvm.set_global_unnamed_addr" ||
       callee == "@pllvm.set_global_alignment") {
     if (!propertyHandle(0, ProcValue::Kind::Global)) {
-      error(DiagnosticID::err_builder, cursor.getIndex(), {});
+      error(DiagnosticID::err_builder, location, {});
       return result;
     }
     semir::Global &global = Module.Globals[args[0].ID];
-    uint32_t value = args.size() > 1 ? args[1].ID : 0;
+    uint32_t value =
+        args.size() > 1 ? static_cast<uint32_t>(procInt(args[1])) : 0;
     if (callee == "@pllvm.set_global_linkage")
       global.Link = static_cast<semir::Linkage>(value);
     else if (callee == "@pllvm.set_global_visibility")
@@ -6116,7 +6587,7 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
     else if (callee == "@pllvm.set_global_thread_local") {
       global.IsThreadLocal = value != 0;
       global.TLS =
-          static_cast<semir::TLSModel>(args.size() > 2 ? args[2].ID : 0);
+          static_cast<semir::TLSModel>(args.size() > 2 ? procInt(args[2]) : 0);
     } else if (callee == "@pllvm.set_global_dso_local")
       global.DsoLocal = value != 0;
     else if (callee == "@pllvm.set_global_unnamed_addr")
@@ -6133,7 +6604,7 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
     semir::TypeId type(args[0].ID);
     semir::ConstantId constant;
     if (callee == "@pllvm.constant_int") {
-      uint64_t value = args.size() > 1 ? args[1].ID : 0;
+      uint64_t value = args.size() > 1 ? procInt(args[1]) : 0;
       unsigned bits = Module.Types.get(type).Kind == semir::TypeKind::Integer
                           ? Module.Types.get(type).Data0
                           : 64;
@@ -6153,7 +6624,7 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
   }
   if (callee == "@pllvm.block") {
     if (!require(2)) {
-      error(DiagnosticID::err_builder, cursor.getIndex(),
+      error(DiagnosticID::err_builder, location,
             {"block expects a function and a name"});
       return result;
     }
@@ -6169,7 +6640,7 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
   }
   if (callee == "@pllvm.param") {
     if (!require(2)) {
-      error(DiagnosticID::err_builder, cursor.getIndex(),
+      error(DiagnosticID::err_builder, location,
             {"param expects a block and a type"});
       return result;
     }
@@ -6189,43 +6660,610 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
     NamedValues[name] = value;
     return result;
   }
-  if (callee == "@pllvm.ret") {
-    if (!require(2)) {
-      error(DiagnosticID::err_builder, cursor.getIndex(),
-            {"ret expects a block and a value"});
-      return result;
+  auto blockArg = [&](size_t index) -> semir::BlockId {
+    return semir::BlockId(static_cast<uint32_t>(args[index].ID));
+  };
+  auto valueArg = [&](size_t index) -> semir::ValueId {
+    if (args[index].ValueKind == ProcValue::Kind::Block)
+      return Module.Values.add(semir::ValueKind::BasicBlock, Module.LabelType,
+                               static_cast<uint32_t>(args[index].ID));
+    return semir::ValueId(static_cast<uint32_t>(args[index].ID));
+  };
+  auto typeArg = [&](size_t index) -> semir::TypeId {
+    return semir::TypeId(static_cast<uint32_t>(args[index].ID));
+  };
+  auto coerceValue = [&](size_t index, semir::TypeId type) -> semir::ValueId {
+    if (args[index].ValueKind == ProcValue::Kind::Value)
+      return valueArg(index);
+    if (args[index].ValueKind == ProcValue::Kind::Block)
+      return valueArg(index);
+    if (args[index].ValueKind == ProcValue::Kind::Integer) {
+      unsigned bits = 64;
+      if (type.isValid() &&
+          Module.Types.get(type).Kind == semir::TypeKind::Integer)
+        bits = Module.Types.get(type).Data0;
+      semir::ConstantId constant = Module.Constants.addInteger(
+          type, args[index].Integer.sextOrTrunc(bits));
+      return Module.Values.add(semir::ValueKind::Constant, type,
+                               constant.getRawEncoding());
     }
-    semir::BlockId block(args[0].ID);
-    semir::ValueId operand(args[1].ID);
-    semir::InstId inst = Module.Insts.add(semir::Opcode::Ret, Module.VoidType,
-                                          {operand}, NodeId());
-    Module.Blocks.addInstruction(block, inst);
-    result.ValueKind = ProcValue::Kind::Invalid;
-    return result;
-  }
-  semir::Opcode opcode = parseOpcode(callee.drop_front(7));
-  if (callee.starts_with("@pllvm.") && opcode != semir::Opcode::Unreachable) {
-    if (!require(3)) {
-      error(DiagnosticID::err_builder, cursor.getIndex(),
-            {"builder arithmetic expects a block and two operands"});
-      return result;
+    if (args[index].ValueKind == ProcValue::Kind::Float) {
+      semir::ConstantId constant =
+          Module.Constants.addFloat(type, args[index].Float);
+      return Module.Values.add(semir::ValueKind::Constant, type,
+                               constant.getRawEncoding());
     }
-    semir::BlockId block(args[0].ID);
-    semir::ValueId lhs(args[1].ID);
-    semir::ValueId rhs(args[2].ID);
-    semir::TypeId type = Module.Values.get(lhs).Type;
-    std::string name = args.size() > 3 ? args[3].Text : "";
-    semir::InstId inst = Module.Insts.add(opcode, type, {lhs, rhs}, NodeId());
-    Module.Blocks.addInstruction(block, inst);
-    semir::ValueId value = Module.Values.add(semir::ValueKind::Instruction,
-                                             type, inst.getRawEncoding());
-    NamedValues[name] = value;
-    result.ValueKind = ProcValue::Kind::Value;
-    result.ID = value.getRawEncoding();
-    return result;
+    return {};
+  };
+  auto stringArg = [&](size_t index) -> llvm::StringRef {
+    return index < args.size() ? llvm::StringRef(args[index].Text)
+                               : llvm::StringRef();
+  };
+  auto trailingFlags = [&](size_t index) -> uint16_t {
+    if (args.size() <= index ||
+        args[index].ValueKind != ProcValue::Kind::Integer)
+      return 0;
+    return static_cast<uint16_t>(procInt(args[index]));
+  };
+  auto trailingName = [&](size_t index) -> llvm::StringRef {
+    if (args.size() <= index ||
+        args[index].ValueKind != ProcValue::Kind::String)
+      return llvm::StringRef();
+    return args[index].Text;
+  };
+
+  // Integer and floating-point binary operations share the
+  // (block, lhs, rhs, [flags], [name]) calling convention.
+  {
+    struct BinaryOperation {
+      llvm::StringRef Name;
+      semir::Opcode Op;
+    };
+    static const BinaryOperation operations[] = {
+        {"add", semir::Opcode::Add},   {"sub", semir::Opcode::Sub},
+        {"mul", semir::Opcode::Mul},   {"udiv", semir::Opcode::UDiv},
+        {"sdiv", semir::Opcode::SDiv}, {"urem", semir::Opcode::URem},
+        {"srem", semir::Opcode::SRem}, {"shl", semir::Opcode::Shl},
+        {"lshr", semir::Opcode::LShr}, {"ashr", semir::Opcode::AShr},
+        {"and", semir::Opcode::And},   {"or", semir::Opcode::Or},
+        {"xor", semir::Opcode::Xor},   {"fadd", semir::Opcode::FAdd},
+        {"fsub", semir::Opcode::FSub}, {"fmul", semir::Opcode::FMul},
+        {"fdiv", semir::Opcode::FDiv}, {"frem", semir::Opcode::FRem},
+        {"fneg", semir::Opcode::FNeg},
+    };
+    for (const BinaryOperation &operation : operations) {
+      if (callee != ("@pllvm." + operation.Name).str())
+        continue;
+      bool unary = operation.Op == semir::Opcode::FNeg;
+      if (!require(unary ? 2 : 3) ||
+          args[0].ValueKind != ProcValue::Kind::Block) {
+        error(DiagnosticID::err_builder, location,
+              {("'" + operation.Name +
+                "' expects a block, operands, and an optional name")
+                   .str()});
+        return result;
+      }
+      semir::BlockId block = blockArg(0);
+      semir::ValueId lhs = valueArg(1);
+      llvm::SmallVector<semir::ValueId, 2> operands{lhs};
+      size_t next = 2;
+      if (!unary) {
+        operands.push_back(valueArg(2));
+        next = 3;
+      }
+      uint16_t flags = trailingFlags(next);
+      if (flags)
+        ++next;
+      llvm::StringRef name = trailingName(next);
+      semir::TypeId type = Module.Values.get(lhs).Type;
+      return emitProcInstruction(block, operation.Op, type, operands, location,
+                                 flags, 0, 0, 0, 0, 0, 0, 0, 0, name);
+    }
   }
 
-  error(DiagnosticID::err_builder, cursor.getIndex(),
+  if (callee == "@pllvm.icmp" || callee == "@pllvm.fcmp") {
+    if (!require(3) || args[0].ValueKind != ProcValue::Kind::Block) {
+      error(DiagnosticID::err_builder, location,
+            {"comparison expects a block, predicate, and operands"});
+      return result;
+    }
+    uint16_t predicate = 0;
+    if (args[1].ValueKind == ProcValue::Kind::Integer)
+      predicate = static_cast<uint16_t>(procInt(args[1]));
+    else
+      predicate = static_cast<uint16_t>(getPredicate(args[1].Text));
+    semir::ValueId lhs = valueArg(2);
+    semir::ValueId rhs = args.size() > 3 ? valueArg(3) : semir::ValueId();
+    llvm::SmallVector<semir::ValueId, 2> operands{lhs};
+    if (rhs.isValid())
+      operands.push_back(rhs);
+    uint16_t flags = args.size() > 4 ? trailingFlags(4) : 0;
+    llvm::StringRef name = args.size() > (flags ? 5u : 4u)
+                               ? trailingName(flags ? 5 : 4)
+                               : llvm::StringRef();
+    semir::TypeId resultType = Module.Types.addInteger(1);
+    return emitProcInstruction(blockArg(0),
+                               callee == "@pllvm.icmp" ? semir::Opcode::ICmp
+                                                       : semir::Opcode::FCmp,
+                               resultType, operands, location, flags, 0,
+                               predicate, 0, 0, 0, 0, 0, 0, name);
+  }
+
+  if (callee == "@pllvm.select") {
+    if (!require(4) || args[0].ValueKind != ProcValue::Kind::Block) {
+      error(DiagnosticID::err_builder, location,
+            {"select expects a block, condition, and two values"});
+      return result;
+    }
+    semir::ValueId condition = valueArg(1);
+    semir::ValueId trueValue = valueArg(2);
+    semir::ValueId falseValue =
+        args.size() > 3 ? valueArg(3) : semir::ValueId();
+    llvm::SmallVector<semir::ValueId, 3> operands{condition, trueValue};
+    if (falseValue.isValid())
+      operands.push_back(falseValue);
+    uint16_t flags = trailingFlags(4);
+    return emitProcInstruction(blockArg(0), semir::Opcode::Select,
+                               Module.Values.get(trueValue).Type, operands,
+                               location, flags, 0, 0, 0, 0, 0, 0, 0, 0,
+                               trailingName(flags ? 5 : 4));
+  }
+
+  if (callee == "@pllvm.phi") {
+    if (!require(3) || args[0].ValueKind != ProcValue::Kind::Block ||
+        args[1].ValueKind != ProcValue::Kind::Type) {
+      error(DiagnosticID::err_builder, location,
+            {"phi expects a block, type, and incoming pairs"});
+      return result;
+    }
+    llvm::SmallVector<semir::ValueId, 4> operands;
+    for (size_t index = 2; index + 1 < args.size(); index += 2) {
+      operands.push_back(valueArg(index));
+      operands.push_back(valueArg(index + 1));
+    }
+    return emitProcInstruction(blockArg(0), semir::Opcode::Phi, typeArg(1),
+                               operands, location);
+  }
+
+  if (callee == "@pllvm.ret") {
+    if (!require(1) || args[0].ValueKind != ProcValue::Kind::Block) {
+      error(DiagnosticID::err_builder, location, {"ret expects a block"});
+      return result;
+    }
+    llvm::SmallVector<semir::ValueId, 1> operands;
+    if (args.size() > 1) {
+      semir::TypeId returnType;
+      semir::FunctionId parent = Module.Blocks.get(blockArg(0)).Parent;
+      if (parent.isValid()) {
+        semir::TypeId functionType =
+            Module.Functions[parent.getRawEncoding()].Type;
+        if (functionType.isValid() &&
+            Module.Types.get(functionType).Kind == semir::TypeKind::Function)
+          returnType = semir::TypeId(Module.Types.get(functionType).Data0);
+      }
+      semir::ValueId operand = coerceValue(1, returnType);
+      if (operand.isValid())
+        operands.push_back(operand);
+    }
+    return emitProcInstruction(blockArg(0), semir::Opcode::Ret, Module.VoidType,
+                               operands, location);
+  }
+
+  if (callee == "@pllvm.br") {
+    if (!require(2) || args[0].ValueKind != ProcValue::Kind::Block ||
+        args[1].ValueKind != ProcValue::Kind::Block) {
+      error(DiagnosticID::err_builder, location,
+            {"br expects a block and a target block"});
+      return result;
+    }
+    return emitProcInstruction(blockArg(0), semir::Opcode::Br, Module.VoidType,
+                               {valueArg(1)}, location);
+  }
+
+  if (callee == "@pllvm.cond_br") {
+    if (!require(4) || args[0].ValueKind != ProcValue::Kind::Block ||
+        args[2].ValueKind != ProcValue::Kind::Block ||
+        args[3].ValueKind != ProcValue::Kind::Block) {
+      error(DiagnosticID::err_builder, location,
+            {"cond_br expects a block, condition, and two target blocks"});
+      return result;
+    }
+    semir::TypeId conditionType = Module.Types.addInteger(1);
+    semir::ValueId condition = coerceValue(1, conditionType);
+    if (!condition.isValid()) {
+      error(DiagnosticID::err_builder, location,
+            {"cond_br condition is not a value"});
+      return result;
+    }
+    return emitProcInstruction(blockArg(0), semir::Opcode::Br, Module.VoidType,
+                               {condition, valueArg(2), valueArg(3)}, location,
+                               0, 0, 0, 1);
+  }
+
+  if (callee == "@pllvm.switch") {
+    if (!require(3) || args[0].ValueKind != ProcValue::Kind::Block ||
+        args[1].ValueKind != ProcValue::Kind::Value ||
+        args[2].ValueKind != ProcValue::Kind::Block) {
+      error(DiagnosticID::err_builder, location,
+            {"switch expects a block, condition, default block, and cases"});
+      return result;
+    }
+    semir::ValueId condition =
+        args[1].ValueKind == ProcValue::Kind::Value
+            ? valueArg(1)
+            : coerceValue(
+                  1, Module.Types.addInteger(args[1].Integer.getBitWidth()));
+    llvm::SmallVector<semir::ValueId, 6> operands{condition, valueArg(2)};
+    uint32_t caseCount = 0;
+    for (size_t index = 3; index + 1 < args.size(); index += 2) {
+      operands.push_back(valueArg(index));
+      operands.push_back(valueArg(index + 1));
+      ++caseCount;
+    }
+    return emitProcInstruction(blockArg(0), semir::Opcode::Switch,
+                               Module.VoidType, operands, location, 0, 0, 0,
+                               caseCount);
+  }
+
+  if (callee == "@pllvm.indirectbr") {
+    if (!require(2) || args[0].ValueKind != ProcValue::Kind::Block ||
+        args[1].ValueKind != ProcValue::Kind::Value) {
+      error(DiagnosticID::err_builder, location,
+            {"indirectbr expects a block, address, and targets"});
+      return result;
+    }
+    llvm::SmallVector<semir::ValueId, 4> operands{valueArg(1)};
+    for (size_t index = 2; index < args.size(); ++index)
+      operands.push_back(valueArg(index));
+    return emitProcInstruction(blockArg(0), semir::Opcode::IndirectBr,
+                               Module.VoidType, operands, location);
+  }
+
+  if (callee == "@pllvm.unreachable") {
+    if (!require(1) || args[0].ValueKind != ProcValue::Kind::Block)
+      return result;
+    return emitProcInstruction(blockArg(0), semir::Opcode::Unreachable,
+                               Module.VoidType, {}, location);
+  }
+
+  if (callee == "@pllvm.alloca") {
+    if (!require(2) || args[0].ValueKind != ProcValue::Kind::Block ||
+        args[1].ValueKind != ProcValue::Kind::Type) {
+      error(DiagnosticID::err_builder, location,
+            {"alloca expects a block and an allocated type"});
+      return result;
+    }
+    semir::TypeId allocated = typeArg(1);
+    unsigned addressSpace =
+        args.size() > 3 && args[3].ValueKind == ProcValue::Kind::Integer
+            ? static_cast<unsigned>(procInt(args[3]))
+            : 0;
+    semir::TypeId pointerType =
+        Module.Types.addPointer(allocated, addressSpace);
+    llvm::SmallVector<semir::ValueId, 1> operands;
+    if (args.size() > 2 && args[2].ValueKind == ProcValue::Kind::Value)
+      operands.push_back(valueArg(2));
+    uint16_t flags = args.size() > 4 ? trailingFlags(4) : 0;
+    uint32_t alignment =
+        args.size() > 5 ? static_cast<uint32_t>(procInt(args[5])) : 0;
+    return emitProcInstruction(blockArg(0), semir::Opcode::Alloca, pointerType,
+                               operands, location, flags, alignment, 0,
+                               allocated.getRawEncoding());
+  }
+
+  if (callee == "@pllvm.load") {
+    if (!require(3) || args[0].ValueKind != ProcValue::Kind::Block ||
+        args[1].ValueKind != ProcValue::Kind::Type ||
+        args[2].ValueKind != ProcValue::Kind::Value) {
+      error(DiagnosticID::err_builder, location,
+            {"load expects a block, loaded type, and pointer"});
+      return result;
+    }
+    uint16_t flags = args.size() > 3 ? trailingFlags(3) : 0;
+    uint32_t alignment =
+        args.size() > 4 ? static_cast<uint32_t>(procInt(args[4])) : 0;
+    uint16_t ordering =
+        args.size() > 5 ? static_cast<uint16_t>(procInt(args[5])) : 7;
+    uint32_t scope = args.size() > 6 ? static_cast<uint32_t>(procInt(args[6]))
+                                     : semir::NameId::Invalid;
+    return emitProcInstruction(blockArg(0), semir::Opcode::Load, typeArg(1),
+                               {valueArg(2)}, location, flags, alignment,
+                               ordering, 0, scope);
+  }
+
+  if (callee == "@pllvm.store") {
+    if (!require(3) || args[0].ValueKind != ProcValue::Kind::Block ||
+        args[1].ValueKind != ProcValue::Kind::Value ||
+        args[2].ValueKind != ProcValue::Kind::Value) {
+      error(DiagnosticID::err_builder, location,
+            {"store expects a block, value, and pointer"});
+      return result;
+    }
+    uint16_t flags = args.size() > 3 ? trailingFlags(3) : 0;
+    uint32_t alignment =
+        args.size() > 4 ? static_cast<uint32_t>(procInt(args[4])) : 0;
+    uint16_t ordering =
+        args.size() > 5 ? static_cast<uint16_t>(procInt(args[5])) : 7;
+    uint32_t scope = args.size() > 6 ? static_cast<uint32_t>(procInt(args[6]))
+                                     : semir::NameId::Invalid;
+    return emitProcInstruction(blockArg(0), semir::Opcode::Store,
+                               Module.VoidType, {valueArg(1), valueArg(2)},
+                               location, flags, alignment, ordering, 0, scope);
+  }
+
+  if (callee == "@pllvm.getelementptr" || callee == "@pllvm.gep") {
+    if (!require(3) || args[0].ValueKind != ProcValue::Kind::Block ||
+        args[1].ValueKind != ProcValue::Kind::Type ||
+        args[2].ValueKind != ProcValue::Kind::Value) {
+      error(DiagnosticID::err_builder, location,
+            {"gep expects a block, source type, pointer, and indices"});
+      return result;
+    }
+    llvm::SmallVector<semir::ValueId, 4> operands{valueArg(2)};
+    size_t index = 3;
+    for (; index < args.size(); ++index) {
+      if (args[index].ValueKind != ProcValue::Kind::Value)
+        break;
+      operands.push_back(valueArg(index));
+    }
+    uint16_t flags = trailingFlags(index);
+    if (flags)
+      ++index;
+    llvm::StringRef name = trailingName(index);
+    semir::TypeId source = typeArg(1);
+    semir::TypeId resultType = Module.Types.addPointer(source, 0);
+    return emitProcInstruction(blockArg(0), semir::Opcode::GetElementPtr,
+                               resultType, operands, location, flags, 0, 0,
+                               source.getRawEncoding(), 0, 0, 0, 0, 0, name);
+  }
+
+  {
+    struct CastOperation {
+      llvm::StringRef Name;
+      semir::Opcode Op;
+    };
+    static const CastOperation casts[] = {
+        {"zext", semir::Opcode::ZExt},
+        {"sext", semir::Opcode::SExt},
+        {"trunc", semir::Opcode::Trunc},
+        {"bitcast", semir::Opcode::BitCast},
+        {"fptrunc", semir::Opcode::FPTrunc},
+        {"fpext", semir::Opcode::FPExt},
+        {"ptrtoint", semir::Opcode::PtrToInt},
+        {"ptrtoaddr", semir::Opcode::PtrToAddr},
+        {"inttoptr", semir::Opcode::IntToPtr},
+        {"addrspacecast", semir::Opcode::AddrSpaceCast},
+        {"fptosi", semir::Opcode::FPToSI},
+        {"fptoui", semir::Opcode::FPToUI},
+        {"sitofp", semir::Opcode::SIToFP},
+        {"uitofp", semir::Opcode::UIToFP},
+    };
+    for (const CastOperation &cast : casts) {
+      if (callee != ("@pllvm." + cast.Name).str())
+        continue;
+      if (!require(3) || args[0].ValueKind != ProcValue::Kind::Block ||
+          args[1].ValueKind != ProcValue::Kind::Value ||
+          args[2].ValueKind != ProcValue::Kind::Type) {
+        error(DiagnosticID::err_builder, location,
+              {("'" + cast.Name + "' expects a block, value, and target type")
+                   .str()});
+        return result;
+      }
+      return emitProcInstruction(blockArg(0), cast.Op, typeArg(2),
+                                 {valueArg(1)}, location, 0, 0, 0, 0, 0, 0, 0,
+                                 0, 0, trailingName(3));
+    }
+  }
+
+  if (callee == "@pllvm.call" || callee == "@pllvm.invoke" ||
+      callee == "@pllvm.callbr") {
+    if (!require(3) || args[0].ValueKind != ProcValue::Kind::Block ||
+        args[1].ValueKind != ProcValue::Kind::Value ||
+        args[2].ValueKind != ProcValue::Kind::Type) {
+      error(DiagnosticID::err_builder, location,
+            {"call expects a block, callee, and return type"});
+      return result;
+    }
+    semir::ValueId calleeValue = valueArg(1);
+    semir::TypeId returnType = typeArg(2);
+    llvm::SmallVector<semir::ValueId, 4> operands{calleeValue};
+    size_t index = 3;
+    for (; index < args.size(); ++index) {
+      if (args[index].ValueKind != ProcValue::Kind::Value)
+        break;
+      operands.push_back(valueArg(index));
+    }
+    uint32_t argumentCount = static_cast<uint32_t>(operands.size() - 1);
+    llvm::SmallVector<semir::TypeId, 0> parameterTypes;
+    for (size_t i = 1; i < operands.size(); ++i)
+      parameterTypes.push_back(Module.Values.get(operands[i]).Type);
+    semir::TypeId functionType =
+        Module.Types.addFunction(returnType, parameterTypes, false);
+    uint16_t flags = args.size() > index ? trailingFlags(index) : 0;
+    if (flags)
+      ++index;
+    uint16_t callingConv =
+        args.size() > index ? static_cast<uint16_t>(procInt(args[index])) : 0;
+    if (args.size() > index &&
+        args[index].ValueKind == ProcValue::Kind::Integer)
+      ++index;
+    llvm::StringRef name = trailingName(index);
+    semir::Opcode opcode =
+        callee == "@pllvm.call"
+            ? semir::Opcode::Call
+            : (callee == "@pllvm.invoke" ? semir::Opcode::Invoke
+                                         : semir::Opcode::CallBr);
+    if (opcode != semir::Opcode::Call) {
+      // Invoke and callbr append destination blocks.
+      while (index < args.size()) {
+        if (args[index].ValueKind == ProcValue::Kind::Block)
+          operands.push_back(valueArg(index));
+        ++index;
+      }
+    }
+    return emitProcInstruction(blockArg(0), opcode, returnType, operands,
+                               location, flags, 0, 0,
+                               functionType.getRawEncoding(), argumentCount, 0,
+                               0, callingConv, 0, name);
+  }
+
+  if (callee == "@pllvm.freeze") {
+    if (!require(2) || args[0].ValueKind != ProcValue::Kind::Block ||
+        args[1].ValueKind != ProcValue::Kind::Value)
+      return result;
+    return emitProcInstruction(blockArg(0), semir::Opcode::Freeze,
+                               Module.Values.get(valueArg(1)).Type,
+                               {valueArg(1)}, location);
+  }
+
+  if (callee == "@pllvm.extractvalue" || callee == "@pllvm.insertvalue" ||
+      callee == "@pllvm.extractelement" || callee == "@pllvm.insertelement" ||
+      callee == "@pllvm.shufflevector") {
+    bool insert =
+        callee == "@pllvm.insertvalue" || callee == "@pllvm.insertelement";
+    bool shuffle = callee == "@pllvm.shufflevector";
+    size_t needed = shuffle ? 4 : (insert ? 3 : 2);
+    if (!require(needed) || args[0].ValueKind != ProcValue::Kind::Block)
+      return result;
+    llvm::SmallVector<semir::ValueId, 4> operands;
+    size_t index = 1;
+    if (callee == "@pllvm.extractvalue" || callee == "@pllvm.insertvalue") {
+      operands.push_back(valueArg(index++));
+      if (insert)
+        operands.push_back(valueArg(index++));
+      llvm::SmallVector<unsigned, 0> indices;
+      while (index < args.size() &&
+             args[index].ValueKind == ProcValue::Kind::Integer) {
+        indices.push_back(static_cast<unsigned>(procInt(args[index])));
+        ++index;
+      }
+      semir::TypeId resultType = Module.Values.get(operands[0]).Type;
+      if (callee == "@pllvm.extractvalue") {
+        for (unsigned position : indices) {
+          const semir::Type &type = Module.Types.get(resultType);
+          if (type.Kind == semir::TypeKind::Struct) {
+            llvm::ArrayRef<semir::TypeId> fields =
+                Module.Types.getTypeList(type.Data0, type.Data1);
+            if (position < fields.size())
+              resultType = fields[position];
+          } else if (type.Kind == semir::TypeKind::Array ||
+                     type.Kind == semir::TypeKind::Vector) {
+            resultType = semir::TypeId(type.Data0);
+          }
+        }
+      } else {
+        resultType = Module.Values.get(operands[0]).Type;
+      }
+      ProcValue emitted = emitProcInstruction(blockArg(0),
+                                              callee == "@pllvm.extractvalue"
+                                                  ? semir::Opcode::ExtractValue
+                                                  : semir::Opcode::InsertValue,
+                                              resultType, operands, location);
+      if (emitted.ValueKind == ProcValue::Kind::Value && !indices.empty()) {
+        semir::Value &value = Module.Values.get(
+            semir::ValueId(static_cast<uint32_t>(emitted.ID)));
+        if (value.Kind == semir::ValueKind::Instruction) {
+          semir::InstId inst(value.Data);
+          Module.Insts.setIndices(inst, indices);
+          Module.Insts.getExtra(inst).Extra0 = indices[0];
+        }
+      }
+      return emitted;
+    }
+    operands.push_back(valueArg(index++));
+    if (shuffle) {
+      operands.push_back(valueArg(index++));
+      operands.push_back(valueArg(index++));
+      semir::TypeId first = Module.Values.get(operands[0]).Type;
+      semir::TypeId mask = Module.Values.get(operands[2]).Type;
+      semir::TypeId element(Module.Types.get(first).Data0);
+      semir::TypeId resultType =
+          Module.Types.addVector(element, Module.Types.get(mask).Data1, false);
+      return emitProcInstruction(blockArg(0), semir::Opcode::ShuffleVector,
+                                 resultType, operands, location);
+    }
+    operands.push_back(valueArg(index++));
+    if (insert)
+      operands.push_back(valueArg(index++));
+    semir::TypeId vectorType = Module.Values.get(operands[0]).Type;
+    semir::TypeId resultType =
+        insert ? vectorType
+        : Module.Types.get(vectorType).Kind == semir::TypeKind::Vector
+            ? semir::TypeId(Module.Types.get(vectorType).Data0)
+            : vectorType;
+    return emitProcInstruction(blockArg(0),
+                               insert ? semir::Opcode::InsertElement
+                                      : semir::Opcode::ExtractElement,
+                               resultType, operands, location);
+  }
+
+  if (callee == "@pllvm.va_arg") {
+    if (!require(2) || args[0].ValueKind != ProcValue::Kind::Block)
+      return result;
+    return emitProcInstruction(blockArg(0), semir::Opcode::VAArg, typeArg(2),
+                               {valueArg(1)}, location);
+  }
+
+  if (callee == "@pllvm.resume") {
+    if (!require(2) || args[0].ValueKind != ProcValue::Kind::Block)
+      return result;
+    return emitProcInstruction(blockArg(0), semir::Opcode::Resume,
+                               Module.VoidType, {valueArg(1)}, location);
+  }
+
+  if (callee == "@pllvm.instruction") {
+    if (!require(4) || args[1].ValueKind != ProcValue::Kind::Block ||
+        args[3].ValueKind != ProcValue::Kind::Type) {
+      error(
+          DiagnosticID::err_builder, location,
+          {"instruction expects an opcode, block, operands, and result type"});
+      return result;
+    }
+    semir::Opcode opcode = parseOpcode(args[0].Text);
+    if (opcode == semir::Opcode::Unreachable && args[0].Text != "unreachable") {
+      error(DiagnosticID::err_builder, location,
+            {"unknown opcode '" + args[0].Text + "'"});
+      return result;
+    }
+    llvm::SmallVector<semir::ValueId, 4> operands;
+    if (args[2].ValueKind == ProcValue::Kind::List)
+      for (uint64_t id : args[2].Elements)
+        operands.push_back(semir::ValueId(static_cast<uint32_t>(id)));
+    llvm::SmallVector<unsigned, 0> indices;
+    if (args.size() > 4 && args[4].ValueKind == ProcValue::Kind::List)
+      for (uint64_t id : args[4].Elements)
+        indices.push_back(static_cast<unsigned>(id));
+    uint16_t flags =
+        args.size() > 5 ? static_cast<uint16_t>(procInt(args[5])) : 0;
+    uint16_t predicate =
+        args.size() > 6 ? static_cast<uint16_t>(procInt(args[6])) : 0;
+    uint32_t alignment =
+        args.size() > 7 ? static_cast<uint32_t>(procInt(args[7])) : 0;
+    uint32_t extra0 =
+        args.size() > 8 ? static_cast<uint32_t>(procInt(args[8])) : 0;
+    uint32_t extra1 =
+        args.size() > 9 ? static_cast<uint32_t>(procInt(args[9])) : 0;
+    uint32_t extra2 =
+        args.size() > 10 ? static_cast<uint32_t>(procInt(args[10])) : 0;
+    llvm::StringRef name = args.size() > 11 ? stringArg(11) : llvm::StringRef();
+    uint16_t fastMath =
+        args.size() > 12 ? static_cast<uint16_t>(procInt(args[12])) : 0;
+    ProcValue emitted = emitProcInstruction(
+        blockArg(1), opcode, typeArg(3), operands, location, flags, alignment,
+        predicate, extra0, extra1, extra2, 0, 0, fastMath, name);
+    if (emitted.ValueKind == ProcValue::Kind::Value && !indices.empty()) {
+      semir::Value &value =
+          Module.Values.get(semir::ValueId(static_cast<uint32_t>(emitted.ID)));
+      if (value.Kind == semir::ValueKind::Instruction) {
+        semir::InstId inst(value.Data);
+        Module.Insts.setIndices(inst, indices);
+        Module.Insts.getExtra(inst).Extra0 = indices.empty() ? 0 : indices[0];
+      }
+    }
+    return emitted;
+  }
+
+  error(DiagnosticID::err_builder, location,
         {"unknown builder intrinsic '" + callee.str() + "'"});
   return result;
 }
@@ -6239,105 +7277,198 @@ void Sema::Impl::executeProcMacro(llvm::StringRef name, Cursor &invocation,
     return;
   }
   const ProcMacroDef &definition = macroIt->second;
-  llvm::SmallVector<ProcValue, 4> arguments;
+  auto parsedParameters = meta::parseParameters(
+      *definition.Tokens, definition.ParamsBegin, definition.ParamsEnd, false);
+  if (!parsedParameters) {
+    error(DiagnosticID::err_macro_invalid, location,
+          {llvm::toString(parsedParameters.takeError())});
+    return;
+  }
+  const llvm::SmallVector<meta::Parameter, 0> &parameters = *parsedParameters;
   if (!invocation.consume(TokenKind::LParen)) {
     error(DiagnosticID::err_macro_invalid, location,
           {"expected '(' after proc macro name"});
     return;
   }
+  llvm::SmallVector<meta::Value, 4> arguments;
+  size_t parameterIndex = 0;
   while (!invocation.atEnd() && !invocation.at(TokenKind::RParen)) {
-    arguments.push_back(evalProcArg(invocation));
+    if (parameterIndex >= parameters.size()) {
+      error(DiagnosticID::err_macro_invalid, location,
+            {"proc macro argument count mismatch"});
+      return;
+    }
+    const meta::Parameter &parameter = parameters[parameterIndex++];
+    switch (parameter.ParamKind) {
+    case meta::Parameter::Kind::Type: {
+      invocation.consumeKeyword("type");
+      TokenIndex begin = invocation.getIndex();
+      semir::TypeId type = parseType(invocation);
+      TokenIndex end = invocation.previousIndex();
+      arguments.push_back(procSpanValue(meta::ValueKind::Type,
+                                        type.getRawEncoding(), begin, end));
+      break;
+    }
+    case meta::Parameter::Kind::Symbol: {
+      invocation.consumeKeyword("symbol");
+      meta::Value value;
+      value.Kind = meta::ValueKind::Symbol;
+      if (invocation.at(TokenKind::GlobalName) ||
+          invocation.at(TokenKind::LocalName)) {
+        value.Text = stripSigil(invocation.spelling());
+        invocation.advance();
+      } else {
+        error(DiagnosticID::err_macro_invalid, invocation.getIndex(),
+              {"proc macro argument expects a symbol"});
+      }
+      arguments.push_back(std::move(value));
+      break;
+    }
+    case meta::Parameter::Kind::Integer: {
+      invocation.consumeKeyword("value");
+      if (invocation.at(TokenKind::Identifier) &&
+          isTypeKeyword(invocation.spelling()))
+        (void)parseType(invocation);
+      bool negative = false;
+      if (invocation.at(TokenKind::Minus)) {
+        negative = true;
+        invocation.advance();
+      }
+      if (!invocation.at(TokenKind::Integer)) {
+        error(DiagnosticID::err_macro_invalid, invocation.getIndex(),
+              {"proc macro argument expects an integer"});
+        break;
+      }
+      llvm::StringRef text = invocation.spelling();
+      unsigned radix = 10;
+      if (text.starts_with("0x") || text.starts_with("0X")) {
+        text = text.drop_front(2);
+        radix = 16;
+      }
+      unsigned bits = parameter.Bits ? parameter.Bits : 64;
+      llvm::APInt value(bits, text, radix);
+      if (negative)
+        value = -value;
+      invocation.advance();
+      arguments.push_back(meta::Value::integer(std::move(value)));
+      break;
+    }
+    case meta::Parameter::Kind::Float: {
+      invocation.consumeKeyword("value");
+      if (invocation.at(TokenKind::Identifier) &&
+          isTypeKeyword(invocation.spelling()))
+        (void)parseType(invocation);
+      bool negative = false;
+      if (invocation.at(TokenKind::Minus)) {
+        negative = true;
+        invocation.advance();
+      }
+      if (!invocation.at(TokenKind::Float) &&
+          !invocation.at(TokenKind::Integer)) {
+        error(DiagnosticID::err_macro_invalid, invocation.getIndex(),
+              {"proc macro argument expects a floating-point value"});
+        break;
+      }
+      llvm::APFloat value(llvm::APFloat::IEEEdouble());
+      auto status = value.convertFromString(invocation.spelling(),
+                                            llvm::APFloat::rmNearestTiesToEven);
+      if (!status) {
+        llvm::consumeError(status.takeError());
+        error(DiagnosticID::err_macro_invalid, invocation.getIndex(),
+              {"invalid floating-point proc macro argument"});
+        break;
+      }
+      if (negative)
+        value.changeSign();
+      invocation.advance();
+      arguments.push_back(meta::Value::floating(std::move(value)));
+      break;
+    }
+    case meta::Parameter::Kind::Code: {
+      invocation.consumeKeyword("code");
+      if (!invocation.at(TokenKind::LBrace)) {
+        error(DiagnosticID::err_macro_invalid, invocation.getIndex(),
+              {"proc macro argument expects a code block"});
+        break;
+      }
+      uint32_t open = invocation.getIndex().getRawEncoding();
+      unsigned depth = 0;
+      uint32_t close = open;
+      for (; close < definition.Tokens->size(); ++close) {
+        TokenKind kind = this->syntax().Tokens.getToken(TokenIndex(close)).Kind;
+        if (kind == TokenKind::LBrace)
+          ++depth;
+        else if (kind == TokenKind::RBrace && --depth == 0)
+          break;
+      }
+      TokenIndex begin(open + 1);
+      TokenIndex end(close == open ? open : close - 1);
+      auto fragment = std::make_shared<meta::CodeFragment>();
+      for (uint32_t i = begin.getRawEncoding();
+           i <= end.getRawEncoding() && i < this->syntax().Tokens.size(); ++i) {
+        meta::CodeFragment::Piece piece;
+        piece.Tok = this->syntax().Tokens.getToken(TokenIndex(i));
+        piece.Spelling = this->syntax().Tokens.getSpelling(TokenIndex(i)).str();
+        piece.Line = this->syntax().Tokens.getLine(TokenIndex(i));
+        fragment->Pieces.push_back(std::move(piece));
+      }
+      while (!invocation.atEnd() &&
+             invocation.getIndex().getRawEncoding() <= close)
+        invocation.advance();
+      arguments.push_back(meta::Value::code(std::move(fragment)));
+      break;
+    }
+    case meta::Parameter::Kind::String: {
+      invocation.consumeKeyword("value");
+      if (invocation.at(TokenKind::String) ||
+          invocation.at(TokenKind::CString)) {
+        arguments.push_back(meta::Value::text(meta::ValueKind::String,
+                                              unquote(invocation.spelling())));
+        invocation.advance();
+      } else {
+        error(DiagnosticID::err_macro_invalid, invocation.getIndex(),
+              {"proc macro argument expects a string"});
+      }
+      break;
+    }
+    case meta::Parameter::Kind::Value:
+    case meta::Parameter::Kind::Handle:
+    case meta::Parameter::Kind::List:
+    case meta::Parameter::Kind::SSAContainer: {
+      invocation.consumeKeyword("value");
+      arguments.push_back(toMetaValue(evalProcArg(invocation)));
+      break;
+    }
+    }
     if (!invocation.consume(TokenKind::Comma))
       break;
   }
   invocation.consume(TokenKind::RParen);
-
-  Cursor params(*definition.Tokens, definition.ParamsBegin,
-                definition.ParamsEnd);
-  llvm::SmallVector<ProcMacroParam, 4> parameters;
-  while (!params.atEnd()) {
-    ProcMacroParam parameter;
-    if (params.at(TokenKind::Identifier)) {
-      parameter.MetaType = params.spelling().str();
-      params.advance();
-    }
-    if (params.at(TokenKind::MetaName)) {
-      parameter.Name = stripSigil(params.spelling());
-      params.advance();
-    }
-    parameters.push_back(std::move(parameter));
-    if (!params.consume(TokenKind::Comma))
-      break;
-  }
-  if (parameters.size() != arguments.size()) {
+  if (parameterIndex != parameters.size()) {
     error(DiagnosticID::err_macro_invalid, location,
           {"proc macro argument count mismatch"});
     return;
   }
 
-  NamedValues.clear();
-  NamedBlocks.clear();
-  for (size_t i = 0; i != parameters.size(); ++i) {
-    if (!parameters[i].Name.empty()) {
-      semir::ValueId value =
-          Module.Values.add(semir::ValueKind::Constant, Module.VoidType, 0);
-      // Store proc values in a separate table keyed by name.
-      NamedValues[parameters[i].Name] = value;
-      ProcValueHandles[parameters[i].Name] = arguments[i];
-    }
-  }
-  (void)currentBlock;
+  meta::FunctionDefinition function;
+  function.Name = name.str();
+  function.Tokens = definition.Tokens;
+  function.Parameters = parameters;
+  function.BodyOpen = definition.BodyOpen;
+  function.BodyClose = definition.BodyClose;
+  function.ReturnKind = meta::ValueKind::Void;
 
-  Cursor body(*definition.Tokens,
-              TokenIndex(definition.BodyOpen.getRawEncoding() + 1),
-              definition.BodyClose);
-  while (!body.atEnd()) {
-    std::string resultName;
-    if ((body.at(TokenKind::MetaName) || body.at(TokenKind::LocalName)) &&
-        body.peek(1).Kind == TokenKind::Equal) {
-      resultName = stripSigil(body.spelling());
-      body.advance(2);
-    }
-    if (body.atKeyword("ret")) {
-      body.advance();
-      if (body.atKeyword("void"))
-        body.advance();
-      break;
-    }
-    if (body.atKeyword("call")) {
-      body.advance();
-      // Skip the meta return type.
-      if ((body.at(TokenKind::Identifier) && isTypeKeyword(body.spelling())) ||
-          body.atKeyword("module") || body.atKeyword("function") ||
-          body.atKeyword("global") || body.atKeyword("block") ||
-          body.atKeyword("value") || body.atKeyword("type") ||
-          body.atKeyword("attribute") || body.atKeyword("metadata") ||
-          body.atKeyword("file") || body.atKeyword("debug") ||
-          body.atKeyword("compile_unit") || body.atKeyword("subprogram")) {
-        if (body.at(TokenKind::Identifier) && isTypeKeyword(body.spelling()))
-          (void)parseType(body);
-        else
-          body.advance();
-      }
-      if (!body.at(TokenKind::GlobalName)) {
-        error(DiagnosticID::err_expected_global, body.getIndex());
-        break;
-      }
-      std::string callee = body.spelling().str();
-      uint32_t callLine = definition.Tokens->getLine(body.getIndex());
-      body.advance();
-      ProcValue value = evalProcCall(callee, body);
-      if (!resultName.empty())
-        ProcValueHandles[resultName] = value;
-      // Skip trailing attributes or metadata attached to this line.
-      while (!body.atEnd() &&
-             definition.Tokens->getLine(body.getIndex()) == callLine)
-        body.advance();
-      continue;
-    }
-    body.advance();
+  semir::BlockId savedBlock = ActiveProcBlock;
+  ActiveProcBlock = currentBlock;
+  CompileTimeRuntime runtime(*this, true);
+  meta::Engine engine(runtime, Diagnostics);
+  auto result = engine.execute(function, arguments);
+  ActiveProcBlock = savedBlock;
+  if (!result) {
+    error(DiagnosticID::err_macro_invalid, location,
+          {llvm::toString(result.takeError())});
+    return;
   }
-  ProcValueHandles.clear();
 }
 
 void Sema::Impl::parseMetaFunction(NodeId node) {
@@ -6615,25 +7746,25 @@ Sema::Impl::evaluateMetaFunctionJIT(const MetaFunctionDef &definition) {
 }
 
 std::optional<llvm::APInt>
-Sema::Impl::evaluateMetaFunction(llvm::StringRef name, TokenIndex location) {
-  auto cached = MetaFunctionCache.find(name);
-  if (cached != MetaFunctionCache.end())
-    return cached->second;
-  auto definitionIt = MetaFunctions.find(name);
-  if (definitionIt == MetaFunctions.end())
-    return std::nullopt;
-  if (auto jitValue = evaluateMetaFunctionJIT(definitionIt->second)) {
-    MetaFunctionCache[name] = *jitValue;
-    return jitValue;
-  }
-  auto value = getMetaInterpreter().evaluate(name);
+Sema::Impl::evaluateMetaFunction(llvm::StringRef name,
+                                 llvm::ArrayRef<llvm::APInt> args,
+                                 TokenIndex location) {
+  llvm::SmallVector<meta::Value, 4> values;
+  for (const llvm::APInt &argument : args)
+    values.push_back(meta::Value::integer(argument));
+  auto value = evaluateMetaFunctionValue(name, values, location);
   if (!value) {
     std::string message = llvm::toString(value.takeError());
     error(DiagnosticID::err_meta_type, location, {message});
     return std::nullopt;
   }
-  MetaFunctionCache[name] = *value;
-  return *value;
+  if (value->Kind == meta::ValueKind::Integer)
+    return value->Integer;
+  if (value->Kind == meta::ValueKind::Float)
+    return value->Float.bitcastToAPInt();
+  error(DiagnosticID::err_meta_type, location,
+        {"meta function '" + name.str() + "' does not return a scalar"});
+  return std::nullopt;
 }
 
 void Sema::Impl::prepareMetadata() {
@@ -8392,6 +9523,27 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &info) {
         continue;
       if (sawTerminator) {
         error(DiagnosticID::err_terminator_not_last, instruction);
+        continue;
+      }
+      TokenIndex instructionStart =
+          this->syntax().Tree.getTokenIndex(instruction);
+      if (this->syntax().Tokens.getToken(instructionStart).Kind ==
+              TokenKind::GlobalName &&
+          instructionStart.getRawEncoding() + 1 <
+              this->syntax().Tokens.size() &&
+          this->syntax()
+                  .Tokens
+                  .getToken(TokenIndex(instructionStart.getRawEncoding() + 1))
+                  .Kind == TokenKind::Exclaim) {
+        Cursor invocation(this->syntax().Tokens, instructionStart,
+                          this->syntax().Tree.getEndTokenIndex(instruction));
+        std::string macroName = stripSigil(invocation.spelling());
+        invocation.advance(2);
+        executeProcMacro(macroName, invocation, block, instructionStart);
+        const semir::Block &generated = Module.Blocks.get(block);
+        if (!generated.Insts.empty() &&
+            semir::isTerminator(Module.Insts.get(generated.Insts.back()).Kind))
+          sawTerminator = true;
         continue;
       }
       parseInstruction(instruction, info, block);

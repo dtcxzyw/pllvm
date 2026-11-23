@@ -12,6 +12,7 @@ add_custom_command(
 add_custom_target(pllvmMetaSource DEPENDS "${PLLVM_META_SOURCE_INC}")
 
 add_library(pllvmMeta STATIC
+  Engine.cpp
   Interpreter.cpp
   JIT.cpp
   MetaPackage.cpp)

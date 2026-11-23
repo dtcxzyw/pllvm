@@ -8,4 +8,4 @@ add_library(pllvmParse STATIC
   TypeParser.cpp
   SyntaxBuilder.cpp)
 target_include_directories(pllvmParse PUBLIC "${PROJECT_SOURCE_DIR}/include")
-target_link_libraries(pllvmParse PUBLIC pllvmSyntax pllvmSemIR pllvmSupport LLVM)
+target_link_libraries(pllvmParse PUBLIC pllvmSyntax pllvmSemIR pllvmSupport pllvmMeta LLVM)

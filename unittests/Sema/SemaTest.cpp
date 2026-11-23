@@ -232,8 +232,7 @@ entry:
             "add_i32");
 }
 
-TEST(Sema, PureMetaFunctionsUseJIT) {
-  meta::JIT::resetCallCount();
+TEST(Sema, PureMetaFunctionsAreEvaluated) {
   SemaResult result(R"(meta define i64 @size() {
 entry:
   %a = mul i64 4, 1024
@@ -243,6 +242,12 @@ entry:
 const $SIZE = i64 @size()
 @buffer = global [ $SIZE x i8 ] zeroinitializer
 )");
-  ASSERT_TRUE(result.module.has_value()) << "meta JIT evaluation failed";
-  EXPECT_GE(meta::JIT::getCallCount(), 1u);
+  if (!result.module)
+    result.diagnostics.print(llvm::errs());
+  ASSERT_TRUE(result.module.has_value());
+  const semir::Module &module = *result.module;
+  ASSERT_EQ(module.Globals.size(), 1u);
+  const semir::Type &type = module.Types.get(module.Globals[0].Type);
+  ASSERT_EQ(type.Kind, semir::TypeKind::Array);
+  EXPECT_EQ(type.Data1, 4112u);
 }
