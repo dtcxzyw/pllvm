@@ -1,0 +1,11 @@
+; RUN: rm -rf %t.dir && mkdir %t.dir
+; RUN: %pllvm --pgo-generate -O0 %s -o %t.dir/prog
+; RUN: env LLVM_PROFILE_FILE=%t.dir/prof.raw %t.dir/prog
+; RUN: %pllvm --pgo merge %t.dir/prof.raw -o %t.dir/merged.profdata
+; RUN: %pllvm --pgo show %t.dir/merged.profdata | %FileCheck %s
+; CHECK: Total functions: 1
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
