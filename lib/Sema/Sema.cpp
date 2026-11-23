@@ -856,6 +856,9 @@ struct Sema::Impl : codegen::CImportHooks,
   };
   llvm::StringMap<TemplateDef> Templates;
   llvm::SmallVector<std::unique_ptr<ParsedFile>, 0> ImportedFiles;
+  const ParseTree *TypeIndexTree = nullptr;
+  size_t TypeIndexSize = 0;
+  llvm::DenseMap<uint32_t, llvm::SmallVector<NodeId, 1>> TypeNodesAt;
 
   struct ProcValue {
     enum class Kind {
@@ -995,6 +998,7 @@ struct Sema::Impl : codegen::CImportHooks,
                         semir::BlockId block);
 
   semir::TypeId parseType(Cursor &cursor, unsigned depth = 0);
+  void refreshTypeIndex();
   semir::TypeId lookupNamedType(llvm::StringRef name,
                                 TokenIndex location) override;
   semir::TypeId lookupTypeBinding(llvm::StringRef name) override;
@@ -7303,7 +7307,53 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &info) {
   }
 }
 
+void Sema::Impl::refreshTypeIndex() {
+  const ParseTree &tree = this->syntax().Tree;
+  if (TypeIndexTree != &tree) {
+    TypeIndexTree = &tree;
+    TypeIndexSize = 0;
+    TypeNodesAt.clear();
+  }
+  for (size_t i = TypeIndexSize; i != tree.size(); ++i) {
+    NodeId node(static_cast<uint32_t>(i));
+    if (tree.getNodeKind(node) != NodeKind::Type)
+      continue;
+    TypeNodesAt[tree.getTokenIndex(node).getRawEncoding()].push_back(node);
+  }
+  TypeIndexSize = tree.size();
+}
+
 semir::TypeId Sema::Impl::parseType(Cursor &cursor, unsigned depth) {
+  if (&cursor.getTokens() != &this->syntax().Tokens) {
+    TypeParser parser(cursor.getTokens(), Module, *this);
+    TokenIndex next;
+    semir::TypeId type =
+        parser.parse(cursor.getIndex(), cursor.getEnd(), next, depth);
+    cursor.advanceTo(next);
+    return type;
+  }
+  refreshTypeIndex();
+  TokenIndex begin = cursor.getIndex();
+  TokenIndex end = cursor.getEnd();
+  auto found = TypeNodesAt.find(begin.getRawEncoding());
+  if (found != TypeNodesAt.end()) {
+    NodeId best;
+    uint32_t bestEnd = 0;
+    for (NodeId candidate : found->second) {
+      TokenIndex candidateEnd = this->syntax().Tree.getEndTokenIndex(candidate);
+      if (candidateEnd.getRawEncoding() > end.getRawEncoding())
+        continue;
+      if (!best.isValid() || candidateEnd.getRawEncoding() > bestEnd) {
+        best = candidate;
+        bestEnd = candidateEnd.getRawEncoding();
+      }
+    }
+    if (best.isValid()) {
+      semir::TypeId type = parseNodeType(best);
+      cursor.advanceTo(TokenIndex(bestEnd + 1));
+      return type;
+    }
+  }
   TypeParser parser(cursor.getTokens(), Module, *this);
   TokenIndex next;
   semir::TypeId type =
@@ -7474,9 +7524,14 @@ semir::TypeId Sema::Impl::parseNodeType(NodeId node) {
   }
   if (kind == TypeNodeKind::Struct) {
     llvm::SmallVector<semir::TypeId, 0> fields;
-    for (NodeId child : tree.children(node))
+    for (NodeId child : tree.children(node)) {
       if (tree.getNodeKind(child) == NodeKind::Type)
         fields.push_back(parseNodeType(child));
+      else if (tree.getNodeKind(child) == NodeKind::TypeList)
+        for (NodeId field : tree.children(child))
+          if (tree.getNodeKind(field) == NodeKind::Type)
+            fields.push_back(parseNodeType(field));
+    }
     bool packed =
         (flags & 0x100) != 0 ||
         (tokens.getToken(tree.getTokenIndex(node)).Kind == TokenKind::Less);
@@ -7486,9 +7541,7 @@ semir::TypeId Sema::Impl::parseNodeType(NodeId node) {
     semir::TypeId result = Module.VoidType;
     llvm::SmallVector<semir::TypeId, 0> params;
     bool sawResult = false;
-    for (NodeId child : tree.children(node)) {
-      if (tree.getNodeKind(child) != NodeKind::Type)
-        continue;
+    auto addParameter = [&](NodeId child) {
       semir::TypeId type = parseNodeType(child);
       if (!sawResult) {
         result = type;
@@ -7496,6 +7549,14 @@ semir::TypeId Sema::Impl::parseNodeType(NodeId node) {
       } else {
         params.push_back(type);
       }
+    };
+    for (NodeId child : tree.children(node)) {
+      if (tree.getNodeKind(child) == NodeKind::Type)
+        addParameter(child);
+      else if (tree.getNodeKind(child) == NodeKind::TypeList)
+        for (NodeId parameter : tree.children(child))
+          if (tree.getNodeKind(parameter) == NodeKind::Type)
+            addParameter(parameter);
     }
     bool varArg = false;
     for (uint32_t i = tree.getTokenIndex(node).getRawEncoding();
@@ -7504,8 +7565,10 @@ semir::TypeId Sema::Impl::parseNodeType(NodeId node) {
         varArg = true;
     return Module.Types.addFunction(result, params, varArg);
   }
-  Cursor cursor(tokens, tree.getTokenIndex(node), tree.getEndTokenIndex(node));
-  return parseType(cursor);
+  TypeParser parser(tokens, Module, *this);
+  TokenIndex next;
+  return parser.parse(tree.getTokenIndex(node), tree.getEndTokenIndex(node),
+                      next);
 }
 
 semir::ConstantId Sema::Impl::lowerConstant(NodeId node, semir::TypeId type,

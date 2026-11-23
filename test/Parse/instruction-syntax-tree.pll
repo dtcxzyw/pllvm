@@ -1,0 +1,17 @@
+; RUN: %pllvm --dump-parse-tree %s | %FileCheck %s
+
+declare void @g(i32)
+
+define i32 @f(i32 %x) {
+entry:
+  %s = add i32 %x, 1
+  call void @g(i32 %s), !pllvm.test !0
+  ret i32 %s
+}
+
+!0 = !{i32 1}
+
+; CHECK-DAG: InstructionSyntax
+; CHECK-DAG: Type
+; CHECK-DAG: Operand
+; CHECK-DAG: Metadata

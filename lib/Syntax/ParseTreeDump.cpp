@@ -43,6 +43,11 @@ void dumpParseTree(const TokenizedBuffer &tokens, const ParseTree &tree,
   if (!root.isValid())
     root = tree.getRoot();
   dumpNode(tokens, tree, root, 0, os);
+  for (size_t i = 0; i != tree.size(); ++i) {
+    NodeId node(static_cast<uint32_t>(i));
+    if (tree.getNodeKind(node) == NodeKind::InstructionSyntax)
+      dumpNode(tokens, tree, node, 0, os);
+  }
 }
 
 } // namespace pllvm

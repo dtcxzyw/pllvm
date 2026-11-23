@@ -949,6 +949,7 @@ NodeId ParserImpl::parseTypeNode(TokenIndex limit) {
         Task next;
         next.Action = Task::Action::FunctionNext;
         next.Start = task.Start;
+        next.Result = task.Result;
         next.FirstChild = end.FirstChild;
         next.ValueBase = end.ValueBase;
         tasks.push_back(next);
