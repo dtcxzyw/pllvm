@@ -388,3 +388,33 @@ def test_tree_prints_transitive_dependencies(tmp_path, monkeypatch, capsys):
     assert "app" in output
     assert "middle" in output
     assert "leaf" in output
+
+
+def test_git_cache_supports_offline_vendoring(tmp_path, monkeypatch):
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"],
+                   cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo,
+                   check=True)
+    (repo / "pllvm.toml").write_text(
+        "[package]\nname = \"cached\"\nversion = \"0.1.0\"\n"
+    )
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True,
+                   capture_output=True)
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("PLLVM_GIT_CACHE", str(cache))
+    root = tmp_path / "app"
+    root.mkdir()
+    spec = {"git": str(repo)}
+    resolved = cli.ensure_git_dependency("cached", spec, root, False)
+    assert resolved.exists()
+    assert any(cache.iterdir())
+    import shutil
+    shutil.rmtree(root / "vendor")
+    resolved = cli.ensure_git_dependency("cached", spec, root, True)
+    assert resolved.exists()

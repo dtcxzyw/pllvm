@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import shutil
@@ -242,28 +243,18 @@ def git_revision(url: str, reference: str | None) -> str:
     return result.stdout.splitlines()[0].split()[0]
 
 
+def git_cache_path(url: str) -> Path:
+    digest = hashlib.sha256(url.encode("utf-8")).hexdigest()
+    base = Path(os.environ.get("PLLVM_GIT_CACHE",
+                               Path.home() / ".cache" / "pllvm" / "git"))
+    return base / digest
+
+
 def ensure_git_dependency(name: str, spec: dict, root: Path,
                           offline: bool) -> Path:
     target = root / "vendor" / name
     subdir = spec.get("path")
     package_root = target / str(subdir) if subdir else target
-    if (target / ".git").is_dir():
-        commits = load_lock_commits(root)
-        commit = commits.get(name)
-        if commit:
-            subprocess.run(
-                ["git", "-C", str(target), "checkout", str(commit)],
-                check=True, capture_output=True)
-        return package_root
-    if offline:
-        raise SystemExit(
-            f"pllvm: dependency '{name}' is not vendored and --offline is set"
-        )
-    url = str(spec["git"])
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if target.exists():
-        shutil.rmtree(target)
-    subprocess.run(["git", "clone", url, str(target)], check=True)
     commits = load_lock_commits(root)
     reference = (
         commits.get(name)
@@ -271,9 +262,34 @@ def ensure_git_dependency(name: str, spec: dict, root: Path,
         or spec.get("tag")
         or spec.get("branch")
     )
+    if (target / ".git").is_dir():
+        if reference:
+            subprocess.run(
+                ["git", "-C", str(target), "checkout", str(reference)],
+                check=True, capture_output=True)
+        return package_root
+    url = str(spec["git"])
+    cache = git_cache_path(url)
+    if not (cache / ".git").is_dir():
+        if offline:
+            raise SystemExit(
+                f"pllvm: dependency '{name}' is not vendored or cached and "
+                "--offline is set"
+            )
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "clone", url, str(cache)], check=True)
+    elif not offline:
+        subprocess.run(["git", "-C", str(cache), "fetch", "--all"],
+                       check=True, capture_output=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        shutil.rmtree(target)
+    subprocess.run(["git", "clone", str(cache), str(target)], check=True,
+                   capture_output=True)
     if reference:
         subprocess.run(
-            ["git", "-C", str(target), "checkout", str(reference)], check=True
+            ["git", "-C", str(target), "checkout", str(reference)], check=True,
+            capture_output=True
         )
     return package_root
 
