@@ -88,10 +88,16 @@ codegen::EmissionSettings makeEmissionSettings(const Options &options) {
   else
     settings.Kind = codegen::OutputKind::Object;
   settings.OptLevel = codegen::parseOptimizationLevel(options.OptLevel);
+  settings.UseClangDriver = true;
   settings.StripDebugInfo = !options.Strip.empty() &&
                             options.Strip != "false" && options.Strip != "none";
   settings.SplitDwarf =
       options.SplitDwarf && settings.Kind == codegen::OutputKind::Object;
+  settings.PgoGenerate = options.PgoGenerate;
+  settings.PgoContextSensitive = options.PgoContextSensitive;
+  settings.PgoUse = options.PgoUse;
+  settings.PgoSample = options.PgoSample;
+  settings.DwarfVersion = options.DwarfVersion;
   return settings;
 }
 

@@ -44,6 +44,13 @@ struct EmissionSettings {
   bool SplitDwarf = false;
   /// Destination of the .dwo file. Empty derives it from the object path.
   std::string SplitDwarfOutput;
+  /// Emit object and assembly files through the clang driver.
+  bool UseClangDriver = false;
+  bool PgoGenerate = false;
+  bool PgoContextSensitive = false;
+  std::string PgoUse;
+  std::string PgoSample;
+  std::string DwarfVersion;
 };
 
 /// How linkExecutable invokes clang.

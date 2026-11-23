@@ -242,10 +242,122 @@ llvm::Error verifyModule(llvm::Module &module) {
   return makeError("invalid module: " + message);
 }
 
+llvm::Error writeModuleWithClang(llvm::Module &module, llvm::StringRef output,
+                                 const EmissionSettings &settings) {
+  auto clangOrErr = llvm::sys::findProgramByName("clang");
+  if (!clangOrErr)
+    return makeError("cannot find clang for code generation: " +
+                     clangOrErr.getError().message());
+  if (settings.StripDebugInfo)
+    llvm::StripDebugInfo(module);
+
+  llvm::SmallString<128> bitcodePath;
+  if (std::error_code error =
+          llvm::sys::fs::createTemporaryFile("pllvm", "bc", bitcodePath))
+    return llvm::createStringError(error, "cannot create temporary bitcode");
+  {
+    std::error_code error;
+    llvm::raw_fd_ostream stream(bitcodePath, error, llvm::sys::fs::OF_None);
+    if (error)
+      return llvm::createStringError(error, "cannot write '%s'",
+                                     bitcodePath.str().str().c_str());
+    llvm::WriteBitcodeToFile(module, stream);
+  }
+
+  std::string triple = settings.Target.Triple;
+  if (triple.empty())
+    triple = llvm::sys::getDefaultTargetTriple();
+  llvm::SmallVector<std::string, 16> arguments;
+  arguments.push_back(*clangOrErr);
+  arguments.push_back("-x");
+  arguments.push_back("ir");
+  arguments.push_back(bitcodePath.str().str());
+  arguments.push_back(settings.Kind == OutputKind::Assembly ? "-S" : "-c");
+  arguments.push_back("-o");
+  arguments.push_back(output.str());
+  arguments.push_back("-target");
+  arguments.push_back(triple);
+  switch (settings.OptLevel) {
+  case llvm::CodeGenOptLevel::None:
+    arguments.push_back("-O0");
+    break;
+  case llvm::CodeGenOptLevel::Less:
+    arguments.push_back("-O1");
+    break;
+  case llvm::CodeGenOptLevel::Default:
+    arguments.push_back("-O2");
+    break;
+  case llvm::CodeGenOptLevel::Aggressive:
+    arguments.push_back("-O3");
+    break;
+  }
+  if (!settings.Target.CPU.empty()) {
+    arguments.push_back("-Xclang");
+    arguments.push_back("-target-cpu");
+    arguments.push_back("-Xclang");
+    arguments.push_back(settings.Target.CPU);
+  }
+  if (!settings.Target.Features.empty()) {
+    llvm::SmallVector<llvm::StringRef, 8> features;
+    llvm::StringRef(settings.Target.Features).split(features, ',');
+    for (llvm::StringRef feature : features) {
+      feature = feature.trim();
+      if (feature.empty())
+        continue;
+      arguments.push_back("-Xclang");
+      arguments.push_back("-target-feature");
+      arguments.push_back("-Xclang");
+      arguments.push_back(feature.str());
+    }
+  }
+  if (!settings.Target.TuneCPU.empty()) {
+    arguments.push_back("-Xclang");
+    arguments.push_back("-tune-cpu");
+    arguments.push_back("-Xclang");
+    arguments.push_back(settings.Target.TuneCPU);
+  }
+  if (settings.SplitDwarf && settings.Kind == OutputKind::Object) {
+    arguments.push_back("-gsplit-dwarf");
+    if (!settings.SplitDwarfOutput.empty()) {
+      arguments.push_back("-split-dwarf-file");
+      arguments.push_back(settings.SplitDwarfOutput);
+    }
+  }
+  if (!settings.Target.DebugCompression.empty() &&
+      settings.Target.DebugCompression != "none")
+    arguments.push_back("-gz=" + settings.Target.DebugCompression);
+  if (!settings.DwarfVersion.empty())
+    arguments.push_back("-gdwarf-" + settings.DwarfVersion);
+  if (settings.PgoGenerate) {
+    arguments.push_back(settings.PgoContextSensitive
+                            ? "-fcs-profile-generate"
+                            : "-fprofile-instr-generate");
+  }
+  if (!settings.PgoUse.empty())
+    arguments.push_back("-fprofile-use=" + settings.PgoUse);
+  if (!settings.PgoSample.empty())
+    arguments.push_back("-fprofile-sample-use=" + settings.PgoSample);
+
+  auto result = runInProcess(*clangOrErr, arguments, false);
+  if (!result) {
+    llvm::sys::fs::remove(bitcodePath);
+    return result.takeError();
+  }
+  llvm::Error error = llvm::Error::success();
+  if (!*result)
+    error = runSubprocess(*clangOrErr, arguments, false);
+  llvm::sys::fs::remove(bitcodePath);
+  return error;
+}
+
 llvm::Error writeModule(llvm::Module &module, llvm::StringRef output,
                         const EmissionSettings &settings) {
   if (llvm::Error error = verifyModule(module))
     return error;
+
+  if (settings.UseClangDriver && (settings.Kind == OutputKind::Object ||
+                                  settings.Kind == OutputKind::Assembly))
+    return writeModuleWithClang(module, output, settings);
 
   auto streamOrErr = openOutput(output);
   if (!streamOrErr)
