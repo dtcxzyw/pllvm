@@ -2,6 +2,7 @@
 #include "pllvm/Driver/Options.h"
 
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/Option/Arg.h"
 #include "llvm/Option/ArgList.h"
 #include "llvm/Option/OptTable.h"
@@ -245,6 +246,21 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
       options.RunArgs.push_back(args[i]);
   }
 
+  llvm::StringMap<std::string> cfgValues;
+  for (const std::string &definition : options.CFG) {
+    llvm::StringRef name(definition);
+    llvm::StringRef value = "1";
+    size_t equals = name.find('=');
+    if (equals != llvm::StringRef::npos) {
+      value = name.drop_front(equals + 1);
+      name = name.take_front(equals);
+    }
+    auto inserted = cfgValues.try_emplace(name, value.str());
+    if (!inserted.second && inserted.first->second != value)
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "duplicate --cfg '%s'",
+                                     name.str().c_str());
+  }
   return options;
 }
 

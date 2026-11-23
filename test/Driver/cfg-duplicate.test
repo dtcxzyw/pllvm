@@ -1,0 +1,8 @@
+; RUN: not %pllvm --cfg fast --cfg fast=0 --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %pllvm --cfg fast --cfg fast=1 --emit-llvm-text %s -o %t.ll
+; CHECK: duplicate --cfg 'fast'
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
