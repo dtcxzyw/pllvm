@@ -30,9 +30,10 @@ The frontend has no AST. It follows the data-oriented Carbon model:
   fast traversal.
 - The parser is hand-written and enters module items, function headers, blocks,
   instructions, types, operands, constants, metadata attachments, operand
-  bundles, block lists, and attribute lists into postorder nodes. Constant and
-  value expression grammar lives in `pllvmParse`; Sema resolves names and
-  lowers the parser-owned syntax into SemIR.
+  bundles, block lists, and attribute lists into postorder nodes. Constant,
+  value-expression, and opcode-specific instruction operand grammar lives in
+  `pllvmParse`; Sema supplies name resolution and SemIR construction through
+  `InstructionParserHost`.
 - Checking produces `SemIR`: dense instruction arrays, 32-bit typed IDs,
   fixed-size instruction headers, and side tables for variable operands,
   attributes, and metadata. SemIR carries parse-tree backreferences for
