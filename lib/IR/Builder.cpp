@@ -16,6 +16,8 @@
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <cstring>
+
 namespace pllvm::builder {
 
 namespace {
@@ -699,6 +701,126 @@ llvm::StringRef Builder::functionName(Handle functionHandle) const {
   auto *function = lookup(const_cast<Impl *>(P.get())->Functions,
                           functionHandle, ObjectKind::Function);
   return function ? function->getName() : llvm::StringRef();
+}
+
+TypeKind Builder::typeKind(Handle typeHandle) const {
+  llvm::Type *type =
+      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type);
+  if (!type)
+    return TypeKind::Other;
+  switch (type->getTypeID()) {
+  case llvm::Type::VoidTyID:
+    return TypeKind::Void;
+  case llvm::Type::IntegerTyID:
+    return TypeKind::Integer;
+  case llvm::Type::HalfTyID:
+  case llvm::Type::BFloatTyID:
+  case llvm::Type::FloatTyID:
+  case llvm::Type::DoubleTyID:
+  case llvm::Type::X86_FP80TyID:
+  case llvm::Type::FP128TyID:
+  case llvm::Type::PPC_FP128TyID:
+    return TypeKind::Float;
+  case llvm::Type::PointerTyID:
+    return TypeKind::Pointer;
+  case llvm::Type::ArrayTyID:
+    return TypeKind::Array;
+  case llvm::Type::FixedVectorTyID:
+  case llvm::Type::ScalableVectorTyID:
+    return TypeKind::Vector;
+  case llvm::Type::StructTyID:
+    return TypeKind::Struct;
+  case llvm::Type::FunctionTyID:
+    return TypeKind::Function;
+  default:
+    return TypeKind::Other;
+  }
+}
+
+uint64_t Builder::typeSize(Handle typeHandle) const {
+  llvm::Type *type =
+      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type);
+  if (!type || !type->isSized() || !Module)
+    return 0;
+  return Module->getDataLayout().getTypeAllocSize(type);
+}
+
+uint32_t Builder::typeAlign(Handle typeHandle) const {
+  llvm::Type *type =
+      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type);
+  if (!type || !type->isSized() || !Module)
+    return 1;
+  return Module->getDataLayout().getABITypeAlign(type).value();
+}
+
+unsigned Builder::structFieldCount(Handle typeHandle) const {
+  auto *type = llvm::dyn_cast_or_null<llvm::StructType>(
+      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
+  return type ? type->getNumElements() : 0;
+}
+
+Handle Builder::structField(Handle typeHandle, unsigned index) const {
+  auto *type = llvm::dyn_cast_or_null<llvm::StructType>(
+      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
+  if (!type || index >= type->getNumElements())
+    return InvalidHandle;
+  P->Types.push_back(type->getElementType(index));
+  return makeHandle(ObjectKind::Type,
+                    static_cast<uint32_t>(P->Types.size() - 1));
+}
+
+uint64_t Builder::arrayLength(Handle typeHandle) const {
+  auto *type = llvm::dyn_cast_or_null<llvm::ArrayType>(
+      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
+  return type ? type->getNumElements() : 0;
+}
+
+Handle Builder::arrayElement(Handle typeHandle) const {
+  auto *type = llvm::dyn_cast_or_null<llvm::ArrayType>(
+      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
+  if (!type)
+    return InvalidHandle;
+  P->Types.push_back(type->getElementType());
+  return makeHandle(ObjectKind::Type,
+                    static_cast<uint32_t>(P->Types.size() - 1));
+}
+
+Handle Builder::functionReturn(Handle typeHandle) const {
+  auto *type = llvm::dyn_cast_or_null<llvm::FunctionType>(
+      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
+  if (!type)
+    return InvalidHandle;
+  P->Types.push_back(type->getReturnType());
+  return makeHandle(ObjectKind::Type,
+                    static_cast<uint32_t>(P->Types.size() - 1));
+}
+
+unsigned Builder::functionParameterCount(Handle typeHandle) const {
+  auto *type = llvm::dyn_cast_or_null<llvm::FunctionType>(
+      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
+  return type ? type->getNumParams() : 0;
+}
+
+Handle Builder::functionParameter(Handle typeHandle, unsigned index) const {
+  auto *type = llvm::dyn_cast_or_null<llvm::FunctionType>(
+      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
+  if (!type || index >= type->getNumParams())
+    return InvalidHandle;
+  P->Types.push_back(type->getParamType(index));
+  return makeHandle(ObjectKind::Type,
+                    static_cast<uint32_t>(P->Types.size() - 1));
+}
+
+bool Builder::isFunctionVarArg(Handle typeHandle) const {
+  auto *type = llvm::dyn_cast_or_null<llvm::FunctionType>(
+      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
+  return type && type->isVarArg();
+}
+
+llvm::StringRef Builder::typeName(Handle typeHandle) const {
+  auto *type = llvm::dyn_cast_or_null<llvm::StructType>(
+      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
+  return type && type->hasName() ? type->getName() : llvm::StringRef();
 }
 
 bool Builder::eraseFunction(Handle functionHandle) {
@@ -2454,6 +2576,745 @@ uint64_t pllvm_verify_module() {
     return 0;
   std::string error;
   return builder->verify(error) ? 1 : 0;
+}
+
+uint64_t pllvm_builder_type_kind(void *opaque, uint64_t type) {
+  auto *b = static_cast<Builder *>(opaque);
+  if (!b)
+    return 0;
+  return static_cast<uint64_t>(b->typeKind(type));
+}
+
+uint64_t pllvm_type_kind(uint64_t type) {
+  Builder *b = Builder::getCurrent();
+  if (!b)
+    return 0;
+  return static_cast<uint64_t>(b->typeKind(type));
+}
+
+uint64_t pllvm_builder_type_size(void *opaque, uint64_t type) {
+  auto *b = static_cast<Builder *>(opaque);
+  if (!b)
+    return 0;
+  return b->typeSize(type);
+}
+
+uint64_t pllvm_type_size(uint64_t type) {
+  Builder *b = Builder::getCurrent();
+  if (!b)
+    return 0;
+  return b->typeSize(type);
+}
+
+uint64_t pllvm_builder_type_align(void *opaque, uint64_t type) {
+  auto *b = static_cast<Builder *>(opaque);
+  if (!b)
+    return 0;
+  return b->typeAlign(type);
+}
+
+uint64_t pllvm_type_align(uint64_t type) {
+  Builder *b = Builder::getCurrent();
+  if (!b)
+    return 0;
+  return b->typeAlign(type);
+}
+
+uint64_t pllvm_builder_struct_field_count(void *opaque, uint64_t type) {
+  auto *b = static_cast<Builder *>(opaque);
+  if (!b)
+    return 0;
+  return b->structFieldCount(type);
+}
+
+uint64_t pllvm_struct_field_count(uint64_t type) {
+  Builder *b = Builder::getCurrent();
+  if (!b)
+    return 0;
+  return b->structFieldCount(type);
+}
+
+uint64_t pllvm_builder_struct_field(void *opaque, uint64_t type,
+                                    unsigned index) {
+  auto *b = static_cast<Builder *>(opaque);
+  if (!b)
+    return InvalidHandle;
+  return b->structField(type, index);
+}
+
+uint64_t pllvm_struct_field(uint64_t type, unsigned index) {
+  Builder *b = Builder::getCurrent();
+  if (!b)
+    return InvalidHandle;
+  return b->structField(type, index);
+}
+
+uint64_t pllvm_builder_array_length(void *opaque, uint64_t type) {
+  auto *b = static_cast<Builder *>(opaque);
+  if (!b)
+    return 0;
+  return b->arrayLength(type);
+}
+
+uint64_t pllvm_array_length(uint64_t type) {
+  Builder *b = Builder::getCurrent();
+  if (!b)
+    return 0;
+  return b->arrayLength(type);
+}
+
+uint64_t pllvm_builder_array_element(void *opaque, uint64_t type) {
+  auto *b = static_cast<Builder *>(opaque);
+  if (!b)
+    return InvalidHandle;
+  return b->arrayElement(type);
+}
+
+uint64_t pllvm_array_element(uint64_t type) {
+  Builder *b = Builder::getCurrent();
+  if (!b)
+    return InvalidHandle;
+  return b->arrayElement(type);
+}
+
+uint64_t pllvm_builder_function_return(void *opaque, uint64_t type) {
+  auto *b = static_cast<Builder *>(opaque);
+  if (!b)
+    return InvalidHandle;
+  return b->functionReturn(type);
+}
+
+uint64_t pllvm_function_return(uint64_t type) {
+  Builder *b = Builder::getCurrent();
+  if (!b)
+    return InvalidHandle;
+  return b->functionReturn(type);
+}
+
+uint64_t pllvm_builder_function_param_count(void *opaque, uint64_t type) {
+  auto *b = static_cast<Builder *>(opaque);
+  if (!b)
+    return 0;
+  return b->functionParameterCount(type);
+}
+
+uint64_t pllvm_function_param_count(uint64_t type) {
+  Builder *b = Builder::getCurrent();
+  if (!b)
+    return 0;
+  return b->functionParameterCount(type);
+}
+
+uint64_t pllvm_builder_function_param(void *opaque, uint64_t type,
+                                      unsigned index) {
+  auto *b = static_cast<Builder *>(opaque);
+  if (!b)
+    return InvalidHandle;
+  return b->functionParameter(type, index);
+}
+
+uint64_t pllvm_function_param(uint64_t type, unsigned index) {
+  Builder *b = Builder::getCurrent();
+  if (!b)
+    return InvalidHandle;
+  return b->functionParameter(type, index);
+}
+
+uint64_t pllvm_builder_function_vararg(void *opaque, uint64_t type) {
+  auto *b = static_cast<Builder *>(opaque);
+  if (!b)
+    return 0;
+  return b->isFunctionVarArg(type) ? 1 : 0;
+}
+
+uint64_t pllvm_function_vararg(uint64_t type) {
+  Builder *b = Builder::getCurrent();
+  if (!b)
+    return 0;
+  return b->isFunctionVarArg(type) ? 1 : 0;
+}
+
+uint64_t pllvm_builder_type_name(void *opaque, uint64_t type, char *buffer,
+                                 size_t capacity) {
+  if (!opaque)
+    return 0;
+  llvm::StringRef name = static_cast<Builder *>(opaque)->typeName(type);
+  if (buffer && capacity) {
+    size_t copy = name.size() < capacity - 1 ? name.size() : capacity - 1;
+    std::memcpy(buffer, name.data(), copy);
+    buffer[copy] = '\0';
+  }
+  return name.size();
+}
+
+uint64_t pllvm_type_name(uint64_t type, char *buffer, size_t capacity) {
+  Builder *builder = Builder::getCurrent();
+  if (!builder)
+    return 0;
+  llvm::StringRef name = builder->typeName(type);
+  if (buffer && capacity) {
+    size_t copy = name.size() < capacity - 1 ? name.size() : capacity - 1;
+    std::memcpy(buffer, name.data(), copy);
+    buffer[copy] = '\0';
+  }
+  return name.size();
+}
+
+uint64_t pllvm_builder_br(void *opaque, uint64_t block, uint64_t target) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->br(block, target) : InvalidHandle;
+}
+
+uint64_t pllvm_br(uint64_t block, uint64_t target) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->br(block, target) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_cond_br(void *opaque, uint64_t block, uint64_t condition,
+                               uint64_t trueBlock, uint64_t falseBlock) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->condBr(block, condition, trueBlock, falseBlock) : InvalidHandle;
+}
+
+uint64_t pllvm_cond_br(uint64_t block, uint64_t condition, uint64_t trueBlock,
+                       uint64_t falseBlock) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->condBr(block, condition, trueBlock, falseBlock) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_icmp(void *opaque, unsigned predicate, uint64_t block,
+                            uint64_t lhs, uint64_t rhs) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->icmp(predicate, block, lhs, rhs) : InvalidHandle;
+}
+
+uint64_t pllvm_icmp(unsigned predicate, uint64_t block, uint64_t lhs,
+                    uint64_t rhs) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->icmp(predicate, block, lhs, rhs) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_fcmp(void *opaque, unsigned predicate, uint64_t block,
+                            uint64_t lhs, uint64_t rhs) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->fcmp(predicate, block, lhs, rhs) : InvalidHandle;
+}
+
+uint64_t pllvm_fcmp(unsigned predicate, uint64_t block, uint64_t lhs,
+                    uint64_t rhs) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->fcmp(predicate, block, lhs, rhs) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_fneg(void *opaque, uint64_t block, uint64_t value,
+                            const char *name, size_t nameLength) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->fneg(block, value,
+                     llvm::StringRef(name ? name : "", nameLength))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_fneg(uint64_t block, uint64_t value, const char *name,
+                    size_t nameLength) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->fneg(block, value,
+                     llvm::StringRef(name ? name : "", nameLength))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_call(void *opaque, uint64_t block, uint64_t callee,
+                            const uint64_t *arguments, size_t count,
+                            const char *name, size_t nameLength) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->call(block, callee, llvm::ArrayRef<uint64_t>(arguments, count),
+                     llvm::StringRef(name ? name : "", nameLength))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_call(uint64_t block, uint64_t callee, const uint64_t *arguments,
+                    size_t count, const char *name, size_t nameLength) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->call(block, callee, llvm::ArrayRef<uint64_t>(arguments, count),
+                     llvm::StringRef(name ? name : "", nameLength))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_alloca(void *opaque, uint64_t block, uint64_t type,
+                              uint64_t count, uint32_t alignment) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->createAlloca(block, type, count, alignment) : InvalidHandle;
+}
+
+uint64_t pllvm_alloca(uint64_t block, uint64_t type, uint64_t count,
+                      uint32_t alignment) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->createAlloca(block, type, count, alignment) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_load(void *opaque, uint64_t block, uint64_t type,
+                            uint64_t pointer, uint32_t alignment,
+                            int isVolatile) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->load(block, type, pointer, alignment, isVolatile != 0)
+           : InvalidHandle;
+}
+
+uint64_t pllvm_load(uint64_t block, uint64_t type, uint64_t pointer,
+                    uint32_t alignment, int isVolatile) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->load(block, type, pointer, alignment, isVolatile != 0)
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_store(void *opaque, uint64_t block, uint64_t value,
+                             uint64_t pointer, uint32_t alignment,
+                             int isVolatile) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->store(block, value, pointer, alignment, isVolatile != 0)
+           : InvalidHandle;
+}
+
+uint64_t pllvm_store(uint64_t block, uint64_t value, uint64_t pointer,
+                     uint32_t alignment, int isVolatile) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->store(block, value, pointer, alignment, isVolatile != 0)
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_gep(void *opaque, uint64_t block, uint64_t sourceType,
+                           uint64_t pointer, const uint64_t *indices,
+                           size_t count, int inbounds) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->gep(block, sourceType, pointer,
+                    llvm::ArrayRef<uint64_t>(indices, count), inbounds != 0)
+           : InvalidHandle;
+}
+
+uint64_t pllvm_gep(uint64_t block, uint64_t sourceType, uint64_t pointer,
+                   const uint64_t *indices, size_t count, int inbounds) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->gep(block, sourceType, pointer,
+                    llvm::ArrayRef<uint64_t>(indices, count), inbounds != 0)
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_cast(void *opaque, unsigned opcode, uint64_t block,
+                            uint64_t value, uint64_t targetType) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->cast(opcode, block, value, targetType) : InvalidHandle;
+}
+
+uint64_t pllvm_cast(unsigned opcode, uint64_t block, uint64_t value,
+                    uint64_t targetType) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->cast(opcode, block, value, targetType) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_select(void *opaque, uint64_t block, uint64_t condition,
+                              uint64_t trueValue, uint64_t falseValue) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->select(block, condition, trueValue, falseValue) : InvalidHandle;
+}
+
+uint64_t pllvm_select(uint64_t block, uint64_t condition, uint64_t trueValue,
+                      uint64_t falseValue) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->select(block, condition, trueValue, falseValue) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_phi(void *opaque, uint64_t block, uint64_t type,
+                           const uint64_t *values, const uint64_t *blocks,
+                           size_t count) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->phi(block, type, llvm::ArrayRef<uint64_t>(values, count),
+                    llvm::ArrayRef<uint64_t>(blocks, count))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_phi(uint64_t block, uint64_t type, const uint64_t *values,
+                   const uint64_t *blocks, size_t count) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->phi(block, type, llvm::ArrayRef<uint64_t>(values, count),
+                    llvm::ArrayRef<uint64_t>(blocks, count))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_switch(void *opaque, uint64_t block, uint64_t condition,
+                              uint64_t defaultBlock, const uint64_t *caseValues,
+                              const uint64_t *caseBlocks, size_t count) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->switchInst(block, condition, defaultBlock,
+                           llvm::ArrayRef<uint64_t>(caseValues, count),
+                           llvm::ArrayRef<uint64_t>(caseBlocks, count))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_switch(uint64_t block, uint64_t condition, uint64_t defaultBlock,
+                      const uint64_t *caseValues, const uint64_t *caseBlocks,
+                      size_t count) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->switchInst(block, condition, defaultBlock,
+                           llvm::ArrayRef<uint64_t>(caseValues, count),
+                           llvm::ArrayRef<uint64_t>(caseBlocks, count))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_indirect_br(void *opaque, uint64_t block,
+                                   uint64_t address,
+                                   const uint64_t *destinations, size_t count) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->indirectBr(block, address,
+                           llvm::ArrayRef<uint64_t>(destinations, count))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_indirect_br(uint64_t block, uint64_t address,
+                           const uint64_t *destinations, size_t count) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->indirectBr(block, address,
+                           llvm::ArrayRef<uint64_t>(destinations, count))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_invoke(void *opaque, uint64_t block, uint64_t callee,
+                              const uint64_t *arguments, size_t count,
+                              uint64_t normalBlock, uint64_t unwindBlock,
+                              const char *name, size_t nameLength) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->invoke(block, callee,
+                       llvm::ArrayRef<uint64_t>(arguments, count), normalBlock,
+                       unwindBlock,
+                       llvm::StringRef(name ? name : "", nameLength))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_invoke(uint64_t block, uint64_t callee,
+                      const uint64_t *arguments, size_t count,
+                      uint64_t normalBlock, uint64_t unwindBlock,
+                      const char *name, size_t nameLength) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->invoke(block, callee,
+                       llvm::ArrayRef<uint64_t>(arguments, count), normalBlock,
+                       unwindBlock,
+                       llvm::StringRef(name ? name : "", nameLength))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_callbr(void *opaque, uint64_t block, uint64_t callee,
+                              const uint64_t *arguments, size_t count,
+                              uint64_t fallthroughBlock,
+                              const uint64_t *indirectBlocks,
+                              size_t indirectCount, const char *name,
+                              size_t nameLength) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->callBr(block, callee,
+                       llvm::ArrayRef<uint64_t>(arguments, count),
+                       fallthroughBlock,
+                       llvm::ArrayRef<uint64_t>(indirectBlocks, indirectCount),
+                       llvm::StringRef(name ? name : "", nameLength))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_callbr(uint64_t block, uint64_t callee,
+                      const uint64_t *arguments, size_t count,
+                      uint64_t fallthroughBlock, const uint64_t *indirectBlocks,
+                      size_t indirectCount, const char *name,
+                      size_t nameLength) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->callBr(block, callee,
+                       llvm::ArrayRef<uint64_t>(arguments, count),
+                       fallthroughBlock,
+                       llvm::ArrayRef<uint64_t>(indirectBlocks, indirectCount),
+                       llvm::StringRef(name ? name : "", nameLength))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_resume(void *opaque, uint64_t block, uint64_t value) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->resume(block, value) : InvalidHandle;
+}
+
+uint64_t pllvm_resume(uint64_t block, uint64_t value) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->resume(block, value) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_unreachable(void *opaque, uint64_t block) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->unreachable(block) : InvalidHandle;
+}
+
+uint64_t pllvm_unreachable(uint64_t block) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->unreachable(block) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_fence(void *opaque, uint64_t block, unsigned ordering,
+                             const char *syncScope, size_t scopeLength) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->fence(block, ordering,
+                      llvm::StringRef(syncScope ? syncScope : "", scopeLength))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_fence(uint64_t block, unsigned ordering, const char *syncScope,
+                     size_t scopeLength) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->fence(block, ordering,
+                      llvm::StringRef(syncScope ? syncScope : "", scopeLength))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_cmpxchg(void *opaque, uint64_t block, uint64_t pointer,
+                               uint64_t compare, uint64_t newValue,
+                               unsigned successOrdering,
+                               unsigned failureOrdering, int weak) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->cmpxchg(block, pointer, compare, newValue, successOrdering,
+                        failureOrdering, weak != 0)
+           : InvalidHandle;
+}
+
+uint64_t pllvm_cmpxchg(uint64_t block, uint64_t pointer, uint64_t compare,
+                       uint64_t newValue, unsigned successOrdering,
+                       unsigned failureOrdering, int weak) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->cmpxchg(block, pointer, compare, newValue, successOrdering,
+                        failureOrdering, weak != 0)
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_atomicrmw(void *opaque, uint64_t block,
+                                 unsigned operation, uint64_t pointer,
+                                 uint64_t value, unsigned ordering,
+                                 int isVolatile) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->atomicrmw(block, operation, pointer, value, ordering,
+                          isVolatile != 0)
+           : InvalidHandle;
+}
+
+uint64_t pllvm_atomicrmw(uint64_t block, unsigned operation, uint64_t pointer,
+                         uint64_t value, unsigned ordering, int isVolatile) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->atomicrmw(block, operation, pointer, value, ordering,
+                          isVolatile != 0)
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_extract_element(void *opaque, uint64_t block,
+                                       uint64_t vector, uint64_t index) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->extractElement(block, vector, index) : InvalidHandle;
+}
+
+uint64_t pllvm_extract_element(uint64_t block, uint64_t vector,
+                               uint64_t index) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->extractElement(block, vector, index) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_insert_element(void *opaque, uint64_t block,
+                                      uint64_t vector, uint64_t value,
+                                      uint64_t index) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->insertElement(block, vector, value, index) : InvalidHandle;
+}
+
+uint64_t pllvm_insert_element(uint64_t block, uint64_t vector, uint64_t value,
+                              uint64_t index) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->insertElement(block, vector, value, index) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_shuffle_vector(void *opaque, uint64_t block,
+                                      uint64_t first, uint64_t second,
+                                      uint64_t mask) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->shuffleVector(block, first, second, mask) : InvalidHandle;
+}
+
+uint64_t pllvm_shuffle_vector(uint64_t block, uint64_t first, uint64_t second,
+                              uint64_t mask) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->shuffleVector(block, first, second, mask) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_extract_value(void *opaque, uint64_t block,
+                                     uint64_t aggregate, unsigned index) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->extractValue(block, aggregate, index) : InvalidHandle;
+}
+
+uint64_t pllvm_extract_value(uint64_t block, uint64_t aggregate,
+                             unsigned index) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->extractValue(block, aggregate, index) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_insert_value(void *opaque, uint64_t block,
+                                    uint64_t aggregate, uint64_t value,
+                                    unsigned index) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->insertValue(block, aggregate, value, index) : InvalidHandle;
+}
+
+uint64_t pllvm_insert_value(uint64_t block, uint64_t aggregate, uint64_t value,
+                            unsigned index) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->insertValue(block, aggregate, value, index) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_va_arg(void *opaque, uint64_t block, uint64_t list,
+                              uint64_t type) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->vaArg(block, list, type) : InvalidHandle;
+}
+
+uint64_t pllvm_va_arg(uint64_t block, uint64_t list, uint64_t type) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->vaArg(block, list, type) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_landing_pad(void *opaque, uint64_t block, uint64_t type,
+                                   uint64_t personality, uint64_t clause) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->landingPad(block, type, personality, clause) : InvalidHandle;
+}
+
+uint64_t pllvm_landing_pad(uint64_t block, uint64_t type, uint64_t personality,
+                           uint64_t clause) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->landingPad(block, type, personality, clause) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_catch_pad(void *opaque, uint64_t block, uint64_t type,
+                                 const uint64_t *arguments, size_t count) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->catchPad(block, type,
+                         llvm::ArrayRef<uint64_t>(arguments, count))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_catch_pad(uint64_t block, uint64_t type,
+                         const uint64_t *arguments, size_t count) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->catchPad(block, type,
+                         llvm::ArrayRef<uint64_t>(arguments, count))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_cleanup_pad(void *opaque, uint64_t block, uint64_t type,
+                                   const uint64_t *arguments, size_t count) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->cleanupPad(block, type,
+                           llvm::ArrayRef<uint64_t>(arguments, count))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_cleanup_pad(uint64_t block, uint64_t type,
+                           const uint64_t *arguments, size_t count) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->cleanupPad(block, type,
+                           llvm::ArrayRef<uint64_t>(arguments, count))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_catch_switch(void *opaque, uint64_t block,
+                                    uint64_t parentPad, uint64_t defaultPad,
+                                    const uint64_t *handlers, size_t count) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->catchSwitch(block, parentPad, defaultPad,
+                            llvm::ArrayRef<uint64_t>(handlers, count))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_catch_switch(uint64_t block, uint64_t parentPad,
+                            uint64_t defaultPad, const uint64_t *handlers,
+                            size_t count) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->catchSwitch(block, parentPad, defaultPad,
+                            llvm::ArrayRef<uint64_t>(handlers, count))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_catch_ret(void *opaque, uint64_t block,
+                                 uint64_t catchPad, uint64_t target) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->catchRet(block, catchPad, target) : InvalidHandle;
+}
+
+uint64_t pllvm_catch_ret(uint64_t block, uint64_t catchPad, uint64_t target) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->catchRet(block, catchPad, target) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_cleanup_ret(void *opaque, uint64_t block,
+                                   uint64_t cleanupPad, uint64_t unwindTarget) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->cleanupRet(block, cleanupPad, unwindTarget) : InvalidHandle;
+}
+
+uint64_t pllvm_cleanup_ret(uint64_t block, uint64_t cleanupPad,
+                           uint64_t unwindTarget) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->cleanupRet(block, cleanupPad, unwindTarget) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_freeze(void *opaque, uint64_t block, uint64_t value,
+                              const char *name, size_t nameLength) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->freeze(block, value,
+                       llvm::StringRef(name ? name : "", nameLength))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_freeze(uint64_t block, uint64_t value, const char *name,
+                      size_t nameLength) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->freeze(block, value,
+                       llvm::StringRef(name ? name : "", nameLength))
+           : InvalidHandle;
+}
+
+uint64_t pllvm_builder_constant_zero(void *opaque, uint64_t type) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->constantZero(type) : InvalidHandle;
+}
+
+uint64_t pllvm_constant_zero(uint64_t type) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->constantZero(type) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_constant_null(void *opaque, uint64_t type) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->constantNull(type) : InvalidHandle;
+}
+
+uint64_t pllvm_constant_null(uint64_t type) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->constantNull(type) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_undef(void *opaque, uint64_t type) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->undef(type) : InvalidHandle;
+}
+
+uint64_t pllvm_undef(uint64_t type) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->undef(type) : InvalidHandle;
+}
+
+uint64_t pllvm_builder_poison(void *opaque, uint64_t type) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b ? b->poison(type) : InvalidHandle;
+}
+
+uint64_t pllvm_poison(uint64_t type) {
+  Builder *b = Builder::getCurrent();
+  return b ? b->poison(type) : InvalidHandle;
 }
 
 } // extern "C"

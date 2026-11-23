@@ -71,3 +71,7 @@ fail:
 }
 
 @msg = constant [17 x i8] c"meta package ok\0A\00"
+
+@pllvm.meta.require_struct!(type { i32, i64 })
+@pllvm.meta.require_field_count!(type { i32, i64 }, i64 2)
+@pllvm.meta.require_array_length!(type [4 x i8], i64 4)

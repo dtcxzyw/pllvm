@@ -39,6 +39,19 @@ enum class DICompositeTypeKind : uint32_t { Struct, Union };
 /// Derived debug-info types the builder can construct.
 enum class DIDerivedTypeKind : uint32_t { Pointer, Typedef };
 
+/// Reflected LLVM type categories exposed to compile-time code.
+enum class TypeKind : uint32_t {
+  Void = 0,
+  Integer = 1,
+  Float = 2,
+  Pointer = 3,
+  Array = 4,
+  Vector = 5,
+  Struct = 6,
+  Function = 7,
+  Other = 8,
+};
+
 enum class ObjectKind : uint32_t {
   Module = 1,
   Type = 2,
@@ -137,6 +150,18 @@ public:
   uint64_t metadataIntegerValue(Handle metadata) const;
   Handle instructionMetadata(Handle instruction, llvm::StringRef kind) const;
   llvm::StringRef functionName(Handle function) const;
+  TypeKind typeKind(Handle type) const;
+  uint64_t typeSize(Handle type) const;
+  uint32_t typeAlign(Handle type) const;
+  unsigned structFieldCount(Handle type) const;
+  Handle structField(Handle type, unsigned index) const;
+  uint64_t arrayLength(Handle type) const;
+  Handle arrayElement(Handle type) const;
+  Handle functionReturn(Handle type) const;
+  unsigned functionParameterCount(Handle type) const;
+  Handle functionParameter(Handle type, unsigned index) const;
+  bool isFunctionVarArg(Handle type) const;
+  llvm::StringRef typeName(Handle type) const;
   bool eraseFunction(Handle function);
   bool isValidHandle(Handle handle) const;
 

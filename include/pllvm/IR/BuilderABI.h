@@ -127,6 +127,115 @@ int pllvm_builder_add_module_flag(void *builder, uint64_t metadata,
                                   unsigned behavior);
 uint64_t pllvm_builder_function_name(void *builder, uint64_t function,
                                      char *buffer, size_t capacity);
+
+uint64_t pllvm_builder_type_kind(void *builder, uint64_t type);
+uint64_t pllvm_builder_type_size(void *builder, uint64_t type);
+uint64_t pllvm_builder_type_align(void *builder, uint64_t type);
+uint64_t pllvm_builder_struct_field_count(void *builder, uint64_t type);
+uint64_t pllvm_builder_struct_field(void *builder, uint64_t type,
+                                    unsigned index);
+uint64_t pllvm_builder_array_length(void *builder, uint64_t type);
+uint64_t pllvm_builder_array_element(void *builder, uint64_t type);
+uint64_t pllvm_builder_function_return(void *builder, uint64_t type);
+uint64_t pllvm_builder_function_param_count(void *builder, uint64_t type);
+uint64_t pllvm_builder_function_param(void *builder, uint64_t type,
+                                      unsigned index);
+int pllvm_builder_function_vararg(void *builder, uint64_t type);
+uint64_t pllvm_builder_type_name(void *builder, uint64_t type, char *buffer,
+                                 size_t capacity);
+uint64_t pllvm_builder_br(void *builder, uint64_t block, uint64_t target);
+uint64_t pllvm_builder_cond_br(void *builder, uint64_t block,
+                               uint64_t condition, uint64_t trueBlock,
+                               uint64_t falseBlock);
+uint64_t pllvm_builder_icmp(void *builder, unsigned predicate, uint64_t block,
+                            uint64_t lhs, uint64_t rhs);
+uint64_t pllvm_builder_fcmp(void *builder, unsigned predicate, uint64_t block,
+                            uint64_t lhs, uint64_t rhs);
+uint64_t pllvm_builder_fneg(void *builder, uint64_t block, uint64_t value,
+                            const char *name, size_t nameLength);
+uint64_t pllvm_builder_call(void *builder, uint64_t block, uint64_t callee,
+                            const uint64_t *arguments, size_t count,
+                            const char *name, size_t nameLength);
+uint64_t pllvm_builder_alloca(void *builder, uint64_t block, uint64_t type,
+                              uint64_t count, uint32_t alignment);
+uint64_t pllvm_builder_load(void *builder, uint64_t block, uint64_t type,
+                            uint64_t pointer, uint32_t alignment,
+                            int isVolatile);
+uint64_t pllvm_builder_store(void *builder, uint64_t block, uint64_t value,
+                             uint64_t pointer, uint32_t alignment,
+                             int isVolatile);
+uint64_t pllvm_builder_gep(void *builder, uint64_t block, uint64_t sourceType,
+                           uint64_t pointer, const uint64_t *indices,
+                           size_t count, int inbounds);
+uint64_t pllvm_builder_cast(void *builder, unsigned opcode, uint64_t block,
+                            uint64_t value, uint64_t targetType);
+uint64_t pllvm_builder_select(void *builder, uint64_t block, uint64_t condition,
+                              uint64_t trueValue, uint64_t falseValue);
+uint64_t pllvm_builder_phi(void *builder, uint64_t block, uint64_t type,
+                           const uint64_t *values, const uint64_t *blocks,
+                           size_t count);
+uint64_t pllvm_builder_switch(void *builder, uint64_t block, uint64_t condition,
+                              uint64_t defaultBlock, const uint64_t *caseValues,
+                              const uint64_t *caseBlocks, size_t count);
+uint64_t pllvm_builder_indirect_br(void *builder, uint64_t block,
+                                   uint64_t address,
+                                   const uint64_t *destinations, size_t count);
+uint64_t pllvm_builder_invoke(void *builder, uint64_t block, uint64_t callee,
+                              const uint64_t *arguments, size_t count,
+                              uint64_t normalBlock, uint64_t unwindBlock,
+                              const char *name, size_t nameLength);
+uint64_t pllvm_builder_callbr(void *builder, uint64_t block, uint64_t callee,
+                              const uint64_t *arguments, size_t count,
+                              uint64_t fallthroughBlock,
+                              const uint64_t *indirectBlocks,
+                              size_t indirectCount, const char *name,
+                              size_t nameLength);
+uint64_t pllvm_builder_resume(void *builder, uint64_t block, uint64_t value);
+uint64_t pllvm_builder_unreachable(void *builder, uint64_t block);
+uint64_t pllvm_builder_fence(void *builder, uint64_t block, unsigned ordering,
+                             const char *syncScope, size_t scopeLength);
+uint64_t pllvm_builder_cmpxchg(void *builder, uint64_t block, uint64_t pointer,
+                               uint64_t compare, uint64_t newValue,
+                               unsigned successOrdering,
+                               unsigned failureOrdering, int weak);
+uint64_t pllvm_builder_atomicrmw(void *builder, uint64_t block,
+                                 unsigned operation, uint64_t pointer,
+                                 uint64_t value, unsigned ordering,
+                                 int isVolatile);
+uint64_t pllvm_builder_extract_element(void *builder, uint64_t block,
+                                       uint64_t vector, uint64_t index);
+uint64_t pllvm_builder_insert_element(void *builder, uint64_t block,
+                                      uint64_t vector, uint64_t value,
+                                      uint64_t index);
+uint64_t pllvm_builder_shuffle_vector(void *builder, uint64_t block,
+                                      uint64_t first, uint64_t second,
+                                      uint64_t mask);
+uint64_t pllvm_builder_extract_value(void *builder, uint64_t block,
+                                     uint64_t aggregate, unsigned index);
+uint64_t pllvm_builder_insert_value(void *builder, uint64_t block,
+                                    uint64_t aggregate, uint64_t value,
+                                    unsigned index);
+uint64_t pllvm_builder_va_arg(void *builder, uint64_t block, uint64_t list,
+                              uint64_t type);
+uint64_t pllvm_builder_landing_pad(void *builder, uint64_t block, uint64_t type,
+                                   uint64_t personality, uint64_t clause);
+uint64_t pllvm_builder_catch_pad(void *builder, uint64_t block, uint64_t type,
+                                 const uint64_t *arguments, size_t count);
+uint64_t pllvm_builder_cleanup_pad(void *builder, uint64_t block, uint64_t type,
+                                   const uint64_t *arguments, size_t count);
+uint64_t pllvm_builder_catch_switch(void *builder, uint64_t block,
+                                    uint64_t parentPad, uint64_t defaultPad,
+                                    const uint64_t *handlers, size_t count);
+uint64_t pllvm_builder_catch_ret(void *builder, uint64_t block,
+                                 uint64_t catchPad, uint64_t target);
+uint64_t pllvm_builder_cleanup_ret(void *builder, uint64_t block,
+                                   uint64_t cleanupPad, uint64_t unwindTarget);
+uint64_t pllvm_builder_freeze(void *builder, uint64_t block, uint64_t value,
+                              const char *name, size_t nameLength);
+uint64_t pllvm_builder_constant_zero(void *builder, uint64_t type);
+uint64_t pllvm_builder_constant_null(void *builder, uint64_t type);
+uint64_t pllvm_builder_undef(void *builder, uint64_t type);
+uint64_t pllvm_builder_poison(void *builder, uint64_t type);
 uint64_t pllvm_builder_ret(void *builder, uint64_t block, uint64_t value);
 int pllvm_builder_verify(void *builder);
 
@@ -215,6 +324,95 @@ uint64_t pllvm_metadata_int_value(uint64_t metadata);
 uint64_t pllvm_instruction_metadata(uint64_t instruction, const char *kind,
                                     size_t kindLength);
 uint64_t pllvm_ret(uint64_t block, uint64_t value);
+
+uint64_t pllvm_type_kind(uint64_t type);
+uint64_t pllvm_type_size(uint64_t type);
+uint64_t pllvm_type_align(uint64_t type);
+uint64_t pllvm_struct_field_count(uint64_t type);
+uint64_t pllvm_struct_field(uint64_t type, unsigned index);
+uint64_t pllvm_array_length(uint64_t type);
+uint64_t pllvm_array_element(uint64_t type);
+uint64_t pllvm_function_return(uint64_t type);
+uint64_t pllvm_function_param_count(uint64_t type);
+uint64_t pllvm_function_param(uint64_t type, unsigned index);
+int pllvm_function_vararg(uint64_t type);
+uint64_t pllvm_type_name(uint64_t type, char *buffer, size_t capacity);
+uint64_t pllvm_br(uint64_t block, uint64_t target);
+uint64_t pllvm_cond_br(uint64_t block, uint64_t condition, uint64_t trueBlock,
+                       uint64_t falseBlock);
+uint64_t pllvm_icmp(unsigned predicate, uint64_t block, uint64_t lhs,
+                    uint64_t rhs);
+uint64_t pllvm_fcmp(unsigned predicate, uint64_t block, uint64_t lhs,
+                    uint64_t rhs);
+uint64_t pllvm_fneg(uint64_t block, uint64_t value, const char *name,
+                    size_t nameLength);
+uint64_t pllvm_call(uint64_t block, uint64_t callee, const uint64_t *arguments,
+                    size_t count, const char *name, size_t nameLength);
+uint64_t pllvm_alloca(uint64_t block, uint64_t type, uint64_t count,
+                      uint32_t alignment);
+uint64_t pllvm_load(uint64_t block, uint64_t type, uint64_t pointer,
+                    uint32_t alignment, int isVolatile);
+uint64_t pllvm_store(uint64_t block, uint64_t value, uint64_t pointer,
+                     uint32_t alignment, int isVolatile);
+uint64_t pllvm_gep(uint64_t block, uint64_t sourceType, uint64_t pointer,
+                   const uint64_t *indices, size_t count, int inbounds);
+uint64_t pllvm_cast(unsigned opcode, uint64_t block, uint64_t value,
+                    uint64_t targetType);
+uint64_t pllvm_select(uint64_t block, uint64_t condition, uint64_t trueValue,
+                      uint64_t falseValue);
+uint64_t pllvm_phi(uint64_t block, uint64_t type, const uint64_t *values,
+                   const uint64_t *blocks, size_t count);
+uint64_t pllvm_switch(uint64_t block, uint64_t condition, uint64_t defaultBlock,
+                      const uint64_t *caseValues, const uint64_t *caseBlocks,
+                      size_t count);
+uint64_t pllvm_indirect_br(uint64_t block, uint64_t address,
+                           const uint64_t *destinations, size_t count);
+uint64_t pllvm_invoke(uint64_t block, uint64_t callee,
+                      const uint64_t *arguments, size_t count,
+                      uint64_t normalBlock, uint64_t unwindBlock,
+                      const char *name, size_t nameLength);
+uint64_t pllvm_callbr(uint64_t block, uint64_t callee,
+                      const uint64_t *arguments, size_t count,
+                      uint64_t fallthroughBlock, const uint64_t *indirectBlocks,
+                      size_t indirectCount, const char *name,
+                      size_t nameLength);
+uint64_t pllvm_resume(uint64_t block, uint64_t value);
+uint64_t pllvm_unreachable(uint64_t block);
+uint64_t pllvm_fence(uint64_t block, unsigned ordering, const char *syncScope,
+                     size_t scopeLength);
+uint64_t pllvm_cmpxchg(uint64_t block, uint64_t pointer, uint64_t compare,
+                       uint64_t newValue, unsigned successOrdering,
+                       unsigned failureOrdering, int weak);
+uint64_t pllvm_atomicrmw(uint64_t block, unsigned operation, uint64_t pointer,
+                         uint64_t value, unsigned ordering, int isVolatile);
+uint64_t pllvm_extract_element(uint64_t block, uint64_t vector, uint64_t index);
+uint64_t pllvm_insert_element(uint64_t block, uint64_t vector, uint64_t value,
+                              uint64_t index);
+uint64_t pllvm_shuffle_vector(uint64_t block, uint64_t first, uint64_t second,
+                              uint64_t mask);
+uint64_t pllvm_extract_value(uint64_t block, uint64_t aggregate,
+                             unsigned index);
+uint64_t pllvm_insert_value(uint64_t block, uint64_t aggregate, uint64_t value,
+                            unsigned index);
+uint64_t pllvm_va_arg(uint64_t block, uint64_t list, uint64_t type);
+uint64_t pllvm_landing_pad(uint64_t block, uint64_t type, uint64_t personality,
+                           uint64_t clause);
+uint64_t pllvm_catch_pad(uint64_t block, uint64_t type,
+                         const uint64_t *arguments, size_t count);
+uint64_t pllvm_cleanup_pad(uint64_t block, uint64_t type,
+                           const uint64_t *arguments, size_t count);
+uint64_t pllvm_catch_switch(uint64_t block, uint64_t parentPad,
+                            uint64_t defaultPad, const uint64_t *handlers,
+                            size_t count);
+uint64_t pllvm_catch_ret(uint64_t block, uint64_t catchPad, uint64_t target);
+uint64_t pllvm_cleanup_ret(uint64_t block, uint64_t cleanupPad,
+                           uint64_t unwindTarget);
+uint64_t pllvm_freeze(uint64_t block, uint64_t value, const char *name,
+                      size_t nameLength);
+uint64_t pllvm_constant_zero(uint64_t type);
+uint64_t pllvm_constant_null(uint64_t type);
+uint64_t pllvm_undef(uint64_t type);
+uint64_t pllvm_poison(uint64_t type);
 uint64_t pllvm_error(const char *message, size_t length);
 uint64_t pllvm_verify_module(void);
 

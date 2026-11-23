@@ -112,3 +112,33 @@ TEST(JIT, DebugMetadataReflectionSymbolsAreCallable) {
   }
   EXPECT_EQ(*result, 2);
 }
+
+TEST(JIT, MetaBuilderAliasesAreCallable) {
+  JITContext state;
+  ASSERT_NE(state.JIT, nullptr);
+  builder::Builder &builder = *state.Builder;
+  builder::Handle i32 = builder.integerType(32);
+  builder::Handle i64 = builder.integerType(64);
+  EXPECT_EQ(pllvm_type_kind(i32), 1u);
+  builder::Handle type = builder.functionType(i64, {i64});
+  builder::Handle declaration = builder.function(type, "pllvm.meta.type_kind");
+  builder::Handle function = builder.function(type, "meta_kind");
+  builder::Handle block = builder.block(function, "entry");
+  builder::Handle argument = builder.parameter(block, i64, "type");
+  builder::Handle call = builder.call(block, declaration, {argument});
+  builder.ret(block, call);
+
+  std::string error;
+  ASSERT_TRUE(builder.verify(error)) << error;
+  auto symbol = state.JIT->lookup("pllvm.meta.type_kind");
+  EXPECT_TRUE(static_cast<bool>(symbol));
+  if (!symbol)
+    llvm::consumeError(symbol.takeError());
+  ASSERT_FALSE(state.JIT->addModule(builder.takeModule()));
+  auto result = state.JIT->callInt("meta_kind", {static_cast<int64_t>(i32)});
+  if (!result) {
+    ADD_FAILURE() << llvm::toString(result.takeError());
+    return;
+  }
+  EXPECT_EQ(*result, 1);
+}

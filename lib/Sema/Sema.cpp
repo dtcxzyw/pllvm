@@ -4629,6 +4629,52 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
       return toHandle(
           Module.Types.getTypeList(record.Data1, record.Data2)[args[1].ID]);
     }
+    if (suffix == "type_kind") {
+      std::optional<semir::TypeId> type = typeArgument(0);
+      if (!type) {
+        error(DiagnosticID::err_builder, cursor.getIndex(),
+              {"meta reflection expects a type handle"});
+        return result;
+      }
+      result.ValueKind = ProcValue::Kind::Integer;
+      result.ID = static_cast<uint32_t>(Module.Types.get(*type).Kind);
+      return result;
+    }
+    if (suffix == "require_true" || suffix == "require_false") {
+      if (args.empty() || args[0].ValueKind != ProcValue::Kind::Integer) {
+        error(DiagnosticID::err_builder, cursor.getIndex(),
+              {"meta require expects an integer condition"});
+        return result;
+      }
+      bool expected = suffix == "require_true";
+      if ((args[0].ID != 0) != expected)
+        error(DiagnosticID::err_builder, cursor.getIndex(),
+              {"meta requirement failed"});
+      return result;
+    }
+    if (suffix == "require_field_count" || suffix == "require_array_length" ||
+        suffix == "require_param_count") {
+      std::optional<semir::TypeId> type = typeArgument(0);
+      if (!type || args.size() < 2 ||
+          args[1].ValueKind != ProcValue::Kind::Integer) {
+        error(DiagnosticID::err_builder, cursor.getIndex(),
+              {"meta reflection check expects a type and an integer"});
+        return result;
+      }
+      const semir::Type &record = Module.Types.get(*type);
+      uint64_t actual = 0;
+      if (suffix == "require_field_count")
+        actual = record.Kind == semir::TypeKind::Struct ? record.Data1 : 0;
+      else if (suffix == "require_array_length")
+        actual = record.Kind == semir::TypeKind::Array ? record.Data1 : 0;
+      else
+        actual = record.Kind == semir::TypeKind::Function ? record.Data2 : 0;
+      if (actual != args[1].ID)
+        error(DiagnosticID::err_builder, cursor.getIndex(),
+              {"meta reflection check failed: expected " +
+               std::to_string(args[1].ID) + ", got " + std::to_string(actual)});
+      return result;
+    }
     if (suffix == "require_type_size" || suffix == "require_type_align") {
       std::optional<semir::TypeId> type = typeArgument(0);
       if (!type || args.size() < 2 ||

@@ -279,3 +279,51 @@ TEST(Builder, DebugInfoConstructorsAndAttachments) {
   EXPECT_NE(text.find("!llvm.dbg.cu"), std::string::npos);
   EXPECT_NE(text.find("!DISubprogram"), std::string::npos);
 }
+
+TEST(Builder, CAbiReflectionAndControlFlow) {
+  void *raw = pllvm_builder_create("reflection", 10, nullptr, 0);
+  ASSERT_NE(raw, nullptr);
+  Handle i32 = pllvm_builder_integer_type(raw, 32);
+  Handle i64 = pllvm_builder_integer_type(raw, 64);
+  ASSERT_EQ(pllvm_builder_type_kind(raw, i32), 1u);
+  EXPECT_EQ(pllvm_builder_type_size(raw, i32), 4u);
+  EXPECT_EQ(pllvm_builder_type_align(raw, i32), 4u);
+
+  uint64_t fields[] = {i32, i64};
+  Handle record = pllvm_builder_struct_type(raw, fields, 2, 0);
+  ASSERT_NE(record, InvalidHandle);
+  EXPECT_EQ(pllvm_builder_type_kind(raw, record), 6u);
+  EXPECT_EQ(pllvm_builder_struct_field_count(raw, record), 2u);
+  Handle field = pllvm_builder_struct_field(raw, record, 1);
+  ASSERT_NE(field, InvalidHandle);
+  EXPECT_EQ(pllvm_builder_type_size(raw, field), 8u);
+
+  Handle array = pllvm_builder_array_type(raw, i32, 4);
+  EXPECT_EQ(pllvm_builder_array_length(raw, array), 4u);
+  Handle element = pllvm_builder_array_element(raw, array);
+  ASSERT_NE(element, InvalidHandle);
+  EXPECT_EQ(pllvm_builder_type_kind(raw, element), 1u);
+
+  Handle functionType = pllvm_builder_function_type(raw, i32, nullptr, 0, 0);
+  EXPECT_EQ(pllvm_builder_function_param_count(raw, functionType), 0u);
+  EXPECT_EQ(pllvm_builder_function_vararg(raw, functionType), 0);
+  Handle returnType = pllvm_builder_function_return(raw, functionType);
+  ASSERT_NE(returnType, InvalidHandle);
+  EXPECT_EQ(pllvm_builder_type_size(raw, returnType), 4u);
+
+  Handle function = pllvm_builder_function(raw, functionType, "flow", 4, 0);
+  Handle entry = pllvm_builder_block(raw, function, "entry", 5);
+  Handle yes = pllvm_builder_block(raw, function, "yes", 3);
+  Handle no = pllvm_builder_block(raw, function, "no", 2);
+  Handle one = pllvm_builder_constant_int(raw, i32, 1);
+  Handle two = pllvm_builder_constant_int(raw, i32, 2);
+  Handle zero = pllvm_builder_constant_zero(raw, i32);
+  ASSERT_NE(zero, InvalidHandle);
+  Handle condition = pllvm_builder_icmp(raw, 0 /* eq */, entry, one, one);
+  ASSERT_NE(condition, InvalidHandle);
+  (void)pllvm_builder_cond_br(raw, entry, condition, yes, no);
+  (void)pllvm_builder_ret(raw, yes, one);
+  (void)pllvm_builder_ret(raw, no, two);
+  EXPECT_EQ(pllvm_builder_verify(raw), 1);
+  pllvm_builder_destroy(raw);
+}

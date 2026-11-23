@@ -42,6 +42,10 @@ void registerBuilderSymbols(llvm::orc::LLJIT &jit) {
                      auto *function) {
     add(dotted, function);
     add(plain, function);
+    if (dotted.starts_with("pllvm.")) {
+      std::string meta = ("pllvm.meta." + dotted.drop_front(6)).str();
+      add(meta, function);
+    }
   };
   addBoth("pllvm.current_module", "pllvm_current_module",
           &pllvm_current_module);
@@ -107,6 +111,66 @@ void registerBuilderSymbols(llvm::orc::LLJIT &jit) {
           &pllvm_instruction_metadata);
   addBoth("pllvm.error", "pllvm_error", &pllvm_error);
   addBoth("pllvm.verify_module", "pllvm_verify_module", &pllvm_verify_module);
+
+  addBoth("pllvm.type_kind", "pllvm_type_kind", &pllvm_type_kind);
+  addBoth("pllvm.type_size", "pllvm_type_size", &pllvm_type_size);
+  addBoth("pllvm.type_align", "pllvm_type_align", &pllvm_type_align);
+  addBoth("pllvm.struct_field_count", "pllvm_struct_field_count",
+          &pllvm_struct_field_count);
+  addBoth("pllvm.struct_field", "pllvm_struct_field", &pllvm_struct_field);
+  addBoth("pllvm.array_length", "pllvm_array_length", &pllvm_array_length);
+  addBoth("pllvm.array_element", "pllvm_array_element", &pllvm_array_element);
+  addBoth("pllvm.function_return", "pllvm_function_return",
+          &pllvm_function_return);
+  addBoth("pllvm.function_param_count", "pllvm_function_param_count",
+          &pllvm_function_param_count);
+  addBoth("pllvm.function_param", "pllvm_function_param",
+          &pllvm_function_param);
+  addBoth("pllvm.function_vararg", "pllvm_function_vararg",
+          &pllvm_function_vararg);
+  addBoth("pllvm.type_name", "pllvm_type_name", &pllvm_type_name);
+  addBoth("pllvm.br", "pllvm_br", &pllvm_br);
+  addBoth("pllvm.cond_br", "pllvm_cond_br", &pllvm_cond_br);
+  addBoth("pllvm.icmp", "pllvm_icmp", &pllvm_icmp);
+  addBoth("pllvm.fcmp", "pllvm_fcmp", &pllvm_fcmp);
+  addBoth("pllvm.fneg", "pllvm_fneg", &pllvm_fneg);
+  addBoth("pllvm.call", "pllvm_call", &pllvm_call);
+  addBoth("pllvm.alloca", "pllvm_alloca", &pllvm_alloca);
+  addBoth("pllvm.load", "pllvm_load", &pllvm_load);
+  addBoth("pllvm.store", "pllvm_store", &pllvm_store);
+  addBoth("pllvm.gep", "pllvm_gep", &pllvm_gep);
+  addBoth("pllvm.cast", "pllvm_cast", &pllvm_cast);
+  addBoth("pllvm.select", "pllvm_select", &pllvm_select);
+  addBoth("pllvm.phi", "pllvm_phi", &pllvm_phi);
+  addBoth("pllvm.switch", "pllvm_switch", &pllvm_switch);
+  addBoth("pllvm.indirect_br", "pllvm_indirect_br", &pllvm_indirect_br);
+  addBoth("pllvm.invoke", "pllvm_invoke", &pllvm_invoke);
+  addBoth("pllvm.callbr", "pllvm_callbr", &pllvm_callbr);
+  addBoth("pllvm.resume", "pllvm_resume", &pllvm_resume);
+  addBoth("pllvm.unreachable", "pllvm_unreachable", &pllvm_unreachable);
+  addBoth("pllvm.fence", "pllvm_fence", &pllvm_fence);
+  addBoth("pllvm.cmpxchg", "pllvm_cmpxchg", &pllvm_cmpxchg);
+  addBoth("pllvm.atomicrmw", "pllvm_atomicrmw", &pllvm_atomicrmw);
+  addBoth("pllvm.extract_element", "pllvm_extract_element",
+          &pllvm_extract_element);
+  addBoth("pllvm.insert_element", "pllvm_insert_element",
+          &pllvm_insert_element);
+  addBoth("pllvm.shuffle_vector", "pllvm_shuffle_vector",
+          &pllvm_shuffle_vector);
+  addBoth("pllvm.extract_value", "pllvm_extract_value", &pllvm_extract_value);
+  addBoth("pllvm.insert_value", "pllvm_insert_value", &pllvm_insert_value);
+  addBoth("pllvm.va_arg", "pllvm_va_arg", &pllvm_va_arg);
+  addBoth("pllvm.landing_pad", "pllvm_landing_pad", &pllvm_landing_pad);
+  addBoth("pllvm.catch_pad", "pllvm_catch_pad", &pllvm_catch_pad);
+  addBoth("pllvm.cleanup_pad", "pllvm_cleanup_pad", &pllvm_cleanup_pad);
+  addBoth("pllvm.catch_switch", "pllvm_catch_switch", &pllvm_catch_switch);
+  addBoth("pllvm.catch_ret", "pllvm_catch_ret", &pllvm_catch_ret);
+  addBoth("pllvm.cleanup_ret", "pllvm_cleanup_ret", &pllvm_cleanup_ret);
+  addBoth("pllvm.freeze", "pllvm_freeze", &pllvm_freeze);
+  addBoth("pllvm.constant_zero", "pllvm_constant_zero", &pllvm_constant_zero);
+  addBoth("pllvm.constant_null", "pllvm_constant_null", &pllvm_constant_null);
+  addBoth("pllvm.undef", "pllvm_undef", &pllvm_undef);
+  addBoth("pllvm.poison", "pllvm_poison", &pllvm_poison);
   if (llvm::Error error = jit.getMainJITDylib().define(
           llvm::orc::absoluteSymbols(std::move(symbols)))) {
     llvm::consumeError(std::move(error));

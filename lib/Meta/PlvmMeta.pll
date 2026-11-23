@@ -36,3 +36,34 @@ entry:
   call void @pllvm.meta.require_type_align($ty, $align)
   ret void
 }
+
+proc_macro define void @require_struct(type $ty) {
+entry:
+  $ok = call i1 @pllvm.meta.type_is_struct($ty)
+  call void @pllvm.meta.require_true($ok)
+  ret void
+}
+
+proc_macro define void @require_field_count(type $ty, i64 $count) {
+entry:
+  call void @pllvm.meta.require_field_count($ty, $count)
+  ret void
+}
+
+proc_macro define void @require_array_length(type $ty, i64 $count) {
+entry:
+  call void @pllvm.meta.require_array_length($ty, $count)
+  ret void
+}
+
+proc_macro define void @require_param_count(type $ty, i64 $count) {
+entry:
+  call void @pllvm.meta.require_param_count($ty, $count)
+  ret void
+}
+
+proc_macro define void @warning(string $message) {
+entry:
+  call void @pllvm.meta.warning($message)
+  ret void
+}
