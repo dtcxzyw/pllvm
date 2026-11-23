@@ -9246,7 +9246,14 @@ void Sema::Impl::parseMetaFunction(NodeId node) {
                 this->syntax().Tree.getEndTokenIndex(node));
   if (!cursor.consumeKeyword("meta") || !cursor.consumeKeyword("define"))
     return;
-  semir::TypeId returnType = parseType(cursor);
+  semir::TypeId returnType;
+  if (cursor.at(TokenKind::Identifier) &&
+      (cursor.spelling() == "code" || cursor.spelling() == "type" ||
+       cursor.spelling() == "symbol" || cursor.spelling() == "module" ||
+       cursor.spelling() == "value"))
+    cursor.advance();
+  else
+    returnType = parseType(cursor);
   while (!cursor.atEnd() && !cursor.at(TokenKind::GlobalName))
     cursor.advance();
   if (!cursor.at(TokenKind::GlobalName))

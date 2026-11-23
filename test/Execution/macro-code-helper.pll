@@ -1,0 +1,21 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: store i32 5, ptr @g
+
+@g = global i32 0
+
+meta define code @codefrag() {
+entry:
+  ret code quote { store i32 5, ptr @g }
+}
+
+macro @use() -> code {
+  $frag = call code @codefrag()
+  quote { $frag }
+}
+
+define i32 @main() {
+entry:
+  @use!()
+  ret i32 0
+}

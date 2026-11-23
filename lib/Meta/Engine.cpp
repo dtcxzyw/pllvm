@@ -593,6 +593,9 @@ struct Engine::Impl {
                                    const llvm::StringMap<Value> &ssaValues,
                                    const llvm::StringMap<Value> &metaValues,
                                    TokenIndex location) {
+    if (type.isMeta() && type.Meta == ValueKind::Code &&
+        cursor.atKeyword("quote"))
+      return evaluateQuoteAfterKeyword(cursor, metaValues, location);
     if (cursor.at(TokenKind::LocalName)) {
       llvm::StringRef name = cursor.spelling().drop_front();
       TokenIndex use = cursor.getIndex();
@@ -829,6 +832,15 @@ struct Engine::Impl {
         value->Integer.getBitWidth() != type.Bits)
       value->Integer = value->Integer.sextOrTrunc(type.Bits);
     return *value;
+  }
+
+  llvm::Expected<Value>
+  evaluateQuoteAfterKeyword(Cursor &cursor,
+                            const llvm::StringMap<Value> &metaValues,
+                            TokenIndex location) {
+    if (!cursor.consumeKeyword("quote"))
+      return errorAt("expected quote", location);
+    return evaluateQuote(cursor, metaValues, location);
   }
 
   llvm::Expected<Value> evaluateQuote(Cursor &cursor,
