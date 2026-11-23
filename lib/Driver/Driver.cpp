@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Driver/Driver.h"
 
+#include "pllvm/CodeGen/CodeGen.h"
 #include "pllvm/CodeGen/ExportHeader.h"
 #include "pllvm/Driver/LibcPackage.h"
 #include "pllvm/IR/IR.h"
@@ -24,30 +25,20 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
-#include "llvm/Bitcode/BitcodeWriter.h"
-#include "llvm/IR/DebugInfo.h"
 #include "llvm/IR/LLVMContext.h"
-#include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PassManager.h"
-#include "llvm/Linker/Linker.h"
-#include "llvm/MC/TargetRegistry.h"
 #include "llvm/Passes/PassBuilder.h"
-#include "llvm/Support/Compression.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
-#include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/raw_ostream.h"
-#include "llvm/Target/TargetMachine.h"
-#include "llvm/Target/TargetOptions.h"
 #include "llvm/TargetParser/Host.h"
 #include "llvm/TargetParser/Triple.h"
 #include "llvm/Transforms/IPO/SampleProfile.h"
 #include "llvm/Transforms/Instrumentation/InstrProfiling.h"
 #include "llvm/Transforms/Instrumentation/PGOInstrumentation.h"
-#include "llvm/Transforms/Utils/SplitModule.h"
 
 #include <memory>
 #include <string>
@@ -56,18 +47,6 @@
 namespace pllvm::driver {
 
 namespace {
-
-void initializeTargets() {
-  static bool initialized = false;
-  if (initialized)
-    return;
-  llvm::InitializeAllTargetInfos();
-  llvm::InitializeAllTargets();
-  llvm::InitializeAllTargetMCs();
-  llvm::InitializeAllAsmPrinters();
-  llvm::InitializeAllAsmParsers();
-  initialized = true;
-}
 
 std::string defaultOutputPath(llvm::StringRef input, const Options &options) {
   if (!options.Output.empty())
@@ -85,184 +64,50 @@ std::string defaultOutputPath(llvm::StringRef input, const Options &options) {
   return "a.out";
 }
 
-llvm::Expected<std::unique_ptr<llvm::TargetMachine>>
-createTargetMachine(llvm::StringRef tripleName, const Options &options,
-                    llvm::CodeGenOptLevel optLevel) {
-  std::string error;
-  llvm::Triple triple(tripleName);
-  const llvm::Target *target =
-      llvm::TargetRegistry::lookupTarget(triple, error);
-  if (!target)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "cannot select target '%s': %s",
-                                   tripleName.str().c_str(), error.c_str());
-  llvm::TargetOptions targetOptions;
-  if (!options.DebugCompression.empty() && options.DebugCompression != "none") {
-    if (options.DebugCompression == "zlib")
-      targetOptions.MCOptions.CompressDebugSections =
-          llvm::DebugCompressionType::Zlib;
-    else if (options.DebugCompression == "zstd")
-      targetOptions.MCOptions.CompressDebugSections =
-          llvm::DebugCompressionType::Zstd;
-    else
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "unknown debug compression '%s'",
-                                     options.DebugCompression.c_str());
-  }
-  if (options.SplitDwarf && !options.Output.empty()) {
-    llvm::SmallString<256> dwoPath(options.Output);
-    llvm::sys::path::replace_extension(dwoPath, "dwo");
-    targetOptions.MCOptions.SplitDwarfFile =
-        llvm::sys::path::filename(dwoPath).str();
-  }
-  std::string cpu = options.TargetCPU;
-  if (cpu.empty())
-    cpu = "generic";
-  std::string features = options.TargetFeatures;
-  auto machine = std::unique_ptr<llvm::TargetMachine>(
-      target->createTargetMachine(triple, cpu, features, targetOptions,
-                                  std::nullopt, std::nullopt, optLevel));
-  if (!machine)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "cannot create target machine for '%s'",
-                                   tripleName.str().c_str());
-  return std::move(machine);
+codegen::TargetSettings makeTargetSettings(const Options &options) {
+  codegen::TargetSettings settings;
+  settings.Triple = options.Target;
+  settings.CPU = options.TargetCPU;
+  settings.Features = options.TargetFeatures;
+  settings.TuneCPU = options.TuneCPU;
+  settings.DebugCompression = options.DebugCompression;
+  return settings;
 }
 
-llvm::CodeGenOptLevel getOptLevel(const Options &options) {
-  llvm::StringRef level = options.OptLevel;
-  if (level.empty())
-    return llvm::CodeGenOptLevel::None;
-  if (level == "0")
-    return llvm::CodeGenOptLevel::None;
-  if (level == "1")
-    return llvm::CodeGenOptLevel::Less;
-  if (level == "2")
-    return llvm::CodeGenOptLevel::Default;
-  if (level == "3" || level == "s" || level == "z")
-    return llvm::CodeGenOptLevel::Aggressive;
-  return llvm::CodeGenOptLevel::Default;
+codegen::EmissionSettings makeEmissionSettings(const Options &options) {
+  codegen::EmissionSettings settings;
+  settings.Target = makeTargetSettings(options);
+  if (options.EmitLLVM)
+    settings.Kind = codegen::OutputKind::Bitcode;
+  else if (options.EmitLLVMText)
+    settings.Kind = codegen::OutputKind::LLVMText;
+  else if (options.EmitAsm)
+    settings.Kind = codegen::OutputKind::Assembly;
+  else
+    settings.Kind = codegen::OutputKind::Object;
+  settings.OptLevel = codegen::parseOptimizationLevel(options.OptLevel);
+  settings.StripDebugInfo = !options.Strip.empty() &&
+                            options.Strip != "false" && options.Strip != "none";
+  settings.SplitDwarf =
+      options.SplitDwarf && settings.Kind == codegen::OutputKind::Object;
+  return settings;
 }
 
-llvm::Error writeModule(llvm::Module &module, const Options &options,
-                        llvm::StringRef output) {
-  std::error_code ec;
-  llvm::raw_fd_ostream stream(output, ec, llvm::sys::fs::OF_None);
-  if (ec)
-    return llvm::createStringError(ec, "cannot write '%s'",
-                                   output.str().c_str());
-
-  if (options.EmitLLVM) {
-    llvm::WriteBitcodeToFile(module, stream);
-    return llvm::Error::success();
-  }
-
-  std::string triple = options.Target;
-  if (triple.empty())
-    triple = llvm::sys::getDefaultTargetTriple();
-  initializeTargets();
-  auto machineOrErr =
-      createTargetMachine(triple, options, getOptLevel(options));
-  if (!machineOrErr)
-    return machineOrErr.takeError();
-  llvm::TargetMachine &machine = **machineOrErr;
-  module.setTargetTriple(llvm::Triple(triple));
-  module.setDataLayout(machine.createDataLayout());
-
+codegen::LinkSettings makeLinkSettings(const Options &options) {
+  codegen::LinkSettings settings;
+  settings.Triple = options.Target;
+  if (!options.LTO.empty() && options.LTO != "false" && options.LTO != "none")
+    settings.LTO = options.LTO;
   if (!options.Strip.empty() && options.Strip != "false" &&
       options.Strip != "none")
-    llvm::StripDebugInfo(module);
-  llvm::legacy::PassManager passManager;
-  llvm::CodeGenFileType fileType = options.EmitAsm
-                                       ? llvm::CodeGenFileType::AssemblyFile
-                                       : llvm::CodeGenFileType::ObjectFile;
-  std::unique_ptr<llvm::raw_fd_ostream> dwoStream;
-  if (options.SplitDwarf && fileType == llvm::CodeGenFileType::ObjectFile) {
-    llvm::SmallString<256> dwoPath(output);
-    llvm::sys::path::replace_extension(dwoPath, "dwo");
-    std::error_code dwoError;
-    dwoStream = std::make_unique<llvm::raw_fd_ostream>(dwoPath, dwoError,
-                                                       llvm::sys::fs::OF_None);
-    if (dwoError)
-      return llvm::createStringError(dwoError, "cannot write '%s'",
-                                     dwoPath.str().str().c_str());
-  }
-  if (machine.addPassesToEmitFile(passManager, stream, dwoStream.get(),
-                                  fileType))
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
-        "target cannot emit the requested file type");
-  passManager.run(module);
-  return llvm::Error::success();
-}
-
-int linkExecutable(llvm::ArrayRef<std::string> objects, llvm::StringRef output,
-                   const Options &options) {
-  auto clangOrErr = llvm::sys::findProgramByName("clang");
-  if (!clangOrErr) {
-    llvm::errs() << "pllvm: cannot find clang for linking: "
-                 << clangOrErr.getError().message() << '\n';
-    return 1;
-  }
-  std::string clang = *clangOrErr;
-  llvm::SmallVector<std::string, 16> ownedArguments;
-  ownedArguments.push_back(clang);
-  for (const std::string &object : objects)
-    ownedArguments.push_back(object);
-  for (const std::string &object : options.LinkObjects)
-    ownedArguments.push_back(object);
-  ownedArguments.push_back("-o");
-  ownedArguments.push_back(output.str());
-  for (const std::string &library : options.LinkLibraries)
-    ownedArguments.push_back("-l" + library);
-  if (options.PgoGenerate) {
-    ownedArguments.push_back(options.PgoContextSensitive
-                                 ? "-fcs-profile-generate"
-                                 : "-fprofile-instr-generate");
-    ownedArguments.push_back("-no-pie");
-  }
-  if (!options.Target.empty()) {
-    ownedArguments.push_back("-target");
-    ownedArguments.push_back(options.Target);
-  }
-  if (!options.LTO.empty() && options.LTO != "false" && options.LTO != "none")
-    ownedArguments.push_back(options.LTO == "thin" ? "-flto=thin" : "-flto");
-  if (!options.Strip.empty() && options.Strip != "false" &&
-      options.Strip != "none") {
-    if (options.Strip == "all" || options.Strip == "true")
-      ownedArguments.push_back("-s");
-    else
-      ownedArguments.push_back("-Wl,--strip-debug");
-  }
-  llvm::SmallVector<llvm::StringRef, 16> arguments;
-  for (const std::string &argument : ownedArguments)
-    arguments.push_back(argument);
-  if (options.Verbose) {
-    llvm::errs() << "pllvm: linking:";
-    for (llvm::StringRef argument : arguments)
-      llvm::errs() << ' ' << argument;
-    llvm::errs() << '\n';
-  }
-  std::string error;
-  int result = llvm::sys::ExecuteAndWait(clang, arguments, std::nullopt, {}, 0,
-                                         0, &error);
-  if (result != 0) {
-    if (!error.empty())
-      llvm::errs() << "pllvm: " << error << '\n';
-    return 1;
-  }
-  return 0;
-}
-
-void addTargetAttributes(llvm::Module &module, const Options &options) {
-  for (llvm::Function &function : module) {
-    if (!options.TargetCPU.empty())
-      function.addFnAttr("target-cpu", options.TargetCPU);
-    if (!options.TargetFeatures.empty())
-      function.addFnAttr("target-features", options.TargetFeatures);
-    if (!options.TuneCPU.empty())
-      function.addFnAttr("tune-cpu", options.TuneCPU);
-  }
+    settings.Strip =
+        options.Strip == "all" || options.Strip == "true" ? "all" : "debug";
+  settings.PgoGenerate = options.PgoGenerate;
+  settings.PgoContextSensitive = options.PgoContextSensitive;
+  settings.Verbose = options.Verbose;
+  settings.ExtraObjects = options.LinkObjects;
+  settings.Libraries = options.LinkLibraries;
+  return settings;
 }
 
 bool isModuleSegment(llvm::StringRef segment) {
@@ -318,6 +163,7 @@ struct ModuleUnit {
   std::unique_ptr<MetaExports> CompileTimeExports;
   std::unique_ptr<llvm::Module> LLVM;
   std::string ObjectPath;
+  std::string SplitDwarfName;
   bool InProgress = false;
   bool Compiled = false;
   std::unique_ptr<ParsedFile> Parsed;
@@ -326,9 +172,11 @@ struct ModuleUnit {
 class ModuleCompiler {
 public:
   ModuleCompiler(const Options &options, SourceManager &sourceManager,
-                 DiagnosticEngine &diagnostics, std::string dataLayout)
+                 DiagnosticEngine &diagnostics, std::string dataLayout,
+                 std::string outputPath, bool linkMode)
       : OptionsRef(options), SourceManagerRef(sourceManager),
-        Diagnostics(diagnostics), DataLayout(std::move(dataLayout)) {}
+        Diagnostics(diagnostics), DataLayout(std::move(dataLayout)),
+        OutputPath(std::move(outputPath)), LinkMode(linkMode) {}
 
   ModuleUnit *compile(llvm::StringRef path, llvm::StringRef modulePath,
                       bool allowCache);
@@ -355,6 +203,8 @@ private:
   SourceManager &SourceManagerRef;
   DiagnosticEngine &Diagnostics;
   std::string DataLayout;
+  std::string OutputPath;
+  bool LinkMode = false;
   llvm::LLVMContext Context;
   llvm::StringMap<ModuleUnit *> ByPath;
   llvm::SmallVector<std::unique_ptr<ModuleUnit>, 0> Units;
@@ -622,6 +472,28 @@ std::string ModuleCompiler::cacheConfiguration() const {
   configuration += ";target-cpu=" + OptionsRef.TargetCPU;
   configuration += ";target-features=" + OptionsRef.TargetFeatures;
   configuration += ";tune-cpu=" + OptionsRef.TuneCPU;
+  if (OptionsRef.DebugInfo)
+    configuration += ";debug";
+  if (OptionsRef.DebugLineTablesOnly)
+    configuration += ";line-tables";
+  if (OptionsRef.DebugPubnames)
+    configuration += ";pubnames";
+  if (OptionsRef.DebugCodeView)
+    configuration += ";codeview";
+  if (OptionsRef.SplitDwarf)
+    configuration += ";split-dwarf";
+  if (!OptionsRef.DebugCompression.empty())
+    configuration += ";debug-compression=" + OptionsRef.DebugCompression;
+  if (!OptionsRef.DebugCompilationDir.empty())
+    configuration += ";debug-compilation-dir=" + OptionsRef.DebugCompilationDir;
+  if (!OptionsRef.DwarfVersion.empty())
+    configuration += ";dwarf-version=" + OptionsRef.DwarfVersion;
+  if (OptionsRef.DefaultNounwind)
+    configuration += ";default-nounwind";
+  if (OptionsRef.DefaultNoundef)
+    configuration += ";default-noundef";
+  if (!OptionsRef.DefaultFastMath.empty())
+    configuration += ";fast-math=" + OptionsRef.DefaultFastMath;
   return configuration;
 }
 
@@ -894,7 +766,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     }
     bool cacheDependencies = !OptionsRef.EmitLLVM && !OptionsRef.EmitLLVMText &&
                              !OptionsRef.EmitAsm && !OptionsRef.EmitObj &&
-                             !OptionsRef.Compile;
+                             !OptionsRef.Compile && OptionsRef.LTO.empty();
     ModuleUnit *dependency = compile(resolved, fullPath, cacheDependencies);
     if (!dependency)
       return nullptr;
@@ -962,11 +834,24 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   loweringOptions.SplitDwarf = OptionsRef.SplitDwarf;
   loweringOptions.DebugCompilationDir = OptionsRef.DebugCompilationDir;
   if (OptionsRef.SplitDwarf) {
-    llvm::StringRef base = OptionsRef.Output.empty()
-                               ? llvm::StringRef(canonical)
-                               : llvm::StringRef(OptionsRef.Output);
-    loweringOptions.SplitDwarfFile =
-        (llvm::sys::path::filename(base) + ".dwo").str();
+    llvm::SmallString<256> dwoPath;
+    if (allowCache && !builtin && !OptionsRef.CacheDir.empty()) {
+      dwoPath = cachePath(canonical, ".o", cacheSourceHash);
+      llvm::sys::path::replace_extension(dwoPath, "dwo");
+    } else if (LinkMode) {
+      dwoPath = OutputPath;
+      llvm::sys::path::replace_extension(dwoPath, "");
+      std::string sanitized = modulePathText;
+      for (char &c : sanitized)
+        if (c == '.')
+          c = '-';
+      dwoPath += "." + sanitized + ".dwo";
+    } else {
+      dwoPath = OutputPath;
+      llvm::sys::path::replace_extension(dwoPath, "dwo");
+    }
+    unit.SplitDwarfName = llvm::sys::path::filename(dwoPath).str();
+    loweringOptions.SplitDwarfFile = unit.SplitDwarfName;
   }
   if (!OptionsRef.DwarfVersion.empty()) {
     unsigned version = 4;
@@ -1007,7 +892,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     return nullptr;
   }
   unit.LLVM = std::move(*moduleOrErr);
-  addTargetAttributes(*unit.LLVM, OptionsRef);
+  codegen::applyTargetAttributes(*unit.LLVM, makeTargetSettings(OptionsRef));
 
   if (OptionsRef.PgoGenerate || !OptionsRef.PgoUse.empty() ||
       !OptionsRef.PgoSample.empty()) {
@@ -1068,8 +953,9 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     objectOptions.EmitAsm = false;
     objectOptions.EmitLLVM = false;
     objectOptions.EmitLLVMText = false;
-    if (llvm::Error error =
-            writeModule(*unit.LLVM, objectOptions, objectPath)) {
+    objectOptions.Strip.clear();
+    if (llvm::Error error = codegen::writeModule(
+            *unit.LLVM, objectPath, makeEmissionSettings(objectOptions))) {
       llvm::consumeError(std::move(error));
     } else {
       unit.ObjectPath = objectPath.str().str();
@@ -1104,12 +990,10 @@ int compileProgram(const Options &options, llvm::StringRef input) {
   }
 
   DiagnosticEngine diagnostics(sourceManager);
-  initializeTargets();
-  std::string targetForLayout = options.Target;
-  if (targetForLayout.empty())
-    targetForLayout = llvm::sys::getDefaultTargetTriple();
-  auto machineOrErr =
-      createTargetMachine(targetForLayout, options, getOptLevel(options));
+  codegen::initializeTargets();
+  auto machineOrErr = codegen::createTargetMachine(
+      makeTargetSettings(options),
+      codegen::parseOptimizationLevel(options.OptLevel));
   if (!machineOrErr) {
     llvm::errs() << "pllvm: " << llvm::toString(machineOrErr.takeError())
                  << '\n';
@@ -1118,8 +1002,11 @@ int compileProgram(const Options &options, llvm::StringRef input) {
   std::string dataLayout =
       (*machineOrErr)->createDataLayout().getStringRepresentation();
   std::string interfaceDataLayout = dataLayout;
+  std::string output = defaultOutputPath(input, options);
+  bool link = !options.EmitLLVM && !options.EmitLLVMText && !options.EmitAsm &&
+              !options.EmitObj && !options.Compile;
   ModuleCompiler compiler(options, sourceManager, diagnostics,
-                          std::move(dataLayout));
+                          std::move(dataLayout), output, link);
   std::string modulePath = options.ModulePath;
   if (modulePath.empty()) {
     llvm::StringRef stem = llvm::sys::path::stem(input);
@@ -1241,47 +1128,20 @@ int compileProgram(const Options &options, llvm::StringRef input) {
                           interfaceDataLayout, configuration, interfaceStream);
   }
 
-  std::string output = defaultOutputPath(input, options);
-  bool link = !options.EmitLLVM && !options.EmitLLVMText && !options.EmitAsm &&
-              !options.EmitObj && !options.Compile;
-
   llvm::SmallVector<std::string, 0> objects;
   llvm::SmallVector<std::string, 0> temporaryObjects;
-  if (!link && options.EmitLLVMText) {
-    // Link all module units into the main module for a single textual output.
-    for (auto &unit : compiler.getUnits()) {
-      if (unit.get() == mainUnit || !unit->LLVM)
-        continue;
-      if (llvm::Linker::linkModules(*mainUnit->LLVM, std::move(unit->LLVM),
-                                    llvm::Linker::Flags::OverrideFromSrc)) {
-        llvm::errs() << "pllvm: cannot link module '" << unit->ModulePath
-                     << "'\n";
-        return 1;
-      }
-    }
-    std::error_code ec;
-    llvm::raw_fd_ostream stream(output, ec, llvm::sys::fs::OF_None);
-    if (ec) {
-      llvm::errs() << "pllvm: cannot write '" << output << "'\n";
-      return 1;
-    }
-    mainUnit->LLVM->print(stream, nullptr);
-    return 0;
-  }
-
   if (!link) {
     for (auto &unit : compiler.getUnits()) {
       if (unit.get() == mainUnit || !unit->LLVM)
         continue;
-      if (llvm::Linker::linkModules(*mainUnit->LLVM, std::move(unit->LLVM),
-                                    llvm::Linker::Flags::OverrideFromSrc)) {
-        llvm::errs() << "pllvm: cannot link module '" << unit->ModulePath
-                     << "'\n";
+      if (llvm::Error error =
+              codegen::linkModule(std::move(unit->LLVM), *mainUnit->LLVM)) {
+        llvm::errs() << "pllvm: " << llvm::toString(std::move(error)) << '\n';
         return 1;
       }
     }
-    llvm::Error error = writeModule(*mainUnit->LLVM, options, output);
-    if (error) {
+    if (llvm::Error error = codegen::writeModule(
+            *mainUnit->LLVM, output, makeEmissionSettings(options))) {
       llvm::errs() << "pllvm: " << llvm::toString(std::move(error)) << '\n';
       return 1;
     }
@@ -1296,7 +1156,7 @@ int compileProgram(const Options &options, llvm::StringRef input) {
     llvm::StringRef(options.CodegenUnits).getAsInteger(10, codegenUnits);
   if (codegenUnits == 0)
     codegenUnits = 1;
-  if (lto)
+  if (lto || options.SplitDwarf)
     codegenUnits = 1;
   for (auto &unitPtr : compiler.getUnits()) {
     ModuleUnit &unit = *unitPtr;
@@ -1309,44 +1169,41 @@ int compileProgram(const Options &options, llvm::StringRef input) {
     objectOptions.EmitAsm = false;
     objectOptions.EmitLLVM = lto;
     objectOptions.EmitLLVMText = false;
-    auto writePartition = [&](llvm::Module &partition) -> bool {
+    auto writePartition = [&](llvm::Module &partition) -> llvm::Error {
       llvm::SmallString<128> objectPath;
-      if (llvm::sys::fs::createTemporaryFile("pllvm", lto ? "bc" : "o",
-                                             objectPath)) {
-        llvm::errs() << "pllvm: cannot create temporary output file\n";
-        return false;
+      if (std::error_code error = llvm::sys::fs::createTemporaryFile(
+              "pllvm", lto ? "bc" : "o", objectPath))
+        return llvm::createStringError(error,
+                                       "cannot create temporary output file");
+      codegen::EmissionSettings settings = makeEmissionSettings(objectOptions);
+      if (settings.SplitDwarf) {
+        llvm::SmallString<256> dwoPath(output);
+        llvm::sys::path::remove_filename(dwoPath);
+        llvm::sys::path::append(dwoPath, unit.SplitDwarfName);
+        settings.SplitDwarfOutput = dwoPath.str().str();
       }
-      llvm::Error error = writeModule(partition, objectOptions, objectPath);
-      if (error) {
-        llvm::errs() << "pllvm: " << llvm::toString(std::move(error)) << '\n';
-        return false;
-      }
+      if (llvm::Error error =
+              codegen::writeModule(partition, objectPath, settings))
+        return error;
       objects.push_back(objectPath.str().str());
       temporaryObjects.push_back(objectPath.str().str());
-      return true;
+      return llvm::Error::success();
     };
-    if (codegenUnits > 1) {
-      bool failed = false;
-      llvm::SplitModule(
-          *unit.LLVM, codegenUnits,
-          [&](std::unique_ptr<llvm::Module> partition) {
-            if (!partition)
-              return;
-            if (!writePartition(*partition))
-              failed = true;
-          },
-          false, true);
-      if (failed)
-        return 1;
-      continue;
-    }
-    if (!writePartition(*unit.LLVM))
+    if (llvm::Error error = codegen::emitCodeGenUnits(*unit.LLVM, codegenUnits,
+                                                      writePartition)) {
+      llvm::errs() << "pllvm: " << llvm::toString(std::move(error)) << '\n';
       return 1;
+    }
   }
-  int result = linkExecutable(objects, output, options);
+  llvm::Error linkError =
+      codegen::linkExecutable(objects, output, makeLinkSettings(options));
   for (const std::string &object : temporaryObjects)
     llvm::sys::fs::remove(object);
-  return result;
+  if (linkError) {
+    llvm::errs() << "pllvm: " << llvm::toString(std::move(linkError)) << '\n';
+    return 1;
+  }
+  return 0;
 }
 
 } // namespace

@@ -1,0 +1,10 @@
+; RUN: %not %pllvm --target not-a-real-arch-unknown-unknown %s -o %t 2>&1 | %FileCheck %s --check-prefix=TARGET
+; RUN: %not %pllvm %s --link-object %t.missing.o -o %t.exe 2>&1 | %FileCheck %s --check-prefix=LINK
+
+; TARGET: cannot select target 'not-a-real-arch-unknown-unknown'
+; LINK: pllvm: clang failed while linking
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

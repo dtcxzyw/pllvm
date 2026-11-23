@@ -15,7 +15,8 @@ add_executable(pllvmUnitTests
   IR/LoweringTest.cpp
   IR/BuilderTest.cpp
   Meta/JITTest.cpp
-  Meta/MetaPackageTest.cpp)
+  Meta/MetaPackageTest.cpp
+  CodeGen/CodeGenTest.cpp)
 target_link_libraries(pllvmUnitTests PRIVATE
   pllvmSupport
   pllvmSyntax
@@ -25,6 +26,7 @@ target_link_libraries(pllvmUnitTests PRIVATE
   pllvmSema
   pllvmIR
   pllvmMeta
+  pllvmCodeGen
   GTest::gtest
   GTest::gtest_main)
 gtest_discover_tests(pllvmUnitTests)
