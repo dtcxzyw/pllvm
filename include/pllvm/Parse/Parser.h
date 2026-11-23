@@ -2,12 +2,10 @@
 #ifndef PLLVM_PARSE_PARSER_H
 #define PLLVM_PARSE_PARSER_H
 
-#include "pllvm/Parse/Macros.h"
 #include "pllvm/Support/Diagnostics.h"
 #include "pllvm/Support/SourceManager.h"
 #include "pllvm/Syntax/ParseTree.h"
 #include "pllvm/Syntax/TokenizedBuffer.h"
-#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 
 namespace pllvm {
@@ -28,8 +26,7 @@ public:
                           DiagnosticEngine &diagnostics);
   static ParsedFile parseTokens(SourceManager &sourceManager,
                                 TokenizedBuffer tokens,
-                                DiagnosticEngine &diagnostics,
-                                llvm::ArrayRef<MacroInsertion> insertions = {});
+                                DiagnosticEngine &diagnostics);
 };
 
 } // namespace pllvm

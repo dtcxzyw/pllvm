@@ -973,7 +973,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
       builtinMeta || builtinLibc ? llvm::SmallVector<MacroSource, 0>()
                                  : collectMacroSources(tokens);
   llvm::SmallVector<MacroSource, 0> importedMacroSources;
-  std::optional<ExpandedTokens> expandedHolder;
+  std::optional<TokenizedBuffer> expandedHolder;
   if (!builtinMeta && !builtinLibc) {
     TokenizedBuffer probeTokens = tokens;
     ParsedFile probe = Parser::parseTokens(SourceManagerRef,
@@ -1059,10 +1059,9 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   } else {
     expandedHolder = expandHygienicMacros(tokens, Diagnostics);
   }
-  ExpandedTokens expanded = std::move(*expandedHolder);
+  TokenizedBuffer expanded = std::move(*expandedHolder);
   ParsedFile parsed =
-      Parser::parseTokens(SourceManagerRef, std::move(expanded.Tokens),
-                          Diagnostics, expanded.Insertions);
+      Parser::parseTokens(SourceManagerRef, std::move(expanded), Diagnostics);
   if (Diagnostics.hasErrors())
     return nullptr;
   unit.Parsed = std::make_unique<ParsedFile>(std::move(parsed));

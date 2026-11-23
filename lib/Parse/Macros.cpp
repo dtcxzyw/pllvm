@@ -2,7 +2,6 @@
 #include "pllvm/Parse/Macros.h"
 
 #include "pllvm/Meta/Engine.h"
-#include "pllvm/Parse/Parser.h"
 #include "pllvm/Parse/SyntaxBuilder.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -126,7 +125,7 @@ public:
         Macros(macros), MetaFunctions(metaFunctions), RuntimeImpl(*this),
         Engine(RuntimeImpl, diagnostics) {}
 
-  ExpandedTokens run();
+  TokenizedBuffer run();
   bool didExpand() const { return DidExpand; }
 
   llvm::Expected<Value> findConstant(llvm::StringRef name);
@@ -186,12 +185,11 @@ private:
                               llvm::StringRef message) const;
   void appendExpansion(const CodeFragment &fragment,
                        const MacroDefinition &macro, TokenIndex invocation,
-                       bool inFunction, llvm::StringRef expansionId,
+                       llvm::StringRef expansionId,
                        llvm::SmallVectorImpl<Token> &output,
                        llvm::DenseMap<uint32_t, std::string> &synthetic,
                        llvm::DenseMap<uint32_t, uint32_t> &lines,
                        llvm::DenseMap<uint32_t, SourceLocation> &locations,
-                       llvm::SmallVectorImpl<MacroInsertion> &insertions,
                        unsigned expansionLineBase);
 
   const TokenizedBuffer &Tokens;
@@ -1121,12 +1119,11 @@ void Expander::materialize(const CodeFragment &fragment,
 
 void Expander::appendExpansion(
     const CodeFragment &fragment, const MacroDefinition &macro,
-    TokenIndex invocation, bool inFunction, llvm::StringRef expansionId,
+    TokenIndex invocation, llvm::StringRef expansionId,
     llvm::SmallVectorImpl<Token> &output,
     llvm::DenseMap<uint32_t, std::string> &synthetic,
     llvm::DenseMap<uint32_t, uint32_t> &lines,
     llvm::DenseMap<uint32_t, SourceLocation> &locations,
-    llvm::SmallVectorImpl<MacroInsertion> &insertions,
     unsigned expansionLineBase) {
   // A quote may define symbols only through symbol splices. A literal global
   // or function definition would be an implicit capture of the invocation
@@ -1181,10 +1178,10 @@ void Expander::appendExpansion(
   materialize(fragment, expansionId, invocation, fragmentTokens,
               fragmentSynthetic, fragmentLines, lineBase);
 
-  // Make line numbers monotonic across splice boundaries so the fragment
-  // parser splits instructions using the same rule as ordinary source.
+  // Make line numbers monotonic across splice boundaries so the parser splits
+  // instructions using the same rule as ordinary source.
   uint32_t previousLogical = ~0u;
-  uint32_t nextFragmentLine = 1;
+  uint32_t nextFragmentLine = lineBase + 1;
   for (uint32_t i = 0; i != fragmentTokens.size(); ++i) {
     uint32_t logical = fragmentLines.lookup(i);
     if (i == 0 || logical != previousLogical) {
@@ -1193,7 +1190,7 @@ void Expander::appendExpansion(
     }
     fragmentLines[i] = nextFragmentLine;
   }
-  SyntaxFragment syntaxFragment;
+
   SourceManager &sourceManager =
       const_cast<SourceManager &>(Tokens.getSourceManager());
   FileID diagnosticFile = Tokens.getFileID();
@@ -1221,7 +1218,6 @@ void Expander::appendExpansion(
         firstLiteralLine == 0 ? macro.OriginLine + 1 : firstLiteralLine;
     diagnosticText.assign(baseLine > 0 ? baseLine - 1 : 0, '\n');
   }
-  SyntaxBuilder builder;
   for (uint32_t i = 0; i != fragmentTokens.size(); ++i) {
     std::string spelling = fragmentSynthetic.lookup(i);
     if (remapDiagnostics) {
@@ -1233,77 +1229,26 @@ void Expander::appendExpansion(
       fragmentTokens[i].Length = static_cast<uint32_t>(spelling.size());
       diagnosticText += spelling;
     }
-    builder.append(syntaxFragment, fragmentTokens[i], spelling,
-                   fragmentLines.lookup(i));
   }
   if (remapDiagnostics)
     diagnosticFile = sourceManager.addBuffer(macro.OriginFile, diagnosticText);
-  SyntaxBuilder parser;
-  DiagnosticEngine probe(sourceManager);
-  bool parsed = parser.parse(syntaxFragment, sourceManager, diagnosticFile,
-                             probe, inFunction);
-  if (!parsed) {
-    syntaxFragment.Parsed.reset();
-    parser.parse(syntaxFragment, sourceManager, diagnosticFile, Diagnostics,
-                 inFunction);
-  }
-  if (!syntaxFragment.Parsed)
-    return;
-  if (syntaxFragment.Parsed && syntaxFragment.ParsedToRaw.size() ==
-                                   syntaxFragment.Parsed->Tokens.size()) {
-    const TokenizedBuffer &parsedTokens = syntaxFragment.Parsed->Tokens;
-    MacroInsertion insertion;
-    insertion.Parsed = syntaxFragment.Parsed;
-    insertion.FunctionBody = syntaxFragment.ParsedAsFunctionBody;
-    insertion.ParsedToFinal.assign(parsedTokens.size(),
-                                   TokenIndex::InvalidIndex);
-    uint32_t begin = 0;
-    uint32_t end = static_cast<uint32_t>(parsedTokens.size());
-    if (syntaxFragment.ParsedAsFunctionBody) {
-      begin = end;
-      uint32_t last = 0;
-      for (uint32_t index = 0; index != parsedTokens.size(); ++index) {
-        if (index >= syntaxFragment.ParsedToRaw.size() ||
-            syntaxFragment.ParsedToRaw[index] == TokenIndex::InvalidIndex)
-          continue;
-        if (begin == end)
-          begin = index;
-        last = index;
-      }
-      end = begin == parsedTokens.size() ? begin : last + 1;
-    }
-    insertion.TokenStart = static_cast<uint32_t>(output.size());
-    for (uint32_t index = begin; index < end; ++index) {
-      if (index >= syntaxFragment.ParsedToRaw.size())
-        continue;
-      uint32_t rawIndex = syntaxFragment.ParsedToRaw[index];
-      if (rawIndex == TokenIndex::InvalidIndex ||
-          rawIndex >= syntaxFragment.Tokens.size())
-        continue;
-      Token token = syntaxFragment.Tokens[rawIndex];
-      token.Kind = parsedTokens.getToken(TokenIndex(index)).Kind;
-      output.push_back(token);
-      uint32_t position = static_cast<uint32_t>(output.size() - 1);
-      lines[position] = syntaxFragment.Lines.lookup(rawIndex);
-      synthetic[position] = parsedTokens.getSpelling(TokenIndex(index)).str();
-      if (diagnosticFile != Tokens.getFileID())
-        locations[position] =
-            sourceManager.getLocation(diagnosticFile, token.Offset);
-      insertion.ParsedToFinal[index] = position;
-    }
-    if (output.size() > insertion.TokenStart) {
-      insertion.TokenEnd = static_cast<uint32_t>(output.size() - 1);
-      insertions.push_back(std::move(insertion));
-    }
-    return;
-  }
+
+  // Assemble the builder-constructed quote fragment and emit its tokens into
+  // the expanded stream. The main parser parses that stream once; the quote
+  // path never materializes text and never re-enters the parser.
+  SyntaxBuilder builder;
+  SyntaxFragment syntaxFragment;
+  for (uint32_t i = 0; i != fragmentTokens.size(); ++i)
+    builder.append(syntaxFragment, fragmentTokens[i],
+                   fragmentSynthetic.lookup(i), fragmentLines.lookup(i));
+  if (remapDiagnostics)
+    diagnosticFile = sourceManager.addBuffer(macro.OriginFile, diagnosticText);
+
   for (uint32_t i = 0; i != syntaxFragment.Tokens.size(); ++i) {
     output.push_back(syntaxFragment.Tokens[i]);
     uint32_t position = static_cast<uint32_t>(output.size() - 1);
     lines[position] = syntaxFragment.Lines.lookup(i);
-    synthetic[position] = i < syntaxFragment.Spellings.size()
-                              ? syntaxFragment.Spellings[i]
-                              : std::string();
+    synthetic[position] = syntaxFragment.Spellings[i];
     if (diagnosticFile != Tokens.getFileID())
       locations[position] = sourceManager.getLocation(
           diagnosticFile, syntaxFragment.Tokens[i].Offset);
@@ -1332,7 +1277,7 @@ std::string Expander::remapMacroError(const MacroDefinition &macro,
       .str();
 }
 
-ExpandedTokens Expander::run() {
+TokenizedBuffer Expander::run() {
   collectDefinitions();
   for (uint32_t i = 0; i < Tokens.size(); ++i) {
     if (Removed[i] || at(i, TokenKind::Eof) ||
@@ -1349,7 +1294,6 @@ ExpandedTokens Expander::run() {
   llvm::DenseMap<uint32_t, std::string> synthetic;
   llvm::DenseMap<uint32_t, uint32_t> lines;
   llvm::DenseMap<uint32_t, SourceLocation> locations;
-  llvm::SmallVector<MacroInsertion, 0> insertions;
   unsigned expansionLineBase = 0;
   for (uint32_t i = 0; i < Tokens.size(); ++i) {
     if (Removed[i] || at(i, TokenKind::Eof))
@@ -1430,9 +1374,8 @@ ExpandedTokens Expander::run() {
         }
         DidExpand = true;
         appendExpansion(*result->Fragment, macro->second, TokenIndex(i),
-                        isInsideFunction(i), std::to_string(++ExpansionCounter),
-                        output, synthetic, lines, locations, insertions,
-                        expansionLineBase++);
+                        std::to_string(++ExpansionCounter), output, synthetic,
+                        lines, locations, expansionLineBase++);
         i = end;
         continue;
       }
@@ -1463,12 +1406,10 @@ ExpandedTokens Expander::run() {
             static_cast<uint32_t>(
                 Tokens.getSourceManager().getBuffer(Tokens.getFileID()).size()),
             0});
-  return ExpandedTokens{
-      TokenizedBuffer(const_cast<SourceManager &>(Tokens.getSourceManager()),
-                      Tokens.getFileID(), std::move(output),
-                      std::move(synthetic), std::move(lines),
-                      std::move(locations)),
-      std::move(insertions)};
+  return TokenizedBuffer(const_cast<SourceManager &>(Tokens.getSourceManager()),
+                         Tokens.getFileID(), std::move(output),
+                         std::move(synthetic), std::move(lines),
+                         std::move(locations));
 }
 
 llvm::Expected<Value> ExpansionRuntime::findConstant(llvm::StringRef name) {
@@ -1492,28 +1433,28 @@ llvm::Expected<Value> ExpansionRuntime::resolveType(llvm::StringRef spelling,
 uint64_t macroJITCallCount() { return MacroExecutionCount.load(); }
 void resetMacroJITCallCount() { MacroExecutionCount.store(0); }
 
-ExpandedTokens expandHygienicMacros(const TokenizedBuffer &tokens,
-                                    DiagnosticEngine &diagnostics,
-                                    llvm::ArrayRef<MacroOrigin> origins) {
+TokenizedBuffer expandHygienicMacros(const TokenizedBuffer &tokens,
+                                     DiagnosticEngine &diagnostics,
+                                     llvm::ArrayRef<MacroOrigin> origins) {
   llvm::StringMap<MacroDefinition> macros;
   llvm::StringMap<MetaDefinition> metaFunctions;
   TokenizedBuffer current = tokens;
-  std::optional<ExpandedTokens> last;
+  std::optional<TokenizedBuffer> last;
   for (unsigned pass = 0; pass != 256; ++pass) {
     Expander expander(current, diagnostics, macros, metaFunctions, origins);
-    ExpandedTokens next = expander.run();
+    TokenizedBuffer next = expander.run();
     if (!expander.didExpand()) {
-      if (last && last->Tokens.size() == next.Tokens.size())
+      if (last && last->size() == next.size())
         return std::move(*last);
       return next;
     }
     last = std::move(next);
-    current = last->Tokens;
+    current = *last;
   }
   diagnostics.report(DiagnosticID::err_macro_invalid,
                      tokens.getLocation(TokenIndex(0)),
                      {"macro expansion exceeds 256 passes"});
-  return ExpandedTokens{std::move(current), {}};
+  return current;
 }
 
 } // namespace pllvm

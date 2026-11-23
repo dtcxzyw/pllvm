@@ -23,20 +23,26 @@ TEST(Macros, ExpandsAndRenamesLocalBindings) {
       "}\n");
   TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
   resetMacroJITCallCount();
-  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  TokenizedBuffer expanded = expandHygienicMacros(lexed, diagnostics);
   EXPECT_FALSE(diagnostics.hasErrors());
-  EXPECT_FALSE(expanded.Insertions.empty());
   unsigned addCount = 0;
-  for (TokenIndex i(0); i.getRawEncoding() < expanded.Tokens.size();
+  for (TokenIndex i(0); i.getRawEncoding() < expanded.size();
        i = TokenIndex(i.getRawEncoding() + 1)) {
-    if (expanded.Tokens.getSpelling(i) == "add")
+    if (expanded.getSpelling(i) == "add")
       ++addCount;
   }
   EXPECT_EQ(addCount, 2u);
   EXPECT_GT(macroJITCallCount(), 0u);
+
+  ParsedFile parsed =
+      Parser::parseTokens(source, std::move(expanded), diagnostics);
+  EXPECT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(parsed.Items.size(), 1u);
+  EXPECT_EQ(parsed.Tree.getNodeKind(parsed.Items[0]),
+            NodeKind::FunctionDefinition);
 }
 
-TEST(Macros, UsesModuleLevelParseTreeFragments) {
+TEST(Macros, ExpandsModuleLevelQuoteFragment) {
   SourceManager source;
   DiagnosticEngine diagnostics(source);
   FileID file = source.addBuffer(
@@ -45,18 +51,24 @@ TEST(Macros, UsesModuleLevelParseTreeFragments) {
                   "}\n"
                   "@declare!(type i32, symbol @g)\n");
   TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
-  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  TokenizedBuffer expanded = expandHygienicMacros(lexed, diagnostics);
   ASSERT_FALSE(diagnostics.hasErrors());
-  ASSERT_EQ(expanded.Insertions.size(), 1u);
-  const MacroInsertion &insertion = expanded.Insertions[0];
-  EXPECT_FALSE(insertion.FunctionBody);
-  ASSERT_TRUE(insertion.Parsed);
-  ASSERT_EQ(insertion.Parsed->Items.size(), 1u);
-  NodeId item = insertion.Parsed->Items[0];
-  EXPECT_EQ(insertion.Parsed->Tree.getNodeKind(item), NodeKind::Global);
+  bool sawGlobal = false;
+  for (TokenIndex i(0); i.getRawEncoding() < expanded.size();
+       i = TokenIndex(i.getRawEncoding() + 1)) {
+    if (expanded.getSpelling(i) == "@g")
+      sawGlobal = true;
+  }
+  EXPECT_TRUE(sawGlobal);
+
+  ParsedFile parsed =
+      Parser::parseTokens(source, std::move(expanded), diagnostics);
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(parsed.Items.size(), 1u);
+  EXPECT_EQ(parsed.Tree.getNodeKind(parsed.Items[0]), NodeKind::Global);
 }
 
-TEST(Macros, UsesFunctionBodyParseTreeFragmentsWithMultipleBlocks) {
+TEST(Macros, ExpandsMultiBlockFunctionBodyQuoteFragment) {
   SourceManager source;
   DiagnosticEngine diagnostics(source);
   FileID file = source.addBuffer(
@@ -76,21 +88,27 @@ TEST(Macros, UsesFunctionBodyParseTreeFragmentsWithMultipleBlocks) {
                   "  ret void\n"
                   "}\n");
   TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
-  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  TokenizedBuffer expanded = expandHygienicMacros(lexed, diagnostics);
   ASSERT_FALSE(diagnostics.hasErrors());
-  ASSERT_EQ(expanded.Insertions.size(), 1u);
-  const MacroInsertion &insertion = expanded.Insertions[0];
-  EXPECT_TRUE(insertion.FunctionBody);
-  ASSERT_TRUE(insertion.Parsed);
-  ASSERT_EQ(insertion.Parsed->Items.size(), 1u);
-  NodeId function = insertion.Parsed->Items[0];
-  EXPECT_EQ(insertion.Parsed->Tree.getNodeKind(function),
-            NodeKind::FunctionDefinition);
-  ChildRange blocks = insertion.Parsed->Tree.children(function);
-  llvm::SmallVector<NodeId, 0> bodyBlocks;
-  for (NodeId block : blocks)
-    if (insertion.Parsed->Tree.getNodeKind(block) == NodeKind::BasicBlock)
-      bodyBlocks.push_back(block);
-  ASSERT_GE(bodyBlocks.size(), 3u);
-  EXPECT_GT(insertion.Parsed->Tree.children(bodyBlocks[1]).size(), 0u);
+
+  ParsedFile parsed =
+      Parser::parseTokens(source, std::move(expanded), diagnostics);
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(parsed.Items.size(), 1u);
+  NodeId function = parsed.Items[0];
+  ASSERT_EQ(parsed.Tree.getNodeKind(function), NodeKind::FunctionDefinition);
+  unsigned blockCount = 0;
+  unsigned instructionCount = 0;
+  for (NodeId block : parsed.Tree.children(function)) {
+    if (parsed.Tree.getNodeKind(block) != NodeKind::BasicBlock)
+      continue;
+    ++blockCount;
+    for (NodeId instruction : parsed.Tree.children(block)) {
+      NodeKind kind = parsed.Tree.getNodeKind(instruction);
+      if (kind == NodeKind::Instruction || kind == NodeKind::Terminator)
+        ++instructionCount;
+    }
+  }
+  EXPECT_EQ(blockCount, 4u);
+  EXPECT_GE(instructionCount, 6u);
 }
