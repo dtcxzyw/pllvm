@@ -1,0 +1,13 @@
+; RUN: rm -rf %t.dir && mkdir %t.dir
+; RUN: cp %S/../Inputs/cache_dep.pll %t.dir/dep.pll
+; RUN: cp %S/../Inputs/cache_main.pll %t.dir/main.pll
+; RUN: %pllvm -I %t.dir %t.dir/main.pll --cache-dir %t.dir/cache -o %t.dir/base
+; RUN: %pllvm -I %t.dir %t.dir/main.pll --cache-dir %t.dir/cache -o %t.dir/base2
+; RUN: sh -c 'test "$(find %t.dir/cache -name "*.plli" | wc -l)" -eq 1'
+; RUN: %pllvm -g -I %t.dir %t.dir/main.pll --cache-dir %t.dir/cache -o %t.dir/debug
+; RUN: sh -c 'test "$(find %t.dir/cache -name "*.plli" | wc -l)" -eq 2'
+; RUN: %pllvm --pgo-generate -I %t.dir %t.dir/main.pll --cache-dir %t.dir/cache -o %t.dir/pgo
+; RUN: env LLVM_PROFILE_FILE=%t.dir/prof.raw %t.dir/pgo
+; RUN: %pllvm --pgo merge %t.dir/prof.raw -o %t.dir/prof.data
+; RUN: %pllvm --pgo-use %t.dir/prof.data -I %t.dir %t.dir/main.pll --cache-dir %t.dir/cache -o %t.dir/pgo-use
+; RUN: sh -c 'test "$(find %t.dir/cache -name "*.plli" | wc -l)" -eq 4'

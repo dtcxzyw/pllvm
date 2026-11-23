@@ -1,0 +1,26 @@
+; RUN: rm -rf %t.dir && mkdir %t.dir
+; RUN: %pllvm --pgo-generate -O0 %s -o %t.dir/prog
+; RUN: env LLVM_PROFILE_FILE=%t.dir/prof.raw %t.dir/prog
+; RUN: %llvm-profdata merge -o %t.dir/prof.data %t.dir/prof.raw
+; RUN: %pllvm --pgo-use %t.dir/prof.data -O0 --emit-llvm-text %s -o %t.dir/use.ll
+; RUN: %FileCheck %s --input-file=%t.dir/use.ll
+; CHECK: define i32 @callee({{.*}}) #{{[0-9]+}} !prof ![[CALLEE:[0-9]+]]
+; CHECK: define i32 @main({{.*}}) #{{[0-9]+}} !prof ![[MAIN:[0-9]+]]
+; CHECK-DAG: ![[CALLEE]] = !{!"function_entry_count", i64 2}
+; CHECK-DAG: ![[MAIN]] = !{!"function_entry_count", i64 1}
+
+define i32 @callee(i32 %x) {
+entry:
+  %r = add i32 %x, 1
+  ret i32 %r
+}
+
+define i32 @main() {
+entry:
+  %a = call i32 @callee(i32 1)
+  %b = call i32 @callee(i32 2)
+  %c = add i32 %a, %b
+  %ok = icmp eq i32 %c, 5
+  %bad = select i1 %ok, i32 0, i32 1
+  ret i32 %bad
+}

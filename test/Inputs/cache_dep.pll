@@ -1,0 +1,5 @@
+define i32 @dep_fn(i32 %x) {
+entry:
+  %r = add i32 %x, 1
+  ret i32 %r
+}

@@ -1,0 +1,35 @@
+; RUN: rm -rf %t.dir && mkdir %t.dir
+; RUN: %pllvm --pgo-generate -O0 %s -o %t.dir/prog
+; RUN: env LLVM_PROFILE_FILE=%t.dir/prof.raw %t.dir/prog
+; RUN: %llvm-profdata merge -o %t.dir/prof.data %t.dir/prof.raw
+; RUN: %pllvm --pgo-use %t.dir/prof.data -O0 --emit-llvm-text %s -o %t.dir/use.ll
+; RUN: %FileCheck %s --input-file=%t.dir/use.ll --check-prefix=VP
+; RUN: %clang -O2 -fprofile-use=%t.dir/prof.data -S -emit-llvm %t.dir/use.ll -o %t.dir/opt.ll
+; RUN: %FileCheck %s --input-file=%t.dir/opt.ll --check-prefix=CALLEES
+; VP: %[[CALL:[0-9]+]] = call i32 %{{[0-9]+}}(i32 7), !prof ![[PROF:[0-9]+]]
+; VP: ![[PROF]] = !{!"VP", i32 0, i64 1, i64 {{-?[0-9]+}}, i64 1}
+; CALLEES: call i32 %{{[0-9]+}}(i32 7), !prof ![[PROF:[0-9]+]], !callees ![[CALLEES:[0-9]+]]
+
+@flag = global i1 true
+
+define i32 @a(i32 %x) {
+entry:
+  %r = add i32 %x, 1
+  ret i32 %r
+}
+
+define i32 @b(i32 %x) {
+entry:
+  %r = sub i32 %x, 1
+  ret i32 %r
+}
+
+define i32 @main() {
+entry:
+  %c = load i1, ptr @flag
+  %fp = select i1 %c, ptr @a, ptr @b
+  %r = call i32 %fp(i32 7)
+  %ok = icmp eq i32 %r, 8
+  %bad = select i1 %ok, i32 0, i32 1
+  ret i32 %bad
+}

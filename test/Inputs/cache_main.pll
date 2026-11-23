@@ -1,0 +1,9 @@
+import dep
+
+define i32 @main() {
+entry:
+  %r = call i32 @dep_fn(i32 1)
+  %ok = icmp eq i32 %r, 2
+  %bad = select i1 %ok, i32 0, i32 1
+  ret i32 %bad
+}
