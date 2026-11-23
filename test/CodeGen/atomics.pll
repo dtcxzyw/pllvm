@@ -1,0 +1,16 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+define i32 @atomics(ptr %p, i32 %v) {
+entry:
+  %pair = cmpxchg ptr %p, i32 0, i32 %v acq_rel monotonic
+  %old = extractvalue { i32, i1 } %pair, 0
+  %x = atomicrmw add ptr %p, i32 1 seq_cst
+  fence seq_cst
+  %sum = add i32 %old, %x
+  ret i32 %sum
+}
+
+; CHECK: cmpxchg ptr %p, i32 0, i32 %v acq_rel monotonic
+; CHECK: atomicrmw add ptr %p, i32 1 seq_cst
+; CHECK: fence seq_cst
