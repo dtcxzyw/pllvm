@@ -36,3 +36,5 @@ tables, and profile-guided optimization on the host target.
 The language reference is normative for pllvm-specific behavior; the LLVM
 LangRef defines the IR baseline. The guide shows how to apply the language. The
 manual does not include working design notes or scratch material.
+
+- [Design traceability](contributing/traceability.md)
