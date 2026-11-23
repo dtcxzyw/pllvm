@@ -1,0 +1,9 @@
+import leaf
+
+define i32 @main() {
+entry:
+  %r = call i32 @leaf_add(i32 20, i32 22)
+  %ok = icmp eq i32 %r, 42
+  %bad = select i1 %ok, i32 0, i32 1
+  ret i32 %bad
+}
