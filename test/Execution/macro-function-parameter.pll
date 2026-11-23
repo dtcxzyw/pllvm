@@ -1,0 +1,27 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+; RUN: %pllvm %s -o %t
+; RUN: sh -c '%t; test $? -eq 4'
+
+; CHECK: define i32 @f(i32 %__pllvm_macro_{{[0-9]+}}_x)
+; CHECK: add i32 %__pllvm_macro_{{[0-9]+}}_x, 1
+
+macro @gen($name: symbol) -> code {
+  quote {
+    define i32 $name(i32 %x) {
+    entry:
+      %y = add i32 %x, 1
+      ret i32 %y
+    }
+  }
+}
+
+@gen!(symbol @f)
+
+define i32 @main() {
+entry:
+  %x = add i32 1, 2
+  %r = call i32 @f(i32 %x)
+  ret i32 %r
+}

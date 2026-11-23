@@ -1,0 +1,5 @@
+macro @broken() -> code {
+  quote {
+    this is not valid ir
+  }
+}

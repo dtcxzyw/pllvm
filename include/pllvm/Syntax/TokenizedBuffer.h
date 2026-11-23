@@ -63,9 +63,19 @@ public:
                   llvm::SmallVector<Token, 0> tokens,
                   llvm::DenseMap<uint32_t, std::string> syntheticSpellings,
                   llvm::DenseMap<uint32_t, uint32_t> syntheticLines)
+      : TokenizedBuffer(sourceManager, file, std::move(tokens),
+                        std::move(syntheticSpellings),
+                        std::move(syntheticLines),
+                        llvm::DenseMap<uint32_t, SourceLocation>()) {}
+  TokenizedBuffer(SourceManager &sourceManager, FileID file,
+                  llvm::SmallVector<Token, 0> tokens,
+                  llvm::DenseMap<uint32_t, std::string> syntheticSpellings,
+                  llvm::DenseMap<uint32_t, uint32_t> syntheticLines,
+                  llvm::DenseMap<uint32_t, SourceLocation> syntheticLocations)
       : SourceManagerRef(&sourceManager), File(file), Tokens(std::move(tokens)),
         SyntheticSpellings(std::move(syntheticSpellings)),
-        SyntheticLines(std::move(syntheticLines)) {}
+        SyntheticLines(std::move(syntheticLines)),
+        SyntheticLocations(std::move(syntheticLocations)) {}
 
   FileID getFileID() const { return File; }
   const SourceManager &getSourceManager() const { return *SourceManagerRef; }
@@ -99,12 +109,23 @@ public:
         .line;
   }
   SourceLocation getLocation(TokenIndex index) const {
+    auto it = SyntheticLocations.find(index.getRawEncoding());
+    if (it != SyntheticLocations.end())
+      return it->second;
     return SourceManagerRef->getLocation(File, getToken(index).Offset);
   }
+  bool hasSyntheticLocation(TokenIndex index) const {
+    return SyntheticLocations.contains(index.getRawEncoding());
+  }
   SourceRange getRange(TokenIndex index) const {
+    auto it = SyntheticLocations.find(index.getRawEncoding());
     const Token &token = getToken(index);
-    return SourceManagerRef->getRange(File, token.Offset,
-                                      token.Offset + token.Length);
+    SourceLocation location =
+        it != SyntheticLocations.end()
+            ? it->second
+            : SourceManagerRef->getLocation(File, token.Offset);
+    return SourceManagerRef->getRange(location.getFile(), location.getOffset(),
+                                      location.getOffset() + token.Length);
   }
   SourceRange getRange(TokenIndex begin, TokenIndex end) const {
     const Token &first = getToken(begin);
@@ -123,6 +144,7 @@ private:
   llvm::SmallVector<Token, 0> Tokens;
   llvm::DenseMap<uint32_t, std::string> SyntheticSpellings;
   llvm::DenseMap<uint32_t, uint32_t> SyntheticLines;
+  llvm::DenseMap<uint32_t, SourceLocation> SyntheticLocations;
 };
 
 } // namespace pllvm

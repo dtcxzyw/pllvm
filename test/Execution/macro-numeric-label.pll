@@ -1,0 +1,32 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+; RUN: %pllvm %s -o %t
+; RUN: sh -c '%t; test $? -eq 7'
+
+; CHECK-DAG: br label %__pllvm_macro_{{[0-9]+}}_label
+; CHECK-DAG: __pllvm_macro_{{[0-9]+}}_label{{[0-9]+}}:
+
+macro @branch() -> code {
+  quote {
+    br label %1
+  1:
+    ret i32 7
+  }
+}
+
+define i32 @f() {
+entry:
+  @branch!()
+}
+
+define i32 @g() {
+entry:
+  @branch!()
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @f()
+  ret i32 %r
+}

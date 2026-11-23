@@ -1,0 +1,19 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK-DAG: macro quote defines '@internal_g' without a symbol splice
+; CHECK-DAG: macro quote defines '@external_g' without a symbol splice
+; CHECK-DAG: macro quote defines '@fn' without a symbol splice
+; CHECK-DAG: macro quote defines '@decl' without a symbol splice
+
+macro @all() -> code {
+  quote {
+    @internal_g = internal global i32 0
+    @external_g = external global i32
+    define void @fn() {
+    entry:
+      ret void
+    }
+    declare void @decl()
+  }
+}
+
+@all!()

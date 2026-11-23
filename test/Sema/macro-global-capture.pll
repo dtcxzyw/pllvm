@@ -1,0 +1,14 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: macro quote defines '@fixed' without a symbol splice
+
+macro @bad() -> code {
+  quote {
+    @fixed = global i32 0
+  }
+}
+
+define i32 @main() {
+entry:
+  @bad!()
+  ret i32 0
+}

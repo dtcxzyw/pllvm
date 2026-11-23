@@ -27,6 +27,9 @@ using meta::ValueKind;
 struct MacroDefinition {
   std::string Name;
   std::string Origin;
+  std::string OriginFile;
+  uint32_t OriginLine = 0;
+  uint32_t DefinitionLine = 0;
   std::shared_ptr<TokenizedBuffer> Buffer;
   TokenIndex BodyOpen;
   TokenIndex BodyClose;
@@ -168,6 +171,7 @@ private:
                           TokenIndex invocation, unsigned &spliceCounter,
                           llvm::StringMap<std::string> &renames,
                           llvm::StringMap<std::string> &labelRenames,
+                          const llvm::StringMap<std::string> &typeRenames,
                           llvm::SmallVectorImpl<Token> &output,
                           llvm::DenseMap<uint32_t, std::string> &synthetic,
                           llvm::DenseMap<uint32_t, uint32_t> &lines,
@@ -178,11 +182,15 @@ private:
                     llvm::DenseMap<uint32_t, std::string> &synthetic,
                     llvm::DenseMap<uint32_t, uint32_t> &lines,
                     uint32_t lineBase);
-  void appendExpansion(const CodeFragment &fragment, TokenIndex invocation,
+  std::string remapMacroError(const MacroDefinition &macro,
+                              llvm::StringRef message) const;
+  void appendExpansion(const CodeFragment &fragment,
+                       const MacroDefinition &macro, TokenIndex invocation,
                        bool inFunction, llvm::StringRef expansionId,
                        llvm::SmallVectorImpl<Token> &output,
                        llvm::DenseMap<uint32_t, std::string> &synthetic,
                        llvm::DenseMap<uint32_t, uint32_t> &lines,
+                       llvm::DenseMap<uint32_t, SourceLocation> &locations,
                        llvm::SmallVectorImpl<MacroInsertion> &insertions,
                        unsigned expansionLineBase);
 
@@ -310,8 +318,23 @@ void Expander::collectMacroDefinitions() {
       if (tokenOffset >= origin.BeginOffset &&
           tokenOffset <= origin.EndOffset) {
         macro.Origin = origin.Display;
+        std::string display = origin.Display;
+        size_t colon = display.rfind(':');
+        if (colon != std::string::npos) {
+          uint64_t line = 0;
+          if (!llvm::StringRef(display).drop_front(colon + 1).getAsInteger(
+                  10, line)) {
+            macro.OriginFile = display.substr(0, colon);
+            macro.OriginLine = static_cast<uint32_t>(line);
+          } else {
+            macro.OriginFile = display;
+          }
+        } else {
+          macro.OriginFile = display;
+        }
         break;
       }
+    macro.DefinitionLine = Tokens.getLine(TokenIndex(i));
     macro.Buffer = std::move(buffer);
     macro.BodyOpen = TokenIndex(localCursor);
     macro.BodyClose = TokenIndex(macro.Buffer->size() - 2);
@@ -883,7 +906,9 @@ void Expander::appendSplice(const Argument &argument,
     if (token.Kind == TokenKind::LocalName && i + 1 < argument.Tokens.size() &&
         argument.Tokens[i + 1].Kind == TokenKind::Equal)
       definedLocals.insert(spellingOf(i));
-    if (token.Kind == TokenKind::Identifier && i + 1 < argument.Tokens.size() &&
+    if ((token.Kind == TokenKind::Identifier ||
+         token.Kind == TokenKind::Integer) &&
+        i + 1 < argument.Tokens.size() &&
         argument.Tokens[i + 1].Kind == TokenKind::Colon)
       definedLabels.insert(spellingOf(i));
     if (token.Kind == TokenKind::Identifier &&
@@ -913,7 +938,8 @@ void Expander::appendSplice(const Argument &argument,
       synthetic[static_cast<uint32_t>(output.size() - 1)] = spellingOf(i).str();
       continue;
     }
-    bool isLabel = token.Kind == TokenKind::Identifier &&
+    bool isLabel = (token.Kind == TokenKind::Identifier ||
+                    token.Kind == TokenKind::Integer) &&
                    i + 1 < argument.Tokens.size() &&
                    argument.Tokens[i + 1].Kind == TokenKind::Colon;
     llvm::StringRef original = spellingOf(i);
@@ -964,6 +990,7 @@ void Expander::materializeLiteral(
     bool renameLocals, TokenIndex invocation, unsigned &spliceCounter,
     llvm::StringMap<std::string> &renames,
     llvm::StringMap<std::string> &labelRenames,
+    const llvm::StringMap<std::string> &typeRenames,
     llvm::SmallVectorImpl<Token> &output,
     llvm::DenseMap<uint32_t, std::string> &synthetic,
     llvm::DenseMap<uint32_t, uint32_t> &lines, uint32_t lineBase) {
@@ -1009,6 +1036,16 @@ void Expander::materializeLiteral(
         continue;
       }
     }
+    if (renameLocals && token.Kind == TokenKind::LocalName) {
+      auto typeRename = typeRenames.find(piece.Spelling);
+      if (typeRename != typeRenames.end()) {
+        output.push_back(token);
+        synthetic[static_cast<uint32_t>(output.size() - 1)] =
+            typeRename->second;
+        lines[static_cast<uint32_t>(output.size() - 1)] = lineBase + piece.Line;
+        continue;
+      }
+    }
     bool isLabel = token.Kind == TokenKind::Identifier &&
                    i + 1 < fragment.Pieces.size() &&
                    !fragment.Pieces[i + 1].Splice &&
@@ -1050,6 +1087,20 @@ void Expander::materialize(const CodeFragment &fragment,
   unsigned spliceCounter = 0;
   llvm::StringMap<std::string> renames;
   llvm::StringMap<std::string> labelRenames;
+  llvm::StringMap<std::string> typeRenames;
+  for (size_t i = 0; i + 2 < fragment.Pieces.size(); ++i) {
+    const CodeFragment::Piece &piece = fragment.Pieces[i];
+    if (piece.Splice || piece.Tok.Kind != TokenKind::LocalName ||
+        fragment.Pieces[i + 1].Tok.Kind != TokenKind::Equal ||
+        fragment.Pieces[i + 2].Spelling != "type")
+      continue;
+    llvm::StringRef spelling = piece.Spelling;
+    llvm::StringRef base = spelling;
+    if (base.starts_with("%"))
+      base = base.drop_front();
+    typeRenames[spelling] =
+        ("%__pllvm_macro_" + expansionId + "_type_" + base).str();
+  }
   for (size_t i = 0; i + 1 < fragment.Pieces.size(); ++i) {
     const CodeFragment::Piece &piece = fragment.Pieces[i];
     if (piece.Splice)
@@ -1064,16 +1115,65 @@ void Expander::materialize(const CodeFragment &fragment,
     }
   }
   materializeLiteral(fragment, expansionId, true, invocation, spliceCounter,
-                     renames, labelRenames, output, synthetic, lines, lineBase);
+                     renames, labelRenames, typeRenames, output, synthetic,
+                     lines, lineBase);
 }
 
 void Expander::appendExpansion(
-    const CodeFragment &fragment, TokenIndex invocation, bool inFunction,
-    llvm::StringRef expansionId, llvm::SmallVectorImpl<Token> &output,
+    const CodeFragment &fragment, const MacroDefinition &macro,
+    TokenIndex invocation, bool inFunction, llvm::StringRef expansionId,
+    llvm::SmallVectorImpl<Token> &output,
     llvm::DenseMap<uint32_t, std::string> &synthetic,
     llvm::DenseMap<uint32_t, uint32_t> &lines,
+    llvm::DenseMap<uint32_t, SourceLocation> &locations,
     llvm::SmallVectorImpl<MacroInsertion> &insertions,
     unsigned expansionLineBase) {
+  // A quote may define symbols only through symbol splices. A literal global
+  // or function definition would be an implicit capture of the invocation
+  // module's symbol namespace.
+  struct FlatPiece {
+    Token Tok;
+    std::string Spelling;
+    bool Spliced = false;
+  };
+  llvm::SmallVector<FlatPiece, 0> flat;
+  std::function<void(const CodeFragment &, bool)> flatten =
+      [&](const CodeFragment &source, bool spliced) {
+        for (const CodeFragment::Piece &piece : source.Pieces) {
+          if (piece.Splice) {
+            flatten(*piece.Splice, true);
+            continue;
+          }
+          flat.push_back({piece.Tok, piece.Spelling, spliced});
+        }
+      };
+  flatten(fragment, false);
+  llvm::StringSet<> reported;
+  bool expectFunctionName = false;
+  for (size_t i = 0; i != flat.size(); ++i) {
+    if (flat[i].Tok.Kind == TokenKind::Identifier &&
+        (flat[i].Spelling == "define" || flat[i].Spelling == "declare")) {
+      expectFunctionName = true;
+      continue;
+    }
+    if (flat[i].Tok.Kind == TokenKind::LBrace)
+      expectFunctionName = false;
+    if (flat[i].Tok.Kind != TokenKind::GlobalName)
+      continue;
+    bool isDefinition = expectFunctionName;
+    expectFunctionName = false;
+    if (!isDefinition && i + 1 < flat.size() && flat[i + 1].Spelling == "=")
+      isDefinition = true;
+    if (!isDefinition || flat[i].Spliced ||
+        llvm::StringRef(flat[i].Spelling).starts_with("@pllvm.") ||
+        !reported.insert(flat[i].Spelling).second)
+      continue;
+    Diagnostics.report(DiagnosticID::err_macro_invalid,
+                       Tokens.getLocation(invocation),
+                       {"macro quote defines '" + flat[i].Spelling +
+                        "' without a symbol splice"});
+  }
+
   uint32_t lineBase = 100000000 + expansionLineBase * 10000000;
   llvm::SmallVector<Token, 0> fragmentTokens;
   llvm::DenseMap<uint32_t, std::string> fragmentSynthetic;
@@ -1094,22 +1194,61 @@ void Expander::appendExpansion(
     fragmentLines[i] = nextFragmentLine;
   }
   SyntaxFragment syntaxFragment;
-  SyntaxBuilder builder;
-  for (uint32_t i = 0; i != fragmentTokens.size(); ++i) {
-    builder.append(syntaxFragment, fragmentTokens[i],
-                   fragmentSynthetic.lookup(i), fragmentLines.lookup(i));
-  }
-  SyntaxBuilder parser;
   SourceManager &sourceManager =
       const_cast<SourceManager &>(Tokens.getSourceManager());
+  FileID diagnosticFile = Tokens.getFileID();
+  bool remapDiagnostics = !macro.OriginFile.empty() && !fragmentTokens.empty();
+  std::string diagnosticText;
+  if (remapDiagnostics) {
+    uint32_t firstLiteralLine = 0;
+    std::function<void(const CodeFragment &)> findFirstLiteral =
+        [&](const CodeFragment &source) {
+          for (const CodeFragment::Piece &piece : source.Pieces) {
+            if (piece.Splice) {
+              if (firstLiteralLine == 0)
+                findFirstLiteral(*piece.Splice);
+              continue;
+            }
+            if (piece.Line >= macro.DefinitionLine) {
+              firstLiteralLine =
+                  macro.OriginLine + (piece.Line - macro.DefinitionLine);
+              return;
+            }
+          }
+        };
+    findFirstLiteral(fragment);
+    uint32_t baseLine =
+        firstLiteralLine == 0 ? macro.OriginLine + 1 : firstLiteralLine;
+    diagnosticText.assign(baseLine > 0 ? baseLine - 1 : 0, '\n');
+  }
+  SyntaxBuilder builder;
+  for (uint32_t i = 0; i != fragmentTokens.size(); ++i) {
+    std::string spelling = fragmentSynthetic.lookup(i);
+    if (remapDiagnostics) {
+      if (i != 0 && fragmentLines.lookup(i) != fragmentLines.lookup(i - 1))
+        diagnosticText += '\n';
+      else if (i != 0)
+        diagnosticText += ' ';
+      fragmentTokens[i].Offset = static_cast<uint32_t>(diagnosticText.size());
+      fragmentTokens[i].Length = static_cast<uint32_t>(spelling.size());
+      diagnosticText += spelling;
+    }
+    builder.append(syntaxFragment, fragmentTokens[i], spelling,
+                   fragmentLines.lookup(i));
+  }
+  if (remapDiagnostics)
+    diagnosticFile = sourceManager.addBuffer(macro.OriginFile, diagnosticText);
+  SyntaxBuilder parser;
   DiagnosticEngine probe(sourceManager);
-  bool parsed = parser.parse(syntaxFragment, sourceManager, Tokens.getFileID(),
+  bool parsed = parser.parse(syntaxFragment, sourceManager, diagnosticFile,
                              probe, inFunction);
   if (!parsed) {
     syntaxFragment.Parsed.reset();
-    parser.parse(syntaxFragment, sourceManager, Tokens.getFileID(), Diagnostics,
+    parser.parse(syntaxFragment, sourceManager, diagnosticFile, Diagnostics,
                  inFunction);
   }
+  if (!syntaxFragment.Parsed)
+    return;
   if (syntaxFragment.Parsed && syntaxFragment.ParsedToRaw.size() ==
                                    syntaxFragment.Parsed->Tokens.size()) {
     const TokenizedBuffer &parsedTokens = syntaxFragment.Parsed->Tokens;
@@ -1147,6 +1286,9 @@ void Expander::appendExpansion(
       uint32_t position = static_cast<uint32_t>(output.size() - 1);
       lines[position] = syntaxFragment.Lines.lookup(rawIndex);
       synthetic[position] = parsedTokens.getSpelling(TokenIndex(index)).str();
+      if (diagnosticFile != Tokens.getFileID())
+        locations[position] =
+            sourceManager.getLocation(diagnosticFile, token.Offset);
       insertion.ParsedToFinal[index] = position;
     }
     if (output.size() > insertion.TokenStart) {
@@ -1162,7 +1304,32 @@ void Expander::appendExpansion(
     synthetic[position] = i < syntaxFragment.Spellings.size()
                               ? syntaxFragment.Spellings[i]
                               : std::string();
+    if (diagnosticFile != Tokens.getFileID())
+      locations[position] = sourceManager.getLocation(
+          diagnosticFile, syntaxFragment.Tokens[i].Offset);
   }
+}
+
+std::string Expander::remapMacroError(const MacroDefinition &macro,
+                                      llvm::StringRef message) const {
+  if (macro.OriginFile.empty())
+    return message.str();
+  size_t marker = message.find(" at line ");
+  if (marker == llvm::StringRef::npos)
+    return message.str();
+  llvm::StringRef suffix = message.drop_front(marker + 9);
+  size_t colon = suffix.find(':');
+  if (colon == llvm::StringRef::npos)
+    return message.str();
+  uint64_t line = 0;
+  if (suffix.take_front(colon).getAsInteger(10, line))
+    return message.str();
+  uint64_t mapped =
+      macro.OriginLine +
+      (line >= macro.DefinitionLine ? line - macro.DefinitionLine : 0);
+  return (message.take_front(marker) + " at " + macro.OriginFile + ":" +
+          llvm::Twine(mapped) + suffix.drop_front(colon))
+      .str();
 }
 
 ExpandedTokens Expander::run() {
@@ -1181,6 +1348,7 @@ ExpandedTokens Expander::run() {
   llvm::SmallVector<Token, 0> output;
   llvm::DenseMap<uint32_t, std::string> synthetic;
   llvm::DenseMap<uint32_t, uint32_t> lines;
+  llvm::DenseMap<uint32_t, SourceLocation> locations;
   llvm::SmallVector<MacroInsertion, 0> insertions;
   unsigned expansionLineBase = 0;
   for (uint32_t i = 0; i < Tokens.size(); ++i) {
@@ -1242,10 +1410,11 @@ ExpandedTokens Expander::run() {
         MacroExecutionCount.fetch_add(1);
         auto result = Engine.execute(function, values);
         if (!result) {
-          DiagnosticBuilder builder =
-              Diagnostics.report(DiagnosticID::err_macro_invalid,
-                                 Tokens.getLocation(TokenIndex(i)),
-                                 {llvm::toString(result.takeError())});
+          std::string errorMessage = remapMacroError(
+              macro->second, llvm::toString(result.takeError()));
+          DiagnosticBuilder builder = Diagnostics.report(
+              DiagnosticID::err_macro_invalid,
+              Tokens.getLocation(TokenIndex(i)), {errorMessage});
           if (!macro->second.Origin.empty())
             builder.addNote(Tokens.getLocation(TokenIndex(i)),
                             "macro defined in " + macro->second.Origin);
@@ -1260,9 +1429,10 @@ ExpandedTokens Expander::run() {
           continue;
         }
         DidExpand = true;
-        appendExpansion(*result->Fragment, TokenIndex(i), isInsideFunction(i),
-                        std::to_string(++ExpansionCounter), output, synthetic,
-                        lines, insertions, expansionLineBase++);
+        appendExpansion(*result->Fragment, macro->second, TokenIndex(i),
+                        isInsideFunction(i), std::to_string(++ExpansionCounter),
+                        output, synthetic, lines, locations, insertions,
+                        expansionLineBase++);
         i = end;
         continue;
       }
@@ -1271,6 +1441,8 @@ ExpandedTokens Expander::run() {
     uint32_t position = static_cast<uint32_t>(output.size() - 1);
     lines[position] = Tokens.getLine(TokenIndex(i));
     synthetic[position] = spelling(i);
+    if (Tokens.hasSyntheticLocation(TokenIndex(i)))
+      locations[position] = Tokens.getLocation(TokenIndex(i));
   }
   if (expansionLineBase != 0) {
     uint32_t previousLogical = ~0u;
@@ -1286,12 +1458,6 @@ ExpandedTokens Expander::run() {
       lines[i] = nextLine;
     }
   }
-  if (::getenv("PLLVM_DEBUG_MACRO")) {
-    for (uint32_t i = 0; i + 1 < output.size(); ++i)
-      llvm::errs() << "OUT [" << synthetic.lookup(i)
-                   << "] kind=" << static_cast<unsigned>(output[i].Kind)
-                   << " line=" << lines.lookup(i) << "\n";
-  }
   output.push_back(
       Token{TokenKind::Eof,
             static_cast<uint32_t>(
@@ -1300,7 +1466,8 @@ ExpandedTokens Expander::run() {
   return ExpandedTokens{
       TokenizedBuffer(const_cast<SourceManager &>(Tokens.getSourceManager()),
                       Tokens.getFileID(), std::move(output),
-                      std::move(synthetic), std::move(lines)),
+                      std::move(synthetic), std::move(lines),
+                      std::move(locations)),
       std::move(insertions)};
 }
 

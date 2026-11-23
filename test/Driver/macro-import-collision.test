@@ -1,0 +1,13 @@
+; RUN: not %pllvm --emit-llvm-text --package helpers=%S/../Inputs/macro_import_helper %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: redefinition of 'declare_add'
+
+import helpers::declare_add
+
+macro @declare_add($ty: type, $name: symbol) -> code {
+  quote {
+    define $ty $name($ty %a, $ty %b) {
+    entry:
+      ret $ty %a
+    }
+  }
+}

@@ -521,7 +521,8 @@ struct Engine::Impl {
     while (index < end) {
       TokenIndex token(index);
       if ((tokens.getToken(token).Kind == TokenKind::Identifier ||
-           tokens.getToken(token).Kind == TokenKind::String) &&
+           tokens.getToken(token).Kind == TokenKind::String ||
+           tokens.getToken(token).Kind == TokenKind::Integer) &&
           index + 1 < end &&
           tokens.getToken(TokenIndex(index + 1)).Kind == TokenKind::Colon) {
         Block block;
@@ -573,7 +574,8 @@ struct Engine::Impl {
         ++index;
         if (!inQuote && depth == 0 && index < end &&
             (tokens.getToken(TokenIndex(index)).Kind == TokenKind::Identifier ||
-             tokens.getToken(TokenIndex(index)).Kind == TokenKind::String) &&
+             tokens.getToken(TokenIndex(index)).Kind == TokenKind::String ||
+             tokens.getToken(TokenIndex(index)).Kind == TokenKind::Integer) &&
             index + 1 < end &&
             tokens.getToken(TokenIndex(index + 1)).Kind == TokenKind::Colon)
           break;
@@ -2055,10 +2057,15 @@ parseParameters(const TokenizedBuffer &tokens, TokenIndex begin, TokenIndex end,
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "macro parameter requires a name");
         // A bare `$name` parameter is code, as documented.
+        std::string name = parameter.Name;
         parameters.push_back(std::move(parameter));
-        if (!cursor.consume(TokenKind::Comma))
-          break;
-        continue;
+        if (cursor.consume(TokenKind::Comma))
+          continue;
+        if (!cursor.atEnd())
+          return llvm::createStringError(
+              llvm::inconvertibleErrorCode(),
+              "unexpected token after macro parameter '$" + name + "'");
+        break;
       }
       llvm::StringRef kind = cursor.spelling();
       cursor.advance();
@@ -2085,10 +2092,15 @@ parseParameters(const TokenizedBuffer &tokens, TokenIndex begin, TokenIndex end,
       if (parameter.Name.empty())
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "macro parameter requires a name");
+      std::string name = parameter.Name;
       parameters.push_back(std::move(parameter));
-      if (!cursor.consume(TokenKind::Comma))
-        break;
-      continue;
+      if (cursor.consume(TokenKind::Comma))
+        continue;
+      if (!cursor.atEnd())
+        return llvm::createStringError(
+            llvm::inconvertibleErrorCode(),
+            "unexpected token after macro parameter '$" + name + "'");
+      break;
     }
 
     TypeSpec type;
@@ -2143,9 +2155,15 @@ parseParameters(const TokenizedBuffer &tokens, TokenIndex begin, TokenIndex end,
     } else {
       cursor.advance();
     }
+    std::string name = parameter.Name;
     parameters.push_back(std::move(parameter));
-    if (!cursor.consume(TokenKind::Comma))
-      break;
+    if (cursor.consume(TokenKind::Comma))
+      continue;
+    if (!cursor.atEnd())
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "unexpected token after parameter '" +
+                                         name + "'");
+    break;
   }
   return parameters;
 }

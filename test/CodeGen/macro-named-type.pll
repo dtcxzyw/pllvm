@@ -1,0 +1,24 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; CHECK-DAG: %__pllvm_macro_{{[0-9]+}}_type_T = type { i32 }
+; CHECK-DAG: %T = type { i64 }
+; CHECK-DAG: @x = global %__pllvm_macro_{{[0-9]+}}_type_T zeroinitializer
+
+macro @mk($g: symbol) -> code {
+  quote {
+    %T = type { i32 }
+    $g = global %T zeroinitializer
+  }
+}
+
+@mk!(symbol @x)
+
+%T = type { i64 }
+
+define i32 @main() {
+entry:
+  %a = alloca %T
+  ret i32 0
+}
