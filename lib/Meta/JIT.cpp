@@ -74,6 +74,81 @@ void registerBuilderSymbols(llvm::orc::LLJIT &jit) {
   addBoth("pllvm.named_metadata", "pllvm_named_metadata",
           &pllvm_named_metadata);
   addBoth("pllvm.ret", "pllvm_ret", &pllvm_ret);
+  addBoth("pllvm.alias", "pllvm_builder_alias", &pllvm_builder_alias);
+  addBoth("pllvm.ifunc", "pllvm_builder_ifunc", &pllvm_builder_ifunc);
+  addBoth("pllvm.set_function_linkage", "pllvm_builder_set_function_linkage",
+          &pllvm_builder_set_function_linkage);
+  addBoth("pllvm.set_function_visibility",
+          "pllvm_builder_set_function_visibility",
+          &pllvm_builder_set_function_visibility);
+  addBoth("pllvm.set_function_calling_conv",
+          "pllvm_builder_set_function_calling_conv",
+          &pllvm_builder_set_function_calling_conv);
+  addBoth("pllvm.set_function_dso_local",
+          "pllvm_builder_set_function_dso_local",
+          &pllvm_builder_set_function_dso_local);
+  addBoth("pllvm.set_function_unnamed_addr",
+          "pllvm_builder_set_function_unnamed_addr",
+          &pllvm_builder_set_function_unnamed_addr);
+  addBoth("pllvm.set_function_section", "pllvm_builder_set_function_section",
+          &pllvm_builder_set_function_section);
+  addBoth("pllvm.set_function_comdat", "pllvm_builder_set_function_comdat",
+          &pllvm_builder_set_function_comdat);
+  addBoth("pllvm.set_global_linkage", "pllvm_builder_set_global_linkage",
+          &pllvm_builder_set_global_linkage);
+  addBoth("pllvm.set_global_visibility", "pllvm_builder_set_global_visibility",
+          &pllvm_builder_set_global_visibility);
+  addBoth("pllvm.set_global_thread_local",
+          "pllvm_builder_set_global_thread_local",
+          &pllvm_builder_set_global_thread_local);
+  addBoth("pllvm.set_global_dso_local", "pllvm_builder_set_global_dso_local",
+          &pllvm_builder_set_global_dso_local);
+  addBoth("pllvm.set_global_unnamed_addr",
+          "pllvm_builder_set_global_unnamed_addr",
+          &pllvm_builder_set_global_unnamed_addr);
+  addBoth("pllvm.set_global_section", "pllvm_builder_set_global_section",
+          &pllvm_builder_set_global_section);
+  addBoth("pllvm.set_global_comdat", "pllvm_builder_set_global_comdat",
+          &pllvm_builder_set_global_comdat);
+  addBoth("pllvm.set_global_alignment", "pllvm_builder_set_global_alignment",
+          &pllvm_builder_set_global_alignment);
+  addBoth("pllvm.set_global_externally_initialized",
+          "pllvm_builder_set_global_externally_initialized",
+          &pllvm_builder_set_global_externally_initialized);
+  addBoth("pllvm.set_global_initializer",
+          "pllvm_builder_set_global_initializer",
+          &pllvm_builder_set_global_initializer);
+  addBoth("pllvm.add_return_attr", "pllvm_builder_add_return_attr",
+          &pllvm_builder_add_return_attr);
+  addBoth("pllvm.add_param_attr", "pllvm_builder_add_param_attr",
+          &pllvm_builder_add_param_attr);
+  addBoth("pllvm.add_global_attr", "pllvm_builder_add_global_attr",
+          &pllvm_builder_add_global_attr);
+  addBoth("pllvm.constant_string", "pllvm_builder_constant_string",
+          &pllvm_builder_constant_string);
+  addBoth("pllvm.constant_array", "pllvm_builder_constant_array",
+          &pllvm_builder_constant_array);
+  addBoth("pllvm.constant_struct", "pllvm_builder_constant_struct",
+          &pllvm_builder_constant_struct);
+  addBoth("pllvm.constant_vector", "pllvm_builder_constant_vector",
+          &pllvm_builder_constant_vector);
+  addBoth("pllvm.constant_inline_asm", "pllvm_builder_constant_inline_asm",
+          &pllvm_builder_constant_inline_asm);
+  addBoth("pllvm.constant_block_address",
+          "pllvm_builder_constant_block_address",
+          &pllvm_builder_constant_block_address);
+  addBoth("pllvm.metadata_distinct_node",
+          "pllvm_builder_metadata_distinct_node",
+          &pllvm_builder_metadata_distinct_node);
+  addBoth("pllvm.metadata_float", "pllvm_builder_metadata_float",
+          &pllvm_builder_metadata_float);
+  addBoth("pllvm.metadata_null", "pllvm_builder_metadata_null",
+          &pllvm_builder_metadata_null);
+  addBoth("pllvm.metadata_global", "pllvm_builder_metadata_global",
+          &pllvm_builder_metadata_global);
+  addBoth("pllvm.attach_value_metadata", "pllvm_builder_attach_value_metadata",
+          &pllvm_builder_attach_value_metadata);
+
   addBoth("pllvm.di_file", "pllvm_di_file", &pllvm_di_file);
   addBoth("pllvm.di_compile_unit", "pllvm_di_compile_unit",
           &pllvm_di_compile_unit);

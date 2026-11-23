@@ -76,7 +76,9 @@ TEST(Builder, CAbiUsesStringsAndHandleLists) {
                                          operands, 2, i64);
   ASSERT_NE(sum, InvalidHandle);
   (void)pllvm_builder_ret(raw, block, sum);
-  EXPECT_EQ(pllvm_builder_verify(raw), 1);
+  char error[512] = {};
+  EXPECT_EQ(pllvm_builder_verify(raw), 1)
+      << pllvm_builder_last_error(raw, error, sizeof(error)) << error;
   pllvm_builder_destroy(raw);
 }
 
@@ -331,5 +333,137 @@ TEST(Builder, CAbiReflectionAndControlFlow) {
   char error[8] = {};
   EXPECT_EQ(pllvm_builder_last_error(raw, error, sizeof(error)), 0u);
   EXPECT_EQ(pllvm_builder_erase_function(raw, function), 1);
+  pllvm_builder_destroy(raw);
+}
+
+TEST(Builder, CoversPropertiesConstantsAndMetadata) {
+  llvm::LLVMContext context;
+  Builder builder(context, "properties");
+  Handle i8 = builder.integerType(8);
+  Handle i32 = builder.integerType(32);
+  Handle i64 = builder.integerType(64);
+  Handle arrayType = builder.arrayType(i8, 4);
+  Handle structType = builder.structType({i32, i64}, false, "Pair");
+  Handle vectorType = builder.vectorType(i32, 2);
+  Handle fnType = builder.functionType(i32, {i32});
+  Handle function = builder.function(fnType, "entry", 0);
+  ASSERT_NE(function, InvalidHandle);
+  ASSERT_TRUE(builder.setFunctionVisibility(function, 1));
+  ASSERT_TRUE(builder.setFunctionCallingConv(function, 14));
+  ASSERT_TRUE(builder.setFunctionDSOLocal(function, true));
+  ASSERT_TRUE(builder.setFunctionUnnamedAddr(function, 1));
+  ASSERT_TRUE(builder.setFunctionSection(function, ".text.entry"));
+  ASSERT_TRUE(builder.setFunctionComdat(function, "entry_comdat"));
+  ASSERT_TRUE(
+      builder.addReturnAttribute(function, builder.attributeEnum("noundef")));
+  ASSERT_TRUE(builder.addParameterAttribute(function, 0,
+                                            builder.attributeEnum("signext")));
+
+  Handle global = builder.global(structType, "data", false);
+  ASSERT_NE(global, InvalidHandle);
+  ASSERT_TRUE(builder.setGlobalVisibility(global, 1));
+  ASSERT_TRUE(builder.setGlobalThreadLocal(global, true, 3));
+  ASSERT_TRUE(builder.setGlobalDSOLocal(global, true));
+  ASSERT_TRUE(builder.setGlobalUnnamedAddr(global, 2));
+  ASSERT_TRUE(builder.setGlobalSection(global, ".data.entry"));
+  ASSERT_TRUE(builder.setGlobalComdat(global, "entry_comdat"));
+  ASSERT_TRUE(builder.setGlobalAlignment(global, 16));
+  ASSERT_TRUE(builder.setGlobalExternallyInitialized(global, true));
+  ASSERT_TRUE(builder.addGlobalAttribute(
+      global, builder.attributeString("pllvm.note", "value")));
+
+  Handle string = builder.constantString(arrayType, "abc");
+  ASSERT_NE(string, InvalidHandle);
+  Handle i8Zero = builder.constantZero(i8);
+  Handle array =
+      builder.constantArray(arrayType, {i8Zero, i8Zero, i8Zero, i8Zero});
+  ASSERT_NE(array, InvalidHandle);
+
+  Handle zeros = builder.constantZero(i32);
+  Handle i64Zero = builder.constantZero(i64);
+  Handle vector = builder.constantVector(vectorType, {zeros, zeros});
+  ASSERT_NE(vector, InvalidHandle);
+  Handle structValue = builder.constantStruct(structType, {zeros, i64Zero});
+  ASSERT_NE(structValue, InvalidHandle);
+  ASSERT_TRUE(builder.setGlobalInitializer(global, structValue));
+  Handle inlineAsm = builder.constantInlineAsm(builder.functionType(i32, {}),
+                                               "nop", "", false);
+  ASSERT_NE(inlineAsm, InvalidHandle);
+
+  Handle block = builder.block(function, "entry");
+  Handle target = builder.block(function, "target");
+  Handle argument = builder.parameter(block, i32, "x");
+  EXPECT_EQ(builder.br(block, target), InvalidHandle);
+  EXPECT_TRUE(builder.lastError().empty()) << builder.lastError().str();
+  EXPECT_EQ(builder.ret(target, argument), InvalidHandle);
+  Handle blockAddress = builder.constantBlockAddress(function, target);
+  ASSERT_NE(blockAddress, InvalidHandle);
+  Handle pointerType = builder.pointerType();
+  Handle addressGlobal = builder.global(pointerType, "address");
+  ASSERT_TRUE(builder.setGlobalInitializer(addressGlobal, blockAddress));
+
+  Handle distinct = builder.metadataDistinctNode({builder.metadataString("x")});
+  Handle floating = builder.metadataFloat(1.5);
+  Handle nullMetadata = builder.metadataNull();
+  Handle globalMetadata = builder.metadataGlobal(function);
+  ASSERT_NE(distinct, InvalidHandle);
+  ASSERT_NE(floating, InvalidHandle);
+  ASSERT_NE(nullMetadata, InvalidHandle);
+  ASSERT_NE(globalMetadata, InvalidHandle);
+  ASSERT_TRUE(builder.attachValueMetadata(function, "pllvm.fn", distinct));
+  ASSERT_TRUE(builder.attachValueMetadata(global, "pllvm.global", distinct));
+
+  std::string error;
+  EXPECT_TRUE(builder.verify(error)) << error;
+  std::string text = builder.print();
+  EXPECT_NE(text.find("thread_local(localexec)"), std::string::npos);
+  EXPECT_NE(text.find("preserve_mostcc"), std::string::npos);
+  EXPECT_NE(text.find("section \".text.entry\""), std::string::npos);
+  EXPECT_NE(text.find("blockaddress(@entry"), std::string::npos);
+}
+
+TEST(Builder, CAbiPropertiesAndConstants) {
+  void *raw = pllvm_builder_create("c-properties", 12, nullptr, 0);
+  ASSERT_NE(raw, nullptr);
+  Handle i8 = pllvm_builder_integer_type(raw, 8);
+  Handle i32 = pllvm_builder_integer_type(raw, 32);
+  Handle arrayType = pllvm_builder_array_type(raw, i8, 4);
+  Handle fnType = pllvm_builder_function_type(raw, i32, &i32, 1, 0);
+  Handle function = pllvm_builder_function(raw, fnType, "f", 1, 0);
+  Handle block = pllvm_builder_block(raw, function, "entry", 5);
+  Handle argument = pllvm_builder_param(raw, block, i32, "x", 1);
+  ASSERT_NE(argument, InvalidHandle);
+  EXPECT_EQ(pllvm_builder_set_function_calling_conv(raw, function, 14), 1);
+  EXPECT_EQ(pllvm_builder_set_function_dso_local(raw, function, 1), 1);
+  EXPECT_EQ(pllvm_builder_add_return_attr(
+                raw, function, pllvm_builder_attribute_enum(raw, "noundef", 7)),
+            1);
+  EXPECT_EQ(
+      pllvm_builder_add_param_attr(
+          raw, function, 0, pllvm_builder_attribute_enum(raw, "signext", 7)),
+      1);
+  Handle string = pllvm_builder_constant_string(raw, arrayType, "abc", 3);
+  ASSERT_NE(string, InvalidHandle);
+  Handle vectorType = pllvm_builder_vector_type(raw, i32, 2, 0);
+  Handle zero = pllvm_builder_constant_zero(raw, i32);
+  uint64_t constants[] = {zero, zero};
+  EXPECT_NE(pllvm_builder_constant_vector(raw, vectorType, constants, 2),
+            InvalidHandle);
+  Handle i8Zero = pllvm_builder_constant_zero(raw, i8);
+  uint64_t elements[] = {i8Zero, i8Zero, i8Zero, i8Zero};
+  EXPECT_NE(pllvm_builder_constant_array(raw, arrayType, elements, 4),
+            InvalidHandle);
+  (void)pllvm_builder_ret(raw, block, argument);
+  Handle metadataString = pllvm_builder_metadata_string(raw, "kind", 4);
+  ASSERT_NE(metadataString, InvalidHandle);
+  Handle metadata =
+      pllvm_builder_metadata_distinct_node(raw, &metadataString, 1);
+  ASSERT_NE(metadata, InvalidHandle);
+  EXPECT_EQ(pllvm_builder_attach_value_metadata(raw, function, "pllvm.c", 7,
+                                                metadata),
+            1);
+  char error[512] = {};
+  EXPECT_EQ(pllvm_builder_verify(raw), 1)
+      << pllvm_builder_last_error(raw, error, sizeof(error)) << error;
   pllvm_builder_destroy(raw);
 }

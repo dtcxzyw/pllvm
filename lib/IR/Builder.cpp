@@ -10,7 +10,10 @@
 #include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/GlobalAlias.h"
+#include "llvm/IR/GlobalIFunc.h"
 #include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Verifier.h"
@@ -71,6 +74,8 @@ struct Builder::Impl {
       value = get(Functions, handle, ObjectKind::Function);
     if (!value && kindOf(handle) == static_cast<uint32_t>(ObjectKind::Block))
       value = get(Blocks, handle, ObjectKind::Block);
+    if (!value && kindOf(handle) == static_cast<uint32_t>(ObjectKind::Global))
+      value = get(Globals, handle, ObjectKind::Global);
     return value;
   }
 
@@ -269,6 +274,249 @@ Handle Builder::global(Handle type, llvm::StringRef name, bool isConstant) {
                     static_cast<uint32_t>(P->Globals.size() - 1));
 }
 
+Handle Builder::alias(Handle type, llvm::StringRef name, Handle aliasee,
+                      unsigned linkage) {
+  llvm::Type *aliasType = P->get(P->Types, type, ObjectKind::Type);
+  llvm::Constant *target =
+      llvm::dyn_cast_or_null<llvm::Constant>(P->value(aliasee));
+  if (!aliasType || !target) {
+    P->setError("alias requires a type and a constant aliasee");
+    return InvalidHandle;
+  }
+  llvm::GlobalAlias *alias = llvm::GlobalAlias::create(
+      aliasType, 0, static_cast<llvm::GlobalValue::LinkageTypes>(linkage), name,
+      target, Module.get());
+  return P->addValue(alias);
+}
+
+Handle Builder::ifunc(Handle type, llvm::StringRef name, Handle resolver,
+                      unsigned linkage) {
+  llvm::Type *ifuncType = P->get(P->Types, type, ObjectKind::Type);
+  llvm::Constant *target =
+      llvm::dyn_cast_or_null<llvm::Constant>(P->value(resolver));
+  if (!ifuncType || !target) {
+    P->setError("ifunc requires a type and a constant resolver");
+    return InvalidHandle;
+  }
+  llvm::GlobalIFunc *ifunc = llvm::GlobalIFunc::create(
+      ifuncType, 0, static_cast<llvm::GlobalValue::LinkageTypes>(linkage), name,
+      target, Module.get());
+  return P->addValue(ifunc);
+}
+
+bool Builder::setFunctionLinkage(Handle functionHandle, unsigned linkage) {
+  llvm::Function *function =
+      P->get(P->Functions, functionHandle, ObjectKind::Function);
+  if (!function) {
+    P->setError("invalid function handle");
+    return false;
+  }
+  function->setLinkage(static_cast<llvm::GlobalValue::LinkageTypes>(linkage));
+  return true;
+}
+
+bool Builder::setFunctionVisibility(Handle functionHandle,
+                                    unsigned visibility) {
+  llvm::Function *function =
+      P->get(P->Functions, functionHandle, ObjectKind::Function);
+  if (!function) {
+    P->setError("invalid function handle");
+    return false;
+  }
+  function->setVisibility(
+      static_cast<llvm::GlobalValue::VisibilityTypes>(visibility));
+  return true;
+}
+
+bool Builder::setFunctionCallingConv(Handle functionHandle,
+                                     unsigned convention) {
+  llvm::Function *function =
+      P->get(P->Functions, functionHandle, ObjectKind::Function);
+  if (!function) {
+    P->setError("invalid function handle");
+    return false;
+  }
+  function->setCallingConv(static_cast<llvm::CallingConv::ID>(convention));
+  return true;
+}
+
+bool Builder::setFunctionDSOLocal(Handle functionHandle, bool dsoLocal) {
+  llvm::Function *function =
+      P->get(P->Functions, functionHandle, ObjectKind::Function);
+  if (!function) {
+    P->setError("invalid function handle");
+    return false;
+  }
+  function->setDSOLocal(dsoLocal);
+  return true;
+}
+
+bool Builder::setFunctionUnnamedAddr(Handle functionHandle, unsigned kind) {
+  llvm::Function *function =
+      P->get(P->Functions, functionHandle, ObjectKind::Function);
+  if (!function) {
+    P->setError("invalid function handle");
+    return false;
+  }
+  function->setUnnamedAddr(static_cast<llvm::GlobalValue::UnnamedAddr>(kind));
+  return true;
+}
+
+bool Builder::setFunctionSection(Handle functionHandle,
+                                 llvm::StringRef section) {
+  llvm::Function *function =
+      P->get(P->Functions, functionHandle, ObjectKind::Function);
+  if (!function) {
+    P->setError("invalid function handle");
+    return false;
+  }
+  function->setSection(section);
+  return true;
+}
+
+bool Builder::setFunctionComdat(Handle functionHandle, llvm::StringRef name) {
+  llvm::Function *function =
+      P->get(P->Functions, functionHandle, ObjectKind::Function);
+  if (!function) {
+    P->setError("invalid function handle");
+    return false;
+  }
+  if (name.empty()) {
+    function->setComdat(nullptr);
+    return true;
+  }
+  function->setComdat(Module->getOrInsertComdat(name));
+  return true;
+}
+
+bool Builder::setGlobalLinkage(Handle globalHandle, unsigned linkage) {
+  llvm::GlobalVariable *global =
+      P->get(P->Globals, globalHandle, ObjectKind::Global);
+  if (!global) {
+    P->setError("invalid global handle");
+    return false;
+  }
+  global->setLinkage(static_cast<llvm::GlobalValue::LinkageTypes>(linkage));
+  return true;
+}
+
+bool Builder::setGlobalVisibility(Handle globalHandle, unsigned visibility) {
+  llvm::GlobalVariable *global =
+      P->get(P->Globals, globalHandle, ObjectKind::Global);
+  if (!global) {
+    P->setError("invalid global handle");
+    return false;
+  }
+  global->setVisibility(
+      static_cast<llvm::GlobalValue::VisibilityTypes>(visibility));
+  return true;
+}
+
+bool Builder::setGlobalThreadLocal(Handle globalHandle, bool threadLocal,
+                                   unsigned model) {
+  llvm::GlobalVariable *global =
+      P->get(P->Globals, globalHandle, ObjectKind::Global);
+  if (!global) {
+    P->setError("invalid global handle");
+    return false;
+  }
+  global->setThreadLocalMode(
+      threadLocal ? static_cast<llvm::GlobalValue::ThreadLocalMode>(model + 1)
+                  : llvm::GlobalValue::NotThreadLocal);
+  return true;
+}
+
+bool Builder::setGlobalDSOLocal(Handle globalHandle, bool dsoLocal) {
+  llvm::GlobalVariable *global =
+      P->get(P->Globals, globalHandle, ObjectKind::Global);
+  if (!global) {
+    P->setError("invalid global handle");
+    return false;
+  }
+  global->setDSOLocal(dsoLocal);
+  return true;
+}
+
+bool Builder::setGlobalUnnamedAddr(Handle globalHandle, unsigned kind) {
+  llvm::GlobalVariable *global =
+      P->get(P->Globals, globalHandle, ObjectKind::Global);
+  if (!global) {
+    P->setError("invalid global handle");
+    return false;
+  }
+  global->setUnnamedAddr(static_cast<llvm::GlobalValue::UnnamedAddr>(kind));
+  return true;
+}
+
+bool Builder::setGlobalSection(Handle globalHandle, llvm::StringRef section) {
+  llvm::GlobalVariable *global =
+      P->get(P->Globals, globalHandle, ObjectKind::Global);
+  if (!global) {
+    P->setError("invalid global handle");
+    return false;
+  }
+  global->setSection(section);
+  return true;
+}
+
+bool Builder::setGlobalComdat(Handle globalHandle, llvm::StringRef name) {
+  llvm::GlobalVariable *global =
+      P->get(P->Globals, globalHandle, ObjectKind::Global);
+  if (!global) {
+    P->setError("invalid global handle");
+    return false;
+  }
+  if (name.empty()) {
+    global->setComdat(nullptr);
+    return true;
+  }
+  global->setComdat(Module->getOrInsertComdat(name));
+  return true;
+}
+
+bool Builder::setGlobalAlignment(Handle globalHandle, uint64_t alignment) {
+  llvm::GlobalVariable *global =
+      P->get(P->Globals, globalHandle, ObjectKind::Global);
+  if (!global) {
+    P->setError("invalid global handle");
+    return false;
+  }
+  if (alignment != 0 && !llvm::isPowerOf2_64(alignment)) {
+    P->setError("global alignment must be a power of two");
+    return false;
+  }
+  global->setAlignment(alignment ? llvm::Align(alignment) : llvm::Align());
+  return true;
+}
+
+bool Builder::setGlobalExternallyInitialized(Handle globalHandle, bool value) {
+  llvm::GlobalVariable *global =
+      P->get(P->Globals, globalHandle, ObjectKind::Global);
+  if (!global) {
+    P->setError("invalid global handle");
+    return false;
+  }
+  global->setExternallyInitialized(value);
+  return true;
+}
+
+bool Builder::setGlobalInitializer(Handle globalHandle, Handle valueHandle) {
+  llvm::GlobalVariable *global =
+      P->get(P->Globals, globalHandle, ObjectKind::Global);
+  llvm::Constant *value =
+      llvm::dyn_cast_or_null<llvm::Constant>(P->value(valueHandle));
+  if (!global || !value) {
+    P->setError("setGlobalInitializer requires a constant value");
+    return false;
+  }
+  if (value->getType() != global->getValueType()) {
+    P->setError("global initializer type mismatch");
+    return false;
+  }
+  global->setInitializer(value);
+  return true;
+}
+
 Handle Builder::block(Handle functionHandle, llvm::StringRef name) {
   llvm::Function *function =
       P->get(P->Functions, functionHandle, ObjectKind::Function);
@@ -324,6 +572,163 @@ bool Builder::addFunctionAttribute(Handle functionHandle, Handle attribute) {
   }
   function->addFnAttr(P->Attributes[slotOf(attribute)]);
   return true;
+}
+
+bool Builder::addReturnAttribute(Handle functionHandle, Handle attribute) {
+  llvm::Function *function =
+      P->get(P->Functions, functionHandle, ObjectKind::Function);
+  if (!function ||
+      kindOf(attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
+      slotOf(attribute) >= P->Attributes.size()) {
+    P->setError("invalid return attribute handle");
+    return false;
+  }
+  function->addRetAttr(P->Attributes[slotOf(attribute)]);
+  return true;
+}
+
+bool Builder::addParameterAttribute(Handle functionHandle, unsigned index,
+                                    Handle attribute) {
+  llvm::Function *function =
+      P->get(P->Functions, functionHandle, ObjectKind::Function);
+  if (!function || index >= function->arg_size() ||
+      kindOf(attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
+      slotOf(attribute) >= P->Attributes.size()) {
+    P->setError("invalid parameter attribute handle");
+    return false;
+  }
+  function->addParamAttr(index, P->Attributes[slotOf(attribute)]);
+  return true;
+}
+
+bool Builder::addGlobalAttribute(Handle globalHandle, Handle attribute) {
+  llvm::GlobalVariable *global =
+      P->get(P->Globals, globalHandle, ObjectKind::Global);
+  if (!global ||
+      kindOf(attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
+      slotOf(attribute) >= P->Attributes.size()) {
+    P->setError("invalid global attribute handle");
+    return false;
+  }
+  llvm::AttrBuilder builder(Module->getContext());
+  builder.addAttribute(P->Attributes[slotOf(attribute)]);
+  global->addAttributes(builder);
+  return true;
+}
+
+Handle Builder::constantString(Handle type, llvm::StringRef value) {
+  llvm::Type *constantType = P->get(P->Types, type, ObjectKind::Type);
+  if (!constantType) {
+    P->setError("invalid constant type handle");
+    return InvalidHandle;
+  }
+  llvm::Constant *constant = nullptr;
+  if (auto *arrayType = llvm::dyn_cast<llvm::ArrayType>(constantType)) {
+    if (arrayType->getElementType()->isIntegerTy(8)) {
+      constant = llvm::ConstantDataArray::getString(
+          Module->getContext(), value,
+          arrayType->getNumElements() != value.size());
+      if (constant->getType() != arrayType) {
+        llvm::SmallVector<llvm::Constant *, 16> elements;
+        for (char c : value)
+          elements.push_back(llvm::ConstantInt::get(
+              llvm::Type::getInt8Ty(Module->getContext()),
+              static_cast<unsigned char>(c)));
+        while (elements.size() < arrayType->getNumElements())
+          elements.push_back(llvm::ConstantInt::get(
+              llvm::Type::getInt8Ty(Module->getContext()), 0));
+        constant = llvm::ConstantArray::get(arrayType, elements);
+      }
+    }
+  }
+  if (!constant) {
+    P->setError("constantString requires an array of i8");
+    return InvalidHandle;
+  }
+  return P->addValue(constant);
+}
+
+Handle Builder::constantArray(Handle type, llvm::ArrayRef<Handle> elements) {
+  auto *arrayType = llvm::dyn_cast_or_null<llvm::ArrayType>(
+      P->get(P->Types, type, ObjectKind::Type));
+  if (!arrayType) {
+    P->setError("constantArray requires an array type");
+    return InvalidHandle;
+  }
+  llvm::SmallVector<llvm::Constant *, 8> values;
+  for (Handle element : elements) {
+    auto *constant = llvm::dyn_cast_or_null<llvm::Constant>(P->value(element));
+    if (!constant) {
+      P->setError("array elements must be constants");
+      return InvalidHandle;
+    }
+    values.push_back(constant);
+  }
+  return P->addValue(llvm::ConstantArray::get(arrayType, values));
+}
+
+Handle Builder::constantStruct(Handle type, llvm::ArrayRef<Handle> elements) {
+  auto *structType = llvm::dyn_cast_or_null<llvm::StructType>(
+      P->get(P->Types, type, ObjectKind::Type));
+  if (!structType) {
+    P->setError("constantStruct requires a struct type");
+    return InvalidHandle;
+  }
+  llvm::SmallVector<llvm::Constant *, 8> values;
+  for (Handle element : elements) {
+    auto *constant = llvm::dyn_cast_or_null<llvm::Constant>(P->value(element));
+    if (!constant) {
+      P->setError("struct elements must be constants");
+      return InvalidHandle;
+    }
+    values.push_back(constant);
+  }
+  return P->addValue(llvm::ConstantStruct::get(structType, values));
+}
+
+Handle Builder::constantVector(Handle type, llvm::ArrayRef<Handle> elements) {
+  auto *vectorType = llvm::dyn_cast_or_null<llvm::VectorType>(
+      P->get(P->Types, type, ObjectKind::Type));
+  if (!vectorType) {
+    P->setError("constantVector requires a vector type");
+    return InvalidHandle;
+  }
+  llvm::SmallVector<llvm::Constant *, 8> values;
+  for (Handle element : elements) {
+    auto *constant = llvm::dyn_cast_or_null<llvm::Constant>(P->value(element));
+    if (!constant) {
+      P->setError("vector elements must be constants");
+      return InvalidHandle;
+    }
+    values.push_back(constant);
+  }
+  return P->addValue(llvm::ConstantVector::get(values));
+}
+
+Handle Builder::constantInlineAsm(Handle functionType,
+                                  llvm::StringRef asmString,
+                                  llvm::StringRef constraints,
+                                  bool sideEffects) {
+  auto *type = llvm::dyn_cast_or_null<llvm::FunctionType>(
+      P->get(P->Types, functionType, ObjectKind::Type));
+  if (!type) {
+    P->setError("inline asm requires a function type");
+    return InvalidHandle;
+  }
+  return P->addValue(
+      llvm::InlineAsm::get(type, asmString, constraints, sideEffects));
+}
+
+Handle Builder::constantBlockAddress(Handle functionHandle,
+                                     Handle blockHandle) {
+  llvm::Function *function =
+      P->get(P->Functions, functionHandle, ObjectKind::Function);
+  llvm::BasicBlock *block = P->get(P->Blocks, blockHandle, ObjectKind::Block);
+  if (!function || !block || block->getParent() != function) {
+    P->setError("block address requires a block owned by the function");
+    return InvalidHandle;
+  }
+  return P->addValue(llvm::BlockAddress::get(function, block));
 }
 
 Handle Builder::metadataString(llvm::StringRef text) {
@@ -906,6 +1311,61 @@ Handle Builder::metadataNode(llvm::ArrayRef<Handle> operands) {
   P->Metadata.push_back(llvm::MDNode::get(Module->getContext(), metadata));
   return makeHandle(ObjectKind::Metadata,
                     static_cast<uint32_t>(P->Metadata.size() - 1));
+}
+
+Handle Builder::metadataDistinctNode(llvm::ArrayRef<Handle> operands) {
+  llvm::SmallVector<llvm::Metadata *, 8> values;
+  for (Handle operand : operands) {
+    llvm::Metadata *metadata =
+        P->get(P->Metadata, operand, ObjectKind::Metadata);
+    if (!metadata) {
+      P->setError("invalid metadata operand");
+      return InvalidHandle;
+    }
+    values.push_back(metadata);
+  }
+  return P->addMetadata(
+      llvm::MDNode::getDistinct(Module->getContext(), values));
+}
+
+Handle Builder::metadataFloat(double value) {
+  return P->addMetadata(llvm::ConstantAsMetadata::get(
+      llvm::ConstantFP::get(Module->getContext(), llvm::APFloat(value))));
+}
+
+Handle Builder::metadataNull() {
+  return P->addMetadata(
+      llvm::ConstantAsMetadata::get(llvm::ConstantPointerNull::get(
+          llvm::PointerType::get(Module->getContext(), 0))));
+}
+
+Handle Builder::metadataGlobal(Handle valueHandle) {
+  llvm::Value *value = P->value(valueHandle);
+  if (!value || !llvm::isa<llvm::GlobalValue>(value)) {
+    P->setError("metadataGlobal requires a global value");
+    return InvalidHandle;
+  }
+  return P->addMetadata(llvm::ValueAsMetadata::get(value));
+}
+
+bool Builder::attachValueMetadata(Handle valueHandle, llvm::StringRef kind,
+                                  Handle metadataHandle) {
+  llvm::Value *value = P->value(valueHandle);
+  auto *metadata = P->get(P->Metadata, metadataHandle, ObjectKind::Metadata);
+  auto *node = llvm::dyn_cast_or_null<llvm::MDNode>(metadata);
+  if (!value || !node) {
+    P->setError("attachValueMetadata requires a value and an MDNode");
+    return false;
+  }
+  if (auto *instruction = llvm::dyn_cast<llvm::Instruction>(value))
+    instruction->setMetadata(kind, node);
+  else if (auto *global = llvm::dyn_cast<llvm::GlobalObject>(value))
+    global->setMetadata(kind, node);
+  else {
+    P->setError("attachValueMetadata requires an instruction or global value");
+    return false;
+  }
+  return true;
 }
 
 bool Builder::attachMetadata(Handle instruction, llvm::StringRef kind,
@@ -1947,6 +2407,273 @@ uint64_t pllvm_builder_param(void *opaque, uint64_t block, uint64_t type,
       block, type, llvm::StringRef(name ? name : "", nameLength));
 }
 
+uint64_t pllvm_builder_alias(void *opaque, uint64_t type, const char *name,
+                             size_t nameLength, uint64_t aliasee,
+                             unsigned linkage) {
+  return opaque ? static_cast<Builder *>(opaque)->alias(
+                      type, llvm::StringRef(name ? name : "", nameLength),
+                      aliasee, linkage)
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_ifunc(void *opaque, uint64_t type, const char *name,
+                             size_t nameLength, uint64_t resolver,
+                             unsigned linkage) {
+  return opaque ? static_cast<Builder *>(opaque)->ifunc(
+                      type, llvm::StringRef(name ? name : "", nameLength),
+                      resolver, linkage)
+                : InvalidHandle;
+}
+
+int pllvm_builder_set_function_linkage(void *opaque, uint64_t function,
+                                       unsigned linkage) {
+  return opaque && static_cast<Builder *>(opaque)->setFunctionLinkage(function,
+                                                                      linkage)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_function_visibility(void *opaque, uint64_t function,
+                                          unsigned visibility) {
+  return opaque && static_cast<Builder *>(opaque)->setFunctionVisibility(
+                       function, visibility)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_function_calling_conv(void *opaque, uint64_t function,
+                                            unsigned convention) {
+  return opaque && static_cast<Builder *>(opaque)->setFunctionCallingConv(
+                       function, convention)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_function_dso_local(void *opaque, uint64_t function,
+                                         int dsoLocal) {
+  return opaque && static_cast<Builder *>(opaque)->setFunctionDSOLocal(
+                       function, dsoLocal != 0)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_function_unnamed_addr(void *opaque, uint64_t function,
+                                            unsigned kind) {
+  return opaque && static_cast<Builder *>(opaque)->setFunctionUnnamedAddr(
+                       function, kind)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_function_section(void *opaque, uint64_t function,
+                                       const char *section,
+                                       size_t sectionLength) {
+  return opaque && static_cast<Builder *>(opaque)->setFunctionSection(
+                       function,
+                       llvm::StringRef(section ? section : "", sectionLength))
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_function_comdat(void *opaque, uint64_t function,
+                                      const char *name, size_t nameLength) {
+  return opaque && static_cast<Builder *>(opaque)->setFunctionComdat(
+                       function, llvm::StringRef(name ? name : "", nameLength))
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_global_linkage(void *opaque, uint64_t global,
+                                     unsigned linkage) {
+  return opaque && static_cast<Builder *>(opaque)->setGlobalLinkage(global,
+                                                                    linkage)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_global_visibility(void *opaque, uint64_t global,
+                                        unsigned visibility) {
+  return opaque && static_cast<Builder *>(opaque)->setGlobalVisibility(
+                       global, visibility)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_global_thread_local(void *opaque, uint64_t global,
+                                          int threadLocal, unsigned model) {
+  return opaque && static_cast<Builder *>(opaque)->setGlobalThreadLocal(
+                       global, threadLocal != 0, model)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_global_dso_local(void *opaque, uint64_t global,
+                                       int dsoLocal) {
+  return opaque && static_cast<Builder *>(opaque)->setGlobalDSOLocal(
+                       global, dsoLocal != 0)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_global_unnamed_addr(void *opaque, uint64_t global,
+                                          unsigned kind) {
+  return opaque && static_cast<Builder *>(opaque)->setGlobalUnnamedAddr(global,
+                                                                        kind)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_global_section(void *opaque, uint64_t global,
+                                     const char *section,
+                                     size_t sectionLength) {
+  return opaque && static_cast<Builder *>(opaque)->setGlobalSection(
+                       global,
+                       llvm::StringRef(section ? section : "", sectionLength))
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_global_comdat(void *opaque, uint64_t global,
+                                    const char *name, size_t nameLength) {
+  return opaque && static_cast<Builder *>(opaque)->setGlobalComdat(
+                       global, llvm::StringRef(name ? name : "", nameLength))
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_global_alignment(void *opaque, uint64_t global,
+                                       uint64_t alignment) {
+  return opaque && static_cast<Builder *>(opaque)->setGlobalAlignment(global,
+                                                                      alignment)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_global_externally_initialized(void *opaque,
+                                                    uint64_t global,
+                                                    int value) {
+  return opaque &&
+                 static_cast<Builder *>(opaque)->setGlobalExternallyInitialized(
+                     global, value != 0)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_set_global_initializer(void *opaque, uint64_t global,
+                                         uint64_t value) {
+  return opaque && static_cast<Builder *>(opaque)->setGlobalInitializer(global,
+                                                                        value)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_add_return_attr(void *opaque, uint64_t function,
+                                  uint64_t attribute) {
+  return opaque && static_cast<Builder *>(opaque)->addReturnAttribute(function,
+                                                                      attribute)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_add_param_attr(void *opaque, uint64_t function,
+                                 unsigned index, uint64_t attribute) {
+  return opaque && static_cast<Builder *>(opaque)->addParameterAttribute(
+                       function, index, attribute)
+             ? 1
+             : 0;
+}
+
+int pllvm_builder_add_global_attr(void *opaque, uint64_t global,
+                                  uint64_t attribute) {
+  return opaque && static_cast<Builder *>(opaque)->addGlobalAttribute(global,
+                                                                      attribute)
+             ? 1
+             : 0;
+}
+
+uint64_t pllvm_builder_constant_string(void *opaque, uint64_t type,
+                                       const char *value, size_t valueLength) {
+  return opaque ? static_cast<Builder *>(opaque)->constantString(
+                      type, llvm::StringRef(value ? value : "", valueLength))
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_constant_array(void *opaque, uint64_t type,
+                                      const uint64_t *elements, size_t count) {
+  return opaque ? static_cast<Builder *>(opaque)->constantArray(
+                      type, llvm::ArrayRef<uint64_t>(elements, count))
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_constant_struct(void *opaque, uint64_t type,
+                                       const uint64_t *elements, size_t count) {
+  return opaque ? static_cast<Builder *>(opaque)->constantStruct(
+                      type, llvm::ArrayRef<uint64_t>(elements, count))
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_constant_vector(void *opaque, uint64_t type,
+                                       const uint64_t *elements, size_t count) {
+  return opaque ? static_cast<Builder *>(opaque)->constantVector(
+                      type, llvm::ArrayRef<uint64_t>(elements, count))
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_constant_inline_asm(void *opaque, uint64_t functionType,
+                                           const char *asmString,
+                                           size_t asmLength,
+                                           const char *constraints,
+                                           size_t constraintsLength,
+                                           int sideEffects) {
+  return opaque ? static_cast<Builder *>(opaque)->constantInlineAsm(
+                      functionType,
+                      llvm::StringRef(asmString ? asmString : "", asmLength),
+                      llvm::StringRef(constraints ? constraints : "",
+                                      constraintsLength),
+                      sideEffects != 0)
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_constant_block_address(void *opaque, uint64_t function,
+                                              uint64_t block) {
+  return opaque ? static_cast<Builder *>(opaque)->constantBlockAddress(function,
+                                                                       block)
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_metadata_distinct_node(void *opaque,
+                                              const uint64_t *operands,
+                                              size_t count) {
+  return opaque ? static_cast<Builder *>(opaque)->metadataDistinctNode(
+                      llvm::ArrayRef<uint64_t>(operands, count))
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_metadata_float(void *opaque, double value) {
+  return opaque ? static_cast<Builder *>(opaque)->metadataFloat(value)
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_metadata_null(void *opaque) {
+  return opaque ? static_cast<Builder *>(opaque)->metadataNull()
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_metadata_global(void *opaque, uint64_t value) {
+  return opaque ? static_cast<Builder *>(opaque)->metadataGlobal(value)
+                : InvalidHandle;
+}
+
+int pllvm_builder_attach_value_metadata(void *opaque, uint64_t value,
+                                        const char *kind, size_t kindLength,
+                                        uint64_t metadata) {
+  return opaque && static_cast<Builder *>(opaque)->attachValueMetadata(
+                       value, llvm::StringRef(kind ? kind : "", kindLength),
+                       metadata)
+             ? 1
+             : 0;
+}
+
 uint64_t pllvm_builder_constant_int(void *opaque, uint64_t type,
                                     uint64_t value) {
   return opaque ? static_cast<Builder *>(opaque)->constantInteger(type, value)
@@ -2209,7 +2936,10 @@ int pllvm_builder_verify(void *opaque) {
   if (!opaque)
     return 0;
   std::string error;
-  return static_cast<Builder *>(opaque)->verify(error) ? 1 : 0;
+  bool valid = static_cast<Builder *>(opaque)->verify(error);
+  if (!valid)
+    static_cast<Builder *>(opaque)->setError(error);
+  return valid ? 1 : 0;
 }
 
 uint64_t pllvm_builder_attribute_enum(void *opaque, const char *name,

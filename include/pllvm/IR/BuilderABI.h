@@ -29,6 +29,79 @@ uint64_t pllvm_builder_function(void *builder, uint64_t type, const char *name,
                                 size_t nameLength, unsigned linkage);
 uint64_t pllvm_builder_global(void *builder, uint64_t type, const char *name,
                               size_t nameLength, int isConstant);
+uint64_t pllvm_builder_alias(void *builder, uint64_t type, const char *name,
+                             size_t nameLength, uint64_t aliasee,
+                             unsigned linkage);
+uint64_t pllvm_builder_ifunc(void *builder, uint64_t type, const char *name,
+                             size_t nameLength, uint64_t resolver,
+                             unsigned linkage);
+int pllvm_builder_set_function_linkage(void *builder, uint64_t function,
+                                       unsigned linkage);
+int pllvm_builder_set_function_visibility(void *builder, uint64_t function,
+                                          unsigned visibility);
+int pllvm_builder_set_function_calling_conv(void *builder, uint64_t function,
+                                            unsigned convention);
+int pllvm_builder_set_function_dso_local(void *builder, uint64_t function,
+                                         int dsoLocal);
+int pllvm_builder_set_function_unnamed_addr(void *builder, uint64_t function,
+                                            unsigned kind);
+int pllvm_builder_set_function_section(void *builder, uint64_t function,
+                                       const char *section,
+                                       size_t sectionLength);
+int pllvm_builder_set_function_comdat(void *builder, uint64_t function,
+                                      const char *name, size_t nameLength);
+int pllvm_builder_set_global_linkage(void *builder, uint64_t global,
+                                     unsigned linkage);
+int pllvm_builder_set_global_visibility(void *builder, uint64_t global,
+                                        unsigned visibility);
+int pllvm_builder_set_global_thread_local(void *builder, uint64_t global,
+                                          int threadLocal, unsigned model);
+int pllvm_builder_set_global_dso_local(void *builder, uint64_t global,
+                                       int dsoLocal);
+int pllvm_builder_set_global_unnamed_addr(void *builder, uint64_t global,
+                                          unsigned kind);
+int pllvm_builder_set_global_section(void *builder, uint64_t global,
+                                     const char *section, size_t sectionLength);
+int pllvm_builder_set_global_comdat(void *builder, uint64_t global,
+                                    const char *name, size_t nameLength);
+int pllvm_builder_set_global_alignment(void *builder, uint64_t global,
+                                       uint64_t alignment);
+int pllvm_builder_set_global_externally_initialized(void *builder,
+                                                    uint64_t global, int value);
+int pllvm_builder_set_global_initializer(void *builder, uint64_t global,
+                                         uint64_t value);
+int pllvm_builder_add_return_attr(void *builder, uint64_t function,
+                                  uint64_t attribute);
+int pllvm_builder_add_param_attr(void *builder, uint64_t function,
+                                 unsigned index, uint64_t attribute);
+int pllvm_builder_add_global_attr(void *builder, uint64_t global,
+                                  uint64_t attribute);
+uint64_t pllvm_builder_constant_string(void *builder, uint64_t type,
+                                       const char *value, size_t valueLength);
+uint64_t pllvm_builder_constant_array(void *builder, uint64_t type,
+                                      const uint64_t *elements, size_t count);
+uint64_t pllvm_builder_constant_struct(void *builder, uint64_t type,
+                                       const uint64_t *elements, size_t count);
+uint64_t pllvm_builder_constant_vector(void *builder, uint64_t type,
+                                       const uint64_t *elements, size_t count);
+uint64_t pllvm_builder_constant_inline_asm(void *builder, uint64_t functionType,
+                                           const char *asmString,
+                                           size_t asmLength,
+                                           const char *constraints,
+                                           size_t constraintsLength,
+                                           int sideEffects);
+uint64_t pllvm_builder_constant_block_address(void *builder, uint64_t function,
+                                              uint64_t block);
+uint64_t pllvm_builder_metadata_distinct_node(void *builder,
+                                              const uint64_t *operands,
+                                              size_t count);
+uint64_t pllvm_builder_metadata_float(void *builder, double value);
+uint64_t pllvm_builder_metadata_null(void *builder);
+uint64_t pllvm_builder_metadata_global(void *builder, uint64_t value);
+int pllvm_builder_attach_value_metadata(void *builder, uint64_t value,
+                                        const char *kind, size_t kindLength,
+                                        uint64_t metadata);
+
 uint64_t pllvm_builder_block(void *builder, uint64_t function, const char *name,
                              size_t nameLength);
 uint64_t pllvm_builder_param(void *builder, uint64_t block, uint64_t type,

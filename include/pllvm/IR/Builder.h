@@ -91,6 +91,28 @@ public:
                       bool varArg = false);
   Handle function(Handle type, llvm::StringRef name, unsigned linkage = 0);
   Handle global(Handle type, llvm::StringRef name, bool isConstant = false);
+  Handle alias(Handle type, llvm::StringRef name, Handle aliasee,
+               unsigned linkage = 0);
+  Handle ifunc(Handle type, llvm::StringRef name, Handle resolver,
+               unsigned linkage = 0);
+  bool setFunctionLinkage(Handle function, unsigned linkage);
+  bool setFunctionVisibility(Handle function, unsigned visibility);
+  bool setFunctionCallingConv(Handle function, unsigned convention);
+  bool setFunctionDSOLocal(Handle function, bool dsoLocal);
+  bool setFunctionUnnamedAddr(Handle function, unsigned kind);
+  bool setFunctionSection(Handle function, llvm::StringRef section);
+  bool setFunctionComdat(Handle function, llvm::StringRef name);
+  bool setGlobalLinkage(Handle global, unsigned linkage);
+  bool setGlobalVisibility(Handle global, unsigned visibility);
+  bool setGlobalThreadLocal(Handle global, bool threadLocal,
+                            unsigned model = 0);
+  bool setGlobalDSOLocal(Handle global, bool dsoLocal);
+  bool setGlobalUnnamedAddr(Handle global, unsigned kind);
+  bool setGlobalSection(Handle global, llvm::StringRef section);
+  bool setGlobalComdat(Handle global, llvm::StringRef name);
+  bool setGlobalAlignment(Handle global, uint64_t alignment);
+  bool setGlobalExternallyInitialized(Handle global, bool value);
+  bool setGlobalInitializer(Handle global, Handle value);
   Handle block(Handle function, llvm::StringRef name);
   Handle parameter(Handle block, Handle type, llvm::StringRef name = {});
 
@@ -100,9 +122,17 @@ public:
   Handle attributeType(llvm::StringRef name, Handle type);
   Handle attributeAlignment(uint64_t alignment);
   bool addFunctionAttribute(Handle function, Handle attribute);
+  bool addReturnAttribute(Handle function, Handle attribute);
+  bool addParameterAttribute(Handle function, unsigned index, Handle attribute);
+  bool addGlobalAttribute(Handle global, Handle attribute);
   Handle metadataString(llvm::StringRef text);
   Handle metadataInteger(uint32_t value);
   Handle metadataNode(llvm::ArrayRef<Handle> operands);
+  Handle metadataDistinctNode(llvm::ArrayRef<Handle> operands);
+  Handle metadataFloat(double value);
+  Handle metadataNull();
+  Handle metadataGlobal(Handle value);
+  bool attachValueMetadata(Handle value, llvm::StringRef kind, Handle metadata);
   bool attachMetadata(Handle instruction, llvm::StringRef kind,
                       Handle metadata);
   Handle namedMetadata(llvm::StringRef name, llvm::ArrayRef<Handle> operands);
@@ -166,6 +196,13 @@ public:
   bool isValidHandle(Handle handle) const;
 
   Handle constantInteger(Handle type, uint64_t value);
+  Handle constantString(Handle type, llvm::StringRef value);
+  Handle constantArray(Handle type, llvm::ArrayRef<Handle> elements);
+  Handle constantStruct(Handle type, llvm::ArrayRef<Handle> elements);
+  Handle constantVector(Handle type, llvm::ArrayRef<Handle> elements);
+  Handle constantInlineAsm(Handle functionType, llvm::StringRef asmString,
+                           llvm::StringRef constraints, bool sideEffects);
+  Handle constantBlockAddress(Handle function, Handle block);
   Handle constantZero(Handle type);
   Handle constantNull(Handle type);
   Handle undef(Handle type);
