@@ -10167,6 +10167,14 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
       return llvm::APInt(returnBits ? returnBits : 64,
                          static_cast<uint64_t>(*value), true);
     }
+    if (body.at(TokenKind::Identifier) &&
+        body.peek(1).Kind == TokenKind::Colon) {
+      body.advance(2);
+      continue;
+    }
+    if (body.at(TokenKind::Identifier) || body.at(TokenKind::GlobalName) ||
+        body.at(TokenKind::LocalName))
+      return std::nullopt;
     body.advance();
   }
   return std::nullopt;
