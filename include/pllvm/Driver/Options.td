@@ -63,6 +63,8 @@ def emit_obj : Flag<["--"], "emit-obj">,
                HelpText<"Emit a native object file (default)">;
 def emit_header : Separate<["--"], "emit-header">, MetaVarName<"<file>">,
                   HelpText<"Write generated C API headers">;
+def no_emit_header : Flag<["--"], "no-emit-header">,
+                     HelpText<"Do not emit C API headers next to objects">;
 def emit_header_dir : Separate<["--"], "emit-header-dir">,
                       MetaVarName<"<dir>">,
                       HelpText<"Write generated C API headers into a directory">;

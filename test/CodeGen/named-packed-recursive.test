@@ -1,0 +1,11 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+; CHECK: %Node = type { i32, ptr }
+; CHECK: %Packed = type <{ i8, i32 }>
+
+%Node = type { i32, ptr }
+%Packed = type <{ i8, i32 }>
+
+@node = global %Node zeroinitializer
+@packed = global %Packed zeroinitializer

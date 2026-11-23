@@ -86,7 +86,11 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
   options.DumpSemIR = hasArg(parsed, OPT_dump_semir);
   options.EmitAsm = hasArg(parsed, OPT_emit_asm) || hasArg(parsed, OPT_S);
   options.EmitObj = hasArg(parsed, OPT_emit_obj) || hasArg(parsed, OPT_c);
-  options.DebugInfo = hasArg(parsed, OPT_g);
+  options.DebugInfo = hasArg(parsed, OPT_g) || hasArg(parsed, OPT_gdwarf_4) ||
+                      hasArg(parsed, OPT_gdwarf_5) || hasArg(parsed, OPT_gz) ||
+                      hasArg(parsed, OPT_gsplit_dwarf) ||
+                      hasArg(parsed, OPT_gpubnames) ||
+                      hasArg(parsed, OPT_gcodeview);
   options.DebugLineTablesOnly =
       hasArg(parsed, OPT_gline_tables_only) || hasArg(parsed, OPT_gmlt);
   options.SplitDwarf =
@@ -164,6 +168,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
   options.AddDependency = getValue(parsed, OPT_add).str();
   options.RemoveDependency = getValue(parsed, OPT_remove).str();
   options.CStandard = getValue(parsed, OPT_std).str();
+  options.NoEmitHeader = hasArg(parsed, OPT_no_emit_header);
   options.EmitHeaderPath = getValue(parsed, OPT_emit_header).str();
   options.EmitHeaderDir = getValue(parsed, OPT_emit_header_dir).str();
   options.EmitInterfacePath = getValue(parsed, OPT_emit_interface).str();

@@ -849,6 +849,7 @@ struct Module {
   std::string Configuration;
   uint64_t CacheHash = 0;
   std::string CHeaderName;
+  bool HasCExports = false;
   llvm::SmallVector<NameId, 0> CIncludes;
   struct ModuleFlag {
     NameId Name;

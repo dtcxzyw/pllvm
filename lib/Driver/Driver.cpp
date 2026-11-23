@@ -99,6 +99,9 @@ codegen::EmissionSettings makeEmissionSettings(const Options &options) {
   settings.PgoUse = options.PgoUse;
   settings.PgoSample = options.PgoSample;
   settings.DwarfVersion = options.DwarfVersion;
+  settings.DebugInfo = options.DebugInfo;
+  settings.DebugLineTablesOnly = options.DebugLineTablesOnly;
+  settings.DebugCodeView = options.DebugCodeView;
   return settings;
 }
 
@@ -204,7 +207,8 @@ private:
   std::string resolveImport(llvm::StringRef importer,
                             llvm::StringRef modulePath,
                             llvm::StringRef localPath) const;
-  llvm::SmallVector<ImportSpec, 0> collectImports(ParsedFile &parsed) const;
+  llvm::SmallVector<ImportSpec, 0> collectImports(ParsedFile &parsed,
+                                                  bool warnPlacement) const;
   void ensureMetaInterface();
   bool isMappedPackage(llvm::StringRef name) const;
   std::string packageNameFor(llvm::StringRef modulePath,
@@ -232,10 +236,19 @@ std::string ModuleCompiler::canonicalPath(llvm::StringRef path) const {
 }
 
 llvm::SmallVector<ImportSpec, 0>
-ModuleCompiler::collectImports(ParsedFile &parsed) const {
+ModuleCompiler::collectImports(ParsedFile &parsed, bool warnPlacement) const {
   llvm::SmallVector<ImportSpec, 0> imports;
+  bool sawNonImport = false;
   for (NodeId item : parsed.Items) {
-    if (parsed.Tree.getNodeKind(item) != NodeKind::MetaImport)
+    NodeKind itemKind = parsed.Tree.getNodeKind(item);
+    if (itemKind != NodeKind::MetaImport && itemKind != NodeKind::MetaImportC) {
+      sawNonImport = true;
+      continue;
+    }
+    if (itemKind == NodeKind::MetaImport && sawNonImport && warnPlacement)
+      Diagnostics.report(DiagnosticID::warn_import_placement,
+                         parsed.Tree.getLocation(parsed.Tokens, item));
+    if (itemKind != NodeKind::MetaImport)
       continue;
     TokenIndex start = parsed.Tree.getTokenIndex(item);
     TokenIndex end = parsed.Tree.getEndTokenIndex(item);
@@ -927,7 +940,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     ParsedFile probe = Parser::parseTokens(SourceManagerRef,
                                            std::move(probeTokens), Diagnostics);
     std::string probePackage = packageNameFor(modulePathText, canonical);
-    for (const ImportSpec &spec : collectImports(probe)) {
+    for (const ImportSpec &spec : collectImports(probe, false)) {
       if (llvm::StringRef(spec.Path).starts_with("pllvm.meta") ||
           libc::isLibcPackage(spec.Path))
         continue;
@@ -1016,7 +1029,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
 
   llvm::SmallVector<ImportedModule, 0> interfaces;
   std::string currentPackage = packageNameFor(modulePathText, canonical);
-  for (const ImportSpec &spec : collectImports(*unit.Parsed)) {
+  for (const ImportSpec &spec : collectImports(*unit.Parsed, true)) {
     if (llvm::StringRef(spec.Path).starts_with("pllvm.meta")) {
       ImportedModule imported;
       ensureMetaInterface();
@@ -1442,6 +1455,23 @@ int compileProgram(const Options &options, llvm::StringRef input) {
   }
 
   std::string headerPath = options.EmitHeaderPath;
+  if (headerPath.empty() && options.EmitHeaderDir.empty() &&
+      options.EmitHeaderPath.empty() && options.EmitObj &&
+      !options.NoEmitHeader &&
+      (mainUnit->Interface->CHeaderName.size() != 0 ||
+       mainUnit->Interface->HasCExports)) {
+    llvm::SmallString<256> path(output);
+    if (mainUnit->Interface->CHeaderName.empty())
+      path = modulePath;
+    llvm::sys::path::replace_extension(path, "h");
+    if (mainUnit->Interface->CHeaderName.empty()) {
+      llvm::SmallString<256> outputDir(output);
+      llvm::sys::path::remove_filename(outputDir);
+      llvm::sys::path::append(outputDir, path);
+      path = outputDir;
+    }
+    headerPath = path.str().str();
+  }
   if (headerPath.empty() && !options.EmitHeaderDir.empty()) {
     std::string headerName = mainUnit->Interface->CHeaderName;
     if (headerName.empty())

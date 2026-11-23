@@ -114,6 +114,12 @@ void Lexer::lexNumber() {
   bool isFloat = false;
   if (peek() == '0' && (peek(1) == 'x' || peek(1) == 'X')) {
     Position += 2;
+    if ((peek() == 'K' || peek() == 'L' || peek() == 'M' || peek() == 'H' ||
+         peek() == 'R') &&
+        isHexDigit(peek(1))) {
+      isFloat = true;
+      ++Position;
+    }
     while (isHexDigit(peek()))
       ++Position;
     if (peek() == '.' && peek(1) != '.') {

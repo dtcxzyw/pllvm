@@ -11669,6 +11669,7 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
       } else {
         CLinkNames[cname] = "another exported symbol";
         stored.HasCExport = true;
+        Module.HasCExports = true;
         if (cname != Module.Names.get(stored.Name))
           stored.CExportName = Module.Names.add(cname);
       }
@@ -12038,11 +12039,17 @@ semir::ConstantId Sema::Impl::parseFloatConstant(semir::TypeId type,
     kind = static_cast<semir::FloatKind>(typeRecord.Data0);
   const llvm::fltSemantics &semantics = getFloatSemantics(kind);
   llvm::APFloat value(semantics);
-  if (spelling.starts_with("0x") && spelling.size() > 2 &&
-      llvm::all_of(spelling.drop_front(2),
-                   [](char c) { return llvm::isHexDigit(c); })) {
+  llvm::StringRef digits = spelling;
+  if (digits.starts_with("0x") && digits.size() > 2 &&
+      (digits[2] == 'K' || digits[2] == 'L' || digits[2] == 'M' ||
+       digits[2] == 'H' || digits[2] == 'R'))
+    digits = digits.drop_front(3);
+  else if (digits.starts_with("0x"))
+    digits = digits.drop_front(2);
+  if (spelling.starts_with("0x") && !digits.empty() &&
+      llvm::all_of(digits, [](char c) { return llvm::isHexDigit(c); })) {
     unsigned bits = llvm::APFloat::semanticsSizeInBits(semantics);
-    llvm::APInt pattern(bits, spelling.drop_front(2), 16);
+    llvm::APInt pattern(bits, digits, 16);
     value = llvm::APFloat(semantics, pattern);
   } else {
     llvm::Expected<llvm::APFloat::opStatus> status =

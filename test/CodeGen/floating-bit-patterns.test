@@ -1,0 +1,13 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+; CHECK: @negative_zero = global double -0.000000e+00
+; CHECK: @nan_payload = global double +nan(0x1)
+; CHECK: @half_bits = global half 1.000000e+00
+; CHECK: @f80_bits = global x86_fp80 1.000000e+00
+
+@negative_zero = global double -0.0
+@nan_payload = global double 0x7FF8000000000001
+@half_bits = global half 0xH3C00
+@f80_bits = global x86_fp80 0xK3FFF8000000000000000
+@quad_bits = global fp128 0xL00000000000000004000000000000000

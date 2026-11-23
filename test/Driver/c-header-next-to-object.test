@@ -1,0 +1,15 @@
+; RUN: rm -rf %t.dir && mkdir -p %t.dir
+; RUN: %pllvm --emit-obj %s -o %t.dir/api.o
+; RUN: test -f %t.dir/c-header-next-to-object.h
+; RUN: %FileCheck %s --input-file=%t.dir/c-header-next-to-object.h
+; RUN: rm %t.dir/c-header-next-to-object.h
+; RUN: %pllvm --emit-obj --no-emit-header %s -o %t.dir/api2.o
+; RUN: test ! -f %t.dir/c-header-next-to-object.h
+; CHECK: int32_t add(int32_t a, int32_t b);
+
+#[c_export]
+define i32 @add(i32 %a, i32 %b) {
+entry:
+  %r = add i32 %a, %b
+  ret i32 %r
+}

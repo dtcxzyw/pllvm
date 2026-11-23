@@ -51,6 +51,9 @@ struct EmissionSettings {
   std::string PgoUse;
   std::string PgoSample;
   std::string DwarfVersion;
+  bool DebugInfo = false;
+  bool DebugLineTablesOnly = false;
+  bool DebugCodeView = false;
 };
 
 /// How linkExecutable invokes clang.

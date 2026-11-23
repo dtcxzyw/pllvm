@@ -1,0 +1,12 @@
+; RUN: %pllvm --emit-llvm-text --package helper=%S/../Inputs/select_helper %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: define i32 @main()
+
+import helper::{Pair, N as M}
+
+define i32 @main() {
+entry:
+  %p = alloca %Pair
+  %n = add i32 $M, 35
+  ret i32 %n
+}

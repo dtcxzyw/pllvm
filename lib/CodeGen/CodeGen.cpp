@@ -326,6 +326,10 @@ llvm::Error writeModuleWithClang(llvm::Module &module, llvm::StringRef output,
   if (!settings.Target.DebugCompression.empty() &&
       settings.Target.DebugCompression != "none")
     arguments.push_back("-gz=" + settings.Target.DebugCompression);
+  if (settings.DebugInfo || settings.DebugLineTablesOnly)
+    arguments.push_back("-g");
+  if (settings.DebugCodeView)
+    arguments.push_back("-gcodeview");
   if (!settings.DwarfVersion.empty())
     arguments.push_back("-gdwarf-" + settings.DwarfVersion);
   if (settings.PgoGenerate) {

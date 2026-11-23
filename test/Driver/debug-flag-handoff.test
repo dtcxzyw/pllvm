@@ -1,0 +1,17 @@
+; RUN: %pllvm -gmlt --emit-obj %s -o %t.mlt.o
+; RUN: %llvm-dwarfdump --debug-line %t.mlt.o | %FileCheck %s --check-prefix=LINE
+; RUN: %pllvm -gline-tables-only --emit-obj %s -o %t.lto.o
+; RUN: %llvm-dwarfdump --debug-line %t.lto.o | %FileCheck %s --check-prefix=LINE
+; RUN: %pllvm -gdwarf-4 --emit-obj %s -o %t.d4.o
+; RUN: %llvm-dwarfdump --debug-info %t.d4.o | %FileCheck %s --check-prefix=DWARF4
+; RUN: %pllvm -gz=zstd --emit-obj %s -o %t.gz.o
+; RUN: %llvm-readobj --sections %t.gz.o | %FileCheck %s --check-prefix=GZ
+; LINE: debug_line
+; DWARF4: version = 0x0004
+; GZ: Name: .debug_info
+
+define i32 @main() {
+entry:
+  %x = add i32 1, 2
+  ret i32 %x
+}
