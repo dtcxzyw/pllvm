@@ -1,0 +1,7 @@
+; RUN: rm -rf %t && %pllvm new %t/app --lib
+; RUN: printf '\n[codegen]\ntarget-cpu = "generic"\ntarget-features = ["+sse2"]\ntune-cpu = "generic"\ndefault-nounwind = true\n' >> %t/app/pllvm.toml
+; RUN: cd %t/app && %pllvm build 2>&1 | %FileCheck %s
+; CHECK: --target-cpu generic
+; CHECK: --target-features +sse2
+; CHECK: --tune-cpu generic
+; CHECK: --default-nounwind

@@ -1,0 +1,12 @@
+; RUN: rm -rf %t && mkdir -p %t/leaf/src %t/first/src %t/second/src
+; RUN: printf '[package]\nname = "leaf"\nversion = "0.1.0"\n[lib]\nname = "leaf"\npath = "src/lib.pll"\n' > %t/leaf/pllvm.toml
+; RUN: printf 'define i32 @leaf() {\nentry:\n  ret i32 1\n}\n' > %t/leaf/src/lib.pll
+; RUN: printf '[package]\nname = "first"\nversion = "0.1.0"\n[lib]\nname = "first"\npath = "src/lib.pll"\n[dependencies]\nleaf = { path = "../leaf" }\n' > %t/first/pllvm.toml
+; RUN: printf 'define i32 @first() {\nentry:\n  ret i32 2\n}\n' > %t/first/src/lib.pll
+; RUN: printf '[package]\nname = "second"\nversion = "0.1.0"\n[lib]\nname = "second"\npath = "src/lib.pll"\n[dependencies]\nleaf = { path = "../leaf" }\n' > %t/second/pllvm.toml
+; RUN: printf 'define i32 @second() {\nentry:\n  ret i32 3\n}\n' > %t/second/src/lib.pll
+; RUN: %pllvm new %t/app --lib
+; RUN: printf '\n[dependencies]\nfirst = { path = "../first" }\nsecond = { path = "../second" }\n' >> %t/app/pllvm.toml
+; RUN: cd %t/app && %pllvm build
+; RUN: cd %t/app && %pllvm tree | %FileCheck %s
+; CHECK: leaf
