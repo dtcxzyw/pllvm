@@ -78,6 +78,7 @@ enum class TypeKind : uint8_t {
   Token,
   Metadata,
   TargetExt,
+  X86AMX,
 };
 
 enum class FloatKind : uint8_t {
@@ -463,6 +464,7 @@ enum class ConstantKind : uint8_t {
   InlineAsm,
   Expr,
   Splat,
+  TokenNone,
 };
 
 struct Constant {
@@ -566,6 +568,7 @@ class TypeStore {
 public:
   TypeId add(Type type);
   TypeId addVoid();
+  TypeId addX86AMX();
   TypeId addInteger(unsigned bits);
   TypeId addByte(unsigned bits);
   TypeId addFloat(FloatKind kind);

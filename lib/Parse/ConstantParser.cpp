@@ -92,8 +92,8 @@ bool isTypeStart(const Cursor &cursor) {
     return spelling == "void" || spelling == "ptr" || spelling == "label" ||
            spelling == "token" || spelling == "metadata" || spelling == "str" ||
            spelling == "list" || spelling == "target" ||
-           isIntegerTypeName(spelling) || isByteTypeName(spelling) ||
-           isFloatTypeName(spelling);
+           spelling == "x86_amx" || isIntegerTypeName(spelling) ||
+           isByteTypeName(spelling) || isFloatTypeName(spelling);
   }
   default:
     return false;

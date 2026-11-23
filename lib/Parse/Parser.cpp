@@ -292,9 +292,9 @@ bool ParserImpl::isTypeKeywordToken(TokenIndex index) const {
     llvm::StringRef spelling = Tokens.getSpelling(index);
     if (spelling == "void" || spelling == "ptr" || spelling == "label" ||
         spelling == "token" || spelling == "metadata" || spelling == "str" ||
-        spelling == "list" || spelling == "target" || spelling == "half" ||
-        spelling == "bfloat" || spelling == "float" || spelling == "double" ||
-        spelling == "x86_fp80" || spelling == "fp128" ||
+        spelling == "list" || spelling == "target" || spelling == "x86_amx" ||
+        spelling == "half" || spelling == "bfloat" || spelling == "float" ||
+        spelling == "double" || spelling == "x86_fp80" || spelling == "fp128" ||
         spelling == "ppc_fp128")
       return true;
     if (spelling.size() > 1 && spelling.front() == 'i') {

@@ -1,9 +1,9 @@
 ; RUN: %pllvm --emit-obj %s -o %t.o --emit-interface %t.plli
 ; RUN: %FileCheck %s --input-file=%t.plli
 ; RUN: %pllvm iface dump %t.plli | %FileCheck %s --check-prefix=DUMP
-; DUMP: pllvm-interface 4
+; DUMP: pllvm-interface 5
 ; DUMP: function visible
-; CHECK: pllvm-interface 4
+; CHECK: pllvm-interface 5
 ; CHECK: module interface
 ; CHECK: target x86_64
 ; CHECK: mangling 1

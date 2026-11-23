@@ -1,1 +1,1 @@
-; RUN: %python %S/check_manifest_coverage.py --manifest %S/surface-manifest.json --semir %S/../../lib/SemIR/SemIR.cpp --attributes %S/attribute-surface.txt
+; RUN: %python %S/check_manifest_coverage.py --manifest %S/surface-manifest.json --semir %S/../../lib/SemIR/SemIR.cpp --semir-header %S/../../include/pllvm/SemIR/SemIR.h --attributes %S/attribute-surface.txt --coverage %S/surface-coverage.json

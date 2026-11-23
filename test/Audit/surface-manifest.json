@@ -217,6 +217,12 @@
   },
   {
     "kind": "type",
+    "name": "x86_amx",
+    "source": "declare x86_amx @llvm.x86.tileloadd64.internal(i16, i16, ptr, i64)\n",
+    "expect": "x86_amx"
+  },
+  {
+    "kind": "type",
     "name": "target_ext",
     "source": "@v = global target(\"spirv.Image\", i32, 1) zeroinitializer\n",
     "expect": "target(\"spirv.Image\", i32, 1)",
@@ -365,6 +371,12 @@
     "name": "blockaddress",
     "source": "define void @f() {\nentry:\n  br label %next\nnext:\n  ret void\n}\n@v = global ptr blockaddress(@f, %next)\n",
     "expect": "blockaddress(@f, %next)"
+  },
+  {
+    "kind": "constant",
+    "name": "token_none",
+    "source": "declare i8 @llvm.coro.suspend(token, i1)\ndefine void @f() {\nentry:\n  %r = call i8 @llvm.coro.suspend(token none, i1 false)\n  ret void\n}\n",
+    "expect": "token none"
   },
   {
     "kind": "constant",
@@ -1949,6 +1961,36 @@
     "name": "addrspace_global",
     "source": "@g = addrspace(1) global i32 1\n",
     "expect": "addrspace(1) global"
+  },
+  {
+    "kind": "module",
+    "name": "rejected_source_filename",
+    "source": "source_filename = \"x.c\"\n",
+    "error": "'source_filename' is not allowed in pllvm source"
+  },
+  {
+    "kind": "module",
+    "name": "rejected_target_triple",
+    "source": "target triple = \"x86_64-pc-linux-gnu\"\n",
+    "error": "'target' is not allowed in pllvm source"
+  },
+  {
+    "kind": "module",
+    "name": "rejected_target_datalayout",
+    "source": "target datalayout = \"e\"\n",
+    "error": "'target' is not allowed in pllvm source"
+  },
+  {
+    "kind": "module",
+    "name": "rejected_uselistorder",
+    "source": "uselistorder i32 0, 1\n",
+    "error": "'uselistorder' is not allowed in pllvm source"
+  },
+  {
+    "kind": "module",
+    "name": "rejected_uselistorder_bb",
+    "source": "uselistorder_bb @f, %entry, {0, 1}\n",
+    "error": "'uselistorder_bb' is not allowed in pllvm source"
   },
   {
     "kind": "module",

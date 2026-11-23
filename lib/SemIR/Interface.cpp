@@ -58,6 +58,9 @@ void writeType(const Module &module, TypeId type, llvm::raw_ostream &os) {
   case TypeKind::Byte:
     os << "b" << record.Data0;
     break;
+  case TypeKind::X86AMX:
+    os << "A";
+    break;
   case TypeKind::Float:
     os << "f" << record.Data0;
     break;
@@ -218,6 +221,8 @@ std::string encodeConstant(const Module &module, ConstantId id) {
     return result;
   }
   case ConstantKind::Alias:
+  case ConstantKind::TokenNone:
+    return "T";
   case ConstantKind::InlineAsm:
     return "z";
   case ConstantKind::Expr: {
@@ -550,6 +555,8 @@ public:
         return std::move(error);
       return M.Types.addByte(static_cast<unsigned>(bits));
     }
+    case 'A':
+      return M.Types.addX86AMX();
     case 'f': {
       uint64_t value = 0;
       if (llvm::Error error = parseNumber(value))
@@ -805,6 +812,8 @@ public:
           llvm::APFloat(*semantics, llvm::APInt(static_cast<unsigned>(width),
                                                 valueText, 16)));
     }
+    case 'T':
+      return M.Constants.addSimple(ConstantKind::TokenNone, expected);
     case '0':
       return M.Constants.addSimple(ConstantKind::Null, expected);
     case 'z':

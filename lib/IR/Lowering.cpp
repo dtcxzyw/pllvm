@@ -266,6 +266,9 @@ llvm::Type *Lowering::getType(semir::TypeId id) {
   case semir::TypeKind::Metadata:
     result = llvm::Type::getMetadataTy(Context);
     break;
+  case semir::TypeKind::X86AMX:
+    result = llvm::Type::getX86_AMXTy(Context);
+    break;
   case semir::TypeKind::TargetExt: {
     llvm::SmallVector<llvm::Type *, 0> parameters;
     for (semir::TypeId parameter :
@@ -331,6 +334,9 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId id) {
     break;
   case semir::ConstantKind::Poison:
     result = llvm::PoisonValue::get(type);
+    break;
+  case semir::ConstantKind::TokenNone:
+    result = llvm::ConstantTokenNone::get(Context);
     break;
   case semir::ConstantKind::String: {
     llvm::StringRef text = Sem.Constants.getString(id);

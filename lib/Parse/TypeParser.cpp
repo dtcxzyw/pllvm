@@ -249,6 +249,8 @@ semir::TypeId parseTypeAtom(Cursor &cursor, semir::Module &module,
     }
     if (isFloatTypeSpelling(word))
       return module.Types.addFloat(getFloatKindSpelling(word));
+    if (word == "x86_amx")
+      return module.Types.addX86AMX();
     if (word == "ptr") {
       unsigned addressSpace = 0;
       if (cursor.atKeyword("addrspace")) {

@@ -11,7 +11,7 @@
 
 namespace pllvm::semir {
 
-inline constexpr unsigned InterfaceVersion = 4;
+inline constexpr unsigned InterfaceVersion = 5;
 
 /// Writes the visible runtime interface of a module. The format is versioned
 /// and records the module path, target, and configuration so stale caches can

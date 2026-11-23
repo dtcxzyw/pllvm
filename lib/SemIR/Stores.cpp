@@ -35,6 +35,12 @@ TypeId TypeStore::addVoid() {
   return add(type);
 }
 
+TypeId TypeStore::addX86AMX() {
+  Type type;
+  type.Kind = TypeKind::X86AMX;
+  return add(type);
+}
+
 TypeId TypeStore::addInteger(unsigned bits) {
   Type type;
   type.Kind = TypeKind::Integer;

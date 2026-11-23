@@ -3479,6 +3479,9 @@ Sema::Impl::importType(const semir::Module &source, semir::TypeId type,
   case semir::TypeKind::Byte:
     result = Module.Types.addByte(record.Data0);
     break;
+  case semir::TypeKind::X86AMX:
+    result = Module.Types.addX86AMX();
+    break;
   case semir::TypeKind::Float:
     result = Module.Types.addFloat(static_cast<semir::FloatKind>(record.Data0));
     break;
@@ -3585,6 +3588,7 @@ Sema::Impl::importConstant(const semir::Module &source,
   case semir::ConstantKind::Zero:
   case semir::ConstantKind::Undef:
   case semir::ConstantKind::Poison:
+  case semir::ConstantKind::TokenNone:
     result = Module.Constants.addSimple(record.Kind, type);
     break;
   case semir::ConstantKind::String:
@@ -3638,6 +3642,9 @@ Sema::Impl::importConstant(const semir::Module &source,
     result = Module.Constants.addExpr(type, record.Data0, operands);
     Module.Constants.get(result).Data3 = record.Data3;
     Module.Constants.get(result).Data4 = record.Data4;
+    Module.Constants.get(result).HasRange = record.HasRange;
+    Module.Constants.get(result).RangeStart = record.RangeStart;
+    Module.Constants.get(result).RangeEnd = record.RangeEnd;
     break;
   }
   }
@@ -4632,6 +4639,8 @@ std::string Sema::Impl::typeMangling(semir::TypeId type) const {
     return "i" + std::to_string(record.Data0);
   case semir::TypeKind::Byte:
     return "y" + std::to_string(record.Data0);
+  case semir::TypeKind::X86AMX:
+    return "z";
   case semir::TypeKind::Float:
     switch (static_cast<semir::FloatKind>(record.Data0)) {
     case semir::FloatKind::Half:
@@ -8210,6 +8219,9 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId node, semir::TypeId type,
     return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
   if (spelling == "poison")
     return Module.Constants.addSimple(semir::ConstantKind::Poison, type);
+  if (spelling == "none" &&
+      Module.Types.get(type).Kind == semir::TypeKind::Token)
+    return Module.Constants.addSimple(semir::ConstantKind::TokenNone, type);
   if (spelling == "null")
     return Module.Constants.addSimple(semir::ConstantKind::Null, type);
   if (spelling == "true" || spelling == "false") {

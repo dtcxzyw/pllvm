@@ -1,0 +1,476 @@
+{
+  "semirKinds": {
+    "TypeKind": [
+      "Void",
+      "Integer",
+      "Byte",
+      "Float",
+      "Pointer",
+      "Array",
+      "Vector",
+      "Struct",
+      "Function",
+      "Label",
+      "Token",
+      "Metadata",
+      "TargetExt",
+      "X86AMX"
+    ],
+    "ConstantKind": [
+      "Integer",
+      "Float",
+      "Null",
+      "Zero",
+      "Undef",
+      "Poison",
+      "String",
+      "Array",
+      "Struct",
+      "Vector",
+      "Global",
+      "Function",
+      "Alias",
+      "BlockAddress",
+      "InlineAsm",
+      "Expr",
+      "Splat",
+      "TokenNone"
+    ],
+    "MetadataKind": [
+      "String",
+      "Integer",
+      "Float",
+      "Null",
+      "Node",
+      "DistinctNode",
+      "Global",
+      "FunctionValue",
+      "Value",
+      "Named",
+      "DIExpression"
+    ]
+  },
+  "kindForms": {
+    "TypeKind": {
+      "Void": [
+        "void"
+      ],
+      "Integer": [
+        "i1",
+        "i8",
+        "i16",
+        "i24",
+        "i32",
+        "i64",
+        "i128",
+        "i256"
+      ],
+      "Byte": [
+        "b1",
+        "b8",
+        "b32",
+        "b128"
+      ],
+      "Float": [
+        "half",
+        "bfloat",
+        "float",
+        "double",
+        "x86_fp80",
+        "fp128",
+        "ppc_fp128"
+      ],
+      "Pointer": [
+        "pointer",
+        "pointer_addrspace"
+      ],
+      "Array": [
+        "array",
+        "nested_array_struct"
+      ],
+      "Vector": [
+        "vector",
+        "vector_byte",
+        "scalable_vector"
+      ],
+      "Struct": [
+        "struct",
+        "packed_struct",
+        "named_struct",
+        "opaque_struct"
+      ],
+      "Function": [
+        "function",
+        "vararg_function"
+      ],
+      "Label": [
+        "label"
+      ],
+      "Token": [
+        "token"
+      ],
+      "Metadata": [
+        "metadata"
+      ],
+      "TargetExt": [
+        "target_ext"
+      ],
+      "X86AMX": [
+        "x86_amx"
+      ]
+    },
+    "ConstantKind": {
+      "Integer": [
+        "integer",
+        "integer_negative",
+        "integer_unsigned_hex",
+        "integer_signed_hex",
+        "byte",
+        "bool_true",
+        "bool_false"
+      ],
+      "Float": [
+        "float",
+        "float_hex"
+      ],
+      "Null": [
+        "null"
+      ],
+      "Zero": [
+        "zeroinitializer"
+      ],
+      "Undef": [
+        "undef"
+      ],
+      "Poison": [
+        "poison"
+      ],
+      "String": [
+        "string",
+        "string_escape"
+      ],
+      "Array": [
+        "array"
+      ],
+      "Struct": [
+        "struct",
+        "packed_struct"
+      ],
+      "Vector": [
+        "vector",
+        "splat"
+      ],
+      "Global": [
+        "global_ref"
+      ],
+      "Function": [
+        "function_ref"
+      ],
+      "Alias": [
+        "alias_ref"
+      ],
+      "BlockAddress": [
+        "blockaddress"
+      ],
+      "InlineAsm": [
+        "inline_asm"
+      ],
+      "Expr": [
+        "expr_add",
+        "expr_sub",
+        "expr_xor",
+        "expr_getelementptr",
+        "expr_getelementptr_nuw",
+        "expr_getelementptr_nusw",
+        "expr_getelementptr_inrange",
+        "expr_add_nuw_nsw",
+        "expr_sub_nsw",
+        "expr_trunc",
+        "expr_ptrtoint",
+        "expr_ptrtoaddr",
+        "expr_inttoptr",
+        "expr_bitcast",
+        "expr_addrspacecast",
+        "expr_shufflevector",
+        "expr_insertelement",
+        "expr_extractelement",
+        "expr_zext_rejected",
+        "expr_sext_rejected",
+        "expr_fptrunc_rejected",
+        "expr_fpext_rejected",
+        "expr_fptoui_rejected",
+        "expr_fptosi_rejected",
+        "expr_uitofp_rejected",
+        "expr_sitofp_rejected",
+        "expr_dso_local_equivalent",
+        "expr_no_cfi",
+        "expr_ptrauth"
+      ],
+      "Splat": [
+        "splat"
+      ],
+      "TokenNone": [
+        "token_none"
+      ]
+    },
+    "MetadataKind": {
+      "String": [
+        "string"
+      ],
+      "Integer": [
+        "integer"
+      ],
+      "Float": [
+        "float"
+      ],
+      "Null": [
+        "null"
+      ],
+      "Node": [
+        "node"
+      ],
+      "DistinctNode": [
+        "distinct"
+      ],
+      "Global": [
+        "global"
+      ],
+      "FunctionValue": [
+        "function_value"
+      ],
+      "Value": [
+        "value"
+      ],
+      "Named": [
+        "named",
+        "module_flag",
+        "instruction_attachment",
+        "function_attachment",
+        "global_attachment"
+      ],
+      "DIExpression": [
+        "expression"
+      ]
+    }
+  },
+  "forms": {
+    "type": [
+      "void",
+      "i1",
+      "i8",
+      "i16",
+      "i24",
+      "i32",
+      "i64",
+      "i128",
+      "i256",
+      "b1",
+      "b8",
+      "b32",
+      "b128",
+      "half",
+      "bfloat",
+      "float",
+      "double",
+      "x86_fp80",
+      "fp128",
+      "ppc_fp128",
+      "pointer",
+      "pointer_addrspace",
+      "array",
+      "nested_array_struct",
+      "vector",
+      "vector_byte",
+      "scalable_vector",
+      "struct",
+      "packed_struct",
+      "named_struct",
+      "opaque_struct",
+      "function",
+      "vararg_function",
+      "label",
+      "token",
+      "metadata",
+      "x86_amx",
+      "target_ext"
+    ],
+    "constant": [
+      "integer",
+      "integer_negative",
+      "integer_unsigned_hex",
+      "integer_signed_hex",
+      "byte",
+      "float",
+      "float_hex",
+      "bool_true",
+      "bool_false",
+      "null",
+      "zeroinitializer",
+      "undef",
+      "poison",
+      "string",
+      "string_escape",
+      "array",
+      "struct",
+      "packed_struct",
+      "vector",
+      "splat",
+      "global_ref",
+      "alias_ref",
+      "function_ref",
+      "blockaddress",
+      "token_none",
+      "inline_asm",
+      "expr_add",
+      "expr_sub",
+      "expr_xor",
+      "expr_getelementptr",
+      "expr_getelementptr_nuw",
+      "expr_getelementptr_nusw",
+      "expr_getelementptr_inrange",
+      "expr_add_nuw_nsw",
+      "expr_sub_nsw",
+      "expr_trunc",
+      "expr_ptrtoint",
+      "expr_ptrtoaddr",
+      "expr_inttoptr",
+      "expr_bitcast",
+      "expr_addrspacecast",
+      "expr_shufflevector",
+      "expr_insertelement",
+      "expr_extractelement",
+      "expr_zext_rejected",
+      "expr_sext_rejected",
+      "expr_fptrunc_rejected",
+      "expr_fpext_rejected",
+      "expr_fptoui_rejected",
+      "expr_fptosi_rejected",
+      "expr_uitofp_rejected",
+      "expr_sitofp_rejected",
+      "expr_dso_local_equivalent",
+      "expr_no_cfi",
+      "expr_ptrauth"
+    ],
+    "metadata": [
+      "string",
+      "integer",
+      "float",
+      "null",
+      "node",
+      "distinct",
+      "global",
+      "named",
+      "function_value",
+      "value",
+      "expression",
+      "module_flag",
+      "instruction_attachment",
+      "function_attachment",
+      "global_attachment"
+    ],
+    "module": [
+      "type_definition",
+      "comdat_any",
+      "comdat_exactmatch",
+      "comdat_largest",
+      "comdat_nodeduplicate",
+      "comdat_samesize",
+      "global",
+      "constant_global",
+      "thread_local",
+      "thread_local_model",
+      "global_properties",
+      "function_declaration",
+      "function_definition",
+      "function_properties",
+      "alias",
+      "ifunc",
+      "module_asm",
+      "attribute_group",
+      "metadata_definition",
+      "named_metadata",
+      "linkage_private",
+      "linkage_internal",
+      "linkage_common",
+      "linkage_weak",
+      "linkage_linkonce",
+      "linkage_linkonce_odr",
+      "linkage_weak_odr",
+      "linkage_external",
+      "visibility_hidden",
+      "visibility_protected",
+      "linkage_appending",
+      "linkage_available_externally",
+      "linkage_external_weak",
+      "addrspace_global",
+      "rejected_source_filename",
+      "rejected_target_triple",
+      "rejected_target_datalayout",
+      "rejected_uselistorder",
+      "rejected_uselistorder_bb",
+      "personality"
+    ]
+  },
+  "moduleFormGroups": {
+    "type_definition": [
+      "type_definition"
+    ],
+    "comdat": [
+      "comdat_any",
+      "comdat_exactmatch",
+      "comdat_largest",
+      "comdat_nodeduplicate",
+      "comdat_samesize"
+    ],
+    "global": [
+      "global",
+      "constant_global",
+      "thread_local",
+      "thread_local_model",
+      "global_properties",
+      "linkage_private",
+      "linkage_internal",
+      "linkage_common",
+      "linkage_weak",
+      "linkage_linkonce",
+      "linkage_linkonce_odr",
+      "linkage_weak_odr",
+      "linkage_external",
+      "visibility_hidden",
+      "visibility_protected",
+      "linkage_appending",
+      "linkage_available_externally",
+      "linkage_external_weak",
+      "addrspace_global"
+    ],
+    "function": [
+      "function_declaration",
+      "function_definition",
+      "function_properties",
+      "personality"
+    ],
+    "alias": [
+      "alias"
+    ],
+    "ifunc": [
+      "ifunc"
+    ],
+    "metadata": [
+      "metadata_definition",
+      "named_metadata"
+    ],
+    "attribute_group": [
+      "attribute_group"
+    ],
+    "module_asm": [
+      "module_asm"
+    ],
+    "directive_rejection": [
+      "rejected_source_filename",
+      "rejected_target_triple",
+      "rejected_target_datalayout",
+      "rejected_uselistorder",
+      "rejected_uselistorder_bb"
+    ]
+  }
+}
