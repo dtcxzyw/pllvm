@@ -937,6 +937,7 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::StringSet<> AliasNames;
   llvm::StringMap<semir::AliasId> AliasIds;
   llvm::StringSet<> ImportedSymbols;
+  llvm::StringSet<> UsedImportedSymbols;
   llvm::StringMap<semir::ValueId> NamedValues;
   llvm::StringMap<semir::BlockId> NamedBlocks;
   llvm::StringMap<semir::ComdatId> Comdats;
@@ -2002,6 +2003,38 @@ void Sema::Impl::run() {
     }
   }
 
+  if (!Diagnostics.hasErrors()) {
+    for (const ImportedModule &import : Options.ImportedModules) {
+      if (import.Selected.empty())
+        continue;
+      bool used = false;
+      for (const auto &selected : import.Selected) {
+        llvm::StringRef key =
+            selected.second.empty() ? selected.first : selected.second;
+        if (UsedImportedSymbols.contains(key)) {
+          used = true;
+          break;
+        }
+        LineCol importLine = SourceManagerRef.getLineCol(import.Location);
+        for (uint32_t i = 0; i != Parsed.Tokens.size(); ++i) {
+          TokenIndex index(i);
+          if (Parsed.Tokens.getLine(index) == importLine.line)
+            continue;
+          llvm::StringRef spelling = Parsed.Tokens.getSpelling(index);
+          if (spelling == key ||
+              (spelling.size() > 1 && spelling.drop_front() == key)) {
+            used = true;
+            break;
+          }
+        }
+        if (used)
+          break;
+      }
+      if (!used)
+        Diagnostics.report(DiagnosticID::warn_import_unused, import.Location,
+                           {import.Path});
+    }
+  }
   llvm::SmallVector<llvm::StringRef, 0> metaNames;
   for (const auto &entry : Templates)
     metaNames.push_back(entry.getKey());
@@ -4085,6 +4118,8 @@ bool Sema::Impl::importTemplateDependencyTemplate(llvm::StringRef name) {
 
 std::optional<semir::ConstantId>
 Sema::Impl::getConstValue(llvm::StringRef name) {
+  if (ImportedSymbols.contains(name))
+    UsedImportedSymbols.insert(name);
   if (const ConstValue *local = findLocalConst(name))
     return local->Value;
   auto binding = ConstBindings.find(name);
@@ -4347,8 +4382,10 @@ void Sema::Impl::importDeclarations() {
       std::string name = exposeName(sourceName);
       if (name.empty())
         continue;
-      if (!import.Selected.empty())
+      if (!import.Selected.empty()) {
         selectedNames.insert(sourceName);
+        ImportedSymbols.insert(name);
+      }
       if (NamedTypes.count(name)) {
         reportCollision(name);
         continue;
@@ -4361,8 +4398,10 @@ void Sema::Impl::importDeclarations() {
       std::string name = exposeName(sourceName);
       if (name.empty())
         continue;
-      if (!import.Selected.empty())
+      if (!import.Selected.empty()) {
         selectedNames.insert(sourceName);
+        ImportedSymbols.insert(name);
+      }
       if (ConstValues.count(name)) {
         reportCollision(name);
         continue;
@@ -12200,6 +12239,8 @@ semir::TypeId Sema::Impl::parseType(Cursor &cursor, unsigned depth) {
 
 semir::TypeId Sema::Impl::lookupNamedType(llvm::StringRef name,
                                           TokenIndex location) {
+  if (ImportedSymbols.contains(name))
+    UsedImportedSymbols.insert(name);
   auto it = NamedTypes.find(name.str());
   if (it != NamedTypes.end())
     return it->second;
@@ -12705,6 +12746,8 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId node, semir::TypeId type,
   }
   if (kind == TokenKind::GlobalName) {
     std::string name = stripSigil(tokens.getSpelling(start));
+    if (ImportedSymbols.contains(name))
+      UsedImportedSymbols.insert(name);
     auto fit = FunctionNames.find(name);
     if (fit != FunctionNames.end())
       return Module.Constants.addFunction(type, fit->second);
@@ -13014,20 +13057,27 @@ semir::ValueId Sema::Impl::lookupValue(llvm::StringRef name, TokenIndex index,
 
 semir::ValueId Sema::Impl::lookupGlobal(llvm::StringRef name, TokenIndex index,
                                         semir::TypeId expected) {
+  auto markUsed = [&] {
+    if (ImportedSymbols.contains(name))
+      UsedImportedSymbols.insert(name);
+  };
   auto fit = FunctionNames.find(name);
   if (fit != FunctionNames.end()) {
+    markUsed();
     semir::Function &function = Module.Functions[fit->second.getRawEncoding()];
     return makeConstantValue(function.Type, Module.Constants.addFunction(
                                                 function.Type, fit->second));
   }
   auto git = GlobalNames.find(name);
   if (git != GlobalNames.end()) {
+    markUsed();
     semir::Global &global = Module.Globals[git->second.getRawEncoding()];
     return makeConstantValue(
         global.Type, Module.Constants.addGlobal(global.Type, git->second));
   }
   auto ait = AliasIds.find(name);
   if (ait != AliasIds.end()) {
+    markUsed();
     semir::Alias &alias = Module.Aliases[ait->second.getRawEncoding()];
     semir::ConstantId constant =
         Module.Constants.addSimple(semir::ConstantKind::Alias, alias.Type);

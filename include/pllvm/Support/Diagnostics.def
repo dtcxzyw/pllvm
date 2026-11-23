@@ -126,6 +126,7 @@ PLLVM_DIAG(warn_may_unwind, Warning,
            "function '{0}' may unwind but is not marked 'may_unwind'")
 PLLVM_DIAG(warn_import_placement, Warning,
            "imports must appear before other items")
+PLLVM_DIAG(warn_import_unused, Warning, "unused import '{0}'")
 PLLVM_DIAG(note_previous_definition, Note,
            "previous definition of '{0}' is here")
 PLLVM_DIAG(note_declared_here, Note, "'{0}' declared here")
