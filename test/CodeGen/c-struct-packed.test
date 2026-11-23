@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm --emit-obj --emit-header %t.h %s -o %t.o
+; RUN: %FileCheck %s --check-prefix=HEADER --input-file=%t.h
+; CHECK: %Packed = type <{ i8, i32 }>
+; HEADER: __attribute__((packed))
+
+#[c_struct("Packed", packed, { a: u8, b: u32 })]
+%Packed = type <{ i8, i32 }>
+
+@value = global %Packed zeroinitializer
+
+#[c_export]
+define i32 @use() {
+entry:
+  ret i32 0
+}

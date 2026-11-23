@@ -958,6 +958,7 @@ struct Sema::Impl : codegen::CImportHooks,
     std::string Name;
     std::string Target;
     bool Union = false;
+    bool Packed = false;
     llvm::SmallVector<CFieldInfo, 0> Fields;
   };
   struct CEnumMember {
@@ -2475,8 +2476,17 @@ void Sema::Impl::collectCDeclarations() {
       info.Name = name;
       info.Target = targetName;
       info.Union = llvm::StringRef(attributeName) == "c_union";
+      for (uint32_t i = open + 1; i < limit; ++i) {
+        TokenKind kind = this->syntax().Tokens.getToken(TokenIndex(i)).Kind;
+        if (kind == TokenKind::LBrace)
+          break;
+        if (this->syntax().Tokens.getSpelling(TokenIndex(i)) == "packed")
+          info.Packed = true;
+      }
       std::string output = "typedef ";
       output += info.Union ? "union " : "struct ";
+      if (info.Packed)
+        output += "__attribute__((packed)) ";
       output += name + " {";
       llvm::StringSet<> fieldNames;
       while (cursor < limit && !this->syntax()
