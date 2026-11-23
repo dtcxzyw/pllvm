@@ -1,0 +1,34 @@
+; RUN: %pllvm --module-path p.mangling-injectivity --emit-llvm-text --package a=%S/../Inputs/type_module_a --package b=%S/../Inputs/type_module_b %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK-DAG: @_pllvm_v2_22p.mangling-injectivity_3tag_T_tS2_i32_i8__
+; CHECK-DAG: @_pllvm_v2_22p.mangling-injectivity_3tag_T_tP2_i32_i8__
+; CHECK-DAG: @_pllvm_v2_22p.mangling-injectivity_3tag_T_s1_a_4_Pair_S1_i32__
+; CHECK-DAG: @_pllvm_v2_22p.mangling-injectivity_3tag_T_s1_b_4_Pair_S1_i32__
+; CHECK-DAG: @_pllvm_v2_22p.mangling-injectivity_3tag_T_s22_p.mangling-injectivity_1_O_
+; CHECK-DAG: @_pllvm_v2_22p.mangling-injectivity_3tag_T_e11_spirv.Image_1_i32_0_
+
+import a::{Pair as P}
+import b::{Pair as Q}
+
+%O = type opaque
+
+template define i32 @tag<T>(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+define i32 @use() {
+entry:
+  %a = call i32 @tag<{ i32, i8 }>(i32 0)
+  %b = call i32 @tag< <{ i32, i8 }> >(i32 0)
+  %c = call i32 @tag<%P>(i32 0)
+  %d = call i32 @tag<%Q>(i32 0)
+  %e = call i32 @tag<%O>(i32 0)
+  %f = call i32 @tag<target("spirv.Image", i32)>(i32 0)
+  %r = add i32 %a, %b
+  %s = add i32 %c, %d
+  %t = add i32 %r, %s
+  %u = add i32 %e, %f
+  %v = add i32 %t, %u
+  ret i32 %v
+}

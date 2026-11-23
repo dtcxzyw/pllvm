@@ -89,20 +89,20 @@ TEST(SemIR, BlocksAndFunctions) {
 
 TEST(SemIR, InterfaceVersionCompatibility) {
   std::string header =
-      "pllvm-interface 7\nmodule foo\ntarget x86_64\ndatalayout dl\n"
+      "pllvm-interface 8\nmodule foo\ntarget x86_64\ndatalayout dl\n"
       "config fast\nmangling 2\n";
   EXPECT_TRUE(interfaceIsCompatible(header, "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(header, "aarch64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(header, "x86_64", "other", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(header, "x86_64", "dl", "slow"));
   EXPECT_FALSE(
-      interfaceIsCompatible("pllvm-interface 7", "x86_64", "dl", "fast"));
+      interfaceIsCompatible("pllvm-interface 8", "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(
-      "pllvm-interface 7\nmodule foo\ntarget x86_64\ndatalayout dl\n"
+      "pllvm-interface 8\nmodule foo\ntarget x86_64\ndatalayout dl\n"
       "config fast\n",
       "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(
-      "pllvm-interface 7\nmodule foo\ntarget x86_64\ndatalayout dl\n"
+      "pllvm-interface 8\nmodule foo\ntarget x86_64\ndatalayout dl\n"
       "config fast\nmangling 1\n",
       "x86_64", "dl", "fast"));
 }
@@ -113,6 +113,7 @@ TEST(SemIR, InterfaceRoundTripsVisibleFacts) {
   TypeId i64 = module.Types.addInteger(64);
   NameId pairName = module.Names.add("Pair");
   TypeId pair = module.Types.addNamedStruct(pairName);
+  module.Types.setStructModule(pair, module.Names.add("facts"));
   module.Types.setStructBody(pair, {i32, i64}, false);
   module.ExportedTypes.push_back({pairName, pair});
 
@@ -187,6 +188,9 @@ TEST(SemIR, InterfaceRoundTripsVisibleFacts) {
   EXPECT_EQ(parsed.Names.get(parsed.ExportedTypes[0].Name), "Pair");
   EXPECT_EQ(parsed.Types.get(parsed.ExportedTypes[0].Type).Kind,
             TypeKind::Struct);
+  EXPECT_EQ(parsed.Names.get(
+                parsed.Types.getStructModule(parsed.ExportedTypes[0].Type)),
+            "facts");
   ASSERT_EQ(parsed.ExportedConstants.size(), 1u);
   EXPECT_EQ(parsed.Names.get(parsed.ExportedConstants[0].Name), "N");
   EXPECT_EQ(parsed.Constants.getInteger(parsed.ExportedConstants[0].Value),

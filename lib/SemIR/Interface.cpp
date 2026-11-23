@@ -79,7 +79,11 @@ void writeType(const Module &module, TypeId type, llvm::raw_ostream &os) {
   case TypeKind::Struct: {
     NameId name(record.Data2);
     if (name.isValid() && !module.Names.get(name).empty()) {
-      os << "n{" << module.Names.get(name) << "}";
+      NameId moduleId(record.Data3);
+      llvm::StringRef definingModule = moduleId.isValid()
+                                           ? module.Names.get(moduleId)
+                                           : llvm::StringRef(module.ModulePath);
+      os << "n{" << definingModule << "," << module.Names.get(name) << "}";
       break;
     }
     os << ((record.Flags & 1) != 0 ? "<{" : "{");
@@ -709,8 +713,15 @@ public:
       return M.Types.addTargetExt(M.Names.add(name), parameters, integers);
     }
     case 'n': {
-      llvm::StringRef name = readUntil('}');
-      return getNamedType(name);
+      llvm::StringRef contents = readUntil('}');
+      size_t comma = contents.find(',');
+      llvm::StringRef definingModule = comma == llvm::StringRef::npos
+                                           ? llvm::StringRef()
+                                           : contents.take_front(comma);
+      llvm::StringRef name = comma == llvm::StringRef::npos
+                                 ? contents
+                                 : contents.drop_front(comma + 1);
+      return getNamedType(name, definingModule);
     }
     case 'F': {
       auto result = parse();
@@ -745,14 +756,25 @@ public:
     }
   }
 
-  TypeId getNamedType(llvm::StringRef name) {
+  TypeId getNamedType(llvm::StringRef name,
+                      llvm::StringRef definingModule = {}) {
     NameId nameId = M.Names.add(name);
+    NameId moduleId =
+        definingModule.empty() ? NameId() : M.Names.add(definingModule);
     for (size_t i = 0; i != M.Types.size(); ++i) {
-      const Type &type = M.Types.get(TypeId(static_cast<uint32_t>(i)));
-      if (type.Kind == TypeKind::Struct && NameId(type.Data2) == nameId)
-        return TypeId(static_cast<uint32_t>(i));
+      TypeId id(static_cast<uint32_t>(i));
+      const Type &type = M.Types.get(id);
+      if (type.Kind != TypeKind::Struct || NameId(type.Data2) != nameId)
+        continue;
+      NameId existingModule = M.Types.getStructModule(id);
+      if ((!moduleId.isValid() && !existingModule.isValid()) ||
+          existingModule == moduleId)
+        return id;
     }
-    return M.Types.addNamedStruct(nameId);
+    TypeId result = M.Types.addNamedStruct(nameId);
+    if (moduleId.isValid())
+      M.Types.setStructModule(result, moduleId);
+    return result;
   }
 
 private:
@@ -1120,7 +1142,7 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
     llvm::StringRef name = line.take_front(space);
     llvm::StringRef body = line.drop_front(space + 1);
     TypeReader namedReader(body, *module);
-    TypeId named = namedReader.getNamedType(name);
+    TypeId named = namedReader.getNamedType(name, module->ModulePath);
     module->ExportedTypes.push_back({module->Names.add(name), named});
     if (body == "opaque") {
       module->Types.setStructOpaque(named, true);

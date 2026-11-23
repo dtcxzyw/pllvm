@@ -623,6 +623,8 @@ public:
   TypeId addNamedStruct(NameId name);
   void setStructBody(TypeId id, llvm::ArrayRef<TypeId> fields, bool packed);
   void setStructOpaque(TypeId id, bool opaque);
+  void setStructModule(TypeId id, NameId module);
+  NameId getStructModule(TypeId id) const { return NameId(get(id).Data3); }
   TypeId addFunction(TypeId result, llvm::ArrayRef<TypeId> params, bool varArg);
   TypeId addTargetExt(NameId name, llvm::ArrayRef<TypeId> types,
                       llvm::ArrayRef<uint32_t> integers);

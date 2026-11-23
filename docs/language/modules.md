@@ -93,9 +93,12 @@ _pllvm_v2_ <module-len> <module> _ <name-len> <name> _ <argument>*
 Type arguments use `T_` followed by a self-delimiting type encoding and `_`:
 `v` void, `iN` integer, `h`/`b`/`f`/`d`/`x`/`q`/`r` floating-point kinds,
 `p<as>_T` pointers, `aN_T` arrays, `wN_T`/`WN_T` fixed/scalable vectors,
-`s<len>_Name` opaque named structs and `s<len>_Name_S<count>_<field>...` sized named structs (use `P` for packed), `tN_...` anonymous structs, `FN_...` function
-types, `l` label, `k` token, `m` metadata, and `e<len>_Name` target extension
-types. Value arguments use `C<bits>_<decimal>_` for integers,
+`s<len(module)>_<module>_<len(Name)>_Name` opaque named structs,
+appending `_S<count>_<field>...` for sized named structs (use `P` for packed),
+`tS<count>_...`/`tP<count>_...` unpacked/packed anonymous structs,
+`F<result>_<count>_<parameter>..._<vararg>` function types, `l` label,
+`k` token, `m` metadata, and
+`e<len(name)>_name_<count>_<parameter>..._<ints>` target extension types. Value arguments use `C<bits>_<decimal>_` for integers,
 `F<bits>_<hex-bits>_` for floating-point values, and `S<len>_<bytes>_` for
 strings. Length prefixes make identifiers and string values self-delimiting.
 Free functions in a module keep their exact names; only template instantiations

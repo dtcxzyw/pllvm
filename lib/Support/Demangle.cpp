@@ -167,19 +167,24 @@ std::optional<std::string> parseTypeName(Reader &reader, unsigned depth) {
   }
   case 's': {
     reader.consume('s');
+    llvm::StringRef definingModule;
     llvm::StringRef name;
-    if (!reader.readSeparatedLength(name))
+    if (!reader.readSeparatedLength(definingModule) || !reader.consume('_') ||
+        !reader.readSeparatedLength(name))
       return std::nullopt;
+    std::string result;
+    if (!definingModule.empty())
+      result = definingModule.str() + "::";
+    result += name.str();
     if (reader.peek() != '_' ||
         (reader.peek(1) != 'S' && reader.peek(1) != 'P'))
-      return name.str();
+      return result;
     reader.consume('_');
     bool packed = reader.peek() == 'P';
     reader.consume(reader.peek());
     size_t count = 0;
     if (!reader.readNumber(count) || !reader.consume('_'))
       return std::nullopt;
-    std::string result = name.str();
     if (packed)
       result += " packed";
     result += " {";
@@ -196,6 +201,10 @@ std::optional<std::string> parseTypeName(Reader &reader, unsigned depth) {
   }
   case 't': {
     reader.consume('t');
+    if (reader.peek() != 'S' && reader.peek() != 'P')
+      return std::nullopt;
+    bool packed = reader.peek() == 'P';
+    reader.consume(reader.peek());
     size_t count = 0;
     if (!reader.readNumber(count) || !reader.consume('_'))
       return std::nullopt;
@@ -209,6 +218,8 @@ std::optional<std::string> parseTypeName(Reader &reader, unsigned depth) {
       result += *field;
     }
     result += "}";
+    if (packed)
+      result += " packed";
     return result;
   }
   case 'F': {

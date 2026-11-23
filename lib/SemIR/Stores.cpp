@@ -96,6 +96,7 @@ TypeId TypeStore::addStruct(llvm::ArrayRef<TypeId> fields, bool packed,
   type.Data0 = start;
   type.Data1 = static_cast<uint32_t>(fields.size());
   type.Data2 = name.getRawEncoding();
+  type.Data3 = Id<TypeIdTag>::Invalid;
   type.Flags = packed ? 1 : 0;
   return add(type);
 }
@@ -104,6 +105,7 @@ TypeId TypeStore::addNamedStruct(NameId name) {
   Type type;
   type.Kind = TypeKind::Struct;
   type.Data2 = name.getRawEncoding();
+  type.Data3 = Id<TypeIdTag>::Invalid;
   type.Flags = 2; // opaque
   return add(type);
 }
@@ -125,6 +127,10 @@ void TypeStore::setStructOpaque(TypeId id, bool opaque) {
     type.Flags |= 2;
   else
     type.Flags &= ~2;
+}
+
+void TypeStore::setStructModule(TypeId id, NameId module) {
+  get(id).Data3 = module.isValid() ? module.getRawEncoding() : ~0u;
 }
 
 TypeId TypeStore::addTargetExt(NameId name, llvm::ArrayRef<TypeId> types,

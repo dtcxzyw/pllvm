@@ -1841,7 +1841,6 @@ void Sema::Impl::run() {
   prepareMetadata();
   prepareFunctions();
   prepareGlobals();
-  preinstantiateTemplates();
   for (const auto &entry : Templates) {
     const TemplateDef &definition = entry.getValue();
     llvm::StringRef name = entry.getKey();
@@ -1859,14 +1858,14 @@ void Sema::Impl::run() {
     if (!import.Path.empty())
       Module.ImportPaths.push_back(import.Path);
 
+  for (NodeId node : TypeDefinitionNodes)
+    parseTypeBody(node);
+  preinstantiateTemplates();
   for (NodeId item : Parsed.Items) {
     if (this->syntax().Tree.getNodeKind(item) == NodeKind::MetaStaticAssert &&
         isEnabled(item))
       parseStaticAssert(item);
   }
-
-  for (NodeId node : TypeDefinitionNodes)
-    parseTypeBody(node);
   validateCApi();
   for (FunctionInfo &info : FunctionInfos) {
     if (info.HasBody)
@@ -1989,6 +1988,9 @@ void Sema::Impl::prepareTypes() {
     }
     semir::NameId nameId = Module.Names.add(name);
     semir::TypeId typeId = Module.Types.addNamedStruct(nameId);
+    if (!Options.ModulePath.empty())
+      Module.Types.setStructModule(typeId,
+                                   Module.Names.add(Options.ModulePath));
     NamedTypes[name] = typeId;
     Module.ExportedTypes.push_back({nameId, typeId});
   }
@@ -4076,6 +4078,12 @@ Sema::Impl::importType(const semir::Module &source, semir::TypeId type,
         break;
       }
       result = Module.Types.addNamedStruct(Module.Names.add(name));
+      semir::NameId sourceModule = source.Types.getStructModule(type);
+      llvm::StringRef moduleName = sourceModule.isValid()
+                                       ? source.Names.get(sourceModule)
+                                       : llvm::StringRef(source.ModulePath);
+      if (!moduleName.empty())
+        Module.Types.setStructModule(result, Module.Names.add(moduleName));
       cache[type.getRawEncoding()] = result;
       llvm::SmallVector<semir::TypeId, 0> fields;
       for (semir::TypeId field :
@@ -5611,7 +5619,13 @@ std::string Sema::Impl::typeMangling(semir::TypeId type) const {
   case semir::TypeKind::Struct: {
     if (semir::NameId(record.Data2).isValid()) {
       llvm::StringRef name = Module.Names.get(semir::NameId(record.Data2));
-      std::string result = "s" + std::to_string(name.size()) + "_" + name.str();
+      semir::NameId moduleId = Module.Types.getStructModule(type);
+      llvm::StringRef module = moduleId.isValid()
+                                   ? Module.Names.get(moduleId)
+                                   : llvm::StringRef(Options.ModulePath);
+      std::string result = "s" + std::to_string(module.size()) + "_" +
+                           module.str() + "_" + std::to_string(name.size()) +
+                           "_" + name.str();
       if ((record.Flags & 2) == 0) {
         result += (record.Flags & 1) != 0 ? "_P" : "_S";
         result += std::to_string(record.Data1) + "_";
@@ -5623,7 +5637,9 @@ std::string Sema::Impl::typeMangling(semir::TypeId type) const {
       }
       return result;
     }
-    std::string result = "t" + std::to_string(record.Data1) + "_";
+    std::string result = "t";
+    result += (record.Flags & 1) != 0 ? "P" : "S";
+    result += std::to_string(record.Data1) + "_";
     for (semir::TypeId field :
          Module.Types.getTypeList(record.Data0, record.Data1)) {
       result += typeMangling(field);
@@ -8935,6 +8951,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
       return result;
     semir::NameId name = Module.Names.add(args[2].Text);
     semir::TypeId type = Module.Types.addNamedStruct(name);
+    if (!Options.ModulePath.empty())
+      Module.Types.setStructModule(type, Module.Names.add(Options.ModulePath));
     llvm::SmallVector<semir::TypeId, 0> fields;
     for (uint64_t id : args[0].Elements)
       fields.push_back(semir::TypeId(static_cast<uint32_t>(id)));
