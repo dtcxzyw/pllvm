@@ -889,7 +889,10 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   Units.push_back(std::move(unitOwned));
   ByPath[canonical] = &unit;
 
-  uint64_t cacheSourceHash = builtin ? 0 : sourceHash(canonical);
+  uint64_t cacheSourceHash =
+      builtinLibc ? static_cast<uint64_t>(
+                        llvm::hash_value(libc::getLibcPackageSource(path)))
+                  : (builtin ? 0 : sourceHash(canonical));
 
   FileID file;
   if (builtinMeta) {
@@ -1058,7 +1061,9 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
              "targets"});
         return nullptr;
       }
-      ModuleUnit *dependency = compile(spec.Path, spec.Path, false, true);
+      ModuleUnit *dependency =
+          compile(spec.Path, spec.Path,
+                  !OptionsRef.CacheDir.empty() && !builtinMeta, true);
       if (!dependency)
         return nullptr;
       ImportedModule imported;
@@ -1108,13 +1113,13 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     if (import.Module && import.Module->CacheHash != 0)
       combinedHash = llvm::hash_combine(combinedHash, import.Module->CacheHash);
   unit.CacheHash = combinedHash;
-  if (allowCache && !builtin && !OptionsRef.CacheDir.empty()) {
+  if (allowCache && (!builtin || builtinLibc) && !OptionsRef.CacheDir.empty()) {
     llvm::SmallString<256> interfacePath =
         cachePath(canonical, ".plli", unit.CacheHash);
     llvm::SmallString<256> objectPath =
         cachePath(canonical, ".o", unit.CacheHash);
     if (llvm::sys::fs::exists(interfacePath) &&
-        llvm::sys::fs::exists(objectPath)) {
+        (builtinLibc || llvm::sys::fs::exists(objectPath))) {
       auto bufferOrErr = llvm::MemoryBuffer::getFile(interfacePath);
       if (bufferOrErr) {
         std::string target = OptionsRef.Target;
@@ -1129,7 +1134,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
             unit.CacheHash = unit.Interface->CacheHash;
             unit.CompileTimeExports = buildCachedMetaExports(
                 unit, *unit.Interface, SourceManagerRef, Diagnostics);
-            unit.ObjectPath = objectPath.str().str();
+            if (!builtinLibc)
+              unit.ObjectPath = objectPath.str().str();
             unit.InProgress = false;
             unit.Compiled = true;
             if (OptionsRef.Verbose)
@@ -1194,6 +1200,22 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     unit.Interface->MetaItems.push_back(std::move(item));
   }
   if (interfaceOnly) {
+    if (builtinLibc && allowCache && !OptionsRef.CacheDir.empty()) {
+      llvm::sys::fs::create_directories(OptionsRef.CacheDir);
+      llvm::SmallString<256> interfacePath =
+          cachePath(canonical, ".plli", unit.CacheHash);
+      std::error_code ec;
+      llvm::raw_fd_ostream interfaceStream(interfacePath, ec,
+                                           llvm::sys::fs::OF_None);
+      if (!ec) {
+        std::string target = OptionsRef.Target;
+        if (target.empty())
+          target = llvm::sys::getDefaultTargetTriple();
+        semir::writeInterface(*unit.Interface, unit.ModulePath, target,
+                              DataLayout, cacheConfiguration(),
+                              interfaceStream);
+      }
+    }
     unit.InProgress = false;
     unit.Compiled = true;
     return &unit;

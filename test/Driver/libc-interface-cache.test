@@ -1,0 +1,14 @@
+; RUN: rm -rf %t.cache
+; RUN: %pllvm --cache-dir %t.cache --emit-llvm-text %s -o %t.ll
+; RUN: test -n "$(find %t.cache -name '*.plli' | head -1)"
+; RUN: %pllvm --cache-dir %t.cache --emit-llvm-text %s -o %t2.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: declare double @sqrt(double)
+
+import pllvm.libc.math
+
+define double @f(double %x) {
+entry:
+  %r = call double @sqrt(double %x)
+  ret double %r
+}
