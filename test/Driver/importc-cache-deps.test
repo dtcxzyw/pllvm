@@ -1,0 +1,18 @@
+; RUN: mkdir -p %t.dir
+; RUN: cp %S/../Inputs/c_cache.h %t.dir/inner.h
+; RUN: printf '#include "inner.h"\n' > %t.dir/outer.h
+; RUN: rm -rf %t.cache
+; RUN: %pllvm --emit-obj %s -I %t.dir -o %t.o --cache-dir %t.cache -v 2>&1 | %FileCheck %s --check-prefix=MISS
+; RUN: %pllvm --emit-obj %s -I %t.dir -o %t.o --cache-dir %t.cache -v 2>&1 | %FileCheck %s --check-prefix=HIT
+; RUN: sh -c 'echo "/* changed */" >> %t.dir/inner.h'
+; RUN: %pllvm --emit-obj %s -I %t.dir -o %t.o --cache-dir %t.cache -v 2>&1 | %FileCheck %s --check-prefix=MISS
+; MISS: importC cache miss
+; HIT: importC cache hit
+
+importC "outer.h" as c
+
+define i32 @use(i32 %x) {
+entry:
+  %r = call i32 @c.cache_add(i32 %x, i32 1)
+  ret i32 %r
+}

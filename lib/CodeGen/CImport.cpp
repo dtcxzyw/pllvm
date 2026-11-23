@@ -25,6 +25,17 @@ namespace pllvm::codegen {
 
 namespace {
 
+uint64_t hashHeaderContents(llvm::StringRef contents) {
+  uint64_t hash = 1469598103934665603ull;
+  hash ^= contents.size();
+  hash *= 1099511628211ull;
+  for (char c : contents) {
+    hash ^= static_cast<unsigned char>(c);
+    hash *= 1099511628211ull;
+  }
+  return hash;
+}
+
 std::string decodeCStringLiteral(llvm::StringRef text) {
   if (text.size() >= 2 && ((text.front() == '"' && text.back() == '"') ||
                            (text.front() == '\'' && text.back() == '\'')))
@@ -1880,10 +1891,76 @@ void CImporter::Impl::importCHeader(llvm::StringRef header,
     llvm::sys::path::append(cachePath, llvm::utohexstr(cacheKey) + ".pch");
   }
 
+  llvm::SmallString<256> dependencyPath(cachePath);
+  dependencyPath += ".deps";
+
+  struct HeaderDependency {
+    std::string Path;
+    uint64_t Hash = 0;
+  };
+  auto collectDependencies = [](CXTranslationUnit unit) {
+    llvm::SmallVector<HeaderDependency, 16> dependencies;
+    auto visitor = [](CXFile file, CXSourceLocation *, unsigned,
+                      CXClientData data) {
+      auto *dependencies =
+          static_cast<llvm::SmallVectorImpl<HeaderDependency> *>(data);
+      CXString name = clang_getFileName(file);
+      llvm::StringRef path = clang_getCString(name);
+      if (!path.empty()) {
+        std::string owned = path.str();
+        if (auto buffer = llvm::MemoryBuffer::getFile(owned))
+          dependencies->push_back(
+              {owned, hashHeaderContents((*buffer)->getBuffer())});
+      }
+      clang_disposeString(name);
+    };
+    clang_getInclusions(unit, visitor, &dependencies);
+    llvm::sort(dependencies,
+               [](const HeaderDependency &a, const HeaderDependency &b) {
+                 return a.Path < b.Path;
+               });
+    dependencies.erase(
+        std::unique(dependencies.begin(), dependencies.end(),
+                    [](const HeaderDependency &a, const HeaderDependency &b) {
+                      return a.Path == b.Path;
+                    }),
+        dependencies.end());
+    return dependencies;
+  };
+  auto dependenciesMatch = [&]() {
+    auto buffer = llvm::MemoryBuffer::getFile(dependencyPath);
+    if (!buffer)
+      return false;
+    llvm::SmallVector<llvm::StringRef, 32> lines;
+    (*buffer)->getBuffer().split(lines, '\n');
+    if (lines.empty() || lines.front() != "pllvm.importC.deps.v1")
+      return false;
+    for (llvm::StringRef line : llvm::ArrayRef(lines).drop_front()) {
+      line = line.rtrim();
+      if (line.empty())
+        continue;
+      auto separator = line.find('\t');
+      if (separator == llvm::StringRef::npos)
+        return false;
+      uint64_t expected = 0;
+      if (line.take_front(separator).getAsInteger(16, expected))
+        return false;
+      auto file = llvm::MemoryBuffer::getFile(line.drop_front(separator + 1));
+      if (!file || hashHeaderContents((*file)->getBuffer()) != expected)
+        return false;
+    }
+    return true;
+  };
+
   CXTranslationUnit unit = nullptr;
   bool cacheHit = false;
-  if (!cachePath.empty() && llvm::sys::fs::exists(cachePath)) {
+  if (!cachePath.empty() && llvm::sys::fs::exists(cachePath) &&
+      llvm::sys::fs::exists(dependencyPath)) {
     unit = clang_createTranslationUnit(index, cachePath.c_str());
+    if (unit && !dependenciesMatch()) {
+      clang_disposeTranslationUnit(unit);
+      unit = nullptr;
+    }
     if (unit) {
       cacheHit = true;
       if (Options.Verbose)
@@ -2089,6 +2166,16 @@ void CImporter::Impl::importCHeader(llvm::StringRef header,
     if (saved != CXError_Success && Options.Verbose)
       llvm::errs() << "pllvm: cannot write importC cache for '" << header
                    << "'\n";
+    if (saved == CXError_Success) {
+      std::error_code error;
+      llvm::raw_fd_ostream stream(dependencyPath, error);
+      if (!error) {
+        stream << "pllvm.importC.deps.v1\n";
+        for (const HeaderDependency &dependency : collectDependencies(unit))
+          stream << llvm::utohexstr(dependency.Hash) << '\t' << dependency.Path
+                 << '\n';
+      }
+    }
   }
   clang_disposeTranslationUnit(unit);
   clang_disposeIndex(index);

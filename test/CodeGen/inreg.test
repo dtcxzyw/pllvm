@@ -1,0 +1,13 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: declare inreg i32 @imported(i32 inreg)
+; CHECK: define inreg i32 @wrapper(i32 inreg %x)
+; CHECK: call inreg i32 @imported(i32 inreg %x)
+
+declare inreg i32 @imported(i32 inreg)
+
+define inreg i32 @wrapper(i32 inreg %x) {
+entry:
+  %r = call inreg i32 @imported(i32 inreg %x)
+  ret i32 %r
+}
