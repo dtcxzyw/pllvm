@@ -6,12 +6,14 @@
 ; CHECK-DAG: attributes #{{[0-9]+}} = { memory(argmem: readwrite) }
 ; CHECK-DAG: attributes #{{[0-9]+}} = { uwtable }
 ; CHECK-DAG: denormal_fpenv(ieee)
+; CHECK-DAG: declare void @dead(ptr dead_on_return)
 ; CHECK-DAG: define i32 @r(i32 range(i32 -10, 10) %x)
 ; CHECK-DAG: call i32 @r(i32 range(i32 -5, 5) %x)
 
 declare void @no_memory(ptr) memory(none)
 declare void @arg_memory(ptr) memory(argmem: readwrite)
 declare void @denormal(float) denormal_fpenv(ieee)
+declare void @dead(ptr dead_on_return)
 
 define void @async() uwtable(async) {
 entry:
