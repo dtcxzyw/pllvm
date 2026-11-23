@@ -2415,11 +2415,14 @@ bool Builder::isValidHandle(Handle handle) const {
     return slotOf(handle) < P->Functions.size() &&
            P->Functions[slotOf(handle)] != nullptr;
   case ObjectKind::Global:
-    return slotOf(handle) < P->Globals.size();
+    return slotOf(handle) < P->Globals.size() &&
+           P->Globals[slotOf(handle)] != nullptr;
   case ObjectKind::Block:
-    return slotOf(handle) < P->Blocks.size();
+    return slotOf(handle) < P->Blocks.size() &&
+           P->Blocks[slotOf(handle)] != nullptr;
   case ObjectKind::Value:
-    return slotOf(handle) < P->Values.size();
+    return slotOf(handle) < P->Values.size() &&
+           P->Values[slotOf(handle)] != nullptr;
   case ObjectKind::Attribute:
     return slotOf(handle) < P->Attributes.size();
   case ObjectKind::Metadata:

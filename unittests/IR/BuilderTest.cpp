@@ -44,6 +44,39 @@ TEST(Builder, BuildsAndVerifiesAFunction) {
   EXPECT_TRUE(builder.eraseFunction(function));
 }
 
+TEST(Builder, ErasedHandlesBecomeInvalid) {
+  llvm::LLVMContext context;
+  Builder builder(context, "erased-handles");
+  Handle i32 = builder.integerType(32);
+  Handle global = builder.global(i32, "g", false);
+  ASSERT_NE(global, InvalidHandle);
+  EXPECT_TRUE(builder.isValidHandle(global));
+  EXPECT_TRUE(builder.eraseGlobal(global));
+  EXPECT_FALSE(builder.isValidHandle(global));
+
+  Handle params[] = {i32, i32};
+  Handle functionType = builder.functionType(i32, params);
+  ASSERT_NE(functionType, InvalidHandle) << builder.lastError().str();
+  Handle function = builder.function(functionType, "f");
+  ASSERT_NE(function, InvalidHandle) << builder.lastError().str();
+  Handle block = builder.block(function, "entry");
+  ASSERT_NE(block, InvalidHandle) << builder.lastError().str();
+  Handle one = builder.parameter(block, i32, "one");
+  ASSERT_NE(one, InvalidHandle) << builder.lastError().str();
+  Handle two = builder.parameter(block, i32, "two");
+  ASSERT_NE(two, InvalidHandle) << builder.lastError().str();
+  Handle sum = builder.add(block, one, two);
+  ASSERT_NE(sum, InvalidHandle);
+  EXPECT_TRUE(builder.eraseInstruction(sum));
+  EXPECT_FALSE(builder.isValidHandle(sum));
+
+  Handle function2 = builder.function(functionType, "g");
+  Handle block2 = builder.block(function2, "entry");
+  ASSERT_NE(block2, InvalidHandle);
+  EXPECT_TRUE(builder.eraseBlock(block2));
+  EXPECT_FALSE(builder.isValidHandle(block2));
+}
+
 TEST(Builder, CoversConstantExpressionsAddressSpacesAndFloats) {
   llvm::LLVMContext context;
   Builder builder(context, "constant-expr");
