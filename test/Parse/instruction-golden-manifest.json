@@ -1730,7 +1730,7 @@
     "occurrence": 2,
     "tree": [
       "InstructionSyntax 'call' [48..61] role=59",
-      "  Type 'i32' [49..50]",
+      "  Type 'i32' [49..54]",
       "  Operand '@vararg' [55..55] role=5",
       "  Operand '%x' [58..58] role=1",
       "  Operand '1' [61..61] role=5"

@@ -1030,6 +1030,15 @@ NodeId ParserImpl::parseTypeNode(TokenIndex limit) {
         break;
       }
       if (Cursor.consume(TokenKind::Comma)) {
+        if (Cursor.consume(TokenKind::Ellipsis)) {
+          pushEnd();
+          break;
+        }
+        tasks.push_back(task);
+        pushParse();
+        break;
+      }
+      if (isTypeStartToken(Cursor.getIndex())) {
         tasks.push_back(task);
         pushParse();
         break;
