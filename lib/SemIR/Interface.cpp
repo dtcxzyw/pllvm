@@ -341,6 +341,8 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
   os << "datalayout " << dataLayout << "\n";
   os << "config " << configuration << "\n";
   os << "mangling " << ManglingVersion << "\n";
+  for (const std::string &path : module.ImportPaths)
+    os << "imports " << path << "\n";
   for (const ExportedType &type : module.ExportedTypes) {
     os << "type " << module.Names.get(type.Name) << " ";
     writeTypeBody(module, type.Type, os);
@@ -376,6 +378,60 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
     writeType(module, global.Type, os);
     os << "\n";
   }
+  for (const Function &function : module.Functions) {
+    if (function.IsDeclaration || function.Link == Linkage::Internal ||
+        function.Link == Linkage::Private)
+      continue;
+    os << "function-props " << module.Names.get(function.Name) << " "
+       << static_cast<unsigned>(function.Link) << " "
+       << static_cast<unsigned>(function.Vis) << " "
+       << static_cast<unsigned>(function.CC) << " "
+       << (function.DsoLocal ? 1 : 0) << " "
+       << static_cast<unsigned>(function.UnnamedAddr) << "\n";
+  }
+  for (const Global &global : module.Globals) {
+    if (global.IsDeclaration || global.Link == Linkage::Internal ||
+        global.Link == Linkage::Private)
+      continue;
+    os << "global-props " << module.Names.get(global.Name) << " "
+       << static_cast<unsigned>(global.Link) << " "
+       << static_cast<unsigned>(global.Vis) << " "
+       << (global.IsConstant ? 1 : 0) << " " << (global.IsThreadLocal ? 1 : 0)
+       << " " << static_cast<unsigned>(global.TLS) << " "
+       << (global.DsoLocal ? 1 : 0) << " "
+       << static_cast<unsigned>(global.UnnamedAddr) << " "
+       << (global.ExternallyInitialized ? 1 : 0) << " " << global.Alignment
+       << " " << global.AddressSpace << " "
+       << (global.Section.isValid()
+               ? hexEncode(module.Names.get(global.Section))
+               : std::string("-"))
+       << " "
+       << (global.Comdat.isValid() ? hexEncode(module.Names.get(global.Comdat))
+                                   : std::string("-"))
+       << "\n";
+  }
+  for (const Alias &alias : module.Aliases) {
+    llvm::StringRef aliasee;
+    if (alias.Aliasee.isValid()) {
+      const Value &value = module.Values.get(alias.Aliasee);
+      if (value.Kind == ValueKind::Constant) {
+        const Constant &constant = module.Constants.get(ConstantId(value.Data));
+        if (constant.Kind == ConstantKind::Function)
+          aliasee = module.Names.get(module.Functions[constant.Data0].Name);
+        else if (constant.Kind == ConstantKind::Global)
+          aliasee = module.Names.get(module.Globals[constant.Data0].Name);
+      }
+    }
+    os << "alias " << module.Names.get(alias.Name) << " "
+       << typeText(module, alias.Type) << " " << aliasee << " "
+       << static_cast<unsigned>(alias.Link) << " "
+       << static_cast<unsigned>(alias.Vis) << " " << (alias.IsIFunc ? 1 : 0)
+       << "\n";
+  }
+  for (const Comdat &comdat : module.Comdats)
+    os << "comdat " << module.Names.get(comdat.Name) << " "
+       << module.Names.get(comdat.Kind) << "\n";
+
   for (const Function &function : module.Functions) {
     if (function.Link == Linkage::Internal || function.Link == Linkage::Private)
       continue;
@@ -953,6 +1009,14 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
     module->MetaItems.push_back(std::move(item));
   }
 
+  for (llvm::StringRef line : lines) {
+    if (!line.starts_with("imports "))
+      continue;
+    line = line.drop_front(8);
+    if (!line.empty())
+      module->ImportPaths.push_back(line.str());
+  }
+
   llvm::StringMap<FunctionId> functions;
   llvm::StringMap<GlobalId> globals;
   for (llvm::StringRef line : lines) {
@@ -1027,6 +1091,121 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
       return value.takeError();
     module->ExportedConstants.push_back(
         {module->Names.add(name), *type, *value});
+  }
+
+  for (llvm::StringRef line : lines) {
+    if (!line.starts_with("function-props "))
+      continue;
+    line = line.drop_front(15);
+    llvm::SmallVector<llvm::StringRef, 8> fields;
+    line.split(fields, ' ', 7, true);
+    if (fields.size() < 6)
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "malformed function properties");
+    auto found = functions.find(fields[0]);
+    if (found == functions.end())
+      continue;
+    Function &function = module->Functions[found->second.getRawEncoding()];
+    uint64_t number = 0;
+    fields[1].getAsInteger(10, number);
+    function.Link = static_cast<Linkage>(number);
+    fields[2].getAsInteger(10, number);
+    function.Vis = static_cast<Visibility>(number);
+    fields[3].getAsInteger(10, number);
+    function.CC = static_cast<CallingConv>(number);
+    function.DsoLocal = fields[4] != "0";
+    fields[5].getAsInteger(10, number);
+    function.UnnamedAddr = static_cast<uint8_t>(number);
+  }
+  for (llvm::StringRef line : lines) {
+    if (!line.starts_with("global-props "))
+      continue;
+    line = line.drop_front(13);
+    llvm::SmallVector<llvm::StringRef, 16> fields;
+    line.split(fields, ' ', 15, true);
+    if (fields.size() < 13)
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "malformed global properties");
+    auto found = globals.find(fields[0]);
+    if (found == globals.end())
+      continue;
+    Global &global = module->Globals[found->second.getRawEncoding()];
+    uint64_t number = 0;
+    fields[1].getAsInteger(10, number);
+    global.Link = static_cast<Linkage>(number);
+    fields[2].getAsInteger(10, number);
+    global.Vis = static_cast<Visibility>(number);
+    global.IsConstant = fields[3] != "0";
+    global.IsThreadLocal = fields[4] != "0";
+    fields[5].getAsInteger(10, number);
+    global.TLS = static_cast<TLSModel>(number);
+    global.DsoLocal = fields[6] != "0";
+    fields[7].getAsInteger(10, number);
+    global.UnnamedAddr = static_cast<uint8_t>(number);
+    global.ExternallyInitialized = fields[8] != "0";
+    fields[9].getAsInteger(10, number);
+    global.Alignment = static_cast<uint32_t>(number);
+    fields[10].getAsInteger(10, number);
+    global.AddressSpace = static_cast<uint32_t>(number);
+    if (fields[11] != "-") {
+      std::string decoded;
+      if (hexDecode(fields[11], decoded))
+        global.Section = module->Names.add(decoded);
+    }
+    if (fields[12] != "-") {
+      std::string decoded;
+      if (hexDecode(fields[12], decoded))
+        global.Comdat = module->Names.add(decoded);
+    }
+  }
+  for (llvm::StringRef line : lines) {
+    if (!line.starts_with("comdat "))
+      continue;
+    line = line.drop_front(7);
+    llvm::SmallVector<llvm::StringRef, 3> fields;
+    line.split(fields, ' ', 2, true);
+    if (fields.size() < 2)
+      continue;
+    Comdat comdat;
+    comdat.Name = module->Names.add(fields[0]);
+    comdat.Kind = module->Names.add(fields[1]);
+    module->Comdats.push_back(comdat);
+  }
+  for (llvm::StringRef line : lines) {
+    if (!line.starts_with("alias "))
+      continue;
+    line = line.drop_front(6);
+    llvm::SmallVector<llvm::StringRef, 8> fields;
+    line.split(fields, ' ', 6, true);
+    if (fields.size() < 6)
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "malformed alias record");
+    TypeReader typeReader(fields[1], *module);
+    auto type = typeReader.parse();
+    if (!type)
+      return type.takeError();
+    Alias alias;
+    alias.Name = module->Names.add(fields[0]);
+    alias.Type = *type;
+    ConstantId aliasee;
+    auto function = functions.find(fields[2]);
+    if (function != functions.end()) {
+      aliasee = module->Constants.addFunction(*type, function->second);
+    } else {
+      auto global = globals.find(fields[2]);
+      if (global == globals.end())
+        continue;
+      aliasee = module->Constants.addGlobal(*type, global->second);
+    }
+    alias.Aliasee = module->Values.add(ValueKind::Constant, *type,
+                                       aliasee.getRawEncoding());
+    uint64_t number = 0;
+    fields[3].getAsInteger(10, number);
+    alias.Link = static_cast<Linkage>(number);
+    fields[4].getAsInteger(10, number);
+    alias.Vis = static_cast<Visibility>(number);
+    alias.IsIFunc = fields[5] != "0";
+    module->Aliases.push_back(alias);
   }
 
   // Attributes last so their owners exist.

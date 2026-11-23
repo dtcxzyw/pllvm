@@ -292,6 +292,7 @@ struct Function {
   CallingConv CC = CallingConv::C;
   bool IsDeclaration = false;
   bool IsExternal = false;
+  bool IsImported = false;
   bool HasCExport = false;
   NameId CExportName;
   llvm::SmallVector<ValueId, 0> Params;
@@ -334,6 +335,7 @@ struct Global {
   Visibility Vis = Visibility::Default;
   bool IsConstant = false;
   bool IsDeclaration = false;
+  bool IsImported = false;
   bool IsThreadLocal = false;
   TLSModel TLS = TLSModel::GeneralDynamic;
   bool HasCExport = false;
@@ -679,6 +681,7 @@ struct Module {
   llvm::SmallVector<ExportedConstant, 0> ExportedConstants;
   llvm::SmallVector<MetaItem, 0> MetaItems;
   llvm::SmallVector<NameId, 0> ModuleAsm;
+  llvm::SmallVector<std::string, 0> ImportPaths;
   TypeId VoidType;
   TypeId LabelType;
   TypeId TokenType;

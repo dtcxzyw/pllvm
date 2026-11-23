@@ -1497,6 +1497,9 @@ void Sema::Impl::run() {
   prepareFastMathDefault();
   prepareFunctions();
   prepareGlobals();
+  for (const ImportedModule &import : Options.ImportedModules)
+    if (!import.Path.empty())
+      Module.ImportPaths.push_back(import.Path);
 
   for (NodeId item : Parsed.Items) {
     if (this->syntax().Tree.getNodeKind(item) == NodeKind::MetaTemplate &&
@@ -3660,13 +3663,92 @@ void Sema::Impl::importDeclarations() {
         declaration.Name = Module.Names.add(name);
         declaration.Type = importType(source, global.Type, typeCache);
         declaration.Link = semir::Linkage::External;
+        declaration.Vis = global.Vis;
+        declaration.IsConstant = global.IsConstant;
+        declaration.IsThreadLocal = global.IsThreadLocal;
+        declaration.TLS = global.TLS;
+        declaration.DsoLocal = global.DsoLocal;
+        declaration.UnnamedAddr = global.UnnamedAddr;
+        declaration.ExternallyInitialized = global.ExternallyInitialized;
+        declaration.Alignment = global.Alignment;
+        declaration.AddressSpace = global.AddressSpace;
+        if (global.Section.isValid())
+          declaration.Section =
+              Module.Names.add(source.Names.get(global.Section));
+        if (global.Comdat.isValid())
+          declaration.Comdat =
+              Module.Names.add(source.Names.get(global.Comdat));
         declaration.IsDeclaration = true;
+        declaration.IsImported = true;
         id = semir::GlobalId(static_cast<uint32_t>(Module.Globals.size()));
         Module.Globals.push_back(declaration);
         importedGlobals[name] = {id, import.Path};
       }
       registerGlobal(name, localName, id);
     }
+    for (const semir::Comdat &comdat : source.Comdats) {
+      llvm::StringRef name = source.Names.get(comdat.Name);
+      bool exists = false;
+      for (const semir::Comdat &existing : Module.Comdats)
+        if (Module.Names.get(existing.Name) == name) {
+          exists = true;
+          break;
+        }
+      if (exists)
+        continue;
+      Module.Comdats.push_back(
+          {Module.Names.add(name),
+           Module.Names.add(source.Names.get(comdat.Kind))});
+    }
+    for (const semir::Alias &alias : source.Aliases) {
+      llvm::StringRef name = source.Names.get(alias.Name);
+      if (name.empty())
+        continue;
+      std::string localName = exposeName(name);
+      if (localName.empty())
+        continue;
+      if (!alias.Aliasee.isValid())
+        continue;
+      const semir::Value &aliaseeValue = source.Values.get(alias.Aliasee);
+      if (aliaseeValue.Kind != semir::ValueKind::Constant)
+        continue;
+      const semir::Constant &constant =
+          source.Constants.get(semir::ConstantId(aliaseeValue.Data));
+      llvm::StringRef targetName;
+      if (constant.Kind == semir::ConstantKind::Function)
+        targetName = source.Names.get(source.Functions[constant.Data0].Name);
+      else if (constant.Kind == semir::ConstantKind::Global)
+        targetName = source.Names.get(source.Globals[constant.Data0].Name);
+      else
+        continue;
+      auto targetFunction = FunctionNames.find(targetName);
+      auto targetGlobal = GlobalNames.find(targetName);
+      if (targetFunction == FunctionNames.end() &&
+          targetGlobal == GlobalNames.end() && !import.Path.empty()) {
+        std::string qualified = import.Path + "." + targetName.str();
+        targetFunction = FunctionNames.find(qualified);
+        targetGlobal = GlobalNames.find(qualified);
+      }
+      semir::TypeId type = importType(source, alias.Type, typeCache);
+      semir::ConstantId aliasee;
+      if (targetFunction != FunctionNames.end())
+        aliasee = Module.Constants.addFunction(type, targetFunction->second);
+      else if (targetGlobal != GlobalNames.end())
+        aliasee = Module.Constants.addGlobal(type, targetGlobal->second);
+      else
+        continue;
+      semir::Alias imported;
+      imported.Name = Module.Names.add(localName);
+      imported.Type = type;
+      imported.Aliasee = Module.Values.add(semir::ValueKind::Constant, type,
+                                           aliasee.getRawEncoding());
+      imported.Link = semir::Linkage::External;
+      imported.Vis = alias.Vis;
+      imported.IsIFunc = alias.IsIFunc;
+      Module.Aliases.push_back(imported);
+      AliasNames.insert(localName);
+    }
+
     for (const auto &selected : import.Selected) {
       if (selectedNames.contains(selected.first))
         continue;
