@@ -1,0 +1,1959 @@
+[
+  {
+    "kind": "type",
+    "name": "void",
+    "source": "define void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define void @f()"
+  },
+  {
+    "kind": "type",
+    "name": "i1",
+    "source": "@v = global i1 0\n",
+    "expect": "@v = global i1"
+  },
+  {
+    "kind": "type",
+    "name": "i8",
+    "source": "@v = global i8 0\n",
+    "expect": "@v = global i8"
+  },
+  {
+    "kind": "type",
+    "name": "i16",
+    "source": "@v = global i16 0\n",
+    "expect": "@v = global i16"
+  },
+  {
+    "kind": "type",
+    "name": "i24",
+    "source": "@v = global i24 0\n",
+    "expect": "@v = global i24"
+  },
+  {
+    "kind": "type",
+    "name": "i32",
+    "source": "@v = global i32 0\n",
+    "expect": "@v = global i32"
+  },
+  {
+    "kind": "type",
+    "name": "i64",
+    "source": "@v = global i64 0\n",
+    "expect": "@v = global i64"
+  },
+  {
+    "kind": "type",
+    "name": "i128",
+    "source": "@v = global i128 0\n",
+    "expect": "@v = global i128"
+  },
+  {
+    "kind": "type",
+    "name": "i256",
+    "source": "@v = global i256 0\n",
+    "expect": "@v = global i256"
+  },
+  {
+    "kind": "type",
+    "name": "b1",
+    "source": "@v = global b1 0\n",
+    "expect": "@v = global b1"
+  },
+  {
+    "kind": "type",
+    "name": "b8",
+    "source": "@v = global b8 0\n",
+    "expect": "@v = global b8"
+  },
+  {
+    "kind": "type",
+    "name": "b32",
+    "source": "@v = global b32 0\n",
+    "expect": "@v = global b32"
+  },
+  {
+    "kind": "type",
+    "name": "b128",
+    "source": "@v = global b128 0\n",
+    "expect": "@v = global b128"
+  },
+  {
+    "kind": "type",
+    "name": "half",
+    "source": "@v = global half 1.0\n",
+    "expect": "@v = global half"
+  },
+  {
+    "kind": "type",
+    "name": "bfloat",
+    "source": "@v = global bfloat 1.0\n",
+    "expect": "@v = global bfloat"
+  },
+  {
+    "kind": "type",
+    "name": "float",
+    "source": "@v = global float 1.0\n",
+    "expect": "@v = global float"
+  },
+  {
+    "kind": "type",
+    "name": "double",
+    "source": "@v = global double 1.0\n",
+    "expect": "@v = global double"
+  },
+  {
+    "kind": "type",
+    "name": "x86_fp80",
+    "source": "@v = global x86_fp80 1.0\n",
+    "expect": "@v = global x86_fp80"
+  },
+  {
+    "kind": "type",
+    "name": "fp128",
+    "source": "@v = global fp128 1.0\n",
+    "expect": "@v = global fp128"
+  },
+  {
+    "kind": "type",
+    "name": "ppc_fp128",
+    "source": "@v = global ppc_fp128 1.0\n",
+    "expect": "@v = global ppc_fp128"
+  },
+  {
+    "kind": "type",
+    "name": "pointer",
+    "source": "@v = global ptr null\n",
+    "expect": "@v = global ptr null"
+  },
+  {
+    "kind": "type",
+    "name": "pointer_addrspace",
+    "source": "@v = global ptr addrspace(1) null\n",
+    "expect": "addrspace(1) null"
+  },
+  {
+    "kind": "type",
+    "name": "array",
+    "source": "@v = global [2 x i32] [i32 1, i32 2]\n",
+    "expect": "[2 x i32]"
+  },
+  {
+    "kind": "type",
+    "name": "nested_array_struct",
+    "source": "@v = global [2 x { i32, [2 x i8] }] zeroinitializer\n",
+    "expect": "[2 x { i32, [2 x i8] }]"
+  },
+  {
+    "kind": "type",
+    "name": "vector",
+    "source": "@v = global <2 x i32> <i32 1, i32 2>\n",
+    "expect": "<2 x i32>"
+  },
+  {
+    "kind": "type",
+    "name": "vector_byte",
+    "source": "@v = global <2 x b32> zeroinitializer\n",
+    "expect": "<2 x b32>"
+  },
+  {
+    "kind": "type",
+    "name": "scalable_vector",
+    "source": "declare void @f(<vscale x 2 x i32>)\n",
+    "expect": "<vscale x 2 x i32>"
+  },
+  {
+    "kind": "type",
+    "name": "struct",
+    "source": "@v = global { i32, i64 } { i32 1, i64 2 }\n",
+    "expect": "{ i32, i64 }"
+  },
+  {
+    "kind": "type",
+    "name": "packed_struct",
+    "source": "@v = global <{ i8, i16 }> <{ i8 1, i16 2 }>\n",
+    "expect": "<{ i8, i16 }>"
+  },
+  {
+    "kind": "type",
+    "name": "named_struct",
+    "source": "%T = type { i32 }\n@v = global %T { i32 1 }\n",
+    "expect": "%T = type { i32 }"
+  },
+  {
+    "kind": "type",
+    "name": "opaque_struct",
+    "source": "%O = type opaque\ndeclare %O @f()\n",
+    "expect": "%O = type opaque"
+  },
+  {
+    "kind": "type",
+    "name": "function",
+    "source": "declare i32 @f(i32)\n@v = global ptr @f\n",
+    "expect": "declare i32 @f(i32)"
+  },
+  {
+    "kind": "type",
+    "name": "vararg_function",
+    "source": "declare i32 @f(i32, ...)\n",
+    "expect": "declare i32 @f(i32, ...)"
+  },
+  {
+    "kind": "type",
+    "name": "label",
+    "source": "define void @f() {\nentry:\n  br label %next\nnext:\n  ret void\n}\n",
+    "expect": "next:"
+  },
+  {
+    "kind": "type",
+    "name": "token",
+    "source": "declare i8 @llvm.coro.suspend(token, i1)\n",
+    "expect": "llvm.coro.suspend"
+  },
+  {
+    "kind": "type",
+    "name": "metadata",
+    "source": "declare void @llvm.dbg.value(metadata, metadata, metadata)\n",
+    "expect": "llvm.dbg.value"
+  },
+  {
+    "kind": "type",
+    "name": "target_ext",
+    "source": "@v = global target(\"spirv.Image\", i32, 1) zeroinitializer\n",
+    "expect": "target(\"spirv.Image\", i32, 1)",
+    "skip_assemble": true
+  },
+  {
+    "kind": "constant",
+    "name": "integer",
+    "source": "@v = global i32 42\n",
+    "expect": "@v = global i32 42"
+  },
+  {
+    "kind": "constant",
+    "name": "integer_negative",
+    "source": "@v = global i32 -42\n",
+    "expect": "@v = global i32 -42"
+  },
+  {
+    "kind": "constant",
+    "name": "integer_unsigned_hex",
+    "source": "@v = global i16 u0x8000\n",
+    "expect": "@v = global i16 -32768"
+  },
+  {
+    "kind": "constant",
+    "name": "integer_signed_hex",
+    "source": "@v = global i16 s0xFFFF\n",
+    "expect": "@v = global i16 -1"
+  },
+  {
+    "kind": "constant",
+    "name": "byte",
+    "source": "@v = global b32 42\n",
+    "expect": "@v = global b32 42"
+  },
+  {
+    "kind": "constant",
+    "name": "float",
+    "source": "@v = global double 1.5\n",
+    "expect": "@v = global double 1.5"
+  },
+  {
+    "kind": "constant",
+    "name": "float_hex",
+    "source": "@v = global double 0x3FF8000000000000\n",
+    "expect": "@v = global double"
+  },
+  {
+    "kind": "constant",
+    "name": "bool_true",
+    "source": "@v = global i1 true\n",
+    "expect": "@v = global i1 true"
+  },
+  {
+    "kind": "constant",
+    "name": "bool_false",
+    "source": "@v = global i1 false\n",
+    "expect": "@v = global i1 false"
+  },
+  {
+    "kind": "constant",
+    "name": "null",
+    "source": "@v = global ptr null\n",
+    "expect": "@v = global ptr null"
+  },
+  {
+    "kind": "constant",
+    "name": "zeroinitializer",
+    "source": "@v = global [2 x i32] zeroinitializer\n",
+    "expect": "zeroinitializer"
+  },
+  {
+    "kind": "constant",
+    "name": "undef",
+    "source": "@v = global i32 undef\n",
+    "expect": "@v = global i32 undef"
+  },
+  {
+    "kind": "constant",
+    "name": "poison",
+    "source": "@v = global i32 poison\n",
+    "expect": "@v = global i32 poison"
+  },
+  {
+    "kind": "constant",
+    "name": "string",
+    "source": "@v = global [4 x i8] c\"abc\\00\"\n",
+    "expect": "c\"abc\\00\""
+  },
+  {
+    "kind": "constant",
+    "name": "string_escape",
+    "source": "@v = global [3 x i8] c\"a\\0Ab\"\n",
+    "expect": "c\"a\\0Ab\""
+  },
+  {
+    "kind": "constant",
+    "name": "array",
+    "source": "@v = global [2 x i32] [i32 1, i32 2]\n",
+    "expect": "[i32 1, i32 2]"
+  },
+  {
+    "kind": "constant",
+    "name": "struct",
+    "source": "@v = global { i32 } { i32 1 }\n",
+    "expect": "{ i32 1 }"
+  },
+  {
+    "kind": "constant",
+    "name": "packed_struct",
+    "source": "@v = global <{ i8 }> <{ i8 1 }>\n",
+    "expect": "<{ i8 1 }>"
+  },
+  {
+    "kind": "constant",
+    "name": "vector",
+    "source": "@v = global <2 x i32> <i32 1, i32 2>\n",
+    "expect": "<i32 1, i32 2>"
+  },
+  {
+    "kind": "constant",
+    "name": "splat",
+    "source": "@v = global <4 x i32> splat (i32 7)\n",
+    "expect": "splat (i32 7)"
+  },
+  {
+    "kind": "constant",
+    "name": "global_ref",
+    "source": "@g = global i32 1\n@v = global ptr @g\n",
+    "expect": "ptr @g"
+  },
+  {
+    "kind": "constant",
+    "name": "alias_ref",
+    "source": "@g = global i32 1\n@a = alias i32, ptr @g\n@v = global ptr @a\n",
+    "expect": "ptr @a"
+  },
+  {
+    "kind": "constant",
+    "name": "function_ref",
+    "source": "define void @f() {\nentry:\n  ret void\n}\n@v = global ptr @f\n",
+    "expect": "ptr @f"
+  },
+  {
+    "kind": "constant",
+    "name": "blockaddress",
+    "source": "define void @f() {\nentry:\n  br label %next\nnext:\n  ret void\n}\n@v = global ptr blockaddress(@f, %next)\n",
+    "expect": "blockaddress(@f, %next)"
+  },
+  {
+    "kind": "constant",
+    "name": "inline_asm",
+    "source": "define void @f() {\nentry:\n  call void asm \"nop\", \"\"()\n  ret void\n}\n",
+    "expect": "asm \"nop\""
+  },
+  {
+    "kind": "constant",
+    "name": "expr_add",
+    "source": "@g = global i64 1\n@v = global i64 add (i64 ptrtoint (ptr @g to i64), i64 1)\n",
+    "expect": "i64"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_sub",
+    "source": "@g = global i64 1\n@v = global i64 sub (i64 ptrtoint (ptr @g to i64), i64 1)\n",
+    "expect": "i64"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_xor",
+    "source": "@g = global i64 1\n@v = global i64 xor (i64 ptrtoint (ptr @g to i64), i64 1)\n",
+    "expect": "i64"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_getelementptr",
+    "source": "@g = global i64 1\n@a = global [2 x i32] [i32 1, i32 2]\n@v = global ptr getelementptr inbounds ([2 x i32], ptr @a, i64 0, i64 1)\n",
+    "expect": "getelementptr"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_getelementptr_nuw",
+    "source": "@g = global i64 1\n@a = global [2 x i32] [i32 1, i32 2]\n@v = global ptr getelementptr nuw ([2 x i32], ptr @a, i64 0, i64 1)\n",
+    "expect": "getelementptr"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_getelementptr_nusw",
+    "source": "@g = global i64 1\n@a = global [2 x i32] [i32 1, i32 2]\n@v = global ptr getelementptr nusw ([2 x i32], ptr @a, i64 0, i64 1)\n",
+    "expect": "getelementptr"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_getelementptr_inrange",
+    "source": "@g = global i64 1\n@a = global [2 x i32] [i32 1, i32 2]\n@v = global ptr getelementptr inrange(0, 4) ([2 x i32], ptr @a, i64 0, i64 1)\n",
+    "expect": "getelementptr"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_add_nuw_nsw",
+    "source": "@g = global i64 1\n@v = global i64 add nuw nsw (i64 ptrtoint (ptr @g to i64), i64 1)\n",
+    "expect": "i64"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_sub_nsw",
+    "source": "@g = global i64 1\n@v = global i64 sub nsw (i64 ptrtoint (ptr @g to i64), i64 1)\n",
+    "expect": "i64"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_trunc",
+    "source": "@g = global i64 1\n@v = global i16 trunc (i64 ptrtoint (ptr @g to i64) to i16)\n",
+    "expect": "i16"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_ptrtoint",
+    "source": "@g = global i64 1\n@v = global i64 ptrtoint (ptr @g to i64)\n",
+    "expect": "i64"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_ptrtoaddr",
+    "source": "@g = global i64 1\n@v = global i64 ptrtoaddr (ptr @g to i64)\n",
+    "expect": "i64"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_inttoptr",
+    "source": "@g = global i64 1\n@v = global ptr inttoptr (i64 1 to ptr)\n",
+    "expect": "ptr"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_bitcast",
+    "source": "@g = global i64 1\n@v = global double bitcast (i64 ptrtoint (ptr @g to i64) to double)\n",
+    "expect": "double"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_addrspacecast",
+    "source": "@g = global i64 1\n@v = global ptr addrspace(1) addrspacecast (ptr @g to ptr addrspace(1))\n",
+    "expect": "ptr"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_shufflevector",
+    "source": "@g = global i64 1\n@v = global <2 x i32> shufflevector (<2 x i32> <i32 1, i32 2>, <2 x i32> <i32 3, i32 4>, <2 x i32> <i32 3, i32 0>)\n",
+    "expect": "<i32 4, i32 1>"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_insertelement",
+    "source": "@g = global i64 1\n@v = global <2 x i32> insertelement (<2 x i32> <i32 1, i32 2>, i32 9, i32 1)\n",
+    "expect": "<2"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_extractelement",
+    "source": "@g = global i64 1\n@v = global i32 extractelement (<2 x i32> <i32 4, i32 5>, i32 0)\n",
+    "expect": "i32"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_zext_rejected",
+    "source": "@g = global i64 1\n@v = global i64 zext (i32 ptrtoint (ptr @g to i32) to i64)\n",
+    "error": "constant expression 'zext'"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_sext_rejected",
+    "source": "@g = global i64 1\n@v = global i64 sext (i32 ptrtoint (ptr @g to i32) to i64)\n",
+    "error": "constant expression 'sext'"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_fptrunc_rejected",
+    "source": "@g = global i64 1\n@v = global i64 fptrunc (i32 ptrtoint (ptr @g to i32) to i64)\n",
+    "error": "constant expression 'fptrunc'"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_fpext_rejected",
+    "source": "@g = global i64 1\n@v = global i64 fpext (i32 ptrtoint (ptr @g to i32) to i64)\n",
+    "error": "constant expression 'fpext'"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_fptoui_rejected",
+    "source": "@g = global i64 1\n@v = global i64 fptoui (i32 ptrtoint (ptr @g to i32) to i64)\n",
+    "error": "constant expression 'fptoui'"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_fptosi_rejected",
+    "source": "@g = global i64 1\n@v = global i64 fptosi (i32 ptrtoint (ptr @g to i32) to i64)\n",
+    "error": "constant expression 'fptosi'"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_uitofp_rejected",
+    "source": "@g = global i64 1\n@v = global i64 uitofp (i32 ptrtoint (ptr @g to i32) to i64)\n",
+    "error": "constant expression 'uitofp'"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_sitofp_rejected",
+    "source": "@g = global i64 1\n@v = global i64 sitofp (i32 ptrtoint (ptr @g to i32) to i64)\n",
+    "error": "constant expression 'sitofp'"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_dso_local_equivalent",
+    "source": "define void @f() {\nentry:\n  ret void\n}\n@v = global ptr dso_local_equivalent @f\n",
+    "expect": "dso_local_equivalent"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_no_cfi",
+    "source": "define void @f() {\nentry:\n  ret void\n}\n@v = global ptr no_cfi @f\n",
+    "expect": "no_cfi"
+  },
+  {
+    "kind": "constant",
+    "name": "expr_ptrauth",
+    "source": "define void @f() {\nentry:\n  ret void\n}\n@v = global ptr ptrauth (ptr @f, i32 0, i64 42, ptr null)\n",
+    "expect": "ptrauth"
+  },
+  {
+    "kind": "instruction",
+    "name": "add",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = add i64 %x, %y\n  ret i64 0\n}\n",
+    "expect": "%0 = add i64 %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "sub",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = sub i64 %x, %y\n  ret i64 0\n}\n",
+    "expect": "%0 = sub i64 %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "mul",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = mul i64 %x, %y\n  ret i64 0\n}\n",
+    "expect": "%0 = mul i64 %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "udiv",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = udiv i64 %x, %y\n  ret i64 0\n}\n",
+    "expect": "%0 = udiv i64 %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "sdiv",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = sdiv i64 %x, %y\n  ret i64 0\n}\n",
+    "expect": "%0 = sdiv i64 %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "urem",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = urem i64 %x, %y\n  ret i64 0\n}\n",
+    "expect": "%0 = urem i64 %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "srem",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = srem i64 %x, %y\n  ret i64 0\n}\n",
+    "expect": "%0 = srem i64 %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "shl",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = shl i64 %x, %y\n  ret i64 0\n}\n",
+    "expect": "%0 = shl i64 %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "lshr",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = lshr i64 %x, %y\n  ret i64 0\n}\n",
+    "expect": "%0 = lshr i64 %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "ashr",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = ashr i64 %x, %y\n  ret i64 0\n}\n",
+    "expect": "%0 = ashr i64 %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "and",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = and i64 %x, %y\n  ret i64 0\n}\n",
+    "expect": "%0 = and i64 %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "or",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = or i64 %x, %y\n  ret i64 0\n}\n",
+    "expect": "%0 = or i64 %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "xor",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = xor i64 %x, %y\n  ret i64 0\n}\n",
+    "expect": "%0 = xor i64 %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "fadd",
+    "source": "define double @f(double %x, double %y) {\nentry:\n  %r = fadd double %x, %y\n  ret double %r\n}\n",
+    "expect": "%0 = fadd double %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "fsub",
+    "source": "define double @f(double %x, double %y) {\nentry:\n  %r = fsub double %x, %y\n  ret double %r\n}\n",
+    "expect": "%0 = fsub double %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "fmul",
+    "source": "define double @f(double %x, double %y) {\nentry:\n  %r = fmul double %x, %y\n  ret double %r\n}\n",
+    "expect": "%0 = fmul double %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "fdiv",
+    "source": "define double @f(double %x, double %y) {\nentry:\n  %r = fdiv double %x, %y\n  ret double %r\n}\n",
+    "expect": "%0 = fdiv double %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "frem",
+    "source": "define double @f(double %x, double %y) {\nentry:\n  %r = frem double %x, %y\n  ret double %r\n}\n",
+    "expect": "%0 = frem double %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "fneg",
+    "source": "define double @f(double %x) {\nentry:\n  %r = fneg double %x\n  ret double %r\n}\n",
+    "expect": "%0 = fneg double %x"
+  },
+  {
+    "kind": "instruction",
+    "name": "ret",
+    "source": "define void @r() {\nentry:\n  ret void\n}\n",
+    "expect": "ret void"
+  },
+  {
+    "kind": "instruction",
+    "name": "br",
+    "source": "define void @b() {\nentry:\n  br label %next\nnext:\n  ret void\n}\n",
+    "expect": "br label %next"
+  },
+  {
+    "kind": "instruction",
+    "name": "switch",
+    "source": "define void @s(i32 %x) {\nentry:\n  switch i32 %x, label %d [ i32 1, label %a\n  i32 2, label %b ]\na:\n  ret void\nb:\n  ret void\nd:\n  ret void\n}\n",
+    "expect": "switch i32 %x, label %d ["
+  },
+  {
+    "kind": "instruction",
+    "name": "indirectbr",
+    "source": "define void @i(ptr %p) {\nentry:\n  indirectbr ptr %p, [label %a, label %b]\na:\n  ret void\nb:\n  ret void\n}\n",
+    "expect": "indirectbr ptr %p, [label %a, label %b]"
+  },
+  {
+    "kind": "instruction",
+    "name": "unreachable",
+    "source": "define void @u() {\nentry:\n  unreachable\n}\n",
+    "expect": "unreachable"
+  },
+  {
+    "kind": "instruction",
+    "name": "icmp",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = icmp eq i64 %x, %y\n  ret i64 0\n}\n",
+    "expect": "%0 = icmp eq i64 %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "fcmp",
+    "source": "define i1 @f(double %x, double %y) {\nentry:\n  %r = fcmp oeq double %x, %y\n  ret i1 %r\n}\n",
+    "expect": "%0 = fcmp oeq double %x, %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "alloca",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = alloca i32\n  store i32 1, ptr %r\n  ret i64 0\n}\n",
+    "expect": "%0 = alloca i32, align 4"
+  },
+  {
+    "kind": "instruction",
+    "name": "load",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = load i32, ptr %p\n  ret i64 0\n}\n",
+    "expect": "%0 = load i32, ptr %p, align 4"
+  },
+  {
+    "kind": "instruction",
+    "name": "store",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  store i32 %x, ptr %p\n  ret i64 0\n}\n",
+    "expect": "store i64 %x, ptr %p, align 8"
+  },
+  {
+    "kind": "instruction",
+    "name": "fence",
+    "source": "define void @f() {\nentry:\n  fence acquire\n  ret void\n}\n",
+    "expect": "fence acquire"
+  },
+  {
+    "kind": "instruction",
+    "name": "cmpxchg",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = cmpxchg ptr %p, i64 0, i64 %x acq_rel monotonic\n  ret i64 0\n}\n",
+    "expect": "%0 = cmpxchg ptr %p, i64 0, i64 %x acq_rel monotonic, align 8"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw add ptr %p, i64 1 seq_cst\n  ret i64 0\n}\n",
+    "expect": "%0 = atomicrmw add ptr %p, i64 1 seq_cst, align 8"
+  },
+  {
+    "kind": "instruction",
+    "name": "getelementptr",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = getelementptr i32, ptr %p, i64 %x\n  ret i64 0\n}\n",
+    "expect": "%0 = getelementptr [4 x i8], ptr %p, i64 %x"
+  },
+  {
+    "kind": "instruction",
+    "name": "trunc",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = trunc i64 %x to i32\n  ret i64 0\n}\n",
+    "expect": "%0 = trunc i64 %x to i32"
+  },
+  {
+    "kind": "instruction",
+    "name": "zext",
+    "source": "define i64 @f(i32 %x) {\nentry:\n  %r = zext i32 %x to i64\n  ret i64 %r\n}\n",
+    "expect": "%0 = zext i32 %x to i64"
+  },
+  {
+    "kind": "instruction",
+    "name": "sext",
+    "source": "define i64 @f(i32 %x) {\nentry:\n  %r = sext i32 %x to i64\n  ret i64 %r\n}\n",
+    "expect": "%0 = sext i32 %x to i64"
+  },
+  {
+    "kind": "instruction",
+    "name": "fptrunc",
+    "source": "define float @f(double %x) {\nentry:\n  %r = fptrunc double %x to float\n  ret float %r\n}\n",
+    "expect": "%0 = fptrunc double %x to float"
+  },
+  {
+    "kind": "instruction",
+    "name": "fpext",
+    "source": "define double @f(float %x) {\nentry:\n  %r = fpext float %x to double\n  ret double %r\n}\n",
+    "expect": "%0 = fpext float %x to double"
+  },
+  {
+    "kind": "instruction",
+    "name": "fptoui",
+    "source": "define i64 @f(double %x) {\nentry:\n  %r = fptoui double %x to i64\n  ret i64 %r\n}\n",
+    "expect": "%0 = fptoui double %x to i64"
+  },
+  {
+    "kind": "instruction",
+    "name": "fptosi",
+    "source": "define i64 @f(double %x) {\nentry:\n  %r = fptosi double %x to i64\n  ret i64 %r\n}\n",
+    "expect": "%0 = fptosi double %x to i64"
+  },
+  {
+    "kind": "instruction",
+    "name": "uitofp",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = uitofp i64 %x to double\n  ret i64 0\n}\n",
+    "expect": "%0 = uitofp i64 %x to double"
+  },
+  {
+    "kind": "instruction",
+    "name": "sitofp",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = sitofp i64 %x to double\n  ret i64 0\n}\n",
+    "expect": "%0 = sitofp i64 %x to double"
+  },
+  {
+    "kind": "instruction",
+    "name": "ptrtoint",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = ptrtoint ptr %p to i64\n  ret i64 0\n}\n",
+    "expect": "%0 = ptrtoint ptr %p to i64"
+  },
+  {
+    "kind": "instruction",
+    "name": "ptrtoaddr",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = ptrtoaddr ptr %p to i64\n  ret i64 0\n}\n",
+    "expect": "%0 = ptrtoaddr ptr %p to i64"
+  },
+  {
+    "kind": "instruction",
+    "name": "inttoptr",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = inttoptr i64 %x to ptr\n  ret i64 0\n}\n",
+    "expect": "%0 = inttoptr i64 %x to ptr"
+  },
+  {
+    "kind": "instruction",
+    "name": "bitcast",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = bitcast i64 %x to double\n  ret i64 0\n}\n",
+    "expect": "%0 = bitcast i64 %x to double"
+  },
+  {
+    "kind": "instruction",
+    "name": "addrspacecast",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = addrspacecast ptr %p to ptr addrspace(1)\n  ret i64 0\n}\n",
+    "expect": "%0 = addrspacecast ptr %p to ptr addrspace(1)"
+  },
+  {
+    "kind": "instruction",
+    "name": "bitextract",
+    "source": "define i8 @f(b32 %x) {\nentry:\n  %r = bitextract i8, b32 %x, i32 8\n  ret i8 %r\n}\n",
+    "expect": "%0 = bitextract i8, b32 %x, i32 8"
+  },
+  {
+    "kind": "instruction",
+    "name": "bitinsert",
+    "source": "define b32 @f(b32 %x, i8 %y) {\nentry:\n  %r = bitinsert b32 %x, i8 %y, i32 8\n  ret b32 %r\n}\n",
+    "expect": "%0 = bitinsert b32 %x, i8 %y, i32 8"
+  },
+  {
+    "kind": "instruction",
+    "name": "extractelement",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = extractelement <4 x i32> zeroinitializer, i32 %x\n  ret i64 0\n}\n",
+    "expect": "%0 = extractelement <4 x i32> zeroinitializer, i64 %x"
+  },
+  {
+    "kind": "instruction",
+    "name": "insertelement",
+    "source": "define <2 x i32> @f(<2 x i32> %v, i32 %x) {\nentry:\n  %r = insertelement <2 x i32> %v, i32 %x, i32 1\n  ret <2 x i32> %r\n}\n",
+    "expect": "%0 = insertelement <2 x i32> %v, i32 %x, i32 1"
+  },
+  {
+    "kind": "instruction",
+    "name": "shufflevector",
+    "source": "define <2 x i32> @f(<2 x i32> %a, <2 x i32> %b) {\nentry:\n  %r = shufflevector <2 x i32> %a, <2 x i32> %b, <2 x i32> <i32 0, i32 3>\n  ret <2 x i32> %r\n}\n",
+    "expect": "%0 = shufflevector <2 x i32> %a, <2 x i32> %b, <2 x i32> <i32 0, i32 3>"
+  },
+  {
+    "kind": "instruction",
+    "name": "extractvalue",
+    "source": "define i64 @f({ i64, i8 } %v) {\nentry:\n  %r = extractvalue { i64, i8 } %v, 0\n  ret i64 %r\n}\n",
+    "expect": "%0 = extractvalue { i64, i8 } %v, 0"
+  },
+  {
+    "kind": "instruction",
+    "name": "insertvalue",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = insertvalue { i32, { i64, i8 } } zeroinitializer, i64 %x, 1, 0\n  ret i64 0\n}\n",
+    "expect": "%0 = insertvalue { i32, { i64, i8 } } zeroinitializer, i64 %x, 1, 0"
+  },
+  {
+    "kind": "instruction",
+    "name": "phi",
+    "source": "define i64 @p(i1 %c) {\nentry:\n  br i1 %c, label %a, label %b\na:\n  br label %j\nb:\n  br label %j\nj:\n  %r = phi i64 [ 1, %a ], [ 2, %b ]\n  ret i64 %r\n}\n",
+    "expect": "%0 = phi i64 [ 1, %a ], [ 2, %b ]"
+  },
+  {
+    "kind": "instruction",
+    "name": "select",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = select i1 %c, i64 %x, i64 %y\n  ret i64 0\n}\n",
+    "expect": "%0 = select i1 %c, i64 %x, i64 %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "freeze",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = freeze i64 %x\n  ret i64 0\n}\n",
+    "expect": "%0 = freeze i64 %x"
+  },
+  {
+    "kind": "instruction",
+    "name": "va_arg",
+    "source": "define i32 @v(ptr %ap) {\nentry:\n  %r = va_arg ptr %ap, i32\n  ret i32 %r\n}\n",
+    "expect": "%0 = va_arg ptr %ap, i32"
+  },
+  {
+    "kind": "instruction",
+    "name": "call",
+    "source": "declare void @callee(i32)\ndeclare i32 @ret()\ndeclare i32 @vararg(i32, ...)\ndefine i32 @c(i32 %x, ptr %fp) {\nentry:\n  call void @callee(i32 %x)\n  %a = call i32 @ret()\n  %b = call i32 (i32, ...) @vararg(i32 %x, i32 1)\n  %d = call i32 %fp(i32 %x)\n  %e = call noundef i32 @ret() nounwind\n  %f = call i32 @ret() [ \"deopt\"(i32 %x) ]\n  ret i32 %a\n}\n",
+    "expect": "call void @callee(i32 %x)"
+  },
+  {
+    "kind": "instruction",
+    "name": "invoke",
+    "source": "declare i32 @maythrow()\ndeclare i32 @pers(...)\ndefine i32 @f(i32 %x) personality ptr @pers {\nentry:\n  %r = invoke i32 @maythrow() to label %ok unwind label %err\nok:\n  ret i32 %r\nerr:\n  %lp = landingpad { ptr, i32 } cleanup\n  resume { ptr, i32 } %lp\n}\n",
+    "expect": "%0 = invoke i32 @maythrow()"
+  },
+  {
+    "kind": "instruction",
+    "name": "callbr",
+    "source": "define i32 @f() {\nentry:\n  callbr void asm sideeffect \"nop\", \"!i,!i\"() to label %fall [label %a, label %b]\nfall:\n  ret i32 0\na:\n  ret i32 1\nb:\n  ret i32 2\n}\n",
+    "expect": "callbr void asm sideeffect \"nop\", \"!i,!i\"()"
+  },
+  {
+    "kind": "instruction",
+    "name": "resume",
+    "source": "declare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  resume { ptr, i32 } zeroinitializer\n}\n",
+    "expect": "resume { ptr, i32 } zeroinitializer"
+  },
+  {
+    "kind": "instruction",
+    "name": "landingpad",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %ok unwind label %err\nok:\n  ret void\nerr:\n  %lp = landingpad { ptr, i32 } cleanup\n  resume { ptr, i32 } %lp\n}\n",
+    "expect": "%0 = landingpad { ptr, i32 }"
+  },
+  {
+    "kind": "instruction",
+    "name": "catchswitch",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %done unwind label %dispatch\ndispatch:\n  %cs = catchswitch within none [label %handler] unwind label %cleanup\nhandler:\n  %cp = catchpad within %cs [i32 1]\n  catchret from %cp to label %done\ncleanup:\n  %cl = cleanuppad within none []\n  cleanupret from %cl unwind to caller\ndone:\n  ret void\n}\n",
+    "expect": "%0 = catchswitch within none [label %handler] unwind label %cleanup"
+  },
+  {
+    "kind": "instruction",
+    "name": "catchpad",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %done unwind label %dispatch\ndispatch:\n  %cs = catchswitch within none [label %handler] unwind to caller\nhandler:\n  %cp = catchpad within %cs [i32 1, ptr null]\n  catchret from %cp to label %done\ndone:\n  ret void\n}\n",
+    "expect": "%1 = catchpad within %0 [i32 1, ptr null]"
+  },
+  {
+    "kind": "instruction",
+    "name": "cleanuppad",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %done unwind label %cleanup\ncleanup:\n  %cp = cleanuppad within none [i32 1]\n  cleanupret from %cp unwind to caller\ndone:\n  ret void\n}\n",
+    "expect": "%0 = cleanuppad within none [i32 1]"
+  },
+  {
+    "kind": "instruction",
+    "name": "cleanupret",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %done unwind label %cleanup\ncleanup:\n  %cp = cleanuppad within none []\n  cleanupret from %cp unwind to caller\ndone:\n  ret void\n}\n",
+    "expect": "cleanupret from %0 unwind to caller"
+  },
+  {
+    "kind": "instruction",
+    "name": "catchret",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %done unwind label %dispatch\ndispatch:\n  %cs = catchswitch within none [label %handler] unwind to caller\nhandler:\n  %cp = catchpad within %cs [i32 1]\n  catchret from %cp to label %done\ndone:\n  ret void\n}\n",
+    "expect": "catchret from %1 to label %done"
+  },
+  {
+    "kind": "attribute",
+    "name": "align",
+    "source": "declare void @f(ptr align 8)\n",
+    "expect": "align"
+  },
+  {
+    "kind": "attribute",
+    "name": "allocalign",
+    "source": "declare void @f(i64 allocalign)\n",
+    "expect": "allocalign"
+  },
+  {
+    "kind": "attribute",
+    "name": "allockind",
+    "source": "declare ptr @f() allockind(\"alloc,zeroed\")\n",
+    "expect": "allockind"
+  },
+  {
+    "kind": "attribute",
+    "name": "allocptr",
+    "source": "declare void @f(ptr allocptr)\n",
+    "expect": "allocptr"
+  },
+  {
+    "kind": "attribute",
+    "name": "allocsize",
+    "source": "declare ptr @f(i64, i64) allocsize(0, 1)\n",
+    "expect": "allocsize"
+  },
+  {
+    "kind": "attribute",
+    "name": "alwaysinline",
+    "source": "declare void @f() alwaysinline\n",
+    "expect": "alwaysinline"
+  },
+  {
+    "kind": "attribute",
+    "name": "builtin",
+    "source": "declare void @f()\ndefine void @g() {\nentry:\n  call void @f() builtin\n  ret void\n}\n",
+    "expect": "builtin"
+  },
+  {
+    "kind": "attribute",
+    "name": "byval",
+    "source": "declare void @f(ptr byval(i32) align 8)\n",
+    "expect": "byval"
+  },
+  {
+    "kind": "attribute",
+    "name": "byref",
+    "source": "declare void @f(ptr byref(i32))\n",
+    "expect": "byref"
+  },
+  {
+    "kind": "attribute",
+    "name": "noundef",
+    "source": "declare void @f(i32 noundef)\n",
+    "expect": "noundef"
+  },
+  {
+    "kind": "attribute",
+    "name": "cold",
+    "source": "declare void @f() cold\n",
+    "expect": "cold"
+  },
+  {
+    "kind": "attribute",
+    "name": "convergent",
+    "source": "declare void @f() convergent\n",
+    "expect": "convergent"
+  },
+  {
+    "kind": "attribute",
+    "name": "hot",
+    "source": "declare void @f() hot\n",
+    "expect": "hot"
+  },
+  {
+    "kind": "attribute",
+    "name": "dereferenceable",
+    "source": "declare void @f(ptr dereferenceable(8))\n",
+    "expect": "dereferenceable"
+  },
+  {
+    "kind": "attribute",
+    "name": "dereferenceable_or_null",
+    "source": "declare void @f(ptr dereferenceable_or_null(8))\n",
+    "expect": "dereferenceable_or_null"
+  },
+  {
+    "kind": "attribute",
+    "name": "disable_sanitizer_instrumentation",
+    "source": "declare void @f() disable_sanitizer_instrumentation\n",
+    "expect": "disable_sanitizer_instrumentation"
+  },
+  {
+    "kind": "attribute",
+    "name": "flatten",
+    "source": "declare void @f() flatten\n",
+    "expect": "flatten"
+  },
+  {
+    "kind": "attribute",
+    "name": "fn_ret_thunk_extern",
+    "source": "declare void @f() fn_ret_thunk_extern\n",
+    "expect": "fn_ret_thunk_extern"
+  },
+  {
+    "kind": "attribute",
+    "name": "hybrid_patchable",
+    "source": "declare void @f() hybrid_patchable\n",
+    "expect": "hybrid_patchable"
+  },
+  {
+    "kind": "attribute",
+    "name": "inalloca",
+    "source": "declare void @f(ptr inalloca(i32))\n",
+    "expect": "inalloca"
+  },
+  {
+    "kind": "attribute",
+    "name": "initializes",
+    "source": "declare void @f(ptr initializes((0, 4)))\n",
+    "expect": "initializes"
+  },
+  {
+    "kind": "attribute",
+    "name": "inlinehint",
+    "source": "declare void @f() inlinehint\n",
+    "expect": "inlinehint"
+  },
+  {
+    "kind": "attribute",
+    "name": "inreg",
+    "source": "declare void @f(i32 inreg)\n",
+    "expect": "inreg"
+  },
+  {
+    "kind": "attribute",
+    "name": "jumptable",
+    "source": "define void @f() unnamed_addr jumptable {\nentry:\n  ret void\n}\n",
+    "expect": "jumptable"
+  },
+  {
+    "kind": "attribute",
+    "name": "memory",
+    "source": "declare void @f(ptr) memory(argmem: read)\n",
+    "expect": "memory"
+  },
+  {
+    "kind": "attribute",
+    "name": "nofpclass",
+    "source": "declare void @f(float nofpclass(nan inf))\n",
+    "expect": "nofpclass"
+  },
+  {
+    "kind": "attribute",
+    "name": "minsize",
+    "source": "declare void @f() minsize\n",
+    "expect": "minsize"
+  },
+  {
+    "kind": "attribute",
+    "name": "naked",
+    "source": "declare void @f() noinline naked\n",
+    "expect": "naked"
+  },
+  {
+    "kind": "attribute",
+    "name": "nest",
+    "source": "declare void @f(ptr nest)\n",
+    "expect": "nest"
+  },
+  {
+    "kind": "attribute",
+    "name": "noalias",
+    "source": "declare void @f(ptr noalias)\n",
+    "expect": "noalias"
+  },
+  {
+    "kind": "attribute",
+    "name": "nobuiltin",
+    "source": "declare void @f() nobuiltin\n",
+    "expect": "nobuiltin"
+  },
+  {
+    "kind": "attribute",
+    "name": "nocallback",
+    "source": "declare void @f() nocallback\n",
+    "expect": "nocallback"
+  },
+  {
+    "kind": "attribute",
+    "name": "captures",
+    "source": "declare void @f(ptr captures(address, ret: provenance))\n",
+    "expect": "captures"
+  },
+  {
+    "kind": "attribute",
+    "name": "nocreateundeforpoison",
+    "source": "declare void @f() nocreateundeforpoison\n",
+    "expect": "nocreateundeforpoison"
+  },
+  {
+    "kind": "attribute",
+    "name": "nodivergencesource",
+    "source": "declare void @f() nodivergencesource\n",
+    "expect": "nodivergencesource"
+  },
+  {
+    "kind": "attribute",
+    "name": "noduplicate",
+    "source": "declare void @f() noduplicate\n",
+    "expect": "noduplicate"
+  },
+  {
+    "kind": "attribute",
+    "name": "noext",
+    "source": "declare void @f(ptr noext)\n",
+    "expect": "noext"
+  },
+  {
+    "kind": "attribute",
+    "name": "nofree",
+    "source": "declare void @f() nofree\n",
+    "expect": "nofree"
+  },
+  {
+    "kind": "attribute",
+    "name": "nofreeobj",
+    "source": "declare void @f(ptr nofreeobj)\n",
+    "expect": "nofreeobj"
+  },
+  {
+    "kind": "attribute",
+    "name": "dead_on_unwind",
+    "source": "declare void @f(ptr dead_on_unwind)\n",
+    "expect": "dead_on_unwind"
+  },
+  {
+    "kind": "attribute",
+    "name": "dead_on_return",
+    "source": "declare void @f(ptr dead_on_return(8))\n",
+    "expect": "dead_on_return"
+  },
+  {
+    "kind": "attribute",
+    "name": "noimplicitfloat",
+    "source": "declare void @f() noimplicitfloat\n",
+    "expect": "noimplicitfloat"
+  },
+  {
+    "kind": "attribute",
+    "name": "noinline",
+    "source": "declare void @f() noinline\n",
+    "expect": "noinline"
+  },
+  {
+    "kind": "attribute",
+    "name": "likely_module_local",
+    "source": "declare void @f() likely_module_local\n",
+    "expect": "likely_module_local"
+  },
+  {
+    "kind": "attribute",
+    "name": "nooutline",
+    "source": "declare void @f() nooutline\n",
+    "expect": "nooutline"
+  },
+  {
+    "kind": "attribute",
+    "name": "noipa",
+    "source": "declare void @f() noipa\n",
+    "expect": "noipa"
+  },
+  {
+    "kind": "attribute",
+    "name": "nonlazybind",
+    "source": "declare void @f() nonlazybind\n",
+    "expect": "nonlazybind"
+  },
+  {
+    "kind": "attribute",
+    "name": "nomerge",
+    "source": "declare void @f() nomerge\n",
+    "expect": "nomerge"
+  },
+  {
+    "kind": "attribute",
+    "name": "nonnull",
+    "source": "declare void @f(ptr nonnull)\n",
+    "expect": "nonnull"
+  },
+  {
+    "kind": "attribute",
+    "name": "norecurse",
+    "source": "declare void @f() norecurse\n",
+    "expect": "norecurse"
+  },
+  {
+    "kind": "attribute",
+    "name": "noredzone",
+    "source": "declare void @f() noredzone\n",
+    "expect": "noredzone"
+  },
+  {
+    "kind": "attribute",
+    "name": "noreturn",
+    "source": "declare void @f() noreturn\n",
+    "expect": "noreturn"
+  },
+  {
+    "kind": "attribute",
+    "name": "nosync",
+    "source": "declare void @f() nosync\n",
+    "expect": "nosync"
+  },
+  {
+    "kind": "attribute",
+    "name": "nocf_check",
+    "source": "declare void @f() nocf_check\n",
+    "expect": "nocf_check"
+  },
+  {
+    "kind": "attribute",
+    "name": "noprofile",
+    "source": "declare void @f() noprofile\n",
+    "expect": "noprofile"
+  },
+  {
+    "kind": "attribute",
+    "name": "skipprofile",
+    "source": "declare void @f() skipprofile\n",
+    "expect": "skipprofile"
+  },
+  {
+    "kind": "attribute",
+    "name": "nounwind",
+    "source": "declare void @f() nounwind\n",
+    "expect": "nounwind"
+  },
+  {
+    "kind": "attribute",
+    "name": "nosanitize_bounds",
+    "source": "declare void @f() nosanitize_bounds\n",
+    "expect": "nosanitize_bounds"
+  },
+  {
+    "kind": "attribute",
+    "name": "nosanitize_coverage",
+    "source": "declare void @f() nosanitize_coverage\n",
+    "expect": "nosanitize_coverage"
+  },
+  {
+    "kind": "attribute",
+    "name": "null_pointer_is_valid",
+    "source": "declare void @f() null_pointer_is_valid\n",
+    "expect": "null_pointer_is_valid"
+  },
+  {
+    "kind": "attribute",
+    "name": "optdebug",
+    "source": "declare void @f() optdebug\n",
+    "expect": "optdebug"
+  },
+  {
+    "kind": "attribute",
+    "name": "optforfuzzing",
+    "source": "declare void @f() optforfuzzing\n",
+    "expect": "optforfuzzing"
+  },
+  {
+    "kind": "attribute",
+    "name": "optsize",
+    "source": "declare void @f() optsize\n",
+    "expect": "optsize"
+  },
+  {
+    "kind": "attribute",
+    "name": "optnone",
+    "source": "declare void @f() noinline optnone\n",
+    "expect": "optnone"
+  },
+  {
+    "kind": "attribute",
+    "name": "preallocated",
+    "source": "declare void @f(ptr preallocated(i32))\n",
+    "expect": "preallocated"
+  },
+  {
+    "kind": "attribute",
+    "name": "range",
+    "source": "declare void @f(i32 range(i32 0, 10))\n",
+    "expect": "range"
+  },
+  {
+    "kind": "attribute",
+    "name": "readnone",
+    "source": "declare void @f(ptr readnone)\n",
+    "expect": "readnone"
+  },
+  {
+    "kind": "attribute",
+    "name": "readonly",
+    "source": "declare void @f(ptr readonly)\n",
+    "expect": "readonly"
+  },
+  {
+    "kind": "attribute",
+    "name": "returned",
+    "source": "declare i32 @f(i32 returned)\n",
+    "expect": "returned"
+  },
+  {
+    "kind": "attribute",
+    "name": "immarg",
+    "source": "declare i32 @llvm.ctlz.i32(i32, i1 immarg)\ndefine i32 @f(i32 %x) {\nentry:\n  %r = call i32 @llvm.ctlz.i32(i32 %x, i1 true)\n  ret i32 %r\n}\n",
+    "expect": "immarg"
+  },
+  {
+    "kind": "attribute",
+    "name": "returns_twice",
+    "source": "declare void @f() returns_twice\n",
+    "expect": "returns_twice"
+  },
+  {
+    "kind": "attribute",
+    "name": "safestack",
+    "source": "declare void @f() safestack\n",
+    "expect": "safestack"
+  },
+  {
+    "kind": "attribute",
+    "name": "shadowcallstack",
+    "source": "declare void @f() shadowcallstack\n",
+    "expect": "shadowcallstack"
+  },
+  {
+    "kind": "attribute",
+    "name": "signext",
+    "source": "declare signext i32 @f()\n",
+    "expect": "signext"
+  },
+  {
+    "kind": "attribute",
+    "name": "alignstack",
+    "source": "declare void @f() alignstack(16)\n",
+    "expect": "alignstack"
+  },
+  {
+    "kind": "attribute",
+    "name": "speculatable",
+    "source": "declare void @f() speculatable\n",
+    "expect": "speculatable"
+  },
+  {
+    "kind": "attribute",
+    "name": "ssp",
+    "source": "declare void @f() ssp\n",
+    "expect": "ssp"
+  },
+  {
+    "kind": "attribute",
+    "name": "sspreq",
+    "source": "declare void @f() sspreq\n",
+    "expect": "sspreq"
+  },
+  {
+    "kind": "attribute",
+    "name": "sspstrong",
+    "source": "declare void @f() sspstrong\n",
+    "expect": "sspstrong"
+  },
+  {
+    "kind": "attribute",
+    "name": "strictfp",
+    "source": "declare void @f() strictfp\n",
+    "expect": "strictfp"
+  },
+  {
+    "kind": "attribute",
+    "name": "sret",
+    "source": "declare void @f(ptr sret(i32))\n",
+    "expect": "sret"
+  },
+  {
+    "kind": "attribute",
+    "name": "sanitize_address",
+    "source": "declare void @f() sanitize_address\n",
+    "expect": "sanitize_address"
+  },
+  {
+    "kind": "attribute",
+    "name": "sanitize_thread",
+    "source": "declare void @f() sanitize_thread\n",
+    "expect": "sanitize_thread"
+  },
+  {
+    "kind": "attribute",
+    "name": "sanitize_concurrency",
+    "source": "declare void @f() sanitize_concurrency\n",
+    "expect": "sanitize_concurrency"
+  },
+  {
+    "kind": "attribute",
+    "name": "sanitize_type",
+    "source": "declare void @f() sanitize_type\n",
+    "expect": "sanitize_type"
+  },
+  {
+    "kind": "attribute",
+    "name": "sanitize_memory",
+    "source": "declare void @f() sanitize_memory\n",
+    "expect": "sanitize_memory"
+  },
+  {
+    "kind": "attribute",
+    "name": "sanitize_hwaddress",
+    "source": "declare void @f() sanitize_hwaddress\n",
+    "expect": "sanitize_hwaddress"
+  },
+  {
+    "kind": "attribute",
+    "name": "sanitize_memtag",
+    "source": "declare void @f() sanitize_memtag\n",
+    "expect": "sanitize_memtag"
+  },
+  {
+    "kind": "attribute",
+    "name": "sanitize_numerical_stability",
+    "source": "declare void @f() sanitize_numerical_stability\n",
+    "expect": "sanitize_numerical_stability"
+  },
+  {
+    "kind": "attribute",
+    "name": "sanitize_realtime",
+    "source": "declare void @f() sanitize_realtime\n",
+    "expect": "sanitize_realtime"
+  },
+  {
+    "kind": "attribute",
+    "name": "sanitize_realtime_blocking",
+    "source": "declare void @f() sanitize_realtime_blocking\n",
+    "expect": "sanitize_realtime_blocking"
+  },
+  {
+    "kind": "attribute",
+    "name": "sanitize_alloc_token",
+    "source": "declare void @f() sanitize_alloc_token\n",
+    "expect": "sanitize_alloc_token"
+  },
+  {
+    "kind": "attribute",
+    "name": "speculative_load_hardening",
+    "source": "declare void @f() speculative_load_hardening\n",
+    "expect": "speculative_load_hardening"
+  },
+  {
+    "kind": "attribute",
+    "name": "swifterror",
+    "source": "declare void @f(ptr swifterror)\n",
+    "expect": "swifterror"
+  },
+  {
+    "kind": "attribute",
+    "name": "swiftself",
+    "source": "declare void @f(ptr swiftself)\n",
+    "expect": "swiftself"
+  },
+  {
+    "kind": "attribute",
+    "name": "swiftasync",
+    "source": "declare void @f(ptr swiftasync)\n",
+    "expect": "swiftasync"
+  },
+  {
+    "kind": "attribute",
+    "name": "uwtable",
+    "source": "declare void @f() uwtable(sync)\n",
+    "expect": "uwtable"
+  },
+  {
+    "kind": "attribute",
+    "name": "vscale_range",
+    "source": "declare void @f() vscale_range(1, 16)\n",
+    "expect": "vscale_range"
+  },
+  {
+    "kind": "attribute",
+    "name": "willreturn",
+    "source": "declare void @f() willreturn\n",
+    "expect": "willreturn"
+  },
+  {
+    "kind": "attribute",
+    "name": "writable",
+    "source": "declare void @f(ptr writable)\n",
+    "expect": "writable"
+  },
+  {
+    "kind": "attribute",
+    "name": "writeonly",
+    "source": "declare void @f(ptr writeonly)\n",
+    "expect": "writeonly"
+  },
+  {
+    "kind": "attribute",
+    "name": "zeroext",
+    "source": "declare zeroext i32 @f()\n",
+    "expect": "zeroext"
+  },
+  {
+    "kind": "attribute",
+    "name": "mustprogress",
+    "source": "declare void @f() mustprogress\n",
+    "expect": "mustprogress"
+  },
+  {
+    "kind": "attribute",
+    "name": "presplitcoroutine",
+    "source": "declare void @f() presplitcoroutine\n",
+    "expect": "presplitcoroutine"
+  },
+  {
+    "kind": "attribute",
+    "name": "coro_only_destroy_when_complete",
+    "source": "declare void @f() coro_only_destroy_when_complete\n",
+    "expect": "coro_only_destroy_when_complete"
+  },
+  {
+    "kind": "attribute",
+    "name": "coro_elide_safe",
+    "source": "declare void @f() coro_elide_safe\n",
+    "expect": "coro_elide_safe"
+  },
+  {
+    "kind": "attribute",
+    "name": "denormal_fpenv",
+    "source": "declare void @f() denormal_fpenv(ieee)\n",
+    "expect": "denormal_fpenv"
+  },
+  {
+    "kind": "attribute",
+    "name": "marked_for_windows_hot_patching",
+    "source": "declare void @f() \"marked_for_windows_hot_patching\"=\"true\"\n",
+    "expect": "marked_for_windows_hot_patching"
+  },
+  {
+    "kind": "attribute",
+    "name": "allow_direct_access_in_hot_patch_function",
+    "source": "declare void @f() \"allow_direct_access_in_hot_patch_function\"=\"true\"\n",
+    "expect": "allow_direct_access_in_hot_patch_function"
+  },
+  {
+    "kind": "attribute",
+    "name": "less-precise-fpmad",
+    "source": "declare void @f() \"less-precise-fpmad\"=\"true\"\n",
+    "expect": "less-precise-fpmad"
+  },
+  {
+    "kind": "attribute",
+    "name": "no-signed-zeros-fp-math",
+    "source": "declare void @f() \"no-signed-zeros-fp-math\"=\"true\"\n",
+    "expect": "no-signed-zeros-fp-math"
+  },
+  {
+    "kind": "attribute",
+    "name": "no-jump-tables",
+    "source": "declare void @f() \"no-jump-tables\"=\"true\"\n",
+    "expect": "no-jump-tables"
+  },
+  {
+    "kind": "attribute",
+    "name": "no-inline-line-tables",
+    "source": "declare void @f() \"no-inline-line-tables\"=\"true\"\n",
+    "expect": "no-inline-line-tables"
+  },
+  {
+    "kind": "attribute",
+    "name": "profile-sample-accurate",
+    "source": "declare void @f() \"profile-sample-accurate\"=\"true\"\n",
+    "expect": "profile-sample-accurate"
+  },
+  {
+    "kind": "attribute",
+    "name": "use-sample-profile",
+    "source": "declare void @f() \"use-sample-profile\"=\"true\"\n",
+    "expect": "use-sample-profile"
+  },
+  {
+    "kind": "attribute",
+    "name": "loader-replaceable",
+    "source": "declare void @f() \"loader-replaceable\"=\"true\"\n",
+    "expect": "loader-replaceable"
+  },
+  {
+    "kind": "attribute",
+    "name": "elementtype",
+    "source": "@g = thread_local global i32 0\ndefine ptr @f() {\nentry:\n  %q = call ptr @llvm.threadlocal.address.p0(ptr elementtype(i32) @g)\n  ret ptr %q\n}\ndeclare ptr @llvm.threadlocal.address.p0(ptr)\n",
+    "expect": "elementtype(i32)"
+  },
+  {
+    "kind": "metadata",
+    "name": "string",
+    "source": "@g = global i32 1, !meta !0\n!0 = !{!\"text\"}\n",
+    "expect": "!\"text\""
+  },
+  {
+    "kind": "metadata",
+    "name": "integer",
+    "source": "@g = global i32 1, !meta !0\n!0 = !{i32 1}\n",
+    "expect": "!{i32 1}"
+  },
+  {
+    "kind": "metadata",
+    "name": "float",
+    "source": "@g = global i32 1, !meta !0\n!0 = !{double 1.5}\n",
+    "expect": "double 1.5"
+  },
+  {
+    "kind": "metadata",
+    "name": "null",
+    "source": "@g = global i32 1, !meta !0\n!0 = !{null}\n",
+    "expect": "ptr null"
+  },
+  {
+    "kind": "metadata",
+    "name": "node",
+    "source": "@g = global i32 1, !meta !0\n!0 = !{i32 1, !\"x\"}\n",
+    "expect": "!{i32 1, !\"x\"}"
+  },
+  {
+    "kind": "metadata",
+    "name": "distinct",
+    "source": "@g = global i32 1, !meta !0\n!0 = distinct !{i32 1}\n",
+    "expect": "distinct !{i32 1}"
+  },
+  {
+    "kind": "metadata",
+    "name": "global",
+    "source": "@g = global i32 1, !meta !0\n!0 = !{ptr @g}\n",
+    "expect": "ptr @g"
+  },
+  {
+    "kind": "metadata",
+    "name": "named",
+    "source": "@g = global i32 1, !meta !0\n!0 = !{i32 1}\n!named = !{!0}\n",
+    "expect": "!named = !{!0}"
+  },
+  {
+    "kind": "metadata",
+    "name": "function_value",
+    "source": "@g = global i32 1, !meta !0\ndefine void @f() {\nentry:\n  ret void\n}\n!0 = !{ptr @f}\n",
+    "expect": "ptr @f"
+  },
+  {
+    "kind": "metadata",
+    "name": "value",
+    "source": "declare void @llvm.dbg.value(metadata, metadata, metadata)\ndefine void @f(i32 %x) {\nentry:\n  call void @llvm.dbg.value(metadata i32 %x, metadata !0, metadata !DIExpression())\n  ret void\n}\n!0 = !{i32 1}\n",
+    "expect": "metadata i32 %x"
+  },
+  {
+    "kind": "metadata",
+    "name": "expression",
+    "source": "declare void @llvm.dbg.value(metadata, metadata, metadata)\ndefine void @f(i32 %x) {\nentry:\n  call void @llvm.dbg.value(metadata i32 %x, metadata !0, metadata !DIExpression(DW_OP_plus_uconst, 4))\n  ret void\n}\n!0 = !{i32 1}\n",
+    "expect": "DIExpression"
+  },
+  {
+    "kind": "metadata",
+    "name": "module_flag",
+    "source": "@g = global i32 1, !meta !0\n!0 = !{i32 2, !\"Debug Info Version\", i32 3}\n!llvm.module.flags = !{!0}\n",
+    "expect": "!llvm.module.flags"
+  },
+  {
+    "kind": "metadata",
+    "name": "instruction_attachment",
+    "source": "declare void @f()\ndefine void @g() {\nentry:\n  call void @f(), !foo !0\n  ret void\n}\n!0 = !{i32 1}\n",
+    "expect": "!foo !0"
+  },
+  {
+    "kind": "metadata",
+    "name": "function_attachment",
+    "source": "define void @f() !foo !0 {\nentry:\n  ret void\n}\n!0 = !{i32 1}\n",
+    "expect": "!foo !0"
+  },
+  {
+    "kind": "metadata",
+    "name": "global_attachment",
+    "source": "@g = global i32 1, !foo !0\n!0 = !{i32 1}\n",
+    "expect": "!foo !0"
+  },
+  {
+    "kind": "module",
+    "name": "type_definition",
+    "source": "%T = type { i32 }\n@v = global %T { i32 1 }\n",
+    "expect": "%T = type { i32 }"
+  },
+  {
+    "kind": "module",
+    "name": "comdat_any",
+    "source": "$c = comdat any\n@g = global i32 1, comdat($c)\n",
+    "expect": "$c = comdat any"
+  },
+  {
+    "kind": "module",
+    "name": "comdat_exactmatch",
+    "source": "$c = comdat exactmatch\n@g = global i32 1, comdat($c)\n",
+    "expect": "$c = comdat exactmatch"
+  },
+  {
+    "kind": "module",
+    "name": "comdat_largest",
+    "source": "$c = comdat largest\n@g = global i32 1, comdat($c)\n",
+    "expect": "$c = comdat largest"
+  },
+  {
+    "kind": "module",
+    "name": "comdat_nodeduplicate",
+    "source": "$c = comdat nodeduplicate\n@g = global i32 1, comdat($c)\n",
+    "expect": "$c = comdat nodeduplicate"
+  },
+  {
+    "kind": "module",
+    "name": "comdat_samesize",
+    "source": "$c = comdat samesize\n@g = global i32 1, comdat($c)\n",
+    "expect": "$c = comdat samesize"
+  },
+  {
+    "kind": "module",
+    "name": "global",
+    "source": "@g = global i32 1\n",
+    "expect": "@g = global i32 1"
+  },
+  {
+    "kind": "module",
+    "name": "constant_global",
+    "source": "@g = constant i32 1\n",
+    "expect": "@g = constant i32 1"
+  },
+  {
+    "kind": "module",
+    "name": "thread_local",
+    "source": "@g = thread_local global i32 1\n",
+    "expect": "thread_local global i32"
+  },
+  {
+    "kind": "module",
+    "name": "thread_local_model",
+    "source": "@g = thread_local(localexec) global i32 1\n",
+    "expect": "thread_local(localexec)"
+  },
+  {
+    "kind": "module",
+    "name": "global_properties",
+    "source": "@g = global i32 1, section \".data.g\", align 8, !foo !0\n!0 = !{i32 1}\n",
+    "expect": "section \".data.g\""
+  },
+  {
+    "kind": "module",
+    "name": "function_declaration",
+    "source": "declare i32 @f(i32)\n",
+    "expect": "declare i32 @f(i32)"
+  },
+  {
+    "kind": "module",
+    "name": "function_definition",
+    "source": "define i32 @f(i32 %x) {\nentry:\n  ret i32 %x\n}\n",
+    "expect": "define i32 @f(i32 %x)"
+  },
+  {
+    "kind": "module",
+    "name": "function_properties",
+    "source": "define dso_local i32 @f() section \".text.f\" unnamed_addr {\nentry:\n  ret i32 0\n}\n",
+    "expect": "section \".text.f\""
+  },
+  {
+    "kind": "module",
+    "name": "alias",
+    "source": "@g = global i32 1\n@a = alias i32, ptr @g\n",
+    "expect": "@a = alias i32, ptr @g"
+  },
+  {
+    "kind": "module",
+    "name": "ifunc",
+    "source": "define ptr @r() {\nentry:\n  ret ptr @f\n}\ndefine void @f() {\nentry:\n  ret void\n}\n@i = ifunc void (), ptr @r\n",
+    "expect": "@i = ifunc void (), ptr @r"
+  },
+  {
+    "kind": "module",
+    "name": "module_asm",
+    "source": "module asm \"nop\"\n",
+    "expect": "module asm"
+  },
+  {
+    "kind": "module",
+    "name": "attribute_group",
+    "source": "attributes #0 = { nounwind }\ndeclare void @f() #0\n",
+    "expect": "attributes #0"
+  },
+  {
+    "kind": "module",
+    "name": "metadata_definition",
+    "source": "@g = global i32 1, !foo !0\n!0 = !{i32 1}\n",
+    "expect": "!0 = !{i32 1}"
+  },
+  {
+    "kind": "module",
+    "name": "named_metadata",
+    "source": "!named = !{!0}\n!0 = !{i32 1}\n",
+    "expect": "!named = !{"
+  },
+  {
+    "kind": "module",
+    "name": "linkage_private",
+    "source": "@g = private global i32 0\n",
+    "expect": "private"
+  },
+  {
+    "kind": "module",
+    "name": "linkage_internal",
+    "source": "@g = internal global i32 0\n",
+    "expect": "internal"
+  },
+  {
+    "kind": "module",
+    "name": "linkage_common",
+    "source": "@g = common global i32 0\n",
+    "expect": "common"
+  },
+  {
+    "kind": "module",
+    "name": "linkage_weak",
+    "source": "@g = weak global i32 0\n",
+    "expect": "weak"
+  },
+  {
+    "kind": "module",
+    "name": "linkage_linkonce",
+    "source": "@g = linkonce global i32 0\n",
+    "expect": "linkonce"
+  },
+  {
+    "kind": "module",
+    "name": "linkage_linkonce_odr",
+    "source": "@g = linkonce_odr global i32 0\n",
+    "expect": "linkonce_odr"
+  },
+  {
+    "kind": "module",
+    "name": "linkage_weak_odr",
+    "source": "@g = weak_odr global i32 0\n",
+    "expect": "weak_odr"
+  },
+  {
+    "kind": "module",
+    "name": "linkage_external",
+    "source": "@g = global i32 0\n",
+    "expect": "@g = global i32 0"
+  },
+  {
+    "kind": "module",
+    "name": "visibility_hidden",
+    "source": "@g = hidden global i32 0\n",
+    "expect": "hidden global"
+  },
+  {
+    "kind": "module",
+    "name": "visibility_protected",
+    "source": "@g = protected global i32 0\n",
+    "expect": "protected global"
+  },
+  {
+    "kind": "module",
+    "name": "linkage_appending",
+    "source": "@g = appending global [1 x i32] [i32 1]\n",
+    "expect": "appending global"
+  },
+  {
+    "kind": "module",
+    "name": "linkage_available_externally",
+    "source": "define available_externally void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "available_externally"
+  },
+  {
+    "kind": "module",
+    "name": "linkage_external_weak",
+    "source": "@g = extern_weak global i32\n",
+    "expect": "extern_weak global"
+  },
+  {
+    "kind": "module",
+    "name": "addrspace_global",
+    "source": "@g = addrspace(1) global i32 1\n",
+    "expect": "addrspace(1) global"
+  },
+  {
+    "kind": "module",
+    "name": "personality",
+    "source": "declare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  ret void\n}\n",
+    "expect": "personality ptr @pers"
+  }
+]

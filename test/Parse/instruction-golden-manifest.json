@@ -1,0 +1,2056 @@
+[
+  {
+    "name": "add",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = add i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "add",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'add' [21..25] role=9",
+      "  Type 'i64' [22..22]",
+      "  Operand '%x' [23..23] role=1",
+      "  Operand '%y' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "add_nuw_nsw",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = add nuw nsw i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "add",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'add' [21..27] role=9",
+      "  Type 'i64' [24..24]",
+      "  Operand '%x' [25..25] role=1",
+      "  Operand '%y' [27..27] role=1"
+    ]
+  },
+  {
+    "name": "sub",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = sub i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "sub",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'sub' [21..25] role=11",
+      "  Type 'i64' [22..22]",
+      "  Operand '%x' [23..23] role=1",
+      "  Operand '%y' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "sub_nsw",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = sub nsw i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "sub",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'sub' [21..26] role=11",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "mul",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = mul i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "mul",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'mul' [21..25] role=13",
+      "  Type 'i64' [22..22]",
+      "  Operand '%x' [23..23] role=1",
+      "  Operand '%y' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "mul_nuw",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = mul nuw i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "mul",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'mul' [21..26] role=13",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "udiv",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = udiv i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "udiv",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'udiv' [21..25] role=15",
+      "  Type 'i64' [22..22]",
+      "  Operand '%x' [23..23] role=1",
+      "  Operand '%y' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "udiv_exact",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = udiv exact i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "udiv",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'udiv' [21..26] role=15",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "sdiv",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = sdiv i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "sdiv",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'sdiv' [21..25] role=16",
+      "  Type 'i64' [22..22]",
+      "  Operand '%x' [23..23] role=1",
+      "  Operand '%y' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "sdiv_exact",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = sdiv exact i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "sdiv",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'sdiv' [21..26] role=16",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "urem",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = urem i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "urem",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'urem' [21..25] role=18",
+      "  Type 'i64' [22..22]",
+      "  Operand '%x' [23..23] role=1",
+      "  Operand '%y' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "srem",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = srem i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "srem",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'srem' [21..25] role=19",
+      "  Type 'i64' [22..22]",
+      "  Operand '%x' [23..23] role=1",
+      "  Operand '%y' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "shl",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = shl i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "shl",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'shl' [21..25] role=21",
+      "  Type 'i64' [22..22]",
+      "  Operand '%x' [23..23] role=1",
+      "  Operand '%y' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "shl_nuw_nsw",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = shl nuw nsw i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "shl",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'shl' [21..27] role=21",
+      "  Type 'i64' [24..24]",
+      "  Operand '%x' [25..25] role=1",
+      "  Operand '%y' [27..27] role=1"
+    ]
+  },
+  {
+    "name": "lshr",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = lshr i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "lshr",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'lshr' [21..25] role=22",
+      "  Type 'i64' [22..22]",
+      "  Operand '%x' [23..23] role=1",
+      "  Operand '%y' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "lshr_exact",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = lshr exact i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "lshr",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'lshr' [21..26] role=22",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "ashr",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = ashr i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "ashr",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'ashr' [21..25] role=23",
+      "  Type 'i64' [22..22]",
+      "  Operand '%x' [23..23] role=1",
+      "  Operand '%y' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "ashr_exact",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = ashr exact i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "ashr",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'ashr' [21..26] role=23",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "and",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = and i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "and",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'and' [21..25] role=24",
+      "  Type 'i64' [22..22]",
+      "  Operand '%x' [23..23] role=1",
+      "  Operand '%y' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "or",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = or i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "or",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'or' [21..25] role=25",
+      "  Type 'i64' [22..22]",
+      "  Operand '%x' [23..23] role=1",
+      "  Operand '%y' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "xor",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = xor i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "xor",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'xor' [21..25] role=26",
+      "  Type 'i64' [22..22]",
+      "  Operand '%x' [23..23] role=1",
+      "  Operand '%y' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "fadd",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fadd double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fadd",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fadd' [21..25] role=10",
+      "  Type 'double' [22..22]",
+      "  Operand '1.0' [23..23] role=5",
+      "  Operand '2.0' [25..25] role=5"
+    ]
+  },
+  {
+    "name": "fadd_fast",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fadd fast double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fadd",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fadd' [21..26] role=10",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fsub",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fsub double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fsub",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fsub' [21..25] role=12",
+      "  Type 'double' [22..22]",
+      "  Operand '1.0' [23..23] role=5",
+      "  Operand '2.0' [25..25] role=5"
+    ]
+  },
+  {
+    "name": "fsub_fast",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fsub fast double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fsub",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fsub' [21..26] role=12",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fmul",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fmul double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fmul",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fmul' [21..25] role=14",
+      "  Type 'double' [22..22]",
+      "  Operand '1.0' [23..23] role=5",
+      "  Operand '2.0' [25..25] role=5"
+    ]
+  },
+  {
+    "name": "fmul_fast",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fmul fast double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fmul",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fmul' [21..26] role=14",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fdiv",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fdiv double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fdiv",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fdiv' [21..25] role=17",
+      "  Type 'double' [22..22]",
+      "  Operand '1.0' [23..23] role=5",
+      "  Operand '2.0' [25..25] role=5"
+    ]
+  },
+  {
+    "name": "fdiv_fast",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fdiv fast double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fdiv",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fdiv' [21..26] role=17",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "frem",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = frem double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "frem",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'frem' [21..25] role=20",
+      "  Type 'double' [22..22]",
+      "  Operand '1.0' [23..23] role=5",
+      "  Operand '2.0' [25..25] role=5"
+    ]
+  },
+  {
+    "name": "frem_fast",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = frem fast double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "frem",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'frem' [21..26] role=20",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fneg",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fneg double 1.0\n  ret i64 0\n}\n",
+    "opcode": "fneg",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fneg' [21..23] role=8",
+      "  Type 'double' [22..22]",
+      "  Operand '1.0' [23..23] role=5"
+    ]
+  },
+  {
+    "name": "fneg_fast",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fneg fast double 1.0\n  ret i64 0\n}\n",
+    "opcode": "fneg",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fneg' [21..24] role=8",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5"
+    ]
+  },
+  {
+    "name": "ret_void",
+    "source": "define void @r() {\nentry:\n  ret void\n}\n",
+    "opcode": "ret",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'ret' [8..8] role=0",
+      "  Type 'ret' [8..8]"
+    ]
+  },
+  {
+    "name": "ret_value",
+    "source": "define i32 @r() {\nentry:\n  ret i32 7\n}\n",
+    "opcode": "ret",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'ret' [8..10] role=0",
+      "  Type 'i32' [9..9]",
+      "  Operand '7' [10..10] role=5"
+    ]
+  },
+  {
+    "name": "br_unconditional",
+    "source": "define void @b() {\nentry:\n  br label %next\nnext:\n  ret void\n}\n",
+    "opcode": "br",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'br' [8..10] role=1",
+      "  Type 'br' [8..8]",
+      "  Operand '%next' [10..10] role=2"
+    ]
+  },
+  {
+    "name": "br_conditional",
+    "source": "define void @b(i1 %c) {\nentry:\n  br i1 %c, label %yes, label %no\nyes:\n  ret void\nno:\n  ret void\n}\n",
+    "opcode": "br",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'br' [10..18] role=1",
+      "  Type 'i1' [11..11]",
+      "  Operand '%c' [12..12] role=1",
+      "  Operand '%yes' [15..15] role=2",
+      "  Operand '%no' [18..18] role=2"
+    ]
+  },
+  {
+    "name": "switch_cases",
+    "source": "define void @s(i32 %x) {\nentry:\n  switch i32 %x, label %d [ i32 1, label %a\n  i32 2, label %b ]\na:\n  ret void\nb:\n  ret void\nd:\n  ret void\n}\n",
+    "opcode": "switch",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'switch' [10..26] role=2",
+      "  Type 'i32' [11..11]",
+      "  Operand '%x' [12..12] role=1",
+      "  Operand '%d' [15..15] role=2",
+      "  Operand '1' [18..18] role=5",
+      "  Operand '%a' [21..21] role=2",
+      "  Operand '2' [23..23] role=5",
+      "  Operand '%b' [26..26] role=2"
+    ]
+  },
+  {
+    "name": "switch_default",
+    "source": "define void @s(i32 %x) {\nentry:\n  switch i32 %x, label %d []\nd:\n  ret void\n}\n",
+    "opcode": "switch",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'switch' [10..15] role=2",
+      "  Type 'i32' [11..11]",
+      "  Operand '%x' [12..12] role=1",
+      "  Operand '%d' [15..15] role=2"
+    ]
+  },
+  {
+    "name": "indirectbr_two",
+    "source": "define void @i(ptr %p) {\nentry:\n  indirectbr ptr %p, [label %a, label %b]\na:\n  ret void\nb:\n  ret void\n}\n",
+    "opcode": "indirectbr",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'indirectbr' [10..19] role=3",
+      "  Type 'ptr' [11..11]",
+      "  Operand '%p' [12..12] role=1",
+      "  Operand '%a' [16..16] role=2",
+      "  Operand '%b' [19..19] role=2"
+    ]
+  },
+  {
+    "name": "indirectbr_one",
+    "source": "define void @i(ptr %p) {\nentry:\n  indirectbr ptr %p, [label %a]\na:\n  ret void\n}\n",
+    "opcode": "indirectbr",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'indirectbr' [10..16] role=3",
+      "  Type 'ptr' [11..11]",
+      "  Operand '%p' [12..12] role=1",
+      "  Operand '%a' [16..16] role=2"
+    ]
+  },
+  {
+    "name": "unreachable",
+    "source": "define void @u() {\nentry:\n  unreachable\n}\n",
+    "opcode": "unreachable",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'unreachable' [8..8] role=7",
+      "  Type 'unreachable' [8..8]"
+    ]
+  },
+  {
+    "name": "icmp_eq",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = icmp eq i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "icmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'icmp' [21..26] role=55",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "icmp_ne",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = icmp ne i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "icmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'icmp' [21..26] role=55",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "icmp_ugt",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = icmp ugt i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "icmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'icmp' [21..26] role=55",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "icmp_uge",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = icmp uge i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "icmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'icmp' [21..26] role=55",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "icmp_ult",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = icmp ult i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "icmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'icmp' [21..26] role=55",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "icmp_ule",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = icmp ule i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "icmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'icmp' [21..26] role=55",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "icmp_sgt",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = icmp sgt i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "icmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'icmp' [21..26] role=55",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "icmp_sge",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = icmp sge i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "icmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'icmp' [21..26] role=55",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "icmp_slt",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = icmp slt i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "icmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'icmp' [21..26] role=55",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "icmp_sle",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = icmp sle i64 %x, %y\n  ret i64 0\n}\n",
+    "opcode": "icmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'icmp' [21..26] role=55",
+      "  Type 'i64' [23..23]",
+      "  Operand '%x' [24..24] role=1",
+      "  Operand '%y' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "icmp_vector",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = icmp eq <2 x i32> zeroinitializer, zeroinitializer\n  ret i64 0\n}\n",
+    "opcode": "icmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'icmp' [21..30] role=55",
+      "  Type '<' [23..27]",
+      "  Operand 'zeroinitializer' [28..28] role=5",
+      "  Operand 'zeroinitializer' [30..30] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_false",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp false double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_oeq",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp oeq double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_ogt",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp ogt double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_oge",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp oge double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_olt",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp olt double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_ole",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp ole double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_one",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp one double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_ord",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp ord double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_ueq",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp ueq double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_ugt",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp ugt double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_uge",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp uge double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_ult",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp ult double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_ule",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp ule double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_une",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp une double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_uno",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp uno double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_true",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp true double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..26] role=56",
+      "  Type 'double' [23..23]",
+      "  Operand '1.0' [24..24] role=5",
+      "  Operand '2.0' [26..26] role=5"
+    ]
+  },
+  {
+    "name": "fcmp_fast",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fcmp fast oeq double 1.0, 2.0\n  ret i64 0\n}\n",
+    "opcode": "fcmp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fcmp' [21..27] role=56",
+      "  Type 'double' [24..24]",
+      "  Operand '1.0' [25..25] role=5",
+      "  Operand '2.0' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "alloca_type",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = alloca i32\n  store i32 1, ptr %r\n  ret i64 0\n}\n",
+    "opcode": "alloca",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'alloca' [21..22] role=34",
+      "  Type 'i32' [22..22]"
+    ]
+  },
+  {
+    "name": "alloca_count",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = alloca i32, i64 %x\n  ret i64 0\n}\n",
+    "opcode": "alloca",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'alloca' [21..25] role=34",
+      "  Type 'i32' [22..22]",
+      "  Operand '%x' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "alloca_align",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = alloca i8, align 16\n  ret i64 0\n}\n",
+    "opcode": "alloca",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'alloca' [21..22] role=34",
+      "  Type 'i8' [22..22]"
+    ]
+  },
+  {
+    "name": "alloca_addrspace",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = alloca i8, addrspace(1)\n  ret i64 0\n}\n",
+    "opcode": "alloca",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'alloca' [21..22] role=34",
+      "  Type 'i8' [22..22]"
+    ]
+  },
+  {
+    "name": "alloca_inalloca",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = alloca inalloca i32\n  ret i64 0\n}\n",
+    "opcode": "alloca",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'alloca' [21..23] role=34",
+      "  Type 'i32' [23..23]"
+    ]
+  },
+  {
+    "name": "alloca_count_align_addrspace",
+    "source": "define ptr addrspace(1) @f(i64 %n) {\nentry:\n  %r = alloca i32, i64 %n, align 8, addrspace(1)\n  ret ptr addrspace(1) %r\n}\n",
+    "opcode": "alloca",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'alloca' [16..20] role=34",
+      "  Type 'i32' [17..17]",
+      "  Operand '%n' [20..20] role=1"
+    ]
+  },
+  {
+    "name": "load",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = load i32, ptr %p\n  ret i64 0\n}\n",
+    "opcode": "load",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'load' [21..25] role=35",
+      "  Type 'i32' [22..22]",
+      "  Operand '%p' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "load_align",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = load i32, ptr %p, align 8\n  ret i64 0\n}\n",
+    "opcode": "load",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'load' [21..25] role=35",
+      "  Type 'i32' [22..22]",
+      "  Operand '%p' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "load_volatile",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = load volatile i32, ptr %p\n  ret i64 0\n}\n",
+    "opcode": "load",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'load' [21..26] role=35",
+      "  Type 'i32' [23..23]",
+      "  Operand '%p' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "load_atomic",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = load atomic i32, ptr %p acquire, align 4\n  ret i64 0\n}\n",
+    "opcode": "load",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'load' [21..26] role=35",
+      "  Type 'i32' [23..23]",
+      "  Operand '%p' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "load_atomic_syncscope",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = load atomic i32, ptr %p syncscope(\"agent\") seq_cst, align 4\n  ret i64 0\n}\n",
+    "opcode": "load",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'load' [21..26] role=35",
+      "  Type 'i32' [23..23]",
+      "  Operand '%p' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "store",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  store i32 %x, ptr %p\n  ret i64 0\n}\n",
+    "opcode": "store",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'store' [19..24] role=36",
+      "  Type 'i32' [20..20]",
+      "  Operand '%x' [21..21] role=1",
+      "  Operand '%p' [24..24] role=1"
+    ]
+  },
+  {
+    "name": "store_align",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  store i32 %x, ptr %p, align 8\n  ret i64 0\n}\n",
+    "opcode": "store",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'store' [19..24] role=36",
+      "  Type 'i32' [20..20]",
+      "  Operand '%x' [21..21] role=1",
+      "  Operand '%p' [24..24] role=1"
+    ]
+  },
+  {
+    "name": "store_volatile",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  store volatile i32 %x, ptr %p\n  ret i64 0\n}\n",
+    "opcode": "store",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'store' [19..25] role=36",
+      "  Type 'i32' [21..21]",
+      "  Operand '%x' [22..22] role=1",
+      "  Operand '%p' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "store_atomic",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  store atomic i32 %x, ptr %p release, align 4\n  ret i64 0\n}\n",
+    "opcode": "store",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'store' [19..25] role=36",
+      "  Type 'i32' [21..21]",
+      "  Operand '%x' [22..22] role=1",
+      "  Operand '%p' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "store_atomic_syncscope",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  store atomic i32 %x, ptr %p syncscope(\"agent\") seq_cst, align 4\n  ret i64 0\n}\n",
+    "opcode": "store",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'store' [19..25] role=36",
+      "  Type 'i32' [21..21]",
+      "  Operand '%x' [22..22] role=1",
+      "  Operand '%p' [25..25] role=1"
+    ]
+  },
+  {
+    "name": "load_metadata",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = load i32, ptr %p, !nontemporal !0\n  ret i64 0\n}\n!0 = !{i32 1}\n",
+    "opcode": "load",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'load' [21..28] role=35",
+      "  Type 'i32' [22..22]",
+      "  Operand '%p' [25..25] role=1",
+      "  Metadata '!nontemporal' [27..28] role=7"
+    ]
+  },
+  {
+    "name": "store_metadata",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  store i32 %x, ptr %p, !nontemporal !0\n  ret i64 0\n}\n!0 = !{i32 1}\n",
+    "opcode": "store",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'store' [19..27] role=36",
+      "  Type 'i32' [20..20]",
+      "  Operand '%x' [21..21] role=1",
+      "  Operand '%p' [24..24] role=1",
+      "  Metadata '!nontemporal' [26..27] role=7"
+    ]
+  },
+  {
+    "name": "fence_acquire",
+    "source": "define void @f() {\nentry:\n  fence acquire\n  ret void\n}\n",
+    "opcode": "fence",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fence' [8..8] role=37",
+      "  Type 'fence' [8..8]"
+    ]
+  },
+  {
+    "name": "fence_syncscope",
+    "source": "define void @f() {\nentry:\n  fence syncscope(\"agent\") seq_cst\n  ret void\n}\n",
+    "opcode": "fence",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fence' [8..8] role=37",
+      "  Type 'fence' [8..8]"
+    ]
+  },
+  {
+    "name": "cmpxchg",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = cmpxchg ptr %p, i64 0, i64 %x acq_rel monotonic\n  ret i64 0\n}\n",
+    "opcode": "cmpxchg",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'cmpxchg' [21..29] role=38",
+      "  Type 'ptr' [22..22]",
+      "  Operand '%p' [23..23] role=1",
+      "  Operand '0' [26..26] role=5",
+      "  Operand '%x' [29..29] role=1"
+    ]
+  },
+  {
+    "name": "cmpxchg_weak_volatile",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = cmpxchg weak volatile ptr %p, i64 0, i64 %x syncscope(\"agent\") seq_cst acquire, align 8\n  ret i64 0\n}\n",
+    "opcode": "cmpxchg",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'cmpxchg' [21..31] role=38",
+      "  Type 'ptr' [24..24]",
+      "  Operand '%p' [25..25] role=1",
+      "  Operand '0' [28..28] role=5",
+      "  Operand '%x' [31..31] role=1"
+    ]
+  },
+  {
+    "name": "atomicrmw_add",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw add ptr %p, i64 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_sub",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw sub ptr %p, i64 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_and",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw and ptr %p, i64 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_or",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw or ptr %p, i64 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_xor",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw xor ptr %p, i64 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_xchg",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw xchg ptr %p, i64 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_max",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw max ptr %p, i64 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_min",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw min ptr %p, i64 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_umax",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw umax ptr %p, i64 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_umin",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw umin ptr %p, i64 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_fadd",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw fadd ptr %p, double 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_fsub",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw fsub ptr %p, double 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_fmax",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw fmax ptr %p, double 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_fmin",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw fmin ptr %p, double 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_uinc_wrap",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw uinc_wrap ptr %p, i64 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_udec_wrap",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw udec_wrap ptr %p, i64 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_usub_cond",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw usub_cond ptr %p, i64 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_usub_sat",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw usub_sat ptr %p, i64 1 seq_cst\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..27] role=39",
+      "  Type 'ptr' [23..23]",
+      "  Operand '%p' [24..24] role=1",
+      "  Operand '1' [27..27] role=5"
+    ]
+  },
+  {
+    "name": "atomicrmw_flags",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = atomicrmw volatile add ptr %p, i64 1 syncscope(\"agent\") acq_rel, align 8\n  ret i64 0\n}\n",
+    "opcode": "atomicrmw",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'atomicrmw' [21..28] role=39",
+      "  Type 'ptr' [24..24]",
+      "  Operand '%p' [25..25] role=1",
+      "  Operand '1' [28..28] role=5"
+    ]
+  },
+  {
+    "name": "getelementptr",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = getelementptr i32, ptr %p, i64 %x\n  ret i64 0\n}\n",
+    "opcode": "getelementptr",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'getelementptr' [21..28] role=40",
+      "  Type 'i32' [22..22]",
+      "  Operand '%p' [25..25] role=1",
+      "  Operand '%x' [28..28] role=1"
+    ]
+  },
+  {
+    "name": "getelementptr_inbounds",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = getelementptr inbounds [4 x i32], ptr %p, i64 0, i64 %x\n  ret i64 0\n}\n",
+    "opcode": "getelementptr",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'getelementptr' [21..36] role=40",
+      "  Type '[' [23..27]",
+      "  Operand '%p' [30..30] role=1",
+      "  Operand '0' [33..33] role=5",
+      "  Operand '%x' [36..36] role=1"
+    ]
+  },
+  {
+    "name": "getelementptr_nuw_nsw",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = getelementptr nuw nsw i32, ptr %p, i64 %x\n  ret i64 0\n}\n",
+    "opcode": "getelementptr",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'getelementptr' [21..30] role=40",
+      "  Type 'i32' [24..24]",
+      "  Operand '%p' [27..27] role=1",
+      "  Operand '%x' [30..30] role=1"
+    ]
+  },
+  {
+    "name": "getelementptr_vector",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = getelementptr i32, <2 x ptr> zeroinitializer, <2 x i64> zeroinitializer\n  ret i64 0\n}\n",
+    "opcode": "getelementptr",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'getelementptr' [21..36] role=40",
+      "  Type 'i32' [22..22]",
+      "  Operand 'zeroinitializer' [29..29] role=5",
+      "  Operand 'zeroinitializer' [36..36] role=5"
+    ]
+  },
+  {
+    "name": "trunc",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = trunc i64 %x to i32\n  ret i64 0\n}\n",
+    "opcode": "trunc",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'trunc' [21..25] role=41",
+      "  Type 'i32' [25..25]",
+      "  Operand '%x' [23..23] role=1"
+    ]
+  },
+  {
+    "name": "zext",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = zext i32 %x to i64\n  ret i64 0\n}\n",
+    "opcode": "zext",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'zext' [21..25] role=42",
+      "  Type 'i64' [25..25]",
+      "  Operand '%x' [23..23] role=1"
+    ]
+  },
+  {
+    "name": "zext_nneg",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = zext nneg i32 %x to i64\n  ret i64 0\n}\n",
+    "opcode": "zext",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'zext' [21..26] role=42",
+      "  Type 'i64' [26..26]",
+      "  Operand '%x' [24..24] role=1"
+    ]
+  },
+  {
+    "name": "sext",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = sext i32 %x to i64\n  ret i64 0\n}\n",
+    "opcode": "sext",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'sext' [21..25] role=43",
+      "  Type 'i64' [25..25]",
+      "  Operand '%x' [23..23] role=1"
+    ]
+  },
+  {
+    "name": "fptrunc",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fptrunc double 1.0 to float\n  ret i64 0\n}\n",
+    "opcode": "fptrunc",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fptrunc' [21..25] role=44",
+      "  Type 'float' [25..25]",
+      "  Operand '1.0' [23..23] role=5"
+    ]
+  },
+  {
+    "name": "fpext",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fpext float 1.0 to double\n  ret i64 0\n}\n",
+    "opcode": "fpext",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fpext' [21..25] role=45",
+      "  Type 'double' [25..25]",
+      "  Operand '1.0' [23..23] role=5"
+    ]
+  },
+  {
+    "name": "fptoui",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fptoui double 1.0 to i64\n  ret i64 0\n}\n",
+    "opcode": "fptoui",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fptoui' [21..25] role=46",
+      "  Type 'i64' [25..25]",
+      "  Operand '1.0' [23..23] role=5"
+    ]
+  },
+  {
+    "name": "fptosi",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = fptosi double 1.0 to i64\n  ret i64 0\n}\n",
+    "opcode": "fptosi",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'fptosi' [21..25] role=47",
+      "  Type 'i64' [25..25]",
+      "  Operand '1.0' [23..23] role=5"
+    ]
+  },
+  {
+    "name": "uitofp",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = uitofp i64 %x to double\n  ret i64 0\n}\n",
+    "opcode": "uitofp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'uitofp' [21..25] role=48",
+      "  Type 'double' [25..25]",
+      "  Operand '%x' [23..23] role=1"
+    ]
+  },
+  {
+    "name": "sitofp",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = sitofp i64 %x to double\n  ret i64 0\n}\n",
+    "opcode": "sitofp",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'sitofp' [21..25] role=49",
+      "  Type 'double' [25..25]",
+      "  Operand '%x' [23..23] role=1"
+    ]
+  },
+  {
+    "name": "ptrtoint",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = ptrtoint ptr %p to i64\n  ret i64 0\n}\n",
+    "opcode": "ptrtoint",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'ptrtoint' [21..25] role=50",
+      "  Type 'i64' [25..25]",
+      "  Operand '%p' [23..23] role=1"
+    ]
+  },
+  {
+    "name": "ptrtoaddr",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = ptrtoaddr ptr %p to i64\n  ret i64 0\n}\n",
+    "opcode": "ptrtoaddr",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'ptrtoaddr' [21..25] role=51",
+      "  Type 'i64' [25..25]",
+      "  Operand '%p' [23..23] role=1"
+    ]
+  },
+  {
+    "name": "inttoptr",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = inttoptr i64 %x to ptr\n  ret i64 0\n}\n",
+    "opcode": "inttoptr",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'inttoptr' [21..25] role=52",
+      "  Type 'ptr' [25..25]",
+      "  Operand '%x' [23..23] role=1"
+    ]
+  },
+  {
+    "name": "bitcast",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = bitcast i64 %x to double\n  ret i64 0\n}\n",
+    "opcode": "bitcast",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'bitcast' [21..25] role=53",
+      "  Type 'double' [25..25]",
+      "  Operand '%x' [23..23] role=1"
+    ]
+  },
+  {
+    "name": "addrspacecast",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = addrspacecast ptr %p to ptr addrspace(1)\n  ret i64 0\n}\n",
+    "opcode": "addrspacecast",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'addrspacecast' [21..29] role=54",
+      "  Type 'ptr' [25..29]",
+      "  Operand '%p' [23..23] role=1"
+    ]
+  },
+  {
+    "name": "bitextract",
+    "source": "define i8 @f(b32 %x) {\nentry:\n  %r = bitextract i8, b32 %x, i32 8\n  ret i8 %r\n}\n",
+    "opcode": "bitextract",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'bitextract' [12..19] role=27",
+      "  Type 'i8' [13..13]",
+      "  Operand '%x' [16..16] role=1",
+      "  Operand '8' [19..19] role=5"
+    ]
+  },
+  {
+    "name": "bitinsert",
+    "source": "define b32 @f(b32 %x, i8 %y) {\nentry:\n  %r = bitinsert b32 %x, i8 %y, i32 8\n  ret b32 %r\n}\n",
+    "opcode": "bitinsert",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'bitinsert' [15..23] role=28",
+      "  Type 'b32' [16..16]",
+      "  Operand '%x' [17..17] role=1",
+      "  Operand '%y' [20..20] role=1",
+      "  Operand '8' [23..23] role=5"
+    ]
+  },
+  {
+    "name": "extractelement",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = extractelement <4 x i32> zeroinitializer, i32 %x\n  ret i64 0\n}\n",
+    "opcode": "extractelement",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'extractelement' [21..30] role=29",
+      "  Type '<' [22..26]",
+      "  Operand 'zeroinitializer' [27..27] role=5",
+      "  Operand '%x' [30..30] role=1"
+    ]
+  },
+  {
+    "name": "extractelement_variable",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = extractelement <4 x i32> zeroinitializer, i64 %y\n  ret i64 0\n}\n",
+    "opcode": "extractelement",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'extractelement' [21..30] role=29",
+      "  Type '<' [22..26]",
+      "  Operand 'zeroinitializer' [27..27] role=5",
+      "  Operand '%y' [30..30] role=1"
+    ]
+  },
+  {
+    "name": "insertelement",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = insertelement <4 x i32> zeroinitializer, i32 1, i32 1\n  ret i64 0\n}\n",
+    "opcode": "insertelement",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'insertelement' [21..33] role=30",
+      "  Type '<' [22..26]",
+      "  Operand 'zeroinitializer' [27..27] role=5",
+      "  Operand '1' [30..30] role=5",
+      "  Operand '1' [33..33] role=5"
+    ]
+  },
+  {
+    "name": "shufflevector",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = shufflevector <4 x i32> zeroinitializer, <4 x i32> zeroinitializer, <4 x i32> <i32 0, i32 1, i32 2, i32 3>\n  ret i64 0\n}\n",
+    "opcode": "shufflevector",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'shufflevector' [21..53] role=31",
+      "  Type '<' [22..26]",
+      "  Operand 'zeroinitializer' [27..27] role=5",
+      "  Operand 'zeroinitializer' [34..34] role=5",
+      "  Operand '<' [41..53] role=5"
+    ]
+  },
+  {
+    "name": "extractvalue",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = extractvalue { i32, { i64, i8 } } zeroinitializer, 1, 0\n  ret i64 0\n}\n",
+    "opcode": "extractvalue",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'extractvalue' [21..31] role=32",
+      "  Type '{' [22..30]",
+      "  Operand 'zeroinitializer' [31..31] role=5"
+    ]
+  },
+  {
+    "name": "insertvalue",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = insertvalue { i32, { i64, i8 } } zeroinitializer, i64 %x, 1, 0\n  ret i64 0\n}\n",
+    "opcode": "insertvalue",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'insertvalue' [21..34] role=33",
+      "  Type '{' [22..30]",
+      "  Operand 'zeroinitializer' [31..31] role=5",
+      "  Operand '%x' [34..34] role=1"
+    ]
+  },
+  {
+    "name": "phi",
+    "source": "define i64 @p(i1 %c) {\nentry:\n  br i1 %c, label %a, label %b\na:\n  br label %j\nb:\n  br label %j\nj:\n  %r = phi i64 [ 1, %a ], [ 2, %b ]\n  ret i64 %r\n}\n",
+    "opcode": "phi",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'phi' [33..44] role=57",
+      "  Type 'i64' [34..34]",
+      "  Operand '1' [36..36] role=5",
+      "  Operand '%a' [38..38] role=2",
+      "  Operand '2' [42..42] role=5",
+      "  Operand '%b' [44..44] role=2"
+    ]
+  },
+  {
+    "name": "phi_single",
+    "source": "define i64 @p() {\nentry:\n  br label %j\nj:\n  %r = phi i64 [ 1, %entry ]\n  ret i64 %r\n}\n",
+    "opcode": "phi",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'phi' [15..20] role=57",
+      "  Type 'i64' [16..16]",
+      "  Operand '1' [18..18] role=5",
+      "  Operand '%entry' [20..20] role=2"
+    ]
+  },
+  {
+    "name": "select",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = select i1 %c, i64 %x, i64 %y\n  ret i64 0\n}\n",
+    "opcode": "select",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'select' [21..29] role=58",
+      "  Type 'i1' [22..22]",
+      "  Operand '%c' [23..23] role=1",
+      "  Operand '%x' [26..26] role=1",
+      "  Operand '%y' [29..29] role=1"
+    ]
+  },
+  {
+    "name": "select_fast",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = select fast i1 %c, double 1.0, double 2.0\n  ret i64 0\n}\n",
+    "opcode": "select",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'select' [21..30] role=58",
+      "  Type 'i1' [23..23]",
+      "  Operand '%c' [24..24] role=1",
+      "  Operand '1.0' [27..27] role=5",
+      "  Operand '2.0' [30..30] role=5"
+    ]
+  },
+  {
+    "name": "freeze",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = freeze i64 %x\n  ret i64 0\n}\n",
+    "opcode": "freeze",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'freeze' [21..23] role=67",
+      "  Type 'i64' [22..22]",
+      "  Operand '%x' [23..23] role=1"
+    ]
+  },
+  {
+    "name": "va_arg",
+    "source": "define i32 @v(ptr %ap) {\nentry:\n  %r = va_arg ptr %ap, i32\n  ret i32 %r\n}\n",
+    "opcode": "va_arg",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'va_arg' [12..14] role=60",
+      "  Type 'ptr' [13..13]",
+      "  Operand '%ap' [14..14] role=1"
+    ]
+  },
+  {
+    "name": "call_direct",
+    "source": "declare void @callee(i32)\ndeclare i32 @ret()\ndeclare i32 @vararg(i32, ...)\ndefine i32 @c(i32 %x, ptr %fp) {\nentry:\n  call void @callee(i32 %x)\n  %a = call i32 @ret()\n  %b = call i32 (i32, ...) @vararg(i32 %x, i32 1)\n  %d = call i32 %fp(i32 %x)\n  %e = call noundef i32 @ret() nounwind\n  %f = call i32 @ret() [ \"deopt\"(i32 %x) ]\n  ret i32 %a\n}\n",
+    "opcode": "call",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'call' [32..37] role=59",
+      "  Type 'void' [33..33]",
+      "  Operand '@callee' [34..34] role=5",
+      "  Operand '%x' [37..37] role=1"
+    ]
+  },
+  {
+    "name": "call_indirect",
+    "source": "declare void @callee(i32)\ndeclare i32 @ret()\ndeclare i32 @vararg(i32, ...)\ndefine i32 @c(i32 %x, ptr %fp) {\nentry:\n  call void @callee(i32 %x)\n  %a = call i32 @ret()\n  %b = call i32 (i32, ...) @vararg(i32 %x, i32 1)\n  %d = call i32 %fp(i32 %x)\n  %e = call noundef i32 @ret() nounwind\n  %f = call i32 @ret() [ \"deopt\"(i32 %x) ]\n  ret i32 %a\n}\n",
+    "opcode": "call",
+    "occurrence": 3,
+    "tree": [
+      "InstructionSyntax 'call' [65..70] role=59",
+      "  Type 'i32' [66..66]",
+      "  Operand '%fp' [67..67] role=1",
+      "  Operand '%x' [70..70] role=1"
+    ]
+  },
+  {
+    "name": "call_vararg",
+    "source": "declare void @callee(i32)\ndeclare i32 @ret()\ndeclare i32 @vararg(i32, ...)\ndefine i32 @c(i32 %x, ptr %fp) {\nentry:\n  call void @callee(i32 %x)\n  %a = call i32 @ret()\n  %b = call i32 (i32, ...) @vararg(i32 %x, i32 1)\n  %d = call i32 %fp(i32 %x)\n  %e = call noundef i32 @ret() nounwind\n  %f = call i32 @ret() [ \"deopt\"(i32 %x) ]\n  ret i32 %a\n}\n",
+    "opcode": "call",
+    "occurrence": 2,
+    "tree": [
+      "InstructionSyntax 'call' [48..61] role=59",
+      "  Type 'i32' [49..50]",
+      "  Operand '@vararg' [55..55] role=5",
+      "  Operand '%x' [58..58] role=1",
+      "  Operand '1' [61..61] role=5"
+    ]
+  },
+  {
+    "name": "call_attributes",
+    "source": "declare void @callee(i32)\ndeclare i32 @ret()\ndeclare i32 @vararg(i32, ...)\ndefine i32 @c(i32 %x, ptr %fp) {\nentry:\n  call void @callee(i32 %x)\n  %a = call i32 @ret()\n  %b = call i32 (i32, ...) @vararg(i32 %x, i32 1)\n  %d = call i32 %fp(i32 %x)\n  %e = call noundef i32 @ret() nounwind\n  %f = call i32 @ret() [ \"deopt\"(i32 %x) ]\n  ret i32 %a\n}\n",
+    "opcode": "call",
+    "occurrence": 4,
+    "tree": [
+      "InstructionSyntax 'call' [74..80] role=59",
+      "  Type 'i32' [76..76]",
+      "  Operand '@ret' [77..77] role=5",
+      "  Attribute 'nounwind' [80..80] role=6",
+      "  Attribute 'noundef' [75..75] role=6"
+    ]
+  },
+  {
+    "name": "call_bundle",
+    "source": "declare void @callee(i32)\ndeclare i32 @ret()\ndeclare i32 @vararg(i32, ...)\ndefine i32 @c(i32 %x, ptr %fp) {\nentry:\n  call void @callee(i32 %x)\n  %a = call i32 @ret()\n  %b = call i32 (i32, ...) @vararg(i32 %x, i32 1)\n  %d = call i32 %fp(i32 %x)\n  %e = call noundef i32 @ret() nounwind\n  %f = call i32 @ret() [ \"deopt\"(i32 %x) ]\n  ret i32 %a\n}\n",
+    "opcode": "call",
+    "occurrence": 5,
+    "tree": [
+      "InstructionSyntax 'call' [83..93] role=59",
+      "  Type 'i32' [84..84]",
+      "  Operand '@ret' [85..85] role=5",
+      "  OperandBundle '\"deopt\"' [89..93] role=8"
+    ]
+  },
+  {
+    "name": "call_tail",
+    "source": "declare i32 @g(i32)\ndefine i32 @f(i32 %x) {\nentry:\n  %r = tail call i32 @g(i32 %x)\n  ret i32 %r\n}\n",
+    "opcode": "call",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'call' [19..24] role=59",
+      "  Type 'i32' [20..20]",
+      "  Operand '@g' [21..21] role=5",
+      "  Operand '%x' [24..24] role=1"
+    ]
+  },
+  {
+    "name": "call_fastcc",
+    "source": "declare fastcc i32 @g(i32)\ndefine fastcc i32 @f(i32 %x) {\nentry:\n  %r = call fastcc i32 @g(i32 %x)\n  ret i32 %r\n}\n",
+    "opcode": "call",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'call' [20..26] role=59",
+      "  Type 'i32' [22..22]",
+      "  Operand '@g' [23..23] role=5",
+      "  Operand '%x' [26..26] role=1"
+    ]
+  },
+  {
+    "name": "invoke",
+    "source": "declare i32 @maythrow()\ndeclare i32 @pers(...)\ndefine i32 @f(i32 %x) personality ptr @pers {\nentry:\n  %r = invoke i32 @maythrow() to label %ok unwind label %err\nok:\n  ret i32 %r\nerr:\n  %lp = landingpad { ptr, i32 } cleanup\n  resume { ptr, i32 } %lp\n}\n",
+    "opcode": "invoke",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'invoke' [26..36] role=4",
+      "  Type 'i32' [27..27]",
+      "  Operand '@maythrow' [28..28] role=5",
+      "  Operand '%ok' [33..33] role=2",
+      "  Operand '%err' [36..36] role=2"
+    ]
+  },
+  {
+    "name": "callbr_two",
+    "source": "define i32 @f() {\nentry:\n  callbr void asm sideeffect \"nop\", \"!i,!i\"() to label %fall [label %a, label %b]\nfall:\n  ret i32 0\na:\n  ret i32 1\nb:\n  ret i32 2\n}\n",
+    "opcode": "callbr",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'callbr' [8..25] role=5",
+      "  Type 'void' [9..9]",
+      "  Operand 'asm' [10..10] role=5",
+      "  Operand '%fall' [19..19] role=2",
+      "  Operand '%a' [22..22] role=2",
+      "  Operand '%b' [25..25] role=2"
+    ]
+  },
+  {
+    "name": "invoke_bundle",
+    "source": "declare i32 @g(i32)\ndeclare i32 @pers(...)\ndefine i32 @f(i32 %x) personality ptr @pers {\nentry:\n  %r = invoke i32 @g(i32 %x) [ \"deopt\"(i32 %x) ] to label %ok unwind label %err\nok:\n  ret i32 %r\nerr:\n  %lp = landingpad { ptr, i32 } cleanup\n  resume { ptr, i32 } %lp\n}\n",
+    "opcode": "invoke",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'invoke' [27..43] role=4",
+      "  Type 'i32' [28..28]",
+      "  Operand '@g' [29..29] role=5",
+      "  Operand '%x' [32..32] role=1",
+      "  Operand '%x' [38..38] role=2",
+      "  Operand '%ok' [43..43] role=2",
+      "  OperandBundle '\"deopt\"' [35..39] role=8"
+    ]
+  },
+  {
+    "name": "callbr",
+    "source": "define i32 @f() {\nentry:\n  callbr void asm sideeffect \"nop\", \"r,!i\"(i32 0) to label %fall [label %ind]\nfall:\n  ret i32 0\nind:\n  ret i32 0\n}\n",
+    "opcode": "callbr",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'callbr' [8..24] role=5",
+      "  Type 'void' [9..9]",
+      "  Operand 'asm' [10..10] role=5",
+      "  Operand '0' [17..17] role=5",
+      "  Operand '%fall' [21..21] role=2",
+      "  Operand '%ind' [24..24] role=2"
+    ]
+  },
+  {
+    "name": "resume",
+    "source": "declare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  resume { ptr, i32 } zeroinitializer\n}\n",
+    "opcode": "resume",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'resume' [17..23] role=6",
+      "  Type '{' [18..22]",
+      "  Operand 'zeroinitializer' [23..23] role=5"
+    ]
+  },
+  {
+    "name": "landingpad_cleanup",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %ok unwind label %err\nok:\n  ret void\nerr:\n  %lp = landingpad { ptr, i32 } cleanup\n  resume { ptr, i32 } %lp\n}\n",
+    "opcode": "landingpad",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'landingpad' [41..46] role=61",
+      "  Type '{' [42..46]"
+    ]
+  },
+  {
+    "name": "landingpad_catch",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %ok unwind label %err\nok:\n  ret void\nerr:\n  %lp = landingpad { ptr, i32 } catch ptr null\n  resume { ptr, i32 } %lp\n}\n",
+    "opcode": "landingpad",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'landingpad' [41..49] role=61",
+      "  Type '{' [42..46]",
+      "  Operand 'null' [49..49] role=5"
+    ]
+  },
+  {
+    "name": "landingpad_multi",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %ok unwind label %err\nok:\n  ret void\nerr:\n  %lp = landingpad { ptr, i32 } cleanup catch ptr null filter [1 x ptr] zeroinitializer\n  resume { ptr, i32 } %lp\n}\n",
+    "opcode": "landingpad",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'landingpad' [41..57] role=61",
+      "  Type '{' [42..46]",
+      "  Operand 'null' [50..50] role=5",
+      "  Operand 'zeroinitializer' [57..57] role=5"
+    ]
+  },
+  {
+    "name": "landingpad_filter",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %ok unwind label %err\nok:\n  ret void\nerr:\n  %lp = landingpad { ptr, i32 } filter [1 x ptr] zeroinitializer\n  resume { ptr, i32 } %lp\n}\n",
+    "opcode": "landingpad",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'landingpad' [41..53] role=61",
+      "  Type '{' [42..46]",
+      "  Operand 'zeroinitializer' [53..53] role=5"
+    ]
+  },
+  {
+    "name": "catchswitch_unwind_label",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %done unwind label %dispatch\ndispatch:\n  %cs = catchswitch within none [label %handler] unwind label %cleanup\nhandler:\n  %cp = catchpad within %cs [i32 1]\n  catchret from %cp to label %done\ncleanup:\n  %cl = cleanuppad within none []\n  cleanupret from %cl unwind to caller\ndone:\n  ret void\n}\n",
+    "opcode": "catchswitch",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'catchswitch' [37..46] role=66",
+      "  Type '%cs' [35..35]",
+      "  Operand '%handler' [42..42] role=2",
+      "  Operand '%cleanup' [46..46] role=2"
+    ]
+  },
+  {
+    "name": "catchswitch",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %done unwind label %dispatch\ndispatch:\n  %cs = catchswitch within none [label %handler] unwind to caller\nhandler:\n  %cp = catchpad within %cs [i32 1]\n  catchret from %cp to label %done\ndone:\n  ret void\n}\n",
+    "opcode": "catchswitch",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'catchswitch' [37..42] role=66",
+      "  Type '%cs' [35..35]",
+      "  Operand '%handler' [42..42] role=2"
+    ]
+  },
+  {
+    "name": "catchpad",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %done unwind label %dispatch\ndispatch:\n  %cs = catchswitch within none [label %handler] unwind to caller\nhandler:\n  %cp = catchpad within %cs [i32 1, ptr null]\n  catchret from %cp to label %done\ndone:\n  ret void\n}\n",
+    "opcode": "catchpad",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'catchpad' [51..59] role=62",
+      "  Type 'i32' [55..55]",
+      "  Operand '%cs' [53..53] role=1",
+      "  Operand '1' [56..56] role=5",
+      "  Operand 'null' [59..59] role=5"
+    ]
+  },
+  {
+    "name": "cleanuppad",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %done unwind label %cleanup\ncleanup:\n  %cp = cleanuppad within none [i32 1]\n  cleanupret from %cp unwind to caller\ndone:\n  ret void\n}\n",
+    "opcode": "cleanuppad",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'cleanuppad' [37..42] role=63",
+      "  Type 'i32' [41..41]",
+      "  Operand '1' [42..42] role=5"
+    ]
+  },
+  {
+    "name": "cleanupret_caller",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %done unwind label %cleanup\ncleanup:\n  %cp = cleanuppad within none []\n  cleanupret from %cp unwind to caller\ndone:\n  ret void\n}\n",
+    "opcode": "cleanupret",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'cleanupret' [42..44] role=64",
+      "  Type 'cleanupret' [42..42]",
+      "  Operand '%cp' [44..44] role=1"
+    ]
+  },
+  {
+    "name": "cleanupret_label",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %done unwind label %cleanup\ncleanup:\n  %cp = cleanuppad within none []\n  cleanupret from %cp unwind label %done\ndone:\n  ret void\n}\n",
+    "opcode": "cleanupret",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'cleanupret' [42..47] role=64",
+      "  Type 'cleanupret' [42..42]",
+      "  Operand '%cp' [44..44] role=1",
+      "  Operand '%done' [47..47] role=2"
+    ]
+  },
+  {
+    "name": "catchret",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %done unwind label %dispatch\ndispatch:\n  %cs = catchswitch within none [label %handler] unwind to caller\nhandler:\n  %cp = catchpad within %cs [i32 1]\n  catchret from %cp to label %done\ndone:\n  ret void\n}\n",
+    "opcode": "catchret",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'catchret' [58..63] role=65",
+      "  Type 'catchret' [58..58]",
+      "  Operand '%cp' [60..60] role=1",
+      "  Operand '%done' [63..63] role=2"
+    ]
+  },
+  {
+    "name": "invalid_opcode",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = frobnicate i64 %x\n  ret i64 0\n}\n",
+    "error": "unsupported: instruction"
+  },
+  {
+    "name": "invalid_add_missing_operand",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = add i64 %x\n  ret i64 0\n}\n",
+    "error": "expected"
+  },
+  {
+    "name": "invalid_icmp_predicate",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = icmp nope i64 %x, %y\n  ret i64 0\n}\n",
+    "error": ""
+  },
+  {
+    "name": "invalid_br_target",
+    "source": "define void @f() {\nentry:\n  br label %missing\n}\n",
+    "error": "use of undeclared symbol 'missing'"
+  },
+  {
+    "name": "invalid_switch_default",
+    "source": "define void @f(i32 %x) {\nentry:\n  switch i32 %x [ i32 1, label %a ]\na:\n  ret void\n}\n",
+    "error": ""
+  },
+  {
+    "name": "invalid_phi",
+    "source": "define i64 @f() {\nentry:\n  %r = phi i64 [ 1, %entry ]\n  ret i64 %r\n}\n",
+    "error": ""
+  },
+  {
+    "name": "invalid_alloca_count",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = alloca i32, double 1.0\n  ret i64 0\n}\n",
+    "error": ""
+  },
+  {
+    "name": "invalid_load",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = load i32 i32 %x\n  ret i64 0\n}\n",
+    "error": ""
+  },
+  {
+    "name": "invalid_store",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  store i32\n  ret i64 0\n}\n",
+    "error": ""
+  },
+  {
+    "name": "invalid_call",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = call i64 1\n  ret i64 0\n}\n",
+    "error": ""
+  },
+  {
+    "name": "invalid_va_arg",
+    "source": "define i32 @f(ptr %ap) {\nentry:\n  %r = va_arg ptr %ap\n  ret i32 %r\n}\n",
+    "error": ""
+  },
+  {
+    "name": "invalid_landingpad",
+    "source": "define void @f() {\nentry:\n  %lp = landingpad { ptr, i32 }\n  ret void\n}\n",
+    "error": ""
+  },
+  {
+    "name": "invalid_use_before_def",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = add i64 %missing, 1\n  ret i64 0\n}\n",
+    "error": "use of undeclared symbol 'missing'"
+  },
+  {
+    "name": "invalid_missing_terminator",
+    "source": "define void @f() {\nentry:\n  %r = add i64 1, 2\n}\n",
+    "error": ""
+  },
+  {
+    "name": "invalid_terminator_not_last",
+    "source": "define void @f() {\nentry:\n  ret void\n  %r = add i64 1, 2\n}\n",
+    "error": ""
+  }
+]

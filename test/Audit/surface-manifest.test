@@ -1,0 +1,1 @@
+; RUN: %python %S/run_surface_manifest.py --pllvm %pllvm --llvm-as %llvm-as --manifest %S/surface-manifest.json

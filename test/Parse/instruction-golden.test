@@ -1,0 +1,1 @@
+; RUN: %python %S/run_tree_manifest.py --pllvm %pllvm --manifest %S/instruction-golden-manifest.json

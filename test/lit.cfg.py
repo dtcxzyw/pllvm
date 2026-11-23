@@ -1,4 +1,5 @@
 import os
+import sys
 
 import lit.formats
 import lit.util
@@ -10,6 +11,7 @@ config.excludes = ["Inputs"]
 config.test_source_root = os.path.dirname(__file__)
 config.test_exec_root = os.path.join(config.pllvm_obj_root, "test")
 config.substitutions.append(("%pllvm", config.pllvm_tool))
+config.substitutions.append(("%python", sys.executable))
 config.substitutions.append(("%clang", config.pllvm_clang))
 config.substitutions.append(("%FileCheck", config.pllvm_filecheck))
 config.substitutions.append(("%target_triple", config.pllvm_target_triple))
