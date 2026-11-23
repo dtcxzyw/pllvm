@@ -3,6 +3,8 @@
 #include "pllvm/IR/Builder.h"
 #include "pllvm/IR/BuilderABI.h"
 
+#include "pllvm/Syntax/TokenKinds.h"
+
 #include "llvm/IR/InstrTypes.h"
 
 #include "gtest/gtest.h"
@@ -325,4 +327,87 @@ TEST(JIT, CallsBuilderFromJITCode) {
     return;
   }
   EXPECT_EQ(*value, 1);
+}
+
+TEST(JIT, ExecutesMetaValueAbi) {
+  JITContext state;
+  ASSERT_NE(state.JIT, nullptr);
+  builder::Builder &builder = *state.Builder;
+  builder::Handle i64 = builder.integerType(64);
+  builder::Handle boxType = builder.functionType(i64, {i64});
+  builder::Handle noArgType = builder.functionType(i64, {});
+  builder::Handle box = builder.function(boxType, "pllvm.meta.value_integer");
+  builder::Handle query =
+      builder.function(boxType, "pllvm.meta.value_integer_data");
+  builder::Handle function = builder.function(noArgType, "boxed");
+  builder::Handle block = builder.block(function, "entry");
+  builder::Handle fortyTwo = builder.constantInteger(i64, 42);
+  builder::Handle handle = builder.call(block, box, {fortyTwo});
+  builder::Handle result = builder.call(block, query, {handle});
+  builder.ret(block, result);
+  std::string error;
+  ASSERT_TRUE(builder.verify(error)) << error;
+  ASSERT_FALSE(state.JIT->addModule(builder.takeModule()));
+  auto value = state.JIT->callInt("boxed", {});
+  if (!value) {
+    ADD_FAILURE() << llvm::toString(value.takeError());
+    return;
+  }
+  EXPECT_EQ(*value, 42);
+}
+
+TEST(JIT, ExecutesMetaStringAndQuoteAbi) {
+  JITContext state;
+  ASSERT_NE(state.JIT, nullptr);
+  builder::Builder &builder = *state.Builder;
+  builder::Handle i8 = builder.integerType(8);
+  builder::Handle i64 = builder.integerType(64);
+  builder::Handle arrayType = builder.arrayType(i8, 4);
+  builder::Handle text = builder.global(arrayType, "text");
+  ASSERT_NE(text, builder::InvalidHandle);
+  builder::Handle initializer = builder.constantString(arrayType, "test");
+  ASSERT_TRUE(builder.setGlobalInitializer(text, initializer));
+
+  builder::Handle stringType =
+      builder.functionType(i64, {builder.pointerType(), i64});
+  builder::Handle makeString =
+      builder.function(stringType, "pllvm.meta.value_string");
+  builder::Handle lengthType = builder.functionType(i64, {i64});
+  builder::Handle textLength =
+      builder.function(lengthType, "pllvm.meta.value_text_length");
+  builder::Handle function = builder.function(lengthType, "string_length");
+  builder::Handle block = builder.block(function, "entry");
+  builder::Handle four = builder.constantInteger(i64, 4);
+  builder::Handle value = builder.call(block, makeString, {text, four});
+  builder::Handle length = builder.call(block, textLength, {value});
+  builder.ret(block, length);
+
+  builder::Handle quoteBegin =
+      builder.function(builder.functionType(i64, {}), "pllvm.meta.quote_begin");
+  builder::Handle appendType =
+      builder.functionType(i64, {i64, i64, builder.pointerType(), i64, i64});
+  builder::Handle quoteAppend =
+      builder.function(appendType, "pllvm.meta.quote_append");
+  builder::Handle quoteSize =
+      builder.function(lengthType, "pllvm.meta.quote_size");
+  builder::Handle appendFunction = builder.function(lengthType, "append_quote");
+  builder::Handle appendBlock = builder.block(appendFunction, "entry");
+  builder::Handle quote = builder.call(appendBlock, quoteBegin, {});
+  builder::Handle kind = builder.constantInteger(
+      i64, static_cast<uint64_t>(TokenKind::Identifier));
+  builder::Handle three = builder.constantInteger(i64, 3);
+  builder::Handle zero = builder.constantInteger(i64, 0);
+  builder.call(appendBlock, quoteAppend, {quote, kind, text, three, zero});
+  builder::Handle size = builder.call(appendBlock, quoteSize, {quote});
+  builder.ret(appendBlock, size);
+
+  std::string error;
+  ASSERT_TRUE(builder.verify(error)) << error;
+  ASSERT_FALSE(state.JIT->addModule(builder.takeModule()));
+  auto stringLength = state.JIT->callInt("string_length", {});
+  ASSERT_TRUE(static_cast<bool>(stringLength));
+  EXPECT_EQ(*stringLength, 4);
+  auto quoteLength = state.JIT->callInt("append_quote", {});
+  ASSERT_TRUE(static_cast<bool>(quoteLength));
+  EXPECT_EQ(*quoteLength, 1);
 }

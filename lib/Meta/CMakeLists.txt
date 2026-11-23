@@ -15,7 +15,8 @@ add_library(pllvmMeta STATIC
   Engine.cpp
   Interpreter.cpp
   JIT.cpp
-  MetaPackage.cpp)
+  MetaPackage.cpp
+  ValueABI.cpp)
 add_dependencies(pllvmMeta pllvmMetaSource)
 target_include_directories(pllvmMeta PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_include_directories(pllvmMeta PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

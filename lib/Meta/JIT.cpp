@@ -3,6 +3,7 @@
 
 #include "pllvm/IR/Builder.h"
 #include "pllvm/IR/BuilderABI.h"
+#include "pllvm/Meta/ValueABI.h"
 
 #include "llvm/ExecutionEngine/Orc/AbsoluteSymbols.h"
 #include "llvm/ExecutionEngine/Orc/Core.h"
@@ -271,6 +272,47 @@ void registerBuilderSymbols(llvm::orc::LLJIT &jit) {
           &pllvm_builder_add_operand_bundle);
   addBoth("pllvm.error", "pllvm_error", &pllvm_error);
   addBoth("pllvm.verify_module", "pllvm_verify_module", &pllvm_verify_module);
+
+  addBoth("pllvm.value_integer", "pllvm_meta_value_integer",
+          &pllvm_meta_value_integer);
+  addBoth("pllvm.value_float", "pllvm_meta_value_float",
+          &pllvm_meta_value_float);
+  addBoth("pllvm.value_string", "pllvm_meta_value_string",
+          &pllvm_meta_value_string);
+  addBoth("pllvm.value_symbol", "pllvm_meta_value_symbol",
+          &pllvm_meta_value_symbol);
+  addBoth("pllvm.value_list", "pllvm_meta_value_list", &pllvm_meta_value_list);
+  addBoth("pllvm.value_aggregate", "pllvm_meta_value_aggregate",
+          &pllvm_meta_value_aggregate);
+  addBoth("pllvm.value_handle", "pllvm_meta_value_handle",
+          &pllvm_meta_value_handle);
+  addBoth("pllvm.value_type", "pllvm_meta_value_type", &pllvm_meta_value_type);
+  addBoth("pllvm.value_code", "pllvm_meta_value_code", &pllvm_meta_value_code);
+  addBoth("pllvm.value_kind", "pllvm_meta_value_kind", &pllvm_meta_value_kind);
+  addBoth("pllvm.value_integer_data", "pllvm_meta_value_integer_data",
+          &pllvm_meta_value_integer_data);
+  addBoth("pllvm.value_float_data", "pllvm_meta_value_float_data",
+          &pllvm_meta_value_float_data);
+  addBoth("pllvm.value_text_data", "pllvm_meta_value_text_data",
+          &pllvm_meta_value_text_data);
+  addBoth("pllvm.value_text_length", "pllvm_meta_value_text_length",
+          &pllvm_meta_value_text_length);
+  addBoth("pllvm.value_element_count", "pllvm_meta_value_element_count",
+          &pllvm_meta_value_element_count);
+  addBoth("pllvm.value_element", "pllvm_meta_value_element",
+          &pllvm_meta_value_element);
+  addBoth("pllvm.quote_begin", "pllvm_meta_quote_begin",
+          &pllvm_meta_quote_begin);
+  addBoth("pllvm.quote_append", "pllvm_meta_quote_append",
+          &pllvm_meta_quote_append);
+  addBoth("pllvm.quote_splice", "pllvm_meta_quote_splice",
+          &pllvm_meta_quote_splice);
+  addBoth("pllvm.quote_merge", "pllvm_meta_quote_merge",
+          &pllvm_meta_quote_merge);
+  addBoth("pllvm.quote_finish", "pllvm_meta_quote_finish",
+          &pllvm_meta_quote_finish);
+  addBoth("pllvm.quote_size", "pllvm_meta_quote_size", &pllvm_meta_quote_size);
+  addBoth("pllvm.quote_text", "pllvm_meta_quote_text", &pllvm_meta_quote_text);
 
   addBoth("pllvm.type_kind", "pllvm_type_kind", &pllvm_type_kind);
   addBoth("pllvm.type_size", "pllvm_type_size", &pllvm_type_size);
