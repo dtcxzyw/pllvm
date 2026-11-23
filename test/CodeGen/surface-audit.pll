@@ -1,0 +1,74 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+$audit = comdat any
+
+@g = global i32 1
+@alias = alias i32, ptr @g
+@tls = thread_local global i32 0
+@spaced = addrspace(1) global i32 0
+@placed = global i32 0, section ".data.audit", align 16, comdat($audit)
+@array = global [3 x i32] [i32 1, i32 2, i32 3]
+@record = global { i32, i64 } { i32 1, i64 2 }
+@vector = global <2 x i32> <i32 1, i32 2>
+@packed = global <{ i8, i16 }> <{ i8 1, i16 2 }>
+@string = global [4 x i8] c"abc\00"
+@float_value = global double 1.5
+@null_value = global ptr null
+@undef_value = global i32 undef
+@poison_value = global i32 poison
+@zero_value = global [4 x i8] zeroinitializer
+@bool_value = global i1 true
+@function_value = global ptr @f
+@block_value = global ptr blockaddress(@f, %other)
+
+module asm "nop"
+
+attributes #0 = { nounwind }
+
+!named = !{!0}
+!0 = !{i32 1}
+!llvm.module.flags = !{!1}
+!1 = !{i32 2, !"Debug Info Version", i32 3}
+
+define void @f() #0 {
+entry:
+  br label %other
+other:
+  ret void
+}
+
+define ptr @resolver() {
+entry:
+  ret ptr @f
+}
+@ifunc = ifunc i32 (), ptr @resolver
+
+; CHECK-DAG: $audit = comdat any
+; CHECK-DAG: @g = global i32 1
+; CHECK-DAG: @alias = alias i32, ptr @g
+; CHECK-DAG: @tls = thread_local global i32 0
+; CHECK-DAG: @spaced = addrspace(1) global i32 0
+; CHECK-DAG: @placed = global i32 0, section ".data.audit", comdat($audit), align 16
+; CHECK-DAG: @array = global [3 x i32] [i32 1, i32 2, i32 3]
+; CHECK-DAG: @record = global { i32, i64 } { i32 1, i64 2 }
+; CHECK-DAG: @vector = global <2 x i32> <i32 1, i32 2>
+; CHECK-DAG: @packed = global <{ i8, i16 }> <{ i8 1, i16 2 }>
+; CHECK-DAG: @string = global [4 x i8] c"abc\00"
+; CHECK-DAG: @float_value = global double 1.500000e+00
+; CHECK-DAG: @null_value = global ptr null
+; CHECK-DAG: @undef_value = global i32 undef
+; CHECK-DAG: @poison_value = global i32 poison
+; CHECK-DAG: @zero_value = global [4 x i8] zeroinitializer
+; CHECK-DAG: @bool_value = global i1 true
+; CHECK-DAG: @function_value = global ptr @f
+; CHECK-DAG: @block_value = global ptr blockaddress(@f, %other)
+; CHECK-DAG: module asm
+; CHECK-DAG: "nop"
+; CHECK-DAG: attributes #0 = { nounwind }
+; CHECK-DAG: !named = !{!0}
+; CHECK-DAG: !0 = !{i32 1}
+; CHECK-DAG: !llvm.module.flags = !{!1}
+; CHECK-DAG: !1 = !{i32 2, !"Debug Info Version", i32 3}
+; CHECK-DAG: define void @f() #0
+; CHECK-DAG: @ifunc = ifunc i32 (), ptr @resolver

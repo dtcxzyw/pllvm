@@ -11,6 +11,7 @@
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/GlobalAlias.h"
+#include "llvm/IR/GlobalIFunc.h"
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InlineAsm.h"
@@ -1292,7 +1293,9 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
     auto *variable = new llvm::GlobalVariable(
         *Out, type, global.IsConstant, toLLVMLinkage(global.Link), nullptr,
         Sem.Names.get(global.Name), nullptr,
-        llvm::GlobalVariable::NotThreadLocal, global.AddressSpace);
+        global.IsThreadLocal ? llvm::GlobalVariable::GeneralDynamicTLSModel
+                             : llvm::GlobalVariable::NotThreadLocal,
+        global.AddressSpace);
     variable->setVisibility(toLLVMVisibility(global.Vis));
     if (!global.Attributes.empty()) {
       llvm::AttributeSet set = getAttributeSet(global.Attributes);
@@ -1323,10 +1326,14 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
   }
 
   for (const semir::Alias &alias : Sem.Aliases) {
-    llvm::Constant *aliasee = getConstant(
-        Sem.Constants.addSimple(semir::ConstantKind::Null, alias.Type));
-    (void)aliasee;
     llvm::Value *value = getValue(alias.Aliasee);
+    if (alias.IsIFunc) {
+      if (auto *resolver = llvm::dyn_cast_or_null<llvm::Constant>(value))
+        llvm::GlobalIFunc::create(
+            getType(alias.Type), 0, toLLVMLinkage(alias.Link),
+            Sem.Names.get(alias.Name), resolver, Out.get());
+      continue;
+    }
     if (auto *globalValue = llvm::dyn_cast_or_null<llvm::GlobalValue>(value))
       llvm::GlobalAlias::create(
           getType(alias.Type), 0, toLLVMLinkage(alias.Link),

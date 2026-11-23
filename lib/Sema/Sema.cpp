@@ -2752,16 +2752,16 @@ void Sema::Impl::parseGlobal(NodeId node) {
     alias.Aliasee = aliasee;
     alias.Link = linkage;
     alias.Vis = visibility;
+    alias.IsIFunc = isIFunc;
     semir::AliasId aliasId(static_cast<uint32_t>(Module.Aliases.size()));
     Module.Aliases.push_back(alias);
-    if (isIFunc) {
-      // ifuncs have the same surface form; codegen treats them as aliases.
-    }
     (void)aliasId;
     return;
   }
 
+  bool isThreadLocal = false;
   while (cursor.atKeyword("thread_local")) {
+    isThreadLocal = true;
     cursor.advance();
     if (cursor.at(TokenKind::LParen)) {
       unsigned depth = 0;
@@ -2778,9 +2778,15 @@ void Sema::Impl::parseGlobal(NodeId node) {
          cursor.atKeyword("local_unnamed_addr"))
     cursor.advance();
 
+  unsigned addressSpace = 0;
   if (cursor.atKeyword("addrspace")) {
     cursor.advance();
     expect(cursor, TokenKind::LParen, "(");
+    if (cursor.at(TokenKind::Integer)) {
+      uint64_t value = 0;
+      cursor.spelling().getAsInteger(10, value);
+      addressSpace = static_cast<unsigned>(value);
+    }
     cursor.advance();
     expect(cursor, TokenKind::RParen, ")");
   }
@@ -2828,6 +2834,8 @@ void Sema::Impl::parseGlobal(NodeId node) {
   global.Vis = visibility;
   global.IsConstant = isConstant;
   global.IsDeclaration = isDeclaration;
+  global.IsThreadLocal = isThreadLocal;
+  global.AddressSpace = addressSpace;
 
   while (!cursor.atEnd()) {
     if (cursor.at(TokenKind::AttrGroup) || cursor.at(TokenKind::String) ||
@@ -6535,6 +6543,7 @@ Sema::Impl::parseAggregateConstant(semir::TypeId expected, Cursor &cursor,
     packed = true;
     cursor.advance(2);
     opener = TokenKind::LBrace;
+    closer = TokenKind::RBrace;
   } else {
     cursor.advance();
   }
@@ -6574,7 +6583,12 @@ Sema::Impl::parseAggregateConstant(semir::TypeId expected, Cursor &cursor,
     if (!cursor.consume(TokenKind::Comma))
       break;
   }
-  expect(cursor, closer, closer == TokenKind::RBracket ? "]" : "}");
+  expect(cursor, closer,
+         closer == TokenKind::RBracket ? "]"
+         : closer == TokenKind::RBrace ? "}"
+                                       : ">");
+  if (packed)
+    expect(cursor, TokenKind::Greater, ">");
 
   semir::TypeId resultType = expected;
   if (Module.Types.get(expected).Kind != semir::TypeKind::Array &&

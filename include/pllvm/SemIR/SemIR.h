@@ -317,6 +317,7 @@ struct Global {
   Visibility Vis = Visibility::Default;
   bool IsConstant = false;
   bool IsDeclaration = false;
+  bool IsThreadLocal = false;
   bool HasCExport = false;
   NameId CExportName;
   uint32_t Alignment = 0;
@@ -332,6 +333,7 @@ struct Alias {
   ValueId Aliasee;
   Linkage Link = Linkage::External;
   Visibility Vis = Visibility::Default;
+  bool IsIFunc = false;
 };
 
 struct Comdat {
