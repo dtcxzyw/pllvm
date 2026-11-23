@@ -38,6 +38,8 @@ Expansion rules:
   code-splice arguments that carry template IDs, and concatenates multiple
   template sections through `MacroInsertion`. The main parser splices the
   trees instead of reparsing generated quote tokens.
+- Multiple quote expressions executed by one macro or meta function accumulate
+  in execution order and are concatenated before insertion.
 - Its result replaces the invocation before type checking.
 - Names introduced by the quote are fresh at every evaluation.
 - Bindings inside a spliced `code` value keep their original identity; splicing
