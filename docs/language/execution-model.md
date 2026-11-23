@@ -16,7 +16,7 @@ Programs are compiled ahead of time. The frontend builds an in-memory LLVM
 module; clang generates object code, assembles, and links. There is no runtime
 JIT and no interpreter in the deployment model.
 
-Compile-time meta code may be JIT-compiled inside the compiler, but that is an
+Compile-time meta code is JIT-compiled inside the compiler, but that is an
 implementation detail. Meta execution is erased before the runtime program is
 produced and does not change the runtime semantics of generated code.
 

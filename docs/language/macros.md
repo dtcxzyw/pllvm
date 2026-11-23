@@ -30,6 +30,9 @@ entry:
 Expansion rules:
 
 - The macro body is JIT-compiled and executed during the macro-expansion phase.
+- Quote evaluation builds a code fragment through the quote builder ABI; the
+  expander materializes splices, applies fresh names, and parses the expanded
+  source before type checking.
 - Its result replaces the invocation before type checking.
 - Names introduced by the quote are fresh at every evaluation.
 - Bindings inside a spliced `code` value keep their original identity; splicing

@@ -85,14 +85,15 @@ Builder interfaces live in `pllvmIR`, so `pllvmMeta` does not depend on
 
 ## Meta execution and builder ABI
 
-Eligible pure meta functions are lowered to LLVM IR and executed with LLVM ORC
-`LLJIT`; the interpreter in `pllvmMeta` evaluates the rest with
-arbitrary-precision integers, control flow, calls, memoization, and cycle
-diagnostics.
-The JIT registers the `pllvmIR` builder C ABI on its main JITDylib. Handles are
-opaque 64-bit values; strings cross the boundary as pointer plus length and
-handle lists as pointer plus count. Builder calls use the current builder,
-which also backs `@pllvm.current_module` and `@pllvm.verify_module`.
+All meta code is compiled to LLVM IR and executed with LLVM ORC `LLJIT` through
+`meta::JITExecutor`. Values cross the boundary as boxed meta-value handles;
+strings expose pointer plus length, lists pointer plus count, and compiler
+objects use opaque handles. Host helpers dispatch arithmetic, aggregates,
+quotes, runtime calls, and builder intrinsics. The interpreter is retained only
+as an internal reference implementation and is not on the production path.
+The JIT registers the `pllvmIR` builder C ABI on its main JITDylib. Builder
+calls use the current builder, which also backs `@pllvm.current_module` and
+`@pllvm.verify_module`.
 
 Module interfaces are emitted in a versioned `pllvm-interface 2` format that
 records the module path, target, configuration, visible functions, globals, and
@@ -101,11 +102,18 @@ file.
 
 ## Meta execution
 
-Meta code is JIT-compiled with LLVM ORC and runs in the compiler process with
-the same LLVM IR semantics as runtime code. Builder intrinsics are declared as
-`@pllvm.*` external functions; the JIT resolves them to C++ functions taking
-opaque handles. Strings cross the boundary as pointer plus length, arrays as
-pointer plus count. No runtime library is involved.
+Meta code is JIT-compiled with LLVM ORC and runs in the compiler process.
+Builder intrinsics are declared as `@pllvm.*` external functions; the JIT
+resolves them to C++ functions taking opaque handles. Strings cross the
+boundary as pointer plus length, arrays as pointer plus count. No runtime
+library is involved.
+
+Hygienic macro bodies and procedural macros share the JIT executor. Quotes
+construct code fragments through the quote builder ABI; the hygienic expander
+materializes splices, applies fresh names, and parses the expanded source before
+Sema. Procedural macros run in their post-check phase and construct IR directly
+through the builder. The lowered module is verified after procedural macro
+execution.
 
 Every compilation unit owns one `LLVMContext` and one `Module`. Handles are
 compiler-owned and stable until the object is erased. Erasing an object
