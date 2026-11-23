@@ -1,0 +1,10 @@
+; RUN: %pllvm --target-cpu x86-64-v2 --target-features +avx2,-avx512f --tune-cpu generic --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: "target-cpu"="x86-64-v2"
+; CHECK: "target-features"="+avx2,-avx512f"
+; CHECK: "tune-cpu"="generic"
+
+define i32 @f(i32 %x) {
+entry:
+  ret i32 %x
+}

@@ -1,0 +1,8 @@
+; RUN: %pllvm --emit-interface %t.plli --emit-obj %s -o %t.o
+; RUN: %FileCheck %s --input-file=%t.plli
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --check-prefix=IR --input-file=%t.ll
+; CHECK: spirv.Image
+; IR: target("spirv.Image", i32, 1)
+
+@image = global target("spirv.Image", i32, 1) zeroinitializer
