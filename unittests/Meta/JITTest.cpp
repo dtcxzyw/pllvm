@@ -3,6 +3,8 @@
 #include "pllvm/IR/Builder.h"
 #include "pllvm/IR/BuilderABI.h"
 
+#include "llvm/IR/InstrTypes.h"
+
 #include "gtest/gtest.h"
 
 using namespace pllvm;
@@ -175,4 +177,152 @@ TEST(JIT, MetaBuilderAliasesAreCallable) {
     return;
   }
   EXPECT_EQ(*result, 1);
+}
+
+TEST(JIT, ExecutesSSAAndPhiNodes) {
+  JITContext state;
+  ASSERT_NE(state.JIT, nullptr);
+  builder::Builder &builder = *state.Builder;
+  builder::Handle i64 = builder.integerType(64);
+  builder::Handle type = builder.functionType(i64, {i64});
+  builder::Handle function = builder.function(type, "ssa_phi");
+  builder::Handle entry = builder.block(function, "entry");
+  builder::Handle loop = builder.block(function, "loop");
+  builder::Handle done = builder.block(function, "done");
+  builder::Handle argument = builder.parameter(entry, i64, "x");
+  builder::Handle zero = builder.constantInteger(i64, 0);
+  builder::Handle condition =
+      builder.icmp(llvm::CmpInst::ICMP_SGT, entry, argument, zero);
+  builder.condBr(entry, condition, loop, done);
+  builder::Handle one = builder.constantInteger(i64, 1);
+  builder::Handle initial = builder.constantInteger(i64, 0);
+  builder::Handle phi = builder.phi(loop, i64, {argument, zero}, {entry, loop});
+  builder::Handle sum = builder.add(loop, phi, one);
+  builder::Handle more =
+      builder.icmp(llvm::CmpInst::ICMP_SLT, loop, sum, argument);
+  builder.condBr(loop, more, loop, done);
+  builder::Handle result =
+      builder.phi(done, i64, {initial, sum}, {entry, loop});
+  builder.ret(done, result);
+  std::string error;
+  ASSERT_TRUE(builder.verify(error)) << error;
+  ASSERT_FALSE(state.JIT->addModule(builder.takeModule()));
+  auto value = state.JIT->callInt("ssa_phi", {5});
+  if (!value) {
+    ADD_FAILURE() << llvm::toString(value.takeError());
+    return;
+  }
+  EXPECT_EQ(*value, 6);
+}
+
+TEST(JIT, ExecutesAggregateInsertExtract) {
+  JITContext state;
+  ASSERT_NE(state.JIT, nullptr);
+  builder::Builder &builder = *state.Builder;
+  builder::Handle i32 = builder.integerType(32);
+  builder::Handle pair = builder.structType({i32, i32}, false);
+  builder::Handle type = builder.functionType(i32, {i32, i32});
+  builder::Handle function = builder.function(type, "aggregate");
+  builder::Handle block = builder.block(function, "entry");
+  builder::Handle first = builder.parameter(block, i32, "a");
+  builder::Handle second = builder.parameter(block, i32, "b");
+  builder::Handle zero = builder.constantZero(pair);
+  builder::Handle withFirst = builder.insertValue(block, zero, first, 0);
+  builder::Handle withBoth = builder.insertValue(block, withFirst, second, 1);
+  builder::Handle loadedFirst = builder.extractValue(block, withBoth, 0);
+  builder::Handle loadedSecond = builder.extractValue(block, withBoth, 1);
+  builder::Handle result = builder.add(block, loadedFirst, loadedSecond);
+  builder.ret(block, result);
+  std::string error;
+  ASSERT_TRUE(builder.verify(error)) << error;
+  ASSERT_FALSE(state.JIT->addModule(builder.takeModule()));
+  auto value = state.JIT->callInt("aggregate", {19, 23});
+  if (!value) {
+    ADD_FAILURE() << llvm::toString(value.takeError());
+    return;
+  }
+  EXPECT_EQ(*value, 42);
+}
+
+TEST(JIT, CallsHelperFunctions) {
+  JITContext state;
+  ASSERT_NE(state.JIT, nullptr);
+  builder::Builder &builder = *state.Builder;
+  builder::Handle i64 = builder.integerType(64);
+  builder::Handle type = builder.functionType(i64, {i64, i64});
+  builder::Handle helper = builder.function(type, "helper");
+  builder::Handle helperBlock = builder.block(helper, "entry");
+  builder::Handle a = builder.parameter(helperBlock, i64, "a");
+  builder::Handle b = builder.parameter(helperBlock, i64, "b");
+  builder::Handle sum = builder.add(helperBlock, a, b);
+  builder.ret(helperBlock, sum);
+  builder::Handle caller = builder.function(type, "caller");
+  builder::Handle callerBlock = builder.block(caller, "entry");
+  builder::Handle x = builder.parameter(callerBlock, i64, "x");
+  builder::Handle y = builder.parameter(callerBlock, i64, "y");
+  builder::Handle call = builder.call(callerBlock, helper, {x, y});
+  builder.ret(callerBlock, call);
+  std::string error;
+  ASSERT_TRUE(builder.verify(error)) << error;
+  ASSERT_FALSE(state.JIT->addModule(builder.takeModule()));
+  auto value = state.JIT->callInt("caller", {20, 22});
+  if (!value) {
+    ADD_FAILURE() << llvm::toString(value.takeError());
+    return;
+  }
+  EXPECT_EQ(*value, 42);
+}
+
+TEST(JIT, ExecutesRecursion) {
+  JITContext state;
+  ASSERT_NE(state.JIT, nullptr);
+  builder::Builder &builder = *state.Builder;
+  builder::Handle i64 = builder.integerType(64);
+  builder::Handle type = builder.functionType(i64, {i64});
+  builder::Handle function = builder.function(type, "factorial");
+  builder::Handle entry = builder.block(function, "entry");
+  builder::Handle recurse = builder.block(function, "recurse");
+  builder::Handle done = builder.block(function, "done");
+  builder::Handle n = builder.parameter(entry, i64, "n");
+  builder::Handle one = builder.constantInteger(i64, 1);
+  builder::Handle base = builder.icmp(llvm::CmpInst::ICMP_SLE, entry, n, one);
+  builder.condBr(entry, base, done, recurse);
+  builder.ret(done, one);
+  builder::Handle next = builder.sub(recurse, n, one);
+  builder::Handle call = builder.call(recurse, function, {next});
+  builder::Handle result = builder.mul(recurse, n, call);
+  builder.ret(recurse, result);
+  std::string error;
+  ASSERT_TRUE(builder.verify(error)) << error;
+  ASSERT_FALSE(state.JIT->addModule(builder.takeModule()));
+  auto value = state.JIT->callInt("factorial", {5});
+  if (!value) {
+    ADD_FAILURE() << llvm::toString(value.takeError());
+    return;
+  }
+  EXPECT_EQ(*value, 120);
+}
+
+TEST(JIT, CallsBuilderFromJITCode) {
+  JITContext state;
+  ASSERT_NE(state.JIT, nullptr);
+  builder::Builder &builder = *state.Builder;
+  builder::Handle i64 = builder.integerType(64);
+  builder::Handle type = builder.functionType(i64, {i64});
+  builder::Handle declaration = builder.function(type, "pllvm.meta.type_kind");
+  builder::Handle function = builder.function(type, "type_kind_of");
+  builder::Handle block = builder.block(function, "entry");
+  builder::Handle argument = builder.parameter(block, i64, "type");
+  builder::Handle call = builder.call(block, declaration, {argument});
+  builder.ret(block, call);
+  builder::Handle i32 = builder.integerType(32);
+  std::string error;
+  ASSERT_TRUE(builder.verify(error)) << error;
+  ASSERT_FALSE(state.JIT->addModule(builder.takeModule()));
+  auto value = state.JIT->callInt("type_kind_of", {static_cast<int64_t>(i32)});
+  if (!value) {
+    ADD_FAILURE() << llvm::toString(value.takeError());
+    return;
+  }
+  EXPECT_EQ(*value, 1);
 }
