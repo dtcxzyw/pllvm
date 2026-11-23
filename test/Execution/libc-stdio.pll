@@ -1,0 +1,19 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t | %FileCheck %s
+; CHECK: abc
+; CHECK: X
+
+import pllvm.libc.stdio
+
+@msg = constant [3 x i8] c"abc"
+
+define i32 @main() {
+entry:
+  %out = load ptr, ptr @stdout
+  %written = call i64 @fwrite(ptr @msg, i64 1, i64 3, ptr %out)
+  %flush = call i32 @fflush(ptr %out)
+  %newline = call i32 @fputc(i32 10, ptr %out)
+  %x = call i32 @putchar(i32 88)
+  %last = call i32 @putchar(i32 10)
+  ret i32 0
+}
