@@ -31,6 +31,17 @@ const $B = i64 @choose(2)
 static_assert $A == 42, "jit branch taken"
 static_assert $B == 7, "jit branch not taken"
 
+meta define i64 @memory(i64 %x) {
+entry:
+  %p = alloca i64
+  store i64 %x, ptr %p
+  %v = load i64, ptr %p
+  ret i64 %v
+}
+
+const $M = i64 @memory(9)
+static_assert $M == 9, "jit compile-time memory"
+
 define i32 @main() {
 entry:
   ret i32 0

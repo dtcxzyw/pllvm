@@ -10067,7 +10067,21 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
       std::string opcode = body.spelling().str();
       body.advance();
       builder::Handle value = builder::InvalidHandle;
-      if (opcode == "icmp") {
+      if (opcode == "alloca") {
+        while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+               isTypeKeyword(body.spelling()))
+          body.advance();
+        value = builder.createAlloca(block, i64);
+      } else if (opcode == "load") {
+        while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+               isTypeKeyword(body.spelling()))
+          body.advance();
+        body.consumeKeyword("ptr");
+        auto pointer = operand(body);
+        if (!pointer)
+          return std::nullopt;
+        value = builder.load(block, i64, *pointer, 0, false);
+      } else if (opcode == "icmp") {
         std::string predicate = body.spelling().str();
         body.advance();
         while (!body.atEnd() && body.at(TokenKind::Identifier) &&
@@ -10173,6 +10187,25 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
       if (!result || builder.ret(block, *result) != builder::InvalidHandle)
         return std::nullopt;
       sawReturn = true;
+      uint32_t line = definition.Tokens->getLine(body.getIndex());
+      while (!body.atEnd() &&
+             definition.Tokens->getLine(body.getIndex()) == line)
+        body.advance();
+      continue;
+    }
+    if (body.atKeyword("store")) {
+      body.advance();
+      while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+             isTypeKeyword(body.spelling()))
+        body.advance();
+      auto stored = operand(body);
+      if (!stored || !body.consume(TokenKind::Comma) ||
+          !body.consumeKeyword("ptr"))
+        return std::nullopt;
+      auto pointer = operand(body);
+      if (!pointer || builder.store(block, *stored, *pointer, 0, false) !=
+                          builder::InvalidHandle)
+        return std::nullopt;
       uint32_t line = definition.Tokens->getLine(body.getIndex());
       while (!body.atEnd() &&
              definition.Tokens->getLine(body.getIndex()) == line)
