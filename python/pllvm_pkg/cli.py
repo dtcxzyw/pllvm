@@ -901,8 +901,9 @@ def _build_package(args: argparse.Namespace, state: BuildState,
                   for path in include_dir.glob("*.h")}
         output = output_dir / name
         cache_dir = output_dir / "cache" / name
+        module_path = package_name if is_library else name
         command = [
-            compiler(), str(source), "--module-path", name,
+            compiler(), str(source), "--module-path", module_path,
             "-o", str(output), "--emit-header-dir", str(include_dir),
             "--cache-dir", str(cache_dir), *flags,
         ]
