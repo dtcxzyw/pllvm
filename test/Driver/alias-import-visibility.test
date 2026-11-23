@@ -1,0 +1,18 @@
+; RUN: %pllvm --emit-llvm-text --package helper=%S/../Inputs/alias_helper %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm --emit-interface %t.plli --package helper=%S/../Inputs/alias_helper %s -o %t.o
+; RUN: %FileCheck %s --check-prefix=IFACE --input-file=%t.plli
+; CHECK-DAG: @vis = alias i32, ptr @base
+; CHECK-DAG: @fastalias = alias i32 (i32), ptr @fast
+; IFACE-NOT: alias vis
+; IFACE-NOT: alias hidden
+; IFACE-NOT: alias fastalias
+
+import helper::{vis, fastalias}
+
+define i32 @main() {
+entry:
+  %v = load i32, ptr @vis
+  %f = call i32 @fastalias(i32 %v)
+  ret i32 %f
+}

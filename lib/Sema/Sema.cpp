@@ -4254,9 +4254,12 @@ void Sema::Impl::importDeclarations() {
       return import.Selected.empty() ? sourceName.str() : std::string();
     };
     for (const semir::ExportedType &exported : source.ExportedTypes) {
-      std::string name = exposeName(source.Names.get(exported.Name));
+      llvm::StringRef sourceName = source.Names.get(exported.Name);
+      std::string name = exposeName(sourceName);
       if (name.empty())
         continue;
+      if (!import.Selected.empty())
+        selectedNames.insert(sourceName);
       if (NamedTypes.count(name)) {
         reportCollision(name);
         continue;
@@ -4265,9 +4268,12 @@ void Sema::Impl::importDeclarations() {
       NamedTypes[name] = imported;
     }
     for (const semir::ExportedConstant &exported : source.ExportedConstants) {
-      std::string name = exposeName(source.Names.get(exported.Name));
+      llvm::StringRef sourceName = source.Names.get(exported.Name);
+      std::string name = exposeName(sourceName);
       if (name.empty())
         continue;
+      if (!import.Selected.empty())
+        selectedNames.insert(sourceName);
       if (ConstValues.count(name)) {
         reportCollision(name);
         continue;
@@ -4481,57 +4487,80 @@ void Sema::Impl::importDeclarations() {
            Module.Names.add(source.Names.get(comdat.Kind))});
     }
     for (const semir::Alias &alias : source.Aliases) {
+      if (alias.IsImported || alias.Link == semir::Linkage::Internal ||
+          alias.Link == semir::Linkage::Private)
+        continue;
       llvm::StringRef name = source.Names.get(alias.Name);
       if (name.empty())
         continue;
       std::string localName = exposeName(name);
       if (localName.empty())
         continue;
-      if (!alias.Aliasee.isValid())
-        continue;
-      const semir::Value &aliaseeValue = source.Values.get(alias.Aliasee);
-      if (aliaseeValue.Kind != semir::ValueKind::Constant)
-        continue;
-      const semir::Constant &constant =
-          source.Constants.get(semir::ConstantId(aliaseeValue.Data));
-      llvm::StringRef targetName;
-      if (constant.Kind == semir::ConstantKind::Function)
-        targetName = source.Names.get(source.Functions[constant.Data0].Name);
-      else if (constant.Kind == semir::ConstantKind::Global)
-        targetName = source.Names.get(source.Globals[constant.Data0].Name);
-      else
-        continue;
-      auto targetFunction = FunctionNames.find(targetName);
-      auto targetGlobal = GlobalNames.find(targetName);
-      if (targetFunction == FunctionNames.end() &&
-          targetGlobal == GlobalNames.end() && !import.Path.empty()) {
-        std::string qualified = import.Path + "." + targetName.str();
-        targetFunction = FunctionNames.find(qualified);
-        targetGlobal = GlobalNames.find(qualified);
-      }
+      if (!import.Selected.empty())
+        selectedNames.insert(name);
       semir::TypeId type = importType(source, alias.Type, typeCache);
-      semir::ConstantId aliasee;
-      if (targetFunction != FunctionNames.end())
-        aliasee = Module.Constants.addFunction(type, targetFunction->second);
-      else if (targetGlobal != GlobalNames.end())
-        aliasee = Module.Constants.addGlobal(type, targetGlobal->second);
-      else
-        continue;
-      semir::Alias imported;
-      imported.Name = Module.Names.add(localName);
-      imported.Type = type;
-      imported.Aliasee = Module.Values.add(semir::ValueKind::Constant, type,
-                                           aliasee.getRawEncoding());
-      imported.Link = semir::Linkage::External;
-      imported.Vis = alias.Vis;
-      imported.IsIFunc = alias.IsIFunc;
-      imported.IsThreadLocal = alias.IsThreadLocal;
-      imported.TLS = alias.TLS;
-      if (alias.Partition.isValid())
-        imported.Partition =
-            Module.Names.add(source.Names.get(alias.Partition));
-      Module.Aliases.push_back(imported);
-      AliasNames.insert(localName);
+      auto importName = [&](semir::NameId sourceName) {
+        return sourceName.isValid()
+                   ? Module.Names.add(source.Names.get(sourceName))
+                   : semir::NameId();
+      };
+      // LLVM aliases must point to a definition, so an imported alias is
+      // represented as an external declaration of the aliased symbol. The
+      // definition, including the alias, comes from the dependency object.
+      if (Module.Types.get(type).Kind == semir::TypeKind::Function) {
+        auto existing = importedFunctions.find(name);
+        if (existing != importedFunctions.end()) {
+          if (existing->second.second != import.Path)
+            reportCollision(name);
+          else
+            registerFunction(name, localName, existing->second.first);
+          continue;
+        }
+        semir::Function declaration;
+        declaration.Name = Module.Names.add(localName);
+        declaration.Type = type;
+        declaration.Link = semir::Linkage::External;
+        declaration.Vis = alias.Vis;
+        declaration.DLLStorage = alias.DLLStorage;
+        declaration.IsDeclaration = true;
+        declaration.IsExternal = true;
+        declaration.IsImported = true;
+        declaration.DsoLocal = alias.DsoLocal;
+        declaration.UnnamedAddr = alias.UnnamedAddr;
+        declaration.Partition = importName(alias.Partition);
+        semir::FunctionId id(static_cast<uint32_t>(Module.Functions.size()));
+        Module.Functions.push_back(std::move(declaration));
+        importedFunctions[name] = {id, import.Path};
+        registerFunction(name, localName, id);
+      } else {
+        auto existing = importedGlobals.find(name);
+        if (existing != importedGlobals.end()) {
+          if (existing->second.second != import.Path)
+            reportCollision(name);
+          else
+            registerGlobal(name, localName, existing->second.first);
+          continue;
+        }
+        semir::Global declaration;
+        declaration.Name = Module.Names.add(localName);
+        declaration.Type = type;
+        declaration.Init =
+            Module.Constants.addSimple(semir::ConstantKind::Zero, type);
+        declaration.Link = semir::Linkage::External;
+        declaration.Vis = alias.Vis;
+        declaration.DLLStorage = alias.DLLStorage;
+        declaration.IsDeclaration = true;
+        declaration.IsImported = true;
+        declaration.IsThreadLocal = alias.IsThreadLocal;
+        declaration.TLS = alias.TLS;
+        declaration.DsoLocal = alias.DsoLocal;
+        declaration.UnnamedAddr = alias.UnnamedAddr;
+        declaration.Partition = importName(alias.Partition);
+        semir::GlobalId id(static_cast<uint32_t>(Module.Globals.size()));
+        Module.Globals.push_back(std::move(declaration));
+        importedGlobals[name] = {id, import.Path};
+        registerGlobal(name, localName, id);
+      }
     }
 
     for (const auto &selected : import.Selected) {

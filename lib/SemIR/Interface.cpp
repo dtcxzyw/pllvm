@@ -409,8 +409,8 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
        << encodeConstant(module, constant.Value) << "\n";
   }
   for (const Function &function : module.Functions) {
-    if (function.IsPlaceholder || function.Link == Linkage::Internal ||
-        function.Link == Linkage::Private)
+    if (function.IsPlaceholder || function.IsImported ||
+        function.Link == Linkage::Internal || function.Link == Linkage::Private)
       continue;
     os << (function.IsDeclaration ? "declare function " : "function ")
        << module.Names.get(function.Name) << " ";
@@ -418,7 +418,8 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
     os << "\n";
   }
   for (const Global &global : module.Globals) {
-    if (global.Link == Linkage::Internal || global.Link == Linkage::Private)
+    if (global.IsImported || global.Link == Linkage::Internal ||
+        global.Link == Linkage::Private)
       continue;
     os << (global.IsDeclaration ? "declare global " : "global ")
        << module.Names.get(global.Name) << " ";
@@ -498,6 +499,9 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
        << "\n";
   }
   for (const Alias &alias : module.Aliases) {
+    if (alias.IsImported || alias.Link == Linkage::Internal ||
+        alias.Link == Linkage::Private)
+      continue;
     llvm::StringRef aliasee;
     if (alias.Aliasee.isValid()) {
       const Value &value = module.Values.get(alias.Aliasee);

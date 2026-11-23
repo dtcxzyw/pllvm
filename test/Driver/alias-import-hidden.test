@@ -1,0 +1,4 @@
+; RUN: not %pllvm --emit-llvm-text --package helper=%S/../Inputs/alias_helper %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: module 'helper' has no visible name 'hidden'
+
+import helper::{hidden}

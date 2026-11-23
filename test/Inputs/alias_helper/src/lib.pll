@@ -1,0 +1,9 @@
+@base = global i32 7
+@vis = alias i32, ptr @base
+@hidden = internal alias i32, ptr @base
+define i32 @fast(i32 %x) {
+entry:
+  %r = add i32 %x, 1
+  ret i32 %r
+}
+@fastalias = alias i32 (i32), ptr @fast

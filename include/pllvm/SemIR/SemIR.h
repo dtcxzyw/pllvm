@@ -444,6 +444,7 @@ struct Alias {
   Visibility Vis = Visibility::Default;
   DLLStorageClass DLLStorage = DLLStorageClass::Default;
   bool IsIFunc = false;
+  bool IsImported = false;
   bool IsThreadLocal = false;
   TLSModel TLS = TLSModel::GeneralDynamic;
   bool DsoLocal = false;
