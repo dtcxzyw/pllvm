@@ -390,6 +390,19 @@ void ParserImpl::parseInstructionTypes(TokenIndex start, TokenIndex end) {
   while (!scan.isAtEnd() &&
          scan.getIndex().getRawEncoding() <= end.getRawEncoding()) {
     TokenKind kind = scan.peek().Kind;
+    bool followsType = false;
+    for (const auto &range : LastTypeRanges)
+      if (range.second.getRawEncoding() + 1 ==
+          scan.getIndex().getRawEncoding()) {
+        followsType = true;
+        break;
+      }
+    if (followsType &&
+        (kind == TokenKind::LBrace || kind == TokenKind::LBracket ||
+         kind == TokenKind::Less)) {
+      scan.advance();
+      continue;
+    }
     bool knownNamedType = kind == TokenKind::LocalName &&
                           TypeNames.contains(scan.spelling().drop_front());
     if ((kind == TokenKind::LocalName && !knownNamedType) ||
@@ -1092,7 +1105,14 @@ void ParserImpl::parseDeclaration(bool isDefinition) {
   TokenIndex bodyOpen;
   TokenIndex headerEnd = end;
   if (isDefinition) {
-    bodyOpen = findFirstOf(TokenKind::LBrace, start);
+    TokenIndex search = nameIndex;
+    TokenIndex params = findFirstOf(TokenKind::LParen, search);
+    if (Tokens.getToken(params).Kind == TokenKind::LParen) {
+      TokenIndex paramsEnd =
+          findMatching(TokenKind::LParen, TokenKind::RParen, params);
+      search = TokenIndex(paramsEnd.getRawEncoding() + 1);
+    }
+    bodyOpen = findFirstOf(TokenKind::LBrace, search);
     if (Tokens.getToken(bodyOpen).Kind == TokenKind::LBrace) {
       headerEnd = TokenIndex(bodyOpen.getRawEncoding() - 1);
     }

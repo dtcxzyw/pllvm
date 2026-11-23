@@ -1,0 +1,72 @@
+; RUN: %pllvm --dump-parse-tree %s | %FileCheck %s
+
+define i32 @int_constant() {
+entry:
+  ret i32 42
+}
+
+define i32 @negative_constant() {
+entry:
+  ret i32 -7
+}
+
+define double @float_constant() {
+entry:
+  ret double 1.5
+}
+
+define ptr @null_constant() {
+entry:
+  ret ptr null
+}
+
+define i32 @zero_constant() {
+entry:
+  ret i32 zeroinitializer
+}
+
+define i32 @undef_constant() {
+entry:
+  ret i32 undef
+}
+
+define i32 @poison_constant() {
+entry:
+  ret i32 poison
+}
+
+define [3 x i32] @array_constant() {
+entry:
+  ret [3 x i32] [i32 1, i32 2, i32 3]
+}
+
+define { i32, i64 } @struct_constant() {
+entry:
+  ret { i32, i64 } { i32 1, i64 2 }
+}
+
+define <2 x i32> @vector_constant() {
+entry:
+  ret <2 x i32> <i32 1, i32 2>
+}
+
+; CHECK-DAG: Operand '42'
+; CHECK-DAG: Constant '42'
+; CHECK-DAG: Operand '-7'
+; CHECK-DAG: Constant '-7'
+; CHECK-DAG: Operand '1.5'
+; CHECK-DAG: Constant '1.5'
+; CHECK-DAG: Operand 'null'
+; CHECK-DAG: Constant 'null'
+; CHECK-DAG: Operand 'zeroinitializer'
+; CHECK-DAG: Constant 'zeroinitializer'
+; CHECK-DAG: Operand 'undef'
+; CHECK-DAG: Constant 'undef'
+; CHECK-DAG: Operand 'poison'
+; CHECK-DAG: Constant 'poison'
+; CHECK-DAG: Operand '['
+; CHECK-DAG: Constant '['
+; CHECK-DAG: Operand '{'
+; CHECK-DAG: Constant '{'
+; CHECK-DAG: Operand '<'
+; CHECK-DAG: Constant '<'

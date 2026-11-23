@@ -1,0 +1,60 @@
+; RUN: %pllvm --dump-parse-tree %s | %FileCheck %s
+
+%named = type { i32, i64 }
+@array = global [4 x i32] zeroinitializer
+@vector = global <4 x float> zeroinitializer
+@record = global { i32, i64 } zeroinitializer
+@packed = global <{ i8, i16 }> zeroinitializer
+@named_value = global %named zeroinitializer
+
+declare void @void_ret()
+declare i1 @bool_ret()
+declare i8 @i8_ret()
+declare i128 @i128_ret()
+declare half @half_ret()
+declare bfloat @bf16_ret()
+declare float @f32_ret()
+declare double @f64_ret()
+declare x86_fp80 @x87_ret()
+declare fp128 @fp128_ret()
+declare ppc_fp128 @ppc_ret()
+declare ptr addrspace(3) @ptr_ret()
+declare <vscale x 2 x i32> @scalable_ret()
+
+; CHECK: TypeDefinition '%named'
+; CHECK-NEXT: Type
+; CHECK-NEXT: TypeList
+; CHECK-NEXT: Type 'i32'
+; CHECK-NEXT: Type 'i64'
+; CHECK: Global '@array'
+; CHECK-NEXT: Type '['
+; CHECK-NEXT: Constant '4'
+; CHECK-NEXT: Type 'i32'
+; CHECK: Global '@vector'
+; CHECK-NEXT: Type '<'
+; CHECK-NEXT: Type 'float'
+; CHECK: Global '@record'
+; CHECK-NEXT: Type '{'
+; CHECK-NEXT: TypeList
+; CHECK-NEXT: Type 'i32'
+; CHECK-NEXT: Type 'i64'
+; CHECK: Global '@packed'
+; CHECK-NEXT: Type '<'
+; CHECK-NEXT: TypeList
+; CHECK-NEXT: Type 'i8'
+; CHECK-NEXT: Type 'i16'
+; CHECK: FunctionDecl
+; CHECK: Type 'void'
+; CHECK: Type 'i1'
+; CHECK: Type 'i8'
+; CHECK: Type 'i128'
+; CHECK: Type 'half'
+; CHECK: Type 'bfloat'
+; CHECK: Type 'float'
+; CHECK: Type 'double'
+; CHECK: Type 'x86_fp80'
+; CHECK: Type 'fp128'
+; CHECK: Type 'ppc_fp128'
+; CHECK: Type 'ptr'
+; CHECK: Type '<'
+; CHECK-NEXT: Type 'i32'
