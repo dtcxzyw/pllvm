@@ -102,6 +102,8 @@ codegen::EmissionSettings makeEmissionSettings(const Options &options) {
   settings.DebugInfo = options.DebugInfo;
   settings.DebugLineTablesOnly = options.DebugLineTablesOnly;
   settings.DebugCodeView = options.DebugCodeView;
+  settings.Sanitizers.assign(options.Sanitizers.begin(),
+                             options.Sanitizers.end());
   return settings;
 }
 

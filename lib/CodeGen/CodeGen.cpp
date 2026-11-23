@@ -332,6 +332,15 @@ llvm::Error writeModuleWithClang(llvm::Module &module, llvm::StringRef output,
     arguments.push_back("-gcodeview");
   if (!settings.DwarfVersion.empty())
     arguments.push_back("-gdwarf-" + settings.DwarfVersion);
+  if (!settings.Sanitizers.empty()) {
+    std::string sanitizers;
+    for (const std::string &sanitizer : settings.Sanitizers) {
+      if (!sanitizers.empty())
+        sanitizers += ",";
+      sanitizers += sanitizer;
+    }
+    arguments.push_back("-fsanitize=" + sanitizers);
+  }
   if (settings.PgoGenerate) {
     arguments.push_back(settings.PgoContextSensitive
                             ? "-fcs-profile-generate"
@@ -486,6 +495,15 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> objects,
   if (!settings.Triple.empty()) {
     arguments.push_back("-target");
     arguments.push_back(settings.Triple);
+  }
+  if (!settings.Sanitizers.empty()) {
+    std::string sanitizers;
+    for (const std::string &sanitizer : settings.Sanitizers) {
+      if (!sanitizers.empty())
+        sanitizers += ",";
+      sanitizers += sanitizer;
+    }
+    arguments.push_back("-fsanitize=" + sanitizers);
   }
   if (settings.LTO == "thin")
     arguments.push_back("-flto=thin");

@@ -34,6 +34,8 @@ def module_path : Separate<["--"], "module-path">, MetaVarName<"<path>">,
                   HelpText<"Compile the source as this module path">;
 def dialect : Separate<["--"], "dialect">, MetaVarName<"<major>">,
               HelpText<"Require the linked LLVM dialect major version">;
+def sanitize : Separate<["--"], "sanitize">, MetaVarName<"<kind>">,
+               HelpText<"Enable a sanitizer when compiling and linking">;
 def package : Separate<["--"], "package">, MetaVarName<"<name=dir>">,
               HelpText<"Map a package name to an interface or source root">;
 def I : JoinedOrSeparate<["-"], "I">, MetaVarName<"<dir>">,

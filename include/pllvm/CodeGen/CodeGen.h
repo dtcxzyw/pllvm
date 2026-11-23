@@ -54,6 +54,7 @@ struct EmissionSettings {
   bool DebugInfo = false;
   bool DebugLineTablesOnly = false;
   bool DebugCodeView = false;
+  llvm::SmallVector<std::string, 0> Sanitizers;
 };
 
 /// How linkExecutable invokes clang.
@@ -79,6 +80,7 @@ struct LinkSettings {
   LinkDriver Driver = LinkDriver::Auto;
   llvm::ArrayRef<std::string> ExtraObjects;
   llvm::ArrayRef<std::string> Libraries;
+  llvm::ArrayRef<std::string> Sanitizers;
 };
 
 /// Registers all target backends. Idempotent and thread-safe after the first

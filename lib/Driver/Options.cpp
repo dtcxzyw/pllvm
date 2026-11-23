@@ -191,6 +191,9 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
     case OPT_cfg:
       options.CFG.push_back(llvm::StringRef(arg->getValue()).str());
       break;
+    case OPT_sanitize:
+      options.Sanitizers.push_back(llvm::StringRef(arg->getValue()).str());
+      break;
     case OPT_dialect:
       options.Dialect = llvm::StringRef(arg->getValue()).str();
       break;

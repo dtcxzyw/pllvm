@@ -85,6 +85,7 @@ struct Options {
   llvm::SmallVector<std::string, 0> SearchPaths;
   llvm::SmallVector<std::string, 0> SystemSearchPaths;
   llvm::SmallVector<std::string, 0> CFG;
+  llvm::SmallVector<std::string, 0> Sanitizers;
   llvm::SmallVector<std::string, 0> Packages;
   llvm::SmallVector<std::string, 0> CDefines;
   llvm::SmallVector<std::string, 0> CIncludePaths;
