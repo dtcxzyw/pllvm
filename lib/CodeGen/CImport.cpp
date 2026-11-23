@@ -2028,7 +2028,11 @@ void CImporter::Impl::importCHeader(llvm::StringRef header,
       return CXChildVisit_Continue;
     }
     std::string sourceName = functionName;
-    if (context.Self->Hooks.hasFunction(functionName))
+    std::string qualifiedName =
+        context.NameSpace.empty()
+            ? sourceName
+            : (context.NameSpace + "." + sourceName).str();
+    if (context.Self->Hooks.hasFunction(qualifiedName))
       return CXChildVisit_Continue;
 
     llvm::SmallVector<semir::TypeId, 0> abiParams;
@@ -2136,11 +2140,10 @@ void CImporter::Impl::importCHeader(llvm::StringRef header,
     if (aggregate)
       exposed = context.Self->createCAbiWrapper(
           realId, realType, logicalParams, parameterAbi, returnAbi, sourceName);
-    else
+    else if (!context.Self->Hooks.hasFunction(sourceName))
       context.Self->Hooks.addFunction(sourceName, realId);
     if (!context.NameSpace.empty())
-      context.Self->Hooks.addFunction(
-          (context.NameSpace + "." + sourceName).str(), exposed);
+      context.Self->Hooks.addFunction(qualifiedName, exposed);
     return CXChildVisit_Continue;
   };
 
