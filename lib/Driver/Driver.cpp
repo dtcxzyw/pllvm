@@ -1048,6 +1048,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   semaOptions.TargetCPU = OptionsRef.TargetCPU;
   semaOptions.TargetFeatures = OptionsRef.TargetFeatures;
   semaOptions.TuneCPU = OptionsRef.TuneCPU;
+  semaOptions.OptLevel = OptionsRef.OptLevel;
   semaOptions.ModulePath = modulePath.str();
   llvm::SmallString<256> sourcePath(canonical);
   llvm::sys::path::remove_filename(sourcePath);

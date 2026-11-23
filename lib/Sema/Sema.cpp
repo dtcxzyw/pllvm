@@ -11662,6 +11662,16 @@ void Sema::Impl::applyDefaultAttributes(semir::Function &function,
   bool mayUnwind = find("may_unwind");
   function.MayUnwind = mayUnwind;
   function.NoDefaultAttributes = noDefaults;
+  if (!function.IsDeclaration) {
+    if (Options.OptLevel == "0") {
+      add("optnone");
+      add("noinline");
+    } else if (Options.OptLevel == "s") {
+      add("optsize");
+    } else if (Options.OptLevel == "z") {
+      add("minsize");
+    }
+  }
   if (find("nounwind") && mayUnwind)
     Diagnostics.report(DiagnosticID::err_conflicting_attributes,
                        SourceLocation(), {"nounwind", "may_unwind"});

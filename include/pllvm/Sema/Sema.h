@@ -32,6 +32,7 @@ struct SemaOptions {
   std::string TargetCPU;
   std::string TargetFeatures;
   std::string TuneCPU;
+  std::string OptLevel;
   std::string ModulePath;
   std::string SourceDirectory;
   std::string SourceFilename;
