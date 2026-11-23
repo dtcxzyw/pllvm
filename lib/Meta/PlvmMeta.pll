@@ -238,3 +238,69 @@ entry:
   call void @pllvm.meta.set_global_dso_local($g, i1 1)
   ret void
 }
+
+meta define i64 @reflect_type_size(type $ty) {
+entry:
+  %v = call i64 @pllvm.meta.type_size($ty)
+  ret i64 %v
+}
+
+meta define i64 @reflect_type_align(type $ty) {
+entry:
+  %v = call i64 @pllvm.meta.type_align($ty)
+  ret i64 %v
+}
+
+meta define i64 @reflect_type_kind(type $ty) {
+entry:
+  %v = call i64 @pllvm.meta.type_kind($ty)
+  ret i64 %v
+}
+
+meta define i1 @reflect_type_is_integer(type $ty) {
+entry:
+  %v = call i1 @pllvm.meta.type_is_integer($ty)
+  ret i1 %v
+}
+
+meta define i1 @reflect_type_is_float(type $ty) {
+entry:
+  %v = call i1 @pllvm.meta.type_is_float($ty)
+  ret i1 %v
+}
+
+meta define i1 @reflect_type_is_pointer(type $ty) {
+entry:
+  %v = call i1 @pllvm.meta.type_is_pointer($ty)
+  ret i1 %v
+}
+
+meta define i1 @reflect_type_is_struct(type $ty) {
+entry:
+  %v = call i1 @pllvm.meta.type_is_struct($ty)
+  ret i1 %v
+}
+
+meta define i1 @reflect_type_is_array(type $ty) {
+entry:
+  %v = call i1 @pllvm.meta.type_is_array($ty)
+  ret i1 %v
+}
+
+meta define i64 @reflect_struct_field_count(type $ty) {
+entry:
+  %v = call i64 @pllvm.meta.struct_field_count($ty)
+  ret i64 %v
+}
+
+meta define i64 @reflect_array_length(type $ty) {
+entry:
+  %v = call i64 @pllvm.meta.array_length($ty)
+  ret i64 %v
+}
+
+meta define i64 @reflect_function_param_count(type $ty) {
+entry:
+  %v = call i64 @pllvm.meta.function_param_count($ty)
+  ret i64 %v
+}

@@ -4893,6 +4893,22 @@ bool Sema::Impl::parseMetaArgument(Cursor &cursor, meta::Value &value) {
     return false;
   semir::TypeId declaredType;
   llvm::StringRef declaredName;
+  if (cursor.at(TokenKind::Identifier) && cursor.spelling() == "type") {
+    cursor.advance();
+    semir::TypeId type = parseType(cursor);
+    value = meta::Value::handle(meta::ValueKind::Type, type.getRawEncoding());
+    return true;
+  }
+  if (cursor.at(TokenKind::Identifier) && cursor.spelling() == "symbol") {
+    cursor.advance();
+    if (cursor.at(TokenKind::GlobalName) || cursor.at(TokenKind::LocalName)) {
+      value = meta::Value::text(meta::ValueKind::Symbol,
+                                stripSigil(cursor.spelling()));
+      cursor.advance();
+      return true;
+    }
+    return false;
+  }
   if (cursor.at(TokenKind::Identifier) &&
       (isTypeKeyword(cursor.spelling()) ||
        isIntegerTypeName(cursor.spelling()) ||
@@ -4900,6 +4916,12 @@ bool Sema::Impl::parseMetaArgument(Cursor &cursor, meta::Value &value) {
        cursor.spelling() == "string")) {
     declaredName = cursor.spelling();
     declaredType = parseType(cursor);
+    if (cursor.at(TokenKind::Comma) || cursor.at(TokenKind::RParen) ||
+        cursor.atEnd()) {
+      value = meta::Value::handle(meta::ValueKind::Type,
+                                  declaredType.getRawEncoding());
+      return true;
+    }
   }
   if (cursor.at(TokenKind::Integer)) {
     llvm::StringRef text = cursor.spelling();
