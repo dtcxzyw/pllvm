@@ -192,6 +192,7 @@ private:
   llvm::StringMap<builder::Handle> Blocks;
   llvm::StringMap<builder::Handle> Declarations;
   builder::Handle Current = builder::InvalidHandle;
+  const FunctionDefinition *CurrentDefinition = nullptr;
   unsigned StringCounter = 0;
   std::string CompileError;
 };
@@ -646,8 +647,12 @@ builder::Handle Compiler::evaluateQuote(Cursor &cursor, TokenIndex location,
   }
   if (close == open)
     return builder::InvalidHandle;
-  builder::Handle begin = declareHost("pllvm.meta.quote_begin", I64, {});
-  builder::Handle quote = Builder.call(Current, begin, {});
+  uint64_t templateId = 0;
+  if (CurrentDefinition)
+    templateId = CurrentDefinition->QuoteTemplates.lookup(open);
+  builder::Handle templateIdValue = Builder.constantInteger(I64, templateId);
+  builder::Handle begin = declareHost("pllvm.meta.quote_begin", I64, {I64});
+  builder::Handle quote = Builder.call(Current, begin, {templateIdValue});
   for (uint32_t i = open + 1; i < close; ++i) {
     TokenIndex token(i);
     if (tokens.getToken(token).Kind == TokenKind::Identifier &&
@@ -704,6 +709,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &definition,
                                            builder::Handle entry,
                                            llvm::ArrayRef<Value> arguments) {
   (void)function;
+  CurrentDefinition = &definition;
   llvm::SmallVector<Parameter, 0> parameterList = definition.Parameters;
   if (parameterList.empty()) {
     auto parsed = parseParameters(*definition.Tokens, definition.ParamsBegin,

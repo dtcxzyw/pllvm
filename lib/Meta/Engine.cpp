@@ -488,6 +488,7 @@ struct Engine::Impl {
   Runtime &RuntimeRef;
   DiagnosticEngine &Diagnostics;
   const TokenizedBuffer *ActiveTokens = nullptr;
+  const FunctionDefinition *ActiveDefinition = nullptr;
   std::string ActiveFunctionName;
 
   llvm::Error error(const llvm::Twine &message) {
@@ -909,7 +910,10 @@ struct Engine::Impl {
     uint32_t close = findMatchingBrace(open);
     if (close == UINT32_MAX)
       return errorAt("unterminated quote", location);
-    uint64_t quote = ::pllvm_meta_quote_begin();
+    uint64_t templateId = 0;
+    if (ActiveDefinition)
+      templateId = ActiveDefinition->QuoteTemplates.lookup(open);
+    uint64_t quote = ::pllvm_meta_quote_begin(templateId);
     const TokenizedBuffer &tokens = *ActiveTokens;
     for (uint32_t index = open + 1; index < close; ++index) {
       TokenIndex token(index);
@@ -1157,19 +1161,22 @@ struct Engine::Impl {
     struct ActiveGuard {
       Impl &Self;
       const TokenizedBuffer *PreviousTokens;
+      const FunctionDefinition *PreviousDefinition;
       std::string PreviousName;
-      ActiveGuard(Impl &self, const TokenizedBuffer *tokens,
-                  llvm::StringRef name)
+      ActiveGuard(Impl &self, const FunctionDefinition &definition)
           : Self(self), PreviousTokens(self.ActiveTokens),
+            PreviousDefinition(self.ActiveDefinition),
             PreviousName(self.ActiveFunctionName) {
-        Self.ActiveTokens = tokens;
-        Self.ActiveFunctionName = name.str();
+        Self.ActiveTokens = definition.Tokens;
+        Self.ActiveDefinition = &definition;
+        Self.ActiveFunctionName = definition.Name;
       }
       ~ActiveGuard() {
         Self.ActiveTokens = PreviousTokens;
+        Self.ActiveDefinition = PreviousDefinition;
         Self.ActiveFunctionName = std::move(PreviousName);
       }
-    } guard(*this, definition.Tokens, definition.Name);
+    } guard(*this, definition);
 
     Value implicitResult;
     bool hasImplicitResult = false;
@@ -1286,7 +1293,7 @@ struct Engine::Impl {
               hasImplicitResult = true;
             } else if (implicitResult.Kind == ValueKind::Code &&
                        value->Kind == ValueKind::Code) {
-              uint64_t combined = ::pllvm_meta_quote_begin();
+              uint64_t combined = ::pllvm_meta_quote_begin(0);
               appendFragmentPiece(combined, implicitResult.Fragment, true, 0);
               appendFragmentPiece(combined, value->Fragment, true, 0);
               uint64_t finished = ::pllvm_meta_quote_finish(combined);

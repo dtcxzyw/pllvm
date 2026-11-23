@@ -34,6 +34,8 @@ struct MacroDefinition {
   TokenIndex BodyOpen;
   TokenIndex BodyClose;
   llvm::SmallVector<meta::Parameter, 0> Parameters;
+  llvm::SmallVector<std::shared_ptr<QuoteTemplate>, 0> Quotes;
+  llvm::DenseMap<uint32_t, uint64_t> QuoteIds;
   SourceLocation Location;
 };
 
@@ -57,6 +59,7 @@ struct Argument {
 };
 
 std::atomic<uint64_t> MacroExecutionCount{0};
+std::atomic<uint64_t> NextQuoteTemplateId{1};
 
 std::string valueKey(const Value &value) {
   switch (value.Kind) {
@@ -151,6 +154,7 @@ private:
   void collectDefinitions();
   std::shared_ptr<TokenizedBuffer> copyRange(uint32_t begin, uint32_t end);
   void collectMacroDefinitions();
+  void buildQuoteTemplates(MacroDefinition &macro);
   void collectMetaDefinitions();
   void collectNamedTypes();
   bool parseInvocation(uint32_t start, uint32_t &end,
@@ -204,6 +208,7 @@ private:
   meta::Engine Engine;
   llvm::StringMap<Value> ConstantCache;
   llvm::StringMap<Value> CallCache;
+  llvm::DenseMap<uint64_t, std::shared_ptr<QuoteTemplate>> Templates;
   llvm::StringSet<> ActiveCalls;
   llvm::SmallVector<bool, 0> Removed;
   unsigned ExpansionCounter = 0;
@@ -245,8 +250,283 @@ std::shared_ptr<TokenizedBuffer> Expander::copyRange(uint32_t begin,
 void Expander::collectDefinitions() {
   Removed.assign(Tokens.size(), false);
   collectMacroDefinitions();
+  for (const auto &entry : Macros)
+    for (const auto &quote : entry.second.Quotes)
+      Templates[quote->Id] = quote;
   collectMetaDefinitions();
   collectNamedTypes();
+}
+
+void Expander::buildQuoteTemplates(MacroDefinition &macro) {
+  TokenizedBuffer &buffer = *macro.Buffer;
+  auto findMatchingInBuffer = [&](uint32_t open, TokenKind openKind,
+                                  TokenKind closeKind) -> uint32_t {
+    unsigned depth = 0;
+    for (uint32_t i = open; i < buffer.size(); ++i) {
+      TokenKind kind = buffer.getToken(TokenIndex(i)).Kind;
+      if (kind == openKind)
+        ++depth;
+      else if (kind == closeKind && --depth == 0)
+        return i;
+    }
+    return static_cast<uint32_t>(buffer.size() - 1);
+  };
+  auto toSpliceKind = [](meta::Parameter::Kind kind) {
+    switch (kind) {
+    case meta::Parameter::Kind::Type:
+      return TemplateSpliceKind::Type;
+    case meta::Parameter::Kind::Symbol:
+      return TemplateSpliceKind::Symbol;
+    case meta::Parameter::Kind::Value:
+      return TemplateSpliceKind::Value;
+    case meta::Parameter::Kind::Integer:
+      return TemplateSpliceKind::Integer;
+    case meta::Parameter::Kind::Float:
+      return TemplateSpliceKind::Float;
+    case meta::Parameter::Kind::String:
+      return TemplateSpliceKind::String;
+    case meta::Parameter::Kind::Code:
+      return TemplateSpliceKind::Code;
+    default:
+      return TemplateSpliceKind::Value;
+    }
+  };
+
+  SourceManager &sourceManager =
+      const_cast<SourceManager &>(Tokens.getSourceManager());
+
+  // Infer code/type/symbol/value kinds for local meta variables in the macro
+  // body. Parameters are resolved first; this covers values such as
+  // `$frag = call code @helper()`.
+  llvm::StringMap<TemplateSpliceKind> locals;
+  for (uint32_t i = macro.BodyOpen.getRawEncoding() + 1;
+       i + 2 < macro.BodyClose.getRawEncoding(); ++i) {
+    if (buffer.getToken(TokenIndex(i)).Kind != TokenKind::MetaName ||
+        buffer.getToken(TokenIndex(i + 1)).Kind != TokenKind::Equal)
+      continue;
+    llvm::StringRef name = buffer.getSpelling(TokenIndex(i)).drop_front();
+    uint32_t rhs = i + 2;
+    auto kindOf =
+        [&](llvm::StringRef spelling) -> std::optional<TemplateSpliceKind> {
+      if (spelling == "quote" || spelling == "code")
+        return TemplateSpliceKind::Code;
+      if (spelling == "type")
+        return TemplateSpliceKind::Type;
+      if (spelling == "symbol")
+        return TemplateSpliceKind::Symbol;
+      if (spelling == "value")
+        return TemplateSpliceKind::Value;
+      if (spelling == "str")
+        return TemplateSpliceKind::String;
+      if (spelling == "float" || spelling == "double" || spelling == "half" ||
+          spelling == "bfloat")
+        return TemplateSpliceKind::Float;
+      if (spelling.starts_with("i") || spelling.starts_with("b"))
+        return TemplateSpliceKind::Integer;
+      return std::nullopt;
+    };
+    if (buffer.getToken(TokenIndex(rhs)).Kind != TokenKind::Identifier)
+      continue;
+    llvm::StringRef spelling = buffer.getSpelling(TokenIndex(rhs));
+    if (spelling == "call") {
+      if (rhs + 1 >= macro.BodyClose.getRawEncoding())
+        continue;
+      auto kind = kindOf(buffer.getSpelling(TokenIndex(rhs + 1)));
+      if (!kind)
+        continue;
+      locals[name] = *kind;
+      continue;
+    }
+    auto kind = kindOf(spelling);
+    if (kind)
+      locals[name] = *kind;
+  }
+
+  for (uint32_t i = macro.BodyOpen.getRawEncoding() + 1;
+       i + 1 < macro.BodyClose.getRawEncoding(); ++i) {
+    if (buffer.getToken(TokenIndex(i)).Kind != TokenKind::Identifier ||
+        buffer.getSpelling(TokenIndex(i)) != "quote" ||
+        buffer.getToken(TokenIndex(i + 1)).Kind != TokenKind::LBrace)
+      continue;
+    uint32_t open = i + 1;
+    uint32_t close =
+        findMatchingInBuffer(open, TokenKind::LBrace, TokenKind::RBrace);
+    if (close >= buffer.size())
+      continue;
+
+    auto quoteTemplate = std::make_shared<QuoteTemplate>();
+    quoteTemplate->Id = NextQuoteTemplateId.fetch_add(1);
+    quoteTemplate->Open = open;
+    quoteTemplate->Close = close;
+    SyntaxFragment moduleTemplate;
+    SyntaxFragment bodyTemplate;
+    bool valid = true;
+
+    auto appendToken = [](SyntaxFragment &fragment, TokenKind kind,
+                          llvm::StringRef spelling, uint32_t line) {
+      Token token{kind, 0, static_cast<uint32_t>(spelling.size())};
+      uint32_t position = static_cast<uint32_t>(fragment.Tokens.size());
+      fragment.Tokens.push_back(token);
+      fragment.Spellings.push_back(spelling.str());
+      fragment.Lines[position] = line;
+    };
+    auto appendPlaceholder = [&](SyntaxFragment &fragment,
+                                 llvm::SmallVectorImpl<uint32_t> &tokenSlots,
+                                 uint32_t slotIndex, TokenKind kind,
+                                 llvm::StringRef spelling, uint32_t line) {
+      appendToken(fragment, kind, spelling, line);
+      tokenSlots.push_back(slotIndex);
+    };
+
+    for (uint32_t j = open + 1; j < close; ++j) {
+      TokenIndex token(j);
+      TokenKind kind = buffer.getToken(token).Kind;
+      std::string spelling = buffer.getSpelling(token).str();
+      uint32_t line = buffer.getLine(token);
+      uint32_t slotIndex =
+          static_cast<uint32_t>(quoteTemplate->ModuleSlots.size());
+      if (kind != TokenKind::MetaName) {
+        appendToken(moduleTemplate, kind, spelling, line);
+        appendToken(bodyTemplate, kind, spelling, line);
+        QuoteTemplate::Slot slot;
+        slot.IsSplice = false;
+        slot.TemplateBegin =
+            static_cast<uint32_t>(moduleTemplate.Tokens.size() - 1);
+        slot.TemplateEnd = slot.TemplateBegin;
+        quoteTemplate->ModuleSlots.push_back(slot);
+        quoteTemplate->BodySlots.push_back(slot);
+        quoteTemplate->ModuleTokenSlot.push_back(slotIndex);
+        quoteTemplate->BodyTokenSlot.push_back(slotIndex);
+        continue;
+      }
+
+      llvm::StringRef name = llvm::StringRef(spelling).drop_front();
+      const meta::Parameter *parameter = nullptr;
+      uint32_t parameterIndex = 0;
+      for (uint32_t p = 0; p != macro.Parameters.size(); ++p) {
+        if (macro.Parameters[p].Name == name) {
+          parameter = &macro.Parameters[p];
+          parameterIndex = p;
+          break;
+        }
+      }
+      TemplateSpliceKind spliceKind;
+      if (parameter) {
+        spliceKind = toSpliceKind(parameter->ParamKind);
+      } else {
+        auto local = locals.find(name);
+        if (local == locals.end()) {
+          valid = false;
+          break;
+        }
+        spliceKind = local->second;
+      }
+      QuoteTemplate::Slot moduleSlot;
+      QuoteTemplate::Slot bodySlot;
+      moduleSlot.IsSplice = true;
+      bodySlot.IsSplice = true;
+      moduleSlot.SpliceKind = spliceKind;
+      bodySlot.SpliceKind = spliceKind;
+      moduleSlot.Parameter = parameterIndex;
+      bodySlot.Parameter = parameterIndex;
+      moduleSlot.TemplateBegin =
+          static_cast<uint32_t>(moduleTemplate.Tokens.size());
+      bodySlot.TemplateBegin =
+          static_cast<uint32_t>(bodyTemplate.Tokens.size());
+      std::string placeholder = "__pllvm_splice_" + std::to_string(slotIndex);
+      auto appendBoth = [&](TokenKind placeholderKind, llvm::StringRef text,
+                            uint32_t placeholderLine) {
+        appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
+                          slotIndex, placeholderKind, text, placeholderLine);
+        appendPlaceholder(bodyTemplate, quoteTemplate->BodyTokenSlot, slotIndex,
+                          placeholderKind, text, placeholderLine);
+      };
+      switch (spliceKind) {
+      case TemplateSpliceKind::Type:
+        appendBoth(TokenKind::Identifier, "i32", line);
+        break;
+      case TemplateSpliceKind::Symbol: {
+        bool blockLabel =
+            j + 1 < close &&
+            buffer.getToken(TokenIndex(j + 1)).Kind == TokenKind::Colon;
+        appendBoth(blockLabel ? TokenKind::LocalName : TokenKind::GlobalName,
+                   (blockLabel ? "%" : "@") + placeholder, line);
+        break;
+      }
+      case TemplateSpliceKind::Value:
+        appendBoth(TokenKind::LocalName, "%" + placeholder, line);
+        break;
+      case TemplateSpliceKind::Integer:
+        appendBoth(TokenKind::Integer, "0", line);
+        break;
+      case TemplateSpliceKind::Float:
+        appendBoth(TokenKind::Float, "0.0", line);
+        break;
+      case TemplateSpliceKind::String:
+        appendBoth(TokenKind::String, "\"\"", line);
+        break;
+      case TemplateSpliceKind::Code: {
+        uint32_t placeholderLine = line + slotIndex + 1000;
+        appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
+                          slotIndex, TokenKind::GlobalName, "@" + placeholder,
+                          placeholderLine);
+        appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
+                          slotIndex, TokenKind::Equal, "=", placeholderLine);
+        appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
+                          slotIndex, TokenKind::Identifier, "global",
+                          placeholderLine);
+        appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
+                          slotIndex, TokenKind::Identifier, "i32",
+                          placeholderLine);
+        appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
+                          slotIndex, TokenKind::Integer, "0", placeholderLine);
+        appendPlaceholder(bodyTemplate, quoteTemplate->BodyTokenSlot, slotIndex,
+                          TokenKind::Identifier, "call", placeholderLine);
+        appendPlaceholder(bodyTemplate, quoteTemplate->BodyTokenSlot, slotIndex,
+                          TokenKind::Identifier, "void", placeholderLine);
+        appendPlaceholder(bodyTemplate, quoteTemplate->BodyTokenSlot, slotIndex,
+                          TokenKind::GlobalName, "@" + placeholder,
+                          placeholderLine);
+        appendPlaceholder(bodyTemplate, quoteTemplate->BodyTokenSlot, slotIndex,
+                          TokenKind::LParen, "(", placeholderLine);
+        appendPlaceholder(bodyTemplate, quoteTemplate->BodyTokenSlot, slotIndex,
+                          TokenKind::RParen, ")", placeholderLine);
+        break;
+      }
+      }
+      moduleSlot.TemplateEnd =
+          static_cast<uint32_t>(moduleTemplate.Tokens.size() - 1);
+      bodySlot.TemplateEnd =
+          static_cast<uint32_t>(bodyTemplate.Tokens.size() - 1);
+      quoteTemplate->ModuleSlots.push_back(moduleSlot);
+      quoteTemplate->BodySlots.push_back(bodySlot);
+    }
+    if (!valid)
+      continue;
+
+    SyntaxBuilder builder;
+    DiagnosticEngine moduleProbe(sourceManager);
+    if (builder.buildParsedFragment(moduleTemplate, sourceManager,
+                                    buffer.getFileID(), moduleProbe,
+                                    SyntaxBuilder::FragmentContext::Module)) {
+      quoteTemplate->Module = moduleTemplate.Parsed;
+      quoteTemplate->ModuleToTemplate = moduleTemplate.ParsedToRaw;
+      quoteTemplate->ModuleValid = true;
+    }
+    DiagnosticEngine bodyProbe(sourceManager);
+    if (builder.buildParsedFragment(
+            bodyTemplate, sourceManager, buffer.getFileID(), bodyProbe,
+            SyntaxBuilder::FragmentContext::FunctionBody)) {
+      quoteTemplate->Body = bodyTemplate.Parsed;
+      quoteTemplate->BodyToTemplate = bodyTemplate.ParsedToRaw;
+      quoteTemplate->BodyValid = true;
+    }
+    if (!quoteTemplate->ModuleValid && !quoteTemplate->BodyValid)
+      continue;
+    macro.QuoteIds[open] = quoteTemplate->Id;
+    macro.Quotes.push_back(quoteTemplate);
+    Templates[quoteTemplate->Id] = quoteTemplate;
+  }
 }
 
 void Expander::collectMacroDefinitions() {
@@ -355,6 +635,7 @@ void Expander::collectMacroDefinitions() {
         Diagnostics.report(DiagnosticID::err_duplicate_definition,
                            macro.Location, {parameter.Name});
     }
+    buildQuoteTemplates(macro);
     for (uint32_t j = i; j <= close; ++j)
       Removed[j] = true;
     if (invalidReturn)
@@ -1252,14 +1533,33 @@ void Expander::appendExpansion(
     templateSlots.push_back(slot);
     rawCursor += count;
   }
-  bool templateValid = rawCursor == fragmentTokens.size();
+  SyntaxBuilder::FragmentContext context =
+      inFunction ? SyntaxBuilder::FragmentContext::FunctionBody
+                 : SyntaxBuilder::FragmentContext::Module;
+  uint64_t templateId = 0;
+  bool mixedTemplates = false;
+  for (const CodeFragment::Piece &piece : fragment.Pieces) {
+    if (piece.TemplateId == 0)
+      continue;
+    if (templateId == 0)
+      templateId = piece.TemplateId;
+    else if (templateId != piece.TemplateId)
+      mixedTemplates = true;
+  }
+  auto templateIt = Templates.find(templateId);
+  bool templateValid = rawCursor == fragmentTokens.size() && templateId != 0 &&
+                       !mixedTemplates && templateIt != Templates.end() &&
+                       (inFunction ? templateIt->second->BodyValid
+                                   : templateIt->second->ModuleValid);
   if (templateValid)
     templateValid = builder.buildTemplateFragment(
-        syntaxFragment, fragmentTokens, fragmentSynthetic, fragmentLines,
-        templateSlots, sourceManager, diagnosticFile, Diagnostics,
-        inFunction ? SyntaxBuilder::FragmentContext::FunctionBody
-                   : SyntaxBuilder::FragmentContext::Module);
-  if (!templateValid) {
+        syntaxFragment, *templateIt->second, templateSlots, fragmentTokens,
+        fragmentSynthetic, fragmentLines, sourceManager, diagnosticFile,
+        Diagnostics, context);
+  // Valid quotes are instantiated from their pre-parsed template. If no
+  // template is available, emit the expanded tokens for diagnostics and do not
+  // claim a parsed fragment; never parse the final materialized fragment.
+  if (!templateValid || !syntaxFragment.Parsed) {
     // Keep the expanded tokens for diagnostics if the template is malformed.
     for (uint32_t i = 0; i != syntaxFragment.Tokens.size(); ++i) {
       output.push_back(syntaxFragment.Tokens[i]);
@@ -1429,6 +1729,7 @@ ExpandedTokens Expander::run() {
         function.BodyOpen = macro->second.BodyOpen;
         function.BodyClose = macro->second.BodyClose;
         function.ReturnKind = ValueKind::Code;
+        function.QuoteTemplates = macro->second.QuoteIds;
         function.AccumulateQuoteStatements = true;
         MacroExecutionCount.fetch_add(1);
         auto result = Engine.execute(function, values);

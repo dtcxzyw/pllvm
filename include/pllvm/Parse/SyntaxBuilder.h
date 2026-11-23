@@ -19,6 +19,44 @@ namespace pllvm {
 struct ParsedFile;
 class DiagnosticEngine;
 
+/// Splice kinds stored in a pre-parsed quote template.
+enum class TemplateSpliceKind : uint8_t {
+  Type,
+  Symbol,
+  Value,
+  Integer,
+  Float,
+  String,
+  Code,
+};
+
+/// A quote template parsed at macro-definition time. Every splice is replaced
+/// by a placeholder; the builder instantiates runtime splices into the stored
+/// ParseTree without parsing the final materialized quote fragment.
+struct QuoteTemplate {
+  struct Slot {
+    bool IsSplice = false;
+    TemplateSpliceKind SpliceKind = TemplateSpliceKind::Type;
+    uint32_t Parameter = 0;
+    uint32_t TemplateBegin = 0;
+    uint32_t TemplateEnd = 0;
+  };
+
+  uint64_t Id = 0;
+  uint32_t Open = 0;
+  uint32_t Close = 0;
+  llvm::SmallVector<Slot, 0> ModuleSlots;
+  llvm::SmallVector<Slot, 0> BodySlots;
+  llvm::SmallVector<uint32_t, 0> ModuleTokenSlot;
+  llvm::SmallVector<uint32_t, 0> BodyTokenSlot;
+  std::shared_ptr<ParsedFile> Module;
+  std::shared_ptr<ParsedFile> Body;
+  llvm::SmallVector<uint32_t, 0> ModuleToTemplate;
+  llvm::SmallVector<uint32_t, 0> BodyToTemplate;
+  bool ModuleValid = false;
+  bool BodyValid = false;
+};
+
 /// A mutable token-level code fragment used by quote and hygienic macros.
 struct SyntaxFragment {
   llvm::SmallVector<Token, 0> Tokens;
@@ -80,12 +118,15 @@ public:
   /// template once, and instantiates the parsed code-splice subtrees into
   /// `fragment`. The final materialized quote tokens are never reparsed as a
   /// whole.
-  bool buildTemplateFragment(
-      SyntaxFragment &fragment, llvm::ArrayRef<Token> finalTokens,
-      const llvm::DenseMap<uint32_t, std::string> &synthetics,
-      const llvm::DenseMap<uint32_t, uint32_t> &lines,
-      llvm::ArrayRef<TemplateSlot> templateSlots, SourceManager &sourceManager,
-      FileID file, DiagnosticEngine &diagnostics, FragmentContext context);
+  bool
+  buildTemplateFragment(SyntaxFragment &fragment,
+                        const QuoteTemplate &quoteTemplate,
+                        llvm::ArrayRef<TemplateSlot> templateSlots,
+                        llvm::ArrayRef<Token> finalTokens,
+                        const llvm::DenseMap<uint32_t, std::string> &synthetics,
+                        const llvm::DenseMap<uint32_t, uint32_t> &lines,
+                        SourceManager &sourceManager, FileID file,
+                        DiagnosticEngine &diagnostics, FragmentContext context);
 };
 
 } // namespace pllvm

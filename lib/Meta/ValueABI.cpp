@@ -180,9 +180,10 @@ uint64_t pllvm_meta_value_element(uint64_t value, size_t index) {
   return pllvm::meta::boxValue(boxed->Elements[index]);
 }
 
-uint64_t pllvm_meta_quote_begin(void) {
-  pllvm::meta::fragmentStorage().push_back(
-      std::make_shared<pllvm::meta::CodeFragment>());
+uint64_t pllvm_meta_quote_begin(uint64_t templateId) {
+  auto fragment = std::make_shared<pllvm::meta::CodeFragment>();
+  fragment->TemplateId = templateId;
+  pllvm::meta::fragmentStorage().push_back(std::move(fragment));
   return pllvm::meta::fragmentStorage().size();
 }
 
@@ -197,6 +198,7 @@ uint64_t pllvm_meta_quote_append(uint64_t quote, uint64_t kind,
   piece.Tok.Length = static_cast<uint32_t>(length);
   piece.Spelling.assign(text ? text : "", length);
   piece.Line = static_cast<uint32_t>(line);
+  piece.TemplateId = fragment->TemplateId;
   fragment->Pieces.push_back(std::move(piece));
   return 1;
 }
@@ -214,6 +216,7 @@ uint64_t pllvm_meta_quote_splice(uint64_t quote, uint64_t value,
     piece.IsSplice = true;
     piece.SpliceKind = boxed->Kind;
     piece.Line = static_cast<uint32_t>(line);
+    piece.TemplateId = fragment->TemplateId;
     fragment->Pieces.push_back(std::move(piece));
     return 1;
   }
@@ -242,6 +245,7 @@ uint64_t pllvm_meta_quote_splice(uint64_t quote, uint64_t value,
   piece.Line = static_cast<uint32_t>(line);
   piece.IsSplice = true;
   piece.SpliceKind = boxed->Kind;
+  piece.TemplateId = fragment->TemplateId;
   fragment->Pieces.push_back(std::move(piece));
   return 1;
 }

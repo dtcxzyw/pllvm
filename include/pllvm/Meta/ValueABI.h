@@ -38,7 +38,7 @@ uint64_t pllvm_meta_value_text_length(uint64_t value);
 uint64_t pllvm_meta_value_element_count(uint64_t value);
 uint64_t pllvm_meta_value_element(uint64_t value, size_t index);
 
-uint64_t pllvm_meta_quote_begin(void);
+uint64_t pllvm_meta_quote_begin(uint64_t templateId);
 uint64_t pllvm_meta_quote_append(uint64_t quote, uint64_t kind,
                                  const char *text, size_t length,
                                  uint64_t line);

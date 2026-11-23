@@ -8,6 +8,7 @@
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
@@ -60,8 +61,10 @@ struct CodeFragment {
     /// rendered token but are marked so the builder can align template slots.
     bool IsSplice = false;
     ValueKind SpliceKind = ValueKind::Void;
+    uint64_t TemplateId = 0;
   };
 
+  uint64_t TemplateId = 0;
   std::vector<Piece> Pieces;
 };
 
@@ -176,6 +179,8 @@ struct FunctionDefinition {
   unsigned ReturnBits = 0;
   /// When true a bare `quote` statement accumulates the implicit result.
   bool AccumulateQuoteStatements = false;
+  /// Quote body token index to pre-parsed template id.
+  llvm::DenseMap<uint32_t, uint64_t> QuoteTemplates;
 };
 
 /// Host services for the engine. The engine owns parsing, control flow, and

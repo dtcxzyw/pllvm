@@ -94,3 +94,76 @@ TEST(Macros, UsesFunctionBodyParseTreeFragmentsWithMultipleBlocks) {
   ASSERT_GE(bodyBlocks.size(), 3u);
   EXPECT_GT(insertion.Parsed->Tree.children(bodyBlocks[1]).size(), 0u);
 }
+
+namespace {
+
+bool hasParsedInstruction(const ParsedFile &parsed, llvm::StringRef spelling) {
+  for (NodeId item : parsed.Items) {
+    if (parsed.Tree.getNodeKind(item) != NodeKind::FunctionDefinition)
+      continue;
+    for (NodeId block : parsed.Tree.children(item)) {
+      for (NodeId instruction : parsed.Tree.children(block)) {
+        NodeKind kind = parsed.Tree.getNodeKind(instruction);
+        if (kind != NodeKind::Instruction && kind != NodeKind::Terminator)
+          continue;
+        if (parsed.Tokens.getSpelling(parsed.Tree.getTokenIndex(instruction)) ==
+            spelling)
+          return true;
+      }
+    }
+  }
+  return false;
+}
+
+} // namespace
+
+TEST(Macros, InstantiatesPreParsedValueSpliceTemplate) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file =
+      source.addBuffer("test.pll", "@g = global i32 0\n"
+                                   "macro @use_value($v: value) -> code {\n"
+                                   "  quote { store i32 $v, ptr @g }\n"
+                                   "}\n"
+                                   "define i32 @main() {\n"
+                                   "entry:\n"
+                                   "  @use_value!(value 42)\n"
+                                   "  ret i32 0\n"
+                                   "}\n");
+  TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 1u);
+  const MacroInsertion &insertion = expanded.Insertions[0];
+  EXPECT_TRUE(insertion.FunctionBody);
+  ASSERT_TRUE(insertion.Parsed);
+  EXPECT_TRUE(hasParsedInstruction(*insertion.Parsed, "store"));
+}
+
+TEST(Macros, InstantiatesPreParsedTemplateForLocalCodeValue) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file =
+      source.addBuffer("test.pll", "meta define code @helper() {\n"
+                                   "entry:\n"
+                                   "  ret code quote { store i32 5, ptr @g }\n"
+                                   "}\n"
+                                   "@g = global i32 0\n"
+                                   "macro @use_helper() -> code {\n"
+                                   "  $frag = call code @helper()\n"
+                                   "  quote { $frag }\n"
+                                   "}\n"
+                                   "define i32 @main() {\n"
+                                   "entry:\n"
+                                   "  @use_helper!()\n"
+                                   "  ret i32 0\n"
+                                   "}\n");
+  TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 1u);
+  const MacroInsertion &insertion = expanded.Insertions[0];
+  EXPECT_TRUE(insertion.FunctionBody);
+  ASSERT_TRUE(insertion.Parsed);
+  EXPECT_TRUE(hasParsedInstruction(*insertion.Parsed, "store"));
+}
