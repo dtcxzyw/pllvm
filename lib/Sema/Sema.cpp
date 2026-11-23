@@ -10,6 +10,7 @@
 #include "pllvm/Support/Config.h"
 #include "pllvm/Support/Mangling.h"
 #include "pllvm/Support/Version.h"
+#include "pllvm/Syntax/Attributes.h"
 
 #include "clang-c/Index.h"
 #include "clang/Basic/Diagnostic.h"
@@ -5446,100 +5447,7 @@ void Sema::Impl::parseLinkageAndVisibility(Cursor &cursor,
 }
 
 bool Sema::Impl::isAttributeKeyword(llvm::StringRef spelling) const {
-  if (llvm::Attribute::getAttrKindFromName(spelling) != llvm::Attribute::None)
-    return true;
-  return llvm::StringSwitch<bool>(spelling)
-      .Cases({"alwaysinline",
-              "builtin",
-              "cold",
-              "convergent",
-              "disable_sanitizer_instrumentation",
-              "fn_ret_thunk_extern",
-              "hot",
-              "inaccessiblememonly",
-              "inaccessiblemem_or_argmemonly",
-              "inlinehint",
-              "jumptable",
-              "minsize",
-              "mustprogress",
-              "may_unwind",
-              "maybe_undef",
-              "no_default_attributes",
-              "naked",
-              "nobuiltin",
-              "nocallback",
-              "nocf_check",
-              "noduplicate",
-              "nofree",
-              "noimplicitfloat",
-              "noinline",
-              "nomerge",
-              "nonlazybind",
-              "noprofile",
-              "norecurse",
-              "noredzone",
-              "noreturn",
-              "norewrite",
-              "nosanitize_bounds",
-              "nosanitize_coverage",
-              "nosync",
-              "nounwind",
-              "null_pointer_is_valid",
-              "optnone",
-              "optsize",
-              "readnone",
-              "readonly",
-              "returns_twice",
-              "sanitize_address",
-              "sanitize_hwaddress",
-              "sanitize_memory",
-              "sanitize_memtag",
-              "sanitize_thread",
-              "speculatable",
-              "speculative_load_hardening",
-              "ssp",
-              "sspreq",
-              "sspstrong",
-              "strictfp",
-              "uwtable",
-              "willreturn",
-              "noundef",
-              "signext",
-              "zeroext",
-              "inreg",
-              "noalias",
-              "nonnull",
-              "swiftself",
-              "swifterror",
-              "swiftasync",
-              "immarg",
-              "nest",
-              "returned",
-              "byval",
-              "byref",
-              "preallocated",
-              "inalloca",
-              "sret",
-              "elementtype",
-              "align",
-              "dereferenceable",
-              "dereferenceable_or_null",
-              "range",
-              "captures",
-              "allocsize",
-              "allockind",
-              "allocptr",
-              "memory",
-              "vscale_range",
-              "frame-pointer",
-              "stack-protector",
-              "target-cpu",
-              "target-features",
-              "tune-cpu",
-              "no-profile",
-              "skipprofile"},
-             true)
-      .Default(false);
+  return isKnownAttributeName(spelling);
 }
 
 bool Sema::Impl::isTypeKeyword(llvm::StringRef spelling) const {
@@ -5684,24 +5592,47 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
     }
   }
 
+  auto consumeAttributeNodes =
+      [&](llvm::SmallVectorImpl<semir::AttributeId> &attributes,
+          bool stopAtBrace) -> bool {
+    for (NodeId child : Parsed.Tree.children(node)) {
+      if (Parsed.Tree.getNodeKind(child) != NodeKind::AttributeList)
+        continue;
+      if (cursor.getIndex().getRawEncoding() <
+              Parsed.Tree.getTokenIndex(child).getRawEncoding() ||
+          cursor.getIndex().getRawEncoding() >
+              Parsed.Tree.getEndTokenIndex(child).getRawEncoding())
+        continue;
+      Cursor attributeCursor(Parsed.Tokens, Parsed.Tree.getTokenIndex(child),
+                             Parsed.Tree.getEndTokenIndex(child));
+      parseAttributes(attributeCursor, attributes, stopAtBrace);
+      cursor.advanceTo(
+          TokenIndex(Parsed.Tree.getEndTokenIndex(child).getRawEncoding() + 1));
+      return true;
+    }
+    return false;
+  };
+
   llvm::SmallVector<semir::AttributeId, 0> returnAttrs;
-  while (!cursor.atEnd() && isAttributeKeyword(cursor.spelling()) &&
-         !isTypeStart(cursor.peek())) {
-    semir::AttributeId attr = parseSingleAttribute(cursor);
-    if (attr.isValid())
-      returnAttrs.push_back(attr);
-  }
-  // Attribute keywords can also precede the type; parse them conservatively.
-  while (!cursor.atEnd() && isAttributeKeyword(cursor.spelling()) &&
-         !isIntegerTypeName(cursor.spelling()) &&
-         !isFloatTypeName(cursor.spelling()) && cursor.spelling() != "void" &&
-         cursor.spelling() != "ptr" && cursor.spelling() != "label" &&
-         cursor.spelling() != "token" && cursor.spelling() != "metadata") {
-    semir::AttributeId attr = parseSingleAttribute(cursor);
-    if (attr.isValid())
-      returnAttrs.push_back(attr);
-    else
-      break;
+  if (!consumeAttributeNodes(returnAttrs, false)) {
+    while (!cursor.atEnd() && isAttributeKeyword(cursor.spelling()) &&
+           !isTypeStart(cursor.peek())) {
+      semir::AttributeId attr = parseSingleAttribute(cursor);
+      if (attr.isValid())
+        returnAttrs.push_back(attr);
+    }
+    // Attribute keywords can also precede the type; parse them conservatively.
+    while (!cursor.atEnd() && isAttributeKeyword(cursor.spelling()) &&
+           !isIntegerTypeName(cursor.spelling()) &&
+           !isFloatTypeName(cursor.spelling()) && cursor.spelling() != "void" &&
+           cursor.spelling() != "ptr" && cursor.spelling() != "label" &&
+           cursor.spelling() != "token" && cursor.spelling() != "metadata") {
+      semir::AttributeId attr = parseSingleAttribute(cursor);
+      if (attr.isValid())
+        returnAttrs.push_back(attr);
+      else
+        break;
+    }
   }
 
   if (cursor.atEnd()) {
@@ -5861,6 +5792,8 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
 
   // Function-level attributes and trailing syntax.
   while (!cursor.atEnd() && !(isDefinition && cursor.at(TokenKind::LBrace))) {
+    if (consumeAttributeNodes(stored.Attributes, isDefinition))
+      continue;
     if (cursor.atKeyword("fastmath") &&
         cursor.peek(1).Kind == TokenKind::LParen) {
       uint16_t flags = 0;
@@ -7048,6 +6981,25 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
     }
     return parseType(cursor);
   };
+  NodeId attributeListNode;
+  for (NodeId child : Parsed.Tree.children(node))
+    if (Parsed.Tree.getNodeKind(child) == NodeKind::AttributeList)
+      attributeListNode = child;
+  auto parseInstructionAttributes =
+      [&](Cursor &cursor, llvm::SmallVectorImpl<semir::AttributeId> &attributes,
+          bool stopAtBrace) {
+        if (attributeListNode.isValid()) {
+          Cursor attributeCursor(
+              Parsed.Tokens, Parsed.Tree.getTokenIndex(attributeListNode),
+              Parsed.Tree.getEndTokenIndex(attributeListNode));
+          parseAttributes(attributeCursor, attributes, stopAtBrace);
+          cursor.advanceTo(TokenIndex(
+              Parsed.Tree.getEndTokenIndex(attributeListNode).getRawEncoding() +
+              1));
+          return;
+        }
+        parseAttributes(cursor, attributes, stopAtBrace);
+      };
 
   // Attributes before an instruction are conditional-compilation or metadata
   // annotations; they are handled by the meta layer, not by Sema.
@@ -7804,7 +7756,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
           (cursor.at(TokenKind::Identifier) &&
            isAttributeKeyword(cursor.spelling()))) {
         llvm::SmallVector<semir::AttributeId, 0> callAttributes;
-        parseAttributes(cursor, callAttributes, false);
+        parseInstructionAttributes(cursor, callAttributes, false);
         for (semir::AttributeId attribute : callAttributes)
           Module.Insts.addAttribute(inst, attribute);
         break;

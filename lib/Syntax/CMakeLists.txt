@@ -1,4 +1,5 @@
 add_library(pllvmSyntax STATIC
+  Attributes.cpp
   ParseTree.cpp
   ParseTreeDump.cpp
   TokenKinds.cpp

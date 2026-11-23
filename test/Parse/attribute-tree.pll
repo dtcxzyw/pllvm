@@ -1,0 +1,23 @@
+; RUN: %pllvm --dump-parse-tree %s | %FileCheck %s
+
+declare void @g()
+
+define i32 @f(i32 noundef %x) nounwind noinline {
+entry:
+  call void @g() nounwind
+  ret i32 %x
+}
+
+; CHECK: FunctionDefinition
+; CHECK-NEXT: Type 'i32'
+; CHECK-NEXT: ParameterList
+; CHECK-NEXT: Parameter
+; CHECK-NEXT: AttributeList 'noundef'
+; CHECK-NEXT: Attribute 'noundef'
+; CHECK-NEXT: Type 'i32'
+; CHECK-NEXT: AttributeList 'nounwind'
+; CHECK-NEXT: Attribute 'nounwind'
+; CHECK-NEXT: Attribute 'noinline'
+; CHECK: Instruction 'call'
+; CHECK: AttributeList 'nounwind'
+; CHECK-NEXT: Attribute 'nounwind'
