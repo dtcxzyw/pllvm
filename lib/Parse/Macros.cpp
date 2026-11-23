@@ -47,6 +47,8 @@ struct MetaDefinition {
   TokenIndex BodyOpen;
   TokenIndex BodyClose;
   llvm::SmallVector<meta::Parameter, 0> Parameters;
+  llvm::SmallVector<std::shared_ptr<QuoteTemplate>, 0> Quotes;
+  llvm::DenseMap<uint32_t, uint64_t> QuoteIds;
   ValueKind ReturnKind = ValueKind::Integer;
   unsigned ReturnBits = 64;
 };
@@ -154,7 +156,11 @@ private:
   void collectDefinitions();
   std::shared_ptr<TokenizedBuffer> copyRange(uint32_t begin, uint32_t end);
   void collectMacroDefinitions();
-  void buildQuoteTemplates(MacroDefinition &macro);
+  void buildQuoteTemplates(
+      TokenizedBuffer &buffer, TokenIndex bodyOpen, TokenIndex bodyClose,
+      llvm::ArrayRef<meta::Parameter> parameters,
+      llvm::SmallVectorImpl<std::shared_ptr<QuoteTemplate>> &quotes,
+      llvm::DenseMap<uint32_t, uint64_t> &quoteIds);
   void collectMetaDefinitions();
   void collectNamedTypes();
   bool parseInvocation(uint32_t start, uint32_t &end,
@@ -197,6 +203,10 @@ private:
                        llvm::DenseMap<uint32_t, SourceLocation> &locations,
                        llvm::SmallVectorImpl<MacroInsertion> &insertions,
                        unsigned expansionLineBase);
+  SyntaxBuilder::ParsedCodeArgument buildParsedCodeArgument(
+      const CodeFragment &argument, llvm::ArrayRef<Token> tokens,
+      const llvm::DenseMap<uint32_t, std::string> &synthetics,
+      const llvm::DenseMap<uint32_t, uint32_t> &lines, bool inFunction);
 
   const TokenizedBuffer &Tokens;
   DiagnosticEngine &Diagnostics;
@@ -253,12 +263,18 @@ void Expander::collectDefinitions() {
   for (const auto &entry : Macros)
     for (const auto &quote : entry.second.Quotes)
       Templates[quote->Id] = quote;
+  for (const auto &entry : MetaFunctions)
+    for (const auto &quote : entry.second.Quotes)
+      Templates[quote->Id] = quote;
   collectMetaDefinitions();
   collectNamedTypes();
 }
 
-void Expander::buildQuoteTemplates(MacroDefinition &macro) {
-  TokenizedBuffer &buffer = *macro.Buffer;
+void Expander::buildQuoteTemplates(
+    TokenizedBuffer &buffer, TokenIndex bodyOpen, TokenIndex bodyClose,
+    llvm::ArrayRef<meta::Parameter> parameters,
+    llvm::SmallVectorImpl<std::shared_ptr<QuoteTemplate>> &quotes,
+    llvm::DenseMap<uint32_t, uint64_t> &quoteIds) {
   auto findMatchingInBuffer = [&](uint32_t open, TokenKind openKind,
                                   TokenKind closeKind) -> uint32_t {
     unsigned depth = 0;
@@ -299,8 +315,8 @@ void Expander::buildQuoteTemplates(MacroDefinition &macro) {
   // body. Parameters are resolved first; this covers values such as
   // `$frag = call code @helper()`.
   llvm::StringMap<TemplateSpliceKind> locals;
-  for (uint32_t i = macro.BodyOpen.getRawEncoding() + 1;
-       i + 2 < macro.BodyClose.getRawEncoding(); ++i) {
+  for (uint32_t i = bodyOpen.getRawEncoding() + 1;
+       i + 2 < bodyClose.getRawEncoding(); ++i) {
     if (buffer.getToken(TokenIndex(i)).Kind != TokenKind::MetaName ||
         buffer.getToken(TokenIndex(i + 1)).Kind != TokenKind::Equal)
       continue;
@@ -329,7 +345,7 @@ void Expander::buildQuoteTemplates(MacroDefinition &macro) {
       continue;
     llvm::StringRef spelling = buffer.getSpelling(TokenIndex(rhs));
     if (spelling == "call") {
-      if (rhs + 1 >= macro.BodyClose.getRawEncoding())
+      if (rhs + 1 >= bodyClose.getRawEncoding())
         continue;
       auto kind = kindOf(buffer.getSpelling(TokenIndex(rhs + 1)));
       if (!kind)
@@ -342,8 +358,8 @@ void Expander::buildQuoteTemplates(MacroDefinition &macro) {
       locals[name] = *kind;
   }
 
-  for (uint32_t i = macro.BodyOpen.getRawEncoding() + 1;
-       i + 1 < macro.BodyClose.getRawEncoding(); ++i) {
+  for (uint32_t i = bodyOpen.getRawEncoding() + 1;
+       i + 1 < bodyClose.getRawEncoding(); ++i) {
     if (buffer.getToken(TokenIndex(i)).Kind != TokenKind::Identifier ||
         buffer.getSpelling(TokenIndex(i)) != "quote" ||
         buffer.getToken(TokenIndex(i + 1)).Kind != TokenKind::LBrace)
@@ -403,9 +419,9 @@ void Expander::buildQuoteTemplates(MacroDefinition &macro) {
       llvm::StringRef name = llvm::StringRef(spelling).drop_front();
       const meta::Parameter *parameter = nullptr;
       uint32_t parameterIndex = 0;
-      for (uint32_t p = 0; p != macro.Parameters.size(); ++p) {
-        if (macro.Parameters[p].Name == name) {
-          parameter = &macro.Parameters[p];
+      for (uint32_t p = 0; p != parameters.size(); ++p) {
+        if (parameters[p].Name == name) {
+          parameter = &parameters[p];
           parameterIndex = p;
           break;
         }
@@ -523,8 +539,8 @@ void Expander::buildQuoteTemplates(MacroDefinition &macro) {
     }
     if (!quoteTemplate->ModuleValid && !quoteTemplate->BodyValid)
       continue;
-    macro.QuoteIds[open] = quoteTemplate->Id;
-    macro.Quotes.push_back(quoteTemplate);
+    quoteIds[open] = quoteTemplate->Id;
+    quotes.push_back(quoteTemplate);
     Templates[quoteTemplate->Id] = quoteTemplate;
   }
 }
@@ -635,7 +651,8 @@ void Expander::collectMacroDefinitions() {
         Diagnostics.report(DiagnosticID::err_duplicate_definition,
                            macro.Location, {parameter.Name});
     }
-    buildQuoteTemplates(macro);
+    buildQuoteTemplates(*macro.Buffer, macro.BodyOpen, macro.BodyClose,
+                        macro.Parameters, macro.Quotes, macro.QuoteIds);
     for (uint32_t j = i; j <= close; ++j)
       Removed[j] = true;
     if (invalidReturn)
@@ -782,6 +799,9 @@ void Expander::collectMetaDefinitions() {
       i = close;
       continue;
     }
+    buildQuoteTemplates(*definition.Buffer, definition.BodyOpen,
+                        definition.BodyClose, definition.Parameters,
+                        definition.Quotes, definition.QuoteIds);
     MetaFunctions[definition.Name] = std::move(definition);
     i = close;
   }
@@ -1153,6 +1173,7 @@ llvm::Expected<Value> Expander::callFunction(llvm::StringRef callee,
   function.BodyClose = definition->second.BodyClose;
   function.ReturnKind = definition->second.ReturnKind;
   function.ReturnBits = definition->second.ReturnBits;
+  function.QuoteTemplates = definition->second.QuoteIds;
   auto result = Engine.execute(function, arguments);
   ActiveCalls.erase(key);
   if (!result)
@@ -1400,6 +1421,84 @@ void Expander::materialize(const CodeFragment &fragment,
                      lines, lineBase);
 }
 
+SyntaxBuilder::ParsedCodeArgument Expander::buildParsedCodeArgument(
+    const CodeFragment &argument, llvm::ArrayRef<Token> tokens,
+    const llvm::DenseMap<uint32_t, std::string> &synthetics,
+    const llvm::DenseMap<uint32_t, uint32_t> &lines, bool inFunction) {
+  SyntaxBuilder builder;
+  SyntaxFragment fragment;
+  for (uint32_t i = 0; i != tokens.size(); ++i)
+    builder.append(fragment, tokens[i], synthetics.lookup(i), lines.lookup(i));
+
+  llvm::SmallVector<SyntaxBuilder::TemplateSlot, 0> slots;
+  uint32_t cursor = 0;
+  for (const CodeFragment::Piece &piece : argument.Pieces) {
+    uint32_t count = 1;
+    if (piece.Splice)
+      count =
+          static_cast<uint32_t>(fragmentArgument(*piece.Splice).Tokens.size());
+    SyntaxBuilder::TemplateSlot slot;
+    slot.Code = piece.SpliceIsCode && piece.Splice;
+    slot.RawBegin = cursor;
+    slot.RawEnd = cursor + count;
+    slots.push_back(slot);
+    cursor += count;
+  }
+  if (cursor != tokens.size())
+    return {};
+
+  llvm::SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> nested(slots.size());
+  for (size_t slotIndex = 0; slotIndex != slots.size(); ++slotIndex) {
+    if (!slots[slotIndex].Code ||
+        slots[slotIndex].RawBegin == slots[slotIndex].RawEnd)
+      continue;
+    const CodeFragment::Piece &piece = argument.Pieces[slotIndex];
+    if (!piece.Splice)
+      continue;
+    llvm::SmallVector<Token, 0> argumentTokens;
+    llvm::DenseMap<uint32_t, std::string> argumentSynthetics;
+    llvm::DenseMap<uint32_t, uint32_t> argumentLines;
+    for (uint32_t raw = slots[slotIndex].RawBegin;
+         raw != slots[slotIndex].RawEnd; ++raw) {
+      uint32_t index = static_cast<uint32_t>(argumentTokens.size());
+      argumentTokens.push_back(tokens[raw]);
+      argumentSynthetics[index] = synthetics.lookup(raw);
+      argumentLines[index] = lines.lookup(raw);
+    }
+    nested[slotIndex] =
+        buildParsedCodeArgument(*piece.Splice, argumentTokens,
+                                argumentSynthetics, argumentLines, inFunction);
+  }
+
+  uint64_t templateId = 0;
+  bool mixedTemplates = false;
+  for (const CodeFragment::Piece &piece : argument.Pieces) {
+    if (piece.TemplateId == 0)
+      continue;
+    if (templateId == 0)
+      templateId = piece.TemplateId;
+    else if (templateId != piece.TemplateId)
+      mixedTemplates = true;
+  }
+  auto found = Templates.find(templateId);
+  bool valid =
+      templateId != 0 && !mixedTemplates && found != Templates.end() &&
+      (inFunction ? found->second->BodyValid : found->second->ModuleValid);
+  SourceManager &sourceManager =
+      const_cast<SourceManager &>(Tokens.getSourceManager());
+  SyntaxBuilder::FragmentContext context =
+      inFunction ? SyntaxBuilder::FragmentContext::FunctionBody
+                 : SyntaxBuilder::FragmentContext::Module;
+  if (valid)
+    builder.buildTemplateFragment(
+        fragment, *found->second, slots, nested, fragment.Tokens, synthetics,
+        lines, sourceManager, Tokens.getFileID(), Diagnostics, context);
+  else
+    builder.buildParsedFragment(fragment, sourceManager, Tokens.getFileID(),
+                                Diagnostics, context);
+  return {fragment.Parsed, fragment.ParsedToRaw};
+}
+
 void Expander::appendExpansion(
     const CodeFragment &fragment, const MacroDefinition &macro,
     TokenIndex invocation, bool inFunction, llvm::StringRef expansionId,
@@ -1546,16 +1645,140 @@ void Expander::appendExpansion(
     else if (templateId != piece.TemplateId)
       mixedTemplates = true;
   }
+  bool splitTemplates = mixedTemplates;
+  for (size_t i = 1; i < fragment.Pieces.size(); ++i)
+    if (fragment.Pieces[i].TemplateId != fragment.Pieces[i - 1].TemplateId)
+      splitTemplates = true;
+  if (splitTemplates) {
+    // Instantiate each contiguous template section separately and concatenate
+    // them through the parser. This preserves a parsed fragment for every
+    // section instead of falling back to raw token emission.
+    size_t pieceBegin = 0;
+    while (pieceBegin < fragment.Pieces.size()) {
+      size_t pieceEnd = pieceBegin + 1;
+      while (pieceEnd < fragment.Pieces.size() &&
+             fragment.Pieces[pieceEnd].TemplateId ==
+                 fragment.Pieces[pieceBegin].TemplateId)
+        ++pieceEnd;
+      uint32_t sectionRawBegin = templateSlots[pieceBegin].RawBegin;
+      uint32_t sectionRawEnd = templateSlots[pieceEnd - 1].RawEnd;
+      SyntaxFragment section;
+      llvm::DenseMap<uint32_t, std::string> sectionSynthetics;
+      llvm::DenseMap<uint32_t, uint32_t> sectionLines;
+      for (uint32_t raw = sectionRawBegin; raw != sectionRawEnd; ++raw) {
+        uint32_t index = static_cast<uint32_t>(section.Tokens.size());
+        builder.append(section, fragmentTokens[raw],
+                       fragmentSynthetic.lookup(raw),
+                       fragmentLines.lookup(raw));
+        sectionSynthetics[index] = fragmentSynthetic.lookup(raw);
+        sectionLines[index] = fragmentLines.lookup(raw);
+      }
+      llvm::SmallVector<SyntaxBuilder::TemplateSlot, 0> sectionSlots;
+      for (size_t pieceIndex = pieceBegin; pieceIndex != pieceEnd;
+           ++pieceIndex) {
+        SyntaxBuilder::TemplateSlot slot = templateSlots[pieceIndex];
+        slot.RawBegin -= sectionRawBegin;
+        slot.RawEnd -= sectionRawBegin;
+        sectionSlots.push_back(slot);
+      }
+      llvm::SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> sectionArgs(
+          sectionSlots.size());
+      for (size_t slotIndex = 0; slotIndex != sectionSlots.size();
+           ++slotIndex) {
+        const SyntaxBuilder::TemplateSlot &slot = sectionSlots[slotIndex];
+        if (!slot.Code || slot.RawBegin == slot.RawEnd)
+          continue;
+        const CodeFragment::Piece &piece =
+            fragment.Pieces[pieceBegin + slotIndex];
+        if (!piece.Splice)
+          continue;
+        llvm::SmallVector<Token, 0> argumentTokens;
+        llvm::DenseMap<uint32_t, std::string> argumentSynthetics;
+        llvm::DenseMap<uint32_t, uint32_t> argumentLines;
+        for (uint32_t raw = slot.RawBegin; raw != slot.RawEnd; ++raw) {
+          uint32_t index = static_cast<uint32_t>(argumentTokens.size());
+          argumentTokens.push_back(section.Tokens[raw]);
+          argumentSynthetics[index] = sectionSynthetics.lookup(raw);
+          argumentLines[index] = sectionLines.lookup(raw);
+        }
+        sectionArgs[slotIndex] = buildParsedCodeArgument(
+            *piece.Splice, argumentTokens, argumentSynthetics, argumentLines,
+            inFunction);
+      }
+      auto found = Templates.find(fragment.Pieces[pieceBegin].TemplateId);
+      bool sectionValid =
+          found != Templates.end() &&
+          (inFunction ? found->second->BodyValid : found->second->ModuleValid);
+      if (sectionValid)
+        sectionValid = builder.buildTemplateFragment(
+            section, *found->second, sectionSlots, sectionArgs, section.Tokens,
+            sectionSynthetics, sectionLines, sourceManager, diagnosticFile,
+            Diagnostics, context);
+      uint32_t outputStart = static_cast<uint32_t>(output.size());
+      for (uint32_t i = 0; i != section.Tokens.size(); ++i) {
+        output.push_back(section.Tokens[i]);
+        uint32_t position = static_cast<uint32_t>(output.size() - 1);
+        lines[position] = section.Lines.lookup(i);
+        synthetic[position] = section.Spellings[i];
+        if (diagnosticFile != Tokens.getFileID())
+          locations[position] = sourceManager.getLocation(
+              diagnosticFile, section.Tokens[i].Offset);
+      }
+      if (sectionValid && section.Parsed) {
+        MacroInsertion insertion;
+        insertion.TokenStart = outputStart;
+        insertion.TokenEnd = static_cast<uint32_t>(output.size() - 1);
+        insertion.FunctionBody = inFunction;
+        insertion.Parsed = section.Parsed;
+        insertion.ParsedToFinal.assign(section.Parsed->Tokens.size(),
+                                       TokenIndex::InvalidIndex);
+        for (uint32_t index = 0; index != section.Parsed->Tokens.size();
+             ++index) {
+          if (index >= section.ParsedToRaw.size())
+            break;
+          uint32_t raw = section.ParsedToRaw[index];
+          if (raw == TokenIndex::InvalidIndex || raw >= section.Tokens.size())
+            continue;
+          insertion.ParsedToFinal[index] = outputStart + raw;
+        }
+        insertions.push_back(std::move(insertion));
+      }
+      pieceBegin = pieceEnd;
+    }
+    return;
+  }
   auto templateIt = Templates.find(templateId);
   bool templateValid = rawCursor == fragmentTokens.size() && templateId != 0 &&
                        !mixedTemplates && templateIt != Templates.end() &&
                        (inFunction ? templateIt->second->BodyValid
                                    : templateIt->second->ModuleValid);
+  llvm::SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> codeArguments(
+      templateSlots.size());
+  for (size_t slotIndex = 0; slotIndex != templateSlots.size(); ++slotIndex) {
+    const SyntaxBuilder::TemplateSlot &slot = templateSlots[slotIndex];
+    if (!slot.Code || slot.RawBegin == slot.RawEnd)
+      continue;
+    const CodeFragment::Piece &piece = fragment.Pieces[slotIndex];
+    if (!piece.Splice)
+      continue;
+    llvm::SmallVector<Token, 0> argumentTokens;
+    llvm::DenseMap<uint32_t, std::string> argumentSynthetics;
+    llvm::DenseMap<uint32_t, uint32_t> argumentLines;
+    for (uint32_t raw = slot.RawBegin; raw != slot.RawEnd; ++raw) {
+      uint32_t index = static_cast<uint32_t>(argumentTokens.size());
+      argumentTokens.push_back(fragmentTokens[raw]);
+      argumentSynthetics[index] = fragmentSynthetic.lookup(raw);
+      argumentLines[index] = fragmentLines.lookup(raw);
+    }
+    codeArguments[slotIndex] =
+        buildParsedCodeArgument(*piece.Splice, argumentTokens,
+                                argumentSynthetics, argumentLines, inFunction);
+  }
   if (templateValid)
     templateValid = builder.buildTemplateFragment(
-        syntaxFragment, *templateIt->second, templateSlots, fragmentTokens,
-        fragmentSynthetic, fragmentLines, sourceManager, diagnosticFile,
-        Diagnostics, context);
+        syntaxFragment, *templateIt->second, templateSlots, codeArguments,
+        fragmentTokens, fragmentSynthetic, fragmentLines, sourceManager,
+        diagnosticFile, Diagnostics, context);
   // Valid quotes are instantiated from their pre-parsed template. If no
   // template is available, emit the expanded tokens for diagnostics and do not
   // claim a parsed fragment; never parse the final materialized fragment.

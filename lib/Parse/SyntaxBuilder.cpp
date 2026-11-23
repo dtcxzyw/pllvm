@@ -104,11 +104,13 @@ bool SyntaxBuilder::buildParsedFragment(SyntaxFragment &fragment,
 bool SyntaxBuilder::buildTemplateFragment(
     SyntaxFragment &fragment, const QuoteTemplate &quoteTemplate,
     llvm::ArrayRef<TemplateSlot> runtimeSlots,
+    llvm::ArrayRef<ParsedCodeArgument> codeArguments,
     llvm::ArrayRef<Token> finalTokens,
     const llvm::DenseMap<uint32_t, std::string> &synthetics,
     const llvm::DenseMap<uint32_t, uint32_t> &lines,
     SourceManager &sourceManager, FileID file, DiagnosticEngine &diagnostics,
     FragmentContext context) {
+  (void)diagnostics;
   const bool functionBody = context == FragmentContext::FunctionBody;
   std::shared_ptr<ParsedFile> parsedTemplate =
       functionBody ? quoteTemplate.Body : quoteTemplate.Module;
@@ -129,23 +131,11 @@ bool SyntaxBuilder::buildTemplateFragment(
     llvm::SmallVector<uint32_t, 0> ParsedToRaw;
   };
   llvm::SmallVector<CodeArg, 0> codeArgs(runtimeSlots.size());
-  for (size_t slotIndex = 0; slotIndex != runtimeSlots.size(); ++slotIndex) {
-    const QuoteTemplate::Slot &slot = templateSlots[slotIndex];
-    const TemplateSlot &runtime = runtimeSlots[slotIndex];
-    if (!slot.IsSplice || slot.SpliceKind != TemplateSpliceKind::Code)
-      continue;
-    if (runtime.RawBegin == runtime.RawEnd)
-      continue;
-    SyntaxFragment argument;
-    for (uint32_t raw = runtime.RawBegin; raw != runtime.RawEnd; ++raw)
-      append(argument, finalTokens[raw], synthetics.lookup(raw),
-             lines.lookup(raw));
-    if (!buildParsedFragment(argument, sourceManager, file, diagnostics,
-                             context))
-      return false;
-    codeArgs[slotIndex].Parsed = argument.Parsed;
-    codeArgs[slotIndex].ParsedToRaw = argument.ParsedToRaw;
-  }
+  if (codeArguments.size() == runtimeSlots.size())
+    for (size_t slotIndex = 0; slotIndex != runtimeSlots.size(); ++slotIndex) {
+      codeArgs[slotIndex].Parsed = codeArguments[slotIndex].Parsed;
+      codeArgs[slotIndex].ParsedToRaw = codeArguments[slotIndex].ParsedToRaw;
+    }
 
   llvm::SmallVector<Token, 0> parsedTokens;
   llvm::DenseMap<uint32_t, std::string> parsedSpellings;

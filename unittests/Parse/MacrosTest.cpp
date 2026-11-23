@@ -167,3 +167,31 @@ TEST(Macros, InstantiatesPreParsedTemplateForLocalCodeValue) {
   ASSERT_TRUE(insertion.Parsed);
   EXPECT_TRUE(hasParsedInstruction(*insertion.Parsed, "store"));
 }
+
+TEST(Macros, InstantiatesMetaFunctionQuoteTemplate) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file =
+      source.addBuffer("test.pll", "meta define code @helper() {\n"
+                                   "entry:\n"
+                                   "  ret code quote { store i32 5, ptr @g }\n"
+                                   "}\n"
+                                   "@g = global i32 0\n"
+                                   "macro @use_helper() -> code {\n"
+                                   "  %frag = call code @helper()\n"
+                                   "  ret code %frag\n"
+                                   "}\n"
+                                   "define i32 @main() {\n"
+                                   "entry:\n"
+                                   "  @use_helper!()\n"
+                                   "  ret i32 0\n"
+                                   "}\n");
+  TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 1u);
+  const MacroInsertion &insertion = expanded.Insertions[0];
+  EXPECT_TRUE(insertion.FunctionBody);
+  ASSERT_TRUE(insertion.Parsed);
+  EXPECT_TRUE(hasParsedInstruction(*insertion.Parsed, "store"));
+}

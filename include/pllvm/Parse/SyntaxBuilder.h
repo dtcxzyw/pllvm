@@ -87,6 +87,13 @@ public:
     uint32_t RawEnd = 0;
   };
 
+  /// A code splice argument already instantiated from its pre-parsed template
+  /// (or parsed from a non-template source fragment).
+  struct ParsedCodeArgument {
+    std::shared_ptr<ParsedFile> Parsed;
+    llvm::SmallVector<uint32_t, 0> ParsedToRaw;
+  };
+
   /// Collects a token range into a fragment, preserving synthetic spellings
   /// and source lines.
   static SyntaxFragment collect(const TokenizedBuffer &tokens, TokenIndex begin,
@@ -122,6 +129,7 @@ public:
   buildTemplateFragment(SyntaxFragment &fragment,
                         const QuoteTemplate &quoteTemplate,
                         llvm::ArrayRef<TemplateSlot> templateSlots,
+                        llvm::ArrayRef<ParsedCodeArgument> codeArguments,
                         llvm::ArrayRef<Token> finalTokens,
                         const llvm::DenseMap<uint32_t, std::string> &synthetics,
                         const llvm::DenseMap<uint32_t, uint32_t> &lines,
