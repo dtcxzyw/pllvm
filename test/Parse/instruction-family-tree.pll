@@ -1,0 +1,25 @@
+; RUN: %pllvm --dump-parse-tree %s | %FileCheck %s
+; CHECK-DAG: InstructionSyntax 'add'
+; CHECK-DAG: InstructionSyntax 'store'
+; CHECK-DAG: InstructionSyntax 'phi'
+; CHECK-DAG: InstructionSyntax 'cmpxchg'
+; CHECK-DAG: InstructionSyntax 'callbr'
+; CHECK-DAG: Operand {{.*}} role=2
+
+define void @families(ptr %p, i1 %c) {
+entry:
+  br i1 %c, label %left, label %right
+left:
+  br label %join
+right:
+  br label %join
+join:
+  %v = phi i32 [ 1, %left ], [ 2, %right ]
+  %s = add i32 %v, 1
+  store i32 %s, ptr %p
+  %a = atomicrmw add ptr %p, i32 1 seq_cst
+  %x = cmpxchg ptr %p, i32 0, i32 %v acq_rel monotonic
+  callbr void asm sideeffect "nop", "!i"(ptr blockaddress(@families, %exit)) to label %exit [label %exit]
+exit:
+  ret void
+}

@@ -645,7 +645,8 @@ struct Sema::Impl : codegen::CImportHooks,
   }
   semir::ValueId emitInstruction(const InstructionEmission &emission) override {
     ParseTree &tree = this->syntax().Tree;
-    TokenIndex location = emission.Location;
+    TokenIndex location = emission.OpcodeToken.isValid() ? emission.OpcodeToken
+                                                         : emission.Location;
     uint32_t firstChild = static_cast<uint32_t>(tree.size());
     if (emission.Type.isValid())
       (void)tree.addNode(NodeKind::Type, location, location,
@@ -6677,15 +6678,15 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(Cursor &cursor) {
         if (component == "none")
           bits = 0;
         else if (component == "address")
-          bits = 2;
+          bits = 3;
         else if (component == "address_is_null")
           bits = 1;
         else if (component == "provenance")
-          bits = 8;
+          bits = 12;
         else if (component == "read_provenance")
           bits = 4;
         else if (component == "all")
-          bits = 10;
+          bits = 15;
         if (inRet)
           ret |= bits;
         else
@@ -6954,14 +6955,16 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
     error(DiagnosticID::err_unexpected_eof, cursor.getIndex());
     return;
   }
+  NodeId returnTypeNode;
   for (NodeId child : this->syntax().Tree.children(node)) {
     if (this->syntax().Tree.getNodeKind(child) != NodeKind::Type)
       continue;
-    cursor =
-        Cursor(this->syntax().Tokens, this->syntax().Tree.getTokenIndex(child),
-               this->syntax().Tree.getEndTokenIndex(node));
-    break;
+    returnTypeNode = child;
   }
+  if (returnTypeNode.isValid())
+    cursor = Cursor(this->syntax().Tokens,
+                    this->syntax().Tree.getTokenIndex(returnTypeNode),
+                    this->syntax().Tree.getEndTokenIndex(node));
   semir::TypeId returnType = parseType(cursor);
   if (!cursor.at(TokenKind::GlobalName)) {
     error(DiagnosticID::err_expected_global, cursor.getIndex());
@@ -7040,7 +7043,9 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
                                  this->syntax().Tree.getEndTokenIndex(child));
           parseAttributes(attributeCursor, attrs, false);
         } else if (kind == NodeKind::Type) {
-          typeNode = child;
+          if (this->syntax().Tree.getTokenIndex(child) ==
+              this->syntax().Tree.getTokenIndex(parameter))
+            typeNode = child;
         }
       }
       semir::TypeId paramType = Module.VoidType;

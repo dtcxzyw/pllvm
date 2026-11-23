@@ -1,0 +1,69 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+%named = type { i32, i64 }
+%opaque = type opaque
+%empty = type {}
+
+@void_fn = global ptr @void_function
+@i1_v = global i1 true
+@i8_v = global i8 1
+@i16_v = global i16 2
+@i32_v = global i32 3
+@i64_v = global i64 4
+@i128_v = global i128 5
+@half_v = global half 1.0
+@bfloat_v = global bfloat 1.0
+@float_v = global float 1.0
+@double_v = global double 1.0
+@x87_v = global x86_fp80 1.0
+@fp128_v = global fp128 1.0
+@ppc_v = global ppc_fp128 1.0
+@ptr_v = global ptr null
+@ptr_as = global ptr addrspace(1) null
+@array_v = global [2 x i32] [i32 1, i32 2]
+@vector_v = global <2 x i32> <i32 1, i32 2>
+@struct_v = global { i32, i64 } { i32 1, i64 2 }
+@packed_v = global <{ i8, i16 }> <{ i8 1, i16 2 }>
+@named_v = global %named zeroinitializer
+@opaque_v = global ptr null
+@empty_v = global %empty zeroinitializer
+@target_v = global target("spirv.Image", i32, 1) zeroinitializer
+@string_v = global [4 x i8] c"abc\00"
+@block_v = global ptr blockaddress(@f, %other)
+@undef_v = global i32 undef
+@poison_v = global i32 poison
+@zero_v = global [2 x i32] zeroinitializer
+@null_v = global ptr null
+
+declare void @void_function()
+declare i32 @function_type(i32)
+declare void @scalable_arg(<vscale x 2 x i32>)
+declare i32 @vararg(i32, ...)
+
+define void @f() {
+entry:
+  br label %other
+other:
+  ret void
+}
+
+; CHECK-DAG: @i1_v = global i1 true
+; CHECK-DAG: @i128_v = global i128 5
+; CHECK-DAG: @half_v = global half 1.0
+; CHECK-DAG: @bfloat_v = global bfloat 1.0
+; CHECK-DAG: @x87_v = global x86_fp80 1.0
+; CHECK-DAG: @fp128_v = global fp128 1.0
+; CHECK-DAG: @ppc_v = global ppc_fp128 1.0
+; CHECK-DAG: @ptr_as = global ptr addrspace(1) null
+; CHECK-DAG: @array_v = global [2 x i32] [i32 1, i32 2]
+; CHECK-DAG: @vector_v = global <2 x i32> <i32 1, i32 2>
+; CHECK-DAG: @struct_v = global { i32, i64 } { i32 1, i64 2 }
+; CHECK-DAG: @packed_v = global <{ i8, i16 }> <{ i8 1, i16 2 }>
+; CHECK-DAG: @target_v = global target("spirv.Image", i32, 1) zeroinitializer
+; CHECK-DAG: @string_v = global [4 x i8] c"abc\00"
+; CHECK-DAG: @block_v = global ptr blockaddress(@f, %other)
+; CHECK-DAG: @undef_v = global i32 undef
+; CHECK-DAG: @poison_v = global i32 poison
+; CHECK-DAG: declare void @scalable_arg(<vscale x 2 x i32>)
+; CHECK-DAG: declare i32 @vararg(i32, ...)

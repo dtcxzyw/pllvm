@@ -1,0 +1,46 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+$c = comdat any
+@g = global i32 1, comdat($c), section ".data.g", align 8, !gmeta !0
+@a = alias i32, ptr @g
+module asm "nop"
+attributes #0 = { nounwind }
+
+declare void @mem(ptr) memory(argmem: read)
+declare ptr @alloc(i64, i64) allocsize(0, 1)
+declare void @caps(ptr captures(ret: address, provenance))
+declare void @bounded(i32 range(i32 0, 10)) vscale_range(1, 16)
+declare void @classes(float nofpclass(nan inf), ptr dereferenceable_or_null(8))
+declare ptr @alloc_kind() allockind("alloc,zeroed")
+declare void @abi(ptr byval(i32) align 8, ptr sret(i32), ptr byref(i32))
+declare void @aliases(ptr noalias, ptr nofree, ptr nocapture)
+
+define void @f(i32 %x) #0 !fmeta !0 {
+entry:
+  call void @mem(ptr null), !cmeta !1
+  ret void
+}
+
+!0 = !{i32 1, !"text"}
+!1 = distinct !{!0, i32 2}
+!named = !{!0}
+!llvm.module.flags = !{!2}
+!2 = !{i32 2, !"Debug Info Version", i32 3}
+
+; CHECK-DAG: $c = comdat any
+; CHECK-DAG: @a = alias i32, ptr @g
+; CHECK-DAG: module asm
+; CHECK-DAG: memory(argmem: read)
+; CHECK-DAG: allocsize(0,1)
+; CHECK-DAG: captures(ret: address, provenance)
+; CHECK-DAG: range(i32 0, 10)
+; CHECK-DAG: vscale_range(1,16)
+; CHECK-DAG: nofpclass(nan inf)
+; CHECK-DAG: dereferenceable_or_null(8)
+; CHECK-DAG: allockind("alloc,zeroed")
+; CHECK-DAG: byval(i32)
+; CHECK-DAG: sret(i32)
+; CHECK-DAG: byref(i32)
+; CHECK-DAG: !named = !{!0}
+; CHECK-DAG: !1 = distinct !{!0, i32 2}
+; CHECK-DAG: !llvm.module.flags

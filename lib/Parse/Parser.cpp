@@ -318,13 +318,12 @@ void ParserImpl::parseFunctionHeaderNodes(TokenIndex start,
          !isTypeKeywordToken(header.getIndex()))
     header.advance();
   TokenIndex returnTypeStart = header.getIndex();
-  if (returnTypeStart < nameIndex)
-    parseAttributeRange(TokenIndex(start.getRawEncoding() + 1),
-                        TokenIndex(returnTypeStart.getRawEncoding() - 1),
-                        false);
   if (returnTypeStart < nameIndex) {
     Cursor.advanceTo(returnTypeStart);
     parseTypeNode(nameIndex);
+    parseAttributeRange(TokenIndex(start.getRawEncoding() + 1),
+                        TokenIndex(returnTypeStart.getRawEncoding() - 1),
+                        false);
   }
   Cursor.advanceTo(nameIndex);
   if (!Cursor.consume(TokenKind::GlobalName))
@@ -363,9 +362,9 @@ void ParserImpl::parseFunctionHeaderNodes(TokenIndex start,
       scan.advance();
     }
     uint32_t firstChild = static_cast<uint32_t>(Tree.size());
-    parseAttributeRange(parameterRangeStart, paramEnd, false);
     Cursor.advanceTo(paramStart);
     parseTypeNode(TokenIndex(paramEnd.getRawEncoding() + 1));
+    parseAttributeRange(parameterRangeStart, paramEnd, false);
     Cursor.advanceTo(TokenIndex(paramEnd.getRawEncoding() + 1));
     while (!Cursor.isAtEnd() && !Cursor.at(TokenKind::Comma) &&
            !Cursor.at(TokenKind::RParen))

@@ -30,6 +30,7 @@ struct InstructionEmission {
   semir::BlockId Block;
   NodeId ParseNode;
   TokenIndex Location;
+  TokenIndex OpcodeToken;
   std::string ResultName;
   llvm::SmallVector<semir::ValueId, 0> Operands;
   llvm::SmallVector<semir::MetadataAttachment, 0> Metadata;

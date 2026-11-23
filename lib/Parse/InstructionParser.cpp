@@ -512,6 +512,7 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
                              {"missing opcode"});
     return;
   }
+  TokenIndex opcodeToken = cursor.getIndex();
   std::string opcodeName = cursor.spelling().str();
   cursor.advance();
 
@@ -648,6 +649,7 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     Emission.Block = block;
     Emission.ParseNode = node;
     Emission.Location = Context.Tree.getTokenIndex(node);
+    Emission.OpcodeToken = opcodeToken;
     Emission.ResultName = resultName;
     Emission.Flags = flags;
     Emission.FastMathFlags = effectiveFastMath | extraFlags;

@@ -12,9 +12,9 @@ entry:
 ; CHECK-NEXT: Type 'i32'
 ; CHECK-NEXT: ParameterList
 ; CHECK-NEXT: Parameter
+; CHECK-NEXT: Type 'i32'
 ; CHECK-NEXT: AttributeList 'noundef'
 ; CHECK-NEXT: Attribute 'noundef'
-; CHECK-NEXT: Type 'i32'
 ; CHECK-NEXT: AttributeList 'nounwind'
 ; CHECK-NEXT: Attribute 'nounwind'
 ; CHECK-NEXT: Attribute 'noinline'
