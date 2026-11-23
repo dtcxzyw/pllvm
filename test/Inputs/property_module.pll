@@ -1,0 +1,6 @@
+@pg = global i32 7, partition "import.g"
+
+define i32 @pf(i32 %x) addrspace(1) partition "import.f" {
+entry:
+  ret i32 %x
+}

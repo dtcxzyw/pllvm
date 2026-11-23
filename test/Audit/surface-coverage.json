@@ -47,7 +47,8 @@
       "FunctionValue",
       "Value",
       "Named",
-      "DIExpression"
+      "DIExpression",
+      "Debug"
     ]
   },
   "kindForms": {
@@ -250,6 +251,9 @@
       ],
       "DIExpression": [
         "expression"
+      ],
+      "Debug": [
+        "debug"
       ]
     }
   },
@@ -366,7 +370,8 @@
       "module_flag",
       "instruction_attachment",
       "function_attachment",
-      "global_attachment"
+      "global_attachment",
+      "debug"
     ],
     "module": [
       "type_definition",
@@ -408,7 +413,21 @@
       "rejected_target_datalayout",
       "rejected_uselistorder",
       "rejected_uselistorder_bb",
-      "personality"
+      "personality",
+      "function_addrspace",
+      "function_partition",
+      "function_dllimport",
+      "function_dllexport",
+      "global_partition",
+      "global_dllimport",
+      "global_dllexport",
+      "alias_partition",
+      "alias_thread_local",
+      "alias_unnamed_addr_order",
+      "ifunc_partition",
+      "alias_dllexport",
+      "alias_dllimport_unsupported",
+      "alias_local_unnamed_addr_order"
     ]
   },
   "moduleFormGroups": {
@@ -441,19 +460,33 @@
       "linkage_appending",
       "linkage_available_externally",
       "linkage_external_weak",
-      "addrspace_global"
+      "addrspace_global",
+      "global_partition",
+      "global_dllimport",
+      "global_dllexport"
     ],
     "function": [
       "function_declaration",
       "function_definition",
       "function_properties",
-      "personality"
+      "personality",
+      "function_addrspace",
+      "function_partition",
+      "function_dllimport",
+      "function_dllexport"
     ],
     "alias": [
-      "alias"
+      "alias",
+      "alias_partition",
+      "alias_thread_local",
+      "alias_unnamed_addr_order",
+      "alias_dllexport",
+      "alias_dllimport_unsupported",
+      "alias_local_unnamed_addr_order"
     ],
     "ifunc": [
-      "ifunc"
+      "ifunc",
+      "ifunc_partition"
     ],
     "metadata": [
       "metadata_definition",
@@ -472,5 +505,17 @@
       "rejected_uselistorder",
       "rejected_uselistorder_bb"
     ]
-  }
+  },
+  "instructionForms": [
+    "tail_call",
+    "musttail_call",
+    "notail_call",
+    "call_fastmath",
+    "call_addrspace",
+    "invoke_addrspace",
+    "callbr_addrspace",
+    "alloca_inalloca",
+    "alloca_swifterror",
+    "trunc_nuw_nsw"
+  ]
 }

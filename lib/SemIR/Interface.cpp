@@ -424,23 +424,43 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
     os << "\n";
   }
   for (const Function &function : module.Functions) {
-    if (function.IsDeclaration || function.Link == Linkage::Internal ||
-        function.Link == Linkage::Private)
+    if (function.Link == Linkage::Internal || function.Link == Linkage::Private)
+      continue;
+    if (function.IsDeclaration && function.Link == Linkage::External &&
+        function.Vis == Visibility::Default &&
+        function.DLLStorage == DLLStorageClass::Default &&
+        function.CC == CallingConv::C && !function.DsoLocal &&
+        function.UnnamedAddr == 0 && function.AddressSpace == 0 &&
+        !function.Partition.isValid())
       continue;
     os << "function-props " << module.Names.get(function.Name) << " "
        << static_cast<unsigned>(function.Link) << " "
        << static_cast<unsigned>(function.Vis) << " "
+       << static_cast<unsigned>(function.DLLStorage) << " "
        << static_cast<unsigned>(function.CC) << " "
        << (function.DsoLocal ? 1 : 0) << " "
-       << static_cast<unsigned>(function.UnnamedAddr) << "\n";
+       << static_cast<unsigned>(function.UnnamedAddr) << " "
+       << function.AddressSpace << " "
+       << (function.Partition.isValid()
+               ? hexEncode(module.Names.get(function.Partition))
+               : std::string("-"))
+       << "\n";
   }
   for (const Global &global : module.Globals) {
-    if (global.IsDeclaration || global.Link == Linkage::Internal ||
-        global.Link == Linkage::Private)
+    if (global.Link == Linkage::Internal || global.Link == Linkage::Private)
+      continue;
+    if (global.IsDeclaration && global.Link == Linkage::External &&
+        global.Vis == Visibility::Default &&
+        global.DLLStorage == DLLStorageClass::Default && !global.IsConstant &&
+        !global.IsThreadLocal && !global.DsoLocal && global.UnnamedAddr == 0 &&
+        !global.ExternallyInitialized && global.Alignment == 0 &&
+        global.AddressSpace == 0 && !global.Section.isValid() &&
+        !global.Comdat.isValid() && !global.Partition.isValid())
       continue;
     os << "global-props " << module.Names.get(global.Name) << " "
        << static_cast<unsigned>(global.Link) << " "
        << static_cast<unsigned>(global.Vis) << " "
+       << static_cast<unsigned>(global.DLLStorage) << " "
        << (global.IsConstant ? 1 : 0) << " " << (global.IsThreadLocal ? 1 : 0)
        << " " << static_cast<unsigned>(global.TLS) << " "
        << (global.DsoLocal ? 1 : 0) << " "
@@ -453,6 +473,10 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
        << " "
        << (global.Comdat.isValid() ? hexEncode(module.Names.get(global.Comdat))
                                    : std::string("-"))
+       << " "
+       << (global.Partition.isValid()
+               ? hexEncode(module.Names.get(global.Partition))
+               : std::string("-"))
        << "\n";
   }
   for (const Alias &alias : module.Aliases) {
@@ -472,7 +496,14 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
        << static_cast<unsigned>(alias.Link) << " "
        << static_cast<unsigned>(alias.Vis) << " " << (alias.IsIFunc ? 1 : 0)
        << " " << (alias.DsoLocal ? 1 : 0) << " "
-       << static_cast<unsigned>(alias.UnnamedAddr) << "\n";
+       << static_cast<unsigned>(alias.UnnamedAddr) << " "
+       << static_cast<unsigned>(alias.DLLStorage) << " "
+       << (alias.IsThreadLocal ? 1 : 0) << " "
+       << static_cast<unsigned>(alias.TLS) << " "
+       << (alias.Partition.isValid()
+               ? hexEncode(module.Names.get(alias.Partition))
+               : std::string("-"))
+       << "\n";
   }
   for (const Comdat &comdat : module.Comdats)
     os << "comdat " << module.Names.get(comdat.Name) << " "
@@ -1211,9 +1242,9 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
     if (!line.starts_with("function-props "))
       continue;
     line = line.drop_front(15);
-    llvm::SmallVector<llvm::StringRef, 8> fields;
-    line.split(fields, ' ', 7, true);
-    if (fields.size() < 6)
+    llvm::SmallVector<llvm::StringRef, 10> fields;
+    line.split(fields, ' ', 9, true);
+    if (fields.size() < 9)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed function properties");
     auto found = functions.find(fields[0]);
@@ -1226,10 +1257,19 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
     fields[2].getAsInteger(10, number);
     function.Vis = static_cast<Visibility>(number);
     fields[3].getAsInteger(10, number);
+    function.DLLStorage = static_cast<DLLStorageClass>(number);
+    fields[4].getAsInteger(10, number);
     function.CC = static_cast<CallingConv>(number);
-    function.DsoLocal = fields[4] != "0";
-    fields[5].getAsInteger(10, number);
+    function.DsoLocal = fields[5] != "0";
+    fields[6].getAsInteger(10, number);
     function.UnnamedAddr = static_cast<uint8_t>(number);
+    fields[7].getAsInteger(10, number);
+    function.AddressSpace = static_cast<uint32_t>(number);
+    if (fields[8] != "-") {
+      std::string decoded;
+      if (hexDecode(fields[8], decoded))
+        function.Partition = module->Names.add(decoded);
+    }
   }
   for (llvm::StringRef line : lines) {
     if (!line.starts_with("global-props "))
@@ -1237,7 +1277,7 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
     line = line.drop_front(13);
     llvm::SmallVector<llvm::StringRef, 16> fields;
     line.split(fields, ' ', 15, true);
-    if (fields.size() < 13)
+    if (fields.size() < 15)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed global properties");
     auto found = globals.find(fields[0]);
@@ -1249,27 +1289,34 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
     global.Link = static_cast<Linkage>(number);
     fields[2].getAsInteger(10, number);
     global.Vis = static_cast<Visibility>(number);
-    global.IsConstant = fields[3] != "0";
-    global.IsThreadLocal = fields[4] != "0";
-    fields[5].getAsInteger(10, number);
+    fields[3].getAsInteger(10, number);
+    global.DLLStorage = static_cast<DLLStorageClass>(number);
+    global.IsConstant = fields[4] != "0";
+    global.IsThreadLocal = fields[5] != "0";
+    fields[6].getAsInteger(10, number);
     global.TLS = static_cast<TLSModel>(number);
-    global.DsoLocal = fields[6] != "0";
-    fields[7].getAsInteger(10, number);
+    global.DsoLocal = fields[7] != "0";
+    fields[8].getAsInteger(10, number);
     global.UnnamedAddr = static_cast<uint8_t>(number);
-    global.ExternallyInitialized = fields[8] != "0";
-    fields[9].getAsInteger(10, number);
-    global.Alignment = static_cast<uint32_t>(number);
+    global.ExternallyInitialized = fields[9] != "0";
     fields[10].getAsInteger(10, number);
+    global.Alignment = static_cast<uint32_t>(number);
+    fields[11].getAsInteger(10, number);
     global.AddressSpace = static_cast<uint32_t>(number);
-    if (fields[11] != "-") {
-      std::string decoded;
-      if (hexDecode(fields[11], decoded))
-        global.Section = module->Names.add(decoded);
-    }
     if (fields[12] != "-") {
       std::string decoded;
       if (hexDecode(fields[12], decoded))
+        global.Section = module->Names.add(decoded);
+    }
+    if (fields[13] != "-") {
+      std::string decoded;
+      if (hexDecode(fields[13], decoded))
         global.Comdat = module->Names.add(decoded);
+    }
+    if (fields[14] != "-") {
+      std::string decoded;
+      if (hexDecode(fields[14], decoded))
+        global.Partition = module->Names.add(decoded);
     }
   }
   for (llvm::StringRef line : lines) {
@@ -1289,9 +1336,9 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
     if (!line.starts_with("alias "))
       continue;
     line = line.drop_front(6);
-    llvm::SmallVector<llvm::StringRef, 8> fields;
-    line.split(fields, ' ', 7, true);
-    if (fields.size() < 8)
+    llvm::SmallVector<llvm::StringRef, 12> fields;
+    line.split(fields, ' ', 11, true);
+    if (fields.size() < 12)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed alias record");
     TypeReader typeReader(fields[1], *module);
@@ -1322,6 +1369,16 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
     alias.DsoLocal = fields[6] != "0";
     fields[7].getAsInteger(10, number);
     alias.UnnamedAddr = static_cast<uint8_t>(number);
+    fields[8].getAsInteger(10, number);
+    alias.DLLStorage = static_cast<DLLStorageClass>(number);
+    alias.IsThreadLocal = fields[9] != "0";
+    fields[10].getAsInteger(10, number);
+    alias.TLS = static_cast<TLSModel>(number);
+    if (fields[11] != "-") {
+      std::string decoded;
+      if (hexDecode(fields[11], decoded))
+        alias.Partition = module->Names.add(decoded);
+    }
     module->Aliases.push_back(alias);
   }
 

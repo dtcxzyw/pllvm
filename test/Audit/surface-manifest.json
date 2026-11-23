@@ -1732,7 +1732,7 @@
     "kind": "metadata",
     "name": "expression",
     "source": "declare void @llvm.dbg.value(metadata, metadata, metadata)\ndefine void @f(i32 %x) {\nentry:\n  call void @llvm.dbg.value(metadata i32 %x, metadata !0, metadata !DIExpression(DW_OP_plus_uconst, 4))\n  ret void\n}\n!0 = !{i32 1}\n",
-    "expect": "DIExpression"
+    "expect": "DIExpression(DW_OP_plus_uconst, 4)"
   },
   {
     "kind": "metadata",
@@ -1997,5 +1997,155 @@
     "name": "personality",
     "source": "declare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  ret void\n}\n",
     "expect": "personality ptr @pers"
+  },
+  {
+    "kind": "metadata",
+    "name": "debug",
+    "source": "define void @f() !dbg !1 {\nentry:\n  ret void, !dbg !2\n}\n!1 = distinct !DISubprogram(name: \"f\", scope: !3, file: !3, line: 1, type: !4, spFlags: DISPFlagDefinition)\n!2 = !DILocation(line: 1, column: 1, scope: !1)\n!3 = !DIFile(filename: \"x\", directory: \"/\")\n!4 = !DISubroutineType(types: !5)\n!5 = !{null}\n",
+    "expect": "!DILocation"
+  },
+  {
+    "kind": "instruction",
+    "name": "musttail_call",
+    "source": "declare i32 @g(i32)\ndefine i32 @f(i32 %x) {\nentry:\n  %r = musttail call i32 @g(i32 %x)\n  ret i32 %r\n}\n",
+    "expect": "musttail call"
+  },
+  {
+    "kind": "instruction",
+    "name": "notail_call",
+    "source": "declare i32 @g(i32)\ndefine i32 @f(i32 %x) {\nentry:\n  %r = notail call i32 @g(i32 %x)\n  ret i32 %r\n}\n",
+    "expect": "notail call"
+  },
+  {
+    "kind": "instruction",
+    "name": "call_fastmath",
+    "source": "declare float @g(float)\ndefine float @f(float %x) {\nentry:\n  %r = call fast nnan float @g(float %x)\n  ret float %r\n}\n",
+    "expect": "call fast float"
+  },
+  {
+    "kind": "instruction",
+    "name": "call_addrspace",
+    "source": "declare i32 @g() addrspace(1)\ndefine i32 @f() {\nentry:\n  %r = call addrspace(1) i32 @g()\n  ret i32 %r\n}\n",
+    "expect": "call addrspace(1)"
+  },
+  {
+    "kind": "instruction",
+    "name": "invoke_addrspace",
+    "source": "declare i32 @maythrow() addrspace(1)\ndeclare i32 @pers(...)\ndefine i32 @f() personality ptr @pers {\nentry:\n  %r = invoke addrspace(1) i32 @maythrow() to label %ok unwind label %err\nok:\n  ret i32 %r\nerr:\n  %lp = landingpad { ptr, i32 } cleanup\n  resume { ptr, i32 } %lp\n}\n",
+    "expect": "invoke addrspace(1)"
+  },
+  {
+    "kind": "instruction",
+    "name": "callbr_addrspace",
+    "source": "define void @f() {\nentry:\n  callbr addrspace(1) void asm sideeffect \"nop\", \"\"() to label %fall\nfall:\n  ret void\n}\n",
+    "error": "addrspace on callbr"
+  },
+  {
+    "kind": "instruction",
+    "name": "alloca_inalloca",
+    "source": "define ptr @f() {\nentry:\n  %p = alloca inalloca i32\n  ret ptr %p\n}\n",
+    "expect": "alloca inalloca i32"
+  },
+  {
+    "kind": "instruction",
+    "name": "alloca_swifterror",
+    "source": "define void @f() {\nentry:\n  %p = alloca swifterror ptr\n  store ptr null, ptr %p\n  ret void\n}\n",
+    "expect": "alloca swifterror ptr"
+  },
+  {
+    "kind": "instruction",
+    "name": "trunc_nuw_nsw",
+    "source": "define i32 @f(i64 %x) {\nentry:\n  %r = trunc nuw nsw i64 %x to i32\n  ret i32 %r\n}\n",
+    "expect": "trunc nuw nsw i64"
+  },
+  {
+    "kind": "module",
+    "name": "function_addrspace",
+    "source": "define void @f() addrspace(1) {\nentry:\n  ret void\n}\n",
+    "expect": "define void @f() addrspace(1)"
+  },
+  {
+    "kind": "module",
+    "name": "function_partition",
+    "source": "define void @f() partition \"part\" {\nentry:\n  ret void\n}\n",
+    "expect": "define void @f() partition \"part\""
+  },
+  {
+    "kind": "module",
+    "name": "function_dllimport",
+    "source": "declare dllimport void @f()\n",
+    "expect": "declare dllimport void @f()"
+  },
+  {
+    "kind": "module",
+    "name": "function_dllexport",
+    "source": "define dllexport void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define dllexport void @f()"
+  },
+  {
+    "kind": "module",
+    "name": "global_partition",
+    "source": "@g = global i32 0, partition \"part\"\n",
+    "expect": "@g = global i32 0, partition \"part\""
+  },
+  {
+    "kind": "module",
+    "name": "global_dllimport",
+    "source": "@g = external dllimport global i32\n",
+    "expect": "@g = external dllimport global i32"
+  },
+  {
+    "kind": "module",
+    "name": "global_dllexport",
+    "source": "@g = dllexport global i32 0\n",
+    "expect": "@g = dllexport global i32 0"
+  },
+  {
+    "kind": "module",
+    "name": "alias_partition",
+    "source": "@g = global i32 0\n@a = alias i32, ptr @g, partition \"part\"\n",
+    "expect": "@a = alias i32, ptr @g, partition \"part\""
+  },
+  {
+    "kind": "module",
+    "name": "alias_thread_local",
+    "source": "@g = thread_local global i32 0\n@a = thread_local(initialexec) alias i32, ptr @g\n",
+    "expect": "@a = thread_local(initialexec) alias i32, ptr @g"
+  },
+  {
+    "kind": "module",
+    "name": "alias_unnamed_addr_order",
+    "source": "@g = global i32 0\n@a = dso_local unnamed_addr alias i32, ptr @g\n",
+    "expect": "@a = dso_local unnamed_addr alias i32, ptr @g"
+  },
+  {
+    "kind": "module",
+    "name": "ifunc_partition",
+    "source": "@g = global i32 0\n@if = ifunc i32 (), ptr @resolver, partition \"part\"\ndefine internal ptr @resolver() {\nentry:\n  ret ptr @g\n}\n",
+    "expect": "@if = ifunc i32 (), ptr @resolver, partition \"part\""
+  },
+  {
+    "kind": "module",
+    "name": "alias_dllexport",
+    "source": "@g = global i32 0\n@a = dllexport alias i32, ptr @g\n",
+    "expect": "@a = dllexport alias i32, ptr @g"
+  },
+  {
+    "kind": "instruction",
+    "name": "tail_call",
+    "source": "declare i32 @g(i32)\ndefine i32 @f(i32 %x) {\nentry:\n  %r = tail call i32 @g(i32 %x)\n  ret i32 %r\n}\n",
+    "expect": "tail call"
+  },
+  {
+    "kind": "module",
+    "name": "alias_dllimport_unsupported",
+    "source": "@g = global i32 0\n@a = dllimport alias i32, ptr @g\n",
+    "error": "dllimport on an alias"
+  },
+  {
+    "kind": "module",
+    "name": "alias_local_unnamed_addr_order",
+    "source": "@g = global i32 0\n@a = local_unnamed_addr alias i32, ptr @g\n",
+    "expect": "@a = local_unnamed_addr alias i32, ptr @g"
   }
 ]

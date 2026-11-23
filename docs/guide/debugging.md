@@ -19,7 +19,16 @@ PGO.
   one, generated instructions inherit the invocation site.
 
 Full DI types, composite type layouts, and named variable locations are not
-emitted. A debugger sees line-level information and SSA values.
+emitted by the compiler. A debugger sees line-level information and SSA values.
+
+Standard LLVM DI metadata written directly in a `.pll` file is preserved:
+`DIFile`, `DICompileUnit`, `DIBasicType`, `DISubroutineType`, `DICompositeType`,
+`DIDerivedType`, `DISubprogram`, `DILocation`, `DILexicalBlock`,
+`DILocalVariable`, `DINamespace`, `DIGlobalVariable`,
+`DIGlobalVariableExpression`, `DILabel`, and `DIExpression` (including its
+operands). Debug intrinsics such as `llvm.dbg.value` and `llvm.dbg.declare`
+keep their metadata arguments. A specialized DI node or field that pllvm does
+not support is diagnosed instead of being replaced by an empty node.
 
 ## Building with debug info
 

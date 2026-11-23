@@ -5,6 +5,7 @@
 
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/BinaryFormat/Dwarf.h"
 
 #include <algorithm>
 #include <functional>
@@ -38,6 +39,7 @@ constexpr uint16_t FlagVolatile = 1u << 4;
 constexpr uint16_t FlagAtomic = 1u << 5;
 constexpr uint16_t FlagInAlloca = 1u << 6;
 constexpr uint16_t FlagExplicitFastMath = 1u << 7;
+constexpr uint16_t FlagSwiftError = 1u << 8;
 constexpr uint16_t FlagNUSW = 1u << 9;
 constexpr uint16_t FlagNNeg = 1u << 10;
 constexpr uint16_t FlagDisjoint = 1u << 11;
@@ -159,7 +161,6 @@ bool parseFastMath(Cursor &cursor, uint16_t &flags) {
   }
   bool any = false;
   while (true) {
-    uint16_t previous = flags;
     if (cursor.atKeyword("fast"))
       flags |= FMFFast;
     else if (cursor.atKeyword("nnan"))
@@ -177,8 +178,6 @@ bool parseFastMath(Cursor &cursor, uint16_t &flags) {
     else if (cursor.atKeyword("reassoc"))
       flags |= FMFReassoc;
     else
-      break;
-    if (previous == flags)
       break;
     any = true;
     cursor.advance();
@@ -206,6 +205,9 @@ uint16_t parseInstructionFlags(Cursor &cursor) {
       cursor.advance();
     } else if (cursor.atKeyword("inalloca")) {
       flags |= FlagInAlloca;
+      cursor.advance();
+    } else if (cursor.atKeyword("swifterror")) {
+      flags |= FlagSwiftError;
       cursor.advance();
     } else if (cursor.atKeyword("atomic")) {
       flags |= FlagAtomic;
@@ -512,6 +514,8 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
       return true;
     if (!cursor.at(TokenKind::Identifier))
       return false;
+    if (cursor.atKeyword("addrspace"))
+      return false;
     return !isValueKeyword(cursor.spelling()) && !isTypeKeyword();
   };
   auto skipBalancedParen = [&]() {
@@ -578,9 +582,17 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     cursor.advance(2);
   }
 
-  if (cursor.atKeyword("tail") || cursor.atKeyword("musttail") ||
-      cursor.atKeyword("notail"))
+  uint8_t tailCallKind = 0;
+  if (cursor.atKeyword("tail")) {
+    tailCallKind = 1;
     cursor.advance();
+  } else if (cursor.atKeyword("musttail")) {
+    tailCallKind = 2;
+    cursor.advance();
+  } else if (cursor.atKeyword("notail")) {
+    tailCallKind = 3;
+    cursor.advance();
+  }
 
   uint16_t fastMath = 0;
   bool hasFastMath = parseFastMath(cursor, fastMath);
@@ -616,6 +628,41 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     };
     if (metadataCursor.at(TokenKind::MetadataName)) {
       std::string name = metadataCursor.spelling().str();
+      if (name == "!DIExpression") {
+        metadataCursor.advance();
+        semir::Metadata node;
+        node.Kind = semir::MetadataKind::DIExpression;
+        if (metadataCursor.consume(TokenKind::LParen)) {
+          while (!metadataCursor.atEnd() &&
+                 !metadataCursor.at(TokenKind::RParen)) {
+            if (metadataCursor.at(TokenKind::Identifier)) {
+              unsigned operation =
+                  llvm::dwarf::getOperationEncoding(metadataCursor.spelling());
+              if (operation != 0) {
+                node.IntOperands.push_back(operation);
+              } else {
+                Context.Host.reportError(
+                    DiagnosticID::err_unsupported_construct,
+                    metadataCursor.getIndex(),
+                    {"DIExpression operand '" +
+                     metadataCursor.spelling().str() + "'"});
+              }
+              metadataCursor.advance();
+            } else if (metadataCursor.at(TokenKind::Integer)) {
+              uint64_t value = 0;
+              metadataCursor.spelling().getAsInteger(0, value);
+              node.IntOperands.push_back(value);
+              metadataCursor.advance();
+            } else {
+              metadataCursor.advance();
+            }
+            if (!metadataCursor.consume(TokenKind::Comma))
+              break;
+          }
+          metadataCursor.consume(TokenKind::RParen);
+        }
+        return module.Metadata.add(node);
+      }
       metadataCursor.advance();
       auto found = Context.MetadataDefs.find(name);
       if (found != Context.MetadataDefs.end())
@@ -1277,6 +1324,17 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
   }
   if (opcodeName == "call" || opcodeName == "invoke" ||
       opcodeName == "callbr") {
+    if (tailCallKind != 0 && opcodeName != "call") {
+      Context.Host.reportError(DiagnosticID::err_invalid_instruction,
+                               opcodeToken,
+                               {"tail call kind is only valid on 'call'"});
+      tailCallKind = 0;
+    }
+    uint16_t inlineFastMath = 0;
+    if (parseFastMath(cursor, inlineFastMath)) {
+      fastMath |= inlineFastMath;
+      hasFastMath = true;
+    }
     uint16_t callingConv = 0;
     while (!cursor.atEnd()) {
       llvm::StringRef convention = cursor.spelling();
@@ -1328,6 +1386,25 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0>
         returnAttributeRanges;
     parseCallAttributes(returnAttributes, &returnAttributeRanges);
+    uint32_t callAddressSpace = ~0u;
+    TokenIndex addressSpaceIndex = cursor.getIndex();
+    if (cursor.atKeyword("addrspace")) {
+      cursor.advance();
+      expect(cursor, TokenKind::LParen, "(");
+      if (cursor.at(TokenKind::Integer)) {
+        uint64_t value = 0;
+        cursor.spelling().getAsInteger(10, value);
+        callAddressSpace = static_cast<uint32_t>(value);
+        cursor.advance();
+      }
+      expect(cursor, TokenKind::RParen, ")");
+      if (opcodeName == "callbr") {
+        Context.Host.reportError(
+            DiagnosticID::err_unsupported_construct, addressSpaceIndex,
+            {"addrspace on callbr (LLVM 24 does not support it)"});
+        callAddressSpace = ~0u;
+      }
+    }
     semir::TypeId returnType = parseInstructionType(cursor);
     llvm::SmallVector<semir::ValueId, 0> operands;
     llvm::SmallVector<llvm::SmallVector<semir::AttributeId, 0>, 0>
@@ -1366,6 +1443,22 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
         }
         cursor.consume(TokenKind::RParen);
       }
+    }
+    auto isFloatingPointType = [&](semir::TypeId type) {
+      const semir::Type &record = Context.Module.Types.get(type);
+      if (record.Kind == semir::TypeKind::Float)
+        return true;
+      if (record.Kind != semir::TypeKind::Vector)
+        return false;
+      return Context.Module.Types.get(semir::TypeId(record.Data0)).Kind ==
+             semir::TypeKind::Float;
+    };
+    if (hasFastMath && !isFloatingPointType(returnType)) {
+      Context.Host.reportError(
+          DiagnosticID::err_invalid_instruction, opcodeToken,
+          {"fast-math flags require a floating-point return type"});
+      fastMath = 0;
+      hasFastMath = false;
     }
     if (!hasExplicitType && cursor.consume(TokenKind::LParen)) {
       hasExplicitType = true;
@@ -1629,6 +1722,8 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     inst->Extra0 = calleeType.getRawEncoding();
     inst->Extra1 = argumentCount;
     inst->CallingConv = callingConv;
+    inst->TailCallKind = tailCallKind;
+    inst->CallAddressSpace = callAddressSpace;
     // Call-site attributes.
     while (!cursor.atEnd()) {
       if (cursor.at(TokenKind::Hash) || cursor.at(TokenKind::String) ||

@@ -196,6 +196,24 @@ pllvm separates external and non-external functions:
 pllvm does not emit `noext`. For an external boundary, do not choose a different
 extension per target as a performance knob; use the target ABI.
 
+The compiler-selected extension policy for signless integers is:
+
+| Target | `i1` | `i8`, `i16`, and other widths below 32 |
+|---|---|---|
+| x86_64 | `zeroext` on returns | no implicit attribute |
+| aarch64 | no implicit attribute | no implicit attribute |
+| riscv64 | `zeroext` on parameters and returns | `signext` on parameters and returns |
+| other | no implicit attribute | no implicit attribute |
+
+The RISC-V rule follows the target ABI, which requires a definite extension for
+sub-word arguments and results. Because pllvm integers are signless, the
+internal pllvm ABI uses sign extension for widths above one. On x86_64 and
+AArch64 the target ABI does not require an extension attribute for sub-word
+parameters, and pllvm does not add one. The selection is applied to the
+definition, to every call site, and to the exported interface record for a
+non-external function. Importing a pllvm module therefore observes the same
+attributes that the defining module recorded.
+
 ```llvm
 declare void @take_signed(i8 signext)
 declare void @take_unsigned(i8 zeroext)

@@ -1,0 +1,7 @@
+; RUN: %pllvm --target riscv64-unknown-linux-gnu --emit-obj %S/../Inputs/extension_module.pll -o %t.o --emit-interface %t.plli
+; RUN: %FileCheck %s --input-file=%t.plli
+
+; CHECK: attr function module_small return e signext 0
+; CHECK: attr function module_small param0 e signext 0
+
+; The imported function is checked in CodeGen/extension-attributes.pll.

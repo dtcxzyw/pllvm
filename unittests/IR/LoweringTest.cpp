@@ -5,6 +5,7 @@
 #include "pllvm/Support/Diagnostics.h"
 #include "pllvm/Support/SourceManager.h"
 
+#include "llvm/IR/Instructions.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/raw_ostream.h"
 #include "gtest/gtest.h"
@@ -142,4 +143,87 @@ no:
   EXPECT_EQ(first.module->getModuleIdentifier(),
             second.module->getModuleIdentifier());
   EXPECT_EQ(first.module->getTargetTriple(), second.module->getTargetTriple());
+}
+
+TEST(Lowering, PreservesInstructionAndModuleProperties) {
+  LowerResult result(R"(declare float @gf(float)
+declare i32 @g(i32) addrspace(1)
+@gtls = thread_local(initialexec) global i32 0
+@gexp = dllexport global i32 0, partition "part.g"
+@atls = thread_local(initialexec) alias i32, ptr @gtls
+@aexp = dllexport alias i32, ptr @gexp, partition "part.a"
+define dllexport void @dll() partition "part.f" addrspace(1) {
+entry:
+  ret void
+}
+define i32 @f(i32 %x, i64 %wide) {
+entry:
+  %tail = tail call i32 @g(i32 %x)
+  %fast = call fast float @gf(float 1.000000e+00)
+  %ia = alloca inalloca i32
+  %sr = alloca swifterror ptr
+  store ptr null, ptr %sr
+  %tr = trunc nuw nsw i64 %wide to i32
+  ret i32 %tail
+}
+)");
+  if (!result.module) {
+    result.diagnostics.print(llvm::errs());
+    FAIL() << "lowering failed: " << result.error;
+  }
+  EXPECT_FALSE(llvm::verifyModule(*result.module, &llvm::errs()));
+  llvm::Function *f = result.module->getFunction("f");
+  ASSERT_NE(f, nullptr);
+  llvm::CallInst *tail = nullptr;
+  llvm::CallInst *fast = nullptr;
+  llvm::AllocaInst *inalloca = nullptr;
+  llvm::AllocaInst *swifterror = nullptr;
+  llvm::TruncInst *trunc = nullptr;
+  for (llvm::Instruction &inst : f->getEntryBlock()) {
+    if (auto *call = llvm::dyn_cast<llvm::CallInst>(&inst)) {
+      if (call->getCalledFunction() &&
+          call->getCalledFunction()->getName() == "g")
+        tail = call;
+      if (call->getCalledFunction() &&
+          call->getCalledFunction()->getName() == "gf")
+        fast = call;
+    }
+    if (auto *alloca = llvm::dyn_cast<llvm::AllocaInst>(&inst)) {
+      if (alloca->isUsedWithInAlloca())
+        inalloca = alloca;
+      if (alloca->isSwiftError())
+        swifterror = alloca;
+    }
+    if (auto *cast = llvm::dyn_cast<llvm::TruncInst>(&inst))
+      trunc = cast;
+  }
+  ASSERT_NE(tail, nullptr);
+  EXPECT_EQ(tail->getTailCallKind(), llvm::CallInst::TCK_Tail);
+  ASSERT_NE(fast, nullptr);
+  EXPECT_TRUE(fast->getFastMathFlags().allowReassoc());
+  EXPECT_TRUE(fast->getFastMathFlags().noNaNs());
+  ASSERT_NE(inalloca, nullptr);
+  ASSERT_NE(swifterror, nullptr);
+  ASSERT_NE(trunc, nullptr);
+  EXPECT_TRUE(trunc->hasNoUnsignedWrap());
+  EXPECT_TRUE(trunc->hasNoSignedWrap());
+  llvm::Function *dll = result.module->getFunction("dll");
+  ASSERT_NE(dll, nullptr);
+  EXPECT_EQ(dll->getAddressSpace(), 1u);
+  EXPECT_EQ(dll->getPartition(), "part.f");
+  EXPECT_EQ(dll->getDLLStorageClass(),
+            llvm::GlobalValue::DLLExportStorageClass);
+  llvm::GlobalVariable *gexp = result.module->getGlobalVariable("gexp");
+  ASSERT_NE(gexp, nullptr);
+  EXPECT_EQ(gexp->getPartition(), "part.g");
+  EXPECT_EQ(gexp->getDLLStorageClass(),
+            llvm::GlobalValue::DLLExportStorageClass);
+  llvm::GlobalAlias *atls = result.module->getNamedAlias("atls");
+  ASSERT_NE(atls, nullptr);
+  EXPECT_EQ(atls->getThreadLocalMode(), llvm::GlobalValue::InitialExecTLSModel);
+  llvm::GlobalAlias *aexp = result.module->getNamedAlias("aexp");
+  ASSERT_NE(aexp, nullptr);
+  EXPECT_EQ(aexp->getPartition(), "part.a");
+  EXPECT_EQ(aexp->getDLLStorageClass(),
+            llvm::GlobalValue::DLLExportStorageClass);
 }

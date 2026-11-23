@@ -167,6 +167,20 @@ private:
   llvm::DenseMap<uint32_t, llvm::InlineAsm *> InlineAsms;
 };
 
+static bool hasModuleFlag(llvm::Module &module, llvm::StringRef key) {
+  llvm::NamedMDNode *flags = module.getModuleFlagsMetadata();
+  if (!flags)
+    return false;
+  for (llvm::MDNode *flag : flags->operands()) {
+    if (flag->getNumOperands() < 3)
+      continue;
+    auto *name = llvm::dyn_cast_or_null<llvm::MDString>(flag->getOperand(1));
+    if (name && name->getString() == key)
+      return true;
+  }
+  return false;
+}
+
 llvm::Type *Lowering::getType(semir::TypeId id) {
   if (!id.isValid())
     return llvm::Type::getVoidTy(Context);
@@ -1077,7 +1091,10 @@ llvm::Metadata *Lowering::getMetadata(semir::MetadataId id) {
     break;
   }
   case semir::MetadataKind::DIExpression:
-    result = llvm::DIExpression::get(Context, {});
+    result = llvm::DIExpression::get(Context, node.IntOperands);
+    break;
+  case semir::MetadataKind::Debug:
+    result = getDebugNode(semir::DebugMetadataId(node.Data0));
     break;
   case semir::MetadataKind::Node:
   case semir::MetadataKind::DistinctNode:
@@ -1106,12 +1123,40 @@ llvm::Metadata *Lowering::getDebugNode(semir::DebugMetadataId id) {
   if (DebugNodes.size() <= index)
     DebugNodes.resize(index + 1, nullptr);
   const semir::DebugMetadata &node = Sem.DebugMetadata.get(id);
+  auto appendMetadataElements =
+      [&](llvm::SmallVectorImpl<llvm::Metadata *> &out,
+          semir::MetadataId tupleId) {
+        if (!tupleId.isValid())
+          return;
+        const semir::Metadata &tuple = Sem.Metadata.get(tupleId);
+        for (semir::MetadataId operand : tuple.Operands) {
+          const semir::Metadata &record = Sem.Metadata.get(operand);
+          out.push_back(record.Kind == semir::MetadataKind::Null
+                            ? nullptr
+                            : getMetadata(operand));
+        }
+      };
   llvm::Metadata *result = nullptr;
   switch (node.Kind) {
-  case semir::DebugMetadataKind::File:
+  case semir::DebugMetadataKind::File: {
+    std::optional<llvm::DIFile::ChecksumInfo<llvm::StringRef>> checksum;
+    if (node.Checksum.isValid()) {
+      llvm::DIFile::ChecksumKind kind = llvm::DIFile::CSK_MD5;
+      llvm::StringRef kindName = Sem.Names.get(node.ChecksumKind);
+      if (kindName == "CSK_SHA1")
+        kind = llvm::DIFile::CSK_SHA1;
+      else if (kindName == "CSK_SHA256")
+        kind = llvm::DIFile::CSK_SHA256;
+      checksum.emplace(kind, Sem.Names.get(node.Checksum));
+    }
+    std::optional<llvm::StringRef> source;
+    if (node.SourceFile.isValid())
+      source = Sem.Names.get(node.SourceFile);
     result = DebugBuilder->createFile(Sem.Names.get(node.Name),
-                                      Sem.Names.get(node.Directory));
+                                      Sem.Names.get(node.Directory), checksum,
+                                      source);
     break;
+  }
   case semir::DebugMetadataKind::CompileUnit:
     result = DebugBuilder->createCompileUnit(
         node.Language ? node.Language : llvm::dwarf::DW_LANG_C_plus_plus_14,
@@ -1128,6 +1173,13 @@ llvm::Metadata *Lowering::getDebugNode(semir::DebugMetadataId id) {
     llvm::SmallVector<llvm::Metadata *, 8> types;
     for (semir::DebugMetadataId element : node.Elements)
       types.push_back(getDebugNode(element));
+    for (semir::MetadataId element : node.MetadataElements) {
+      const semir::Metadata &record = Sem.Metadata.get(element);
+      types.push_back(record.Kind == semir::MetadataKind::Null
+                          ? nullptr
+                          : getMetadata(element));
+    }
+    appendMetadataElements(types, node.ElementsMetadata);
     result = DebugBuilder->createSubroutineType(
         DebugBuilder->getOrCreateTypeArray(types),
         static_cast<llvm::DINode::DIFlags>(node.FlagsBits));
@@ -1137,19 +1189,48 @@ llvm::Metadata *Lowering::getDebugNode(semir::DebugMetadataId id) {
     llvm::SmallVector<llvm::Metadata *, 8> elements;
     for (semir::DebugMetadataId element : node.Elements)
       elements.push_back(getDebugNode(element));
+    for (semir::MetadataId element : node.MetadataElements) {
+      const semir::Metadata &record = Sem.Metadata.get(element);
+      elements.push_back(record.Kind == semir::MetadataKind::Null
+                             ? nullptr
+                             : getMetadata(element));
+    }
+    appendMetadataElements(elements, node.ElementsMetadata);
     llvm::DINodeArray elementArray = DebugBuilder->getOrCreateArray(elements);
-    if (node.Tag == 1)
+    unsigned tag = node.FromSource
+                       ? node.Tag
+                       : (node.Tag == 1 ? llvm::dwarf::DW_TAG_union_type
+                                        : llvm::dwarf::DW_TAG_structure_type);
+    if (tag == llvm::dwarf::DW_TAG_union_type) {
       result = DebugBuilder->createUnionType(
           getDebugScope(node.Scope), Sem.Names.get(node.Name),
           getDebugFile(node.File), node.Line, node.SizeInBits, node.AlignInBits,
           static_cast<llvm::DINode::DIFlags>(node.FlagsBits), elementArray,
-          node.Language, {});
-    else
+          node.Language, {}, {});
+    } else if (tag == llvm::dwarf::DW_TAG_class_type) {
+      result = DebugBuilder->createClassType(
+          getDebugScope(node.Scope), Sem.Names.get(node.Name),
+          getDebugFile(node.File), node.Line, node.SizeInBits, node.AlignInBits,
+          node.OffsetInBits, static_cast<llvm::DINode::DIFlags>(node.FlagsBits),
+          getDebugType(node.Base), elementArray, node.Language, nullptr,
+          nullptr, {}, {});
+    } else if (tag == llvm::dwarf::DW_TAG_enumeration_type) {
+      result = DebugBuilder->createEnumerationType(
+          getDebugScope(node.Scope), Sem.Names.get(node.Name),
+          getDebugFile(node.File), node.Line, node.SizeInBits, node.AlignInBits,
+          elementArray, getDebugType(node.Base), node.Language, {}, false);
+    } else if (tag == llvm::dwarf::DW_TAG_array_type) {
+      result = DebugBuilder->createArrayType(
+          getDebugScope(node.Scope), Sem.Names.get(node.Name),
+          getDebugFile(node.File), node.Line, node.SizeInBits, node.AlignInBits,
+          getDebugType(node.Base), elementArray);
+    } else {
       result = DebugBuilder->createStructType(
           getDebugScope(node.Scope), Sem.Names.get(node.Name),
           getDebugFile(node.File), node.Line, node.SizeInBits, node.AlignInBits,
-          static_cast<llvm::DINode::DIFlags>(node.FlagsBits), nullptr,
-          elementArray, node.Language, nullptr, {});
+          static_cast<llvm::DINode::DIFlags>(node.FlagsBits),
+          getDebugType(node.Base), elementArray, node.Language, nullptr, {});
+    }
     break;
   }
   case semir::DebugMetadataKind::MemberType:
@@ -1159,35 +1240,71 @@ llvm::Metadata *Lowering::getDebugNode(semir::DebugMetadataId id) {
         node.OffsetInBits, static_cast<llvm::DINode::DIFlags>(node.FlagsBits),
         getDebugType(node.Type));
     break;
-  case semir::DebugMetadataKind::DerivedType:
-    if (node.Tag == 1)
+  case semir::DebugMetadataKind::DerivedType: {
+    unsigned tag = node.FromSource ? node.Tag : llvm::dwarf::DW_TAG_typedef;
+    if (tag == llvm::dwarf::DW_TAG_typedef ||
+        (!node.FromSource && node.Tag == 1))
       result = DebugBuilder->createTypedef(
           getDebugType(node.Base), Sem.Names.get(node.Name),
           getDebugFile(node.File), node.Line, getDebugScope(node.Scope),
           node.AlignInBits);
-    else
+    else if (tag == llvm::dwarf::DW_TAG_pointer_type)
       result = DebugBuilder->createPointerType(
           getDebugType(node.Base), node.SizeInBits, node.AlignInBits,
-          std::nullopt, Sem.Names.get(node.Name));
+          node.DwarfAddressSpace
+              ? std::optional<unsigned>(node.DwarfAddressSpace)
+              : std::nullopt,
+          Sem.Names.get(node.Name));
+    else if (tag == llvm::dwarf::DW_TAG_reference_type ||
+             tag == llvm::dwarf::DW_TAG_rvalue_reference_type)
+      result = DebugBuilder->createReferenceType(
+          tag, getDebugType(node.Base), node.SizeInBits, node.AlignInBits,
+          node.DwarfAddressSpace
+              ? std::optional<unsigned>(node.DwarfAddressSpace)
+              : std::nullopt);
+    else if (tag == llvm::dwarf::DW_TAG_member)
+      result = DebugBuilder->createMemberType(
+          getDebugScope(node.Scope), Sem.Names.get(node.Name),
+          getDebugFile(node.File), node.Line, node.SizeInBits, node.AlignInBits,
+          node.OffsetInBits, static_cast<llvm::DINode::DIFlags>(node.FlagsBits),
+          getDebugType(node.Base));
+    else
+      result = llvm::DIDerivedType::getDistinct(
+          Context, tag, Sem.Names.get(node.Name), getDebugFile(node.File),
+          node.Line, getDebugScope(node.Scope), getDebugType(node.Base),
+          node.SizeInBits, node.AlignInBits, node.OffsetInBits,
+          node.DwarfAddressSpace
+              ? std::optional<unsigned>(node.DwarfAddressSpace)
+              : std::nullopt,
+          std::nullopt, static_cast<llvm::DINode::DIFlags>(node.FlagsBits),
+          nullptr, nullptr);
     break;
+  }
   case semir::DebugMetadataKind::Subprogram:
     result = DebugBuilder->createFunction(
         getDebugScope(node.Scope), Sem.Names.get(node.Name),
         Sem.Names.get(node.LinkageName), getDebugFile(node.File), node.Line,
         llvm::dyn_cast_or_null<llvm::DISubroutineType>(getDebugNode(node.Type)),
-        node.Line, static_cast<llvm::DINode::DIFlags>(node.FlagsBits),
+        node.ScopeLine ? node.ScopeLine : node.Line,
+        static_cast<llvm::DINode::DIFlags>(node.FlagsBits),
         static_cast<llvm::DISubprogram::DISPFlags>(node.SubprogramFlags));
     DebugBuilder->finalizeSubprogram(llvm::cast<llvm::DISubprogram>(result));
     break;
   case semir::DebugMetadataKind::Location:
     result = llvm::DILocation::get(
         Context, node.Line, node.Column, getDebugScope(node.Scope),
-        llvm::dyn_cast_or_null<llvm::DILocation>(getDebugNode(node.InlinedAt)));
+        llvm::dyn_cast_or_null<llvm::DILocation>(getDebugNode(node.InlinedAt)),
+        node.IsImplicitCode);
     break;
   case semir::DebugMetadataKind::LexicalBlock:
-    result = DebugBuilder->createLexicalBlock(getDebugScope(node.Scope),
-                                              getDebugFile(node.File),
-                                              node.Line, node.Column);
+    if (node.Discriminator)
+      result = DebugBuilder->createLexicalBlockFile(getDebugScope(node.Scope),
+                                                    getDebugFile(node.File),
+                                                    node.Discriminator);
+    else
+      result = DebugBuilder->createLexicalBlock(getDebugScope(node.Scope),
+                                                getDebugFile(node.File),
+                                                node.Line, node.Column);
     break;
   case semir::DebugMetadataKind::LocalVariable:
     if (node.ArgNumber != 0)
@@ -1203,6 +1320,32 @@ llvm::Metadata *Lowering::getDebugNode(semir::DebugMetadataId id) {
     break;
   case semir::DebugMetadataKind::Expression:
     result = llvm::DIExpression::get(Context, {});
+    break;
+  case semir::DebugMetadataKind::Namespace:
+    result = DebugBuilder->createNameSpace(getDebugScope(node.Scope),
+                                           Sem.Names.get(node.Name),
+                                           (node.FlagsBits & 1) != 0);
+    break;
+  case semir::DebugMetadataKind::GlobalVariable:
+    result = llvm::DIGlobalVariable::getDistinct(
+        Context, getDebugScope(node.Scope), Sem.Names.get(node.Name),
+        Sem.Names.get(node.LinkageName), getDebugFile(node.File), node.Line,
+        getDebugType(node.Type), node.IsLocal, node.IsDefinition, nullptr,
+        nullptr, node.AlignInBits, nullptr);
+    break;
+  case semir::DebugMetadataKind::GlobalVariableExpression: {
+    auto *expression = llvm::dyn_cast_or_null<llvm::DIExpression>(
+        node.Expr.isValid() ? getMetadata(node.Expr) : nullptr);
+    result = llvm::DIGlobalVariableExpression::get(
+        Context, getDebugNode(node.Var), expression);
+    break;
+  }
+  case semir::DebugMetadataKind::Label:
+    result = llvm::DILabel::get(
+        Context,
+        llvm::dyn_cast_or_null<llvm::DILocalScope>(getDebugScope(node.Scope)),
+        Sem.Names.get(node.Name), getDebugFile(node.File), node.Line,
+        node.Column, false, std::nullopt);
     break;
   }
   DebugNodes[index] = result;
@@ -1407,6 +1550,8 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
     unsigned addressSpace = pointerType ? pointerType->getAddressSpace() : 0;
     llvm::AllocaInst *alloca =
         builder.CreateAlloca(allocated, addressSpace, count);
+    alloca->setUsedWithInAlloca((inst.Flags & (1u << 6)) != 0);
+    alloca->setSwiftError((inst.Flags & (1u << 8)) != 0);
     if (extra.Alignment)
       alloca->setAlignment(llvm::Align(extra.Alignment));
     return alloca;
@@ -1482,8 +1627,13 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
     }
     return gep;
   }
-  case semir::Opcode::Trunc:
-    return builder.CreateTrunc(values[0], type);
+  case semir::Opcode::Trunc: {
+    llvm::Value *result = builder.CreateTrunc(values[0], type);
+    auto *trunc = llvm::cast<llvm::TruncInst>(result);
+    trunc->setHasNoUnsignedWrap((inst.Flags & 1) != 0);
+    trunc->setHasNoSignedWrap((inst.Flags & 2) != 0);
+    return result;
+  }
   case semir::Opcode::ZExt: {
     llvm::Value *result = builder.CreateZExt(values[0], type);
     if ((inst.Flags & (1 << 10)) && llvm::isa<llvm::Instruction>(result))
@@ -1528,6 +1678,12 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
     if (values.empty())
       return nullptr;
     llvm::Value *callee = values[0];
+    if (extra.CallAddressSpace != ~0u) {
+      llvm::Type *targetType =
+          llvm::PointerType::get(Context, extra.CallAddressSpace);
+      if (callee->getType() != targetType)
+        callee = builder.CreateAddrSpaceCast(callee, targetType);
+    }
     llvm::FunctionType *functionType = nullptr;
     if (auto *fn = llvm::dyn_cast<llvm::Function>(callee))
       functionType = fn->getFunctionType();
@@ -1583,7 +1739,12 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
     if (extra.CallingConv != 0)
       call->setCallingConv(
           static_cast<llvm::CallingConv::ID>(extra.CallingConv));
-    if (auto *calleeFunction = llvm::dyn_cast<llvm::Function>(callee)) {
+    if (inst.Kind == semir::Opcode::Call && extra.TailCallKind != 0)
+      llvm::cast<llvm::CallInst>(call)->setTailCallKind(
+          static_cast<llvm::CallInst::TailCallKind>(extra.TailCallKind));
+    if (llvm::isa<llvm::FPMathOperator>(call))
+      call->setFastMathFlags(fmf);
+    if (auto *calleeFunction = llvm::dyn_cast<llvm::Function>(values[0])) {
       call->setAttributes(calleeFunction->getAttributes());
       call->removeFnAttr(llvm::Attribute::Speculatable);
       call->removeFnAttr(llvm::Attribute::AlwaysInline);
@@ -1708,6 +1869,9 @@ void Lowering::lowerFunction(semir::FunctionId id) {
   llvmFn->setVisibility(
       static_cast<llvm::GlobalValue::VisibilityTypes>(function.Vis));
   llvmFn->setCallingConv(static_cast<llvm::CallingConv::ID>(function.CC));
+  llvmFn->setDLLStorageClass(
+      static_cast<llvm::GlobalValue::DLLStorageClassTypes>(
+          function.DLLStorage));
   llvmFn->setDSOLocal(function.DsoLocal ||
                       function.Link == semir::Linkage::Internal ||
                       function.Link == semir::Linkage::Private ||
@@ -1724,6 +1888,8 @@ void Lowering::lowerFunction(semir::FunctionId id) {
   applyAttributes(function, llvmFn);
   if (function.Section.isValid())
     llvmFn->setSection(Sem.Names.get(function.Section));
+  if (function.Partition.isValid())
+    llvmFn->setPartition(Sem.Names.get(function.Partition));
   if (function.GC.isValid())
     llvmFn->setGC(Sem.Names.get(function.GC).str());
   if (function.PrefixData.isValid())
@@ -1756,7 +1922,20 @@ void Lowering::lowerFunction(semir::FunctionId id) {
 
   llvm::DISubprogram *Subprogram = nullptr;
   if (DebugBuilder) {
-    if (function.DebugSubprogram.isValid())
+    for (const semir::MetadataAttachment &attachment :
+         function.MetadataAttachments) {
+      if (Sem.Names.get(attachment.Kind) != "dbg")
+        continue;
+      const semir::Metadata &record = Sem.Metadata.get(attachment.ID);
+      if (record.Kind != semir::MetadataKind::Debug)
+        continue;
+      const semir::DebugMetadata &node =
+          Sem.DebugMetadata.get(semir::DebugMetadataId(record.Data0));
+      if (node.Kind == semir::DebugMetadataKind::Subprogram)
+        Subprogram = llvm::dyn_cast_or_null<llvm::DISubprogram>(
+            getDebugNode(semir::DebugMetadataId(record.Data0)));
+    }
+    if (function.DebugSubprogram.isValid() && !Subprogram)
       Subprogram = llvm::dyn_cast_or_null<llvm::DISubprogram>(
           getDebugNode(function.DebugSubprogram));
     if (!Subprogram) {
@@ -1820,17 +1999,30 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
     }
     if (!Options.DebugCompilationDir.empty())
       directory = Options.DebugCompilationDir;
-    DebugFile = DebugBuilder->createFile(filename, directory);
-    CompileUnit = DebugBuilder->createCompileUnit(
-        llvm::DISourceLanguageName(llvm::dwarf::DW_LANG_C_plus_plus_14),
-        DebugFile, "pllvm", false, "", 0,
-        Options.SplitDwarf ? Options.SplitDwarfFile : llvm::StringRef(),
-        Options.DebugLineTablesOnly ? llvm::DICompileUnit::LineTablesOnly
-                                    : llvm::DICompileUnit::FullDebug,
-        0, !Options.SplitDwarf, false,
-        Options.DebugPubnames
-            ? llvm::DICompileUnit::DebugNameTableKind::GNU
-            : llvm::DICompileUnit::DebugNameTableKind::Default);
+    for (size_t i = 0; i != Sem.DebugMetadata.size(); ++i) {
+      auto id = semir::DebugMetadataId(static_cast<uint32_t>(i));
+      if (Sem.DebugMetadata.get(id).Kind !=
+          semir::DebugMetadataKind::CompileUnit)
+        continue;
+      CompileUnit =
+          llvm::dyn_cast_or_null<llvm::DICompileUnit>(getDebugNode(id));
+      if (CompileUnit)
+        DebugFile = CompileUnit->getFile();
+      break;
+    }
+    if (!DebugFile)
+      DebugFile = DebugBuilder->createFile(filename, directory);
+    if (!CompileUnit)
+      CompileUnit = DebugBuilder->createCompileUnit(
+          llvm::DISourceLanguageName(llvm::dwarf::DW_LANG_C_plus_plus_14),
+          DebugFile, "pllvm", false, "", 0,
+          Options.SplitDwarf ? Options.SplitDwarfFile : llvm::StringRef(),
+          Options.DebugLineTablesOnly ? llvm::DICompileUnit::LineTablesOnly
+                                      : llvm::DICompileUnit::FullDebug,
+          0, !Options.SplitDwarf, false,
+          Options.DebugPubnames
+              ? llvm::DICompileUnit::DebugNameTableKind::GNU
+              : llvm::DICompileUnit::DebugNameTableKind::Default);
   }
 
   // Functions first so calls and function constants resolve.
@@ -1844,9 +2036,9 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
           llvm::inconvertibleErrorCode(),
           "function '%s' has a non-function type",
           Sem.Names.get(function.Name).str().c_str());
-    llvm::Function *llvmFn =
-        llvm::Function::Create(functionType, toLLVMLinkage(function.Link),
-                               Sem.Names.get(function.Name), Out.get());
+    llvm::Function *llvmFn = llvm::Function::Create(
+        functionType, toLLVMLinkage(function.Link), function.AddressSpace,
+        Sem.Names.get(function.Name), Out.get());
     Functions[i] = llvmFn;
   }
 
@@ -1878,6 +2070,9 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
                              : llvm::GlobalVariable::NotThreadLocal,
         global.AddressSpace);
     variable->setVisibility(toLLVMVisibility(global.Vis));
+    variable->setDLLStorageClass(
+        static_cast<llvm::GlobalValue::DLLStorageClassTypes>(
+            global.DLLStorage));
     variable->setDSOLocal(global.DsoLocal ||
                           global.Link == semir::Linkage::Internal ||
                           global.Link == semir::Linkage::Private ||
@@ -1900,6 +2095,8 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
       variable->setAlignment(llvm::Align(global.Alignment));
     if (global.Section.isValid())
       variable->setSection(Sem.Names.get(global.Section));
+    if (global.Partition.isValid())
+      variable->setPartition(Sem.Names.get(global.Partition));
     if (global.Comdat.isValid()) {
       auto it = Comdats.find(Sem.Names.get(global.Comdat));
       if (it != Comdats.end())
@@ -1919,7 +2116,19 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
             getType(alias.Type), 0, toLLVMLinkage(alias.Link),
             Sem.Names.get(alias.Name), resolver, Out.get());
         created->setVisibility(toLLVMVisibility(alias.Vis));
+        created->setDLLStorageClass(
+            static_cast<llvm::GlobalValue::DLLStorageClassTypes>(
+                alias.DLLStorage));
         created->setDSOLocal(alias.DsoLocal);
+        if (alias.IsThreadLocal)
+          created->setThreadLocalMode(toLLVMTLSModel(alias.TLS));
+        if (alias.Partition.isValid())
+          created->setPartition(Sem.Names.get(alias.Partition));
+        for (const semir::MetadataAttachment &attachment :
+             alias.MetadataAttachments)
+          if (auto *metadata = llvm::dyn_cast_or_null<llvm::MDNode>(
+                  getMetadata(attachment.ID)))
+            created->setMetadata(Sem.Names.get(attachment.Kind), metadata);
         Aliases[i] = created;
       }
       continue;
@@ -1929,10 +2138,17 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
           getType(alias.Type), 0, toLLVMLinkage(alias.Link),
           Sem.Names.get(alias.Name), globalValue, Out.get());
       created->setVisibility(toLLVMVisibility(alias.Vis));
+      created->setDLLStorageClass(
+          static_cast<llvm::GlobalValue::DLLStorageClassTypes>(
+              alias.DLLStorage));
       created->setDSOLocal(alias.DsoLocal ||
                            alias.Link == semir::Linkage::Internal ||
                            alias.Link == semir::Linkage::Private ||
                            alias.Vis != semir::Visibility::Default);
+      if (alias.IsThreadLocal)
+        created->setThreadLocalMode(toLLVMTLSModel(alias.TLS));
+      if (alias.Partition.isValid())
+        created->setPartition(Sem.Names.get(alias.Partition));
       created->setUnnamedAddr(
           alias.UnnamedAddr == 1   ? llvm::GlobalValue::UnnamedAddr::Global
           : alias.UnnamedAddr == 2 ? llvm::GlobalValue::UnnamedAddr::Local
@@ -1961,8 +2177,10 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
         Sem.Metadata.get(semir::MetadataId(static_cast<uint32_t>(i)));
     if (node.Kind != semir::MetadataKind::Named)
       continue;
-    llvm::NamedMDNode *named =
-        Out->getOrInsertNamedMetadata(Sem.Names.get(node.Name));
+    llvm::StringRef name = Sem.Names.get(node.Name);
+    if (DebugBuilder && name == "llvm.dbg.cu")
+      continue;
+    llvm::NamedMDNode *named = Out->getOrInsertNamedMetadata(name);
     for (semir::MetadataId operand : node.Operands)
       if (llvm::Metadata *metadata = getMetadata(operand))
         if (auto *tuple = llvm::dyn_cast<llvm::MDNode>(metadata))
@@ -1970,12 +2188,15 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
   }
 
   if (DebugBuilder) {
-    Out->addModuleFlag(llvm::Module::Max, "Dwarf Version",
-                       Options.DwarfVersion);
-    Out->addModuleFlag(llvm::Module::Warning, "Debug Info Version",
-                       llvm::DEBUG_METADATA_VERSION);
+    if (!hasModuleFlag(*Out, "Dwarf Version"))
+      Out->addModuleFlag(llvm::Module::Max, "Dwarf Version",
+                         Options.DwarfVersion);
+    if (!hasModuleFlag(*Out, "Debug Info Version"))
+      Out->addModuleFlag(llvm::Module::Warning, "Debug Info Version",
+                         llvm::DEBUG_METADATA_VERSION);
     llvm::Triple triple(Options.TargetTriple);
-    if (Options.DebugCodeView || triple.isOSWindows())
+    if ((Options.DebugCodeView || triple.isOSWindows()) &&
+        !hasModuleFlag(*Out, "CodeView"))
       Out->addModuleFlag(llvm::Module::Warning, "CodeView", 1);
     DebugBuilder->finalize();
   }

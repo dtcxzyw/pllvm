@@ -2052,5 +2052,91 @@
     "name": "invalid_terminator_not_last",
     "source": "define void @f() {\nentry:\n  ret void\n  %r = add i64 1, 2\n}\n",
     "error": ""
+  },
+  {
+    "name": "musttail",
+    "source": "declare i32 @g(i32)\ndefine i32 @f(i32 %x) {\nentry:\n  %r = musttail call i32 @g(i32 %x)\n  ret i32 %r\n}\n",
+    "opcode": "call",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'call' [19..24] role=59",
+      "  Type 'i32' [20..20]",
+      "  Operand '@g' [21..21] role=5",
+      "  Operand '%x' [24..24] role=1"
+    ]
+  },
+  {
+    "name": "notail",
+    "source": "declare i32 @g(i32)\ndefine i32 @f(i32 %x) {\nentry:\n  %r = notail call i32 @g(i32 %x)\n  ret i32 %r\n}\n",
+    "opcode": "call",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'call' [19..24] role=59",
+      "  Type 'i32' [20..20]",
+      "  Operand '@g' [21..21] role=5",
+      "  Operand '%x' [24..24] role=1"
+    ]
+  },
+  {
+    "name": "call_fastmath",
+    "source": "declare float @g(float)\ndefine float @f(float %x) {\nentry:\n  %r = call fast float @g(float %x)\n  ret float %r\n}\n",
+    "opcode": "call",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'call' [18..24] role=59",
+      "  Type 'float' [20..20]",
+      "  Operand '@g' [21..21] role=5",
+      "  Operand '%x' [24..24] role=1"
+    ]
+  },
+  {
+    "name": "call_addrspace",
+    "source": "declare i32 @g() addrspace(1)\ndefine i32 @f() {\nentry:\n  %r = call addrspace(1) i32 @g()\n  ret i32 %r\n}\n",
+    "opcode": "call",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'call' [19..25] role=59",
+      "  Type 'i32' [24..24]",
+      "  Operand '@g' [25..25] role=5"
+    ]
+  },
+  {
+    "name": "invoke_addrspace",
+    "source": "declare i32 @maythrow() addrspace(1)\ndeclare i32 @pers(...)\ndefine i32 @f() personality ptr @pers {\nentry:\n  %r = invoke addrspace(1) i32 @maythrow() to label %ok unwind label %err\nok:\n  ret i32 %r\nerr:\n  %lp = landingpad { ptr, i32 } cleanup\n  resume { ptr, i32 } %lp\n}\n",
+    "opcode": "invoke",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'invoke' [28..42] role=4",
+      "  Type 'i32' [33..33]",
+      "  Operand '@maythrow' [34..34] role=5",
+      "  Operand '%ok' [39..39] role=2",
+      "  Operand '%err' [42..42] role=2"
+    ]
+  },
+  {
+    "name": "callbr_addrspace",
+    "source": "define void @f() {\nentry:\n  callbr addrspace(1) void asm sideeffect \"nop\", \"\"() to label %fall\nfall:\n  ret void\n}\n",
+    "error": "addrspace on callbr"
+  },
+  {
+    "name": "alloca_swifterror",
+    "source": "define void @f() {\nentry:\n  %p = alloca swifterror ptr\n  store ptr null, ptr %p\n  ret void\n}\n",
+    "opcode": "alloca",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'alloca' [10..12] role=34",
+      "  Type 'ptr' [12..12]"
+    ]
+  },
+  {
+    "name": "trunc_nuw_nsw",
+    "source": "define i32 @f(i64 %x) {\nentry:\n  %r = trunc nuw nsw i64 %x to i32\n  ret i32 %r\n}\n",
+    "opcode": "trunc",
+    "occurrence": 0,
+    "tree": [
+      "InstructionSyntax 'trunc' [12..18] role=41",
+      "  Type 'i32' [18..18]",
+      "  Operand '%x' [16..16] role=1"
+    ]
   }
 ]

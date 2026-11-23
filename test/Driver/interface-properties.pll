@@ -1,18 +1,20 @@
 ; RUN: %pllvm --emit-obj %s -o %t.o --emit-interface %t.plli
 ; RUN: %FileCheck %s --input-file=%t.plli
 ; CHECK-DAG: comdat group any
-; CHECK-DAG: alias aliasName i32 data 0 0 0 0 0
-; CHECK-DAG: global-props data 0 0 0 0 0 0 0 0 8 0 {{[0-9a-f]+}} {{[0-9a-f]+}}
-; CHECK-DAG: global-props tls 0 0 0 1 3 1 1 0 0 0 - -
-; CHECK-DAG: function-props entry 0 0 14 1 2
+; CHECK-DAG: alias aliasName i32 data 0 0 0 0 0 2 1 2 706172742e61
+; CHECK-DAG: global-props data 0 0 2 0 0 0 0 0 0 8 0 {{[0-9a-f]+}} {{[0-9a-f]+}} 706172742e67
+; CHECK-DAG: global-props tls 0 0 0 0 1 3 1 1 0 0 0 - - -
+; CHECK-DAG: function-props entry 0 0 2 14 1 2 1 706172742e66
+; CHECK-DAG: function-props decl 0 0 0 0 0 0 1 706172742e64
 
 $group = comdat any
 
-@data = global i32 1, comdat($group), section ".data.entry", align 8
+@data = dllexport global i32 1, comdat($group), section ".data.entry", partition "part.g", align 8
 @tls = dso_local thread_local(localexec) unnamed_addr global i32 0
-@aliasName = alias i32, ptr @data
+@aliasName = dllexport thread_local(initialexec) alias i32, ptr @data, partition "part.a"
 
-define dso_local preserve_mostcc i32 @entry(i32 %x) local_unnamed_addr {
+define dllexport dso_local preserve_mostcc i32 @entry(i32 %x) local_unnamed_addr addrspace(1) partition "part.f" {
 entry:
   ret i32 %x
 }
+declare void @decl() addrspace(1) partition "part.d"

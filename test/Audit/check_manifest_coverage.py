@@ -89,6 +89,14 @@ def main():
         if failure:
             return fail(failure)
 
+    instruction_forms = coverage.get("instructionForms")
+    if instruction_forms:
+        manifest_names = {name for kind, name in seen if kind == "instruction"}
+        missing = set(instruction_forms) - manifest_names
+        if missing:
+            return fail("missing instruction form rows: " +
+                        ", ".join(sorted(missing)))
+
     forms = coverage["forms"]
     for category in ("type", "constant", "metadata", "module"):
         if category not in forms:

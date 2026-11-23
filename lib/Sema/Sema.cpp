@@ -37,8 +37,10 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/BinaryFormat/Dwarf.h"
 #include "llvm/IR/Attributes.h"
 #include "llvm/IR/DataLayout.h"
+#include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Intrinsics.h"
@@ -765,7 +767,9 @@ struct Sema::Impl : codegen::CImportHooks,
     extra.FastMathFlags = emission.FastMathFlags;
     extra.Predicate = emission.Predicate;
     extra.CallingConv = emission.CallingConv;
+    extra.TailCallKind = emission.TailCallKind;
     extra.Alignment = emission.Alignment;
+    extra.CallAddressSpace = emission.CallAddressSpace;
     extra.Extra0 = emission.Extra0;
     extra.Extra1 = emission.Extra1;
     extra.Extra2 = emission.Extra2;
@@ -1106,7 +1110,9 @@ struct Sema::Impl : codegen::CImportHooks,
                        bool stopAtBrace);
   semir::AttributeId parseSingleAttribute(Cursor &cursor);
   void parseLinkageAndVisibility(Cursor &cursor, semir::Linkage &linkage,
-                                 semir::Visibility &visibility, bool &dsoLocal);
+                                 semir::Visibility &visibility,
+                                 semir::DLLStorageClass &dllStorage,
+                                 bool &dsoLocal);
   bool parseFastMath(Cursor &cursor, uint16_t &flags);
   bool parseFastMathFlags(Cursor &cursor, uint16_t &flags);
   void prepareFastMathDefault();
@@ -3044,12 +3050,12 @@ void Sema::Impl::prepareGlobals() {
     cursor.consume(TokenKind::Equal);
     semir::Linkage linkage = semir::Linkage::External;
     semir::Visibility visibility = semir::Visibility::Default;
+    semir::DLLStorageClass dllStorage = semir::DLLStorageClass::Default;
     bool dsoLocal = false;
-    parseLinkageAndVisibility(cursor, linkage, visibility, dsoLocal);
+    parseLinkageAndVisibility(cursor, linkage, visibility, dllStorage,
+                              dsoLocal);
     while (!cursor.atEnd() && !cursor.atKeyword("global") &&
-           !cursor.atKeyword("constant") && !cursor.atKeyword("external"))
-      cursor.advance();
-    if (cursor.atKeyword("external"))
+           !cursor.atKeyword("constant"))
       cursor.advance();
     cursor.consumeKeyword("global");
     cursor.consumeKeyword("constant");
@@ -3141,8 +3147,78 @@ void Sema::Impl::parseGlobal(NodeId node) {
 
   semir::Linkage linkage = semir::Linkage::External;
   semir::Visibility visibility = semir::Visibility::Default;
+  semir::DLLStorageClass dllStorage = semir::DLLStorageClass::Default;
   bool dsoLocal = false;
-  parseLinkageAndVisibility(cursor, linkage, visibility, dsoLocal);
+  bool isThreadLocal = false;
+  semir::TLSModel tlsModel = semir::TLSModel::GeneralDynamic;
+  uint8_t unnamedAddr = 0;
+  bool externallyInitialized = false;
+  unsigned addressSpace = 0;
+  bool isDeclaration = false;
+  auto parseTLSModel = [&]() {
+    isThreadLocal = true;
+    cursor.advance();
+    if (!cursor.at(TokenKind::LParen))
+      return;
+    cursor.advance();
+    if (cursor.atKeyword("localdynamic"))
+      tlsModel = semir::TLSModel::LocalDynamic;
+    else if (cursor.atKeyword("initialexec"))
+      tlsModel = semir::TLSModel::InitialExec;
+    else if (cursor.atKeyword("localexec"))
+      tlsModel = semir::TLSModel::LocalExec;
+    else
+      tlsModel = semir::TLSModel::GeneralDynamic;
+    while (!cursor.atEnd() && !cursor.at(TokenKind::RParen))
+      cursor.advance();
+    cursor.consume(TokenKind::RParen);
+  };
+  while (!cursor.atEnd()) {
+    TokenIndex before = cursor.getIndex();
+    if (cursor.atKeyword("external")) {
+      isDeclaration = true;
+      cursor.advance();
+      continue;
+    }
+    if (cursor.atKeyword("alias") || cursor.atKeyword("ifunc"))
+      break;
+    parseLinkageAndVisibility(cursor, linkage, visibility, dllStorage,
+                              dsoLocal);
+    if (cursor.getIndex() != before)
+      continue;
+    if (cursor.atKeyword("thread_local")) {
+      parseTLSModel();
+      continue;
+    }
+    if (cursor.atKeyword("unnamed_addr")) {
+      unnamedAddr = 1;
+      cursor.advance();
+      continue;
+    }
+    if (cursor.atKeyword("local_unnamed_addr")) {
+      unnamedAddr = 2;
+      cursor.advance();
+      continue;
+    }
+    if (cursor.atKeyword("externally_initialized")) {
+      externallyInitialized = true;
+      cursor.advance();
+      continue;
+    }
+    if (cursor.atKeyword("addrspace")) {
+      cursor.advance();
+      expect(cursor, TokenKind::LParen, "(");
+      if (cursor.at(TokenKind::Integer)) {
+        uint64_t value = 0;
+        cursor.spelling().getAsInteger(10, value);
+        addressSpace = static_cast<unsigned>(value);
+      }
+      cursor.advance();
+      expect(cursor, TokenKind::RParen, ")");
+      continue;
+    }
+    break;
+  }
 
   if (cursor.atKeyword("alias") || cursor.atKeyword("ifunc")) {
     if (GlobalNames.count(name) || AliasNames.contains(name)) {
@@ -3151,6 +3227,9 @@ void Sema::Impl::parseGlobal(NodeId node) {
     }
     AliasNames.insert(name);
     bool isIFunc = cursor.atKeyword("ifunc");
+    if (isIFunc && isThreadLocal)
+      error(DiagnosticID::err_invalid_instruction, nameIndex,
+            {"ifunc cannot be thread_local"});
     cursor.advance();
     semir::TypeId type = parseType(cursor);
     cursor.consume(TokenKind::Comma);
@@ -3162,14 +3241,34 @@ void Sema::Impl::parseGlobal(NodeId node) {
     alias.Aliasee = aliasee;
     alias.Link = linkage;
     alias.Vis = visibility;
+    alias.DLLStorage = dllStorage;
     alias.IsIFunc = isIFunc;
+    alias.IsThreadLocal = isThreadLocal;
+    alias.TLS = tlsModel;
     alias.DsoLocal = dsoLocal;
-    if (cursor.atKeyword("unnamed_addr")) {
-      alias.UnnamedAddr = 1;
-      cursor.advance();
-    } else if (cursor.atKeyword("local_unnamed_addr")) {
-      alias.UnnamedAddr = 2;
-      cursor.advance();
+    alias.UnnamedAddr = unnamedAddr;
+    if (dllStorage != semir::DLLStorageClass::Default) {
+      if (linkage == semir::Linkage::Internal ||
+          linkage == semir::Linkage::Private)
+        error(DiagnosticID::err_invalid_instruction, nameIndex,
+              {"local linkage cannot have a DLL storage class"});
+      else if (dllStorage == semir::DLLStorageClass::Import)
+        error(DiagnosticID::err_invalid_instruction, nameIndex,
+              {"dllimport on an alias is not supported by LLVM 24"});
+    }
+    while (cursor.consume(TokenKind::Comma)) {
+      if (cursor.atKeyword("partition")) {
+        cursor.advance();
+        alias.Partition = Module.Names.add(parseString(cursor));
+      } else if (cursor.at(TokenKind::MetadataName)) {
+        if (!isIFunc)
+          error(DiagnosticID::err_invalid_instruction, cursor.getIndex(),
+                {"metadata attachments are only valid on ifunc"});
+        else
+          parseMetadataAttachment(cursor, alias.MetadataAttachments);
+      } else {
+        cursor.advance();
+      }
     }
     semir::AliasId aliasId(static_cast<uint32_t>(Module.Aliases.size()));
     Module.Aliases.push_back(alias);
@@ -3178,67 +3277,12 @@ void Sema::Impl::parseGlobal(NodeId node) {
     return;
   }
 
-  bool isThreadLocal = false;
-  semir::TLSModel tlsModel = semir::TLSModel::GeneralDynamic;
-  while (cursor.atKeyword("thread_local")) {
-    isThreadLocal = true;
-    cursor.advance();
-    if (cursor.at(TokenKind::LParen)) {
-      cursor.advance();
-      if (cursor.atKeyword("localdynamic"))
-        tlsModel = semir::TLSModel::LocalDynamic;
-      else if (cursor.atKeyword("initialexec"))
-        tlsModel = semir::TLSModel::InitialExec;
-      else if (cursor.atKeyword("localexec"))
-        tlsModel = semir::TLSModel::LocalExec;
-      else
-        tlsModel = semir::TLSModel::GeneralDynamic;
-      while (!cursor.atEnd() && !cursor.at(TokenKind::RParen))
-        cursor.advance();
-      cursor.consume(TokenKind::RParen);
-    }
-  }
-  uint8_t unnamedAddr = 0;
-  if (cursor.atKeyword("unnamed_addr")) {
-    unnamedAddr = 1;
-    cursor.advance();
-  } else if (cursor.atKeyword("local_unnamed_addr")) {
-    unnamedAddr = 2;
-    cursor.advance();
-  }
-  bool externallyInitialized = false;
-  while (cursor.atKeyword("externally_initialized")) {
-    externallyInitialized = true;
-    cursor.advance();
-  }
-
-  unsigned addressSpace = 0;
-  if (cursor.atKeyword("addrspace")) {
-    cursor.advance();
-    expect(cursor, TokenKind::LParen, "(");
-    if (cursor.at(TokenKind::Integer)) {
-      uint64_t value = 0;
-      cursor.spelling().getAsInteger(10, value);
-      addressSpace = static_cast<unsigned>(value);
-    }
-    cursor.advance();
-    expect(cursor, TokenKind::RParen, ")");
-  }
-  if (cursor.atKeyword("extern_weak"))
-    cursor.advance();
-
   bool isConstant = false;
-  bool isDeclaration = false;
   if (cursor.atKeyword("global")) {
     cursor.advance();
   } else if (cursor.atKeyword("constant")) {
     isConstant = true;
     cursor.advance();
-  } else if (cursor.atKeyword("external")) {
-    isDeclaration = true;
-    cursor.advance();
-    cursor.consumeKeyword("global");
-    cursor.consumeKeyword("constant");
   } else {
     error(DiagnosticID::err_expected_token, cursor.getIndex(),
           {"global", cursor.spelling().str()});
@@ -3271,6 +3315,7 @@ void Sema::Impl::parseGlobal(NodeId node) {
   global.Init = init;
   global.Link = linkage;
   global.Vis = visibility;
+  global.DLLStorage = dllStorage;
   global.IsConstant = isConstant;
   global.IsDeclaration = isDeclaration;
   global.IsThreadLocal = isThreadLocal;
@@ -3279,6 +3324,15 @@ void Sema::Impl::parseGlobal(NodeId node) {
   global.DsoLocal = dsoLocal;
   global.ExternallyInitialized = externallyInitialized;
   global.UnnamedAddr = unnamedAddr;
+  if (dllStorage != semir::DLLStorageClass::Default) {
+    if (linkage == semir::Linkage::Internal ||
+        linkage == semir::Linkage::Private)
+      error(DiagnosticID::err_invalid_instruction, nameIndex,
+            {"local linkage cannot have a DLL storage class"});
+    else if (dllStorage == semir::DLLStorageClass::Import && !isDeclaration)
+      error(DiagnosticID::err_invalid_instruction, nameIndex,
+            {"dllimport requires a global declaration"});
+  }
 
   while (!cursor.atEnd()) {
     if (cursor.at(TokenKind::AttrGroup) || cursor.at(TokenKind::String) ||
@@ -3299,6 +3353,9 @@ void Sema::Impl::parseGlobal(NodeId node) {
       } else if (cursor.atKeyword("section")) {
         cursor.advance();
         global.Section = Module.Names.add(parseString(cursor));
+      } else if (cursor.atKeyword("partition")) {
+        cursor.advance();
+        global.Partition = Module.Names.add(parseString(cursor));
       } else if (cursor.atKeyword("comdat")) {
         cursor.advance();
         if (cursor.at(TokenKind::LParen)) {
@@ -3796,8 +3853,14 @@ void Sema::Impl::importDeclarations() {
                   : llvm::StringRef()));
         }
         declaration.Link = semir::Linkage::External;
+        declaration.Vis = function.Vis;
         declaration.IsDeclaration = true;
         declaration.IsExternal = function.IsDeclaration;
+        declaration.IsImported = true;
+        declaration.AddressSpace = function.AddressSpace;
+        if (function.Partition.isValid())
+          declaration.Partition =
+              Module.Names.add(source.Names.get(function.Partition));
         if (function.TargetCpu.isValid())
           declaration.TargetCpu =
               Module.Names.add(source.Names.get(function.TargetCpu));
@@ -3868,6 +3931,9 @@ void Sema::Impl::importDeclarations() {
         if (global.Section.isValid())
           declaration.Section =
               Module.Names.add(source.Names.get(global.Section));
+        if (global.Partition.isValid())
+          declaration.Partition =
+              Module.Names.add(source.Names.get(global.Partition));
         if (global.Comdat.isValid())
           declaration.Comdat =
               Module.Names.add(source.Names.get(global.Comdat));
@@ -3938,6 +4004,11 @@ void Sema::Impl::importDeclarations() {
       imported.Link = semir::Linkage::External;
       imported.Vis = alias.Vis;
       imported.IsIFunc = alias.IsIFunc;
+      imported.IsThreadLocal = alias.IsThreadLocal;
+      imported.TLS = alias.TLS;
+      if (alias.Partition.isValid())
+        imported.Partition =
+            Module.Names.add(source.Names.get(alias.Partition));
       Module.Aliases.push_back(imported);
       AliasNames.insert(localName);
     }
@@ -6357,8 +6428,48 @@ void Sema::Impl::prepareMetadata() {
   struct Pending {
     NodeId Item;
     std::string Name;
+    std::string Tag;
     bool Named = false;
+    semir::DebugMetadataId DebugID;
   };
+  auto tagOf = [&](NodeId item) -> std::string {
+    Cursor cursor(this->syntax().Tokens,
+                  this->syntax().Tree.getTokenIndex(item),
+                  this->syntax().Tree.getEndTokenIndex(item));
+    if (!cursor.consume(TokenKind::MetadataName))
+      return {};
+    cursor.consume(TokenKind::Equal);
+    while (cursor.atKeyword("distinct"))
+      cursor.advance();
+    if (!cursor.at(TokenKind::MetadataName))
+      return {};
+    llvm::StringRef spelling = cursor.spelling();
+    if (!spelling.starts_with("!DI"))
+      return {};
+    return spelling.drop_front().str();
+  };
+  auto debugKindForTag =
+      [](llvm::StringRef tag) -> std::optional<semir::DebugMetadataKind> {
+    return llvm::StringSwitch<std::optional<semir::DebugMetadataKind>>(tag)
+        .Case("DIFile", semir::DebugMetadataKind::File)
+        .Case("DICompileUnit", semir::DebugMetadataKind::CompileUnit)
+        .Case("DIBasicType", semir::DebugMetadataKind::BasicType)
+        .Case("DISubroutineType", semir::DebugMetadataKind::SubroutineType)
+        .Case("DICompositeType", semir::DebugMetadataKind::CompositeType)
+        .Case("DIDerivedType", semir::DebugMetadataKind::DerivedType)
+        .Case("DISubprogram", semir::DebugMetadataKind::Subprogram)
+        .Case("DILocation", semir::DebugMetadataKind::Location)
+        .Case("DILexicalBlock", semir::DebugMetadataKind::LexicalBlock)
+        .Case("DILexicalBlockFile", semir::DebugMetadataKind::LexicalBlock)
+        .Case("DILocalVariable", semir::DebugMetadataKind::LocalVariable)
+        .Case("DINamespace", semir::DebugMetadataKind::Namespace)
+        .Case("DIGlobalVariable", semir::DebugMetadataKind::GlobalVariable)
+        .Case("DIGlobalVariableExpression",
+              semir::DebugMetadataKind::GlobalVariableExpression)
+        .Case("DILabel", semir::DebugMetadataKind::Label)
+        .Default(std::nullopt);
+  };
+
   llvm::SmallVector<Pending, 0> pending;
   for (NodeId item : Parsed.Items) {
     NodeKind kind = this->syntax().Tree.getNodeKind(item);
@@ -6377,11 +6488,74 @@ void Sema::Impl::prepareMetadata() {
     placeholder.Kind = semir::MetadataKind::Node;
     Module.Metadata.add(placeholder);
     MetadataDefs[name] = id;
-    pending.push_back({item, name, kind == NodeKind::NamedMetadata});
+    Pending entry;
+    entry.Item = item;
+    entry.Name = name;
+    entry.Named = kind == NodeKind::NamedMetadata;
+    entry.Tag = tagOf(item);
+    if (!entry.Named && !entry.Tag.empty() && entry.Tag != "DIExpression") {
+      if (auto kind = debugKindForTag(entry.Tag)) {
+        semir::DebugMetadata node;
+        node.Kind = *kind;
+        node.FromSource = true;
+        entry.DebugID = Module.DebugMetadata.add(std::move(node));
+        semir::Metadata wrapper;
+        wrapper.Kind = semir::MetadataKind::Debug;
+        wrapper.Data0 = entry.DebugID.getRawEncoding();
+        Module.Metadata.get(id) = wrapper;
+      }
+    }
+    pending.push_back(std::move(entry));
   }
+
+  std::function<void(Cursor &, semir::Metadata &)> parseDiExpressionBody;
+  parseDiExpressionBody = [&](Cursor &cursor, semir::Metadata &node) {
+    node.Kind = semir::MetadataKind::DIExpression;
+    if (!cursor.consume(TokenKind::LParen))
+      return;
+    while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
+      if (cursor.at(TokenKind::Identifier)) {
+        unsigned operation =
+            llvm::dwarf::getOperationEncoding(cursor.spelling());
+        if (operation == 0) {
+          error(DiagnosticID::err_unsupported_construct, cursor.getIndex(),
+                {"DIExpression operand '" + cursor.spelling().str() + "'"});
+        } else {
+          node.IntOperands.push_back(operation);
+        }
+        cursor.advance();
+      } else if (cursor.at(TokenKind::Integer)) {
+        uint64_t value = 0;
+        cursor.spelling().getAsInteger(0, value);
+        node.IntOperands.push_back(value);
+        cursor.advance();
+      } else {
+        cursor.advance();
+      }
+      if (!cursor.consume(TokenKind::Comma))
+        break;
+    }
+    cursor.consume(TokenKind::RParen);
+  };
 
   std::function<semir::MetadataId(Cursor &)> parseMetadataValue;
   parseMetadataValue = [&](Cursor &cursor) -> semir::MetadataId {
+    if (cursor.at(TokenKind::MetadataName) &&
+        cursor.spelling().starts_with("!DI")) {
+      std::string tag = cursor.spelling().drop_front().str();
+      if (tag != "DIExpression") {
+        error(DiagnosticID::err_unsupported_construct, cursor.getIndex(),
+              {"inline metadata node !" + tag});
+        cursor.advance();
+        semir::Metadata node;
+        node.Kind = semir::MetadataKind::Node;
+        return Module.Metadata.add(node);
+      }
+      cursor.advance();
+      semir::Metadata node;
+      parseDiExpressionBody(cursor, node);
+      return Module.Metadata.add(node);
+    }
     if (cursor.at(TokenKind::MetadataName)) {
       std::string name = cursor.spelling().str();
       cursor.advance();
@@ -6434,7 +6608,7 @@ void Sema::Impl::prepareMetadata() {
     if (cursor.atKeyword("null")) {
       cursor.advance();
       return Module.Metadata.add(
-          {semir::MetadataKind::Null, semir::NameId(), 0, 0, 0, {}});
+          {semir::MetadataKind::Null, semir::NameId(), 0, 0, 0, {}, {}});
     }
     if (cursor.at(TokenKind::Identifier) &&
         isFloatTypeName(cursor.spelling())) {
@@ -6489,7 +6663,292 @@ void Sema::Impl::prepareMetadata() {
     return Module.Metadata.add(node);
   };
 
-  for (const Pending &entry : pending) {
+  auto debugIdForMetadata =
+      [&](semir::MetadataId id) -> semir::DebugMetadataId {
+    if (!id.isValid())
+      return {};
+    const semir::Metadata &node = Module.Metadata.get(id);
+    if (node.Kind == semir::MetadataKind::Debug)
+      return semir::DebugMetadataId(node.Data0);
+    return {};
+  };
+
+  struct DiValue {
+    enum class Kind { Invalid, Metadata, Integer, String, Identifier, Boolean };
+    Kind ValueKind = Kind::Invalid;
+    semir::MetadataId Metadata;
+    uint64_t Integer = 0;
+    std::string Text;
+    bool Boolean = false;
+    bool IsNull = false;
+  };
+  auto parseDiValue = [&](Cursor &cursor) -> DiValue {
+    DiValue value;
+    if (cursor.at(TokenKind::MetadataName) &&
+        cursor.spelling().starts_with("!DI")) {
+      std::string tag = cursor.spelling().drop_front().str();
+      if (tag != "DIExpression") {
+        error(DiagnosticID::err_unsupported_construct, cursor.getIndex(),
+              {"inline metadata node !" + tag});
+        cursor.advance();
+        value.ValueKind = DiValue::Kind::Metadata;
+        semir::Metadata node;
+        node.Kind = semir::MetadataKind::Node;
+        value.Metadata = Module.Metadata.add(node);
+        return value;
+      }
+      cursor.advance();
+      semir::Metadata node;
+      parseDiExpressionBody(cursor, node);
+      value.ValueKind = DiValue::Kind::Metadata;
+      value.Metadata = Module.Metadata.add(node);
+      return value;
+    }
+    if (cursor.at(TokenKind::MetadataName) || cursor.at(TokenKind::Exclaim)) {
+      value.ValueKind = DiValue::Kind::Metadata;
+      value.Metadata = parseMetadataValue(cursor);
+      if (value.Metadata.isValid() &&
+          Module.Metadata.get(value.Metadata).Kind == semir::MetadataKind::Null)
+        value.IsNull = true;
+      return value;
+    }
+    if (cursor.at(TokenKind::String)) {
+      value.ValueKind = DiValue::Kind::String;
+      value.Text = unquote(cursor.spelling());
+      cursor.advance();
+      return value;
+    }
+    if (cursor.atKeyword("true") || cursor.atKeyword("false")) {
+      value.ValueKind = DiValue::Kind::Boolean;
+      value.Boolean = cursor.atKeyword("true");
+      cursor.advance();
+      return value;
+    }
+    if (cursor.at(TokenKind::Minus) || cursor.at(TokenKind::Integer)) {
+      value.ValueKind = DiValue::Kind::Integer;
+      bool negative = cursor.consume(TokenKind::Minus);
+      if (cursor.at(TokenKind::Integer)) {
+        cursor.spelling().getAsInteger(0, value.Integer);
+        cursor.advance();
+      }
+      if (negative)
+        value.Integer =
+            static_cast<uint64_t>(-static_cast<int64_t>(value.Integer));
+      return value;
+    }
+    if (cursor.at(TokenKind::Identifier)) {
+      value.ValueKind = DiValue::Kind::Identifier;
+      value.Text = cursor.spelling().str();
+      cursor.advance();
+      return value;
+    }
+    return value;
+  };
+  auto fieldError = [&](TokenIndex location, llvm::StringRef tag,
+                        llvm::StringRef field) {
+    error(DiagnosticID::err_unsupported_construct, location,
+          {"!" + tag.str() + " field " + field.str()});
+  };
+  auto takeString = [&](DiValue &value, semir::NameId &slot, TokenIndex loc,
+                        llvm::StringRef tag, llvm::StringRef field) {
+    if (value.ValueKind != DiValue::Kind::String)
+      return fieldError(loc, tag, field);
+    slot = Module.Names.add(value.Text);
+  };
+  auto takeDebug = [&](DiValue &value, semir::DebugMetadataId &slot,
+                       TokenIndex loc, llvm::StringRef tag,
+                       llvm::StringRef field) {
+    if (value.IsNull) {
+      slot = semir::DebugMetadataId();
+      return;
+    }
+    semir::DebugMetadataId id = debugIdForMetadata(value.Metadata);
+    if (!id.isValid())
+      return fieldError(loc, tag, field);
+    slot = id;
+  };
+  auto takeUInt = [&](DiValue &value, uint32_t &slot, TokenIndex loc,
+                      llvm::StringRef tag, llvm::StringRef field) {
+    if (value.ValueKind != DiValue::Kind::Integer)
+      return fieldError(loc, tag, field);
+    slot = static_cast<uint32_t>(value.Integer);
+  };
+  auto takeBool = [&](DiValue &value, bool &slot, TokenIndex loc,
+                      llvm::StringRef tag, llvm::StringRef field) {
+    if (value.ValueKind != DiValue::Kind::Boolean)
+      return fieldError(loc, tag, field);
+    slot = value.Boolean;
+  };
+  auto takeElements = [&](DiValue &value, semir::DebugMetadata &node,
+                          TokenIndex loc, llvm::StringRef tag,
+                          llvm::StringRef field) {
+    if (value.ValueKind != DiValue::Kind::Metadata || value.IsNull)
+      return fieldError(loc, tag, field);
+    node.ElementsMetadata = value.Metadata;
+  };
+  auto parseFlags = [&](Cursor &cursor, bool subprogram) -> uint32_t {
+    uint32_t bits = 0;
+    do {
+      if (!cursor.at(TokenKind::Identifier))
+        break;
+      llvm::StringRef name = cursor.spelling();
+      bits |= subprogram
+                  ? static_cast<uint32_t>(llvm::DISubprogram::getFlag(name))
+                  : static_cast<uint32_t>(llvm::DINode::getFlag(name));
+      cursor.advance();
+    } while (cursor.consume(TokenKind::Pipe));
+    return bits;
+  };
+  auto emissionKind = [](llvm::StringRef name) -> uint32_t {
+    return llvm::StringSwitch<uint32_t>(name)
+        .Case("NoDebug", 0)
+        .Case("FullDebug", 1)
+        .Case("LineTablesOnly", 2)
+        .Case("DebugDirectivesOnly", 3)
+        .Default(1);
+  };
+
+  auto parseDebugFields = [&](llvm::StringRef tag, Cursor &cursor,
+                              semir::DebugMetadata &node) {
+    while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
+      if (!cursor.at(TokenKind::Identifier)) {
+        cursor.advance();
+        continue;
+      }
+      TokenIndex fieldIndex = cursor.getIndex();
+      std::string field = cursor.spelling().str();
+      cursor.advance();
+      if (!cursor.consume(TokenKind::Colon)) {
+        fieldError(fieldIndex, tag, field);
+        break;
+      }
+      if (field == "flags") {
+        node.FlagsBits = parseFlags(cursor, false);
+      } else if (field == "spFlags") {
+        node.SubprogramFlags = parseFlags(cursor, true);
+      } else if (field == "cc") {
+        if (cursor.at(TokenKind::Identifier)) {
+          node.CallingConv =
+              llvm::dwarf::getCallingConvention(cursor.spelling());
+          cursor.advance();
+        } else {
+          DiValue value = parseDiValue(cursor);
+          takeUInt(value, node.CallingConv, fieldIndex, tag, field);
+        }
+      } else if (field == "tag") {
+        if (cursor.at(TokenKind::Identifier)) {
+          node.Tag = llvm::dwarf::getTag(cursor.spelling());
+          cursor.advance();
+        } else {
+          DiValue value = parseDiValue(cursor);
+          takeUInt(value, node.Tag, fieldIndex, tag, field);
+        }
+      } else if (field == "language") {
+        if (cursor.at(TokenKind::Identifier)) {
+          node.Language = llvm::dwarf::getLanguage(cursor.spelling());
+          cursor.advance();
+        } else {
+          DiValue value = parseDiValue(cursor);
+          takeUInt(value, node.Language, fieldIndex, tag, field);
+        }
+      } else if (field == "encoding") {
+        if (cursor.at(TokenKind::Identifier)) {
+          node.Encoding = llvm::dwarf::getAttributeEncoding(cursor.spelling());
+          cursor.advance();
+        } else {
+          DiValue value = parseDiValue(cursor);
+          takeUInt(value, node.Encoding, fieldIndex, tag, field);
+        }
+      } else if (field == "emissionKind") {
+        if (cursor.at(TokenKind::Identifier)) {
+          node.EmissionKind = emissionKind(cursor.spelling());
+          cursor.advance();
+        } else {
+          DiValue value = parseDiValue(cursor);
+          takeUInt(value, node.EmissionKind, fieldIndex, tag, field);
+        }
+      } else {
+        DiValue value = parseDiValue(cursor);
+        if (field == "name")
+          takeString(value, node.Name, fieldIndex, tag, field);
+        else if (field == "linkageName")
+          takeString(value, node.LinkageName, fieldIndex, tag, field);
+        else if (field == "filename" || field == "directory") {
+          semir::NameId &slot =
+              field == "filename" ? node.Name : node.Directory;
+          takeString(value, slot, fieldIndex, tag, field);
+        } else if (field == "producer")
+          takeString(value, node.Producer, fieldIndex, tag, field);
+        else if (field == "identifier")
+          takeString(value, node.Identifier, fieldIndex, tag, field);
+        else if (field == "checksumkind")
+          takeString(value, node.ChecksumKind, fieldIndex, tag, field);
+        else if (field == "checksum")
+          takeString(value, node.Checksum, fieldIndex, tag, field);
+        else if (field == "source")
+          takeString(value, node.SourceFile, fieldIndex, tag, field);
+        else if (field == "file")
+          takeDebug(value, node.File, fieldIndex, tag, field);
+        else if (field == "scope")
+          takeDebug(value, node.Scope, fieldIndex, tag, field);
+        else if (field == "type")
+          takeDebug(value, node.Type, fieldIndex, tag, field);
+        else if (field == "baseType")
+          takeDebug(value, node.Base, fieldIndex, tag, field);
+        else if (field == "inlinedAt")
+          takeDebug(value, node.InlinedAt, fieldIndex, tag, field);
+        else if (field == "unit")
+          takeDebug(value, node.Unit, fieldIndex, tag, field);
+        else if (field == "var")
+          takeDebug(value, node.Var, fieldIndex, tag, field);
+        else if (field == "expr") {
+          if (value.ValueKind != DiValue::Kind::Metadata || value.IsNull)
+            fieldError(fieldIndex, tag, field);
+          else
+            node.Expr = value.Metadata;
+        } else if (field == "isOptimized")
+          takeBool(value, node.IsOptimized, fieldIndex, tag, field);
+        else if (field == "isLocal")
+          takeBool(value, node.IsLocal, fieldIndex, tag, field);
+        else if (field == "isDefinition")
+          takeBool(value, node.IsDefinition, fieldIndex, tag, field);
+        else if (field == "isImplicitCode")
+          takeBool(value, node.IsImplicitCode, fieldIndex, tag, field);
+        else if (field == "exportSymbols")
+          node.FlagsBits = value.Boolean ? 1 : 0;
+        else if (field == "line")
+          takeUInt(value, node.Line, fieldIndex, tag, field);
+        else if (field == "column")
+          takeUInt(value, node.Column, fieldIndex, tag, field);
+        else if (field == "size")
+          takeUInt(value, node.SizeInBits, fieldIndex, tag, field);
+        else if (field == "align")
+          takeUInt(value, node.AlignInBits, fieldIndex, tag, field);
+        else if (field == "offset")
+          takeUInt(value, node.OffsetInBits, fieldIndex, tag, field);
+        else if (field == "runtimeVersion")
+          takeUInt(value, node.RuntimeVersion, fieldIndex, tag, field);
+        else if (field == "runtimeLang")
+          takeUInt(value, node.Language, fieldIndex, tag, field);
+        else if (field == "arg")
+          takeUInt(value, node.ArgNumber, fieldIndex, tag, field);
+        else if (field == "scopeLine")
+          takeUInt(value, node.ScopeLine, fieldIndex, tag, field);
+        else if (field == "discriminator")
+          takeUInt(value, node.Discriminator, fieldIndex, tag, field);
+        else if (field == "dwarfAddressSpace")
+          takeUInt(value, node.DwarfAddressSpace, fieldIndex, tag, field);
+        else if (field == "types" || field == "elements")
+          takeElements(value, node, fieldIndex, tag, field);
+        else
+          fieldError(fieldIndex, tag, field);
+      }
+      if (!cursor.consume(TokenKind::Comma))
+        break;
+    }
+  };
+
+  auto parseGenericEntry = [&](const Pending &entry) {
     Cursor cursor(this->syntax().Tokens,
                   this->syntax().Tree.getTokenIndex(entry.Item),
                   this->syntax().Tree.getEndTokenIndex(entry.Item));
@@ -6504,7 +6963,7 @@ void Sema::Impl::prepareMetadata() {
     if (entry.Named) {
       cursor.consume(TokenKind::Exclaim);
       if (!cursor.consume(TokenKind::LBrace))
-        continue;
+        return;
       semir::Metadata node;
       node.Kind = semir::MetadataKind::Named;
       node.Name = Module.Names.add(entry.Name.substr(1));
@@ -6515,11 +6974,16 @@ void Sema::Impl::prepareMetadata() {
       }
       cursor.consume(TokenKind::RBrace);
       Module.Metadata.get(id) = std::move(node);
-      continue;
+      return;
     }
-    cursor.consume(TokenKind::Exclaim);
+    // Constructor-like metadata nodes are parsed in the second pass so that
+    // field tuples are available before debug nodes reference them.
+    if (cursor.at(TokenKind::MetadataName) && !entry.Tag.empty())
+      return;
+    if (!cursor.consume(TokenKind::Exclaim))
+      return;
     if (!cursor.consume(TokenKind::LBrace))
-      continue;
+      return;
     semir::Metadata node;
     node.Kind = distinct ? semir::MetadataKind::DistinctNode
                          : semir::MetadataKind::Node;
@@ -6530,7 +6994,44 @@ void Sema::Impl::prepareMetadata() {
     }
     cursor.consume(TokenKind::RBrace);
     Module.Metadata.get(id) = std::move(node);
-  }
+  };
+  auto parseDebugEntry = [&](const Pending &entry) {
+    if (entry.Named || entry.Tag.empty())
+      return;
+    Cursor cursor(this->syntax().Tokens,
+                  this->syntax().Tree.getTokenIndex(entry.Item),
+                  this->syntax().Tree.getEndTokenIndex(entry.Item));
+    cursor.advance();
+    cursor.consume(TokenKind::Equal);
+    while (cursor.atKeyword("distinct"))
+      cursor.advance();
+    semir::MetadataId id = MetadataDefs[entry.Name];
+    std::string tag = entry.Tag;
+    TokenIndex tagIndex = cursor.getIndex();
+    cursor.advance();
+    if (tag == "DIExpression") {
+      semir::Metadata node;
+      parseDiExpressionBody(cursor, node);
+      Module.Metadata.get(id) = std::move(node);
+      return;
+    }
+    if (!entry.DebugID.isValid()) {
+      error(DiagnosticID::err_unsupported_construct, tagIndex, {"!" + tag});
+      return;
+    }
+    if (!cursor.consume(TokenKind::LParen)) {
+      error(DiagnosticID::err_expected_token, cursor.getIndex(),
+            {"(", cursor.spelling().str()});
+      return;
+    }
+    semir::DebugMetadata &node = Module.DebugMetadata.get(entry.DebugID);
+    parseDebugFields(tag, cursor, node);
+    cursor.consume(TokenKind::RParen);
+  };
+  for (const Pending &entry : pending)
+    parseGenericEntry(entry);
+  for (const Pending &entry : pending)
+    parseDebugEntry(entry);
 }
 
 void Sema::Impl::prepareFunctions() {
@@ -6552,6 +7053,7 @@ void Sema::Impl::prepareFunctions() {
 void Sema::Impl::parseLinkageAndVisibility(Cursor &cursor,
                                            semir::Linkage &linkage,
                                            semir::Visibility &visibility,
+                                           semir::DLLStorageClass &dllStorage,
                                            bool &dsoLocal) {
   while (!cursor.atEnd()) {
     llvm::StringRef word = cursor.spelling();
@@ -6607,6 +7109,12 @@ void Sema::Impl::parseLinkageAndVisibility(Cursor &cursor,
       cursor.advance();
     } else if (word == "dso_preemptable") {
       dsoLocal = false;
+      cursor.advance();
+    } else if (word == "dllimport") {
+      dllStorage = semir::DLLStorageClass::Import;
+      cursor.advance();
+    } else if (word == "dllexport") {
+      dllStorage = semir::DLLStorageClass::Export;
       cursor.advance();
     } else {
       break;
@@ -6999,8 +7507,9 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
 
   semir::Linkage linkage = semir::Linkage::External;
   semir::Visibility visibility = semir::Visibility::Default;
+  semir::DLLStorageClass dllStorage = semir::DLLStorageClass::Default;
   bool dsoLocal = false;
-  parseLinkageAndVisibility(cursor, linkage, visibility, dsoLocal);
+  parseLinkageAndVisibility(cursor, linkage, visibility, dllStorage, dsoLocal);
 
   semir::CallingConv cc = semir::CallingConv::C;
   while (!cursor.atEnd()) {
@@ -7276,6 +7785,7 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
   function.Type = functionType;
   function.Link = linkage;
   function.Vis = visibility;
+  function.DLLStorage = dllStorage;
   function.CC = cc;
   function.IsDeclaration = !isDefinition;
   function.IsExternal = !isDefinition;
@@ -7306,7 +7816,9 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
       existing.Type = functionType;
       existing.Link = linkage;
       existing.Vis = visibility;
+      existing.DLLStorage = dllStorage;
       existing.CC = cc;
+      existing.AddressSpace = 0;
       existing.IsDeclaration = !isDefinition;
       existing.IsExternal = !isDefinition;
       existing.Params.clear();
@@ -7348,9 +7860,26 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
       stored.Attributes.append(parsed.begin(), parsed.end());
       continue;
     }
+    if (cursor.atKeyword("addrspace")) {
+      cursor.advance();
+      expect(cursor, TokenKind::LParen, "(");
+      if (cursor.at(TokenKind::Integer)) {
+        uint64_t value = 0;
+        cursor.spelling().getAsInteger(10, value);
+        stored.AddressSpace = static_cast<uint32_t>(value);
+        cursor.advance();
+      }
+      expect(cursor, TokenKind::RParen, ")");
+      continue;
+    }
     if (cursor.atKeyword("section")) {
       cursor.advance();
       stored.Section = Module.Names.add(parseString(cursor));
+      continue;
+    }
+    if (cursor.atKeyword("partition")) {
+      cursor.advance();
+      stored.Partition = Module.Names.add(parseString(cursor));
       continue;
     }
     if (cursor.atKeyword("comdat")) {
@@ -7422,6 +7951,16 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
     cursor.advance();
   }
 
+  if (stored.DLLStorage != semir::DLLStorageClass::Default) {
+    if (linkage == semir::Linkage::Internal ||
+        linkage == semir::Linkage::Private)
+      error(DiagnosticID::err_invalid_instruction, nameIndex,
+            {"local linkage cannot have a DLL storage class"});
+    else if (stored.DLLStorage == semir::DLLStorageClass::Import &&
+             isDefinition)
+      error(DiagnosticID::err_invalid_instruction, nameIndex,
+            {"dllimport requires a function declaration"});
+  }
   validateTargetAttributeTargets(stored.ReturnAttributes, nameIndex);
   validateTargetAttributeTargets(stored.Attributes, nameIndex);
   for (const auto &parameterAttributes : stored.ParamAttributes)
@@ -8294,11 +8833,31 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(Cursor &cursor,
     if (cursor.at(TokenKind::LParen)) {
       llvm::StringRef base = llvm::StringRef(name).drop_front();
       if (base == "DIExpression") {
-        while (!cursor.atEnd() && !cursor.at(TokenKind::RParen))
-          cursor.advance();
-        cursor.consume(TokenKind::RParen);
         semir::Metadata node;
         node.Kind = semir::MetadataKind::DIExpression;
+        cursor.advance();
+        while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
+          if (cursor.at(TokenKind::Identifier)) {
+            unsigned operation =
+                llvm::dwarf::getOperationEncoding(cursor.spelling());
+            if (operation == 0)
+              error(DiagnosticID::err_unsupported_construct, cursor.getIndex(),
+                    {"DIExpression operand '" + cursor.spelling().str() + "'"});
+            else
+              node.IntOperands.push_back(operation);
+            cursor.advance();
+          } else if (cursor.at(TokenKind::Integer)) {
+            uint64_t value = 0;
+            cursor.spelling().getAsInteger(0, value);
+            node.IntOperands.push_back(value);
+            cursor.advance();
+          } else {
+            cursor.advance();
+          }
+          if (!cursor.consume(TokenKind::Comma))
+            break;
+        }
+        cursor.consume(TokenKind::RParen);
         return Module.Metadata.add(node);
       }
       unsigned nesting = 0;
@@ -8374,6 +8933,30 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(Cursor &cursor,
     node.IntValue = cursor.atKeyword("true") ? 1 : 0;
     cursor.advance();
     return Module.Metadata.add(node);
+  }
+  if (cursor.at(TokenKind::Identifier) && isTypeKeyword(cursor.spelling()) &&
+      !isIntegerTypeName(cursor.spelling())) {
+    semir::TypeId type = parseType(cursor, depth + 1);
+    if (cursor.at(TokenKind::LocalName)) {
+      TokenIndex location = cursor.getIndex();
+      std::string name = stripSigil(cursor.spelling());
+      cursor.advance();
+      semir::ValueId value = lookupValue(name, location, type);
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::Value;
+      node.Data0 = value.getRawEncoding();
+      return Module.Metadata.add(node);
+    }
+    if (cursor.at(TokenKind::GlobalName)) {
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::Global;
+      llvm::StringRef name = cursor.spelling();
+      if (name.starts_with("@"))
+        name = name.drop_front();
+      node.Name = Module.Names.add(name);
+      cursor.advance();
+      return Module.Metadata.add(node);
+    }
   }
   if (cursor.at(TokenKind::Identifier) &&
       isIntegerTypeName(cursor.spelling())) {

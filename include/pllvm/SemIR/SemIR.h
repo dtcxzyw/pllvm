@@ -107,6 +107,8 @@ enum class Linkage : uint8_t {
 
 enum class Visibility : uint8_t { Default, Hidden, Protected };
 
+enum class DLLStorageClass : uint8_t { Default, Import, Export };
+
 enum class CallingConv : uint16_t {
   C = 0,
   Fast = 8,
@@ -260,7 +262,9 @@ struct InstExtra {
   uint16_t Predicate = 0;
   uint16_t FastMathFlags = 0;
   uint16_t CallingConv = 0;
+  uint8_t TailCallKind = 0;
   uint32_t Alignment = 0;
+  uint32_t CallAddressSpace = ~0u;
   uint32_t MetadataStart = 0;
   uint32_t MetadataCount = 0;
   uint32_t AttributeStart = 0;
@@ -294,6 +298,10 @@ enum class DebugMetadataKind : uint8_t {
   LexicalBlock,
   LocalVariable,
   Expression,
+  Namespace,
+  GlobalVariable,
+  GlobalVariableExpression,
+  Label,
 };
 
 struct DebugMetadata {
@@ -303,11 +311,18 @@ struct DebugMetadata {
   NameId Directory;
   NameId Producer;
   NameId Flags;
+  NameId Identifier;
+  NameId ChecksumKind;
+  NameId Checksum;
+  NameId SourceFile;
   DebugMetadataId File;
   DebugMetadataId Scope;
   DebugMetadataId Type;
   DebugMetadataId Base;
   DebugMetadataId InlinedAt;
+  DebugMetadataId Unit;
+  DebugMetadataId Var;
+  MetadataId Expr;
   uint32_t Line = 0;
   uint32_t Column = 0;
   uint32_t SizeInBits = 0;
@@ -321,8 +336,18 @@ struct DebugMetadata {
   uint32_t ArgNumber = 0;
   uint32_t SubprogramFlags = 0;
   uint32_t Tag = 0;
+  uint32_t CallingConv = 0;
+  uint32_t Discriminator = 0;
+  uint32_t DwarfAddressSpace = 0;
+  uint32_t ScopeLine = 0;
   bool IsOptimized = false;
+  bool IsLocal = false;
+  bool IsDefinition = true;
+  bool IsImplicitCode = false;
+  bool FromSource = false;
   llvm::SmallVector<DebugMetadataId, 0> Elements;
+  llvm::SmallVector<MetadataId, 0> MetadataElements;
+  MetadataId ElementsMetadata;
 };
 
 struct MetadataAttachment {
@@ -341,6 +366,7 @@ struct Function {
   TypeId Type;
   Linkage Link = Linkage::External;
   Visibility Vis = Visibility::Default;
+  DLLStorageClass DLLStorage = DLLStorageClass::Default;
   CallingConv CC = CallingConv::C;
   bool IsDeclaration = false;
   bool IsExternal = false;
@@ -355,6 +381,7 @@ struct Function {
   llvm::SmallVector<AttributeId, 0> ReturnAttributes;
   uint32_t AddressSpace = 0;
   NameId Section;
+  NameId Partition;
   NameId Comdat;
   NameId Personality;
   NameId GC;
@@ -386,6 +413,7 @@ struct Global {
   ConstantId Init;
   Linkage Link = Linkage::External;
   Visibility Vis = Visibility::Default;
+  DLLStorageClass DLLStorage = DLLStorageClass::Default;
   bool IsConstant = false;
   bool IsDeclaration = false;
   bool IsImported = false;
@@ -396,6 +424,7 @@ struct Global {
   uint32_t Alignment = 0;
   uint32_t AddressSpace = 0;
   NameId Section;
+  NameId Partition;
   NameId Comdat;
   bool DsoLocal = false;
   bool ExternallyInitialized = false;
@@ -410,9 +439,14 @@ struct Alias {
   ValueId Aliasee;
   Linkage Link = Linkage::External;
   Visibility Vis = Visibility::Default;
+  DLLStorageClass DLLStorage = DLLStorageClass::Default;
   bool IsIFunc = false;
+  bool IsThreadLocal = false;
+  TLSModel TLS = TLSModel::GeneralDynamic;
   bool DsoLocal = false;
   uint8_t UnnamedAddr = 0;
+  NameId Partition;
+  llvm::SmallVector<MetadataAttachment, 0> MetadataAttachments;
 };
 
 struct Comdat {
@@ -541,6 +575,7 @@ enum class MetadataKind : uint8_t {
   Value,
   Named,
   DIExpression,
+  Debug,
 };
 
 struct Metadata {
@@ -550,6 +585,7 @@ struct Metadata {
   uint32_t Data1 = 0;
   uint64_t IntValue = 0;
   llvm::SmallVector<MetadataId, 0> Operands;
+  llvm::SmallVector<uint64_t, 0> IntOperands;
 };
 
 class NameStore {

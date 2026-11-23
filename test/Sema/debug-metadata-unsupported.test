@@ -1,0 +1,5 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | FileCheck %s
+
+; CHECK: error: '!DISubrange' is not supported by pllvm
+
+!0 = !DISubrange(count: 4)
