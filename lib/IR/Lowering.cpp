@@ -1622,10 +1622,13 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
   for (const semir::Alias &alias : Sem.Aliases) {
     llvm::Value *value = getValue(alias.Aliasee);
     if (alias.IsIFunc) {
-      if (auto *resolver = llvm::dyn_cast_or_null<llvm::Constant>(value))
-        llvm::GlobalIFunc::create(
+      if (auto *resolver = llvm::dyn_cast_or_null<llvm::Constant>(value)) {
+        llvm::GlobalIFunc *created = llvm::GlobalIFunc::create(
             getType(alias.Type), 0, toLLVMLinkage(alias.Link),
             Sem.Names.get(alias.Name), resolver, Out.get());
+        created->setVisibility(toLLVMVisibility(alias.Vis));
+        created->setDSOLocal(alias.DsoLocal);
+      }
       continue;
     }
     if (auto *globalValue = llvm::dyn_cast_or_null<llvm::GlobalValue>(value)) {
@@ -1633,9 +1636,14 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
           getType(alias.Type), 0, toLLVMLinkage(alias.Link),
           Sem.Names.get(alias.Name), globalValue, Out.get());
       created->setVisibility(toLLVMVisibility(alias.Vis));
-      created->setDSOLocal(alias.Link == semir::Linkage::Internal ||
+      created->setDSOLocal(alias.DsoLocal ||
+                           alias.Link == semir::Linkage::Internal ||
                            alias.Link == semir::Linkage::Private ||
                            alias.Vis != semir::Visibility::Default);
+      created->setUnnamedAddr(
+          alias.UnnamedAddr == 1   ? llvm::GlobalValue::UnnamedAddr::Global
+          : alias.UnnamedAddr == 2 ? llvm::GlobalValue::UnnamedAddr::Local
+                                   : llvm::GlobalValue::UnnamedAddr::None);
     }
   }
 

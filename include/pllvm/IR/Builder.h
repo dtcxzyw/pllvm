@@ -91,6 +91,9 @@ public:
                       bool varArg = false);
   Handle function(Handle type, llvm::StringRef name, unsigned linkage = 0);
   Handle global(Handle type, llvm::StringRef name, bool isConstant = false);
+  /// Creates a global in an explicit address space. LLVM has no address-space
+  /// setter for existing globals or functions, so the address space is chosen
+  /// at construction time.
   Handle globalInAddressSpace(Handle type, llvm::StringRef name,
                               bool isConstant, unsigned addressSpace);
   Handle alias(Handle type, llvm::StringRef name, Handle aliasee,

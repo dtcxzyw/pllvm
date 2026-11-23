@@ -94,7 +94,7 @@ opaque 64-bit values; strings cross the boundary as pointer plus length and
 handle lists as pointer plus count. Builder calls use the current builder,
 which also backs `@pllvm.current_module` and `@pllvm.verify_module`.
 
-Module interfaces are emitted in a versioned `pllvm-interface 1` format that
+Module interfaces are emitted in a versioned `pllvm-interface 2` format that
 records the module path, target, configuration, visible functions, globals, and
 type encodings. `pllvm iface dump` reads either source or an emitted `.plli`
 file.

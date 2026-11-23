@@ -44,6 +44,25 @@ TEST(Builder, BuildsAndVerifiesAFunction) {
   EXPECT_TRUE(builder.eraseFunction(function));
 }
 
+TEST(Builder, CoversConstantExpressionsAddressSpacesAndFloats) {
+  llvm::LLVMContext context;
+  Builder builder(context, "constant-expr");
+  Handle i64 = builder.integerType(64);
+  Handle floatType = builder.floatType(3);
+  Handle two = builder.constantInteger(i64, 2);
+  Handle three = builder.constantInteger(i64, 3);
+  Handle sum = builder.constantExpr(llvm::Instruction::Add, i64, {two, three});
+  ASSERT_NE(sum, InvalidHandle);
+  Handle floating = builder.constantFloat(floatType, 1.5);
+  ASSERT_NE(floating, InvalidHandle);
+  Handle addressSpace = builder.globalInAddressSpace(i64, "gs", false, 256);
+  ASSERT_NE(addressSpace, InvalidHandle);
+  ASSERT_TRUE(builder.setGlobalInitializer(addressSpace, sum));
+  std::string error;
+  EXPECT_TRUE(builder.verify(error)) << error;
+  EXPECT_NE(builder.print().find("addrspace(256)"), std::string::npos);
+}
+
 TEST(Builder, InvalidHandlesProduceErrors) {
   llvm::LLVMContext context;
   Builder builder(context, "builder-error");

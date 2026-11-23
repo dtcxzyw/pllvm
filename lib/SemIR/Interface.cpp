@@ -212,6 +212,8 @@ std::string encodeConstant(const Module &module, ConstantId id) {
   case ConstantKind::Expr: {
     llvm::ArrayRef<ConstantId> operands = module.Constants.getElements(id);
     std::string result = "x" + std::to_string(constant.Data0) + ":" +
+                         std::to_string(constant.Data3) + ":" +
+                         std::to_string(constant.Data4) + ":" +
                          std::to_string(operands.size()) + ":";
     for (ConstantId operand : operands) {
       appendLength(result,
@@ -428,7 +430,8 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
        << typeText(module, alias.Type) << " " << aliasee << " "
        << static_cast<unsigned>(alias.Link) << " "
        << static_cast<unsigned>(alias.Vis) << " " << (alias.IsIFunc ? 1 : 0)
-       << "\n";
+       << " " << (alias.DsoLocal ? 1 : 0) << " "
+       << static_cast<unsigned>(alias.UnnamedAddr) << "\n";
   }
   for (const Comdat &comdat : module.Comdats)
     os << "comdat " << module.Names.get(comdat.Name) << " "
@@ -854,13 +857,22 @@ public:
     }
     case 'x': {
       llvm::StringRef opcodeText;
+      llvm::StringRef sourceText;
+      llvm::StringRef predicateText;
       llvm::StringRef countText;
       llvm::StringRef values;
-      if (!split(body, opcodeText, values) || !split(values, countText, values))
+      if (!split(body, opcodeText, values) ||
+          !split(values, sourceText, values) ||
+          !split(values, predicateText, values) ||
+          !split(values, countText, values))
         return error("malformed expression constant");
       uint64_t opcode = 0;
+      uint64_t sourceType = 0;
+      uint64_t predicate = 0;
       uint64_t count = 0;
       if (opcodeText.getAsInteger(10, opcode) ||
+          sourceText.getAsInteger(10, sourceType) ||
+          predicateText.getAsInteger(10, predicate) ||
           countText.getAsInteger(10, count))
         return error("malformed expression constant");
       llvm::SmallVector<ConstantId, 0> operands;
@@ -880,8 +892,11 @@ public:
           return operand.takeError();
         operands.push_back(*operand);
       }
-      return M.Constants.addExpr(expected, static_cast<unsigned>(opcode),
-                                 operands);
+      ConstantId result = M.Constants.addExpr(
+          expected, static_cast<unsigned>(opcode), operands);
+      M.Constants.get(result).Data3 = static_cast<uint32_t>(sourceType);
+      M.Constants.get(result).Data4 = static_cast<uint32_t>(predicate);
+      return result;
     }
     default:
       return error("unknown interface constant");
@@ -1180,8 +1195,8 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
       continue;
     line = line.drop_front(6);
     llvm::SmallVector<llvm::StringRef, 8> fields;
-    line.split(fields, ' ', 6, true);
-    if (fields.size() < 6)
+    line.split(fields, ' ', 7, true);
+    if (fields.size() < 8)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed alias record");
     TypeReader typeReader(fields[1], *module);
@@ -1209,6 +1224,9 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
     fields[4].getAsInteger(10, number);
     alias.Vis = static_cast<Visibility>(number);
     alias.IsIFunc = fields[5] != "0";
+    alias.DsoLocal = fields[6] != "0";
+    fields[7].getAsInteger(10, number);
+    alias.UnnamedAddr = static_cast<uint8_t>(number);
     module->Aliases.push_back(alias);
   }
 

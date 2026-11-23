@@ -2995,6 +2995,14 @@ void Sema::Impl::parseGlobal(NodeId node) {
     alias.Link = linkage;
     alias.Vis = visibility;
     alias.IsIFunc = isIFunc;
+    alias.DsoLocal = dsoLocal;
+    if (cursor.atKeyword("unnamed_addr")) {
+      alias.UnnamedAddr = 1;
+      cursor.advance();
+    } else if (cursor.atKeyword("local_unnamed_addr")) {
+      alias.UnnamedAddr = 2;
+      cursor.advance();
+    }
     semir::AliasId aliasId(static_cast<uint32_t>(Module.Aliases.size()));
     Module.Aliases.push_back(alias);
     (void)aliasId;

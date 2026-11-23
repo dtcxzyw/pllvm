@@ -358,6 +358,8 @@ struct Alias {
   Linkage Link = Linkage::External;
   Visibility Vis = Visibility::Default;
   bool IsIFunc = false;
+  bool DsoLocal = false;
+  uint8_t UnnamedAddr = 0;
 };
 
 struct Comdat {
