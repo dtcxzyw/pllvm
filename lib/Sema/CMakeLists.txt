@@ -7,7 +7,7 @@ if(NOT PLLVM_LIBCLANG_LIBRARY)
   message(FATAL_ERROR "libclang not found")
 endif()
 target_link_libraries(pllvmSema PUBLIC
-  pllvmSemIR pllvmSyntax pllvmParse pllvmSupport pllvmMeta
+  pllvmCodeGen pllvmSemIR pllvmSyntax pllvmParse pllvmSupport pllvmMeta
   LLVM
   clangBasic
   "${PLLVM_LIBCLANG_LIBRARY}")

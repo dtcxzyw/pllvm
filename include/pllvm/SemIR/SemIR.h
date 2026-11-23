@@ -623,6 +623,15 @@ struct Module {
   llvm::SmallVector<DebugLocation, 0> BlockDebugLocs;
 };
 
+/// Computes the size in bytes of a SemIR type for the given pointer width.
+uint64_t getTypeSize(const Module &module, TypeId type,
+                     unsigned pointerWidthBits = 64);
+
+/// Computes the ABI alignment in bytes of a SemIR type for the given pointer
+/// width.
+uint64_t getTypeAlign(const Module &module, TypeId type,
+                      unsigned pointerWidthBits = 64);
+
 } // namespace semir
 } // namespace pllvm
 

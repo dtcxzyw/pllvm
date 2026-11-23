@@ -16,7 +16,8 @@ add_executable(pllvmUnitTests
   IR/BuilderTest.cpp
   Meta/JITTest.cpp
   Meta/MetaPackageTest.cpp
-  CodeGen/CodeGenTest.cpp)
+  CodeGen/CodeGenTest.cpp
+  CodeGen/CImportTest.cpp)
 target_link_libraries(pllvmUnitTests PRIVATE
   pllvmSupport
   pllvmSyntax
