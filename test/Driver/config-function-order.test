@@ -1,0 +1,18 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: config function 'later' must be defined before its use
+
+meta if @later() {
+  @a = global i32 1
+} else {
+  @b = global i32 2
+}
+
+meta define i1 @later() {
+entry:
+  ret i1 true
+}
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

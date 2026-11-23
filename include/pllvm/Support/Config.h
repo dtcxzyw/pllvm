@@ -43,6 +43,11 @@ public:
   llvm::StringRef getLLVMVersionFull() const { return LLVMVersionFull; }
   llvm::StringRef getTargetCPU() const { return TargetCPU; }
 
+  /// Returns whether a target feature is enabled.
+  bool hasTargetFeature(llvm::StringRef feature) const {
+    return hasFeature(feature);
+  }
+
 private:
   bool evaluateAtom(llvm::StringRef expression) const;
   bool hasFeature(llvm::StringRef feature) const;

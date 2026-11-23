@@ -1,0 +1,19 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: config function 'bad' may only use configuration predicates and scalar operations
+
+meta define i1 @bad() {
+entry:
+  %p = alloca i32
+  ret i1 true
+}
+
+meta if @bad() {
+  @a = global i32 1
+} else {
+  @b = global i32 2
+}
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
