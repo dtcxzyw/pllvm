@@ -1,0 +1,14 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; CHECK: define i32 @main()
+
+macro @empty($body: code) -> code {
+  quote { $body }
+}
+
+define i32 @main() {
+entry:
+  @empty!({})
+  ret i32 0
+}

@@ -470,6 +470,14 @@ bool isFloatTypeName(llvm::StringRef name) {
          name == "ppc_fp128";
 }
 
+bool isKnownTemplateConstraint(llvm::StringRef name) {
+  return llvm::StringSwitch<bool>(name)
+      .Cases({"any", "integer", "float", "ptr", "numeric", "scalar", "vector",
+              "aggregate", "sized"},
+             true)
+      .Default(false);
+}
+
 bool isTypeStart(const Token &token) {
   switch (token.Kind) {
   case TokenKind::LocalName:
@@ -914,6 +922,7 @@ struct Sema::Impl : codegen::CImportHooks,
     std::string Name;
     ParsedFile *File = nullptr;
     std::string DefiningModule;
+    bool Imported = false;
     NodeId Node;
     TokenIndex ReturnBegin;
     TokenIndex ReturnEnd;
@@ -1736,13 +1745,15 @@ void Sema::Impl::run() {
   llvm::sort(metaNames);
   for (llvm::StringRef name : metaNames) {
     const TemplateDef &definition = Templates.find(name)->second;
+    if (definition.Imported)
+      continue;
+    const ParsedFile &file = definition.File ? *definition.File : Parsed;
     semir::MetaItem item;
     item.Name = Module.Names.add(name);
     item.Kind = semir::MetaItemKind::Template;
     item.Text =
-        sourceText(this->syntax().Tokens,
-                   this->syntax().Tree.getTokenIndex(definition.Node),
-                   this->syntax().Tree.getEndTokenIndex(definition.Node));
+        sourceText(file.Tokens, file.Tree.getTokenIndex(definition.Node),
+                   file.Tree.getEndTokenIndex(definition.Node));
     Module.MetaItems.push_back(std::move(item));
   }
   metaNames.clear();
@@ -4021,6 +4032,19 @@ void Sema::Impl::importDeclarations() {
         isMeta = import.Meta->MetaFunctions.contains(selected.first) ||
                  import.Meta->ProcMacros.contains(selected.first);
       }
+      if (!isMeta && import.Module) {
+        for (const semir::MetaItem &item : import.Module->MetaItems) {
+          if (import.Module->Names.get(item.Name) != selected.first)
+            continue;
+          if (item.Kind == semir::MetaItemKind::Macro ||
+              item.Kind == semir::MetaItemKind::Template ||
+              item.Kind == semir::MetaItemKind::MetaFunction ||
+              item.Kind == semir::MetaItemKind::ProcMacro) {
+            isMeta = true;
+            break;
+          }
+        }
+      }
       if (!isMeta)
         Diagnostics.report(DiagnosticID::err_import_name_not_found,
                            import.Location, {import.Path, selected.first});
@@ -4231,7 +4255,8 @@ void Sema::Impl::parseConst(NodeId node) {
     return;
   }
   ConstValues[name] = ConstValue{type, value};
-  Module.ExportedConstants.push_back({Module.Names.add(name), type, value});
+  if (InstantiationDepth == 0)
+    Module.ExportedConstants.push_back({Module.Names.add(name), type, value});
 }
 
 llvm::APInt Sema::Impl::parseMetaIntExpr(Cursor &cursor, unsigned width,
@@ -4257,19 +4282,20 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(Cursor &cursor, unsigned width,
     }
     if (cursor.at(TokenKind::MetaName)) {
       std::string name = stripSigil(cursor.spelling());
+      TokenIndex location = cursor.getIndex();
       cursor.advance();
-      auto it = ConstValues.find(name);
-      if (it == ConstValues.end()) {
-        error(DiagnosticID::err_unknown_symbol, cursor.getIndex(), {name});
+      auto constant = getConstValue(name);
+      if (!constant) {
+        error(DiagnosticID::err_unknown_symbol, location, {name});
         return llvm::APInt(width, 0);
       }
-      const semir::Constant &constant = Module.Constants.get(it->second.Value);
-      if (constant.Kind != semir::ConstantKind::Integer) {
-        error(DiagnosticID::err_constant, cursor.getIndex(),
+      if (Module.Constants.get(*constant).Kind !=
+          semir::ConstantKind::Integer) {
+        error(DiagnosticID::err_constant, location,
               {"constant is not an integer"});
         return llvm::APInt(width, 0);
       }
-      return Module.Constants.getInteger(it->second.Value).sextOrTrunc(width);
+      return Module.Constants.getInteger(*constant).sextOrTrunc(width);
     }
     if (cursor.at(TokenKind::Integer)) {
       llvm::StringRef text = cursor.spelling();
@@ -4462,6 +4488,36 @@ void Sema::Impl::parseStaticAssert(NodeId node) {
     }
     return;
   }
+  if (cursor.at(TokenKind::GlobalName) &&
+      MetaFunctions.count(stripSigil(cursor.spelling()))) {
+    std::string function = stripSigil(cursor.spelling());
+    TokenIndex location = cursor.getIndex();
+    cursor.advance();
+    if (!cursor.consume(TokenKind::LParen) ||
+        !cursor.consume(TokenKind::RParen)) {
+      error(DiagnosticID::err_meta_type, location,
+            {"static assertion predicate arguments"});
+      return;
+    }
+    auto value = evaluateMetaFunction(function, location);
+    if (!value)
+      return;
+    bool condition = !value->isZero();
+    if (!condition) {
+      std::string message;
+      while (!cursor.atEnd()) {
+        if (cursor.at(TokenKind::Comma)) {
+          cursor.advance();
+          if (cursor.at(TokenKind::String))
+            message = unquote(cursor.spelling());
+          break;
+        }
+        cursor.advance();
+      }
+      error(DiagnosticID::err_static_assert_failed, node, {message});
+    }
+    return;
+  }
   bool condition = true;
   // Configuration predicates are evaluated from their token spelling first.
   std::string conditionText;
@@ -4602,34 +4658,82 @@ void Sema::Impl::parseTemplateDefinition(NodeId node) {
     if (spanBegin.getRawEncoding() <= definition.ParamsEnd.getRawEncoding())
       spans.push_back({spanBegin, definition.ParamsEnd});
   }
+  llvm::StringSet<> parameterNames;
   for (auto span : spans) {
     Cursor paramCursor(this->syntax().Tokens, span.first, span.second);
     if (paramCursor.atEnd())
       continue;
     TemplateParam param;
+    TokenIndex paramStart = paramCursor.getIndex();
     if (paramCursor.at(TokenKind::Identifier) &&
         isTypeKeyword(paramCursor.spelling())) {
       // Value parameter: <type> <name>.
       param.Type = parseType(paramCursor);
-      if (paramCursor.at(TokenKind::Identifier)) {
-        param.Name = paramCursor.spelling().str();
-        paramCursor.advance();
-      }
       const semir::Type &record = Module.Types.get(param.Type);
-      if (record.Kind == semir::TypeKind::Integer)
+      if (record.Kind == semir::TypeKind::Integer ||
+          record.Kind == semir::TypeKind::Byte)
         param.ParamKind = TemplateParam::Kind::Integer;
       else if (record.Kind == semir::TypeKind::Float)
         param.ParamKind = TemplateParam::Kind::Float;
-      else
+      else if (record.Kind == semir::TypeKind::TargetExt &&
+               Module.Names.get(semir::NameId(record.Data0)) == "str")
         param.ParamKind = TemplateParam::Kind::String;
+      else {
+        error(DiagnosticID::err_template_parameter, paramStart,
+              {"value parameters must be integer, floating-point, or string"});
+        continue;
+      }
+      if (!paramCursor.at(TokenKind::Identifier)) {
+        error(DiagnosticID::err_template_parameter, paramStart,
+              {"a value parameter requires a name"});
+        continue;
+      }
+      param.Name = paramCursor.spelling().str();
+      paramCursor.advance();
+      if (!paramCursor.atEnd())
+        error(DiagnosticID::err_template_parameter, paramCursor.getIndex(),
+              {"unexpected token after value parameter name"});
     } else {
+      if (!paramCursor.at(TokenKind::Identifier) &&
+          !paramCursor.at(TokenKind::MetaName)) {
+        error(DiagnosticID::err_template_parameter, paramStart,
+              {"a type parameter requires a name"});
+        continue;
+      }
       param.Name = stripSigil(paramCursor.spelling());
       paramCursor.advance();
-      if (paramCursor.consume(TokenKind::Colon) && !paramCursor.atEnd()) {
+      if (param.Name.empty()) {
+        error(DiagnosticID::err_template_parameter, paramStart,
+              {"a type parameter requires a name"});
+        continue;
+      }
+      if (paramCursor.consume(TokenKind::Colon)) {
+        if (!paramCursor.at(TokenKind::Identifier)) {
+          error(DiagnosticID::err_template_parameter, paramCursor.getIndex(),
+                {"expected a constraint name"});
+          continue;
+        }
+        TokenIndex constraintIndex = paramCursor.getIndex();
         param.Constraint = paramCursor.spelling().str();
         paramCursor.advance();
+        if (!isKnownTemplateConstraint(param.Constraint)) {
+          error(DiagnosticID::err_template_constraint_unknown, constraintIndex,
+                {param.Constraint});
+          param.Constraint.clear();
+        }
+        if (!paramCursor.atEnd())
+          error(DiagnosticID::err_template_parameter, paramCursor.getIndex(),
+                {"unexpected token after constraint"});
+      } else if (!paramCursor.atEnd()) {
+        error(DiagnosticID::err_template_parameter, paramCursor.getIndex(),
+              {"unexpected token after type parameter name"});
       }
       param.ParamKind = TemplateParam::Kind::Type;
+    }
+    if (!parameterNames.insert(param.Name).second) {
+      error(DiagnosticID::err_template_parameter, paramStart,
+            {"duplicate parameter name '" + param.Name + "'"});
+      continue;
     }
     definition.Params.push_back(std::move(param));
   }
@@ -4857,11 +4961,6 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
     error(DiagnosticID::err_template_recursion_limit, useLocation, {"256"});
     return {};
   }
-  std::string key = templateMangling(definition, typeArgs, valueArgs);
-  auto cached = InstantiationCache.find(key);
-  if (cached != InstantiationCache.end())
-    return cached->second;
-
   size_t expectedTypes = 0;
   size_t expectedValues = 0;
   for (const TemplateParam &param : definition.Params) {
@@ -4884,36 +4983,99 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
     semir::TypeId argument = typeArgs[typeCheckIndex++];
     const semir::Type &record = Module.Types.get(argument);
     bool matches = true;
-    if (param.Constraint == "integer")
-      matches = record.Kind == semir::TypeKind::Integer;
+    if (param.Constraint.empty() || param.Constraint == "any")
+      matches = true;
+    else if (param.Constraint == "integer")
+      matches = record.Kind == semir::TypeKind::Integer ||
+                record.Kind == semir::TypeKind::Byte;
     else if (param.Constraint == "float")
       matches = record.Kind == semir::TypeKind::Float;
     else if (param.Constraint == "ptr")
       matches = record.Kind == semir::TypeKind::Pointer;
     else if (param.Constraint == "numeric")
       matches = record.Kind == semir::TypeKind::Integer ||
+                record.Kind == semir::TypeKind::Byte ||
                 record.Kind == semir::TypeKind::Float;
     else if (param.Constraint == "scalar")
       matches = record.Kind == semir::TypeKind::Integer ||
+                record.Kind == semir::TypeKind::Byte ||
                 record.Kind == semir::TypeKind::Float ||
                 record.Kind == semir::TypeKind::Pointer;
-    else if (param.Constraint == "vector")
-      matches = record.Kind == semir::TypeKind::Vector;
-    else if (param.Constraint == "aggregate")
+    else if (param.Constraint == "vector") {
+      if (record.Kind == semir::TypeKind::Vector) {
+        semir::TypeKind element =
+            Module.Types.get(semir::TypeId(record.Data0)).Kind;
+        matches = element == semir::TypeKind::Integer ||
+                  element == semir::TypeKind::Byte ||
+                  element == semir::TypeKind::Float ||
+                  element == semir::TypeKind::Pointer;
+      } else {
+        matches = false;
+      }
+    } else if (param.Constraint == "aggregate")
       matches = record.Kind == semir::TypeKind::Array ||
                 record.Kind == semir::TypeKind::Struct;
     else if (param.Constraint == "sized")
-      matches = record.Kind != semir::TypeKind::Void &&
-                record.Kind != semir::TypeKind::Label &&
-                record.Kind != semir::TypeKind::Token &&
-                record.Kind != semir::TypeKind::Metadata &&
-                record.Kind != semir::TypeKind::Function;
+      matches =
+          record.Kind != semir::TypeKind::Void &&
+          record.Kind != semir::TypeKind::Label &&
+          record.Kind != semir::TypeKind::Token &&
+          record.Kind != semir::TypeKind::Metadata &&
+          record.Kind != semir::TypeKind::Function &&
+          !(record.Kind == semir::TypeKind::Struct && (record.Flags & 2) != 0);
+    else {
+      error(DiagnosticID::err_template_constraint_unknown, useLocation,
+            {param.Constraint});
+      return {};
+    }
     if (!matches) {
       error(DiagnosticID::err_template_constraint, useLocation,
             {typeMangling(argument), param.Constraint});
       return {};
     }
   }
+
+  llvm::SmallVector<semir::ConstantId, 0> canonicalValues;
+  size_t valueCheckIndex = 0;
+  for (const TemplateParam &param : definition.Params) {
+    if (param.ParamKind == TemplateParam::Kind::Type)
+      continue;
+    semir::ConstantId id = valueArgs[valueCheckIndex++];
+    const semir::Constant &constant = Module.Constants.get(id);
+    bool typeMatches = constant.Type == param.Type;
+    if (!typeMatches) {
+      const semir::Type &actual = Module.Types.get(constant.Type);
+      const semir::Type &expected = Module.Types.get(param.Type);
+      typeMatches = actual.Kind == semir::TypeKind::TargetExt &&
+                    expected.Kind == semir::TypeKind::TargetExt &&
+                    Module.Names.get(semir::NameId(actual.Data0)) == "str" &&
+                    Module.Names.get(semir::NameId(expected.Data0)) == "str";
+    }
+    bool kindMatches = false;
+    switch (param.ParamKind) {
+    case TemplateParam::Kind::Integer:
+      kindMatches = constant.Kind == semir::ConstantKind::Integer;
+      break;
+    case TemplateParam::Kind::Float:
+      kindMatches = constant.Kind == semir::ConstantKind::Float;
+      break;
+    case TemplateParam::Kind::String:
+      kindMatches = constant.Kind == semir::ConstantKind::String;
+      break;
+    case TemplateParam::Kind::Type:
+      break;
+    }
+    if (!typeMatches || !kindMatches) {
+      error(DiagnosticID::err_constant_type, useLocation, {param.Name});
+      return {};
+    }
+    canonicalValues.push_back(id);
+  }
+
+  std::string key = templateMangling(definition, typeArgs, canonicalValues);
+  auto cached = InstantiationCache.find(key);
+  if (cached != InstantiationCache.end())
+    return cached->second;
 
   // Bind template parameters.
   llvm::StringMap<semir::TypeId> savedTypes;
@@ -4926,7 +5088,7 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
     if (param.ParamKind == TemplateParam::Kind::Type) {
       TypeBindings[param.Name] = typeArgs[typeIndex++];
     } else {
-      ConstBindings[param.Name] = valueArgs[valueIndex++];
+      ConstBindings[param.Name] = canonicalValues[valueIndex++];
     }
   }
   ++InstantiationDepth;
@@ -5007,7 +5169,9 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
   savedValues.swap(NamedValues);
   llvm::StringMap<semir::BlockId> savedBlocks;
   savedBlocks.swap(NamedBlocks);
+  llvm::StringMap<ConstValue> savedConsts = ConstValues;
   parseTemplateBody(definition, functionId, paramNames);
+  ConstValues = std::move(savedConsts);
   NamedValues.swap(savedValues);
   NamedBlocks.swap(savedBlocks);
 
@@ -6281,18 +6445,29 @@ void Sema::Impl::importMetaDefinitions() {
         Templates.swap(savedTemplates);
         definition.File = parsed.get();
         definition.DefiningModule = import.Module->ModulePath;
+        definition.Imported = true;
         ImportedFiles.push_back(std::move(parsed));
-        llvm::StringRef localName = exposedName(sourceName);
-        if (!localName.empty() && !Templates.count(localName))
-          Templates.try_emplace(localName, definition);
-        if (!import.Path.empty()) {
-          std::string qualified = import.Path + "." + sourceName.str();
-          Templates.try_emplace(qualified, definition);
-        }
-        if (!import.Alias.empty()) {
-          std::string qualified = import.Alias + "." + sourceName.str();
-          Templates.try_emplace(qualified, definition);
-        }
+        auto insertTemplate = [&](llvm::StringRef name) {
+          if (name.empty())
+            return;
+          auto existing = Templates.find(name);
+          if (existing != Templates.end()) {
+            if (existing->second.Imported &&
+                existing->second.DefiningModule == definition.DefiningModule &&
+                existing->second.Name == definition.Name)
+              return;
+            llvm::SmallVector<std::string, 1> args{name.str()};
+            Diagnostics.report(DiagnosticID::err_import_collision,
+                               import.Location, args);
+            return;
+          }
+          Templates.try_emplace(name, definition);
+        };
+        insertTemplate(exposedName(sourceName));
+        if (!import.Path.empty())
+          insertTemplate(import.Path + "." + sourceName.str());
+        if (!import.Alias.empty())
+          insertTemplate(import.Alias + "." + sourceName.str());
       }
     }
   }
@@ -8300,17 +8475,22 @@ semir::ConstantId Sema::Impl::parseIntegerConstant(semir::TypeId type,
     spelling = spelling.drop_front(2);
     radix = 16;
   }
-  llvm::APInt value(bits, spelling, radix);
-  if (negative)
-    value = -value;
-  if (value.getActiveBits() > bits && !negative) {
+  unsigned parseBits =
+      std::max(bits + 1, static_cast<unsigned>(spelling.size() * 4 + 1));
+  llvm::APInt magnitude(parseBits, spelling, radix);
+  llvm::APInt signedLimit = llvm::APInt::getOneBitSet(parseBits, bits - 1);
+  bool inRange =
+      negative ? magnitude.ule(signedLimit) : magnitude.getActiveBits() <= bits;
+  if (!inRange) {
     llvm::SmallString<32> valueText;
-    value.toString(valueText, 10, false);
+    magnitude.toString(valueText, 10, false);
     llvm::SmallVector<std::string, 2> rangeArgs;
     rangeArgs.push_back(valueText.str().str());
     rangeArgs.push_back(std::to_string(bits));
     error(DiagnosticID::err_integer_range, DiagnosticToken, rangeArgs);
   }
+  llvm::APInt value =
+      negative ? (-magnitude).trunc(bits) : magnitude.trunc(bits);
   return Module.Constants.addInteger(type, value);
 }
 
@@ -8727,7 +8907,11 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId node, semir::TypeId type,
   if (kind == TokenKind::CString || kind == TokenKind::String) {
     std::string value = unquote(tokens.getSpelling(start));
     semir::TypeId stringType = type;
-    if (Module.Types.get(type).Kind != semir::TypeKind::Array) {
+    const semir::Type &expected = Module.Types.get(type);
+    bool stringMetaType =
+        expected.Kind == semir::TypeKind::TargetExt &&
+        Module.Names.get(semir::NameId(expected.Data0)) == "str";
+    if (!stringMetaType && expected.Kind != semir::TypeKind::Array) {
       semir::TypeId i8 = Module.Types.addInteger(8);
       stringType = Module.Types.addArray(i8, value.size() + 1);
     }

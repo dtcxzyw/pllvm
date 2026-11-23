@@ -1,0 +1,13 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | FileCheck %s
+
+; CHECK: unknown macro parameter '$missing'
+
+macro @m($body: code) -> code {
+  quote { $missing }
+}
+
+define i32 @main() {
+entry:
+  @m!({ %x = add i32 1, 2 })
+  ret i32 0
+}

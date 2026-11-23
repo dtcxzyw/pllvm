@@ -129,5 +129,12 @@ PLLVM_DIAG(err_import_collision, Error,
            "imported name '{0}' collides with a previous definition")
 PLLVM_DIAG(err_import_name_not_found, Error,
            "module '{0}' has no visible name '{1}'")
+PLLVM_DIAG(err_template_constraint_unknown, Error,
+           "unknown template constraint '{0}'")
+PLLVM_DIAG(err_template_parameter, Error, "invalid template parameter: {0}")
+PLLVM_DIAG(err_template_argument_type, Error,
+           "template argument for '{0}' does not match parameter type '{1}'")
+PLLVM_DIAG(err_constant_type, Error,
+           "constant '{0}' does not have the expected type")
 
 #undef PLLVM_DIAG

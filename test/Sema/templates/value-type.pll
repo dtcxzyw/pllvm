@@ -1,0 +1,16 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | FileCheck %s
+
+; CHECK: constant 'N' does not have the expected type
+
+const $C = i32 7
+
+template define i64 @f<i64 N>() {
+entry:
+  ret i64 $N
+}
+
+define i64 @use() {
+entry:
+  %r = call i64 @f<$C>()
+  ret i64 %r
+}

@@ -1,0 +1,14 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | FileCheck %s
+
+; CHECK: integer value 4294967296 does not fit in type '32'
+
+template define i32 @f<i32 N>() {
+entry:
+  ret i32 $N
+}
+
+define i32 @use() {
+entry:
+  %r = call i32 @f<4294967296>()
+  ret i32 %r
+}

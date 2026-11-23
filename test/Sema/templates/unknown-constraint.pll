@@ -1,0 +1,8 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | FileCheck %s
+
+; CHECK: unknown template constraint 'bogus'
+
+template define T @id<T: bogus>(T %x) {
+entry:
+  ret T %x
+}

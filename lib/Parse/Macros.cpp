@@ -226,6 +226,7 @@ void Expander::collectDefinitions() {
     }
     MacroDefinition macro;
     macro.Name = spelling(nameIndex).substr(1);
+    llvm::StringSet<> macroParameterNames;
     uint32_t cursor = nameIndex + 1;
     if (at(cursor, TokenKind::LParen)) {
       uint32_t close =
@@ -258,13 +259,31 @@ void Expander::collectDefinitions() {
               else if (keyword(k, "code"))
                 parameter.Kind = MacroValueKind::Code;
             }
-            if (!parameter.Name.empty())
-              macro.Parameters.push_back(std::move(parameter));
+            if (!parameter.Name.empty()) {
+              if (!macroParameterNames.insert(parameter.Name).second) {
+                Diagnostics.report(
+                    DiagnosticID::err_duplicate_definition,
+                    Tokens.getLocation(TokenIndex(parameterStart)),
+                    {parameter.Name});
+              } else {
+                macro.Parameters.push_back(std::move(parameter));
+              }
+            }
           }
           parameterStart = j + 1;
         }
       }
       cursor = close + 1;
+    }
+    bool invalidReturn = false;
+    if (at(cursor, TokenKind::Arrow)) {
+      ++cursor;
+      if (!keyword(cursor, "code")) {
+        Diagnostics.report(DiagnosticID::err_macro_invalid,
+                           Tokens.getLocation(TokenIndex(cursor)),
+                           {"a hygienic macro must return 'code'"});
+        invalidReturn = true;
+      }
     }
     while (cursor < Tokens.size() && !at(cursor, TokenKind::LBrace))
       ++cursor;
@@ -293,6 +312,17 @@ void Expander::collectDefinitions() {
     }
     for (uint32_t j = i; j <= close; ++j)
       Removed[j] = true;
+    if (invalidReturn) {
+      i = close;
+      continue;
+    }
+    if (Macros.count(macro.Name)) {
+      Diagnostics.report(DiagnosticID::err_duplicate_definition,
+                         Tokens.getLocation(TokenIndex(nameIndex)),
+                         {macro.Name});
+      i = close;
+      continue;
+    }
     macro.JitId = NextJitId++;
     MacroNames[macro.JitId] = macro.Name;
     Macros[macro.Name] = std::move(macro);
@@ -390,6 +420,7 @@ bool Expander::parseInvocation(
         ++begin;
     }
     // A code fragment argument is enclosed in braces; splice its contents.
+    bool hadBraces = false;
     if (begin < argumentEnd && at(begin, TokenKind::LBrace) &&
         at(argumentEnd - 1, TokenKind::RBrace)) {
       uint32_t braceClose =
@@ -397,9 +428,10 @@ bool Expander::parseInvocation(
       if (braceClose == argumentEnd - 1) {
         ++begin;
         --argumentEnd;
+        hadBraces = true;
       }
     }
-    if (begin == argumentEnd && arguments.empty() && i == close)
+    if (begin == argumentEnd && arguments.empty() && i == close && !hadBraces)
       continue;
     for (uint32_t j = begin; j < argumentEnd; ++j) {
       argument.Tokens.push_back(Tokens.getToken(TokenIndex(j)));
@@ -563,8 +595,10 @@ void Expander::expandBody(const MacroDefinition &macro,
         if (entry.first == i)
           source = entry.second;
       llvm::StringRef name = source.drop_front();
+      bool matched = false;
       for (uint32_t p = 0; p < macro.Parameters.size(); ++p) {
         if (macro.Parameters[p].Name == name) {
+          matched = true;
           const Argument &argument = arguments[p];
           if (macro.Parameters[p].Kind != argument.Kind) {
             Diagnostics.report(
@@ -581,6 +615,12 @@ void Expander::expandBody(const MacroDefinition &macro,
                        spliceLine);
           break;
         }
+      }
+      if (!matched) {
+        SourceLocation location = Tokens.getSourceManager().getLocation(
+            Tokens.getFileID(), token.Offset);
+        Diagnostics.report(DiagnosticID::err_macro_invalid, location,
+                           {"unknown macro parameter '$" + name.str() + "'"});
       }
       continue;
     }
@@ -659,7 +699,7 @@ ExpandedTokens Expander::run() {
           ActiveExpander = nullptr;
           fragment = fragmentStore().take(handle);
         }
-        if (fragment.Tokens.empty()) {
+        if (fragment.Tokens.empty() && !Diagnostics.hasErrors()) {
           expandBody(macro->second, PendingArguments, output, synthetic, lines,
                      100000000 + (++expansionLineBase) * 10000000);
         } else if (fragment.Parsed && fragment.ParsedToRaw.size() ==

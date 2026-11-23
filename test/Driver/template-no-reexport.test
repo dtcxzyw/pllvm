@@ -1,0 +1,15 @@
+; RUN: %pllvm --emit-llvm-text %s --package helpers=%S/../Inputs/tpl_import_helper -o %t.ll --emit-interface %t.plli
+; RUN: %FileCheck %s --input-file=%t.plli
+; RUN: %FileCheck %s --check-prefix=IR --input-file=%t.ll
+
+; CHECK: pllvm-interface
+; CHECK-NOT: meta template
+; IR: linkonce_odr i32 @{{.*}}id{{.*}}i32
+
+import helpers as h
+
+define i32 @main() {
+entry:
+  %r = call i32 @h.id<i32>(i32 1)
+  ret i32 %r
+}

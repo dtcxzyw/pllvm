@@ -1,0 +1,32 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; CHECK-DAG: define linkonce_odr i64 @{{.*}}C64_1_
+; CHECK-DAG: define linkonce_odr i64 @{{.*}}C64_2_
+
+meta define i1 @always_true() {
+entry:
+  ret i1 1
+}
+
+template define i64 @f<i64 N>() {
+entry:
+  const $LOCAL = i64 1
+  static_assert $N >= 1, "N must be positive"
+  static_assert @always_true(), "predicate"
+  %r = add i64 $LOCAL, $N
+  ret i64 %r
+}
+
+define i64 @a() {
+entry:
+  %r = call i64 @f<1>()
+  ret i64 %r
+}
+
+define i64 @b() {
+entry:
+  %r = call i64 @f<2>()
+  ret i64 %r
+}

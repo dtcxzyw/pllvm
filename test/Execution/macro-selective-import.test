@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text %s --package helpers=%S/../Inputs/macro_import_helper -o %t.ll --emit-interface %t.plli
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %FileCheck %s --check-prefix=IFACE --input-file=%t.plli
+
+; CHECK: define i32 @sum(i32
+; IFACE: pllvm-interface
+; IFACE-NOT: meta macro
+
+import helpers::{declare_add as d}
+
+@d!(type i32, symbol @sum)
+
+define i32 @main() {
+entry:
+  %r = call i32 @sum(i32 20, i32 22)
+  ret i32 %r
+}

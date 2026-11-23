@@ -826,9 +826,10 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   bool cacheDependencies = !OptionsRef.EmitLLVM && !OptionsRef.EmitLLVMText &&
                            !OptionsRef.EmitAsm && !OptionsRef.EmitObj &&
                            !OptionsRef.Compile && OptionsRef.LTO.empty();
-  llvm::SmallVector<MacroSource, 0> macroSources =
+  llvm::SmallVector<MacroSource, 0> localMacroSources =
       builtinMeta || builtinLibc ? llvm::SmallVector<MacroSource, 0>()
                                  : collectMacroSources(tokens);
+  llvm::SmallVector<MacroSource, 0> importedMacroSources;
   if (!builtinMeta && !builtinLibc) {
     TokenizedBuffer probeTokens = tokens;
     ParsedFile probe = Parser::parseTokens(SourceManagerRef,
@@ -885,13 +886,13 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
           size_t position = source.Text.find(from);
           if (position != std::string::npos)
             source.Text.replace(position, from.size(), to);
-          macroSources.push_back(std::move(source));
+          importedMacroSources.push_back(std::move(source));
         }
       }
     }
-    if (!macroSources.empty()) {
+    if (!importedMacroSources.empty()) {
       std::string combined = SourceManagerRef.getBuffer(file).str();
-      for (const MacroSource &source : macroSources) {
+      for (const MacroSource &source : importedMacroSources) {
         combined += "\n";
         combined += source.Text;
       }
@@ -1059,7 +1060,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   unit.Interface->Configuration = cacheConfiguration();
   unit.Interface->CacheHash = unit.CacheHash;
   unit.CompileTimeExports = sema.takeMetaExports();
-  for (const MacroSource &source : macroSources) {
+  for (const MacroSource &source : localMacroSources) {
     semir::MetaItem item;
     item.Name = unit.Interface->Names.add(source.Name);
     item.Kind = semir::MetaItemKind::Macro;

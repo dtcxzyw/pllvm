@@ -1584,17 +1584,25 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
           resolvedFunction = Context.Host.instantiateTemplate(
               calleeName, templateTypeArgs, templateValueArgs, calleeNameIndex);
         }
-        semir::FunctionId fit = resolvedFunction.isValid()
+        semir::FunctionId fit = isTemplateCall
                                     ? semir::FunctionId()
                                     : Context.Host.findFunction(calleeName);
-        if (isTemplateCall && resolvedFunction.isValid()) {
-          semir::Function &callee =
-              Context.Module.Functions[resolvedFunction.getRawEncoding()];
-          calleeType = callee.Type;
-          operands.push_back(
-              makeConstantValue(Context.Module, callee.Type,
-                                Context.Module.Constants.addFunction(
-                                    callee.Type, resolvedFunction)));
+        if (isTemplateCall) {
+          if (resolvedFunction.isValid()) {
+            semir::Function &callee =
+                Context.Module.Functions[resolvedFunction.getRawEncoding()];
+            calleeType = callee.Type;
+            operands.push_back(
+                makeConstantValue(Context.Module, callee.Type,
+                                  Context.Module.Constants.addFunction(
+                                      callee.Type, resolvedFunction)));
+          } else {
+            calleeType = Context.Module.Types.addFunction(returnType, {}, true);
+            operands.push_back(
+                makeConstantValue(Context.Module, calleeType,
+                                  Context.Module.Constants.addSimple(
+                                      semir::ConstantKind::Undef, calleeType)));
+          }
         } else if (!fit.isValid()) {
           Context.Host.reportError(DiagnosticID::err_unknown_symbol,
                                    calleeIndex, {calleeName});
