@@ -30,12 +30,13 @@ entry:
 Expansion rules:
 
 - The macro body is JIT-compiled and executed during the macro-expansion phase.
-- Quote evaluation builds a code fragment through the quote builder ABI. The
-  syntax builder assembles a quote template with placeholders for code
-  splices, parses that template once, and instantiates the parsed code-splice
-  subtrees into a ParseTree-backed `SyntaxFragment`. The parsed fragment is
-  carried through `MacroInsertion`; the main parser splices the tree instead of
-  reparsing generated quote tokens.
+- Quote evaluation builds a code fragment through the quote builder ABI. At
+  macro-definition time the syntax builder pre-parses quote templates with
+  placeholders for every splice kind and assigns template IDs; quote pieces
+  carry those IDs. Expansion instantiates runtime splice tokens and parsed
+  code-splice subtrees into a ParseTree-backed `SyntaxFragment`. The parsed
+  fragment is carried through `MacroInsertion`; the main parser splices the
+  tree instead of reparsing generated quote tokens.
 - Its result replaces the invocation before type checking.
 - Names introduced by the quote are fresh at every evaluation.
 - Bindings inside a spliced `code` value keep their original identity; splicing
@@ -88,8 +89,8 @@ itself.
 
 `quote { ... }` is a compile-time expression of meta type `code`. Its body is
 ordinary IR syntax, and evaluating it constructs the corresponding fragment
-through the builder. It never produces text: the syntax builder builds a token
-stream directly and parses that stream into a tree.
+through the builder. It never produces text: the syntax builder pre-parses a
+quote template and instantiates splice subtrees into a ParseTree.
 
 Inside a quote, `$x` inserts a meta value into a syntactic position:
 
@@ -132,8 +133,9 @@ config functions.
 1. Lex the source, including both branches of conditional compilation.
 2. Evaluate configuration predicates, validate both branches, and prune
    untaken branches.
-3. Expand hygienic macros over the token stream. The syntax builder parses
-   quote templates and instantiates parsed code-splice fragments.
+3. Expand hygienic macros over the token stream. Quote templates were
+   pre-parsed at definition collection; the syntax builder instantiates splice
+   subtrees from them.
 4. Parse the expanded stream; the parser splices the carried macro fragment
    trees instead of reparsing generated quote tokens.
 5. Resolve names, check types, instantiate templates, and monomorphize.

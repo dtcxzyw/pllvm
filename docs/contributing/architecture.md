@@ -12,8 +12,8 @@ verifies it, and hands it to the clang driver for code generation and linking.
 2. Evaluate configuration predicates, validate both branches, and prune
    untaken branches.
 3. Expand hygienic macros over the token stream. Macro bodies are JIT-compiled
-   and executed; the syntax builder parses quote templates and instantiates
-   ParseTree-backed fragments for code splices.
+   and executed; quote templates were pre-parsed at definition collection and
+   the syntax builder instantiates splice subtrees from them.
 4. Parse the expanded stream. The parser splices the carried macro fragment
    trees instead of reparsing generated quote tokens.
 5. Check the parse tree into SemIR: resolve names, check types, instantiate
@@ -112,11 +112,12 @@ boundary as pointer plus length, arrays as pointer plus count. No runtime
 library is involved.
 
 Hygienic macro bodies and procedural macros share the JIT executor. Quotes
-construct code fragments through the quote builder ABI. The syntax builder
-assembles a template with placeholders for code splices, parses that template
-once, and instantiates the parsed code-splice subtrees into a
-ParseTree-backed `SyntaxFragment`. The parsed fragment is carried through
-`MacroInsertion`; the main parser splices the tree instead of reparsing
+construct code fragments through the quote builder ABI. At macro-definition
+time the syntax builder pre-parses quote templates with placeholders for every
+splice kind and assigns template IDs; quote pieces carry those IDs. Expansion
+instantiates runtime splice tokens and parsed code-splice subtrees into
+ParseTree-backed `SyntaxFragment`s. The parsed fragments are carried through
+`MacroInsertion`, and the main parser splices the trees instead of reparsing
 generated quote tokens. Procedural macros run in their post-check phase and
 construct IR directly through the builder. The lowered module is verified
 after procedural macro execution.
