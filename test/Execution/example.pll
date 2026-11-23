@@ -1,0 +1,55 @@
+; RUN: %pllvm --module-path example --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm --module-path example %s -o %t
+; RUN: sh -c '%t | tr -d "\n" | grep -q "424242"'
+
+; CHECK-DAG: define linkonce_odr i32 @_pllvm_v2_7example_3add_T_i32_
+; CHECK-DAG: define i32 @add_i32(i32
+; CHECK-DAG: call i32 {{.*}}@printf
+
+template define T @add<T>(T %a, T %b) {
+entry:
+  %r = add T %a, %b
+  ret T %r
+}
+
+macro @twice_value($v: value, $fmt: symbol) -> code {
+  quote {
+    call i32 @printf(ptr $fmt, i32 $v)
+    call i32 @printf(ptr $fmt, i32 $v)
+  }
+}
+
+proc_macro define void @gen_add(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $pa = call value @pllvm.param($bb, $ty, "a")
+  $pb = call value @pllvm.param($bb, $ty, "b")
+  $r = call value @pllvm.add($bb, $pa, $pb, "sum")
+  call void @pllvm.ret($bb, $r)
+  ret void
+}
+
+@gen_add!(type i32, symbol @add_i32)
+
+@fmt = private unnamed_addr constant [4 x i8] c"%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+
+define void @log_twice(i32 %v) {
+entry:
+  @twice_value!(value %v, symbol @fmt)
+  ret void
+}
+
+define i32 @main() {
+entry:
+  %x = call i32 @add<i32>(i32 20, i32 22)
+  %y = call i32 @add_i32(i32 %x, i32 0)
+  call i32 @printf(ptr @fmt, i32 %y)
+  call void @log_twice(i32 %y)
+  ret i32 0
+}
