@@ -195,7 +195,7 @@ public:
         OutputPath(std::move(outputPath)), LinkMode(linkMode) {}
 
   ModuleUnit *compile(llvm::StringRef path, llvm::StringRef modulePath,
-                      bool allowCache);
+                      bool allowCache, bool interfaceOnly = false);
   std::string cacheConfiguration() const;
   llvm::SmallString<256> cachePath(llvm::StringRef canonical,
                                    llvm::StringRef suffix,
@@ -766,8 +766,8 @@ buildCachedMetaExports(ModuleUnit &unit, semir::Module &module,
 }
 
 ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
-                                    llvm::StringRef modulePath,
-                                    bool allowCache) {
+                                    llvm::StringRef modulePath, bool allowCache,
+                                    bool interfaceOnly) {
   bool builtinMeta = path == "pllvm.meta";
   bool builtinLibc = libc::isLibcPackage(path);
   bool builtin = builtinMeta || builtinLibc;
@@ -960,7 +960,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
         resolved = resolveImport(canonical, spec.Path, spec.Path);
       if (resolved.empty())
         continue;
-      ModuleUnit *dependency = compile(resolved, fullPath, cacheDependencies);
+      ModuleUnit *dependency =
+          compile(resolved, fullPath, cacheDependencies, !LinkMode);
       if (!dependency || !dependency->Interface)
         continue;
       for (const semir::MetaItem &item : dependency->Interface->MetaItems) {
@@ -1035,7 +1036,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     if (llvm::StringRef(spec.Path).starts_with("pllvm.meta")) {
       ImportedModule imported;
       ensureMetaInterface();
-      ModuleUnit *dependency = compile("pllvm.meta", "pllvm.meta", false);
+      ModuleUnit *dependency = compile("pllvm.meta", "pllvm.meta", false, true);
       if (!dependency)
         return nullptr;
       imported.Module = dependency->Interface.get();
@@ -1057,7 +1058,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
              "targets"});
         return nullptr;
       }
-      ModuleUnit *dependency = compile(spec.Path, spec.Path, false);
+      ModuleUnit *dependency = compile(spec.Path, spec.Path, false, true);
       if (!dependency)
         return nullptr;
       ImportedModule imported;
@@ -1087,7 +1088,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
                          {spec.Path});
       return nullptr;
     }
-    ModuleUnit *dependency = compile(resolved, fullPath, cacheDependencies);
+    ModuleUnit *dependency =
+        compile(resolved, fullPath, cacheDependencies, !LinkMode);
     if (!dependency)
       return nullptr;
     ImportedModule imported;
@@ -1190,6 +1192,11 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     item.Origin = SourceManagerRef.getDisplayName(file);
     item.OriginLine = source.Line;
     unit.Interface->MetaItems.push_back(std::move(item));
+  }
+  if (interfaceOnly) {
+    unit.InProgress = false;
+    unit.Compiled = true;
+    return &unit;
   }
 
   LoweringOptions loweringOptions;
@@ -1545,6 +1552,8 @@ int compileProgram(const Options &options, llvm::StringRef input) {
       objects.push_back(unit.ObjectPath);
       continue;
     }
+    if (!unit.LLVM)
+      continue;
     Options objectOptions = options;
     objectOptions.EmitObj = !lto;
     objectOptions.EmitAsm = false;
