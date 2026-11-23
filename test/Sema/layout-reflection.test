@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+
+import pllvm.meta
+
+static_assert @pllvm.meta.size_is(b8, 1), "byte size"
+static_assert @pllvm.meta.size_is(b24, 4), "byte allocation size"
+static_assert @pllvm.meta.size_is(ptr, 8), "64-bit pointer"
+static_assert @pllvm.meta.align_is(ptr, 8), "64-bit pointer align"
+static_assert @pllvm.meta.size_is(<{ i32, i8 }>, 5), "packed struct"
+static_assert @pllvm.meta.size_is({ i32, i8 }, 8), "padded struct"
+static_assert @pllvm.meta.size_is([3 x i16], 6), "array"
+static_assert @pllvm.meta.size_is(fp128, 16), "fp128"
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

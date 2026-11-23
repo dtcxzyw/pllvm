@@ -2,6 +2,9 @@
 #include "pllvm/SemIR/SemIR.h"
 
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/IR/DataLayout.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/LLVMContext.h"
 
 #include <algorithm>
 
@@ -110,105 +113,127 @@ llvm::StringRef getOpcodeName(Opcode opcode) {
   return "unknown";
 }
 
+namespace {
+
+class LayoutTypes {
+public:
+  LayoutTypes(const Module &module, unsigned pointerWidthBits)
+      : Layout(module.DataLayout.empty()
+                   ? llvm::StringRef(pointerWidthBits == 32
+                                         ? "e-p:32:32-i64:64-i128:128-"
+                                           "f80:128-n8:16:32:64-S128"
+                                         : "e-p:64:64-i64:64-i128:128-"
+                                           "f80:128-n8:16:32:64-S128")
+                   : llvm::StringRef(module.DataLayout)),
+        ModuleRef(module) {}
+
+  const llvm::DataLayout &layout() const { return Layout; }
+
+  llvm::Type *get(TypeId type) {
+    auto cached = Cache.find(type.getRawEncoding());
+    if (cached != Cache.end())
+      return cached->second;
+    const Type &record = ModuleRef.Types.get(type);
+    llvm::Type *result = nullptr;
+    switch (record.Kind) {
+    case TypeKind::Void:
+    case TypeKind::Label:
+    case TypeKind::Token:
+    case TypeKind::Metadata:
+    case TypeKind::Function:
+      break;
+    case TypeKind::Integer:
+    case TypeKind::Byte:
+      result = llvm::IntegerType::get(Context, record.Data0);
+      break;
+    case TypeKind::Float:
+      switch (static_cast<FloatKind>(record.Data0)) {
+      case FloatKind::Half:
+        result = llvm::Type::getHalfTy(Context);
+        break;
+      case FloatKind::BFloat:
+        result = llvm::Type::getBFloatTy(Context);
+        break;
+      case FloatKind::Float:
+        result = llvm::Type::getFloatTy(Context);
+        break;
+      case FloatKind::Double:
+        result = llvm::Type::getDoubleTy(Context);
+        break;
+      case FloatKind::X86_FP80:
+        result = llvm::Type::getX86_FP80Ty(Context);
+        break;
+      case FloatKind::FP128:
+        result = llvm::Type::getFP128Ty(Context);
+        break;
+      case FloatKind::PPC_FP128:
+        result = llvm::Type::getPPC_FP128Ty(Context);
+        break;
+      }
+      break;
+    case TypeKind::Pointer:
+      result = llvm::PointerType::get(Context, record.Data1);
+      break;
+    case TypeKind::Array:
+      if (llvm::Type *element = get(TypeId(record.Data0)))
+        result = llvm::ArrayType::get(element, record.Data1);
+      break;
+    case TypeKind::Vector:
+      if (llvm::Type *element = get(TypeId(record.Data0)))
+        result = llvm::FixedVectorType::get(element, record.Data1);
+      break;
+    case TypeKind::Struct: {
+      auto *structure = llvm::StructType::create(Context);
+      result = structure;
+      Cache[type.getRawEncoding()] = result;
+      llvm::SmallVector<llvm::Type *, 0> fields;
+      for (TypeId field :
+           ModuleRef.Types.getTypeList(record.Data0, record.Data1)) {
+        llvm::Type *fieldType = get(field);
+        if (!fieldType) {
+          Cache[type.getRawEncoding()] = nullptr;
+          return nullptr;
+        }
+        fields.push_back(fieldType);
+      }
+      structure->setBody(fields, (record.Flags & 1) != 0);
+      return result;
+    }
+    case TypeKind::X86AMX:
+      result = llvm::Type::getX86_AMXTy(Context);
+      break;
+    case TypeKind::TargetExt:
+      break;
+    }
+    Cache[type.getRawEncoding()] = result;
+    return result;
+  }
+
+private:
+  llvm::LLVMContext Context;
+  llvm::DataLayout Layout;
+  const Module &ModuleRef;
+  llvm::DenseMap<uint32_t, llvm::Type *> Cache;
+};
+
+} // namespace
+
 uint64_t getTypeAlign(const Module &module, TypeId type,
                       unsigned pointerWidthBits) {
-  const Type &record = module.Types.get(type);
-  switch (record.Kind) {
-  case TypeKind::Integer: {
-    uint64_t bytes = (record.Data0 + 7) / 8;
-    uint64_t align = 1;
-    while (align < bytes && align < 16)
-      align <<= 1;
-    return align;
-  }
-  case TypeKind::Float:
-    switch (static_cast<FloatKind>(record.Data0)) {
-    case FloatKind::Half:
-    case FloatKind::BFloat:
-      return 2;
-    case FloatKind::Float:
-      return 4;
-    case FloatKind::Double:
-      return 8;
-    case FloatKind::X86_FP80:
-    case FloatKind::FP128:
-    case FloatKind::PPC_FP128:
-      return 16;
-    }
+  LayoutTypes types(module, pointerWidthBits);
+  llvm::Type *llvmType = types.get(type);
+  if (!llvmType || !llvmType->isSized())
     return 1;
-  case TypeKind::Pointer:
-    return pointerWidthBits / 8;
-  case TypeKind::Array:
-    return getTypeAlign(module, TypeId(record.Data0), pointerWidthBits);
-  case TypeKind::Vector: {
-    uint64_t bytes = record.Data1 * getTypeSize(module, TypeId(record.Data0),
-                                                pointerWidthBits);
-    uint64_t align = 1;
-    while (align < bytes && align < 16)
-      align <<= 1;
-    return align;
-  }
-  case TypeKind::Struct: {
-    if ((record.Flags & 1) != 0)
-      return 1;
-    uint64_t align = 1;
-    for (TypeId field : module.Types.getTypeList(record.Data0, record.Data1))
-      align = std::max(align, getTypeAlign(module, field, pointerWidthBits));
-    return align;
-  }
-  default:
-    return 1;
-  }
+  return types.layout().getABITypeAlign(llvmType).value();
 }
 
 uint64_t getTypeSize(const Module &module, TypeId type,
                      unsigned pointerWidthBits) {
-  const Type &record = module.Types.get(type);
-  switch (record.Kind) {
-  case TypeKind::Integer:
-    return (record.Data0 + 7) / 8;
-  case TypeKind::Float:
-    switch (static_cast<FloatKind>(record.Data0)) {
-    case FloatKind::Half:
-    case FloatKind::BFloat:
-      return 2;
-    case FloatKind::Float:
-      return 4;
-    case FloatKind::Double:
-      return 8;
-    case FloatKind::X86_FP80:
-      return 10;
-    case FloatKind::FP128:
-    case FloatKind::PPC_FP128:
-      return 16;
-    }
+  LayoutTypes types(module, pointerWidthBits);
+  llvm::Type *llvmType = types.get(type);
+  if (!llvmType || !llvmType->isSized())
     return 0;
-  case TypeKind::Pointer:
-    return pointerWidthBits / 8;
-  case TypeKind::Array:
-    return record.Data1 *
-           getTypeSize(module, TypeId(record.Data0), pointerWidthBits);
-  case TypeKind::Vector:
-    return record.Data1 *
-           getTypeSize(module, TypeId(record.Data0), pointerWidthBits);
-  case TypeKind::Struct: {
-    bool packed = (record.Flags & 1) != 0;
-    uint64_t align = getTypeAlign(module, type, pointerWidthBits);
-    uint64_t size = 0;
-    for (TypeId field : module.Types.getTypeList(record.Data0, record.Data1)) {
-      uint64_t fieldAlign =
-          packed ? 1 : getTypeAlign(module, field, pointerWidthBits);
-      if (fieldAlign > 1)
-        size = (size + fieldAlign - 1) / fieldAlign * fieldAlign;
-      size += getTypeSize(module, field, pointerWidthBits);
-    }
-    if (!packed && align > 1)
-      size = (size + align - 1) / align * align;
-    return size;
-  }
-  default:
-    return 0;
-  }
+  return types.layout().getTypeAllocSize(llvmType);
 }
 
 } // namespace semir

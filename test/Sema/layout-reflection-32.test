@@ -1,0 +1,14 @@
+; RUN: %pllvm --target i686-pc-linux-gnu --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --check-prefix=TRIPLE --input-file=%t.ll
+; TRIPLE: target triple = "i686-pc-linux-gnu"
+
+import pllvm.meta
+
+static_assert @pllvm.meta.size_is(ptr, 4), "32-bit pointer"
+static_assert @pllvm.meta.align_is(ptr, 4), "32-bit pointer align"
+static_assert @pllvm.meta.size_is(b24, 4), "byte allocation size"
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
