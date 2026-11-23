@@ -1,0 +1,15 @@
+; RUN: %pllvm -g --emit-llvm-text %s -o %t.ll
+; RUN: %python %S/../Support/check-debug-locations.py %t.ll
+
+define i32 @f(i32 %x, i32 %y) {
+entry:
+  %a = add i32 %x, %y
+  %b = mul i32 %a, 2
+  store i32 %b, ptr @g
+  br label %next
+next:
+  %c = load i32, ptr @g
+  ret i32 %c
+}
+
+@g = global i32 0

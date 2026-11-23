@@ -1,0 +1,32 @@
+; RUN: %pllvm %s -o %t.pllvm -lm
+; RUN: %clang -x c %S/../Inputs/differential/floating.c -o %t.clang -lm
+; RUN: sh -c '%t.pllvm; a=$?; %t.clang; b=$?; test $a -eq $b'
+
+declare double @fmod(double, double)
+declare double @ceil(double)
+declare double @trunc(double)
+
+define i32 @main() {
+entry:
+  %a = fdiv double 1.0, 3.0
+  %b = fneg double 0.0
+  %c = fadd double 0.0, 0.0
+  %d = call double @fmod(double 5.5, double 2.0)
+  %e = call double @ceil(double 2.1)
+  %f = call double @trunc(double -2.9)
+  %la = fcmp ogt double %a, 0.333
+  %ha = fcmp olt double %a, 0.334
+  %sb = fcmp oeq double %b, 0.0
+  %sc = fcmp oeq double %c, 0.0
+  %de = fcmp oeq double %d, 1.5
+  %ee = fcmp oeq double %e, 3.0
+  %fe = fcmp oeq double %f, -2.0
+  %a1 = and i1 %la, %ha
+  %a2 = and i1 %a1, %sb
+  %a3 = and i1 %a2, %sc
+  %a4 = and i1 %a3, %de
+  %a5 = and i1 %a4, %ee
+  %a6 = and i1 %a5, %fe
+  %r = select i1 %a6, i32 0, i32 1
+  ret i32 %r
+}

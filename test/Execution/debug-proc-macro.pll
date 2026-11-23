@@ -1,0 +1,27 @@
+; RUN: %pllvm -g --emit-obj %s -o %t.o
+; RUN: %llvm-dwarfdump --debug-line %t.o | %FileCheck %s
+
+proc_macro define void @gen_sub(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, $ty, "a")
+  $b = call value @pllvm.param($bb, $ty, "b")
+  $sub = call value @pllvm.sub($bb, $a, $b, "sub")
+  call void @pllvm.ret($bb, $sub)
+  ret void
+}
+
+@gen_sub!(type i32, symbol @sub_i32)
+
+define i32 @main() {
+entry:
+  %r = call i32 @sub_i32(i32 42, i32 2)
+  ret i32 %r
+}
+
+; CHECK-DAG: 17     10
+; CHECK-DAG: 21      3
+; CHECK-DAG: 22      3

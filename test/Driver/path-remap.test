@@ -1,0 +1,9 @@
+; RUN: %pllvm -g --emit-obj --path-remap %S=/remapped %s -o %t.o
+; RUN: %llvm-dwarfdump --debug-info %t.o | %FileCheck %s
+; CHECK: DW_AT_name ("path-remap.test")
+; CHECK: DW_AT_comp_dir ("/remapped")
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
