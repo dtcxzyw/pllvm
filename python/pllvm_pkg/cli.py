@@ -326,9 +326,17 @@ def ensure_git_dependency(name: str, spec: dict, root: Path,
     )
     if (target / ".git").is_dir():
         if reference:
-            subprocess.run(
+            checkout = subprocess.run(
                 ["git", "-C", str(target), "checkout", str(reference)],
-                check=True, capture_output=True)
+                capture_output=True)
+            if checkout.returncode != 0:
+                if not offline:
+                    subprocess.run(
+                        ["git", "-C", str(target), "fetch", str(spec["git"])],
+                        check=True, capture_output=True)
+                subprocess.run(
+                    ["git", "-C", str(target), "checkout", str(reference)],
+                    check=True, capture_output=True)
         return package_root
     url = str(spec["git"])
     cache = git_cache_path(url)

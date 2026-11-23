@@ -519,3 +519,48 @@ def test_vendored_path_dependency_fallback(tmp_path):
     document = cli.load_manifest(manifest)
     flags = cli.dependency_flags(document, app, "dev")
     assert f"dep={app / 'vendor' / 'dep'}" in flags
+
+
+def test_update_refreshes_git_lock_and_fetch_checks_out(tmp_path, monkeypatch):
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"],
+                   cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo,
+                   check=True)
+    (repo / "README").write_text("one\n")
+    subprocess.run(["git", "add", "README"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "one"], cwd=repo, check=True,
+                   capture_output=True)
+    first = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                           check=True, capture_output=True,
+                           text=True).stdout.strip()
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "pllvm.toml").write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        f"[dependencies]\ndep = {{ git = \"{repo}\", branch = \"master\" }}\n"
+    )
+    monkeypatch.chdir(app)
+    monkeypatch.setenv("PLLVM_GIT_CACHE", str(tmp_path / "cache"))
+    assert cli.main(["fetch"]) == 0
+    lock = (app / "pllvm.lock").read_text()
+    assert first in lock
+    (repo / "README").write_text("two\n")
+    subprocess.run(["git", "add", "README"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "two"], cwd=repo, check=True,
+                   capture_output=True)
+    second = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                            check=True, capture_output=True,
+                            text=True).stdout.strip()
+    assert cli.main(["update", "dep"]) == 0
+    lock = (app / "pllvm.lock").read_text()
+    assert second in lock and first not in lock
+    assert cli.main(["fetch"]) == 0
+    head = subprocess.run(["git", "-C", str(app / "vendor" / "dep"),
+                           "rev-parse", "HEAD"], check=True,
+                          capture_output=True, text=True).stdout.strip()
+    assert head == second
