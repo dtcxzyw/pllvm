@@ -1339,6 +1339,54 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   return &unit;
 }
 
+std::string resolveInterfaceModule(llvm::StringRef module,
+                                   llvm::ArrayRef<std::string> packages) {
+  for (const std::string &mapping : packages) {
+    size_t equals = mapping.find('=');
+    if (equals == std::string::npos)
+      continue;
+    llvm::StringRef name = llvm::StringRef(mapping).take_front(equals);
+    llvm::StringRef root = llvm::StringRef(mapping).drop_front(equals + 1);
+    if (module != name && !module.starts_with((name + ".").str()))
+      continue;
+    llvm::StringRef relative = module.drop_front(name.size());
+    if (relative.starts_with("."))
+      relative = relative.drop_front();
+    llvm::SmallVector<llvm::SmallString<256>, 4> candidates;
+    if (relative.empty()) {
+      if (root.ends_with(".plli"))
+        candidates.emplace_back(root);
+      llvm::SmallString<256> candidate(root);
+      llvm::sys::path::append(candidate, "lib.plli");
+      candidates.push_back(candidate);
+      candidate = root;
+      llvm::sys::path::append(candidate, "src");
+      llvm::sys::path::append(candidate, "lib.plli");
+      candidates.push_back(candidate);
+      candidate = root;
+      llvm::sys::path::append(candidate, "root.plli");
+      candidates.push_back(candidate);
+    } else {
+      llvm::SmallString<128> path(relative);
+      for (char &c : path)
+        if (c == '.')
+          c = '/';
+      llvm::SmallString<256> candidate(root);
+      llvm::sys::path::append(candidate, "src", path);
+      llvm::sys::path::replace_extension(candidate, ".plli");
+      candidates.push_back(candidate);
+      candidate = root;
+      llvm::sys::path::append(candidate, path);
+      llvm::sys::path::replace_extension(candidate, ".plli");
+      candidates.push_back(candidate);
+    }
+    for (const auto &candidate : candidates)
+      if (llvm::sys::fs::exists(candidate))
+        return candidate.str().str();
+  }
+  return {};
+}
+
 int compileProgram(const Options &options, llvm::StringRef input) {
   if (!options.Dialect.empty()) {
     unsigned dialect = 0;
@@ -1394,6 +1442,14 @@ int compileProgram(const Options &options, llvm::StringRef input) {
   if (modulePath.empty()) {
     llvm::StringRef stem = llvm::sys::path::stem(input);
     modulePath = stem.str();
+  }
+  std::string interfaceInput;
+  if (options.Iface == "dump" && !llvm::sys::fs::exists(input)) {
+    interfaceInput = resolveInterfaceModule(input, options.Packages);
+    if (!interfaceInput.empty()) {
+      modulePath = input.str();
+      input = interfaceInput;
+    }
   }
   ModuleUnit *mainUnit = compiler.compile(input, modulePath, false);
   if (!mainUnit || diagnostics.hasErrors()) {

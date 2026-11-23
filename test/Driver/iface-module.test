@@ -1,0 +1,6 @@
+; RUN: rm -rf %t.dir && mkdir -p %t.dir
+; RUN: cp %S/../Inputs/interface_pkg/lib.pll %t.dir/util.pll
+; RUN: %pllvm --module-path helper.util --emit-interface %t.dir/util.plli --emit-obj %t.dir/util.pll -o %t.dir/util.o
+; RUN: %pllvm iface dump helper.util --package helper=%t.dir | %FileCheck %s
+; CHECK: module helper.util
+; CHECK: function add
