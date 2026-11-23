@@ -11143,8 +11143,15 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(Cursor &cursor) {
   }
   if (!cursor.at(TokenKind::Identifier) && !cursor.at(TokenKind::AttrGroup))
     return {};
+  TokenIndex attributeLocation = cursor.getIndex();
   std::string name = cursor.spelling().str();
   cursor.advance();
+  if (const DialectFeature *feature = findDialectFeature(name)) {
+    if (!dialectFeatureAvailable(name, ConfigData.getLLVMVersion(), channel()))
+      error(DiagnosticID::err_feature_requires_llvm, attributeLocation,
+            {name, std::to_string(feature->RequiredMajor),
+             std::to_string(ConfigData.getLLVMVersion())});
+  }
   semir::Attribute attr;
   attr.Kind = semir::AttributeKind::Enum;
   attr.Name = Module.Names.add(name);

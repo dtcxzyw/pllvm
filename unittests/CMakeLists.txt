@@ -5,6 +5,7 @@ add_executable(pllvmUnitTests
   Support/SourceManagerTest.cpp
   Support/DiagnosticsTest.cpp
   Support/ConfigTest.cpp
+  Support/VersionTest.cpp
   Syntax/ParseTreeTest.cpp
   Parse/LexerTest.cpp
   Parse/MacrosTest.cpp

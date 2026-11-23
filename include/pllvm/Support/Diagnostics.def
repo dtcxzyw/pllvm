@@ -165,5 +165,7 @@ PLLVM_DIAG(err_config_function_order, Error,
 PLLVM_DIAG(err_config_function_impure, Error,
            "config function '{0}' may only use configuration predicates and "
            "scalar operations")
+PLLVM_DIAG(err_feature_requires_llvm, Error,
+           "construct '{0}' requires LLVM {1}, but the linked LLVM is {2}")
 
 #undef PLLVM_DIAG

@@ -69,7 +69,30 @@ if(PLLVM_LLVM_REVISION)
 else()
   set(PLLVM_VERSION_STRING "${PROJECT_VERSION}")
 endif()
-message(STATUS "pllvm version ${PLLVM_VERSION_STRING}")
+set(PLLVM_CHANNEL "auto" CACHE STRING
+  "Build channel: auto, nightly, or release")
+set_property(CACHE PLLVM_CHANNEL PROPERTY STRINGS auto nightly release)
+if(PLLVM_CHANNEL STREQUAL "auto")
+  if(PLLVM_LLVM_REVISION)
+    set(PLLVM_CHANNEL "nightly")
+  else()
+    set(PLLVM_CHANNEL "release")
+  endif()
+endif()
+if(NOT PLLVM_CHANNEL MATCHES "^(nightly|release)$")
+  message(FATAL_ERROR "PLLVM_CHANNEL must be auto, nightly, or release")
+endif()
+if(PLLVM_CHANNEL STREQUAL "release" AND PLLVM_LLVM_REVISION)
+  message(FATAL_ERROR
+    "release channel requires an LLVM release branch, but the linked "
+    "toolchain is nightly (${PLLVM_LLVM_REVISION})")
+endif()
+if(PLLVM_CHANNEL STREQUAL "nightly")
+  set(PLLVM_CHANNEL_IS_NIGHTLY 1)
+else()
+  set(PLLVM_CHANNEL_IS_NIGHTLY 0)
+endif()
+message(STATUS "pllvm version ${PLLVM_VERSION_STRING} (${PLLVM_CHANNEL} channel)")
 
 execute_process(
   COMMAND ${LLVM_CONFIG_EXECUTABLE} --cxxflags
