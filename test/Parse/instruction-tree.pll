@@ -13,6 +13,7 @@ entry:
 ; CHECK-NEXT: OperandList
 ; CHECK-NEXT: Operand '%x'
 ; CHECK-NEXT: Operand '1'
+; CHECK-NEXT: Constant '1'
 ; CHECK-NEXT: MetadataAttachment
 ; CHECK-NEXT: Metadata '!annotation'
 ; CHECK-NEXT: Metadata '!0'

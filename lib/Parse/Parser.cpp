@@ -398,14 +398,17 @@ void ParserImpl::parseInstructionOperands(TokenIndex start, TokenIndex end) {
   llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> bundles;
   llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> blockLists;
   std::string opcodeName;
-  auto addOperand = [&](TokenIndex begin, TokenIndex finish) {
+  auto addOperand = [&](TokenIndex begin, TokenIndex finish, bool literal) {
     if (!firstOperand.isValid()) {
       firstOperand = begin;
       firstChild = static_cast<uint32_t>(Tree.size());
     }
     lastOperand = finish;
-    Tree.addNode(NodeKind::Operand, begin, finish,
-                 static_cast<uint32_t>(Tree.size()));
+    uint32_t operandFirst = static_cast<uint32_t>(Tree.size());
+    if (literal)
+      Tree.addNode(NodeKind::Constant, begin, finish,
+                   static_cast<uint32_t>(Tree.size()));
+    Tree.addNode(NodeKind::Operand, begin, finish, operandFirst);
   };
   while (!scan.isAtEnd() &&
          scan.getIndex().getRawEncoding() <= end.getRawEncoding()) {
@@ -430,7 +433,7 @@ void ParserImpl::parseInstructionOperands(TokenIndex start, TokenIndex end) {
           scan.getIndex().getRawEncoding() <= end.getRawEncoding() &&
           scan.peek().Kind == TokenKind::LocalName) {
         addOperand(TokenIndex(scan.getIndex().getRawEncoding() - 1),
-                   scan.getIndex());
+                   scan.getIndex(), false);
         scan.advance();
         continue;
       }
@@ -494,7 +497,9 @@ void ParserImpl::parseInstructionOperands(TokenIndex start, TokenIndex end) {
     if (kind == TokenKind::LocalName || kind == TokenKind::GlobalName ||
         kind == TokenKind::Integer || kind == TokenKind::Float ||
         kind == TokenKind::String || kind == TokenKind::CString) {
-      addOperand(scan.getIndex(), scan.getIndex());
+      bool literal = kind == TokenKind::Integer || kind == TokenKind::Float ||
+                     kind == TokenKind::String || kind == TokenKind::CString;
+      addOperand(scan.getIndex(), scan.getIndex(), literal);
       scan.advance();
       continue;
     }

@@ -8,8 +8,14 @@
 ; CHECK-NEXT:     BasicBlock 'entry'
 ; CHECK-NEXT:       Instruction '%r'
 ; CHECK-NEXT:         Type 'i32'
+; CHECK-NEXT:         OperandList
+; CHECK-NEXT:           Operand '%x'
+; CHECK-NEXT:           Operand '1'
+; CHECK-NEXT:             Constant '1'
 ; CHECK-NEXT:       Terminator 'ret'
 ; CHECK-NEXT:         Type 'i32'
+; CHECK-NEXT:         OperandList
+; CHECK-NEXT:           Operand '%r'
 
 define i32 @f(i32 %x) {
 entry:

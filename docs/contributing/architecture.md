@@ -28,10 +28,11 @@ The frontend has no AST. It follows the data-oriented Carbon model:
 - The parser produces a postorder `ParseTree` stored in a dense vector and
   indexed by 32-bit node IDs. Nodes carry syntax only, plus subtree sizes for
   fast traversal.
-- The parser is hand-written and slices module items, function bodies, blocks,
-  and instruction extents into postorder nodes. Detailed type, constant,
-  operand, attribute, and metadata grammar is currently checked by Sema over
-  the token ranges recorded in those nodes.
+- The parser is hand-written and enters module items, function headers, blocks,
+  and instructions into postorder nodes. It records type operands, operands,
+  constants, metadata attachments, operand bundles, and block lists.
+  Detailed operand and attribute grammar is still checked by Sema over the
+  token ranges recorded in those nodes.
 - Checking produces `SemIR`: dense instruction arrays, 32-bit typed IDs,
   fixed-size instruction headers, and side tables for variable operands,
   attributes, and metadata. SemIR carries parse-tree backreferences for
