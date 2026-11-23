@@ -110,6 +110,7 @@ private:
   bool isTypeKeywordToken(TokenIndex index) const;
   NodeId parseTypeNode(TokenIndex limit);
   void parseInstructionTypes(TokenIndex start, TokenIndex end);
+  void parseInstructionOperands(TokenIndex start, TokenIndex end);
   void parseFunctionHeaderNodes(TokenIndex start, TokenIndex nameIndex);
   void parseComdat();
   void parseAttributeGroup();
@@ -384,6 +385,140 @@ void ParserImpl::parseInstructionTypes(TokenIndex start, TokenIndex end) {
     else
       scan.advanceTo(Cursor.getIndex());
   }
+}
+
+void ParserImpl::parseInstructionOperands(TokenIndex start, TokenIndex end) {
+  TokenCursor scan(Tokens);
+  scan.advanceTo(start);
+  bool sawOpcode = false;
+  TokenIndex firstOperand;
+  TokenIndex lastOperand;
+  uint32_t firstChild = 0;
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> attachments;
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> bundles;
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> blockLists;
+  std::string opcodeName;
+  auto addOperand = [&](TokenIndex begin, TokenIndex finish) {
+    if (!firstOperand.isValid()) {
+      firstOperand = begin;
+      firstChild = static_cast<uint32_t>(Tree.size());
+    }
+    lastOperand = finish;
+    Tree.addNode(NodeKind::Operand, begin, finish,
+                 static_cast<uint32_t>(Tree.size()));
+  };
+  while (!scan.isAtEnd() &&
+         scan.getIndex().getRawEncoding() <= end.getRawEncoding()) {
+    TokenKind kind = scan.peek().Kind;
+    if (kind == TokenKind::LocalName &&
+        scan.getIndex().getRawEncoding() + 1 <= end.getRawEncoding() &&
+        Tokens.getToken(TokenIndex(scan.getIndex().getRawEncoding() + 1))
+                .Kind == TokenKind::Equal) {
+      scan.advance(2);
+      continue;
+    }
+    if (!sawOpcode && kind == TokenKind::Identifier) {
+      sawOpcode = true;
+      opcodeName = Tokens.getSpelling(scan.getIndex()).str();
+      scan.advance();
+      continue;
+    }
+    if (kind == TokenKind::Identifier &&
+        Tokens.getSpelling(scan.getIndex()) == "label") {
+      scan.advance();
+      if (!scan.isAtEnd() &&
+          scan.getIndex().getRawEncoding() <= end.getRawEncoding() &&
+          scan.peek().Kind == TokenKind::LocalName) {
+        addOperand(TokenIndex(scan.getIndex().getRawEncoding() - 1),
+                   scan.getIndex());
+        scan.advance();
+        continue;
+      }
+      continue;
+    }
+    if (kind == TokenKind::Comma &&
+        scan.getIndex().getRawEncoding() + 2 <= end.getRawEncoding() &&
+        Tokens.getToken(TokenIndex(scan.getIndex().getRawEncoding() + 1))
+                .Kind == TokenKind::MetadataName &&
+        Tokens.getToken(TokenIndex(scan.getIndex().getRawEncoding() + 2))
+                .Kind == TokenKind::MetadataName) {
+      attachments.push_back(
+          {scan.getIndex(), TokenIndex(scan.getIndex().getRawEncoding() + 2)});
+      scan.advance(3);
+      continue;
+    }
+    if (kind == TokenKind::LBracket &&
+        (opcodeName == "switch" || opcodeName == "indirectbr")) {
+      TokenIndex open = scan.getIndex();
+      unsigned depth = 0;
+      TokenIndex close = open;
+      while (!scan.isAtEnd() &&
+             scan.getIndex().getRawEncoding() <= end.getRawEncoding()) {
+        if (scan.at(TokenKind::LBracket))
+          ++depth;
+        else if (scan.at(TokenKind::RBracket)) {
+          if (--depth == 0) {
+            close = scan.getIndex();
+            break;
+          }
+        }
+        scan.advance();
+      }
+      blockLists.push_back({open, close});
+      scan.advance();
+      continue;
+    }
+    if (kind == TokenKind::LBracket &&
+        scan.getIndex().getRawEncoding() + 1 <= end.getRawEncoding() &&
+        Tokens.getToken(TokenIndex(scan.getIndex().getRawEncoding() + 1))
+                .Kind == TokenKind::String) {
+      TokenIndex open = scan.getIndex();
+      unsigned depth = 0;
+      TokenIndex close = open;
+      while (!scan.isAtEnd() &&
+             scan.getIndex().getRawEncoding() <= end.getRawEncoding()) {
+        if (scan.at(TokenKind::LBracket))
+          ++depth;
+        else if (scan.at(TokenKind::RBracket)) {
+          if (--depth == 0) {
+            close = scan.getIndex();
+            break;
+          }
+        }
+        scan.advance();
+      }
+      bundles.push_back({open, close});
+      scan.advance();
+      continue;
+    }
+    if (kind == TokenKind::LocalName || kind == TokenKind::GlobalName ||
+        kind == TokenKind::Integer || kind == TokenKind::Float ||
+        kind == TokenKind::String || kind == TokenKind::CString) {
+      addOperand(scan.getIndex(), scan.getIndex());
+      scan.advance();
+      continue;
+    }
+    scan.advance();
+  }
+  if (firstOperand.isValid())
+    Tree.addNode(NodeKind::OperandList, firstOperand, lastOperand, firstChild);
+  for (const auto &attachment : attachments) {
+    uint32_t attachmentFirst = static_cast<uint32_t>(Tree.size());
+    TokenIndex firstMetadata(attachment.first.getRawEncoding() + 1);
+    TokenIndex secondMetadata(attachment.first.getRawEncoding() + 2);
+    Tree.addNode(NodeKind::Metadata, firstMetadata, firstMetadata,
+                 static_cast<uint32_t>(Tree.size()));
+    Tree.addNode(NodeKind::Metadata, secondMetadata, secondMetadata,
+                 static_cast<uint32_t>(Tree.size()));
+    Tree.addNode(NodeKind::MetadataAttachment, attachment.first,
+                 attachment.second, attachmentFirst);
+  }
+  for (const auto &bundle : bundles)
+    Tree.addNode(NodeKind::OperandBundle, bundle.first, bundle.second,
+                 static_cast<uint32_t>(Tree.size()));
+  for (const auto &blockList : blockLists)
+    Tree.addNode(NodeKind::BlockList, blockList.first, blockList.second,
+                 static_cast<uint32_t>(Tree.size()));
 }
 
 NodeId ParserImpl::parseTypeNode(TokenIndex limit) {
@@ -849,6 +984,7 @@ void ParserImpl::parseDeclaration(bool isDefinition) {
                         : NodeKind::Instruction;
     uint32_t firstChild = static_cast<uint32_t>(Tree.size());
     parseInstructionTypes(instructionStart, instructionEnd);
+    parseInstructionOperands(instructionStart, instructionEnd);
     Tree.addNode(kind, instructionStart, instructionEnd, firstChild);
   }
 
@@ -936,6 +1072,16 @@ bool ParserImpl::spliceFunctionBody(const MacroInsertion &insertion,
       NodeKind kind = insertion.Parsed->Tree.getNodeKind(instruction);
       if (kind != NodeKind::Instruction && kind != NodeKind::Terminator)
         return false;
+      for (NodeId child : insertion.Parsed->Tree.children(instruction)) {
+        NodeKind childKind = insertion.Parsed->Tree.getNodeKind(child);
+        if (childKind != NodeKind::Type && childKind != NodeKind::Operand &&
+            childKind != NodeKind::OperandList &&
+            childKind != NodeKind::AttributeList &&
+            childKind != NodeKind::MetadataAttachment &&
+            childKind != NodeKind::OperandBundle &&
+            childKind != NodeKind::BlockList && childKind != NodeKind::Metadata)
+          return false;
+      }
     }
   }
   auto mapToken = [&](TokenIndex token) {

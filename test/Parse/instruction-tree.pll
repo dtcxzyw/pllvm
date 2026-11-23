@@ -1,0 +1,18 @@
+; RUN: %pllvm --dump-parse-tree %s | %FileCheck %s
+
+!0 = !{!"x"}
+
+define void @f(i32 %x) {
+entry:
+  %y = add i32 %x, 1, !annotation !0
+  ret void
+}
+
+; CHECK: Instruction '%y'
+; CHECK-NEXT: Type 'i32'
+; CHECK-NEXT: OperandList
+; CHECK-NEXT: Operand '%x'
+; CHECK-NEXT: Operand '1'
+; CHECK-NEXT: MetadataAttachment
+; CHECK-NEXT: Metadata '!annotation'
+; CHECK-NEXT: Metadata '!0'
