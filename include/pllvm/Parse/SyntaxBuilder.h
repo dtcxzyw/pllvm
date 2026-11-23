@@ -32,11 +32,17 @@ enum class TemplateSpliceKind : uint8_t {
 
 /// A quote template parsed at macro-definition time. Every splice is replaced
 /// by a placeholder; the builder instantiates runtime splices into the stored
-/// ParseTree without parsing the final materialized quote fragment.
+/// ParseTree without parsing the final materialized quote fragment. Slots
+/// record whether a `code` splice occupies a module-item or function-body
+/// position so nested splices are parsed and instantiated in the right
+/// context.
 struct QuoteTemplate {
   struct Slot {
     bool IsSplice = false;
     TemplateSpliceKind SpliceKind = TemplateSpliceKind::Type;
+    /// True when the splice occupies a function-body position rather than a
+    /// module-item position in this template.
+    bool FunctionBodyContext = false;
     uint32_t Parameter = 0;
     uint32_t TemplateBegin = 0;
     uint32_t TemplateEnd = 0;
@@ -80,9 +86,11 @@ public:
 
   /// Describes one top-level piece of a quote fragment. `Code` pieces are
   /// replaced by placeholders in the template and instantiated from their
-  /// parsed argument fragment.
+  /// parsed argument fragment. `FunctionBodyContext` selects instruction
+  /// sequence parsing and instantiation for splices inside a function body.
   struct TemplateSlot {
     bool Code = false;
+    bool FunctionBodyContext = false;
     uint32_t RawBegin = 0;
     uint32_t RawEnd = 0;
   };
@@ -121,9 +129,10 @@ public:
                            DiagnosticEngine &diagnostics,
                            FragmentContext context);
 
-  /// Builds a quote template with placeholders for code splices, parses the
-  /// template once, and instantiates the parsed code-splice subtrees into
-  /// `fragment`. The final materialized quote tokens are never reparsed as a
+  /// Instantiates a pre-parsed quote template with runtime splice tokens and
+  /// parsed code-splice subtrees into `fragment`. Function definitions in a
+  /// module template with body splices are instantiated as function-body
+  /// fragments. The final materialized quote tokens are never reparsed as a
   /// whole.
   bool
   buildTemplateFragment(SyntaxFragment &fragment,

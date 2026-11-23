@@ -130,12 +130,22 @@ bool SyntaxBuilder::buildTemplateFragment(
     std::shared_ptr<ParsedFile> Parsed;
     llvm::SmallVector<uint32_t, 0> ParsedToRaw;
   };
+  if (codeArguments.size() != runtimeSlots.size())
+    return false;
   llvm::SmallVector<CodeArg, 0> codeArgs(runtimeSlots.size());
-  if (codeArguments.size() == runtimeSlots.size())
-    for (size_t slotIndex = 0; slotIndex != runtimeSlots.size(); ++slotIndex) {
-      codeArgs[slotIndex].Parsed = codeArguments[slotIndex].Parsed;
-      codeArgs[slotIndex].ParsedToRaw = codeArguments[slotIndex].ParsedToRaw;
-    }
+  for (size_t slotIndex = 0; slotIndex != runtimeSlots.size(); ++slotIndex) {
+    codeArgs[slotIndex].Parsed = codeArguments[slotIndex].Parsed;
+    codeArgs[slotIndex].ParsedToRaw = codeArguments[slotIndex].ParsedToRaw;
+    if (!templateSlots[slotIndex].IsSplice ||
+        templateSlots[slotIndex].SpliceKind != TemplateSpliceKind::Code)
+      continue;
+    if (runtimeSlots[slotIndex].RawBegin == runtimeSlots[slotIndex].RawEnd)
+      continue;
+    if (!codeArgs[slotIndex].Parsed ||
+        codeArgs[slotIndex].ParsedToRaw.size() !=
+            codeArgs[slotIndex].Parsed->Tokens.size())
+      return false;
+  }
 
   llvm::SmallVector<Token, 0> parsedTokens;
   llvm::DenseMap<uint32_t, std::string> parsedSpellings;
@@ -268,45 +278,19 @@ bool SyntaxBuilder::buildTemplateFragment(
   };
   auto argumentEnd = argumentBegin;
 
-  if (!functionBody) {
-    for (NodeId item : parsedTemplate->Items) {
-      int slotIndex = codeSlotAt(parsedTemplate->Tree.getTokenIndex(item));
-      if (slotIndex >= 0) {
-        const CodeArg &argument = codeArgs[slotIndex];
-        if (!argument.Parsed)
-          continue;
-        for (NodeId argumentItem : argument.Parsed->Items) {
-          NodeId copy = cloneSubtree(
-              argument.Parsed->Tree, argumentItem,
-              [&](uint32_t token) {
-                return argumentBegin(static_cast<uint32_t>(slotIndex), token);
-              },
-              [&](uint32_t token) {
-                return argumentEnd(static_cast<uint32_t>(slotIndex), token);
-              });
-          if (copy.isValid())
-            finalItems.push_back(copy);
-        }
-        continue;
-      }
-      NodeId copy = cloneSubtree(
-          parsedTemplate->Tree, item,
-          [&](uint32_t token) { return mapTemplateBegin(TokenIndex(token)); },
-          [&](uint32_t token) { return mapTemplateEnd(TokenIndex(token)); });
-      if (copy.isValid())
-        finalItems.push_back(copy);
-    }
-  } else {
-    NodeId function;
-    for (NodeId item : parsedTemplate->Items)
-      if (parsedTemplate->Tree.getNodeKind(item) ==
-          NodeKind::FunctionDefinition) {
-        function = item;
-        break;
-      }
-    if (!function.isValid())
+  auto containsCodeSlot = [&](NodeId item) {
+    if (!item.isValid())
       return false;
+    uint32_t itemEnd = item.getRawEncoding();
+    uint32_t itemStart =
+        itemEnd - parsedTemplate->Tree.getNode(item).SubtreeSize + 1;
+    for (uint32_t i = itemStart; i <= itemEnd; ++i)
+      if (codeSlotAt(parsedTemplate->Tree.getTokenIndex(NodeId(i))) >= 0)
+        return true;
+    return false;
+  };
 
+  auto appendFunction = [&](NodeId function) -> bool {
     uint32_t firstChild = static_cast<uint32_t>(finalTree.size());
     for (NodeId child : parsedTemplate->Tree.children(function)) {
       if (parsedTemplate->Tree.getNodeKind(child) != NodeKind::BasicBlock) {
@@ -467,6 +451,54 @@ bool SyntaxBuilder::buildTemplateFragment(
     NodeId functionCopy =
         finalTree.addNode(NodeKind::FunctionDefinition, start, end, firstChild);
     finalItems.push_back(functionCopy);
+    return true;
+  };
+
+  if (functionBody) {
+    NodeId function;
+    for (NodeId item : parsedTemplate->Items)
+      if (parsedTemplate->Tree.getNodeKind(item) ==
+          NodeKind::FunctionDefinition) {
+        function = item;
+        break;
+      }
+    if (!function.isValid() || !appendFunction(function))
+      return false;
+  } else {
+    for (NodeId item : parsedTemplate->Items) {
+      int slotIndex = codeSlotAt(parsedTemplate->Tree.getTokenIndex(item));
+      if (slotIndex >= 0) {
+        const CodeArg &argument = codeArgs[slotIndex];
+        if (!argument.Parsed)
+          continue;
+        for (NodeId argumentItem : argument.Parsed->Items) {
+          NodeId copy = cloneSubtree(
+              argument.Parsed->Tree, argumentItem,
+              [&](uint32_t token) {
+                return argumentBegin(static_cast<uint32_t>(slotIndex), token);
+              },
+              [&](uint32_t token) {
+                return argumentEnd(static_cast<uint32_t>(slotIndex), token);
+              });
+          if (copy.isValid())
+            finalItems.push_back(copy);
+        }
+        continue;
+      }
+      if (parsedTemplate->Tree.getNodeKind(item) ==
+              NodeKind::FunctionDefinition &&
+          containsCodeSlot(item)) {
+        if (!appendFunction(item))
+          return false;
+        continue;
+      }
+      NodeId copy = cloneSubtree(
+          parsedTemplate->Tree, item,
+          [&](uint32_t token) { return mapTemplateBegin(TokenIndex(token)); },
+          [&](uint32_t token) { return mapTemplateEnd(TokenIndex(token)); });
+      if (copy.isValid())
+        finalItems.push_back(copy);
+    }
   }
 
   fragment.Parsed = std::make_shared<ParsedFile>(ParsedFile{
@@ -668,6 +700,7 @@ bool SyntaxBuilder::concatenateParsedFragments(
     tree.addNode(NodeKind::BasicBlock, label, end, blockFirstChild);
   }
 
+  appendToken(Token{TokenKind::Eof, 0, 0}, "", 0, TokenIndex::InvalidIndex);
   TokenIndex start =
       mapFirst(sections[0].Parsed->Tree.getTokenIndex(firstFunction));
   TokenIndex end =

@@ -271,3 +271,108 @@ TEST(Macros, InstantiatesMixedTemplateCodeArgument) {
   ASSERT_TRUE(insertion.Parsed);
   EXPECT_EQ(countParsedInstructions(*insertion.Parsed, "store"), 2u);
 }
+
+TEST(Macros, InstantiatesModuleFunctionBodyCodeSplice) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file = source.addBuffer(
+      "test.pll", "macro @gen($name: symbol, $body: code) -> code {\n"
+                  "  quote {\n"
+                  "    define i32 $name() {\n"
+                  "    entry:\n"
+                  "      $body\n"
+                  "    }\n"
+                  "  }\n"
+                  "}\n"
+                  "@gen!(symbol @f, { ret i32 7 })\n"
+                  "define i32 @main() {\n"
+                  "entry:\n"
+                  "  %r = call i32 @f()\n"
+                  "  ret i32 %r\n"
+                  "}\n");
+  TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  if (diagnostics.hasErrors())
+    diagnostics.print(llvm::errs());
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 1u);
+  const MacroInsertion &insertion = expanded.Insertions[0];
+  EXPECT_FALSE(insertion.FunctionBody);
+  ASSERT_TRUE(insertion.Parsed);
+  EXPECT_TRUE(hasParsedInstruction(*insertion.Parsed, "ret"));
+}
+
+TEST(Macros, InstantiatesSymbolBlockLabelSplice) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file = source.addBuffer("test.pll",
+                                 "macro @branch_to($target: symbol) -> code {\n"
+                                 "  quote {\n"
+                                 "    br label $target\n"
+                                 "  $target:\n"
+                                 "    ret i32 7\n"
+                                 "  }\n"
+                                 "}\n"
+                                 "define i32 @f() {\n"
+                                 "entry:\n"
+                                 "  @branch_to!(symbol %done)\n"
+                                 "}\n");
+  TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  if (diagnostics.hasErrors())
+    diagnostics.print(llvm::errs());
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 1u);
+  const MacroInsertion &insertion = expanded.Insertions[0];
+  EXPECT_TRUE(insertion.FunctionBody);
+  ASSERT_TRUE(insertion.Parsed);
+  EXPECT_TRUE(hasParsedInstruction(*insertion.Parsed, "br"));
+}
+
+TEST(Macros, InstantiatesMultiTokenTypeSplice) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file = source.addBuffer(
+      "test.pll", "macro @declare($ty: type, $name: symbol) -> code {\n"
+                  "  quote { $name = global $ty zeroinitializer }\n"
+                  "}\n"
+                  "@declare!(type { i32, i64 }, symbol @g)\n");
+  TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  if (diagnostics.hasErrors())
+    diagnostics.print(llvm::errs());
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 1u);
+  const MacroInsertion &insertion = expanded.Insertions[0];
+  EXPECT_FALSE(insertion.FunctionBody);
+  ASSERT_TRUE(insertion.Parsed);
+  ASSERT_EQ(insertion.Parsed->Items.size(), 1u);
+  EXPECT_EQ(insertion.Parsed->Tree.getNodeKind(insertion.Parsed->Items[0]),
+            NodeKind::Global);
+}
+
+TEST(Macros, ParsesDirectSourceCodeArgumentAsFragment) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file =
+      source.addBuffer("test.pll", "@g = global i32 0\n"
+                                   "macro @identity($body: code) -> code {\n"
+                                   "entry:\n"
+                                   "  ret code $body\n"
+                                   "}\n"
+                                   "define i32 @main() {\n"
+                                   "entry:\n"
+                                   "  @identity!({ store i32 7, ptr @g })\n"
+                                   "  ret i32 0\n"
+                                   "}\n");
+  TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  if (diagnostics.hasErrors())
+    diagnostics.print(llvm::errs());
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 1u);
+  const MacroInsertion &insertion = expanded.Insertions[0];
+  EXPECT_TRUE(insertion.FunctionBody);
+  ASSERT_TRUE(insertion.Parsed);
+  EXPECT_TRUE(hasParsedInstruction(*insertion.Parsed, "store"));
+}

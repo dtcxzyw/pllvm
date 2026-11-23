@@ -62,6 +62,8 @@ struct CodeFragment {
     bool IsSplice = false;
     ValueKind SpliceKind = ValueKind::Void;
     uint64_t TemplateId = 0;
+    /// Index of the template slot that produced this piece.
+    uint32_t TemplateSlot = ~0u;
   };
 
   uint64_t TemplateId = 0;

@@ -32,10 +32,11 @@ struct ExpandedTokens {
 /// Expands hygienic `macro` definitions and `@name!(...)` invocations over the
 /// token stream. The expansion operates on tokens and never re-enters the
 /// lexer or builds IR. Definitions and invocations are erased from the result.
-/// Each expansion records the parse-tree fragment returned by the JIT function
-/// so the parser can splice the tree instead of reparsing generated syntax.
-/// When a macro function is unavailable or returns no fragment, expansion
-/// falls back to token substitution; that fallback never claims a parse tree.
+/// Each quote expansion records the ParseTree-backed fragment instantiated from
+/// its pre-parsed template so the parser can splice the tree instead of
+/// reparsing generated syntax. A macro that returns a source-level code
+/// argument directly parses that argument once; malformed quote templates are
+/// diagnosed instead of silently falling back to token substitution.
 /// The source range and display name of an imported macro definition that
 /// was appended to the token buffer.
 struct MacroOrigin {

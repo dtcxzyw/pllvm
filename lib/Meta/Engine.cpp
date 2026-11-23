@@ -2147,11 +2147,35 @@ parseParameters(const TokenizedBuffer &tokens, TokenIndex begin, TokenIndex end,
         parameter.ParamKind = Parameter::Kind::Code;
       else if (kind == "list")
         parameter.ParamKind = Parameter::Kind::List;
-      else if (kind == "i64" || kind == "integer")
+      else if (kind == "integer") {
         parameter.ParamKind = Parameter::Kind::Integer;
-      else if (kind == "float")
+        parameter.Bits = 64;
+      } else if (kind.starts_with("i") && kind.size() > 1 &&
+                 llvm::all_of(kind.drop_front(),
+                              [](char c) { return c >= '0' && c <= '9'; })) {
+        unsigned bits = 0;
+        if (kind.drop_front().getAsInteger(10, bits)) {
+          parameter.ParamKind = Parameter::Kind::Integer;
+          parameter.Bits = 64;
+        } else {
+          parameter.ParamKind = Parameter::Kind::Integer;
+          parameter.Bits = bits;
+        }
+      } else if (kind == "float" || kind == "double" || kind == "half" ||
+                 kind == "bfloat" || kind == "fp128" || kind == "x86_fp80" ||
+                 kind == "ppc_fp128") {
         parameter.ParamKind = Parameter::Kind::Float;
-      else if (kind == "str" || kind == "string")
+        if (kind == "half" || kind == "bfloat")
+          parameter.Bits = 16;
+        else if (kind == "float")
+          parameter.Bits = 32;
+        else if (kind == "x86_fp80")
+          parameter.Bits = 80;
+        else if (kind == "fp128" || kind == "ppc_fp128")
+          parameter.Bits = 128;
+        else
+          parameter.Bits = 64;
+      } else if (kind == "str" || kind == "string")
         parameter.ParamKind = Parameter::Kind::String;
       else
         return llvm::createStringError(llvm::inconvertibleErrorCode(),

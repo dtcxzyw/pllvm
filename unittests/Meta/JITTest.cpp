@@ -382,8 +382,8 @@ TEST(JIT, ExecutesMetaStringAndQuoteAbi) {
   builder::Handle length = builder.call(block, textLength, {value});
   builder.ret(block, length);
 
-  builder::Handle quoteBegin =
-      builder.function(builder.functionType(i64, {}), "pllvm.meta.quote_begin");
+  builder::Handle quoteBegin = builder.function(
+      builder.functionType(i64, {i64}), "pllvm.meta.quote_begin");
   builder::Handle appendType =
       builder.functionType(i64, {i64, i64, builder.pointerType(), i64, i64});
   builder::Handle quoteAppend =
@@ -392,11 +392,11 @@ TEST(JIT, ExecutesMetaStringAndQuoteAbi) {
       builder.function(lengthType, "pllvm.meta.quote_size");
   builder::Handle appendFunction = builder.function(lengthType, "append_quote");
   builder::Handle appendBlock = builder.block(appendFunction, "entry");
-  builder::Handle quote = builder.call(appendBlock, quoteBegin, {});
+  builder::Handle zero = builder.constantInteger(i64, 0);
+  builder::Handle quote = builder.call(appendBlock, quoteBegin, {zero});
   builder::Handle kind = builder.constantInteger(
       i64, static_cast<uint64_t>(TokenKind::Identifier));
   builder::Handle three = builder.constantInteger(i64, 3);
-  builder::Handle zero = builder.constantInteger(i64, 0);
   builder.call(appendBlock, quoteAppend, {quote, kind, text, three, zero});
   builder::Handle size = builder.call(appendBlock, quoteSize, {quote});
   builder.ret(appendBlock, size);
