@@ -31,9 +31,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   config.setTarget(triple);
   TokenizedBuffer tokens = Lexer::tokenize(source, file, diagnostics);
   tokens = pruneConditionalTokens(tokens, config, diagnostics);
-  TokenizedBuffer expanded = expandHygienicMacros(tokens, diagnostics);
-  ParsedFile parsed =
-      Parser::parseTokens(source, std::move(expanded), diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(tokens, diagnostics);
+  ParsedFile parsed = Parser::parseTokens(source, std::move(expanded.Tokens),
+                                          diagnostics, expanded.Insertions);
   SemaOptions options;
   options.TargetTriple = triple;
   Sema sema(source, parsed, diagnostics, std::move(options));

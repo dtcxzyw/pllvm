@@ -31,10 +31,10 @@ Expansion rules:
 
 - The macro body is JIT-compiled and executed during the macro-expansion phase.
 - Quote evaluation builds a code fragment through the quote builder ABI. The
-  macro path assembles its tokens with `SyntaxBuilder::append`, applies hygiene
-  and splice names, and inserts them into the expanded token stream. The main
-  parser parses that stream once; quote expansion never reparses generated
-  text.
+  macro path assembles the fragment with `SyntaxBuilder`, builds its
+  ParseTree-backed representation, applies hygiene and splice names, and
+  carries the parsed fragment through `MacroInsertion` to the main parser. The
+  parser splices the carried tree instead of reparsing generated syntax.
 - Its result replaces the invocation before type checking.
 - Names introduced by the quote are fresh at every evaluation.
 - Bindings inside a spliced `code` value keep their original identity; splicing
@@ -128,17 +128,15 @@ config functions.
 
 ## Expansion order
 
-1. Lex the source, including both branches of conditional compilation.
-2. Evaluate configuration predicates, validate both branches, and prune
-   untaken branches.
-3. Expand hygienic macros over the token stream.
-4. Parse the expanded stream once into the parse tree.
-5. Resolve names, check types, instantiate templates, and monomorphize.
-6. Execute procedural macros and construct the module.
-7. Verify the module and hand it to clang.
+1. Parse the source, including both branches of conditional compilation.
+2. Evaluate configuration predicates and prune `meta if` branches.
+3. Expand hygienic macros.
+4. Resolve names, check types, instantiate templates, and monomorphize.
+5. Execute procedural macros and construct the module.
+6. Verify the module and hand it to clang.
 
-The order is fixed. Hygienic macros see source syntax before type checking;
-procedural macros see a checked module and mutate it through the builder.
+The order is fixed. Hygienic macros see syntax before type checking; procedural
+macros see a checked module and mutate it through the builder.
 
 ## Builder and errors
 

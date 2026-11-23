@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Parse/SyntaxBuilder.h"
 
+#include "pllvm/Parse/Parser.h"
+
 namespace pllvm {
 
 SyntaxFragment SyntaxBuilder::collect(const TokenizedBuffer &tokens,
@@ -45,6 +47,58 @@ void SyntaxBuilder::splice(SyntaxFragment &destination,
     destination.Spellings.push_back(text);
     destination.Lines[position] = line;
   }
+}
+
+bool SyntaxBuilder::buildParsedFragment(SyntaxFragment &fragment,
+                                        SourceManager &sourceManager,
+                                        FileID file,
+                                        DiagnosticEngine &diagnostics,
+                                        FragmentContext context) {
+  bool functionBody = context == FragmentContext::FunctionBody;
+  llvm::SmallVector<Token, 0> tokens;
+  llvm::DenseMap<uint32_t, std::string> spellings;
+  llvm::DenseMap<uint32_t, uint32_t> lines;
+  fragment.ParsedToRaw.clear();
+  auto addToken = [&](TokenKind kind, llvm::StringRef spelling, uint32_t line,
+                      uint32_t rawIndex) {
+    uint32_t index = static_cast<uint32_t>(tokens.size());
+    tokens.push_back(Token{kind, 0, 0});
+    spellings[index] = spelling.str();
+    lines[index] = line;
+    fragment.ParsedToRaw.push_back(rawIndex);
+  };
+  if (functionBody) {
+    addToken(TokenKind::Identifier, "define", 0, TokenIndex::InvalidIndex);
+    addToken(TokenKind::Identifier, "void", 0, TokenIndex::InvalidIndex);
+    addToken(TokenKind::GlobalName, "@__pllvm_fragment", 0,
+             TokenIndex::InvalidIndex);
+    addToken(TokenKind::LParen, "(", 0, TokenIndex::InvalidIndex);
+    addToken(TokenKind::RParen, ")", 0, TokenIndex::InvalidIndex);
+    addToken(TokenKind::LBrace, "{", 0, TokenIndex::InvalidIndex);
+    addToken(TokenKind::Identifier, "entry", 0, TokenIndex::InvalidIndex);
+    addToken(TokenKind::Colon, ":", 0, TokenIndex::InvalidIndex);
+  }
+  for (uint32_t i = 0; i != fragment.Tokens.size(); ++i) {
+    uint32_t index = static_cast<uint32_t>(tokens.size());
+    tokens.push_back(fragment.Tokens[i]);
+    spellings[index] =
+        i < fragment.Spellings.size() ? fragment.Spellings[i] : "";
+    lines[index] = fragment.Lines.lookup(i);
+    fragment.ParsedToRaw.push_back(i);
+  }
+  if (functionBody)
+    addToken(TokenKind::RBrace, "}", 0, TokenIndex::InvalidIndex);
+  tokens.push_back(Token{TokenKind::Eof, 0, 0});
+  fragment.ParsedToRaw.push_back(TokenIndex::InvalidIndex);
+  TokenizedBuffer buffer(sourceManager, file, std::move(tokens),
+                         std::move(spellings), std::move(lines));
+  ParsedFile parsed =
+      Parser::parseTokens(sourceManager, std::move(buffer), diagnostics);
+  if (diagnostics.hasErrors())
+    return false;
+  fragment.Parsed = std::make_shared<ParsedFile>(std::move(parsed));
+  fragment.ParsedAsFunctionBody = functionBody;
+  return true;
 }
 
 TokenizedBuffer SyntaxBuilder::materialize(SourceManager &sourceManager,

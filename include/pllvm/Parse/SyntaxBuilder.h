@@ -10,21 +10,32 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
+#include <memory>
 
 #include <string>
 
 namespace pllvm {
+
+struct ParsedFile;
+class DiagnosticEngine;
 
 /// A mutable token-level code fragment used by quote and hygienic macros.
 struct SyntaxFragment {
   llvm::SmallVector<Token, 0> Tokens;
   llvm::SmallVector<std::string, 0> Spellings;
   llvm::DenseMap<uint32_t, uint32_t> Lines;
+  /// Parsed tree for this fragment when it has been validated in a module or
+  /// function context.
+  std::shared_ptr<ParsedFile> Parsed;
+  bool ParsedAsFunctionBody = false;
+  /// Maps a token index in `Parsed` to the corresponding token in `Tokens`.
+  /// Context wrappers use `TokenIndex::InvalidIndex`.
+  llvm::SmallVector<uint32_t, 0> ParsedToRaw;
 };
 
-/// Builds token-level syntax fragments for hygienic macro expansion. The
-/// builder never parses generated text; the main parser consumes the expanded
-/// token stream once.
+/// Builds syntax fragments and their ParseTree-backed representations. The
+/// builder owns context wrapping and parsed-token mapping; the main parser
+/// splices the resulting tree instead of reparsing generated syntax.
 class SyntaxBuilder {
 public:
   /// Collects a token range into a fragment, preserving synthetic spellings
@@ -46,6 +57,15 @@ public:
   TokenizedBuffer materialize(SourceManager &sourceManager, FileID file,
                               SyntaxFragment fragment,
                               uint32_t eofOffset) const;
+
+  enum class FragmentContext { Module, FunctionBody };
+
+  /// Builds the fragment's ParseTree in the requested context and attaches the
+  /// parsed representation. Returns false if the fragment is malformed.
+  bool buildParsedFragment(SyntaxFragment &fragment,
+                           SourceManager &sourceManager, FileID file,
+                           DiagnosticEngine &diagnostics,
+                           FragmentContext context);
 };
 
 } // namespace pllvm

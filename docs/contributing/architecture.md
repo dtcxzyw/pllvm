@@ -9,12 +9,12 @@ verifies it, and hands it to the clang driver for code generation and linking.
 ## Pipeline
 
 1. Lex the source into a tokenized buffer.
-2. Evaluate configuration predicates, validate both conditional branches, and
-   prune untaken branches.
-3. Expand hygienic macros over the token stream. Macro bodies are JIT-compiled
-   and executed.
-4. Parse the expanded token stream into a compact postorder parse tree for
-   module items, function signatures, blocks, and instructions.
+2. Parse the tokenized buffer into a compact postorder parse tree for module
+   items, function signatures, blocks, and instructions.
+3. Evaluate configuration predicates and prune `meta if` branches.
+4. Expand hygienic macros. Macro bodies are JIT-compiled and executed; the
+   syntax builder constructs ParseTree-backed fragments and the parser splices
+   them.
 5. Check the parse tree into SemIR: resolve names, check types, instantiate
    templates, evaluate constants, and monomorphize.
 6. Execute procedural macros and build the module through the builder.
@@ -112,12 +112,12 @@ library is involved.
 
 Hygienic macro bodies and procedural macros share the JIT executor. Quotes
 construct code fragments through the quote builder ABI. The macro path
-assembles a `SyntaxFragment` with `SyntaxBuilder::append`, applies hygiene and
-splice names, and emits its tokens into the expanded stream. The main parser
-parses that stream once, so quote expansion has no separate fragment parse and
-no `SyntaxBuilder::parse` step. Procedural macros run in their post-check phase
-and construct IR directly through the builder. The lowered module is verified
-after procedural macro execution.
+assembles a `SyntaxFragment` with `SyntaxBuilder`, builds its ParseTree-backed
+representation, applies hygiene and splice names, and carries the parsed
+fragment through `MacroInsertion`. The main parser splices the carried tree
+instead of reparsing generated syntax. Procedural macros run in their
+post-check phase and construct IR directly through the builder. The lowered
+module is verified after procedural macro execution.
 
 Every compilation unit owns one `LLVMContext` and one `Module`. Handles are
 compiler-owned and stable until the object is erased. Erasing an object
