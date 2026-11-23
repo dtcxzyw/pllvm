@@ -831,18 +831,13 @@ void ParserImpl::parseAttributeGroup() {
 void ParserImpl::parseMetadataItem() {
   TokenIndex start = Cursor.getIndex();
   TokenIndex end = findEndOfLine(start);
-  bool named = false;
-  for (uint32_t i = start.getRawEncoding(); i < end.getRawEncoding(); ++i) {
-    if (Tokens.getToken(TokenIndex(i)).Kind == TokenKind::Equal &&
-        Tokens.getToken(TokenIndex(i + 1)).Kind == TokenKind::Exclaim &&
-        Tokens.getToken(TokenIndex(i + 2)).Kind == TokenKind::LBrace) {
-      named = true;
-      break;
-    }
-  }
+  llvm::StringRef name = Tokens.getSpelling(start);
+  bool numeric = name.size() > 1 && llvm::all_of(name.drop_front(), [](char c) {
+                   return c >= '0' && c <= '9';
+                 });
   Cursor.advancePast(end);
-  addItem(named ? NodeKind::NamedMetadata : NodeKind::MetadataDefinition, start,
-          end);
+  addItem(numeric ? NodeKind::MetadataDefinition : NodeKind::NamedMetadata,
+          start, end);
 }
 
 void ParserImpl::parseGlobalItem() {
