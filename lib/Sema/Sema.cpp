@@ -6,6 +6,7 @@
 #include "pllvm/Meta/Interpreter.h"
 #include "pllvm/Meta/JIT.h"
 #include "pllvm/Meta/MetaPackage.h"
+#include "pllvm/Parse/ConstantSyntax.h"
 #include "pllvm/Parse/Parser.h"
 #include "pllvm/Support/Config.h"
 #include "pllvm/Support/Mangling.h"
@@ -835,6 +836,9 @@ struct Sema::Impl : codegen::CImportHooks, meta::InterpreterHost {
   semir::TypeId parseTypeAtom(Cursor &cursor, unsigned depth);
   semir::ConstantId parseConstant(semir::TypeId type, Cursor &cursor,
                                   unsigned depth = 0);
+  semir::ConstantId lowerConstant(const ConstantSyntax &syntax,
+                                  semir::TypeId type, unsigned depth);
+  semir::TypeId parseSyntaxType(const ConstantSyntax &syntax);
   std::pair<semir::TypeId, semir::ConstantId>
   parseTypedConstant(Cursor &cursor, unsigned depth = 0);
   semir::ValueId parseValue(semir::TypeId type, Cursor &cursor,
@@ -869,9 +873,6 @@ struct Sema::Impl : codegen::CImportHooks, meta::InterpreterHost {
                                          llvm::StringRef spelling);
   semir::ConstantId parseFloatConstant(semir::TypeId type,
                                        llvm::StringRef spelling);
-  std::pair<semir::TypeId, semir::ConstantId>
-  parseAggregateConstant(semir::TypeId expected, Cursor &cursor,
-                         unsigned depth);
   semir::Opcode parseOpcode(llvm::StringRef spelling) const;
   void prepareConstants();
   void prepareMetadata();
@@ -6376,50 +6377,132 @@ Sema::Impl::parseTypedConstant(Cursor &cursor, unsigned depth) {
   return {type, constant};
 }
 
-semir::ConstantId Sema::Impl::parseConstant(semir::TypeId type, Cursor &cursor,
+semir::TypeId Sema::Impl::parseSyntaxType(const ConstantSyntax &syntax) {
+  Cursor cursor(Parsed.Tokens, syntax.Begin, syntax.End);
+  return parseType(cursor);
+}
+
+semir::ConstantId Sema::Impl::lowerConstant(const ConstantSyntax &syntax,
+                                            semir::TypeId type,
                                             unsigned depth) {
   if (depth > 256) {
-    error(DiagnosticID::err_unsupported, cursor.getIndex(),
+    error(DiagnosticID::err_unsupported, syntax.Begin,
           {"constant nesting is too deep"});
     return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
   }
-  if (cursor.atEnd()) {
-    error(DiagnosticID::err_unexpected_eof, cursor.getIndex());
-    return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
+  DiagnosticToken = syntax.Begin;
+  if (syntax.isAggregate()) {
+    TokenKind opener = Parsed.Tokens.getToken(syntax.Begin).Kind;
+    bool packed = false;
+    if (opener == TokenKind::Less &&
+        syntax.Begin.getRawEncoding() + 1 <= syntax.End.getRawEncoding() &&
+        Parsed.Tokens.getToken(TokenIndex(syntax.Begin.getRawEncoding() + 1))
+                .Kind == TokenKind::LBrace) {
+      packed = true;
+      opener = TokenKind::LBrace;
+    }
+    llvm::SmallVector<semir::TypeId, 0> elementTypes;
+    if (Module.Types.get(type).Kind == semir::TypeKind::Array ||
+        Module.Types.get(type).Kind == semir::TypeKind::Vector) {
+      semir::TypeId element(Module.Types.get(type).Data0);
+      uint64_t count = Module.Types.get(type).Data1;
+      for (uint64_t i = 0; i != count; ++i)
+        elementTypes.push_back(element);
+    } else if (Module.Types.get(type).Kind == semir::TypeKind::Struct) {
+      const semir::Type &record = Module.Types.get(type);
+      llvm::ArrayRef<semir::TypeId> fields =
+          Module.Types.getTypeList(record.Data0, record.Data1);
+      elementTypes.append(fields.begin(), fields.end());
+    }
+    llvm::SmallVector<semir::ConstantId, 0> elements;
+    semir::TypeId lastType;
+    size_t index = 0;
+    for (const auto &child : syntax.Children) {
+      if (!child || child->isType()) {
+        if (child)
+          lastType = parseSyntaxType(*child);
+        continue;
+      }
+      semir::TypeId elementType = lastType;
+      if (!elementType.isValid())
+        elementType =
+            index < elementTypes.size() ? elementTypes[index] : Module.VoidType;
+      elements.push_back(lowerConstant(*child, elementType, depth + 1));
+      lastType = semir::TypeId();
+      ++index;
+    }
+    semir::TypeId resultType = type;
+    if (Module.Types.get(type).Kind != semir::TypeKind::Array &&
+        Module.Types.get(type).Kind != semir::TypeKind::Vector &&
+        Module.Types.get(type).Kind != semir::TypeKind::Struct) {
+      if (opener == TokenKind::LBracket) {
+        semir::TypeId element = elements.empty()
+                                    ? Module.Types.addInteger(32)
+                                    : Module.Constants.get(elements[0]).Type;
+        resultType = Module.Types.addArray(element, elements.size());
+      } else if (opener == TokenKind::LBrace) {
+        llvm::SmallVector<semir::TypeId, 0> fields;
+        for (semir::ConstantId element : elements)
+          fields.push_back(Module.Constants.get(element).Type);
+        resultType = Module.Types.addStruct(fields, packed, semir::NameId());
+      } else {
+        semir::TypeId element = elements.empty()
+                                    ? Module.Types.addInteger(32)
+                                    : Module.Constants.get(elements[0]).Type;
+        resultType = Module.Types.addVector(element, elements.size(), false);
+      }
+    }
+    semir::ConstantKind kind =
+        opener == TokenKind::LBrace ? semir::ConstantKind::Struct
+        : opener == TokenKind::Less ? semir::ConstantKind::Vector
+                                    : semir::ConstantKind::Array;
+    if (Module.Types.get(resultType).Kind == semir::TypeKind::Vector)
+      kind = semir::ConstantKind::Vector;
+    return Module.Constants.addAggregate(kind, resultType, elements);
+  }
+  if (syntax.isExpression()) {
+    semir::Opcode opcode = parseOpcode(syntax.Opcode);
+    llvm::SmallVector<semir::ConstantId, 0> operands;
+    semir::TypeId lastType;
+    for (const auto &child : syntax.Children) {
+      if (!child || child->isType()) {
+        if (child)
+          lastType = parseSyntaxType(*child);
+        continue;
+      }
+      semir::TypeId operandType =
+          lastType.isValid() ? lastType : Module.VoidType;
+      operands.push_back(lowerConstant(*child, operandType, depth + 1));
+      lastType = semir::TypeId();
+    }
+    return Module.Constants.addExpr(type, static_cast<unsigned>(opcode),
+                                    operands);
   }
 
-  TokenIndex start = cursor.getIndex();
-  DiagnosticToken = start;
-  if (cursor.at(TokenKind::MetaName)) {
-    std::string name = stripSigil(cursor.spelling());
-    cursor.advance();
+  TokenIndex start = syntax.Begin;
+  TokenKind kind = Parsed.Tokens.getToken(start).Kind;
+  if (kind == TokenKind::MetaName) {
+    std::string name = stripSigil(Parsed.Tokens.getSpelling(start));
     if (auto value = getConstValue(name))
       return *value;
     error(DiagnosticID::err_unknown_symbol, start, {name});
     return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
   }
-  if (cursor.at(TokenKind::Integer) || cursor.at(TokenKind::Minus) ||
-      cursor.at(TokenKind::Plus)) {
-    std::string spelling = cursor.spelling().str();
-    if (cursor.at(TokenKind::Minus) || cursor.at(TokenKind::Plus)) {
-      cursor.advance();
-      spelling += cursor.spelling().str();
-      cursor.advance();
-    } else {
-      cursor.advance();
-    }
+  if (kind == TokenKind::Minus || kind == TokenKind::Plus ||
+      kind == TokenKind::Integer) {
+    std::string spelling;
+    for (uint32_t i = start.getRawEncoding(); i <= syntax.End.getRawEncoding();
+         ++i)
+      spelling += Parsed.Tokens.getSpelling(TokenIndex(i)).str();
     if (Module.Types.get(type).Kind == semir::TypeKind::Float)
       return parseFloatConstant(type, spelling);
     return parseIntegerConstant(type, spelling);
   }
-  if (cursor.at(TokenKind::Float)) {
-    std::string spelling = cursor.spelling().str();
-    cursor.advance();
-    return parseFloatConstant(type, spelling);
+  if (kind == TokenKind::Float) {
+    return parseFloatConstant(type, Parsed.Tokens.getSpelling(start));
   }
-  if (cursor.at(TokenKind::CString) || cursor.at(TokenKind::String)) {
-    std::string value = unquote(cursor.spelling());
-    cursor.advance();
+  if (kind == TokenKind::CString || kind == TokenKind::String) {
+    std::string value = unquote(Parsed.Tokens.getSpelling(start));
     semir::TypeId stringType = type;
     if (Module.Types.get(type).Kind != semir::TypeKind::Array) {
       semir::TypeId i8 = Module.Types.addInteger(8);
@@ -6427,34 +6510,8 @@ semir::ConstantId Sema::Impl::parseConstant(semir::TypeId type, Cursor &cursor,
     }
     return Module.Constants.addString(stringType, value);
   }
-  if (cursor.atKeyword("zeroinitializer")) {
-    cursor.advance();
-    return Module.Constants.addSimple(semir::ConstantKind::Zero, type);
-  }
-  if (cursor.atKeyword("undef")) {
-    cursor.advance();
-    return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
-  }
-  if (cursor.atKeyword("poison")) {
-    cursor.advance();
-    return Module.Constants.addSimple(semir::ConstantKind::Poison, type);
-  }
-  if (cursor.atKeyword("null")) {
-    cursor.advance();
-    return Module.Constants.addSimple(semir::ConstantKind::Null, type);
-  }
-  if (cursor.atKeyword("true") || cursor.atKeyword("false")) {
-    bool value = cursor.atKeyword("true");
-    cursor.advance();
-    llvm::APInt intValue(Module.Types.get(type).Kind == semir::TypeKind::Integer
-                             ? Module.Types.get(type).Data0
-                             : 1,
-                         value ? 1 : 0);
-    return Module.Constants.addInteger(type, intValue);
-  }
-  if (cursor.at(TokenKind::GlobalName)) {
-    std::string name = stripSigil(cursor.spelling());
-    cursor.advance();
+  if (kind == TokenKind::GlobalName) {
+    std::string name = stripSigil(Parsed.Tokens.getSpelling(start));
     auto fit = FunctionNames.find(name);
     if (fit != FunctionNames.end())
       return Module.Constants.addFunction(type, fit->second);
@@ -6464,9 +6521,26 @@ semir::ConstantId Sema::Impl::parseConstant(semir::TypeId type, Cursor &cursor,
     error(DiagnosticID::err_unknown_symbol, start, {name});
     return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
   }
-  if (cursor.atKeyword("blockaddress")) {
+  llvm::StringRef spelling = Parsed.Tokens.getSpelling(start);
+  if (spelling == "zeroinitializer")
+    return Module.Constants.addSimple(semir::ConstantKind::Zero, type);
+  if (spelling == "undef")
+    return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
+  if (spelling == "poison")
+    return Module.Constants.addSimple(semir::ConstantKind::Poison, type);
+  if (spelling == "null")
+    return Module.Constants.addSimple(semir::ConstantKind::Null, type);
+  if (spelling == "true" || spelling == "false") {
+    llvm::APInt value(Module.Types.get(type).Kind == semir::TypeKind::Integer
+                          ? Module.Types.get(type).Data0
+                          : 1,
+                      spelling == "true" ? 1 : 0);
+    return Module.Constants.addInteger(type, value);
+  }
+  if (spelling == "blockaddress") {
+    Cursor cursor(Parsed.Tokens, syntax.Begin, syntax.End);
     cursor.advance();
-    expect(cursor, TokenKind::LParen, "(");
+    cursor.consume(TokenKind::LParen);
     std::string functionName;
     if (cursor.at(TokenKind::GlobalName)) {
       functionName = stripSigil(cursor.spelling());
@@ -6478,153 +6552,33 @@ semir::ConstantId Sema::Impl::parseConstant(semir::TypeId type, Cursor &cursor,
       blockName = stripSigil(cursor.spelling());
       cursor.advance();
     }
-    expect(cursor, TokenKind::RParen, ")");
-    semir::Constant constant;
-    constant.Kind = semir::ConstantKind::BlockAddress;
-    constant.Type = type;
-    constant.Data0 = Module.Names.add(functionName).getRawEncoding();
-    constant.Data1 = Module.Names.add(blockName).getRawEncoding();
-    uint32_t id = static_cast<uint32_t>(Module.Constants.size());
-    (void)id;
-    // ConstantStore has no dedicated blockaddress constructor; use Expr with
-    // the reserved opcode 0 and encoded names.
-    llvm::SmallVector<semir::ConstantId, 0> none;
-    semir::ConstantId result = Module.Constants.addExpr(type, 0, none);
+    semir::ConstantId result =
+        Module.Constants.addExpr(type, 0, llvm::ArrayRef<semir::ConstantId>());
     semir::Constant &stored = Module.Constants.get(result);
     stored.Kind = semir::ConstantKind::BlockAddress;
-    stored.Data0 = constant.Data0;
-    stored.Data1 = constant.Data1;
+    stored.Data0 = Module.Names.add(functionName).getRawEncoding();
+    stored.Data1 = Module.Names.add(blockName).getRawEncoding();
     return result;
   }
-  if (cursor.at(TokenKind::LBracket) || cursor.at(TokenKind::LBrace) ||
-      cursor.at(TokenKind::Less)) {
-    return parseAggregateConstant(type, cursor, depth).second;
-  }
-  if (cursor.at(TokenKind::Identifier)) {
-    // Constant expressions: opcode ( operands ).
-    semir::Opcode opcode = parseOpcode(cursor.spelling());
-    if (opcode != semir::Opcode::Unreachable ||
-        cursor.spelling() == "unreachable") {
-      std::string name = cursor.spelling().str();
-      cursor.advance();
-      if (cursor.consume(TokenKind::LParen)) {
-        llvm::SmallVector<semir::ConstantId, 0> operands;
-        while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
-          semir::TypeId operandType = parseType(cursor, depth + 1);
-          operands.push_back(parseConstant(operandType, cursor, depth + 1));
-          if (!cursor.consume(TokenKind::Comma))
-            break;
-        }
-        expect(cursor, TokenKind::RParen, ")");
-        return Module.Constants.addExpr(type, static_cast<unsigned>(opcode),
-                                        operands);
-      }
-      error(DiagnosticID::err_invalid_constant, start,
-            {"unknown constant '" + name + "'"});
-      return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
-    }
-  }
-
   error(DiagnosticID::err_invalid_constant, start,
-        {"unexpected token '" + cursor.spelling().str() + "'"});
-  cursor.advance();
+        {"unexpected token '" + spelling.str() + "'"});
   return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
 }
 
-std::pair<semir::TypeId, semir::ConstantId>
-Sema::Impl::parseAggregateConstant(semir::TypeId expected, Cursor &cursor,
-                                   unsigned depth) {
-  TokenKind opener = cursor.peek().Kind;
-  TokenKind closer = opener == TokenKind::LBracket ? TokenKind::RBracket
-                     : opener == TokenKind::LBrace ? TokenKind::RBrace
-                                                   : TokenKind::Greater;
-  bool packed = false;
-  if (opener == TokenKind::Less && cursor.peek(1).Kind == TokenKind::LBrace) {
-    packed = true;
-    cursor.advance(2);
-    opener = TokenKind::LBrace;
-    closer = TokenKind::RBrace;
-  } else {
+semir::ConstantId Sema::Impl::parseConstant(semir::TypeId type, Cursor &cursor,
+                                            unsigned depth) {
+  TokenIndex next;
+  auto syntax = parseConstantSyntax(Parsed.Tokens, cursor.getIndex(),
+                                    cursor.getEnd(), next);
+  if (!syntax) {
+    error(DiagnosticID::err_invalid_constant, cursor.getIndex(),
+          {"unexpected token '" + cursor.spelling().str() + "'"});
     cursor.advance();
+    return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
   }
-  (void)packed;
-
-  llvm::SmallVector<semir::TypeId, 0> elementTypes;
-  if (Module.Types.get(expected).Kind == semir::TypeKind::Array ||
-      Module.Types.get(expected).Kind == semir::TypeKind::Vector) {
-    semir::TypeId element(Module.Types.get(expected).Data0);
-    uint64_t count = Module.Types.get(expected).Data1;
-    for (uint64_t i = 0; i != count; ++i)
-      elementTypes.push_back(element);
-  } else if (Module.Types.get(expected).Kind == semir::TypeKind::Struct) {
-    const semir::Type &record = Module.Types.get(expected);
-    llvm::ArrayRef<semir::TypeId> fields =
-        Module.Types.getTypeList(record.Data0, record.Data1);
-    elementTypes.append(fields.begin(), fields.end());
-  }
-
-  llvm::SmallVector<semir::ConstantId, 0> elements;
-  size_t index = 0;
-  while (!cursor.atEnd() && !cursor.at(closer)) {
-    semir::TypeId elementType;
-    semir::ConstantId element;
-    if (isTypeStart(cursor.peek()) && !cursor.at(TokenKind::CString)) {
-      auto typed = parseTypedConstant(cursor, depth + 1);
-      elementType = typed.first;
-      element = typed.second;
-    } else {
-      elementType =
-          index < elementTypes.size() ? elementTypes[index] : Module.VoidType;
-      element = parseConstant(elementType, cursor, depth + 1);
-    }
-    if (elementType.isValid())
-      elements.push_back(element);
-    ++index;
-    if (!cursor.consume(TokenKind::Comma))
-      break;
-  }
-  expect(cursor, closer,
-         closer == TokenKind::RBracket ? "]"
-         : closer == TokenKind::RBrace ? "}"
-                                       : ">");
-  if (packed)
-    expect(cursor, TokenKind::Greater, ">");
-
-  semir::TypeId resultType = expected;
-  if (Module.Types.get(expected).Kind != semir::TypeKind::Array &&
-      Module.Types.get(expected).Kind != semir::TypeKind::Vector &&
-      Module.Types.get(expected).Kind != semir::TypeKind::Struct) {
-    if (opener == TokenKind::LBracket) {
-      semir::TypeId element =
-          elements.empty()
-              ? Module.VoidType
-              : semir::TypeId(
-                    Module.Types.get(Module.Constants.get(elements[0]).Type)
-                        .Data0);
-      if (!element.isValid() || element.getRawEncoding() == 0)
-        element = Module.Types.addInteger(32);
-      resultType = Module.Types.addArray(element, elements.size());
-    } else if (opener == TokenKind::LBrace) {
-      llvm::SmallVector<semir::TypeId, 0> fields;
-      for (semir::ConstantId element : elements)
-        fields.push_back(Module.Constants.get(element).Type);
-      resultType = Module.Types.addStruct(fields, packed, semir::NameId());
-    } else {
-      semir::TypeId element = elements.empty()
-                                  ? Module.Types.addInteger(32)
-                                  : Module.Constants.get(elements[0]).Type;
-      resultType = Module.Types.addVector(element, elements.size(), false);
-    }
-  }
-
-  semir::ConstantKind kind =
-      opener == TokenKind::LBrace ? semir::ConstantKind::Struct
-      : opener == TokenKind::Less ? semir::ConstantKind::Vector
-                                  : semir::ConstantKind::Array;
-  if (Module.Types.get(resultType).Kind == semir::TypeKind::Vector)
-    kind = semir::ConstantKind::Vector;
-  return {resultType,
-          Module.Constants.addAggregate(kind, resultType, elements)};
+  semir::ConstantId result = lowerConstant(*syntax, type, depth);
+  cursor.advanceTo(next);
+  return result;
 }
 
 semir::ValueId Sema::Impl::makeConstantValue(semir::TypeId type,
@@ -6673,33 +6627,38 @@ semir::ValueId Sema::Impl::lookupGlobal(llvm::StringRef name, TokenIndex index,
 
 semir::ValueId Sema::Impl::parseValue(semir::TypeId type, Cursor &cursor,
                                       unsigned depth) {
-  if (cursor.atEnd()) {
+  TokenIndex next;
+  auto syntax =
+      parseValueSyntax(Parsed.Tokens, cursor.getIndex(), cursor.getEnd(), next);
+  if (!syntax) {
     error(DiagnosticID::err_unexpected_eof, cursor.getIndex());
     return makeConstantValue(
         type, Module.Constants.addSimple(semir::ConstantKind::Undef, type));
   }
-  TokenIndex start = cursor.getIndex();
-  if (cursor.at(TokenKind::MetaName)) {
-    std::string name = stripSigil(cursor.spelling());
-    cursor.advance();
+  TokenIndex start = syntax->Begin;
+  TokenKind kind = Parsed.Tokens.getToken(start).Kind;
+  semir::ValueId result;
+  if (syntax->isLeaf() && kind == TokenKind::LocalName) {
+    result =
+        lookupValue(stripSigil(Parsed.Tokens.getSpelling(start)), start, type);
+  } else if (syntax->isLeaf() && kind == TokenKind::GlobalName) {
+    result =
+        lookupGlobal(stripSigil(Parsed.Tokens.getSpelling(start)), start, type);
+  } else if (syntax->isLeaf() && kind == TokenKind::MetaName) {
+    std::string name = stripSigil(Parsed.Tokens.getSpelling(start));
     if (auto value = getConstValue(name))
-      return makeConstantValue(type, *value);
-    error(DiagnosticID::err_unknown_symbol, start, {name});
-    return makeConstantValue(
-        type, Module.Constants.addSimple(semir::ConstantKind::Undef, type));
+      result = makeConstantValue(type, *value);
+    else {
+      error(DiagnosticID::err_unknown_symbol, start, {name});
+      result = makeConstantValue(
+          type, Module.Constants.addSimple(semir::ConstantKind::Undef, type));
+    }
+  } else {
+    semir::ConstantId constant = lowerConstant(*syntax, type, depth);
+    result = makeConstantValue(Module.Constants.get(constant).Type, constant);
   }
-  if (cursor.at(TokenKind::LocalName)) {
-    std::string name = stripSigil(cursor.spelling());
-    cursor.advance();
-    return lookupValue(name, start, type);
-  }
-  if (cursor.at(TokenKind::GlobalName)) {
-    std::string name = stripSigil(cursor.spelling());
-    cursor.advance();
-    return lookupGlobal(name, start, type);
-  }
-  semir::ConstantId constant = parseConstant(type, cursor, depth);
-  return makeConstantValue(Module.Constants.get(constant).Type, constant);
+  cursor.advanceTo(next);
+  return result;
 }
 
 std::pair<semir::TypeId, semir::ValueId>

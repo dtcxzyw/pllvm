@@ -8,6 +8,7 @@ add_executable(pllvmUnitTests
   Parse/LexerTest.cpp
   Parse/MacrosTest.cpp
   Parse/ParserTest.cpp
+  Parse/ConstantSyntaxTest.cpp
   Parse/SyntaxBuilderTest.cpp
   SemIR/SemIRTest.cpp
   Driver/OptionsTest.cpp
