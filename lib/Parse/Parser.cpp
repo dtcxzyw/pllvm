@@ -3,6 +3,7 @@
 
 #include "pllvm/Parse/Lexer.h"
 #include "pllvm/Syntax/Attributes.h"
+#include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/StringSwitch.h"
 
 #include <algorithm>
@@ -149,6 +150,8 @@ private:
   ParseTree Tree;
   llvm::SmallVector<NodeId, 0> Items;
   llvm::DenseMap<uint32_t, const MacroInsertion *> Insertions;
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 8> LastTypeRanges;
+  llvm::StringSet<> TypeNames;
 };
 
 bool ParserImpl::atItemStart(TokenIndex index) const {
@@ -246,6 +249,7 @@ void ParserImpl::diagnoseRejected(TokenIndex index) {
 
 void ParserImpl::parseTypeDefinition() {
   TokenIndex start = Cursor.getIndex();
+  TypeNames.insert(Tokens.getSpelling(start).drop_front());
   Cursor.advance();
   if (!Cursor.consume(TokenKind::Equal)) {
     diagnoseExpected("=");
@@ -380,13 +384,16 @@ void ParserImpl::parseFunctionHeaderNodes(TokenIndex start,
 }
 
 void ParserImpl::parseInstructionTypes(TokenIndex start, TokenIndex end) {
+  LastTypeRanges.clear();
   TokenCursor scan(Tokens);
   scan.advanceTo(start);
   while (!scan.isAtEnd() &&
          scan.getIndex().getRawEncoding() <= end.getRawEncoding()) {
     TokenKind kind = scan.peek().Kind;
-    if (kind == TokenKind::LocalName || kind == TokenKind::MetaName ||
-        !isTypeKeywordToken(scan.getIndex()) ||
+    bool knownNamedType = kind == TokenKind::LocalName &&
+                          TypeNames.contains(scan.spelling().drop_front());
+    if ((kind == TokenKind::LocalName && !knownNamedType) ||
+        kind == TokenKind::MetaName || !isTypeKeywordToken(scan.getIndex()) ||
         Tokens.getSpelling(scan.getIndex()) == "label") {
       scan.advance();
       continue;
@@ -394,10 +401,13 @@ void ParserImpl::parseInstructionTypes(TokenIndex start, TokenIndex end) {
     TokenIndex typeStart = scan.getIndex();
     Cursor.advanceTo(typeStart);
     parseTypeNode(TokenIndex(end.getRawEncoding() + 1));
-    if (Cursor.getIndex().getRawEncoding() <= typeStart.getRawEncoding())
+    if (Cursor.getIndex().getRawEncoding() <= typeStart.getRawEncoding()) {
       scan.advance();
-    else
+    } else {
+      LastTypeRanges.push_back(
+          {typeStart, TokenIndex(Cursor.getIndex().getRawEncoding() - 1)});
       scan.advanceTo(Cursor.getIndex());
+    }
   }
 }
 
@@ -515,9 +525,23 @@ void ParserImpl::parseInstructionOperands(TokenIndex start, TokenIndex end) {
                    static_cast<uint32_t>(Tree.size()));
     Tree.addNode(NodeKind::Operand, begin, finish, operandFirst);
   };
+  auto afterType = [&]() {
+    for (const auto &range : LastTypeRanges)
+      if (range.second.getRawEncoding() + 1 == scan.getIndex().getRawEncoding())
+        return true;
+    return false;
+  };
+  auto inTypeRange = [&](TokenIndex index) {
+    for (const auto &range : LastTypeRanges)
+      if (index.getRawEncoding() >= range.first.getRawEncoding() &&
+          index.getRawEncoding() <= range.second.getRawEncoding())
+        return true;
+    return false;
+  };
   while (!scan.isAtEnd() &&
          scan.getIndex().getRawEncoding() <= end.getRawEncoding()) {
     TokenKind kind = scan.peek().Kind;
+    bool followsType = afterType();
     if (kind == TokenKind::LocalName &&
         scan.getIndex().getRawEncoding() + 1 <= end.getRawEncoding() &&
         Tokens.getToken(TokenIndex(scan.getIndex().getRawEncoding() + 1))
@@ -599,9 +623,82 @@ void ParserImpl::parseInstructionOperands(TokenIndex start, TokenIndex end) {
       scan.advance();
       continue;
     }
+    if (followsType && opcodeName != "phi" &&
+        (kind == TokenKind::LBrace || kind == TokenKind::LBracket ||
+         kind == TokenKind::Less)) {
+      TokenIndex open = scan.getIndex();
+      TokenKind closer = kind == TokenKind::LBrace     ? TokenKind::RBrace
+                         : kind == TokenKind::LBracket ? TokenKind::RBracket
+                                                       : TokenKind::Greater;
+      unsigned depth = 0;
+      TokenIndex close = open;
+      while (!scan.isAtEnd() &&
+             scan.getIndex().getRawEncoding() <= end.getRawEncoding()) {
+        TokenKind current = scan.peek().Kind;
+        if (current == kind)
+          ++depth;
+        else if (current == closer) {
+          if (--depth == 0) {
+            close = scan.getIndex();
+            break;
+          }
+        }
+        scan.advance();
+      }
+      addOperand(open, close, true);
+      scan.advance();
+      continue;
+    }
+    if (followsType && kind == TokenKind::Identifier) {
+      llvm::StringRef name = scan.spelling();
+      bool constantExpression =
+          llvm::StringSwitch<bool>(name)
+              .Cases({"getelementptr", "bitcast", "ptrtoint", "inttoptr", "add",
+                      "sub", "mul", "icmp", "fcmp", "select", "extractvalue",
+                      "insertvalue", "shufflevector", "blockaddress"},
+                     true)
+              .Default(false);
+      bool simpleConstant = llvm::StringSwitch<bool>(name)
+                                .Cases({"zeroinitializer", "undef", "poison",
+                                        "null", "true", "false"},
+                                       true)
+                                .Default(false);
+      if (simpleConstant) {
+        addOperand(scan.getIndex(), scan.getIndex(), true);
+        scan.advance();
+        continue;
+      }
+      if (constantExpression &&
+          scan.getIndex().getRawEncoding() + 1 <= end.getRawEncoding() &&
+          Tokens.getToken(TokenIndex(scan.getIndex().getRawEncoding() + 1))
+                  .Kind == TokenKind::LParen) {
+        TokenIndex open = scan.getIndex();
+        unsigned depth = 0;
+        TokenIndex close = open;
+        while (!scan.isAtEnd() &&
+               scan.getIndex().getRawEncoding() <= end.getRawEncoding()) {
+          if (scan.at(TokenKind::LParen))
+            ++depth;
+          else if (scan.at(TokenKind::RParen)) {
+            if (--depth == 0) {
+              close = scan.getIndex();
+              break;
+            }
+          }
+          scan.advance();
+        }
+        addOperand(open, close, true);
+        scan.advance();
+        continue;
+      }
+    }
     if (kind == TokenKind::LocalName || kind == TokenKind::GlobalName ||
         kind == TokenKind::Integer || kind == TokenKind::Float ||
         kind == TokenKind::String || kind == TokenKind::CString) {
+      if (inTypeRange(scan.getIndex())) {
+        scan.advance();
+        continue;
+      }
       bool literal = kind == TokenKind::Integer || kind == TokenKind::Float ||
                      kind == TokenKind::String || kind == TokenKind::CString;
       addOperand(scan.getIndex(), scan.getIndex(), literal);
