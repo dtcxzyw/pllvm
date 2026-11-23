@@ -1,0 +1,18 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: does not have terminator
+
+proc_macro define void @bad(symbol $name) {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type(i32, [], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  ret void
+}
+
+@bad!(symbol @broken)
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

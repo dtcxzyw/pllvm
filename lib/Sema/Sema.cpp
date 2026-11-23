@@ -1083,6 +1083,22 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::StringMap<ProcValue> ProcValueHandles;
   semir::BlockId ActiveProcBlock;
   TokenIndex ActiveProcInvocation;
+  struct PendingProcMacro {
+    std::string Name;
+    TokenIndex Begin;
+    TokenIndex End;
+    semir::BlockId Block;
+    TokenIndex Location;
+    size_t InsertIndex = 0;
+  };
+  struct PendingBlockCheck {
+    semir::BlockId Block;
+    NodeId Node;
+  };
+  llvm::SmallVector<PendingProcMacro, 0> PendingProcMacros;
+  llvm::SmallVector<PendingBlockCheck, 0> PendingBlockChecks;
+  bool RanProcMacro = false;
+  TokenIndex LastProcMacroLocation;
 
   struct CompileTimeRuntime : meta::Runtime {
     Impl &Self;
@@ -1994,8 +2010,41 @@ void Sema::Impl::run() {
     NamedValues.swap(savedValues);
     NamedBlocks.swap(savedBlocks);
   }
+
+  llvm::DenseMap<uint32_t, size_t> generatedBefore;
+  for (const PendingProcMacro &pending : PendingProcMacros) {
+    semir::Block &block = Module.Blocks.get(pending.Block);
+    size_t before = block.Insts.size();
+    Cursor invocation(this->syntax().Tokens, pending.Begin, pending.End);
+    invocation.advance(2);
+    executeProcMacro(pending.Name, invocation, pending.Block, pending.Location);
+    size_t after = block.Insts.size();
+    size_t &generated = generatedBefore[pending.Block.getRawEncoding()];
+    size_t effective = pending.InsertIndex + generated;
+    if (after > before && effective <= before)
+      std::rotate(block.Insts.begin() + effective, block.Insts.begin() + before,
+                  block.Insts.begin() + after);
+    generated += after - before;
+  }
+  for (const PendingBlockCheck &check : PendingBlockChecks) {
+    const semir::Block &block = Module.Blocks.get(check.Block);
+    bool hasTerminator = false;
+    for (size_t i = 0; i != block.Insts.size(); ++i) {
+      if (!semir::isTerminator(Module.Insts.get(block.Insts[i]).Kind))
+        continue;
+      hasTerminator = true;
+      if (i + 1 != block.Insts.size())
+        error(DiagnosticID::err_terminator_not_last, check.Node);
+      break;
+    }
+    if (!hasTerminator)
+      error(DiagnosticID::err_expected_terminator, check.Node,
+            {Module.Names.get(block.Name).str()});
+  }
   createCExportWrappers();
   resolveDeferredFunctions();
+  if (RanProcMacro && !Diagnostics.hasErrors())
+    (void)evalProcCallValues("@pllvm.verify_module", {}, LastProcMacroLocation);
 
   // Named module asm items are kept as source-order strings for lowering.
   for (NodeId item : Parsed.Items) {
@@ -9856,6 +9905,8 @@ void Sema::Impl::executeProcMacro(llvm::StringRef name, Cursor &invocation,
   function.BodyClose = definition.BodyClose;
   function.ReturnKind = meta::ValueKind::Void;
 
+  RanProcMacro = true;
+  LastProcMacroLocation = location;
   semir::BlockId savedBlock = ActiveProcBlock;
   TokenIndex savedInvocation = ActiveProcInvocation;
   ActiveProcBlock = currentBlock;
@@ -12213,6 +12264,7 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &info) {
       continue;
     semir::BlockId block = blockIt->second;
     bool sawTerminator = false;
+    bool hasPendingProcMacro = false;
     for (NodeId instruction : this->syntax().Tree.children(child)) {
       if (!isInstructionEnabled(instruction))
         continue;
@@ -12237,20 +12289,25 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &info) {
         Cursor invocation(this->syntax().Tokens, instructionStart,
                           this->syntax().Tree.getEndTokenIndex(instruction));
         std::string macroName = stripSigil(invocation.spelling());
-        invocation.advance(2);
-        executeProcMacro(macroName, invocation, block, instructionStart);
-        const semir::Block &generated = Module.Blocks.get(block);
-        if (!generated.Insts.empty() &&
-            semir::isTerminator(Module.Insts.get(generated.Insts.back()).Kind))
-          sawTerminator = true;
+        PendingProcMacro pending;
+        pending.Name = std::move(macroName);
+        pending.Begin = instructionStart;
+        pending.End = this->syntax().Tree.getEndTokenIndex(instruction);
+        pending.Block = block;
+        pending.Location = instructionStart;
+        pending.InsertIndex = Module.Blocks.get(block).Insts.size();
+        PendingProcMacros.push_back(std::move(pending));
+        hasPendingProcMacro = true;
         continue;
       }
       parseInstruction(instruction, info, block);
       if (isTerminatorNode(instruction))
         sawTerminator = true;
     }
-    if (!sawTerminator) {
+    if (!sawTerminator && !hasPendingProcMacro) {
       error(DiagnosticID::err_expected_terminator, child, {label});
+    } else if (hasPendingProcMacro) {
+      PendingBlockChecks.push_back({block, child});
     }
   }
 }
