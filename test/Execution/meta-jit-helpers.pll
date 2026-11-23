@@ -1,0 +1,41 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; CHECK: define i32 @main()
+
+meta define i64 @factorial(i64 %n) {
+entry:
+  %base = icmp sle i64 %n, 1
+  br i1 %base, label %done, label %recurse
+recurse:
+  %next = sub i64 %n, 1
+  %sub = call i64 @factorial(i64 %next)
+  %result = mul i64 %n, %sub
+  ret i64 %result
+done:
+  ret i64 1
+}
+
+meta define i64 @sum(i64 %a, i64 %b) {
+entry:
+  %r = add i64 %a, %b
+  ret i64 %r
+}
+
+meta define i64 @helper(i64 %x) {
+entry:
+  %r = call i64 @sum(i64 %x, i64 2)
+  %f = call i64 @factorial(i64 %r)
+  ret i64 %f
+}
+
+const $F = i64 @helper(3)
+const $G = i64 @factorial(5)
+static_assert $F == 120, "jit helper and recursion"
+static_assert $G == 120, "jit recursion"
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

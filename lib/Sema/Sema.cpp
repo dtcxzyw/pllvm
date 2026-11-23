@@ -10135,292 +10135,351 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
   std::unique_ptr<meta::JIT> jit = std::move(*jitOrErr);
   builder::Builder builder(jit->getContext(), "pllvm-meta");
   builder::Handle i64 = builder.integerType(64);
-  llvm::SmallVector<builder::Handle, 4> parameterTypes(arguments.size(), i64);
-  builder::Handle functionType = builder.functionType(i64, parameterTypes);
-  builder::Handle function = builder.function(functionType, definition.Name);
-  builder::Handle block = builder.block(function, "entry");
-  if (i64 == builder::InvalidHandle || function == builder::InvalidHandle ||
-      block == builder::InvalidHandle)
+  if (i64 == builder::InvalidHandle)
     return std::nullopt;
 
-  llvm::StringMap<builder::Handle> values;
-  auto parameters = meta::parseParameters(
-      *definition.Tokens, definition.ParamsBegin, definition.ParamsEnd, false);
-  if (!parameters || parameters->size() != arguments.size())
-    return std::nullopt;
-  for (size_t i = 0; i != arguments.size(); ++i) {
-    builder::Handle parameter =
-        builder.parameter(block, i64, (*parameters)[i].Name);
-    if (parameter == builder::InvalidHandle)
-      return std::nullopt;
-    builder::Handle constant = builder.constantInteger(i64, arguments[i]);
-    if (constant == builder::InvalidHandle)
-      return std::nullopt;
-    values[(*parameters)[i].Name] = parameter;
-  }
+  llvm::StringMap<builder::Handle> functionHandles;
+  llvm::StringSet<> compiling;
 
-  Cursor body(*definition.Tokens,
-              TokenIndex(definition.BodyOpen.getRawEncoding() + 1),
-              definition.BodyClose);
-  llvm::StringMap<builder::Handle> blocks;
-  blocks["entry"] = block;
-  {
-    Cursor scan(*definition.Tokens,
-                TokenIndex(definition.BodyOpen.getRawEncoding() + 1),
-                definition.BodyClose);
-    while (!scan.atEnd()) {
-      if (scan.at(TokenKind::Identifier) &&
-          scan.peek(1).Kind == TokenKind::Colon) {
-        std::string label = scan.spelling().str();
-        scan.advance(2);
-        if (!blocks.count(label)) {
-          builder::Handle labelBlock = builder.block(function, label);
-          if (labelBlock == builder::InvalidHandle)
-            return std::nullopt;
-          blocks[label] = labelBlock;
+  std::function<builder::Handle(const MetaFunctionDef &)> compileFunction;
+  compileFunction = [&](const MetaFunctionDef &def) -> builder::Handle {
+    auto existing = functionHandles.find(def.Name);
+    if (existing != functionHandles.end())
+      return existing->second;
+    if (!compiling.insert(def.Name).second)
+      return builder::InvalidHandle;
+    auto parameters = meta::parseParameters(*def.Tokens, def.ParamsBegin,
+                                            def.ParamsEnd, false);
+    if (!parameters) {
+      compiling.erase(def.Name);
+      return builder::InvalidHandle;
+    }
+    llvm::SmallVector<builder::Handle, 4> parameterTypes(parameters->size(),
+                                                         i64);
+    builder::Handle functionType = builder.functionType(i64, parameterTypes);
+    builder::Handle function = builder.function(functionType, def.Name);
+    if (functionType == builder::InvalidHandle ||
+        function == builder::InvalidHandle) {
+      compiling.erase(def.Name);
+      return builder::InvalidHandle;
+    }
+    functionHandles[def.Name] = function;
+    builder::Handle entry = builder.block(function, "entry");
+    if (entry == builder::InvalidHandle) {
+      compiling.erase(def.Name);
+      return builder::InvalidHandle;
+    }
+
+    llvm::StringMap<builder::Handle> values;
+    for (size_t i = 0; i != parameters->size(); ++i) {
+      builder::Handle parameter =
+          builder.parameter(entry, i64, (*parameters)[i].Name);
+      if (parameter == builder::InvalidHandle) {
+        compiling.erase(def.Name);
+        return builder::InvalidHandle;
+      }
+      values[(*parameters)[i].Name] = parameter;
+    }
+
+    llvm::StringMap<builder::Handle> blocks;
+    blocks["entry"] = entry;
+    {
+      Cursor scan(*def.Tokens, TokenIndex(def.BodyOpen.getRawEncoding() + 1),
+                  def.BodyClose);
+      while (!scan.atEnd()) {
+        if (scan.at(TokenKind::Identifier) &&
+            scan.peek(1).Kind == TokenKind::Colon) {
+          std::string label = scan.spelling().str();
+          scan.advance(2);
+          if (!blocks.count(label)) {
+            builder::Handle labelBlock = builder.block(function, label);
+            if (labelBlock == builder::InvalidHandle) {
+              compiling.erase(def.Name);
+              return builder::InvalidHandle;
+            }
+            blocks[label] = labelBlock;
+          }
+          continue;
         }
+        scan.advance();
+      }
+    }
+
+    builder::Handle current = entry;
+    auto operand = [&](Cursor &cursor) -> std::optional<builder::Handle> {
+      bool negative = cursor.at(TokenKind::Minus);
+      if (negative)
+        cursor.advance();
+      if (cursor.at(TokenKind::LocalName)) {
+        std::string name = stripSigil(cursor.spelling());
+        cursor.advance();
+        auto it = values.find(name);
+        if (it == values.end())
+          return builder::InvalidHandle;
+        return it->second;
+      }
+      if (cursor.at(TokenKind::Integer)) {
+        llvm::StringRef text = cursor.spelling();
+        cursor.advance();
+        uint64_t value = 0;
+        if (text.getAsInteger(10, value))
+          return builder::InvalidHandle;
+        llvm::APInt constantValue(64, value);
+        if (negative)
+          constantValue = -constantValue;
+        builder::Handle constant = builder.constantInteger(i64, constantValue);
+        return constant == builder::InvalidHandle
+                   ? std::nullopt
+                   : std::optional<builder::Handle>(constant);
+      }
+      return builder::InvalidHandle;
+    };
+
+    Cursor body(*def.Tokens, TokenIndex(def.BodyOpen.getRawEncoding() + 1),
+                def.BodyClose);
+    bool sawReturn = false;
+    while (!body.atEnd()) {
+      if (body.at(TokenKind::LocalName) &&
+          body.peek(1).Kind == TokenKind::Equal) {
+        std::string result = stripSigil(body.spelling());
+        uint32_t line = def.Tokens->getLine(body.getIndex());
+        body.advance(2);
+        std::string opcode = body.spelling().str();
+        body.advance();
+        builder::Handle value = builder::InvalidHandle;
+        if (opcode == "alloca") {
+          while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+                 isTypeKeyword(body.spelling()))
+            body.advance();
+          value = builder.createAlloca(current, i64);
+        } else if (opcode == "load") {
+          while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+                 isTypeKeyword(body.spelling()))
+            body.advance();
+          body.consumeKeyword("ptr");
+          auto pointer = operand(body);
+          if (!pointer)
+            return builder::InvalidHandle;
+          value = builder.load(current, i64, *pointer, 0, false);
+        } else if (opcode == "icmp") {
+          std::string predicate = body.spelling().str();
+          body.advance();
+          while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+                 isTypeKeyword(body.spelling()))
+            body.advance();
+          auto lhs = operand(body);
+          if (!lhs || !body.consume(TokenKind::Comma))
+            return builder::InvalidHandle;
+          auto rhs = operand(body);
+          if (!rhs)
+            return builder::InvalidHandle;
+          unsigned predicateValue = 0;
+          if (predicate == "eq")
+            predicateValue = llvm::CmpInst::ICMP_EQ;
+          else if (predicate == "ne")
+            predicateValue = llvm::CmpInst::ICMP_NE;
+          else if (predicate == "slt")
+            predicateValue = llvm::CmpInst::ICMP_SLT;
+          else if (predicate == "sle")
+            predicateValue = llvm::CmpInst::ICMP_SLE;
+          else if (predicate == "sgt")
+            predicateValue = llvm::CmpInst::ICMP_SGT;
+          else if (predicate == "sge")
+            predicateValue = llvm::CmpInst::ICMP_SGE;
+          else if (predicate == "ult")
+            predicateValue = llvm::CmpInst::ICMP_ULT;
+          else if (predicate == "ule")
+            predicateValue = llvm::CmpInst::ICMP_ULE;
+          else if (predicate == "ugt")
+            predicateValue = llvm::CmpInst::ICMP_UGT;
+          else if (predicate == "uge")
+            predicateValue = llvm::CmpInst::ICMP_UGE;
+          else
+            return builder::InvalidHandle;
+          value = builder.icmp(predicateValue, current, *lhs, *rhs);
+        } else if (opcode == "select") {
+          auto condition = operand(body);
+          if (!condition || !body.consume(TokenKind::Comma))
+            return builder::InvalidHandle;
+          auto trueValue = operand(body);
+          if (!trueValue || !body.consume(TokenKind::Comma))
+            return builder::InvalidHandle;
+          auto falseValue = operand(body);
+          if (!falseValue)
+            return builder::InvalidHandle;
+          value = builder.select(current, *condition, *trueValue, *falseValue);
+        } else if (opcode == "call") {
+          while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+                 isTypeKeyword(body.spelling()))
+            body.advance();
+          if (!body.at(TokenKind::GlobalName))
+            return builder::InvalidHandle;
+          std::string callee = stripSigil(body.spelling());
+          body.advance();
+          auto calleeDef = MetaFunctions.find(callee);
+          if (calleeDef == MetaFunctions.end())
+            return builder::InvalidHandle;
+          builder::Handle calleeFunction = compileFunction(calleeDef->second);
+          if (calleeFunction == builder::InvalidHandle)
+            return builder::InvalidHandle;
+          if (!body.consume(TokenKind::LParen))
+            return builder::InvalidHandle;
+          llvm::SmallVector<builder::Handle, 4> callArguments;
+          while (!body.atEnd() && !body.at(TokenKind::RParen)) {
+            while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+                   isTypeKeyword(body.spelling()))
+              body.advance();
+            auto argument = operand(body);
+            if (!argument)
+              return builder::InvalidHandle;
+            callArguments.push_back(*argument);
+            if (!body.consume(TokenKind::Comma))
+              break;
+          }
+          if (!body.consume(TokenKind::RParen))
+            return builder::InvalidHandle;
+          value = builder.call(current, calleeFunction, callArguments);
+        } else {
+          unsigned instructionOpcode = 0;
+          if (opcode == "add")
+            instructionOpcode = llvm::Instruction::Add;
+          else if (opcode == "sub")
+            instructionOpcode = llvm::Instruction::Sub;
+          else if (opcode == "mul")
+            instructionOpcode = llvm::Instruction::Mul;
+          else if (opcode == "udiv")
+            instructionOpcode = llvm::Instruction::UDiv;
+          else if (opcode == "sdiv")
+            instructionOpcode = llvm::Instruction::SDiv;
+          else if (opcode == "urem")
+            instructionOpcode = llvm::Instruction::URem;
+          else if (opcode == "srem")
+            instructionOpcode = llvm::Instruction::SRem;
+          else if (opcode == "and")
+            instructionOpcode = llvm::Instruction::And;
+          else if (opcode == "or")
+            instructionOpcode = llvm::Instruction::Or;
+          else if (opcode == "xor")
+            instructionOpcode = llvm::Instruction::Xor;
+          else if (opcode == "shl")
+            instructionOpcode = llvm::Instruction::Shl;
+          else if (opcode == "lshr")
+            instructionOpcode = llvm::Instruction::LShr;
+          else if (opcode == "ashr")
+            instructionOpcode = llvm::Instruction::AShr;
+          else
+            return builder::InvalidHandle;
+          while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+                 isTypeKeyword(body.spelling()))
+            body.advance();
+          auto lhs = operand(body);
+          if (!lhs || !body.consume(TokenKind::Comma))
+            return builder::InvalidHandle;
+          auto rhs = operand(body);
+          if (!rhs)
+            return builder::InvalidHandle;
+          value = builder.instruction(instructionOpcode, current, {*lhs, *rhs},
+                                      i64);
+        }
+        if (value == builder::InvalidHandle)
+          return builder::InvalidHandle;
+        values[result] = value;
+        while (!body.atEnd() && def.Tokens->getLine(body.getIndex()) == line)
+          body.advance();
         continue;
       }
-      scan.advance();
+      if (body.atKeyword("ret")) {
+        body.advance();
+        while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+               isTypeKeyword(body.spelling()))
+          body.advance();
+        auto result = operand(body);
+        if (!result || builder.ret(current, *result) != builder::InvalidHandle)
+          return builder::InvalidHandle;
+        sawReturn = true;
+        uint32_t line = def.Tokens->getLine(body.getIndex());
+        while (!body.atEnd() && def.Tokens->getLine(body.getIndex()) == line)
+          body.advance();
+        continue;
+      }
+      if (body.atKeyword("store")) {
+        body.advance();
+        while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+               isTypeKeyword(body.spelling()))
+          body.advance();
+        auto stored = operand(body);
+        if (!stored || !body.consume(TokenKind::Comma) ||
+            !body.consumeKeyword("ptr"))
+          return builder::InvalidHandle;
+        auto pointer = operand(body);
+        if (!pointer || builder.store(current, *stored, *pointer, 0, false) ==
+                            builder::InvalidHandle)
+          return builder::InvalidHandle;
+        uint32_t line = def.Tokens->getLine(body.getIndex());
+        while (!body.atEnd() && def.Tokens->getLine(body.getIndex()) == line)
+          body.advance();
+        continue;
+      }
+      if (body.atKeyword("br")) {
+        body.advance();
+        if (body.consumeKeyword("label")) {
+          if (!body.at(TokenKind::LocalName))
+            return builder::InvalidHandle;
+          std::string target = stripSigil(body.spelling());
+          auto found = blocks.find(target);
+          if (found == blocks.end() ||
+              builder.br(current, found->second) != builder::InvalidHandle)
+            return builder::InvalidHandle;
+        } else {
+          while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+                 isTypeKeyword(body.spelling()))
+            body.advance();
+          auto condition = operand(body);
+          if (!condition || !body.consume(TokenKind::Comma) ||
+              !body.consumeKeyword("label") || !body.at(TokenKind::LocalName))
+            return builder::InvalidHandle;
+          std::string yesName = stripSigil(body.spelling());
+          body.advance();
+          if (!body.consume(TokenKind::Comma) ||
+              !body.consumeKeyword("label") || !body.at(TokenKind::LocalName))
+            return builder::InvalidHandle;
+          std::string noName = stripSigil(body.spelling());
+          auto yes = blocks.find(yesName);
+          auto no = blocks.find(noName);
+          if (yes == blocks.end() || no == blocks.end() ||
+              builder.condBr(current, *condition, yes->second, no->second) ==
+                  builder::InvalidHandle)
+            return builder::InvalidHandle;
+        }
+        uint32_t line = def.Tokens->getLine(body.getIndex());
+        while (!body.atEnd() && def.Tokens->getLine(body.getIndex()) == line)
+          body.advance();
+        continue;
+      }
+      if (body.at(TokenKind::Identifier) &&
+          body.peek(1).Kind == TokenKind::Colon) {
+        std::string label = body.spelling().str();
+        auto found = blocks.find(label);
+        if (found == blocks.end())
+          return builder::InvalidHandle;
+        current = found->second;
+        body.advance(2);
+        continue;
+      }
+      if (body.at(TokenKind::Identifier) || body.at(TokenKind::GlobalName) ||
+          body.at(TokenKind::LocalName))
+        return builder::InvalidHandle;
+      body.advance();
     }
-  }
-  auto operand = [&](Cursor &cursor) -> std::optional<builder::Handle> {
-    bool negative = cursor.at(TokenKind::Minus);
-    if (negative)
-      cursor.advance();
-    if (cursor.at(TokenKind::LocalName)) {
-      std::string name = stripSigil(cursor.spelling());
-      cursor.advance();
-      auto it = values.find(name);
-      if (it == values.end())
-        return std::nullopt;
-      return it->second;
+    if (!sawReturn) {
+      compiling.erase(def.Name);
+      return builder::InvalidHandle;
     }
-    if (cursor.at(TokenKind::Integer)) {
-      llvm::StringRef text = cursor.spelling();
-      cursor.advance();
-      uint64_t value = 0;
-      if (text.getAsInteger(10, value))
-        return std::nullopt;
-      llvm::APInt constantValue(64, value);
-      if (negative)
-        constantValue = -constantValue;
-      builder::Handle constant = builder.constantInteger(i64, constantValue);
-      return constant == builder::InvalidHandle
-                 ? std::nullopt
-                 : std::optional<builder::Handle>(constant);
-    }
-    return std::nullopt;
+    compiling.erase(def.Name);
+    return function;
   };
 
-  bool sawReturn = false;
-  while (!body.atEnd()) {
-    if (body.at(TokenKind::LocalName) &&
-        body.peek(1).Kind == TokenKind::Equal) {
-      std::string result = stripSigil(body.spelling());
-      uint32_t line = definition.Tokens->getLine(body.getIndex());
-      body.advance(2);
-      std::string opcode = body.spelling().str();
-      body.advance();
-      builder::Handle value = builder::InvalidHandle;
-      if (opcode == "alloca") {
-        while (!body.atEnd() && body.at(TokenKind::Identifier) &&
-               isTypeKeyword(body.spelling()))
-          body.advance();
-        value = builder.createAlloca(block, i64);
-      } else if (opcode == "load") {
-        while (!body.atEnd() && body.at(TokenKind::Identifier) &&
-               isTypeKeyword(body.spelling()))
-          body.advance();
-        body.consumeKeyword("ptr");
-        auto pointer = operand(body);
-        if (!pointer)
-          return std::nullopt;
-        value = builder.load(block, i64, *pointer, 0, false);
-      } else if (opcode == "icmp") {
-        std::string predicate = body.spelling().str();
-        body.advance();
-        while (!body.atEnd() && body.at(TokenKind::Identifier) &&
-               isTypeKeyword(body.spelling()))
-          body.advance();
-        auto lhs = operand(body);
-        if (!lhs || !body.consume(TokenKind::Comma))
-          return std::nullopt;
-        auto rhs = operand(body);
-        if (!rhs)
-          return std::nullopt;
-        unsigned predicateValue = 0;
-        if (predicate == "eq")
-          predicateValue = llvm::CmpInst::ICMP_EQ;
-        else if (predicate == "ne")
-          predicateValue = llvm::CmpInst::ICMP_NE;
-        else if (predicate == "slt")
-          predicateValue = llvm::CmpInst::ICMP_SLT;
-        else if (predicate == "sle")
-          predicateValue = llvm::CmpInst::ICMP_SLE;
-        else if (predicate == "sgt")
-          predicateValue = llvm::CmpInst::ICMP_SGT;
-        else if (predicate == "sge")
-          predicateValue = llvm::CmpInst::ICMP_SGE;
-        else if (predicate == "ult")
-          predicateValue = llvm::CmpInst::ICMP_ULT;
-        else if (predicate == "ule")
-          predicateValue = llvm::CmpInst::ICMP_ULE;
-        else if (predicate == "ugt")
-          predicateValue = llvm::CmpInst::ICMP_UGT;
-        else if (predicate == "uge")
-          predicateValue = llvm::CmpInst::ICMP_UGE;
-        else
-          return std::nullopt;
-        value = builder.icmp(predicateValue, block, *lhs, *rhs);
-      } else if (opcode == "select") {
-        auto condition = operand(body);
-        if (!condition || !body.consume(TokenKind::Comma))
-          return std::nullopt;
-        auto trueValue = operand(body);
-        if (!trueValue || !body.consume(TokenKind::Comma))
-          return std::nullopt;
-        auto falseValue = operand(body);
-        if (!falseValue)
-          return std::nullopt;
-        value = builder.select(block, *condition, *trueValue, *falseValue);
-      } else {
-        unsigned instructionOpcode = 0;
-        if (opcode == "add")
-          instructionOpcode = llvm::Instruction::Add;
-        else if (opcode == "sub")
-          instructionOpcode = llvm::Instruction::Sub;
-        else if (opcode == "mul")
-          instructionOpcode = llvm::Instruction::Mul;
-        else if (opcode == "udiv")
-          instructionOpcode = llvm::Instruction::UDiv;
-        else if (opcode == "sdiv")
-          instructionOpcode = llvm::Instruction::SDiv;
-        else if (opcode == "urem")
-          instructionOpcode = llvm::Instruction::URem;
-        else if (opcode == "srem")
-          instructionOpcode = llvm::Instruction::SRem;
-        else if (opcode == "and")
-          instructionOpcode = llvm::Instruction::And;
-        else if (opcode == "or")
-          instructionOpcode = llvm::Instruction::Or;
-        else if (opcode == "xor")
-          instructionOpcode = llvm::Instruction::Xor;
-        else if (opcode == "shl")
-          instructionOpcode = llvm::Instruction::Shl;
-        else if (opcode == "lshr")
-          instructionOpcode = llvm::Instruction::LShr;
-        else if (opcode == "ashr")
-          instructionOpcode = llvm::Instruction::AShr;
-        else
-          return std::nullopt;
-        while (!body.atEnd() && body.at(TokenKind::Identifier) &&
-               isTypeKeyword(body.spelling()))
-          body.advance();
-        auto lhs = operand(body);
-        if (!lhs || !body.consume(TokenKind::Comma))
-          return std::nullopt;
-        auto rhs = operand(body);
-        if (!rhs)
-          return std::nullopt;
-        value =
-            builder.instruction(instructionOpcode, block, {*lhs, *rhs}, i64);
-      }
-      if (value == builder::InvalidHandle)
-        return std::nullopt;
-      values[result] = value;
-      while (!body.atEnd() &&
-             definition.Tokens->getLine(body.getIndex()) == line)
-        body.advance();
-      continue;
-    }
-    if (body.atKeyword("ret")) {
-      body.advance();
-      while (!body.atEnd() && body.at(TokenKind::Identifier) &&
-             isTypeKeyword(body.spelling()))
-        body.advance();
-      auto result = operand(body);
-      if (!result || builder.ret(block, *result) != builder::InvalidHandle)
-        return std::nullopt;
-      sawReturn = true;
-      uint32_t line = definition.Tokens->getLine(body.getIndex());
-      while (!body.atEnd() &&
-             definition.Tokens->getLine(body.getIndex()) == line)
-        body.advance();
-      continue;
-    }
-    if (body.atKeyword("store")) {
-      body.advance();
-      while (!body.atEnd() && body.at(TokenKind::Identifier) &&
-             isTypeKeyword(body.spelling()))
-        body.advance();
-      auto stored = operand(body);
-      if (!stored || !body.consume(TokenKind::Comma) ||
-          !body.consumeKeyword("ptr"))
-        return std::nullopt;
-      auto pointer = operand(body);
-      if (!pointer || builder.store(block, *stored, *pointer, 0, false) !=
-                          builder::InvalidHandle)
-        return std::nullopt;
-      uint32_t line = definition.Tokens->getLine(body.getIndex());
-      while (!body.atEnd() &&
-             definition.Tokens->getLine(body.getIndex()) == line)
-        body.advance();
-      continue;
-    }
-    if (body.atKeyword("br")) {
-      body.advance();
-      if (body.consumeKeyword("label")) {
-        if (!body.at(TokenKind::LocalName))
-          return std::nullopt;
-        std::string target = stripSigil(body.spelling());
-        auto found = blocks.find(target);
-        if (found == blocks.end() ||
-            builder.br(block, found->second) != builder::InvalidHandle)
-          return std::nullopt;
-      } else {
-        while (!body.atEnd() && body.at(TokenKind::Identifier) &&
-               isTypeKeyword(body.spelling()))
-          body.advance();
-        auto condition = operand(body);
-        if (!condition || !body.consume(TokenKind::Comma) ||
-            !body.consumeKeyword("label") || !body.at(TokenKind::LocalName))
-          return std::nullopt;
-        std::string yesName = stripSigil(body.spelling());
-        body.advance();
-        if (!body.consume(TokenKind::Comma) || !body.consumeKeyword("label") ||
-            !body.at(TokenKind::LocalName))
-          return std::nullopt;
-        std::string noName = stripSigil(body.spelling());
-        auto yes = blocks.find(yesName);
-        auto no = blocks.find(noName);
-        if (yes == blocks.end() || no == blocks.end() ||
-            builder.condBr(block, *condition, yes->second, no->second) ==
-                builder::InvalidHandle)
-          return std::nullopt;
-      }
-      uint32_t line = definition.Tokens->getLine(body.getIndex());
-      while (!body.atEnd() &&
-             definition.Tokens->getLine(body.getIndex()) == line)
-        body.advance();
-      continue;
-    }
-    if (body.at(TokenKind::Identifier) &&
-        body.peek(1).Kind == TokenKind::Colon) {
-      std::string label = body.spelling().str();
-      auto found = blocks.find(label);
-      if (found == blocks.end())
-        return std::nullopt;
-      block = found->second;
-      body.advance(2);
-      continue;
-    }
-    if (body.at(TokenKind::Identifier) || body.at(TokenKind::GlobalName) ||
-        body.at(TokenKind::LocalName))
-      return std::nullopt;
-    body.advance();
-  }
-  if (!sawReturn)
+  if (compileFunction(definition) == builder::InvalidHandle)
     return std::nullopt;
   std::string errorText;
   if (!builder.verify(errorText))
@@ -10440,7 +10499,6 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
   return llvm::APInt(64, static_cast<uint64_t>(*value), true)
       .sextOrTrunc(returnBits ? returnBits : 64);
 }
-
 std::optional<llvm::APInt>
 Sema::Impl::evaluateMetaFunction(llvm::StringRef name,
                                  llvm::ArrayRef<llvm::APInt> args,
