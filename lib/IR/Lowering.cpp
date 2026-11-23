@@ -1353,12 +1353,12 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
   }
   case semir::Opcode::Freeze:
     return builder.CreateFreeze(values[0]);
-  default:
-    break;
+  case semir::Opcode::DsoLocalEquivalent:
+  case semir::Opcode::NoCFI:
+  case semir::Opcode::PtrAuth:
+    llvm_unreachable("constant-expression opcode cannot be an instruction");
   }
-  llvm::errs() << "pllvm: lowering does not support instruction "
-               << semir::getOpcodeName(inst.Kind) << "\n";
-  return nullptr;
+  llvm_unreachable("lowering does not support an accepted instruction");
 }
 
 void Lowering::lowerBlock(semir::Function &function, semir::BlockId blockId,
