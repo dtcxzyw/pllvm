@@ -316,6 +316,7 @@ struct DebugMetadata {
   uint32_t ArgNumber = 0;
   uint32_t SubprogramFlags = 0;
   uint32_t Tag = 0;
+  bool IsOptimized = false;
   llvm::SmallVector<DebugMetadataId, 0> Elements;
 };
 

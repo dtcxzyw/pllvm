@@ -987,7 +987,7 @@ llvm::Metadata *Lowering::getDebugNode(semir::DebugMetadataId id) {
   case semir::DebugMetadataKind::CompileUnit:
     result = DebugBuilder->createCompileUnit(
         node.Language ? node.Language : llvm::dwarf::DW_LANG_C_plus_plus_14,
-        getDebugFile(node.File), Sem.Names.get(node.Producer), false,
+        getDebugFile(node.File), Sem.Names.get(node.Producer), node.IsOptimized,
         Sem.Names.get(node.Flags), node.RuntimeVersion, {},
         static_cast<llvm::DICompileUnit::DebugEmissionKind>(node.EmissionKind));
     break;

@@ -5417,6 +5417,7 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
     node.File = debugArg(0);
     node.Producer = Module.Names.add(debugString(1));
     node.Language = debugInteger(2);
+    node.IsOptimized = debugInteger(3) != 0;
     node.Flags = Module.Names.add(debugString(4));
     node.RuntimeVersion = debugInteger(5);
     node.EmissionKind = debugInteger(6);
