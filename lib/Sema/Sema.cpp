@@ -3419,6 +3419,8 @@ void Sema::Impl::parseConst(NodeId node) {
 
   semir::ConstantId value;
   const semir::Type &typeRecord = Module.Types.get(type);
+  semir::TypeKind typeKind = typeRecord.Kind;
+  unsigned typeData0 = typeRecord.Data0;
   if (cursor.at(TokenKind::GlobalName) &&
       cursor.peek(1).Kind == TokenKind::LParen) {
     std::string functionName = stripSigil(cursor.spelling());
@@ -3449,17 +3451,16 @@ void Sema::Impl::parseConst(NodeId node) {
             {"cannot evaluate meta function '" + functionName + "'"});
       value = Module.Constants.addSimple(semir::ConstantKind::Undef, type);
     } else {
-      unsigned bits =
-          typeRecord.Kind == semir::TypeKind::Integer ? typeRecord.Data0 : 64;
+      unsigned bits = typeKind == semir::TypeKind::Integer ? typeData0 : 64;
       value = Module.Constants.addInteger(type, result->sextOrTrunc(bits));
     }
     ConstValues[name] = ConstValue{type, value};
     Module.ExportedConstants.push_back({Module.Names.add(name), type, value});
     return;
   }
-  if (typeRecord.Kind == semir::TypeKind::Integer) {
+  if (typeKind == semir::TypeKind::Integer) {
     llvm::APInt result = parseMetaIntExpr(cursor, 1024);
-    unsigned bits = typeRecord.Data0;
+    unsigned bits = typeData0;
     if (result.getActiveBits() > bits) {
       llvm::SmallString<32> text;
       result.toString(text, 10, false);
@@ -3470,10 +3471,10 @@ void Sema::Impl::parseConst(NodeId node) {
       result = result.sextOrTrunc(bits);
     }
     value = Module.Constants.addInteger(type, result);
-  } else if (typeRecord.Kind == semir::TypeKind::Float) {
+  } else if (typeKind == semir::TypeKind::Float) {
     value = parseConstant(type, cursor);
-  } else if (typeRecord.Kind == semir::TypeKind::TargetExt &&
-             Module.Names.get(semir::NameId(typeRecord.Data0)) == "str") {
+  } else if (typeKind == semir::TypeKind::TargetExt &&
+             Module.Names.get(semir::NameId(typeData0)) == "str") {
     value = parseConstant(type, cursor);
   } else {
     value = parseConstant(type, cursor);
