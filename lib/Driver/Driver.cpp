@@ -27,6 +27,7 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSet.h"
+#include "llvm/Config/llvm-config.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PassManager.h"
@@ -902,6 +903,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     targetTriple = llvm::sys::getDefaultTargetTriple();
   config.setTarget(targetTriple);
   config.setTargetFeatures(OptionsRef.TargetFeatures);
+  config.setTargetCPU(OptionsRef.TargetCPU);
   for (const std::string &definition : OptionsRef.CFG) {
     size_t equals = definition.find('=');
     if (equals == std::string::npos)
@@ -1316,6 +1318,16 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
 }
 
 int compileProgram(const Options &options, llvm::StringRef input) {
+  if (!options.Dialect.empty()) {
+    unsigned dialect = 0;
+    if (llvm::StringRef(options.Dialect).getAsInteger(10, dialect) ||
+        dialect != LLVM_VERSION_MAJOR) {
+      llvm::errs() << "pllvm: source requires LLVM dialect " << options.Dialect
+                   << ", but the compiler targets LLVM " << LLVM_VERSION_MAJOR
+                   << '\n';
+      return 1;
+    }
+  }
   SourceManager sourceManager;
   for (llvm::StringRef path : options.SearchPaths)
     sourceManager.addSearchPath(path);

@@ -4,6 +4,7 @@ include(GoogleTest)
 add_executable(pllvmUnitTests
   Support/SourceManagerTest.cpp
   Support/DiagnosticsTest.cpp
+  Support/ConfigTest.cpp
   Syntax/ParseTreeTest.cpp
   Parse/LexerTest.cpp
   Parse/MacrosTest.cpp

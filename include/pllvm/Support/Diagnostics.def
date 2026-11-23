@@ -50,6 +50,8 @@ PLLVM_DIAG(err_compile_time_type, Error,
            "type '{0}' is only available at compile time")
 PLLVM_DIAG(err_invalid_interface, Error,
            "cannot read interface '{0}': {1}")
+PLLVM_DIAG(err_dialect_mismatch, Error,
+           "source requires LLVM dialect {0}, but the compiler targets LLVM {1}")
 PLLVM_DIAG(err_import_cycle, Error, "cyclic import involving module '{0}'")
 PLLVM_DIAG(err_duplicate_import, Error, "duplicate import of '{0}'")
 PLLVM_DIAG(err_invalid_module_path, Error, "invalid module path '{0}'")

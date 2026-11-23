@@ -32,6 +32,8 @@ def cfg : Separate<["--"], "cfg">, MetaVarName<"<name[=value]>">,
           HelpText<"Set a configuration predicate">;
 def module_path : Separate<["--"], "module-path">, MetaVarName<"<path>">,
                   HelpText<"Compile the source as this module path">;
+def dialect : Separate<["--"], "dialect">, MetaVarName<"<major>">,
+              HelpText<"Require the linked LLVM dialect major version">;
 def package : Separate<["--"], "package">, MetaVarName<"<name=dir>">,
               HelpText<"Map a package name to an interface or source root">;
 def I : JoinedOrSeparate<["-"], "I">, MetaVarName<"<dir>">,

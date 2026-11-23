@@ -541,36 +541,55 @@ class BuildContext:
         self._root = root
         self._flags = flags
 
-    def run(self, command: list[str]) -> int:
+    def run(self, command: list[str], cwd: str | None = None,
+            env: dict[str, str] | None = None, check: bool = True) -> int:
+        merged_env = self.env
+        if env:
+            merged_env = dict(self.env)
+            merged_env.update(env)
+        directory = self._root if cwd is None else self._root / cwd
         result = subprocess.run([str(item) for item in command],
-                                cwd=self._root, env=self.env)
-        if result.returncode != 0:
+                                cwd=directory, env=merged_env)
+        if check and result.returncode != 0:
             raise SystemExit(result.returncode)
         return result.returncode
 
     def compile(self, source: str, module: str | None = None,
-                output: str | None = None) -> Path:
+                out: str | None = None,
+                flags: list[str] | None = None) -> Path:
         source_path = self._root / source
-        module_name = module or source_path.stem
-        destination = Path(output) if output else self.out_dir / f"{module_name}.o"
+        stem = source_path.stem
+        module_name = module or stem
+        if "." not in module_name:
+            module_name = f"{self.package}.{module_name}"
+        destination = Path(out) if out else self.out_dir / f"{stem}.o"
         if not destination.is_absolute():
             destination = self._root / destination
         destination.parent.mkdir(parents=True, exist_ok=True)
         command = [compiler(), str(source_path), "--module-path", module_name,
                    "--emit-obj", "-o", str(destination), *self._flags]
+        if flags:
+            command.extend(flags)
         for cfg in self.cfgs:
             command.extend(["--cfg", cfg])
         self.run(command)
+        self.extra_objects.append(str(destination))
         return destination
 
-    def link(self, objects: list[str], output: str) -> Path:
-        destination = Path(output)
-        if not destination.is_absolute():
-            destination = self._root / destination
-        command = ["clang", *[str(self._root / item) for item in objects],
-                   "-o", str(destination)]
-        for library in self.extra_libs:
+    def link(self, name: str, objects: list[str] | None = None,
+             libs: list[str] | None = None,
+             flags: list[str] | None = None) -> Path:
+        destination = self.out_dir / name
+        inputs = list(objects or [])
+        for item in inputs:
+            path = Path(item)
+            if not path.is_absolute():
+                inputs[inputs.index(item)] = str(self._root / path)
+        command = ["clang", *inputs, "-o", str(destination)]
+        for library in (libs or []):
             command.append(f"-l{library}")
+        if flags:
+            command.extend(flags)
         self.run(command)
         return destination
 
@@ -717,6 +736,9 @@ def _build_package(args: argparse.Namespace, state: BuildState,
                     return 1
     flags = dependency_flags(document, root, profile, args.target,
                              bool(getattr(args, "offline", False)))
+    dialect = package.get("dialect")
+    if dialect is not None:
+        flags.extend(["--dialect", str(dialect)])
     codegen = document.get("codegen", {})
     if isinstance(codegen, dict):
         if codegen.get("target-cpu"):
@@ -751,6 +773,8 @@ def _build_package(args: argparse.Namespace, state: BuildState,
     profile_cfgs = profile_config.get("cfg", {})
     if isinstance(profile_cfgs, dict):
         for key, value in profile_cfgs.items():
+            if isinstance(value, bool):
+                value = "true" if value else "false"
             flags.extend(["--cfg", f"{key}={value}"])
     opt_level = profile_config.get("opt-level")
     if opt_level is not None:
@@ -807,14 +831,27 @@ def _build_package(args: argparse.Namespace, state: BuildState,
         context_cfgs = [f"profile={profile}"]
         if isinstance(profile_cfgs, dict):
             context_cfgs.extend(
-                f"{key}={value}" for key, value in profile_cfgs.items())
+                f"{key}={'true' if value else 'false'}"
+                if isinstance(value, bool) else f"{key}={value}"
+                for key, value in profile_cfgs.items())
         context = BuildContext(root, package_name, profile, args.target,
                                output_dir, context_cfgs, environment, flags)
         run_build_script(build_script, context)
+        for cfg in context.cfgs:
+            if cfg not in context_cfgs:
+                flags.extend(["--cfg", cfg])
         for library in context.extra_libs:
             flags.extend(["-l", str(library)])
         for path in context.extra_objects:
             flags.extend(["--link-object", str(path)])
+        if not context.default_called:
+            build_custom = {
+                "targets": {str(Path(path).stem): str(path)
+                            for path in context.extra_objects},
+            }
+            (output_dir / "build.json").write_text(
+                json.dumps(build_custom, indent=2))
+            return 0
     targets: list[tuple[str, Path, bool]] = []
     lib = document.get("lib")
     if isinstance(lib, dict):
@@ -998,12 +1035,43 @@ def command_remove(args: argparse.Namespace) -> int:
 
 def command_tree(args: argparse.Namespace) -> int:
     manifest_path = find_manifest(Path.cwd())
+    root = manifest_path.parent
     document = load_manifest(manifest_path)
-    print(str(document.get("package", {}).get("name", manifest_path.parent.name)))
-    dependencies = document.get("dependencies", {})
-    if isinstance(dependencies, dict):
-        for name, spec in dependencies.items():
-            print(f"  {name} {spec}")
+    visited: set[Path] = set()
+
+    def visit(package_root: Path, package_document, depth: int) -> None:
+        package = package_document.get("package", {})
+        name = str(package.get("name", package_root.name))
+        print(f"{'  ' * depth}{name} {package_root}")
+        if package_root in visited:
+            return
+        visited.add(package_root)
+        dependencies = package_document.get("dependencies", {})
+        if not isinstance(dependencies, dict):
+            return
+        for dependency, spec in dependencies.items():
+            if isinstance(spec, str):
+                print(f"{'  ' * (depth + 1)}{dependency} {spec}")
+                continue
+            if not isinstance(spec, dict):
+                continue
+            if "path" in spec:
+                dependency_root = (package_root / str(spec["path"])).resolve()
+            elif "git" in spec:
+                dependency_root = package_root / "vendor" / dependency
+                if spec.get("path"):
+                    dependency_root = dependency_root / str(spec["path"])
+            else:
+                print(f"{'  ' * (depth + 1)}{dependency} {spec}")
+                continue
+            dependency_manifest = dependency_root / MANIFEST
+            if dependency_manifest.exists():
+                visit(dependency_root,
+                      load_manifest(dependency_manifest), depth + 1)
+            else:
+                print(f"{'  ' * (depth + 1)}{dependency} {dependency_root}")
+
+    visit(root, document, 0)
     return 0
 
 

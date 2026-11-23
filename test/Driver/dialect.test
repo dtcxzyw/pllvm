@@ -1,0 +1,8 @@
+; RUN: %pllvm --dialect 24 --emit-llvm-text %s -o %t.ll
+; RUN: not %pllvm --dialect 25 --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: source requires LLVM dialect 25, but the compiler targets LLVM 24
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

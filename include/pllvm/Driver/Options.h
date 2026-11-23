@@ -59,6 +59,7 @@ struct Options {
   std::string TargetFeatures;
   std::string TuneCPU;
   std::string ModulePath;
+  std::string Dialect;
   std::string OptLevel;
   std::string CodegenUnits;
   std::string LTO;

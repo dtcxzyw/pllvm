@@ -1115,6 +1115,7 @@ struct Sema::Impl : codegen::CImportHooks,
         Diagnostics(diagnostics), Options(std::move(options)) {
     ConfigData.setTarget(Options.TargetTriple);
     ConfigData.setTargetFeatures(Options.TargetFeatures);
+    ConfigData.setTargetCPU(Options.TargetCPU);
     for (const std::string &definition : Options.Config) {
       size_t equals = definition.find('=');
       if (equals == std::string::npos)
@@ -5170,11 +5171,10 @@ void Sema::Impl::parseConst(NodeId node) {
       llvm::SmallVector<meta::Value, 4> arguments;
       bool parsed = parseMetaArguments(cursor, arguments);
       auto evaluated =
-          parsed
-              ? evaluateMetaFunctionValue(functionName, arguments, callLocation)
-              : llvm::Expected<meta::Value>(
-                    llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                            "malformed meta call arguments"));
+          parsed ? callCompileTime(functionName, arguments, callLocation, false)
+                 : llvm::Expected<meta::Value>(llvm::createStringError(
+                       llvm::inconvertibleErrorCode(),
+                       "malformed meta call arguments"));
       if (!evaluated) {
         std::string message = llvm::toString(evaluated.takeError());
         error(DiagnosticID::err_meta_diagnostic, callLocation, {message});
@@ -5624,8 +5624,14 @@ void Sema::Impl::parseStaticAssert(NodeId node) {
   bool condition = true;
   // Configuration predicates are evaluated from their token spelling first.
   std::string conditionText;
+  unsigned conditionDepth = 0;
   for (uint32_t i = begin; i <= end; ++i) {
-    if (this->syntax().Tokens.getToken(TokenIndex(i)).is(TokenKind::Comma))
+    TokenKind kind = this->syntax().Tokens.getToken(TokenIndex(i)).Kind;
+    if (kind == TokenKind::LParen)
+      ++conditionDepth;
+    else if (kind == TokenKind::RParen && conditionDepth != 0)
+      --conditionDepth;
+    else if (kind == TokenKind::Comma && conditionDepth == 0)
       break;
     if (!conditionText.empty())
       conditionText += ' ';
@@ -5633,7 +5639,8 @@ void Sema::Impl::parseStaticAssert(NodeId node) {
   }
   if (conditionText.find("cfg") != std::string::npos ||
       conditionText.find("target_") != std::string::npos ||
-      conditionText.find("llvm_version") != std::string::npos) {
+      conditionText.find("llvm_version") != std::string::npos ||
+      conditionText.find("@pllvm.") != std::string::npos) {
     condition = ConfigData.evaluate(conditionText);
   } else {
     // Integer comparison over meta constants.
@@ -7027,6 +7034,73 @@ Sema::Impl::callCompileTime(llvm::StringRef callee,
   std::string name = callee.str();
   if (llvm::StringRef(name).starts_with("@"))
     name.erase(0, 1);
+  bool configBuiltin =
+      llvm::StringSwitch<bool>(name)
+          .Cases({"pllvm.cfg", "pllvm.cfg_value", "pllvm.llvm_version",
+                  "pllvm.llvm_version_full", "pllvm.llvm_version_at_least",
+                  "pllvm.target_triple", "pllvm.target_arch", "pllvm.target_os",
+                  "pllvm.target_env", "pllvm.target_pointer_width",
+                  "pllvm.target_cpu", "pllvm.target_feature", "pllvm.str_eq"},
+                 true)
+          .Default(false);
+  if (configBuiltin) {
+    auto stringArg = [&](size_t index) -> llvm::StringRef {
+      return index < args.size() && args[index].Kind == meta::ValueKind::String
+                 ? llvm::StringRef(args[index].Text)
+                 : llvm::StringRef();
+    };
+    auto boolValue = [&](bool enabled) {
+      return meta::Value::integer(llvm::APInt(1, enabled ? 1 : 0));
+    };
+    if (name == "pllvm.cfg")
+      return boolValue(ConfigData.has(stringArg(0)));
+    if (name == "pllvm.cfg_value") {
+      auto value = ConfigData.get(stringArg(0));
+      return meta::Value::text(meta::ValueKind::String,
+                               value ? value->str() : std::string());
+    }
+    if (name == "pllvm.llvm_version")
+      return meta::Value::integer(llvm::APInt(64, ConfigData.getLLVMVersion()));
+    if (name == "pllvm.llvm_version_full")
+      return meta::Value::text(meta::ValueKind::String,
+                               ConfigData.getLLVMVersionFull().str());
+    if (name == "pllvm.llvm_version_at_least") {
+      if (args.empty() || args[0].Kind != meta::ValueKind::Integer)
+        return llvm::createStringError(
+            llvm::inconvertibleErrorCode(),
+            "llvm_version_at_least expects an integer");
+      unsigned version = static_cast<unsigned>(args[0].Integer.getZExtValue());
+      return boolValue(ConfigData.getLLVMVersion() >= version);
+    }
+    if (name == "pllvm.target_triple")
+      return meta::Value::text(meta::ValueKind::String,
+                               ConfigData.getTargetTriple().str());
+    if (name == "pllvm.target_arch")
+      return meta::Value::text(meta::ValueKind::String,
+                               ConfigData.getArch().str());
+    if (name == "pllvm.target_os")
+      return meta::Value::text(meta::ValueKind::String,
+                               ConfigData.getOS().str());
+    if (name == "pllvm.target_env")
+      return meta::Value::text(meta::ValueKind::String,
+                               ConfigData.getEnvironment().str());
+    if (name == "pllvm.target_pointer_width")
+      return meta::Value::integer(
+          llvm::APInt(64, ConfigData.getPointerWidth()));
+    if (name == "pllvm.target_cpu")
+      return meta::Value::text(meta::ValueKind::String,
+                               ConfigData.getTargetCPU().str());
+    if (name == "pllvm.target_feature")
+      return boolValue(
+          ConfigData.evaluate("target_feature(" + stringArg(0).str() + ")"));
+    if (name == "pllvm.str_eq")
+      return boolValue(args.size() >= 2 &&
+                       args[0].Kind == meta::ValueKind::String &&
+                       args[1].Kind == meta::ValueKind::String &&
+                       args[0].Text == args[1].Text);
+  }
+  if (MetaFunctions.count(name))
+    return evaluateMetaFunctionValue(name, args, location);
   bool metaReflection =
       llvm::StringRef(name).starts_with("pllvm.meta.") || name == "pllvm.error";
   if (llvm::StringRef(name).starts_with("pllvm.")) {

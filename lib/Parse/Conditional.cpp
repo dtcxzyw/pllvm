@@ -77,7 +77,7 @@ private:
       auto it = ConfigFunctions.find(name);
       if (it != ConfigFunctions.end())
         return it->second;
-      return ConfigRef.has(name);
+      return ConfigRef.evaluate(text);
     }
     return ConfigRef.evaluate(text);
   }

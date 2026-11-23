@@ -335,3 +335,56 @@ def test_dependency_name_mismatch_is_rejected(tmp_path):
         assert "manifest expects 'alias'" in str(error)
     else:
         raise AssertionError("dependency name mismatch was accepted")
+
+
+def test_build_context_compile_and_link(tmp_path, monkeypatch):
+    root = tmp_path / "pkg"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "mod.pll").write_text("define i32 @f() {\nentry:\n  ret i32 0\n}\n")
+    calls = []
+
+    def fake_run(command, cwd=None, env=None):
+        calls.append((list(command), cwd, env))
+        class Result:
+            returncode = 0
+        return Result()
+
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    context = cli.BuildContext(root, "pkg", "dev", None, root / "build",
+                               ["profile=dev"], {}, [])
+    output = context.compile("src/mod.pll")
+    assert output == root / "build" / "mod.o"
+    command = calls[-1][0]
+    assert "--module-path" in command
+    assert "pkg.mod" in command
+    assert str(output) in context.extra_objects
+    context.link("app", objects=[output])
+    link_command = calls[-1][0]
+    assert link_command[0] == "clang"
+    assert str(output) in link_command
+    assert context.run(["true"], cwd=".", check=True) == 0
+
+
+def test_tree_prints_transitive_dependencies(tmp_path, monkeypatch, capsys):
+    app = tmp_path / "app"
+    middle = tmp_path / "middle"
+    leaf = tmp_path / "leaf"
+    for root, name in ((app, "app"), (middle, "middle"), (leaf, "leaf")):
+        root.mkdir()
+    (middle / "pllvm.toml").write_text(
+        "[package]\nname = \"middle\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nleaf = { path = \"../leaf\" }\n"
+    )
+    (leaf / "pllvm.toml").write_text(
+        "[package]\nname = \"leaf\"\nversion = \"0.1.0\"\n"
+    )
+    (app / "pllvm.toml").write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nmiddle = { path = \"../middle\" }\n"
+    )
+    monkeypatch.chdir(app)
+    assert cli.main(["tree"]) == 0
+    output = capsys.readouterr().out
+    assert "app" in output
+    assert "middle" in output
+    assert "leaf" in output

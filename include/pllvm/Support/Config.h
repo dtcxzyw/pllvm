@@ -20,7 +20,11 @@ public:
 
   void setTarget(llvm::StringRef triple);
   void setTargetFeatures(llvm::StringRef features);
+  void setTargetCPU(llvm::StringRef cpu) { TargetCPU = cpu.str(); }
   void setLLVMVersion(unsigned version) { LLVMVersion = version; }
+  void setLLVMVersionFull(llvm::StringRef version) {
+    LLVMVersionFull = version.str();
+  }
   void define(llvm::StringRef name, llvm::StringRef value = "1");
 
   bool has(llvm::StringRef name) const;
@@ -36,6 +40,8 @@ public:
   llvm::StringRef getEnvironment() const { return Environment; }
   unsigned getPointerWidth() const { return PointerWidth; }
   unsigned getLLVMVersion() const { return LLVMVersion; }
+  llvm::StringRef getLLVMVersionFull() const { return LLVMVersionFull; }
+  llvm::StringRef getTargetCPU() const { return TargetCPU; }
 
 private:
   bool evaluateAtom(llvm::StringRef expression) const;
@@ -43,6 +49,8 @@ private:
 
   llvm::StringMap<std::string> Values;
   std::string TargetTriple;
+  std::string TargetCPU;
+  std::string LLVMVersionFull;
   std::string Arch;
   std::string OS;
   std::string Environment;
