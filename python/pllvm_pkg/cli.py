@@ -493,7 +493,11 @@ def _dependency_root(owner_root: Path, name: str, spec: dict,
     if "git" in spec:
         return ensure_git_dependency(name, spec, owner_root, offline)
     if "path" in spec:
-        return (owner_root / str(spec["path"])).resolve()
+        requested = (owner_root / str(spec["path"])).resolve()
+        vendored = (owner_root / "vendor" / name).resolve()
+        if not requested.exists() and vendored.exists():
+            return vendored
+        return requested
     raise SystemExit(
         f"pllvm: dependency '{name}' is not a path or git source"
     )

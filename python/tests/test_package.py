@@ -498,3 +498,24 @@ def test_git_revision_peels_annotated_tags(tmp_path):
     subprocess.run(["git", "tag", "-a", "v1", "-m", "release"],
                    cwd=repo, check=True)
     assert cli.git_revision(str(repo), "v1") == commit
+
+
+def test_vendored_path_dependency_fallback(tmp_path):
+    app = tmp_path / "app"
+    dep = tmp_path / "dep"
+    app.mkdir()
+    dep.mkdir()
+    (dep / "pllvm.toml").write_text(
+        "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n"
+    )
+    manifest = app / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\ndep = { path = \"../missing\" }\n"
+    )
+    import shutil
+    (app / "vendor").mkdir()
+    shutil.copytree(dep, app / "vendor" / "dep")
+    document = cli.load_manifest(manifest)
+    flags = cli.dependency_flags(document, app, "dev")
+    assert f"dep={app / 'vendor' / 'dep'}" in flags
