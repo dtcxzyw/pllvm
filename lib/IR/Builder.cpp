@@ -1454,6 +1454,15 @@ Handle Builder::constantInteger(Handle type, uint64_t value) {
   return P->addValue(llvm::ConstantInt::get(
       integerType, llvm::APInt(integerType->getBitWidth(), value, true)));
 }
+Handle Builder::constantByte(Handle typeHandle, const llvm::APInt &value) {
+  llvm::Type *type = P->get(P->Types, typeHandle, ObjectKind::Type);
+  auto *byteType = llvm::dyn_cast_or_null<llvm::ByteType>(type);
+  if (!byteType) {
+    P->setError("constantByte requires a byte type");
+    return InvalidHandle;
+  }
+  return P->addValue(llvm::ConstantByte::get(byteType, value));
+}
 
 Handle Builder::constantFloat(Handle type, double value) {
   llvm::Type *constantType = P->get(P->Types, type, ObjectKind::Type);
@@ -1924,6 +1933,9 @@ Handle Builder::cast(unsigned opcode, Handle blockHandle, Handle valueHandle,
     break;
   case llvm::Instruction::PtrToInt:
     result = builder.CreatePtrToInt(value, type);
+    break;
+  case llvm::Instruction::PtrToAddr:
+    result = builder.CreatePtrToAddr(value);
     break;
   case llvm::Instruction::IntToPtr:
     result = builder.CreateIntToPtr(value, type);

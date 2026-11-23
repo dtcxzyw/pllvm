@@ -14,6 +14,13 @@ bool isIntegerTypeName(llvm::StringRef spelling) {
   return !spelling.drop_front().getAsInteger(10, bits) && bits != 0;
 }
 
+bool isByteTypeName(llvm::StringRef spelling) {
+  if (!spelling.starts_with("b") || spelling.size() < 2)
+    return false;
+  uint64_t bits = 0;
+  return !spelling.drop_front().getAsInteger(10, bits) && bits != 0;
+}
+
 bool isFloatTypeName(llvm::StringRef spelling) {
   return llvm::StringSwitch<bool>(spelling)
       .Cases({"half", "bfloat", "float", "double", "x86_fp80", "fp128",
@@ -85,7 +92,8 @@ bool isTypeStart(const Cursor &cursor) {
     return spelling == "void" || spelling == "ptr" || spelling == "label" ||
            spelling == "token" || spelling == "metadata" || spelling == "str" ||
            spelling == "list" || spelling == "target" ||
-           isIntegerTypeName(spelling) || isFloatTypeName(spelling);
+           isIntegerTypeName(spelling) || isByteTypeName(spelling) ||
+           isFloatTypeName(spelling);
   }
   default:
     return false;
@@ -184,8 +192,21 @@ NodeId parseExpression(ParseTree &tree, Cursor &cursor, unsigned depth) {
   TokenIndex begin = cursor.getIndex();
   std::string opcode = cursor.spelling().str();
   cursor.advance();
+  uint32_t firstChild = static_cast<uint32_t>(tree.size());
+  bool hasRange = false;
+  NodeId rangeStart;
+  NodeId rangeEnd;
+  if (opcode == "getelementptr" && cursor.atKeyword("inrange")) {
+    cursor.advance();
+    if (cursor.consume(TokenKind::LParen)) {
+      rangeStart = parseConstant(tree, cursor, depth + 1);
+      cursor.consume(TokenKind::Comma);
+      rangeEnd = parseConstant(tree, cursor, depth + 1);
+      cursor.consume(TokenKind::RParen);
+      hasRange = true;
+    }
+  }
   if (opcode == "dso_local_equivalent" || opcode == "no_cfi") {
-    uint32_t firstChild = static_cast<uint32_t>(tree.size());
     (void)parseConstant(tree, cursor, depth + 1);
     return addNode(tree, NodeKind::Constant, begin,
                    TokenIndex(cursor.getIndex().getRawEncoding() - 1),
@@ -200,7 +221,6 @@ NodeId parseExpression(ParseTree &tree, Cursor &cursor, unsigned depth) {
   }
   if (!cursor.consume(TokenKind::LParen))
     return {};
-  uint32_t firstChild = static_cast<uint32_t>(tree.size());
   bool expectType = true;
   while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
     if (expectType && isTypeStart(cursor)) {
@@ -224,9 +244,14 @@ NodeId parseExpression(ParseTree &tree, Cursor &cursor, unsigned depth) {
     break;
   }
   cursor.consume(TokenKind::RParen);
+  uint16_t kind =
+      static_cast<uint16_t>(hasRange ? ConstantNodeKind::ExpressionInRange
+                                     : ConstantNodeKind::Expression);
+  (void)rangeStart;
+  (void)rangeEnd;
   return addNode(tree, NodeKind::Constant, begin,
                  TokenIndex(cursor.getIndex().getRawEncoding() - 1), firstChild,
-                 static_cast<uint16_t>(ConstantNodeKind::Expression));
+                 kind);
 }
 
 NodeId parseConstant(ParseTree &tree, Cursor &cursor, unsigned depth) {

@@ -82,6 +82,13 @@ bool isIntegerTypeSpelling(llvm::StringRef spelling) {
   return !spelling.drop_front().getAsInteger(10, bits) && bits != 0;
 }
 
+bool isByteTypeSpelling(llvm::StringRef spelling) {
+  if (!spelling.starts_with("b") || spelling.size() < 2)
+    return false;
+  uint64_t bits = 0;
+  return !spelling.drop_front().getAsInteger(10, bits) && bits != 0;
+}
+
 bool isFloatTypeSpelling(llvm::StringRef spelling) {
   return llvm::StringSwitch<bool>(spelling)
       .Cases({"half", "bfloat", "float", "double", "x86_fp80", "fp128",
@@ -230,6 +237,15 @@ semir::TypeId parseTypeAtom(Cursor &cursor, semir::Module &module,
         bits = 32;
       }
       return module.Types.addInteger(static_cast<unsigned>(bits));
+    }
+    if (isByteTypeSpelling(word)) {
+      uint64_t bits = 0;
+      llvm::StringRef(word).drop_front().getAsInteger(10, bits);
+      if (bits == 0 || bits > (1u << 23)) {
+        host.reportTypeError(DiagnosticID::err_invalid_type, start, {word});
+        bits = 8;
+      }
+      return module.Types.addByte(static_cast<unsigned>(bits));
     }
     if (isFloatTypeSpelling(word))
       return module.Types.addFloat(getFloatKindSpelling(word));

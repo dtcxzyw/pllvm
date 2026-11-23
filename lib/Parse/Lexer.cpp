@@ -105,6 +105,9 @@ void Lexer::lexName(TokenKind sigilKind, TokenKind nameKind) {
 
 void Lexer::lexNumber() {
   size_t begin = Position;
+  if ((peek() == 'u' || peek() == 's') && peek(1) == '0' &&
+      (peek(2) == 'x' || peek(2) == 'X'))
+    ++Position;
   if (peek() == '+' || peek() == '-')
     ++Position;
 

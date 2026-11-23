@@ -20,7 +20,8 @@ void dumpNode(const TokenizedBuffer &tokens, const ParseTree &tree, NodeId id,
   }
   os << " [" << node.Token.getRawEncoding() << ".."
      << node.EndToken.getRawEncoding() << "]";
-  if (node.Kind == NodeKind::Operand ||
+  if (node.Kind == NodeKind::Operand || node.Kind == NodeKind::Attribute ||
+      node.Kind == NodeKind::Metadata || node.Kind == NodeKind::OperandBundle ||
       node.Kind == NodeKind::InstructionSyntax)
     os << " role=" << node.Flags;
   os << "\n";

@@ -67,6 +67,7 @@ using DebugMetadataId = Id<DebugMetadataIdTag>;
 enum class TypeKind : uint8_t {
   Void,
   Integer,
+  Byte,
   Float,
   Pointer,
   Array,
@@ -150,6 +151,8 @@ enum class Opcode : uint16_t {
   And,
   Or,
   Xor,
+  BitExtract,
+  BitInsert,
   ExtractElement,
   InsertElement,
   ShuffleVector,
@@ -172,6 +175,7 @@ enum class Opcode : uint16_t {
   UIToFP,
   SIToFP,
   PtrToInt,
+  PtrToAddr,
   IntToPtr,
   BitCast,
   AddrSpaceCast,
@@ -458,6 +462,7 @@ enum class ConstantKind : uint8_t {
   BlockAddress,
   InlineAsm,
   Expr,
+  Splat,
 };
 
 struct Constant {
@@ -470,6 +475,9 @@ struct Constant {
   /// flags/predicate.
   uint32_t Data3 = 0;
   uint32_t Data4 = 0;
+  uint64_t RangeStart = 0;
+  uint64_t RangeEnd = 0;
+  bool HasRange = false;
 };
 
 enum class AttributeKind : uint8_t {
@@ -493,6 +501,11 @@ enum class AttributeKind : uint8_t {
   StructRet,
   Preallocated,
   InAlloca,
+  ElementType,
+  Initializes,
+  UWTable,
+  DenormalFPEnv,
+  DeadOnReturn,
 };
 
 struct Attribute {
@@ -554,6 +567,7 @@ public:
   TypeId add(Type type);
   TypeId addVoid();
   TypeId addInteger(unsigned bits);
+  TypeId addByte(unsigned bits);
   TypeId addFloat(FloatKind kind);
   TypeId addPointer(TypeId pointee, unsigned addressSpace);
   TypeId addArray(TypeId element, uint64_t count);
@@ -657,6 +671,12 @@ public:
   llvm::ArrayRef<OperandBundle> getOperandBundles(InstId id) const;
   void addAttribute(InstId id, AttributeId attribute);
   llvm::ArrayRef<AttributeId> getAttributes(InstId id) const;
+  void setReturnAttributes(InstId id, llvm::ArrayRef<AttributeId> attributes);
+  llvm::ArrayRef<AttributeId> getReturnAttributes(InstId id) const;
+  void setArgumentAttributes(InstId id, size_t argument,
+                             llvm::ArrayRef<AttributeId> attributes);
+  llvm::ArrayRef<AttributeId> getArgumentAttributes(InstId id,
+                                                    size_t argument) const;
   llvm::ArrayRef<ValueId> getBundleInputs(const OperandBundle &bundle) const {
     return llvm::ArrayRef<ValueId>(BundleInputs)
         .slice(bundle.InputStart, bundle.InputCount);
@@ -674,6 +694,11 @@ private:
   llvm::SmallVector<OperandBundle, 0> OperandBundles;
   llvm::SmallVector<ValueId, 0> BundleInputs;
   llvm::SmallVector<AttributeId, 0> InstructionAttributes;
+  llvm::SmallVector<AttributeId, 0> ReturnAttributeList;
+  llvm::SmallVector<llvm::SmallVector<AttributeId, 0>, 0> ReturnAttributes;
+  llvm::SmallVector<AttributeId, 0> ArgumentAttributeList;
+  llvm::SmallVector<llvm::SmallVector<llvm::SmallVector<AttributeId, 0>, 0>, 0>
+      ArgumentAttributes;
   llvm::SmallVector<unsigned, 0> Indices;
 };
 

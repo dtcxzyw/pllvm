@@ -2,7 +2,7 @@
 ; RUN: %FileCheck %s --input-file=%t.plli
 ; RUN: %pllvm iface dump %t.plli | %FileCheck %s --check-prefix=DUMP
 ; RUN: %pllvm iface dump %s | %FileCheck %s --check-prefix=SOURCE
-; CHECK: pllvm-interface 2
+; CHECK: pllvm-interface 4
 ; CHECK: module interface-complete
 ; CHECK: target x86_64
 ; CHECK: datalayout e-

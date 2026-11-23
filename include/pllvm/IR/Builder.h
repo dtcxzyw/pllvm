@@ -201,6 +201,7 @@ public:
   bool isValidHandle(Handle handle) const;
 
   Handle constantInteger(Handle type, uint64_t value);
+  Handle constantByte(Handle type, const llvm::APInt &value);
   Handle constantFloat(Handle type, double value);
   Handle constantString(Handle type, llvm::StringRef value);
   Handle constantArray(Handle type, llvm::ArrayRef<Handle> elements);
@@ -268,6 +269,8 @@ public:
                    Handle value, unsigned ordering, bool volatileFlag = false);
   Handle extractElement(Handle block, Handle vector, Handle index);
   Handle insertElement(Handle block, Handle vector, Handle value, Handle index);
+  Handle bitExtract(Handle block, Handle type, Handle source, Handle offset);
+  Handle bitInsert(Handle block, Handle base, Handle value, Handle offset);
   Handle shuffleVector(Handle block, Handle first, Handle second, Handle mask);
   Handle extractValue(Handle block, Handle aggregate, unsigned index);
   Handle insertValue(Handle block, Handle aggregate, Handle value,

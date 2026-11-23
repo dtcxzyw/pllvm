@@ -455,6 +455,13 @@ bool isIntegerTypeName(llvm::StringRef name) {
                       [](char c) { return llvm::isDigit(c); });
 }
 
+bool isByteTypeName(llvm::StringRef name) {
+  if (name.size() < 2 || name[0] != 'b')
+    return false;
+  return llvm::all_of(name.drop_front(),
+                      [](char c) { return llvm::isDigit(c); });
+}
+
 bool isFloatTypeName(llvm::StringRef name) {
   return name == "half" || name == "bfloat" || name == "float" ||
          name == "double" || name == "x86_fp80" || name == "fp128" ||
@@ -648,10 +655,18 @@ struct Sema::Impl : codegen::CImportHooks,
     TokenIndex location = emission.OpcodeToken.isValid() ? emission.OpcodeToken
                                                          : emission.Location;
     uint32_t firstChild = static_cast<uint32_t>(tree.size());
-    if (emission.Type.isValid())
-      (void)tree.addNode(NodeKind::Type, location, location,
+    TokenIndex end = location;
+    std::pair<TokenIndex, TokenIndex> typeRange = emission.TypeRange;
+    if (!typeRange.first.isValid())
+      typeRange = {location, location};
+    if (emission.Type.isValid()) {
+      (void)tree.addNode(NodeKind::Type, typeRange.first, typeRange.second,
                          static_cast<uint32_t>(tree.size()));
-    for (semir::ValueId operand : emission.Operands) {
+      if (typeRange.second.getRawEncoding() > end.getRawEncoding())
+        end = typeRange.second;
+    }
+    for (size_t i = 0; i != emission.Operands.size(); ++i) {
+      semir::ValueId operand = emission.Operands[i];
       OperandRole role = OperandRole::Value;
       if (operand.isValid()) {
         const semir::Value &value = Module.Values.get(operand);
@@ -662,34 +677,85 @@ struct Sema::Impl : codegen::CImportHooks,
         else if (value.Kind == semir::ValueKind::Constant)
           role = OperandRole::Constant;
       }
-      NodeId operandNode = tree.addNode(NodeKind::Operand, location, location,
-                                        static_cast<uint32_t>(tree.size()));
+      std::pair<TokenIndex, TokenIndex> range =
+          i < emission.OperandRanges.size()
+              ? emission.OperandRanges[i]
+              : std::pair<TokenIndex, TokenIndex>{location, location};
+      if (!range.first.isValid())
+        range = {location, location};
+      NodeId operandNode =
+          tree.addNode(NodeKind::Operand, range.first, range.second,
+                       static_cast<uint32_t>(tree.size()));
       tree.getNode(operandNode).Flags = static_cast<uint16_t>(role);
+      if (range.second.getRawEncoding() > end.getRawEncoding())
+        end = range.second;
     }
-    for (semir::AttributeId attribute : emission.Attributes) {
+    auto addAttributeNode = [&](TokenIndex begin, TokenIndex attributeEnd) {
       NodeId attributeNode =
-          tree.addNode(NodeKind::Attribute, location, location,
+          tree.addNode(NodeKind::Attribute, begin, attributeEnd,
                        static_cast<uint32_t>(tree.size()));
       tree.getNode(attributeNode).Flags =
           static_cast<uint16_t>(OperandRole::Attribute);
-      (void)attribute;
+      if (attributeEnd.getRawEncoding() > end.getRawEncoding())
+        end = attributeEnd;
+    };
+    for (size_t i = 0; i != emission.Attributes.size(); ++i)
+      addAttributeNode(i < emission.AttributeRanges.size()
+                           ? emission.AttributeRanges[i].first
+                           : location,
+                       i < emission.AttributeRanges.size()
+                           ? emission.AttributeRanges[i].second
+                           : location);
+    for (size_t i = 0; i != emission.ReturnAttributes.size(); ++i)
+      addAttributeNode(i < emission.ReturnAttributeRanges.size()
+                           ? emission.ReturnAttributeRanges[i].first
+                           : location,
+                       i < emission.ReturnAttributeRanges.size()
+                           ? emission.ReturnAttributeRanges[i].second
+                           : location);
+    for (size_t argumentIndex = 0;
+         argumentIndex != emission.ArgumentAttributes.size(); ++argumentIndex) {
+      llvm::ArrayRef<semir::AttributeId> argument =
+          emission.ArgumentAttributes[argumentIndex];
+      for (size_t i = 0; i != argument.size(); ++i) {
+        bool hasRange =
+            argumentIndex < emission.ArgumentAttributeRanges.size() &&
+            i < emission.ArgumentAttributeRanges[argumentIndex].size();
+        addAttributeNode(
+            hasRange ? emission.ArgumentAttributeRanges[argumentIndex][i].first
+                     : location,
+            hasRange ? emission.ArgumentAttributeRanges[argumentIndex][i].second
+                     : location);
+      }
     }
-    for (const semir::MetadataAttachment &attachment : emission.Metadata) {
-      NodeId metadataNode = tree.addNode(NodeKind::Metadata, location, location,
-                                         static_cast<uint32_t>(tree.size()));
+    for (size_t i = 0; i != emission.Metadata.size(); ++i) {
+      std::pair<TokenIndex, TokenIndex> range =
+          i < emission.MetadataRanges.size()
+              ? emission.MetadataRanges[i]
+              : std::pair<TokenIndex, TokenIndex>{location, location};
+      NodeId metadataNode =
+          tree.addNode(NodeKind::Metadata, range.first, range.second,
+                       static_cast<uint32_t>(tree.size()));
       tree.getNode(metadataNode).Flags =
           static_cast<uint16_t>(OperandRole::Metadata);
-      (void)attachment;
+      if (range.second.getRawEncoding() > end.getRawEncoding())
+        end = range.second;
     }
-    for (const InstructionBundle &bundle : emission.Bundles) {
+    for (size_t i = 0; i != emission.Bundles.size(); ++i) {
+      std::pair<TokenIndex, TokenIndex> range =
+          i < emission.BundleRanges.size()
+              ? emission.BundleRanges[i]
+              : std::pair<TokenIndex, TokenIndex>{location, location};
       NodeId bundleNode =
-          tree.addNode(NodeKind::OperandBundle, location, location,
+          tree.addNode(NodeKind::OperandBundle, range.first, range.second,
                        static_cast<uint32_t>(tree.size()));
-      (void)bundleNode;
-      (void)bundle;
+      tree.getNode(bundleNode).Flags =
+          static_cast<uint16_t>(OperandRole::Bundle);
+      if (range.second.getRawEncoding() > end.getRawEncoding())
+        end = range.second;
     }
-    NodeId syntaxNode = tree.addNode(NodeKind::InstructionSyntax, location,
-                                     location, firstChild);
+    NodeId syntaxNode =
+        tree.addNode(NodeKind::InstructionSyntax, location, end, firstChild);
     tree.getNode(syntaxNode).Flags = static_cast<uint16_t>(emission.Kind);
 
     semir::InstId inst =
@@ -709,6 +775,10 @@ struct Sema::Impl : codegen::CImportHooks,
       Module.Insts.addOperandBundle(inst, bundle.Tag, bundle.Inputs);
     for (semir::AttributeId attribute : emission.Attributes)
       Module.Insts.addAttribute(inst, attribute);
+    Module.Insts.setReturnAttributes(inst, emission.ReturnAttributes);
+    for (size_t i = 0; i != emission.ArgumentAttributes.size(); ++i)
+      Module.Insts.setArgumentAttributes(inst, i,
+                                         emission.ArgumentAttributes[i]);
     for (const semir::MetadataAttachment &attachment : emission.Metadata)
       Module.Insts.addMetadataAttachment(inst, attachment);
     if (emission.Location.isValid()) {
@@ -2994,6 +3064,13 @@ void Sema::Impl::prepareGlobals() {
     Module.Globals.push_back(placeholder);
     GlobalNames[name] = id;
   }
+  for (NodeId item : Parsed.Items) {
+    NodeKind kind = this->syntax().Tree.getNodeKind(item);
+    if (!isEnabled(item))
+      continue;
+    if (kind == NodeKind::Alias || kind == NodeKind::IFunc)
+      parseGlobal(item);
+  }
   // Pre-register global names and types so initializers can refer forward.
   for (NodeId item : Parsed.Items) {
     NodeKind kind = this->syntax().Tree.getNodeKind(item);
@@ -3025,13 +3102,6 @@ void Sema::Impl::prepareGlobals() {
       parseGlobal(item);
       GlobalNodes.push_back(item);
     }
-  }
-  for (NodeId item : Parsed.Items) {
-    NodeKind kind = this->syntax().Tree.getNodeKind(item);
-    if (!isEnabled(item))
-      continue;
-    if (kind == NodeKind::Alias || kind == NodeKind::IFunc)
-      parseGlobal(item);
   }
 }
 
@@ -3190,6 +3260,10 @@ void Sema::Impl::parseGlobal(NodeId node) {
       Module.Constants.addSimple(semir::ConstantKind::Zero, type);
   if (!isDeclaration && !cursor.atEnd() && !cursor.at(TokenKind::Comma))
     init = parseConstant(type, cursor);
+  else if (!cursor.atEnd() && cursor.at(TokenKind::Comma))
+    isDeclaration = true;
+  else if (cursor.atEnd())
+    isDeclaration = true;
 
   semir::Global global;
   global.Name = nameId;
@@ -3402,6 +3476,9 @@ Sema::Impl::importType(const semir::Module &source, semir::TypeId type,
   case semir::TypeKind::Integer:
     result = Module.Types.addInteger(record.Data0);
     break;
+  case semir::TypeKind::Byte:
+    result = Module.Types.addByte(record.Data0);
+    break;
   case semir::TypeKind::Float:
     result = Module.Types.addFloat(static_cast<semir::FloatKind>(record.Data0));
     break;
@@ -3514,6 +3591,7 @@ Sema::Impl::importConstant(const semir::Module &source,
     result =
         Module.Constants.addString(type, source.Constants.getString(constant));
     break;
+  case semir::ConstantKind::Splat:
   case semir::ConstantKind::Array:
   case semir::ConstantKind::Struct:
   case semir::ConstantKind::Vector: {
@@ -4552,6 +4630,8 @@ std::string Sema::Impl::typeMangling(semir::TypeId type) const {
     return "v";
   case semir::TypeKind::Integer:
     return "i" + std::to_string(record.Data0);
+  case semir::TypeKind::Byte:
+    return "y" + std::to_string(record.Data0);
   case semir::TypeKind::Float:
     switch (static_cast<semir::FloatKind>(record.Data0)) {
     case semir::FloatKind::Half:
@@ -6533,7 +6613,8 @@ bool Sema::Impl::isTypeKeyword(llvm::StringRef spelling) const {
   return spelling == "void" || spelling == "ptr" || spelling == "label" ||
          spelling == "token" || spelling == "metadata" || spelling == "str" ||
          spelling == "list" || spelling == "target" || spelling == "vscale" ||
-         isIntegerTypeName(spelling) || isFloatTypeName(spelling);
+         isIntegerTypeName(spelling) || isByteTypeName(spelling) ||
+         isFloatTypeName(spelling);
 }
 
 void Sema::Impl::parseAttributes(
@@ -6584,6 +6665,12 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(Cursor &cursor) {
   semir::Attribute attr;
   attr.Kind = semir::AttributeKind::Enum;
   attr.Name = Module.Names.add(name);
+  if (name == "uwtable")
+    attr.Kind = semir::AttributeKind::UWTable;
+  else if (name == "denormal_fpenv")
+    attr.Kind = semir::AttributeKind::DenormalFPEnv;
+  else if (name == "dead_on_return")
+    attr.Kind = semir::AttributeKind::DeadOnReturn;
   auto parseUnsigned = [&]() -> uint64_t {
     uint64_t value = 0;
     if (cursor.at(TokenKind::Integer))
@@ -6785,6 +6872,61 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(Cursor &cursor) {
     } else if (name == "dereferenceable_or_null") {
       attr.Kind = semir::AttributeKind::DereferenceableOrNull;
       attr.Value = parseUnsigned();
+    } else if (name == "elementtype") {
+      attr.Kind = semir::AttributeKind::ElementType;
+      if (isTypeStart(cursor.peek()))
+        attr.Type = parseType(cursor);
+    } else if (name == "initializes") {
+      attr.Kind = semir::AttributeKind::Initializes;
+      std::string payload;
+      unsigned depth = 0;
+      while (!cursor.atEnd()) {
+        if (cursor.at(TokenKind::RParen)) {
+          if (depth == 0)
+            break;
+          --depth;
+          payload += ')';
+        } else if (cursor.at(TokenKind::LParen)) {
+          ++depth;
+          payload += '(';
+        } else if (cursor.at(TokenKind::Comma)) {
+          payload += ',';
+        } else if (cursor.at(TokenKind::Integer) ||
+                   cursor.at(TokenKind::Minus) || cursor.at(TokenKind::Plus)) {
+          payload += cursor.spelling().str();
+        }
+        cursor.advance();
+      }
+      attr.Text = Module.Names.add(payload);
+    } else if (name == "uwtable") {
+      attr.Kind = semir::AttributeKind::UWTable;
+      if (cursor.atKeyword("sync"))
+        attr.Value = 1;
+      else if (cursor.atKeyword("async"))
+        attr.Value = 2;
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RParen))
+        cursor.advance();
+    } else if (name == "denormal_fpenv") {
+      attr.Kind = semir::AttributeKind::DenormalFPEnv;
+      std::string payload;
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
+        if (!payload.empty() && cursor.at(TokenKind::Comma))
+          payload += ',';
+        else if (cursor.at(TokenKind::Colon))
+          payload += ':';
+        else if (cursor.at(TokenKind::Pipe))
+          payload += '|';
+        else if (!cursor.at(TokenKind::Comma))
+          payload += cursor.spelling().str();
+        cursor.advance();
+      }
+      attr.Text = Module.Names.add(payload);
+    } else if (name == "dead_on_return") {
+      attr.Kind = semir::AttributeKind::DeadOnReturn;
+      if (cursor.at(TokenKind::Integer)) {
+        attr.Value = parseUnsigned();
+        attr.Values.push_back(1);
+      }
     } else if (name == "byval" || name == "byref" || name == "sret" ||
                name == "preallocated" || name == "inalloca") {
       attr.Kind = name == "byval"      ? semir::AttributeKind::ByVal
@@ -6813,6 +6955,11 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(Cursor &cursor) {
       attr.Name = Module.Names.add(name + "=" + payload);
     }
     cursor.consume(TokenKind::RParen);
+    return Module.Attributes.add(attr);
+  }
+  if (name == "align" && cursor.at(TokenKind::Integer)) {
+    attr.Kind = semir::AttributeKind::Alignment;
+    attr.Value = parseUnsigned();
     return Module.Attributes.add(attr);
   }
   if (cursor.consume(TokenKind::Equal)) {
@@ -7586,8 +7733,10 @@ void Sema::Impl::reportTypeError(DiagnosticID id, TokenIndex location,
 semir::ConstantId Sema::Impl::parseIntegerConstant(semir::TypeId type,
                                                    llvm::StringRef spelling) {
   const semir::Type &typeRecord = Module.Types.get(type);
-  unsigned bits =
-      typeRecord.Kind == semir::TypeKind::Integer ? typeRecord.Data0 : 64;
+  unsigned bits = typeRecord.Kind == semir::TypeKind::Integer ||
+                          typeRecord.Kind == semir::TypeKind::Byte
+                      ? typeRecord.Data0
+                      : 64;
   bool negative = false;
   if (spelling.starts_with("-")) {
     negative = true;
@@ -7845,7 +7994,10 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId node, semir::TypeId type,
       kind = semir::ConstantKind::Vector;
     return Module.Constants.addAggregate(kind, resultType, elements);
   }
-  if (flags == static_cast<uint16_t>(ConstantNodeKind::Expression)) {
+  if (flags == static_cast<uint16_t>(ConstantNodeKind::Expression) ||
+      flags == static_cast<uint16_t>(ConstantNodeKind::ExpressionInRange)) {
+    bool hasRange =
+        flags == static_cast<uint16_t>(ConstantNodeKind::ExpressionInRange);
     std::string opcodeText = tokens.getSpelling(start).str();
     for (uint32_t i = start.getRawEncoding() + 1; i <= end.getRawEncoding();
          ++i) {
@@ -7861,10 +8013,13 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId node, semir::TypeId type,
     bool supported =
         llvm::StringSwitch<bool>(opcodeName)
             .Cases({"add", "sub", "xor"}, true)
-            .Cases({"trunc", "zext", "sext", "fptrunc", "fpext"}, true)
-            .Cases({"fptoui", "fptosi", "uitofp", "sitofp"}, true)
-            .Cases({"ptrtoint", "inttoptr", "bitcast", "addrspacecast"}, true)
+            .Cases({"trunc"}, true)
+            .Cases({"ptrtoint", "ptrtoaddr", "inttoptr", "bitcast",
+                    "addrspacecast"},
+                   true)
             .Cases({"getelementptr", "shufflevector"}, true)
+            .Cases({"insertelement", "extractelement", "splat"}, true)
+            .Cases({"ptrtoaddr"}, true)
             .Cases({"dso_local_equivalent", "no_cfi", "ptrauth"}, true)
             .Default(false);
     if (!supported) {
@@ -7876,6 +8031,34 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId node, semir::TypeId type,
     semir::TypeId lastType;
     semir::TypeId sourceType;
     unsigned predicate = 0;
+    uint64_t rangeStart = 0;
+    uint64_t rangeEnd = 0;
+    if (hasRange) {
+      bool first = true;
+      for (NodeId child : tree.children(node)) {
+        if (tree.getNodeKind(child) == NodeKind::Type)
+          continue;
+        if (!first)
+          break;
+        semir::TypeId i64 = Module.Types.addInteger(64);
+        semir::ConstantId startValue = lowerConstant(child, i64, depth + 1);
+        rangeStart = Module.Constants.getInteger(startValue).getZExtValue();
+        first = false;
+      }
+      // The end constant is the second non-type child.
+      size_t seen = 0;
+      for (NodeId child : tree.children(node)) {
+        if (tree.getNodeKind(child) == NodeKind::Type)
+          continue;
+        ++seen;
+        if (seen != 2)
+          continue;
+        semir::TypeId i64 = Module.Types.addInteger(64);
+        semir::ConstantId endValue = lowerConstant(child, i64, depth + 1);
+        rangeEnd = Module.Constants.getInteger(endValue).getZExtValue();
+        break;
+      }
+    }
     if (opcode == semir::Opcode::GetElementPtr) {
       llvm::StringRef rest =
           llvm::StringRef(opcodeText).drop_front(opcodeName.size()).trim();
@@ -7884,6 +8067,21 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId node, semir::TypeId type,
         rest = rest.drop_front(word.size()).trim();
         if (word == "inbounds")
           predicate |= 1;
+        else if (word == "nuw")
+          predicate |= 2;
+        else if (word == "nusw")
+          predicate |= 4;
+      }
+    } else if (opcode == semir::Opcode::Add || opcode == semir::Opcode::Sub) {
+      llvm::StringRef rest =
+          llvm::StringRef(opcodeText).drop_front(opcodeName.size()).trim();
+      while (!rest.empty()) {
+        llvm::StringRef word = rest.split(' ').first;
+        rest = rest.drop_front(word.size()).trim();
+        if (word == "nuw")
+          predicate |= 1;
+        else if (word == "nsw")
+          predicate |= 2;
       }
     } else if (opcode == semir::Opcode::ICmp || opcode == semir::Opcode::FCmp) {
       llvm::StringRef rest =
@@ -7924,6 +8122,7 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId node, semir::TypeId type,
                                             .Default(0));
       }
     }
+    size_t skippedRangeConstants = hasRange ? 2 : 0;
     for (NodeId child : tree.children(node)) {
       if (tree.getNodeKind(child) == NodeKind::Type) {
         lastType = parseNodeType(child);
@@ -7931,15 +8130,30 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId node, semir::TypeId type,
           sourceType = lastType;
         continue;
       }
+      if (skippedRangeConstants != 0) {
+        --skippedRangeConstants;
+        continue;
+      }
       semir::TypeId operandType =
           lastType.isValid() ? lastType : Module.VoidType;
       operands.push_back(lowerConstant(child, operandType, depth + 1));
       lastType = semir::TypeId();
     }
+    if (opcodeName == "splat") {
+      if (operands.size() != 1)
+        return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
+      return Module.Constants.addAggregate(semir::ConstantKind::Splat, type,
+                                           operands);
+    }
     semir::ConstantId result =
         Module.Constants.addExpr(type, static_cast<unsigned>(opcode), operands);
     Module.Constants.get(result).Data3 = sourceType.getRawEncoding();
     Module.Constants.get(result).Data4 = predicate;
+    if (hasRange) {
+      Module.Constants.get(result).HasRange = true;
+      Module.Constants.get(result).RangeStart = rangeStart;
+      Module.Constants.get(result).RangeEnd = rangeEnd;
+    }
     return result;
   }
 
@@ -7999,7 +8213,9 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId node, semir::TypeId type,
   if (spelling == "null")
     return Module.Constants.addSimple(semir::ConstantKind::Null, type);
   if (spelling == "true" || spelling == "false") {
-    llvm::APInt value(Module.Types.get(type).Kind == semir::TypeKind::Integer
+    llvm::APInt value(Module.Types.get(type).Kind == semir::TypeKind::Integer ||
+                              Module.Types.get(type).Kind ==
+                                  semir::TypeKind::Byte
                           ? Module.Types.get(type).Data0
                           : 1,
                       spelling == "true" ? 1 : 0);
@@ -8375,6 +8591,7 @@ semir::Opcode Sema::Impl::parseOpcode(llvm::StringRef spelling) const {
       .Case("uitofp", semir::Opcode::UIToFP)
       .Case("sitofp", semir::Opcode::SIToFP)
       .Case("ptrtoint", semir::Opcode::PtrToInt)
+      .Case("ptrtoaddr", semir::Opcode::PtrToAddr)
       .Case("inttoptr", semir::Opcode::IntToPtr)
       .Case("bitcast", semir::Opcode::BitCast)
       .Case("addrspacecast", semir::Opcode::AddrSpaceCast)

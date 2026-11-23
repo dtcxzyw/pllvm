@@ -133,6 +133,7 @@ enum class OperandRole : uint16_t {
   Constant = 5,
   Attribute = 6,
   Metadata = 7,
+  Bundle = 8,
 };
 
 /// A postorder parse-tree node. Children immediately precede their parent and

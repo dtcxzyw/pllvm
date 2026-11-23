@@ -42,6 +42,13 @@ TypeId TypeStore::addInteger(unsigned bits) {
   return add(type);
 }
 
+TypeId TypeStore::addByte(unsigned bits) {
+  Type type;
+  type.Kind = TypeKind::Byte;
+  type.Data0 = bits;
+  return add(type);
+}
+
 TypeId TypeStore::addFloat(FloatKind kind) {
   Type type;
   type.Kind = TypeKind::Float;
@@ -312,6 +319,8 @@ InstId InstStore::add(Opcode kind, TypeId type,
   inst.ParseNode = parseNode;
   Insts.push_back(inst);
   Extras.emplace_back();
+  ReturnAttributes.emplace_back();
+  ArgumentAttributes.emplace_back();
   return InstId(instIndex);
 }
 
@@ -349,6 +358,40 @@ llvm::ArrayRef<AttributeId> InstStore::getAttributes(InstId id) const {
   const InstExtra &extra = getExtra(id);
   return llvm::ArrayRef<AttributeId>(InstructionAttributes)
       .slice(extra.AttributeStart, extra.AttributeCount);
+}
+
+void InstStore::setReturnAttributes(InstId id,
+                                    llvm::ArrayRef<AttributeId> attributes) {
+  if (id.getRawEncoding() >= ReturnAttributes.size())
+    return;
+  ReturnAttributes[id.getRawEncoding()].assign(attributes.begin(),
+                                               attributes.end());
+}
+
+llvm::ArrayRef<AttributeId> InstStore::getReturnAttributes(InstId id) const {
+  if (id.getRawEncoding() >= ReturnAttributes.size())
+    return {};
+  return ReturnAttributes[id.getRawEncoding()];
+}
+
+void InstStore::setArgumentAttributes(InstId id, size_t argument,
+                                      llvm::ArrayRef<AttributeId> attributes) {
+  if (id.getRawEncoding() >= ArgumentAttributes.size())
+    return;
+  auto &arguments = ArgumentAttributes[id.getRawEncoding()];
+  if (arguments.size() <= argument)
+    arguments.resize(argument + 1);
+  arguments[argument].assign(attributes.begin(), attributes.end());
+}
+
+llvm::ArrayRef<AttributeId>
+InstStore::getArgumentAttributes(InstId id, size_t argument) const {
+  if (id.getRawEncoding() >= ArgumentAttributes.size())
+    return {};
+  const auto &arguments = ArgumentAttributes[id.getRawEncoding()];
+  if (argument >= arguments.size())
+    return {};
+  return arguments[argument];
 }
 
 llvm::ArrayRef<OperandBundle> InstStore::getOperandBundles(InstId id) const {

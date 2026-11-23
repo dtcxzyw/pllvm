@@ -51,6 +51,7 @@ private:
 };
 
 bool isIntegerTypeSpelling(llvm::StringRef spelling);
+bool isByteTypeSpelling(llvm::StringRef spelling);
 bool isFloatTypeSpelling(llvm::StringRef spelling);
 semir::FloatKind getFloatKindSpelling(llvm::StringRef spelling);
 

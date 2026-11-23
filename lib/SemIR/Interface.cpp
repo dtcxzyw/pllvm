@@ -55,6 +55,9 @@ void writeType(const Module &module, TypeId type, llvm::raw_ostream &os) {
   case TypeKind::Integer:
     os << "i" << record.Data0;
     break;
+  case TypeKind::Byte:
+    os << "b" << record.Data0;
+    break;
   case TypeKind::Float:
     os << "f" << record.Data0;
     break;
@@ -176,6 +179,13 @@ std::string encodeConstant(const Module &module, ConstantId id) {
     return "p";
   case ConstantKind::String:
     return "s" + hexEncode(module.Constants.getString(id));
+  case ConstantKind::Splat: {
+    llvm::ArrayRef<ConstantId> elements = module.Constants.getElements(id);
+    std::string result = "S" + std::to_string(elements.size()) + ":";
+    for (ConstantId element : elements)
+      appendLength(result, encodeConstant(module, element));
+    return result;
+  }
   case ConstantKind::Array:
   case ConstantKind::Struct:
   case ConstantKind::Vector: {
@@ -215,7 +225,10 @@ std::string encodeConstant(const Module &module, ConstantId id) {
     std::string result = "x" + std::to_string(constant.Data0) + ":" +
                          std::to_string(constant.Data3) + ":" +
                          std::to_string(constant.Data4) + ":" +
-                         std::to_string(operands.size()) + ":";
+                         std::to_string(operands.size()) + ":" +
+                         std::to_string(constant.HasRange ? 1 : 0) + ":" +
+                         std::to_string(constant.RangeStart) + ":" +
+                         std::to_string(constant.RangeEnd) + ":";
     for (ConstantId operand : operands) {
       appendLength(result,
                    typeText(module, module.Constants.get(operand).Type));
@@ -318,6 +331,27 @@ void writeAttribute(const Module &module, const Attribute &attribute,
   case AttributeKind::InAlloca:
     kind = 'I';
     value = typeText(module, attribute.Type);
+    break;
+  case AttributeKind::ElementType:
+    kind = 'E';
+    value = typeText(module, attribute.Type);
+    break;
+  case AttributeKind::Initializes:
+    kind = 'N';
+    value = hexEncode(module.Names.get(attribute.Text));
+    break;
+  case AttributeKind::UWTable:
+    kind = 'U';
+    value = std::to_string(attribute.Value);
+    break;
+  case AttributeKind::DenormalFPEnv:
+    kind = 'F';
+    value = hexEncode(module.Names.get(attribute.Text));
+    break;
+  case AttributeKind::DeadOnReturn:
+    kind = 'J';
+    value = std::string(attribute.Values.empty() ? "0;" : "1;") +
+            std::to_string(attribute.Value);
     break;
   }
   os << "attr " << ownerKind << " " << ownerName << " " << slot << " " << kind
@@ -509,6 +543,12 @@ public:
       if (llvm::Error error = parseNumber(bits))
         return std::move(error);
       return M.Types.addInteger(static_cast<unsigned>(bits));
+    }
+    case 'b': {
+      uint64_t bits = 0;
+      if (llvm::Error error = parseNumber(bits))
+        return std::move(error);
+      return M.Types.addByte(static_cast<unsigned>(bits));
     }
     case 'f': {
       uint64_t value = 0;
@@ -798,6 +838,28 @@ public:
         return error("malformed string constant");
       return M.Constants.addString(expected, bytes);
     }
+    case 'S': {
+      llvm::StringRef countText;
+      llvm::StringRef values;
+      if (!split(body, countText, values))
+        return error("malformed splat constant");
+      uint64_t count = 0;
+      if (countText.getAsInteger(10, count))
+        return error("malformed splat count");
+      const Type &type = M.Types.get(expected);
+      llvm::SmallVector<ConstantId, 0> elements;
+      for (uint64_t i = 0; i != count; ++i) {
+        llvm::StringRef elementText;
+        if (!takeLength(values, elementText))
+          return error("truncated splat constant");
+        ConstantReader reader(elementText, M, Functions, Globals);
+        auto element = reader.parse(TypeId(type.Data0));
+        if (!element)
+          return element.takeError();
+        elements.push_back(*element);
+      }
+      return M.Constants.addAggregate(ConstantKind::Splat, expected, elements);
+    }
     case 'a':
     case 't':
     case 'v': {
@@ -862,20 +924,32 @@ public:
       llvm::StringRef sourceText;
       llvm::StringRef predicateText;
       llvm::StringRef countText;
+      llvm::StringRef hasRangeText;
+      llvm::StringRef rangeStartText;
+      llvm::StringRef rangeEndText;
       llvm::StringRef values;
       if (!split(body, opcodeText, values) ||
           !split(values, sourceText, values) ||
           !split(values, predicateText, values) ||
-          !split(values, countText, values))
+          !split(values, countText, values) ||
+          !split(values, hasRangeText, values) ||
+          !split(values, rangeStartText, values) ||
+          !split(values, rangeEndText, values))
         return error("malformed expression constant");
       uint64_t opcode = 0;
       uint64_t sourceType = 0;
       uint64_t predicate = 0;
       uint64_t count = 0;
+      uint64_t hasRange = 0;
+      uint64_t rangeStart = 0;
+      uint64_t rangeEnd = 0;
       if (opcodeText.getAsInteger(10, opcode) ||
           sourceText.getAsInteger(10, sourceType) ||
           predicateText.getAsInteger(10, predicate) ||
-          countText.getAsInteger(10, count))
+          countText.getAsInteger(10, count) ||
+          hasRangeText.getAsInteger(10, hasRange) ||
+          rangeStartText.getAsInteger(10, rangeStart) ||
+          rangeEndText.getAsInteger(10, rangeEnd))
         return error("malformed expression constant");
       llvm::SmallVector<ConstantId, 0> operands;
       for (uint64_t i = 0; i != count; ++i) {
@@ -896,8 +970,12 @@ public:
       }
       ConstantId result = M.Constants.addExpr(
           expected, static_cast<unsigned>(opcode), operands);
-      M.Constants.get(result).Data3 = static_cast<uint32_t>(sourceType);
-      M.Constants.get(result).Data4 = static_cast<uint32_t>(predicate);
+      Constant &stored = M.Constants.get(result);
+      stored.Data3 = static_cast<uint32_t>(sourceType);
+      stored.Data4 = static_cast<uint32_t>(predicate);
+      stored.HasRange = hasRange != 0;
+      stored.RangeStart = rangeStart;
+      stored.RangeEnd = rangeEnd;
       return result;
     }
     default:
@@ -1349,6 +1427,44 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
       attribute.Kind = AttributeKind::AllocKind;
       attribute.Name = module->Names.add(name);
       attribute.Text = module->Names.add(decoded);
+    } else if (kind == "E") {
+      attribute.Name = module->Names.add(name);
+      attribute.Kind = AttributeKind::ElementType;
+      TypeReader typeReader(value, *module);
+      auto type = typeReader.parse();
+      if (!type)
+        return type.takeError();
+      attribute.Type = *type;
+    } else if (kind == "N" || kind == "F") {
+      std::string decoded;
+      if (!hexDecode(value, decoded))
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "malformed attribute text");
+      attribute.Name = module->Names.add(name);
+      attribute.Kind = kind == "N" ? AttributeKind::Initializes
+                                   : AttributeKind::DenormalFPEnv;
+      attribute.Text = module->Names.add(decoded);
+    } else if (kind == "U") {
+      attribute.Name = module->Names.add(name);
+      attribute.Kind = AttributeKind::UWTable;
+      if (value.getAsInteger(10, attribute.Value))
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "malformed uwtable attribute");
+    } else if (kind == "J") {
+      attribute.Name = module->Names.add(name);
+      attribute.Kind = AttributeKind::DeadOnReturn;
+      llvm::StringRef presentText;
+      llvm::StringRef bytesText;
+      std::tie(presentText, bytesText) = value.split(';');
+      uint64_t present = 0;
+      uint64_t bytes = 0;
+      if (presentText.getAsInteger(10, present) ||
+          bytesText.getAsInteger(10, bytes))
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "malformed dead_on_return attribute");
+      attribute.Value = bytes;
+      if (present != 0)
+        attribute.Values.push_back(1);
     } else if (kind == "B" || kind == "b" || kind == "R" || kind == "P" ||
                kind == "I") {
       attribute.Name = module->Names.add(name);

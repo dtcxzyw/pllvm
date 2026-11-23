@@ -33,9 +33,20 @@ struct InstructionEmission {
   TokenIndex OpcodeToken;
   std::string ResultName;
   llvm::SmallVector<semir::ValueId, 0> Operands;
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> OperandRanges;
+  std::pair<TokenIndex, TokenIndex> TypeRange;
   llvm::SmallVector<semir::MetadataAttachment, 0> Metadata;
   llvm::SmallVector<InstructionBundle, 0> Bundles;
   llvm::SmallVector<semir::AttributeId, 0> Attributes;
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> AttributeRanges;
+  llvm::SmallVector<semir::AttributeId, 0> ReturnAttributes;
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> ReturnAttributeRanges;
+  llvm::SmallVector<llvm::SmallVector<semir::AttributeId, 0>, 0>
+      ArgumentAttributes;
+  llvm::SmallVector<llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0>, 0>
+      ArgumentAttributeRanges;
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> MetadataRanges;
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> BundleRanges;
   llvm::SmallVector<uint32_t, 0> Indices;
   uint16_t Flags = 0;
   uint16_t FastMathFlags = 0;

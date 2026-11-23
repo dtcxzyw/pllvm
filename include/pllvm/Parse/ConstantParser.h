@@ -12,6 +12,7 @@ enum class ConstantNodeKind : uint16_t {
   Leaf = 0,
   Aggregate = 1,
   Expression = 2,
+  ExpressionInRange = 3,
 };
 
 /// Parses a constant into ParseTree nodes. Aggregate and expression values get

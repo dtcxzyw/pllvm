@@ -413,19 +413,25 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     return Context.Module.Names.add(name).getRawEncoding();
   };
 
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> pendingRanges;
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> pendingTypeRanges;
   auto parseInstructionType = [&](Cursor &cursor) -> semir::TypeId {
+    TokenIndex begin = cursor.getIndex();
     TokenIndex next;
     semir::TypeId type =
         Context.Host.parseTypeRange(cursor.getIndex(), cursor.getEnd(), next);
     cursor.advanceTo(next);
+    pendingTypeRanges.push_back({begin, cursor.previousIndex()});
     return type;
   };
   auto parseInstructionValue = [&](semir::TypeId type,
                                    Cursor &cursor) -> semir::ValueId {
+    TokenIndex begin = cursor.getIndex();
     TokenIndex next;
     semir::ValueId value = Context.Host.parseValueRange(type, cursor.getIndex(),
                                                         cursor.getEnd(), next);
     cursor.advanceTo(next);
+    pendingRanges.push_back({begin, cursor.previousIndex()});
     return value;
   };
   auto parseInstructionTypedValue =
@@ -436,36 +442,120 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
   };
   auto parseInstructionConstant = [&](semir::TypeId type,
                                       Cursor &cursor) -> semir::ConstantId {
+    TokenIndex begin = cursor.getIndex();
     TokenIndex next;
     semir::ConstantId constant = Context.Host.parseConstantRange(
         type, cursor.getIndex(), cursor.getEnd(), next);
     cursor.advanceTo(next);
+    pendingRanges.push_back({begin, cursor.previousIndex()});
     return constant;
   };
+  auto isTypeKeyword = [&]() {
+    if (cursor.at(TokenKind::LocalName) || cursor.at(TokenKind::LBracket) ||
+        cursor.at(TokenKind::LBrace) || cursor.at(TokenKind::Less))
+      return true;
+    if (!cursor.at(TokenKind::Identifier))
+      return false;
+    llvm::StringRef word = cursor.spelling();
+    if (word == "void" || word == "ptr" || word == "label" || word == "token" ||
+        word == "metadata" || word == "half" || word == "bfloat" ||
+        word == "float" || word == "double" || word == "x86_fp80" ||
+        word == "fp128" || word == "ppc_fp128" || word == "str" ||
+        word == "list" || word == "target")
+      return true;
+    if (word.size() > 1 && (word.front() == 'i' || word.front() == 'b'))
+      return llvm::all_of(word.drop_front(),
+                          [](char c) { return c >= '0' && c <= '9'; });
+    return false;
+  };
+  auto isValueKeyword = [](llvm::StringRef word) {
+    return llvm::StringSwitch<bool>(word)
+        .Cases({"null",
+                "undef",
+                "poison",
+                "zeroinitializer",
+                "true",
+                "false",
+                "none",
+                "blockaddress",
+                "asm",
+                "splat",
+                "add",
+                "sub",
+                "xor",
+                "trunc",
+                "zext",
+                "sext",
+                "fptrunc",
+                "fpext",
+                "fptoui",
+                "fptosi",
+                "uitofp",
+                "sitofp",
+                "ptrtoint",
+                "ptrtoaddr",
+                "inttoptr",
+                "bitcast",
+                "addrspacecast",
+                "getelementptr",
+                "shufflevector",
+                "insertelement",
+                "extractelement",
+                "dso_local_equivalent",
+                "no_cfi",
+                "ptrauth"},
+               true)
+        .Default(false);
+  };
+  auto atCallAttribute = [&]() {
+    if (cursor.at(TokenKind::String) || cursor.at(TokenKind::AttrGroup))
+      return true;
+    if (!cursor.at(TokenKind::Identifier))
+      return false;
+    return !isValueKeyword(cursor.spelling()) && !isTypeKeyword();
+  };
+  auto skipBalancedParen = [&]() {
+    if (!cursor.at(TokenKind::LParen))
+      return;
+    unsigned depth = 0;
+    do {
+      if (cursor.at(TokenKind::LParen))
+        ++depth;
+      else if (cursor.at(TokenKind::RParen))
+        --depth;
+      cursor.advance();
+    } while (!cursor.atEnd() && depth != 0);
+  };
+  auto parseCallAttributes =
+      [&](llvm::SmallVectorImpl<semir::AttributeId> &attributes,
+          llvm::SmallVectorImpl<std::pair<TokenIndex, TokenIndex>> *ranges =
+              nullptr) {
+        while (!cursor.atEnd() && atCallAttribute()) {
+          TokenIndex begin = cursor.getIndex();
+          if (cursor.at(TokenKind::String)) {
+            cursor.advance();
+            if (cursor.consume(TokenKind::Equal) &&
+                cursor.at(TokenKind::String))
+              cursor.advance();
+          } else if (cursor.at(TokenKind::AttrGroup)) {
+            cursor.advance();
+          } else {
+            llvm::StringRef name = cursor.spelling();
+            cursor.advance();
+            if (name == "align" && cursor.at(TokenKind::Integer))
+              cursor.advance();
+            skipBalancedParen();
+          }
+          Context.Host.parseAttributeRange(begin, cursor.previousIndex(),
+                                           attributes);
+          if (ranges)
+            ranges->push_back({begin, cursor.previousIndex()});
+        }
+      };
   NodeId attributeListNode;
   for (NodeId child : Context.Tree.children(node))
     if (Context.Tree.getNodeKind(child) == NodeKind::AttributeList)
       attributeListNode = child;
-  auto parseInstructionAttributes =
-      [&](Cursor &cursor, llvm::SmallVectorImpl<semir::AttributeId> &attributes,
-          bool stopAtBrace) {
-        (void)stopAtBrace;
-        if (attributeListNode.isValid()) {
-          Cursor attributeCursor(
-              Context.Tokens, Context.Tree.getTokenIndex(attributeListNode),
-              Context.Tree.getEndTokenIndex(attributeListNode));
-          Context.Host.parseAttributeRange(
-              attributeCursor.getIndex(), attributeCursor.getEnd(), attributes);
-          cursor.advanceTo(
-              TokenIndex(Context.Tree.getEndTokenIndex(attributeListNode)
-                             .getRawEncoding() +
-                         1));
-          return;
-        }
-        Context.Host.parseAttributeRange(cursor.getIndex(), cursor.getEnd(),
-                                         attributes);
-      };
-
   // Attributes before an instruction are conditional-compilation or metadata
   // annotations; they are handled by the meta layer, not by Sema.
   while (cursor.at(TokenKind::Hash) &&
@@ -627,7 +717,9 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
 
   auto add = [&](semir::Opcode kind, semir::TypeId type,
                  llvm::ArrayRef<semir::ValueId> operands, uint16_t flags = 0,
-                 uint16_t extraFlags = 0) -> InstructionEmission & {
+                 uint16_t extraFlags = 0,
+                 std::pair<TokenIndex, TokenIndex> typeRange = {})
+      -> InstructionEmission & {
     uint16_t effectiveFastMath = fastMath;
     bool explicitFastMath = hasFastMath;
     if (!explicitFastMath && inheritFastMath) {
@@ -654,11 +746,28 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     Emission.Flags = flags;
     Emission.FastMathFlags = effectiveFastMath | extraFlags;
     Emission.Operands.append(operands.begin(), operands.end());
+    Emission.OperandRanges.clear();
+    if (pendingRanges.size() >= operands.size())
+      Emission.OperandRanges.append(pendingRanges.begin(),
+                                    pendingRanges.begin() + operands.size());
+    else
+      Emission.OperandRanges.assign(
+          operands.size(),
+          {Context.Tree.getTokenIndex(node), Context.Tree.getTokenIndex(node)});
+    if (typeRange.first.isValid())
+      Emission.TypeRange = typeRange;
+    else if (!pendingTypeRanges.empty())
+      Emission.TypeRange = pendingTypeRanges.front();
+    else
+      Emission.TypeRange = {Context.Tree.getTokenIndex(node),
+                            Context.Tree.getTokenIndex(node)};
+    pendingRanges.clear();
+    pendingTypeRanges.clear();
     HasEmission = true;
     if (node.isValid()) {
       uint32_t endToken = Context.Tree.getEndTokenIndex(node).getRawEncoding();
-      for (uint32_t i = cursor.getIndex().getRawEncoding(); i + 1 <= endToken;
-           ++i) {
+      uint32_t startToken = Context.Tree.getTokenIndex(node).getRawEncoding();
+      for (uint32_t i = startToken; i + 1 <= endToken; ++i) {
         if (!Context.Tokens.getToken(TokenIndex(i)).is(TokenKind::Comma) ||
             !Context.Tokens.getToken(TokenIndex(i + 1))
                  .is(TokenKind::MetadataName))
@@ -678,6 +787,8 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
         }
         Emission.Metadata.push_back(
             {metadata, Context.Module.Names.add(kindName)});
+        Emission.MetadataRanges.push_back(
+            {TokenIndex(i + 1), metadataCursor.previousIndex()});
         uint32_t consumed = metadataCursor.getIndex().getRawEncoding();
         i = consumed == 0 ? i : consumed - 1;
       }
@@ -887,21 +998,28 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
       cleanup = true;
       cursor.advance();
     }
-    InstructionEmission &added = add(semir::Opcode::LandingPad, type, {});
+    llvm::SmallVector<semir::ValueId, 0> operands;
+    llvm::SmallVector<unsigned, 0> clauseKinds;
+    while (cursor.atKeyword("catch") || cursor.atKeyword("filter")) {
+      bool filter = cursor.atKeyword("filter");
+      cursor.advance();
+      operands.push_back(parseInstructionTypedValue(cursor).second);
+      clauseKinds.push_back(filter ? 1 : 0);
+    }
+    InstructionEmission &added = add(semir::Opcode::LandingPad, type, operands);
     added.Extra0 = cleanup ? 1 : 0;
+    added.Indices.append(clauseKinds.begin(), clauseKinds.end());
     return;
   }
   if (opcodeName == "icmp" || opcodeName == "fcmp") {
     uint16_t flags = parseInstructionFlags(cursor);
+    uint16_t inlineFlags = 0;
+    if (opcodeName == "fcmp" && parseFastMath(cursor, inlineFlags)) {
+      fastMath |= inlineFlags;
+      hasFastMath = true;
+    }
     std::string predicateName = cursor.spelling().str();
     cursor.advance();
-    if (opcodeName == "fcmp") {
-      uint16_t inlineFlags = 0;
-      if (parseFastMath(cursor, inlineFlags)) {
-        fastMath |= inlineFlags;
-        hasFastMath = true;
-      }
-    }
     semir::TypeId operandType = parseInstructionType(cursor);
     semir::ValueId lhs = parseInstructionValue(operandType, cursor);
     cursor.consume(TokenKind::Comma);
@@ -919,7 +1037,9 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     semir::TypeId allocatedType = parseInstructionType(cursor);
     llvm::SmallVector<semir::ValueId, 0> operands;
     uint32_t extraAlignment = 0;
-    if (cursor.consume(TokenKind::Comma)) {
+    unsigned addressSpace = 0;
+    bool firstOperand = true;
+    while (cursor.consume(TokenKind::Comma)) {
       if (cursor.atKeyword("align")) {
         cursor.advance();
         uint64_t alignment = 0;
@@ -929,14 +1049,23 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
       } else if (cursor.atKeyword("addrspace")) {
         cursor.advance();
         expect(cursor, TokenKind::LParen, "(");
+        if (cursor.at(TokenKind::Integer)) {
+          uint64_t value = 0;
+          cursor.spelling().getAsInteger(10, value);
+          addressSpace = static_cast<unsigned>(value);
+        }
         cursor.advance();
         expect(cursor, TokenKind::RParen, ")");
-      } else {
+      } else if (firstOperand) {
         auto typed = parseInstructionTypedValue(cursor);
         operands.push_back(typed.second);
+        firstOperand = false;
+      } else {
+        break;
       }
     }
-    semir::TypeId pointer = Context.Module.Types.addPointer(allocatedType, 0);
+    semir::TypeId pointer =
+        Context.Module.Types.addPointer(allocatedType, addressSpace);
     InstructionEmission &inst =
         add(semir::Opcode::Alloca, pointer, operands, flags);
     inst.Extra0 = allocatedType.getRawEncoding();
@@ -987,6 +1116,8 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
       weak = true;
       cursor.advance();
     }
+    uint16_t extraFlags = parseInstructionFlags(cursor);
+    flags |= extraFlags;
     semir::TypeId pointerType = parseInstructionType(cursor);
     semir::ValueId pointer = parseInstructionValue(pointerType, cursor);
     cursor.consume(TokenKind::Comma);
@@ -1129,6 +1260,11 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     return;
   }
   if (opcodeName == "select") {
+    uint16_t inlineFlags = 0;
+    if (parseFastMath(cursor, inlineFlags)) {
+      fastMath |= inlineFlags;
+      hasFastMath = true;
+    }
     semir::TypeId conditionType = parseInstructionType(cursor);
     semir::ValueId condition = parseInstructionValue(conditionType, cursor);
     cursor.consume(TokenKind::Comma);
@@ -1188,12 +1324,69 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
       callingConv = static_cast<uint16_t>(*named);
       cursor.advance();
     }
+    llvm::SmallVector<semir::AttributeId, 0> returnAttributes;
+    llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0>
+        returnAttributeRanges;
+    parseCallAttributes(returnAttributes, &returnAttributeRanges);
     semir::TypeId returnType = parseInstructionType(cursor);
     llvm::SmallVector<semir::ValueId, 0> operands;
+    llvm::SmallVector<llvm::SmallVector<semir::AttributeId, 0>, 0>
+        argumentAttributes;
+    llvm::SmallVector<llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0>,
+                      0>
+        argumentAttributeRanges;
+    llvm::SmallVector<semir::TypeId, 0> explicitParamTypes;
+    bool explicitVarArg = false;
+    bool hasExplicitType = false;
+    if (Context.Module.Types.get(returnType).Kind ==
+        semir::TypeKind::Function) {
+      const semir::Type &functionType = Context.Module.Types.get(returnType);
+      hasExplicitType = true;
+      returnType = semir::TypeId(functionType.Data0);
+      if (cursor.at(TokenKind::GlobalName) || cursor.at(TokenKind::LocalName) ||
+          cursor.atKeyword("asm")) {
+        explicitVarArg = (functionType.Flags & 1) != 0;
+        explicitParamTypes.append(
+            Context.Module.Types
+                .getTypeList(functionType.Data1, functionType.Data2)
+                .begin(),
+            Context.Module.Types
+                .getTypeList(functionType.Data1, functionType.Data2)
+                .end());
+      } else {
+        while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
+          if (cursor.at(TokenKind::Ellipsis)) {
+            explicitVarArg = true;
+            cursor.advance();
+            continue;
+          }
+          explicitParamTypes.push_back(parseInstructionType(cursor));
+          if (!cursor.consume(TokenKind::Comma))
+            break;
+        }
+        cursor.consume(TokenKind::RParen);
+      }
+    }
+    if (!hasExplicitType && cursor.consume(TokenKind::LParen)) {
+      hasExplicitType = true;
+      while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
+        if (cursor.at(TokenKind::Ellipsis)) {
+          explicitVarArg = true;
+          cursor.advance();
+          continue;
+        }
+        explicitParamTypes.push_back(parseInstructionType(cursor));
+        if (!cursor.consume(TokenKind::Comma))
+          break;
+      }
+      expect(cursor, TokenKind::RParen, ")");
+    }
     semir::TypeId calleeType;
     bool argumentsParsed = false;
+    bool indirectCallee = false;
     if (cursor.atKeyword("asm")) {
       TokenIndex asmLocation = cursor.getIndex();
+      pendingRanges.push_back({asmLocation, asmLocation});
       cursor.advance();
       bool sideEffects = false;
       while (!cursor.atEnd()) {
@@ -1214,9 +1407,17 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
       llvm::SmallVector<semir::TypeId, 0> argumentTypes;
       if (cursor.consume(TokenKind::LParen)) {
         while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
-          auto argument = parseInstructionTypedValue(cursor);
-          argumentTypes.push_back(argument.first);
-          operands.push_back(argument.second);
+          semir::TypeId argumentType = parseInstructionType(cursor);
+          llvm::SmallVector<semir::AttributeId, 0> attributes;
+          llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0>
+              attributeRanges;
+          parseCallAttributes(attributes, &attributeRanges);
+          semir::ValueId argumentValue =
+              parseInstructionValue(argumentType, cursor);
+          argumentTypes.push_back(argumentType);
+          operands.push_back(argumentValue);
+          argumentAttributes.push_back(std::move(attributes));
+          argumentAttributeRanges.push_back(std::move(attributeRanges));
           if (!cursor.consume(TokenKind::Comma))
             break;
         }
@@ -1234,11 +1435,14 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     } else if (cursor.at(TokenKind::GlobalName) ||
                cursor.at(TokenKind::LocalName)) {
       TokenIndex calleeIndex = cursor.getIndex();
+      bool calleeIsLocal = cursor.at(TokenKind::LocalName);
       std::string calleeName = stripSigil(cursor.spelling()).str();
       TokenIndex calleeNameIndex = cursor.getIndex();
       Context.Host.validateIntrinsicTarget(
           calleeName, Context.Host.functionTargetCPU(),
           Context.Host.functionTargetFeatures(), calleeNameIndex);
+      pendingRanges.insert(pendingRanges.begin(),
+                           {calleeNameIndex, calleeNameIndex});
       cursor.advance();
       llvm::SmallVector<semir::TypeId, 0> templateTypeArgs;
       llvm::SmallVector<semir::ConstantId, 0> templateValueArgs;
@@ -1275,7 +1479,13 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
           cursor.advance();
         } while (!cursor.atEnd() && depth != 0);
       }
-      if (cursor.at(TokenKind::LParen)) {
+      if (calleeIsLocal) {
+        semir::ValueId value =
+            Context.Host.lookupValue(calleeName, calleeIndex, returnType);
+        operands.push_back(value);
+        calleeType = Context.Module.Values.get(value).Type;
+        indirectCallee = true;
+      } else if (cursor.at(TokenKind::LParen)) {
         semir::FunctionId resolvedFunction;
         if (isTemplateCall) {
           resolvedFunction = Context.Host.instantiateTemplate(
@@ -1313,6 +1523,7 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
             Context.Host.lookupValue(calleeName, calleeIndex, returnType);
         operands.push_back(value);
         calleeType = Context.Module.Values.get(value).Type;
+        indirectCallee = true;
       }
     } else {
       Context.Host.reportError(DiagnosticID::err_expected_global,
@@ -1321,21 +1532,40 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     }
     if (!argumentsParsed && cursor.consume(TokenKind::LParen)) {
       while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
-        auto argument = parseInstructionTypedValue(cursor);
-        operands.push_back(argument.second);
+        semir::TypeId argumentType = parseInstructionType(cursor);
+        llvm::SmallVector<semir::AttributeId, 0> attributes;
+        llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> attributeRanges;
+        parseCallAttributes(attributes, &attributeRanges);
+        operands.push_back(parseInstructionValue(argumentType, cursor));
+        argumentAttributes.push_back(std::move(attributes));
+        argumentAttributeRanges.push_back(std::move(attributeRanges));
         if (!cursor.consume(TokenKind::Comma))
           break;
       }
       expect(cursor, TokenKind::RParen, ")");
     }
+    if (indirectCallee) {
+      llvm::SmallVector<semir::TypeId, 0> parameterTypes;
+      if (hasExplicitType) {
+        parameterTypes.append(explicitParamTypes.begin(),
+                              explicitParamTypes.end());
+      } else {
+        for (size_t i = 1; i < operands.size(); ++i)
+          parameterTypes.push_back(Context.Module.Values.get(operands[i]).Type);
+      }
+      calleeType = Context.Module.Types.addFunction(returnType, parameterTypes,
+                                                    explicitVarArg);
+    }
     uint32_t argumentCount = static_cast<uint32_t>(operands.size() - 1);
     llvm::SmallVector<
         std::pair<semir::NameId, llvm::SmallVector<semir::ValueId, 0>>, 0>
         bundles;
+    llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> bundleRanges;
     while (cursor.consume(TokenKind::LBracket)) {
       while (!cursor.atEnd() && !cursor.at(TokenKind::RBracket)) {
         if (!cursor.at(TokenKind::String))
           break;
+        TokenIndex bundleStart = cursor.getIndex();
         std::string tag = parseString(cursor);
         llvm::SmallVector<semir::ValueId, 0> inputs;
         if (cursor.consume(TokenKind::LParen)) {
@@ -1347,6 +1577,7 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
           expect(cursor, TokenKind::RParen, ")");
         }
         bundles.push_back({Context.Module.Names.add(tag), std::move(inputs)});
+        bundleRanges.push_back({bundleStart, cursor.previousIndex()});
         if (!cursor.consume(TokenKind::Comma))
           break;
       }
@@ -1386,8 +1617,15 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
       }
       inst = &add(semir::Opcode::CallBr, returnType, operands);
     }
+    if (inst) {
+      inst->ReturnAttributes = returnAttributes;
+      inst->ReturnAttributeRanges = std::move(returnAttributeRanges);
+      inst->ArgumentAttributes = std::move(argumentAttributes);
+      inst->ArgumentAttributeRanges = std::move(argumentAttributeRanges);
+    }
     for (auto &bundle : bundles)
       inst->Bundles.push_back({bundle.first, std::move(bundle.second)});
+    inst->BundleRanges = std::move(bundleRanges);
     inst->Extra0 = calleeType.getRawEncoding();
     inst->Extra1 = argumentCount;
     inst->CallingConv = callingConv;
@@ -1397,9 +1635,13 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
           (cursor.at(TokenKind::Identifier) &&
            isKnownAttributeName(cursor.spelling()))) {
         llvm::SmallVector<semir::AttributeId, 0> callAttributes;
-        parseInstructionAttributes(cursor, callAttributes, false);
+        llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0>
+            callAttributeRanges;
+        parseCallAttributes(callAttributes, &callAttributeRanges);
         for (semir::AttributeId attribute : callAttributes)
           inst->Attributes.push_back(attribute);
+        inst->AttributeRanges.append(callAttributeRanges.begin(),
+                                     callAttributeRanges.end());
         break;
       }
       if (cursor.atKeyword("!dbg")) {
@@ -1461,6 +1703,7 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
       {"uitofp", semir::Opcode::UIToFP},
       {"sitofp", semir::Opcode::SIToFP},
       {"ptrtoint", semir::Opcode::PtrToInt},
+      {"ptrtoaddr", semir::Opcode::PtrToAddr},
       {"inttoptr", semir::Opcode::IntToPtr},
       {"bitcast", semir::Opcode::BitCast},
       {"addrspacecast", semir::Opcode::AddrSpaceCast},
@@ -1471,11 +1714,32 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     semir::TypeId sourceType = parseInstructionType(cursor);
     semir::ValueId operand = parseInstructionValue(sourceType, cursor);
     cursor.consumeKeyword("to");
+    TokenIndex targetBegin = cursor.getIndex();
     semir::TypeId targetType = parseInstructionType(cursor);
-    add(castIt->second, targetType, {operand}, flags);
+    add(castIt->second, targetType, {operand}, flags, 0,
+        {targetBegin, cursor.previousIndex()});
     return;
   }
 
+  if (opcodeName == "bitextract") {
+    semir::TypeId resultType = parseInstructionType(cursor);
+    cursor.consume(TokenKind::Comma);
+    auto source = parseInstructionTypedValue(cursor);
+    cursor.consume(TokenKind::Comma);
+    auto offset = parseInstructionTypedValue(cursor);
+    add(semir::Opcode::BitExtract, resultType, {source.second, offset.second});
+    return;
+  }
+  if (opcodeName == "bitinsert") {
+    auto base = parseInstructionTypedValue(cursor);
+    cursor.consume(TokenKind::Comma);
+    auto value = parseInstructionTypedValue(cursor);
+    cursor.consume(TokenKind::Comma);
+    auto offset = parseInstructionTypedValue(cursor);
+    add(semir::Opcode::BitInsert, base.first,
+        {base.second, value.second, offset.second});
+    return;
+  }
   if (opcodeName == "extractelement") {
     auto vector = parseInstructionTypedValue(cursor);
     cursor.consume(TokenKind::Comma);

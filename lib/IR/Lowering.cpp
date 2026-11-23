@@ -184,6 +184,9 @@ llvm::Type *Lowering::getType(semir::TypeId id) {
   case semir::TypeKind::Integer:
     result = llvm::IntegerType::get(Context, type.Data0);
     break;
+  case semir::TypeKind::Byte:
+    result = llvm::Type::getByteNTy(Context, type.Data0);
+    break;
   case semir::TypeKind::Float:
     switch (static_cast<semir::FloatKind>(type.Data0)) {
     case semir::FloatKind::Half:
@@ -310,8 +313,11 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId id) {
   llvm::Constant *result = nullptr;
   switch (constant.Kind) {
   case semir::ConstantKind::Integer:
-    result = llvm::ConstantInt::get(llvm::cast<llvm::IntegerType>(type),
-                                    Sem.Constants.getInteger(id));
+    if (auto *byteType = llvm::dyn_cast<llvm::ByteType>(type))
+      result = llvm::ConstantByte::get(byteType, Sem.Constants.getInteger(id));
+    else
+      result = llvm::ConstantInt::get(llvm::cast<llvm::IntegerType>(type),
+                                      Sem.Constants.getInteger(id));
     break;
   case semir::ConstantKind::Float:
     result = llvm::ConstantFP::get(Context, Sem.Constants.getFloat(id));
@@ -359,6 +365,16 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId id) {
       result = llvm::ConstantArray::get(arrayType, elements);
     else
       result = llvm::ConstantVector::get(elements);
+    break;
+  }
+  case semir::ConstantKind::Splat: {
+    llvm::ArrayRef<semir::ConstantId> elements = Sem.Constants.getElements(id);
+    auto *vectorType = llvm::dyn_cast<llvm::VectorType>(type);
+    if (elements.size() == 1 && vectorType)
+      result = llvm::ConstantVector::getSplat(vectorType->getElementCount(),
+                                              getConstant(elements[0]));
+    if (!result)
+      result = llvm::Constant::getNullValue(type);
     break;
   }
   case semir::ConstantKind::Struct: {
@@ -413,11 +429,13 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId id) {
     auto binary = [&](bool arithmetic) -> llvm::Constant * {
       if (operands.size() != 2)
         return nullptr;
+      bool nuw = (constant.Data4 & 1) != 0;
+      bool nsw = (constant.Data4 & 2) != 0;
       switch (opcode) {
       case semir::Opcode::Add:
-        return llvm::ConstantExpr::getAdd(operands[0], operands[1]);
+        return llvm::ConstantExpr::getAdd(operands[0], operands[1], nuw, nsw);
       case semir::Opcode::Sub:
-        return llvm::ConstantExpr::getSub(operands[0], operands[1]);
+        return llvm::ConstantExpr::getSub(operands[0], operands[1], nuw, nsw);
       case semir::Opcode::Xor:
         return llvm::ConstantExpr::getXor(operands[0], operands[1]);
       default:
@@ -431,6 +449,16 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId id) {
     case semir::Opcode::Xor:
       result = binary(true);
       break;
+    case semir::Opcode::InsertElement:
+      if (operands.size() == 3)
+        result = llvm::ConstantExpr::getInsertElement(operands[0], operands[1],
+                                                      operands[2]);
+      break;
+    case semir::Opcode::ExtractElement:
+      if (operands.size() == 2)
+        result =
+            llvm::ConstantExpr::getExtractElement(operands[0], operands[1]);
+      break;
     case semir::Opcode::Trunc:
     case semir::Opcode::ZExt:
     case semir::Opcode::SExt:
@@ -441,11 +469,16 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId id) {
     case semir::Opcode::UIToFP:
     case semir::Opcode::SIToFP:
     case semir::Opcode::PtrToInt:
+    case semir::Opcode::PtrToAddr:
     case semir::Opcode::IntToPtr:
     case semir::Opcode::BitCast:
     case semir::Opcode::AddrSpaceCast: {
       if (operands.size() != 1)
         break;
+      if (opcode == semir::Opcode::PtrToAddr) {
+        result = llvm::ConstantExpr::getPtrToAddr(operands[0], type);
+        break;
+      }
       llvm::Instruction::CastOps castOp = llvm::Instruction::BitCast;
       switch (opcode) {
       case semir::Opcode::Trunc:
@@ -498,11 +531,24 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId id) {
                   semir::TypeKind::Void
               ? llvm::Type::getInt8Ty(Context)
               : getType(semir::TypeId(constant.Data3));
+      unsigned rawFlags = 0;
+      if ((constant.Data4 & 1) != 0)
+        rawFlags |= 1 | 2;
+      if ((constant.Data4 & 2) != 0)
+        rawFlags |= 4;
+      if ((constant.Data4 & 4) != 0)
+        rawFlags |= 2;
+      llvm::GEPNoWrapFlags gepFlags =
+          rawFlags ? llvm::GEPNoWrapFlags::fromRaw(rawFlags)
+                   : llvm::GEPNoWrapFlags::none();
+      std::optional<llvm::ConstantRange> inRange;
+      if (constant.HasRange)
+        inRange.emplace(llvm::APInt(64, constant.RangeStart),
+                        llvm::APInt(64, constant.RangeEnd));
       result = llvm::ConstantExpr::getGetElementPtr(
           Out->getDataLayout(), sourceType, operands[0],
-          llvm::ArrayRef<llvm::Constant *>(operands).drop_front(),
-          (constant.Data4 & 1) != 0 ? llvm::GEPNoWrapFlags::inBounds()
-                                    : llvm::GEPNoWrapFlags::none());
+          llvm::ArrayRef<llvm::Constant *>(operands).drop_front(), gepFlags,
+          inRange);
       break;
     }
     case semir::Opcode::ShuffleVector: {
@@ -734,6 +780,82 @@ llvm::Attribute Lowering::getAttribute(semir::AttributeId id) {
                                                     getType(attr.Type));
   case semir::AttributeKind::InAlloca:
     return llvm::Attribute::getWithInAllocaType(Context, getType(attr.Type));
+  case semir::AttributeKind::ElementType:
+    return llvm::Attribute::get(Context, llvm::Attribute::ElementType,
+                                getType(attr.Type));
+  case semir::AttributeKind::Initializes: {
+    llvm::StringRef payload = Sem.Names.get(attr.Text);
+    llvm::SmallVector<llvm::ConstantRange, 2> ranges;
+    while (!payload.empty()) {
+      payload = payload.drop_front(payload.find_first_not_of(",()"));
+      if (payload.empty())
+        break;
+      size_t close = payload.find(')');
+      llvm::StringRef rangeText = payload.take_front(close);
+      llvm::StringRef lowText;
+      llvm::StringRef highText;
+      std::tie(lowText, highText) = rangeText.split(',');
+      lowText = lowText.trim();
+      highText = highText.trim();
+      uint64_t low = 0;
+      uint64_t high = 0;
+      if (lowText.getAsInteger(10, low) || highText.getAsInteger(10, high))
+        break;
+      ranges.emplace_back(llvm::APInt(64, low), llvm::APInt(64, high));
+      payload = close == llvm::StringRef::npos ? llvm::StringRef()
+                                               : payload.drop_front(close + 1);
+    }
+    if (ranges.empty())
+      return llvm::Attribute();
+    return llvm::Attribute::get(Context, llvm::Attribute::Initializes,
+                                llvm::ArrayRef<llvm::ConstantRange>(ranges));
+  }
+  case semir::AttributeKind::UWTable:
+    return llvm::Attribute::getWithUWTableKind(
+        Context, static_cast<llvm::UWTableKind>(attr.Value));
+  case semir::AttributeKind::DenormalFPEnv: {
+    llvm::StringRef payload = Sem.Names.get(attr.Text);
+    auto parseMode = [](llvm::StringRef text) {
+      llvm::DenormalMode::DenormalModeKind output =
+          llvm::StringSwitch<llvm::DenormalMode::DenormalModeKind>(text)
+              .Case("ieee", llvm::DenormalMode::IEEE)
+              .Case("preservesign", llvm::DenormalMode::PreserveSign)
+              .Case("positivezero", llvm::DenormalMode::PositiveZero)
+              .Case("dynamic", llvm::DenormalMode::Dynamic)
+              .Default(llvm::DenormalMode::Invalid);
+      return output;
+    };
+    auto parseEntry = [&](llvm::StringRef text) {
+      llvm::StringRef outputText;
+      llvm::StringRef inputText;
+      std::tie(outputText, inputText) = text.split('|');
+      auto output = parseMode(outputText.trim());
+      auto input = inputText.empty() ? output : parseMode(inputText.trim());
+      return llvm::DenormalMode(output, input);
+    };
+    llvm::SmallVector<llvm::StringRef, 2> entries;
+    payload.split(entries, ',', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
+    llvm::DenormalMode defaultMode = llvm::DenormalMode::getIEEE();
+    llvm::DenormalMode floatMode = llvm::DenormalMode::getInvalid();
+    for (llvm::StringRef entry : entries) {
+      entry = entry.trim();
+      llvm::StringRef typeText;
+      llvm::StringRef modeText;
+      std::tie(typeText, modeText) = entry.split(':');
+      if (!modeText.empty())
+        floatMode = parseEntry(modeText);
+      else
+        defaultMode = parseEntry(typeText);
+    }
+    return llvm::Attribute::get(
+        Context, llvm::Attribute::DenormalFPEnv,
+        static_cast<uint64_t>(
+            llvm::DenormalFPEnv(defaultMode, floatMode).toIntValue()));
+  }
+  case semir::AttributeKind::DeadOnReturn:
+    return llvm::Attribute::getWithDeadOnReturnInfo(
+        Context, attr.Values.empty() ? llvm::DeadOnReturnInfo()
+                                     : llvm::DeadOnReturnInfo(attr.Value));
   }
   return llvm::Attribute();
 }
@@ -1190,8 +1312,11 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
     auto *structType = llvm::dyn_cast<llvm::StructType>(getType(inst.Type));
     if (!structType)
       return nullptr;
-    llvm::LandingPadInst *landingPad = builder.CreateLandingPad(structType, 0);
+    llvm::LandingPadInst *landingPad =
+        builder.CreateLandingPad(structType, values.size());
     landingPad->setCleanup(extra.Extra0 != 0);
+    for (llvm::Value *clause : values)
+      landingPad->addClause(llvm::cast<llvm::Constant>(clause));
     return landingPad;
   }
   case semir::Opcode::Resume:
@@ -1232,6 +1357,10 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
   }
   case semir::Opcode::Xor:
     return builder.CreateXor(values[0], values[1]);
+  case semir::Opcode::BitExtract:
+    return builder.CreateBitExtract(type, values[0], values[1]);
+  case semir::Opcode::BitInsert:
+    return builder.CreateBitInsert(values[0], values[1], values[2]);
   case semir::Opcode::FAdd: {
     return builder.CreateFAdd(values[0], values[1]);
   }
@@ -1268,7 +1397,10 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
   case semir::Opcode::Alloca: {
     llvm::Type *allocated = getType(semir::TypeId(extra.Extra0));
     llvm::Value *count = values.empty() ? nullptr : values[0];
-    llvm::AllocaInst *alloca = builder.CreateAlloca(allocated, count);
+    auto *pointerType = llvm::dyn_cast<llvm::PointerType>(getType(inst.Type));
+    unsigned addressSpace = pointerType ? pointerType->getAddressSpace() : 0;
+    llvm::AllocaInst *alloca =
+        builder.CreateAlloca(allocated, addressSpace, count);
     if (extra.Alignment)
       alloca->setAlignment(llvm::Align(extra.Alignment));
     return alloca;
@@ -1334,7 +1466,7 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
     if (auto *gepInst = llvm::dyn_cast<llvm::GetElementPtrInst>(gep)) {
       unsigned raw = 0;
       if (inst.Flags & 8)
-        raw |= 1;
+        raw |= 1 | 2;
       if (inst.Flags & (1 << 9))
         raw |= 2;
       if (inst.Flags & 1)
@@ -1368,6 +1500,8 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
     return builder.CreateSIToFP(values[0], type);
   case semir::Opcode::PtrToInt:
     return builder.CreatePtrToInt(values[0], type);
+  case semir::Opcode::PtrToAddr:
+    return builder.CreatePtrToAddr(values[0]);
   case semir::Opcode::IntToPtr:
     return builder.CreateIntToPtr(values[0], type);
   case semir::Opcode::BitCast:
@@ -1443,8 +1577,13 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
     if (extra.CallingConv != 0)
       call->setCallingConv(
           static_cast<llvm::CallingConv::ID>(extra.CallingConv));
-    if (auto *calleeFunction = llvm::dyn_cast<llvm::Function>(callee))
+    if (auto *calleeFunction = llvm::dyn_cast<llvm::Function>(callee)) {
       call->setAttributes(calleeFunction->getAttributes());
+      call->removeFnAttr(llvm::Attribute::Speculatable);
+      call->removeFnAttr(llvm::Attribute::AlwaysInline);
+      call->removeFnAttr(llvm::Attribute::NoInline);
+      call->removeFnAttr(llvm::Attribute::OptimizeNone);
+    }
     llvm::ArrayRef<semir::AttributeId> callAttributes =
         Sem.Insts.getAttributes(instId);
     for (semir::AttributeId id : callAttributes) {
@@ -1452,6 +1591,17 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
       if (attribute.isValid())
         call->addFnAttr(attribute);
     }
+    for (semir::AttributeId id : Sem.Insts.getReturnAttributes(instId)) {
+      llvm::Attribute attribute = getAttribute(id);
+      if (attribute.isValid())
+        call->addRetAttr(attribute);
+    }
+    for (size_t i = 0; i != argumentCount; ++i)
+      for (semir::AttributeId id : Sem.Insts.getArgumentAttributes(instId, i)) {
+        llvm::Attribute attribute = getAttribute(id);
+        if (attribute.isValid())
+          call->addParamAttr(i, attribute);
+      }
     return call;
   }
   case semir::Opcode::ExtractElement:

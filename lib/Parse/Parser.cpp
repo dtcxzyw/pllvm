@@ -302,6 +302,11 @@ bool ParserImpl::isTypeKeywordToken(TokenIndex index) const {
       if (!spelling.drop_front().getAsInteger(10, bits) && bits != 0)
         return true;
     }
+    if (spelling.size() > 1 && spelling.front() == 'b') {
+      uint64_t bits = 0;
+      if (!spelling.drop_front().getAsInteger(10, bits) && bits != 0)
+        return true;
+    }
     return false;
   }
   default:
