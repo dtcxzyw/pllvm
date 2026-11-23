@@ -1,0 +1,14 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: call i32 @f(i32 %x)
+; CHECK-NOT: may_unwind
+; CHECK-NOT: maybe_undef
+; CHECK-NOT: no_default_attributes
+
+declare i32 @f(i32)
+
+define i32 @g(i32 %x) {
+entry:
+  %r = call i32 @f(i32 %x) may_unwind maybe_undef no_default_attributes
+  ret i32 %r
+}

@@ -1759,20 +1759,31 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
       call->removeFnAttr(llvm::Attribute::NoInline);
       call->removeFnAttr(llvm::Attribute::OptimizeNone);
     }
+    auto isPseudoAttribute = [&](semir::AttributeId id) {
+      llvm::StringRef name = Sem.Names.get(Sem.Attributes.get(id).Name);
+      return name == "may_unwind" || name == "maybe_undef" ||
+             name == "no_default_attributes";
+    };
     llvm::ArrayRef<semir::AttributeId> callAttributes =
         Sem.Insts.getAttributes(instId);
     for (semir::AttributeId id : callAttributes) {
+      if (isPseudoAttribute(id))
+        continue;
       llvm::Attribute attribute = getAttribute(id);
       if (attribute.isValid())
         call->addFnAttr(attribute);
     }
     for (semir::AttributeId id : Sem.Insts.getReturnAttributes(instId)) {
+      if (isPseudoAttribute(id))
+        continue;
       llvm::Attribute attribute = getAttribute(id);
       if (attribute.isValid())
         call->addRetAttr(attribute);
     }
     for (size_t i = 0; i != argumentCount; ++i)
       for (semir::AttributeId id : Sem.Insts.getArgumentAttributes(instId, i)) {
+        if (isPseudoAttribute(id))
+          continue;
         llvm::Attribute attribute = getAttribute(id);
         if (attribute.isValid())
           call->addParamAttr(i, attribute);
