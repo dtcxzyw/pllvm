@@ -5,6 +5,7 @@
 #include "pllvm/Parse/Parser.h"
 
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
@@ -54,6 +55,7 @@ public:
 
   TokenizedBuffer run() {
     collectConfigFunctions();
+    diagnoseMetaIfInMetaBodies();
     llvm::SmallVector<Token, 0> output;
     filter(0, static_cast<uint32_t>(Tokens.size() - 1), output);
     output.push_back(Token{
@@ -68,6 +70,61 @@ public:
 
 private:
   friend class ConfigRuntime;
+
+  void diagnoseMetaIfInMetaBodies() const {
+    auto bodyOpenFor = [&](uint32_t start) -> uint32_t {
+      bool quoteBody = keyword(start, "quote");
+      uint32_t index = start + 1;
+      if (quoteBody) {
+        while (index < Tokens.size() && !at(index, TokenKind::LBrace))
+          ++index;
+        return index < Tokens.size() ? index : UINT32_MAX;
+      }
+      // Skip the name and any parenthesized parameter list. Braces inside
+      // parameter types are nested in parentheses.
+      while (index < Tokens.size() && !at(index, TokenKind::LParen) &&
+             !at(index, TokenKind::LBrace))
+        ++index;
+      if (at(index, TokenKind::LParen)) {
+        index = findMatching(index, TokenKind::LParen, TokenKind::RParen);
+        if (index >= Tokens.size())
+          return UINT32_MAX;
+        ++index;
+      }
+      while (index < Tokens.size() && !at(index, TokenKind::LBrace))
+        ++index;
+      return index < Tokens.size() ? index : UINT32_MAX;
+    };
+
+    llvm::SmallVector<std::pair<uint32_t, uint32_t>, 0> ranges;
+    for (uint32_t i = 0; i + 1 < Tokens.size(); ++i) {
+      bool definition =
+          (keyword(i, "meta") && keyword(i + 1, "define")) ||
+          (keyword(i, "proc_macro") && keyword(i + 1, "define")) ||
+          keyword(i, "macro");
+      if (!definition && !keyword(i, "quote"))
+        continue;
+      uint32_t open = bodyOpenFor(i);
+      if (open == UINT32_MAX)
+        continue;
+      uint32_t close = findMatching(open, TokenKind::LBrace, TokenKind::RBrace);
+      if (close >= Tokens.size() || close <= open)
+        continue;
+      ranges.push_back({open + 1, close});
+    }
+    llvm::DenseSet<uint32_t> reported;
+    for (const auto &range : ranges) {
+      for (uint32_t i = range.first; i < range.second; ++i) {
+        if (!keyword(i, "meta") || !keyword(i + 1, "if") ||
+            !reported.insert(i).second)
+          continue;
+        Diagnostics.report(
+            DiagnosticID::err_unsupported_construct,
+            Tokens.getLocation(TokenIndex(i)),
+            {"meta if is not allowed inside meta code; use LLVM branches"});
+      }
+    }
+  }
 
   bool at(uint32_t index, TokenKind kind) const {
     return index < Tokens.size() &&
@@ -333,6 +390,8 @@ private:
                 findMatching(next, TokenKind::LBrace, TokenKind::RBrace);
             if (enabled)
               filter(next + 1, groupClose, output);
+            else
+              validateBranch(next + 1, groupClose, FunctionBody);
             i = groupClose + 1;
             continue;
           }

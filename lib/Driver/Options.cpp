@@ -47,6 +47,14 @@ llvm::StringRef getValue(const llvm::opt::InputArgList &args,
   return {};
 }
 
+std::string getFlagValue(const llvm::opt::InputArgList &args,
+                         llvm::opt::OptSpecifier id) {
+  std::string value = getValue(args, id).str();
+  if (!value.empty() && value.front() == '=')
+    value.erase(0, 1);
+  return value;
+}
+
 bool hasArg(const llvm::opt::InputArgList &args, llvm::opt::OptSpecifier id) {
   return args.hasArg(id);
 }
@@ -56,14 +64,24 @@ bool hasArg(const llvm::opt::InputArgList &args, llvm::opt::OptSpecifier id) {
 llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
                                        llvm::StringRef programName) {
   const llvm::opt::OptTable &table = getOptionTable();
+  llvm::SmallVector<const char *, 32> normalized;
+  normalized.reserve(args.size());
+  for (const char *arg : args) {
+    // clang spells bare `-gz` as zlib compression; the option parser needs a
+    // value for the joined form.
+    if (llvm::StringRef(arg) == "-gz")
+      normalized.push_back("-gz=zlib");
+    else
+      normalized.push_back(arg);
+  }
   unsigned missingIndex = 0;
   unsigned missingCount = 0;
   llvm::opt::InputArgList parsed =
-      table.ParseArgs(args, missingIndex, missingCount);
+      table.ParseArgs(normalized, missingIndex, missingCount);
   if (missingCount) {
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(), "%s: missing argument for option '%s'",
-        programName.str().c_str(), args[missingIndex]);
+        programName.str().c_str(), normalized[missingIndex]);
   }
 
   for (const llvm::opt::Arg *arg : parsed) {
@@ -140,26 +158,31 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
     options.DwarfVersion = "4";
   if (options.DwarfVersion.empty() && hasArg(parsed, OPT_gdwarf_5))
     options.DwarfVersion = "5";
-  options.DefaultFastMath = getValue(parsed, OPT_default_fast_math).str();
-  options.PgoUse = getValue(parsed, OPT_pgo_use).str();
-  options.PgoSample = getValue(parsed, OPT_pgo_sample).str();
+  options.DefaultFastMath = getFlagValue(parsed, OPT_default_fast_math);
+  options.PgoUse = getFlagValue(parsed, OPT_pgo_use);
+  options.PgoSample = getFlagValue(parsed, OPT_pgo_sample);
   if (options.PgoSample.empty())
-    options.PgoSample = getValue(parsed, OPT_pgo_sample_use).str();
-  std::string pgoKind = getValue(parsed, OPT_pgo_kind).str();
-  if (!pgoKind.empty()) {
-    if (pgoKind == "ir")
-      options.PgoGenerate = true;
-    else if (pgoKind == "cs") {
-      options.PgoGenerate = true;
+    options.PgoSample = getFlagValue(parsed, OPT_pgo_sample_use);
+  options.PgoKind = getFlagValue(parsed, OPT_pgo_kind);
+  if (!options.PgoKind.empty()) {
+    if (options.PgoKind == "ir") {
+      // `--pgo-kind=ir` selects IR profiles. Without an explicit use profile
+      // or sample profile it retains the generate shorthand.
+      if (options.PgoUse.empty() && options.PgoSample.empty())
+        options.PgoGenerate = true;
+    } else if (options.PgoKind == "cs") {
       options.PgoContextSensitive = true;
-    } else if (pgoKind == "sample") {
+      if (options.PgoUse.empty() && options.PgoSample.empty())
+        options.PgoGenerate = true;
+    } else if (options.PgoKind == "sample") {
       if (options.PgoSample.empty())
         return llvm::createStringError(
             llvm::inconvertibleErrorCode(),
             "--pgo-kind=sample requires --pgo-sample-use");
     } else {
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "unknown PGO kind '%s'", pgoKind.c_str());
+                                     "unknown PGO kind '%s'",
+                                     options.PgoKind.c_str());
     }
   }
   options.Iface = getValue(parsed, OPT_iface).str();
@@ -167,7 +190,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
   options.NewCommand = getValue(parsed, OPT_new_command).str();
   options.AddDependency = getValue(parsed, OPT_add).str();
   options.RemoveDependency = getValue(parsed, OPT_remove).str();
-  options.CStandard = getValue(parsed, OPT_std).str();
+  options.CStandard = getFlagValue(parsed, OPT_std);
   options.NoEmitHeader = hasArg(parsed, OPT_no_emit_header);
   options.Freestanding = hasArg(parsed, OPT_freestanding);
   options.EmitHeaderPath = getValue(parsed, OPT_emit_header).str();

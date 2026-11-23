@@ -224,11 +224,12 @@ createTargetMachine(const TargetSettings &settings,
 void applyTargetAttributes(llvm::Module &module,
                            const TargetSettings &settings) {
   for (llvm::Function &function : module) {
-    if (!settings.CPU.empty())
+    if (!settings.CPU.empty() && !function.hasFnAttribute("target-cpu"))
       function.addFnAttr("target-cpu", settings.CPU);
-    if (!settings.Features.empty())
+    if (!settings.Features.empty() &&
+        !function.hasFnAttribute("target-features"))
       function.addFnAttr("target-features", settings.Features);
-    if (!settings.TuneCPU.empty())
+    if (!settings.TuneCPU.empty() && !function.hasFnAttribute("tune-cpu"))
       function.addFnAttr("tune-cpu", settings.TuneCPU);
   }
 }
@@ -342,9 +343,8 @@ llvm::Error writeModuleWithClang(llvm::Module &module, llvm::StringRef output,
     arguments.push_back("-fsanitize=" + sanitizers);
   }
   if (settings.PgoGenerate) {
-    arguments.push_back(settings.PgoContextSensitive
-                            ? "-fcs-profile-generate"
-                            : "-fprofile-instr-generate");
+    arguments.push_back(settings.PgoContextSensitive ? "-fcs-profile-generate"
+                                                     : "-fprofile-generate");
   }
   if (!settings.PgoUse.empty())
     arguments.push_back("-fprofile-use=" + settings.PgoUse);
@@ -478,6 +478,8 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> objects,
 
   llvm::SmallVector<std::string, 16> arguments;
   arguments.push_back(*clangOrErr);
+  if (settings.Freestanding)
+    arguments.push_back("-nostdlib");
   for (const std::string &object : objects)
     arguments.push_back(object);
   for (const std::string &object : settings.ExtraObjects)
@@ -487,9 +489,8 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> objects,
   for (const std::string &library : settings.Libraries)
     arguments.push_back("-l" + library);
   if (settings.PgoGenerate) {
-    arguments.push_back(settings.PgoContextSensitive
-                            ? "-fcs-profile-generate"
-                            : "-fprofile-instr-generate");
+    arguments.push_back(settings.PgoContextSensitive ? "-fcs-profile-generate"
+                                                     : "-fprofile-generate");
     arguments.push_back("-no-pie");
   }
   if (!settings.Triple.empty()) {

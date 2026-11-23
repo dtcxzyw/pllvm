@@ -1,0 +1,17 @@
+; RUN: %pllvm --target-cpu x86-64-v2 --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; CHECK-DAG: attributes #{{[0-9]+}} = { "target-cpu"="generic" }
+; CHECK-DAG: attributes #{{[0-9]+}} = { "target-cpu"="x86-64-v2" }
+
+#[target(cpu = "generic")]
+define i32 @f(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @f(i32 0)
+  ret i32 %r
+}

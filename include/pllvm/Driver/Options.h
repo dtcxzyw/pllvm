@@ -70,6 +70,7 @@ struct Options {
   std::string DefaultFastMath;
   std::string PgoUse;
   std::string PgoSample;
+  std::string PgoKind;
   std::string Iface;
   std::string Pgo;
   std::string NewCommand;

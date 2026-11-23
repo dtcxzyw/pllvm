@@ -30,8 +30,9 @@ public:
   bool has(llvm::StringRef name) const;
   std::optional<llvm::StringRef> get(llvm::StringRef name) const;
 
-  /// Evaluates a configuration predicate expression. The supported grammar is
-  /// a flag/cfg predicate, a target or llvm_version comparison, and unary `!`.
+  /// Evaluates a configuration predicate expression. The grammar supports
+  /// flag/cfg predicates, target and llvm_version comparisons, unary `!`,
+  /// `&&`, `||`, and parentheses.
   bool evaluate(llvm::StringRef expression) const;
 
   llvm::StringRef getTargetTriple() const { return TargetTriple; }

@@ -64,6 +64,18 @@ TEST(Options, ParsesDocumentedCAndPgoSpellings) {
   ASSERT_TRUE(static_cast<bool>(sampleParsed))
       << llvm::toString(sampleParsed.takeError());
   EXPECT_EQ(sampleParsed->PgoSample, "sample.prof");
+
+  const char *joinedArgs[] = {"--pgo-use=prof.data", "--pgo-kind=ir",
+                              "--default-fast-math=nnan", "--std=c11",
+                              "in.pll"};
+  auto joinedParsed = parse(joinedArgs);
+  ASSERT_TRUE(static_cast<bool>(joinedParsed))
+      << llvm::toString(joinedParsed.takeError());
+  EXPECT_EQ(joinedParsed->PgoUse, "prof.data");
+  EXPECT_EQ(joinedParsed->PgoKind, "ir");
+  EXPECT_FALSE(joinedParsed->PgoGenerate);
+  EXPECT_EQ(joinedParsed->DefaultFastMath, "nnan");
+  EXPECT_EQ(joinedParsed->CStandard, "c11");
 }
 
 TEST(Options, RejectsUnknownAndMissingArguments) {

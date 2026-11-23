@@ -1,0 +1,11 @@
+; RUN: not %pllvm --emit-llvm-text --cfg fast %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: error:
+
+#[cfg(!fast)] {
+  this is not ir
+}
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

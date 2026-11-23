@@ -5,12 +5,19 @@
 ; CHECK-DAG: declare i32 @fread(ptr, i32, i32, ptr)
 ; CHECK-DAG: declare i32 @read(i32, ptr, i32)
 ; CHECK-DAG: declare i32 @clock()
+; CHECK-DAG: declare i32 @time(ptr)
+; CHECK-DAG: declare double @difftime(i32, i32)
+; CHECK-DAG: %iovec = type { ptr, i32 }
+; CHECK-DAG: %timespec = type { i32, i32 }
 
 import pllvm.libc.string
 import pllvm.libc.stdlib
 import pllvm.libc.stdio
 import pllvm.libc.time
 import pllvm.libc.posix
+
+@iov = global %iovec zeroinitializer
+@ts = global %timespec zeroinitializer
 
 define i32 @main() {
 entry:

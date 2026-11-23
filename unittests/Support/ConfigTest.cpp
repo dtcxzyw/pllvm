@@ -20,4 +20,7 @@ TEST(Config, EvaluatesBuiltinPredicates) {
   EXPECT_TRUE(config.evaluate("@pllvm.target_feature(\"avx\")"));
   EXPECT_TRUE(config.evaluate("@pllvm.llvm_version_at_least(24)"));
   EXPECT_TRUE(config.evaluate("@pllvm.str_eq(\"a\", \"a\")"));
+  EXPECT_TRUE(config.evaluate("fast && target_os == \"linux\""));
+  EXPECT_TRUE(config.evaluate("(slow || fast) && target_arch = \"x86_64\""));
+  EXPECT_FALSE(config.evaluate("(fast && slow) || target_os == \"darwin\""));
 }

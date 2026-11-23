@@ -23,7 +23,9 @@ void Config::setTarget(llvm::StringRef triple) {
   Arch = parsed.getArchName().str();
   OS = parsed.getOSName().str();
   Environment = parsed.getEnvironmentName().str();
-  PointerWidth = parsed.isArch64Bit() ? 64 : 32;
+  PointerWidth = parsed.getArchPointerBitWidth();
+  if (PointerWidth == 0)
+    PointerWidth = 32;
 }
 
 void Config::setTargetFeatures(llvm::StringRef features) {
@@ -147,6 +149,11 @@ bool Config::evaluate(llvm::StringRef expression) const {
     bool evaluateUnary() {
       if (consume("!"))
         return !evaluateUnary();
+      if (consume("(")) {
+        bool value = evaluateOr();
+        (void)consume(")");
+        return value;
+      }
       return evaluateComparison();
     }
     bool evaluateComparison() {

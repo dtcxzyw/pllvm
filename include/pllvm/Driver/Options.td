@@ -46,7 +46,7 @@ def isystem : JoinedOrSeparate<["-"], "isystem">, MetaVarName<"<dir>">,
               HelpText<"Add a system header search path">;
 def D : JoinedOrSeparate<["-"], "D">, MetaVarName<"<name[=value]>">,
         HelpText<"Define a C preprocessor macro for importC">;
-def std : Separate<["-"], "std">, MetaVarName<"<standard>">,
+def std : JoinedOrSeparate<["-", "--"], "std">, MetaVarName<"<standard>">,
           HelpText<"C standard used by importC">;
 def l : JoinedOrSeparate<["-"], "l">, MetaVarName<"<library>">,
         HelpText<"Link against a library">;
@@ -129,7 +129,7 @@ def default_nounwind : Flag<["--"], "default-nounwind">,
                        HelpText<"Add nounwind to eligible functions and calls">;
 def default_noundef : Flag<["--"], "default-noundef">,
                       HelpText<"Add noundef to parameters and returns">;
-def default_fast_math : Separate<["--"], "default-fast-math">,
+def default_fast_math : JoinedOrSeparate<["--"], "default-fast-math">,
                         MetaVarName<"<flags>">,
                         HelpText<"Default fast-math flags">;
 def template_depth : Separate<["--"], "template-depth">,
@@ -143,15 +143,15 @@ def c_define : Separate<["--"], "c-define">, MetaVarName<"<name[=value]>">,
 
 def pgo_generate : Flag<["--"], "pgo-generate">,
                    HelpText<"Instrument for profile-guided optimization">;
-def pgo_use : Separate<["--"], "pgo-use">, MetaVarName<"<profile>">,
+def pgo_use : JoinedOrSeparate<["--"], "pgo-use">, MetaVarName<"<profile>">,
               HelpText<"Use a profile for profile-guided optimization">;
-def pgo_sample : Separate<["--"], "pgo-sample">, MetaVarName<"<profile>">,
+def pgo_sample : JoinedOrSeparate<["--"], "pgo-sample">, MetaVarName<"<profile>">,
                  HelpText<"Use a sample profile">;
 def pgo_context_sensitive : Flag<["--"], "pgo-context-sensitive">,
                             HelpText<"Enable context-sensitive PGO">;
-def pgo_kind : Separate<["--"], "pgo-kind">, MetaVarName<"<kind>">,
+def pgo_kind : JoinedOrSeparate<["--"], "pgo-kind">, MetaVarName<"<kind>">,
                HelpText<"PGO kind: ir, cs, or sample">;
-def pgo_sample_use : Separate<["--"], "pgo-sample-use">, MetaVarName<"<profile>">,
+def pgo_sample_use : JoinedOrSeparate<["--"], "pgo-sample-use">, MetaVarName<"<profile>">,
                      HelpText<"Use a sample profile (alias for --pgo-sample)">;
 def pgo_cs : Flag<["--"], "pgo-cs">,
              HelpText<"Enable context-sensitive PGO (alias for --pgo-context-sensitive)">;

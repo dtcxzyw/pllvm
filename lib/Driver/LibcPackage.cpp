@@ -49,6 +49,8 @@ declare i32 @abs(i32)
 declare i64 @labs(i64)
 #[cfg(target_pointer_width = "32")]
 declare i32 @labs(i32)
+#[cfg(target_os = "windows")]
+declare i32 @labs(i32)
 declare i64 @llabs(i64)
 )pllvm";
 
@@ -102,12 +104,20 @@ declare double @copysign(double, double)
 constexpr const char TimeSource[] =
     R"pllvm(; SPDX-License-Identifier: Apache-2.0
 ; Declarations-only subset of <time.h>. No wrappers and exact C names.
+#[cfg(target_pointer_width = "64")]
 declare i64 @time(ptr)
+#[cfg(target_pointer_width = "32")]
+declare i32 @time(ptr)
 #[cfg(target_pointer_width = "64")]
 declare i64 @clock()
 #[cfg(target_pointer_width = "32")]
 declare i32 @clock()
+#[cfg(target_os = "windows")]
+declare i32 @clock()
+#[cfg(target_pointer_width = "64")]
 declare double @difftime(i64, i64)
+#[cfg(target_pointer_width = "32")]
+declare double @difftime(i32, i32)
 )pllvm";
 
 constexpr const char ErrnoSource[] =
@@ -118,13 +128,21 @@ constexpr const char ErrnoSource[] =
 declare ptr @__errno_location()
 #[cfg(target_os = "darwin")]
 declare ptr @__error()
+#[cfg(target_os = "windows")]
+declare ptr @_errno()
 )pllvm";
 
 constexpr const char PosixSource[] =
     R"pllvm(; SPDX-License-Identifier: Apache-2.0
 ; Declarations-only subset of POSIX <unistd.h>. No wrappers.
+#[cfg(target_pointer_width = "64")]
 %iovec = type { ptr, i64 }
+#[cfg(target_pointer_width = "32")]
+%iovec = type { ptr, i32 }
+#[cfg(target_pointer_width = "64")]
 %timespec = type { i64, i64 }
+#[cfg(target_pointer_width = "32")]
+%timespec = type { i32, i32 }
 #[cfg(target_pointer_width = "64")]
 declare i64 @read(i32, ptr, i64)
 #[cfg(target_pointer_width = "32")]

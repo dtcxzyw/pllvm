@@ -1,0 +1,7 @@
+; RUN: %pllvm --freestanding %s -o %t
+; RUN: test -x %t
+
+define void @_start() {
+entry:
+  ret void
+}

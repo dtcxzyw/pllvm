@@ -1868,10 +1868,15 @@ void Lowering::lowerBlock(semir::Function &function, semir::BlockId blockId,
               if (auto *location = llvm::dyn_cast_or_null<llvm::DILocation>(
                       getDebugNode(semir::DebugMetadataId(debugLocation))))
                 loweredInstruction->setDebugLoc(location);
-            } else if (subprogram && locationIt.Line != 0) {
+            } else if (subprogram) {
+              unsigned line = locationIt.Line;
+              if (line == 0)
+                line = subprogram->getLine();
+              if (line == 0)
+                line = 1;
               loweredInstruction->setDebugLoc(llvm::DILocation::get(
-                  Context, locationIt.Line,
-                  locationIt.Column ? locationIt.Column : 1, subprogram));
+                  Context, line, locationIt.Column ? locationIt.Column : 1,
+                  subprogram));
             }
           }
         }
