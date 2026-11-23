@@ -145,6 +145,7 @@ private:
   llvm::SmallVector<llvm::Value *, 0> Values;
   llvm::SmallVector<llvm::Function *, 0> Functions;
   llvm::SmallVector<llvm::GlobalVariable *, 0> Globals;
+  llvm::SmallVector<llvm::GlobalValue *, 0> Aliases;
   llvm::SmallVector<llvm::BasicBlock *, 0> Blocks;
   llvm::StringMap<llvm::Comdat *> Comdats;
   std::unique_ptr<llvm::DIBuilder> DebugBuilder;
@@ -362,6 +363,12 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId id) {
     break;
   case semir::ConstantKind::Function:
     result = getFunction(semir::FunctionId(constant.Data0));
+    break;
+  case semir::ConstantKind::Alias:
+    if (constant.Data0 < Aliases.size())
+      result = Aliases[constant.Data0];
+    if (!result)
+      result = llvm::Constant::getNullValue(type);
     break;
   case semir::ConstantKind::InlineAsm:
     break;
@@ -1607,19 +1614,10 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
     Globals[i] = variable;
   }
 
-  // Function bodies before global initializers so blockaddress constants can
-  // refer to blocks.
-  for (size_t i = 0; i != Sem.Functions.size(); ++i)
-    lowerFunction(semir::FunctionId(i));
-
-  for (size_t i = 0; i != Sem.Globals.size(); ++i) {
-    semir::Global &global = Sem.Globals[i];
-    if (global.IsDeclaration)
-      continue;
-    Globals[i]->setInitializer(getConstant(global.Init));
-  }
-
-  for (const semir::Alias &alias : Sem.Aliases) {
+  // Aliases before function bodies so source-level references resolve.
+  Aliases.resize(Sem.Aliases.size(), nullptr);
+  for (size_t i = 0; i != Sem.Aliases.size(); ++i) {
+    const semir::Alias &alias = Sem.Aliases[i];
     llvm::Value *value = getValue(alias.Aliasee);
     if (alias.IsIFunc) {
       if (auto *resolver = llvm::dyn_cast_or_null<llvm::Constant>(value)) {
@@ -1628,6 +1626,7 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
             Sem.Names.get(alias.Name), resolver, Out.get());
         created->setVisibility(toLLVMVisibility(alias.Vis));
         created->setDSOLocal(alias.DsoLocal);
+        Aliases[i] = created;
       }
       continue;
     }
@@ -1644,7 +1643,20 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
           alias.UnnamedAddr == 1   ? llvm::GlobalValue::UnnamedAddr::Global
           : alias.UnnamedAddr == 2 ? llvm::GlobalValue::UnnamedAddr::Local
                                    : llvm::GlobalValue::UnnamedAddr::None);
+      Aliases[i] = created;
     }
+  }
+
+  // Function bodies before global initializers so blockaddress constants can
+  // refer to blocks.
+  for (size_t i = 0; i != Sem.Functions.size(); ++i)
+    lowerFunction(semir::FunctionId(i));
+
+  for (size_t i = 0; i != Sem.Globals.size(); ++i) {
+    semir::Global &global = Sem.Globals[i];
+    if (global.IsDeclaration)
+      continue;
+    Globals[i]->setInitializer(getConstant(global.Init));
   }
 
   for (const semir::NameId assembly : Sem.ModuleAsm)

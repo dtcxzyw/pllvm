@@ -688,6 +688,7 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::StringMap<semir::FunctionId> FunctionNames;
   llvm::StringMap<semir::GlobalId> GlobalNames;
   llvm::StringSet<> AliasNames;
+  llvm::StringMap<semir::AliasId> AliasIds;
   llvm::StringSet<> ImportedSymbols;
   llvm::StringMap<semir::ValueId> NamedValues;
   llvm::StringMap<semir::BlockId> NamedBlocks;
@@ -773,6 +774,7 @@ struct Sema::Impl : codegen::CImportHooks,
       Module,
       Function,
       Global,
+      Metadata,
       Block,
       Value,
       Type,
@@ -3006,6 +3008,7 @@ void Sema::Impl::parseGlobal(NodeId node) {
     }
     semir::AliasId aliasId(static_cast<uint32_t>(Module.Aliases.size()));
     Module.Aliases.push_back(alias);
+    AliasIds[name] = aliasId;
     (void)aliasId;
     return;
   }
@@ -3445,6 +3448,7 @@ Sema::Impl::importConstant(const semir::Module &source,
     result = Module.Constants.addFunction(type, found->second);
     break;
   }
+  case semir::ConstantKind::Alias:
   case semir::ConstantKind::BlockAddress:
     result = Module.Constants.addSimple(semir::ConstantKind::Undef, type);
     break;
@@ -5289,6 +5293,79 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
     FunctionNames[name] = id;
     result.ValueKind = ProcValue::Kind::Function;
     result.ID = id.getRawEncoding();
+    return result;
+  }
+  if (callee == "@pllvm.alias" || callee == "@pllvm.ifunc") {
+    if (!require(4) || args[1].ValueKind != ProcValue::Kind::Symbol ||
+        args[2].ValueKind != ProcValue::Kind::Type ||
+        args[3].ValueKind != ProcValue::Kind::Symbol) {
+      error(DiagnosticID::err_builder, cursor.getIndex(),
+            {"alias expects a name, type, and target symbol"});
+      return result;
+    }
+    std::string name = args[1].Text;
+    std::string targetName = args[3].Text;
+    semir::TypeId type(args[2].ID);
+    auto function = FunctionNames.find(targetName);
+    auto global = GlobalNames.find(targetName);
+    semir::ConstantId aliasee;
+    if (function != FunctionNames.end())
+      aliasee = Module.Constants.addFunction(type, function->second);
+    else if (global != GlobalNames.end())
+      aliasee = Module.Constants.addGlobal(type, global->second);
+    else {
+      error(DiagnosticID::err_unknown_symbol, cursor.getIndex(), {targetName});
+      return result;
+    }
+    semir::Alias alias;
+    alias.Name = Module.Names.add(name);
+    alias.Type = type;
+    alias.Aliasee = Module.Values.add(semir::ValueKind::Constant, type,
+                                      aliasee.getRawEncoding());
+    alias.IsIFunc = callee == "@pllvm.ifunc";
+    Module.Aliases.push_back(alias);
+    result.ValueKind = ProcValue::Kind::Invalid;
+    return result;
+  }
+  if (callee == "@pllvm.metadata_string" || callee == "@pllvm.metadata_int" ||
+      callee == "@pllvm.metadata_node") {
+    semir::Metadata node;
+    if (callee == "@pllvm.metadata_string") {
+      node.Kind = semir::MetadataKind::String;
+      node.Name = Module.Names.add(args.empty() ? "" : args[0].Text);
+    } else if (callee == "@pllvm.metadata_int") {
+      node.Kind = semir::MetadataKind::Integer;
+      node.Data0 = 32;
+      node.IntValue = args.empty() ? 0 : args[0].ID;
+    } else {
+      node.Kind = semir::MetadataKind::Node;
+      if (!args.empty())
+        for (uint32_t id : args[0].Elements)
+          node.Operands.push_back(semir::MetadataId(id));
+    }
+    result.ValueKind = ProcValue::Kind::Metadata;
+    result.ID = Module.Metadata.add(std::move(node)).getRawEncoding();
+    return result;
+  }
+  if (callee == "@pllvm.attach_metadata") {
+    if (!require(3) || args[1].ValueKind != ProcValue::Kind::String ||
+        args[2].ValueKind != ProcValue::Kind::Metadata)
+      return result;
+    semir::MetadataId metadata(args[2].ID);
+    std::string kind = args[1].Text;
+    if (args[0].ValueKind == ProcValue::Kind::Function) {
+      Module.Functions[args[0].ID].MetadataAttachments.push_back(
+          {metadata, Module.Names.add(kind)});
+    } else if (args[0].ValueKind == ProcValue::Kind::Global) {
+      Module.Globals[args[0].ID].MetadataAttachments.push_back(
+          {metadata, Module.Names.add(kind)});
+    } else if (args[0].ValueKind == ProcValue::Kind::Value) {
+      const semir::Value &value = Module.Values.get(semir::ValueId(args[0].ID));
+      if (value.Kind == semir::ValueKind::Instruction)
+        Module.Insts.addMetadataAttachment(semir::InstId(value.Data),
+                                           {metadata, Module.Names.add(kind)});
+    }
+    result.ValueKind = ProcValue::Kind::Invalid;
     return result;
   }
   if (callee == "@pllvm.integer_type") {
@@ -7560,6 +7637,13 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId node, semir::TypeId type,
     auto git = GlobalNames.find(name);
     if (git != GlobalNames.end())
       return Module.Constants.addGlobal(type, git->second);
+    auto ait = AliasIds.find(name);
+    if (ait != AliasIds.end()) {
+      semir::ConstantId constant =
+          Module.Constants.addSimple(semir::ConstantKind::Alias, type);
+      Module.Constants.get(constant).Data0 = ait->second.getRawEncoding();
+      return constant;
+    }
     error(DiagnosticID::err_unknown_symbol, start, {name});
     return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
   }
@@ -7818,6 +7902,14 @@ semir::ValueId Sema::Impl::lookupGlobal(llvm::StringRef name, TokenIndex index,
     semir::Global &global = Module.Globals[git->second.getRawEncoding()];
     return makeConstantValue(
         global.Type, Module.Constants.addGlobal(global.Type, git->second));
+  }
+  auto ait = AliasIds.find(name);
+  if (ait != AliasIds.end()) {
+    semir::Alias &alias = Module.Aliases[ait->second.getRawEncoding()];
+    semir::ConstantId constant =
+        Module.Constants.addSimple(semir::ConstantKind::Alias, alias.Type);
+    Module.Constants.get(constant).Data0 = ait->second.getRawEncoding();
+    return makeConstantValue(alias.Type, constant);
   }
   error(DiagnosticID::err_unknown_symbol, index, {name.str()});
   return makeConstantValue(expected, Module.Constants.addSimple(

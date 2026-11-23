@@ -1,0 +1,11 @@
+; RUN: %pllvm %s -o %t
+; RUN: sh -c '%t; test $? -eq 7'
+
+@data = global i32 7
+@alias_name = alias i32, ptr @data
+
+define i32 @main() {
+entry:
+  %v = load i32, ptr @alias_name
+  ret i32 %v
+}

@@ -207,6 +207,7 @@ std::string encodeConstant(const Module &module, ConstantId id) {
     result += std::to_string(block.size()) + ":" + block.str();
     return result;
   }
+  case ConstantKind::Alias:
   case ConstantKind::InlineAsm:
     return "z";
   case ConstantKind::Expr: {

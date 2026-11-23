@@ -406,6 +406,7 @@ enum class ConstantKind : uint8_t {
   Vector,
   Global,
   Function,
+  Alias,
   BlockAddress,
   InlineAsm,
   Expr,
