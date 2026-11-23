@@ -1,0 +1,11 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: !{ptr null, float 1.500000e+00, double 2.500000e+00}
+
+!named = !{!0}
+!0 = !{null, float 1.5, double 2.5}
+
+define void @f() {
+entry:
+  ret void
+}

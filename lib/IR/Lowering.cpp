@@ -52,6 +52,26 @@ llvm::GlobalValue::LinkageTypes toLLVMLinkage(semir::Linkage linkage) {
   return llvm::GlobalValue::ExternalLinkage;
 }
 
+const llvm::fltSemantics &getFloatSemantics(semir::FloatKind kind) {
+  switch (kind) {
+  case semir::FloatKind::Half:
+    return llvm::APFloat::IEEEhalf();
+  case semir::FloatKind::BFloat:
+    return llvm::APFloat::BFloat();
+  case semir::FloatKind::Float:
+    return llvm::APFloat::IEEEsingle();
+  case semir::FloatKind::Double:
+    return llvm::APFloat::IEEEdouble();
+  case semir::FloatKind::X86_FP80:
+    return llvm::APFloat::x87DoubleExtended();
+  case semir::FloatKind::FP128:
+    return llvm::APFloat::IEEEquad();
+  case semir::FloatKind::PPC_FP128:
+    return llvm::APFloat::PPCDoubleDouble();
+  }
+  llvm_unreachable("unknown float kind");
+}
+
 llvm::GlobalValue::VisibilityTypes
 toLLVMVisibility(semir::Visibility visibility) {
   switch (visibility) {
@@ -623,6 +643,19 @@ llvm::Metadata *Lowering::getMetadata(semir::MetadataId id) {
         llvm::ConstantAsMetadata::get(llvm::ConstantInt::get(Context, value));
     break;
   }
+  case semir::MetadataKind::Float: {
+    semir::FloatKind kind = static_cast<semir::FloatKind>(node.Data0);
+    const llvm::fltSemantics &semantics = getFloatSemantics(kind);
+    unsigned width = llvm::APFloat::semanticsSizeInBits(semantics);
+    llvm::APFloat value(semantics, llvm::APInt(width, node.IntValue, false));
+    result =
+        llvm::ConstantAsMetadata::get(llvm::ConstantFP::get(Context, value));
+    break;
+  }
+  case semir::MetadataKind::Null:
+    result = llvm::ConstantAsMetadata::get(
+        llvm::ConstantPointerNull::get(llvm::PointerType::get(Context, 0)));
+    break;
   case semir::MetadataKind::Node:
   case semir::MetadataKind::Named: {
     llvm::SmallVector<llvm::Metadata *, 8> operands;

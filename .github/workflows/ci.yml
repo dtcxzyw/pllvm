@@ -3,6 +3,9 @@ name: CI
 on:
   push:
   pull_request:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 
 jobs:
   build:
@@ -20,7 +23,9 @@ jobs:
       - name: Cross toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends             qemu-user gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+          sudo apt-get install -y --no-install-recommends \
+            qemu-user gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
+            gcc-riscv64-linux-gnu libc6-dev-riscv64-cross
 
       - name: Pre-commit
         run: uv run pre-commit run --all-files
@@ -53,6 +58,59 @@ jobs:
           cmake --preset ubsan
           cmake --build --preset ubsan
           ctest --preset ubsan
+
+  cross-target:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up toolchain
+        run: |
+          ./setup.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-user gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
+            gcc-riscv64-linux-gnu libc6-dev-riscv64-cross
+
+      - name: Build
+        run: |
+          cmake --preset dev
+          cmake --build --preset dev
+
+      - name: Cross-target tests
+        run: |
+          uv run lit -sv build/dev/test \
+            --filter='aarch64|riscv64|cross-target|c-abi|c-export'
+
+  fuzz:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set up toolchain
+        run: |
+          ./setup.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build fuzzers
+        run: |
+          cmake -S . -B build/fuzz -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DPLLVM_ENABLE_FUZZERS=ON
+          cmake --build build/fuzz --target FuzzLexer FuzzParser FuzzSema \
+            FuzzBuilder
+      - name: Short fuzz run
+        run: |
+          build/fuzz/fuzz/FuzzLexer -max_total_time=60
+          build/fuzz/fuzz/FuzzParser -max_total_time=60
+          build/fuzz/fuzz/FuzzSema -max_total_time=60
+          build/fuzz/fuzz/FuzzBuilder -max_total_time=60
 
   clang-tidy:
     runs-on: ubuntu-26.04

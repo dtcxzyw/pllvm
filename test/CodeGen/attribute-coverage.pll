@@ -1,0 +1,10 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: noipa
+; CHECK: nofree
+
+define i32 @f(ptr noalias %p) noipa nofree {
+entry:
+  %v = load i32, ptr %p
+  ret i32 %v
+}

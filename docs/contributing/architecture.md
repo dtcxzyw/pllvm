@@ -9,7 +9,8 @@ verifies it, and hands it to the clang driver for code generation and linking.
 ## Pipeline
 
 1. Lex the source into a tokenized buffer.
-2. Parse the tokenized buffer into a compact postorder parse tree.
+2. Parse the tokenized buffer into a compact postorder parse tree for module
+   items, function signatures, blocks, and instructions.
 3. Evaluate configuration predicates and prune `meta if` branches.
 4. Expand hygienic macros. Macro bodies are JIT-compiled and executed.
 5. Check the parse tree into SemIR: resolve names, check types, instantiate
@@ -27,8 +28,10 @@ The frontend has no AST. It follows the data-oriented Carbon model:
 - The parser produces a postorder `ParseTree` stored in a dense vector and
   indexed by 32-bit node IDs. Nodes carry syntax only, plus subtree sizes for
   fast traversal.
-- The parser is hand-written and iterative with a state stack; it does not
-  recurse over the grammar.
+- The parser is hand-written and slices module items, function bodies, blocks,
+  and instruction extents into postorder nodes. Detailed type, constant,
+  operand, attribute, and metadata grammar is currently checked by Sema over
+  the token ranges recorded in those nodes.
 - Checking produces `SemIR`: dense instruction arrays, 32-bit typed IDs,
   fixed-size instruction headers, and side tables for variable operands,
   attributes, and metadata. SemIR carries parse-tree backreferences for
@@ -45,12 +48,12 @@ include/pllvm/          public headers
 lib/
   Support/              diagnostics, source manager, utilities
   Syntax/               tokenized buffer, parse tree, code fragments
-  Parse/                lexer and iterative parser
+  Parse/                lexer and parser
   SemIR/                semantic IR stores, typed ids, side tables
   Sema/                 name resolution, types, templates -> SemIR
   IR/                   LLVM IR construction and builder interfaces
   Meta/                 compile-time evaluation, JIT, macros, proc macros
-  CodeGen/              clang integration, ABI, code generation
+  CodeGen/              clang integration, C import, ABI, code generation
   Driver/               CLI and pipeline
 tools/pllvm/            compiler driver
 unittests/              C++ unit tests
@@ -67,17 +70,23 @@ SemIR -> IR
 Syntax/SemIR/IR -> Meta
 Sema -> Meta
 IR -> CodeGen
+SemIR -> CodeGen
+Sema -> CodeGen
 Driver -> all
 ```
 
-Sema uses Meta as a compile-time evaluation service. Meta depends on Syntax,
-SemIR, and IR, but never on Sema. Builder interfaces live in `pllvmIR`, so
-`pllvmMeta` does not depend on `pllvmCodeGen`.
+Sema uses Meta as a compile-time evaluation service and CodeGen for C header
+import and C ABI classification. Meta depends on Syntax, SemIR, and IR, but
+never on Sema. CodeGen depends on SemIR and IR, but never on Sema or Meta.
+Builder interfaces live in `pllvmIR`, so `pllvmMeta` does not depend on
+`pllvmCodeGen`.
 
 ## Meta execution and builder ABI
 
 Eligible pure meta functions are lowered to LLVM IR and executed with LLVM ORC
-`LLJIT`; forms the JIT path does not support fall back to the tree interpreter.
+`LLJIT`; the interpreter in `pllvmMeta` evaluates the rest with
+arbitrary-precision integers, control flow, calls, memoization, and cycle
+diagnostics.
 The JIT registers the `pllvmIR` builder C ABI on its main JITDylib. Handles are
 opaque 64-bit values; strings cross the boundary as pointer plus length and
 handle lists as pointer plus count. Builder calls use the current builder,

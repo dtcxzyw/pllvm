@@ -31,6 +31,7 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/IR/Attributes.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/InlineAsm.h"
@@ -5234,7 +5235,31 @@ void Sema::Impl::prepareMetadata() {
     if (cursor.atKeyword("null")) {
       cursor.advance();
       return Module.Metadata.add(
-          {semir::MetadataKind::Node, semir::NameId(), 0, 0, 0, {}});
+          {semir::MetadataKind::Null, semir::NameId(), 0, 0, 0, {}});
+    }
+    if (cursor.at(TokenKind::Identifier) &&
+        isFloatTypeName(cursor.spelling())) {
+      semir::FloatKind kind = getFloatKind(cursor.spelling());
+      cursor.advance();
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::Float;
+      node.Data0 = static_cast<uint32_t>(kind);
+      if (cursor.at(TokenKind::Float)) {
+        const llvm::fltSemantics &semantics = getFloatSemantics(kind);
+        llvm::APFloat value(semantics);
+        llvm::Expected<llvm::APFloat::opStatus> status =
+            value.convertFromString(cursor.spelling(),
+                                    llvm::APFloat::rmNearestTiesToEven);
+        if (status) {
+          llvm::APInt bits = value.bitcastToAPInt();
+          if (bits.getBitWidth() <= 64)
+            node.IntValue = bits.getZExtValue();
+        } else {
+          llvm::consumeError(status.takeError());
+        }
+        cursor.advance();
+      }
+      return Module.Metadata.add(node);
     }
     if (cursor.at(TokenKind::Exclaim) &&
         cursor.peek(1).Kind == TokenKind::LBrace) {
@@ -5378,6 +5403,8 @@ void Sema::Impl::parseLinkageAndVisibility(Cursor &cursor,
 }
 
 bool Sema::Impl::isAttributeKeyword(llvm::StringRef spelling) const {
+  if (llvm::Attribute::getAttrKindFromName(spelling) != llvm::Attribute::None)
+    return true;
   return llvm::StringSwitch<bool>(spelling)
       .Cases({"alwaysinline",
               "builtin",

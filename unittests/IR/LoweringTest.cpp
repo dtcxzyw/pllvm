@@ -112,3 +112,34 @@ TEST(Lowering, AggregateConstants) {
   ASSERT_NE(result.module->getGlobalVariable("b"), nullptr);
   ASSERT_NE(result.module->getGlobalVariable("str"), nullptr);
 }
+
+TEST(Lowering, DeterministicModuleOutput) {
+  const char *source = R"(@g = global i32 7
+define i32 @f(i32 %x) {
+entry:
+  %a = add i32 %x, 1
+  %b = icmp sgt i32 %a, 0
+  br i1 %b, label %yes, label %no
+yes:
+  ret i32 %a
+no:
+  ret i32 0
+}
+)";
+  LowerResult first(source);
+  LowerResult second(source);
+  ASSERT_TRUE(first.module != nullptr) << first.error;
+  ASSERT_TRUE(second.module != nullptr) << second.error;
+  std::string firstText;
+  std::string secondText;
+  llvm::raw_string_ostream firstStream(firstText);
+  llvm::raw_string_ostream secondStream(secondText);
+  first.module->print(firstStream, nullptr);
+  second.module->print(secondStream, nullptr);
+  firstStream.flush();
+  secondStream.flush();
+  EXPECT_EQ(firstText, secondText);
+  EXPECT_EQ(first.module->getModuleIdentifier(),
+            second.module->getModuleIdentifier());
+  EXPECT_EQ(first.module->getTargetTriple(), second.module->getTargetTriple());
+}

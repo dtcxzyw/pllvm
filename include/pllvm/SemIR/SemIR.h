@@ -404,6 +404,8 @@ struct Attribute {
 enum class MetadataKind : uint8_t {
   String,
   Integer,
+  Float,
+  Null,
   Node,
   Named,
 };

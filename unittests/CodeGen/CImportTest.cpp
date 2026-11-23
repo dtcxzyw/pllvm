@@ -164,3 +164,30 @@ TEST_F(CImportTest, ClassifiesAArch64HomogeneousAggregates) {
 }
 
 } // namespace
+
+TEST_F(CImportTest, ReportsMalformedHeaders) {
+  semir::Module module;
+  TestHooks hooks;
+  codegen::CImportOptions options;
+  options.TargetTriple = "x86_64-unknown-linux-gnu";
+  std::string header = writeHeader("malformed.h", "struct Broken { int x }\n");
+  codegen::CImporter importer(module, options, hooks, Diagnostics);
+  importer.importHeader(header, "c");
+  EXPECT_TRUE(Diagnostics.hasErrors());
+}
+
+TEST_F(CImportTest, SkipsUnsupportedAggregateAbi) {
+  semir::Module module;
+  TestHooks hooks;
+  codegen::CImportOptions options;
+  options.TargetTriple = "x86_64-unknown-linux-gnu";
+  std::string header = writeHeader("unsupported.h", R"c(
+struct Wide { long double value; };
+struct Wide consume(struct Wide value);
+)c");
+  codegen::CImporter importer(module, options, hooks, Diagnostics);
+  importer.importHeader(header, "c");
+  EXPECT_TRUE(hooks.Types.count("c.Wide"));
+  EXPECT_FALSE(hooks.Functions.count("consume"));
+  EXPECT_FALSE(hooks.Functions.count("c.consume"));
+}
