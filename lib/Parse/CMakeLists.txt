@@ -2,7 +2,7 @@ add_library(pllvmParse STATIC
   Conditional.cpp
   Macros.cpp
   Lexer.cpp
-  ConstantSyntax.cpp
+  ConstantParser.cpp
   InstructionParser.cpp
   Parser.cpp
   TypeParser.cpp

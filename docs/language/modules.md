@@ -105,8 +105,9 @@ are mangled.
 
 A module interface records the format and version, module path, target triple,
 data layout, configuration flags, and mangling version. It contains named type
-definitions, meta items, evaluated constants, visible and declared functions and
-globals, and attribute records. Attribute records cover function, return,
+definitions, meta items (including template, meta-function, and procedural-macro
+source text), evaluated constants, visible and declared functions and globals,
+and attribute records. Attribute records cover function, return,
 parameter, and global attributes, including target and extension attributes.
 Declarations remain available for type information but are not re-exported by
 importers.

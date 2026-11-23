@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Parse/InstructionParser.h"
 
-#include "pllvm/Parse/ConstantSyntax.h"
 #include "pllvm/Syntax/Attributes.h"
 
 #include "llvm/ADT/DenseSet.h"

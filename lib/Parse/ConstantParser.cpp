@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "pllvm/Parse/ConstantSyntax.h"
+#include "pllvm/Parse/ConstantParser.h"
 
 #include "llvm/ADT/StringSwitch.h"
 
@@ -7,14 +7,11 @@ namespace pllvm {
 
 namespace {
 
-bool isIntegerTypeName(llvm::StringRef spelling, unsigned &bits) {
+bool isIntegerTypeName(llvm::StringRef spelling) {
   if (!spelling.starts_with("i") || spelling.size() < 2)
     return false;
-  uint64_t value = 0;
-  if (spelling.drop_front().getAsInteger(10, value) || value == 0)
-    return false;
-  bits = static_cast<unsigned>(value);
-  return true;
+  uint64_t bits = 0;
+  return !spelling.drop_front().getAsInteger(10, bits) && bits != 0;
 }
 
 bool isFloatTypeName(llvm::StringRef spelling) {
@@ -85,11 +82,10 @@ bool isTypeStart(const Cursor &cursor) {
     return true;
   case TokenKind::Identifier: {
     llvm::StringRef spelling = cursor.spelling();
-    unsigned bits = 0;
     return spelling == "void" || spelling == "ptr" || spelling == "label" ||
            spelling == "token" || spelling == "metadata" || spelling == "str" ||
            spelling == "list" || spelling == "target" ||
-           isIntegerTypeName(spelling, bits) || isFloatTypeName(spelling);
+           isIntegerTypeName(spelling) || isFloatTypeName(spelling);
   }
   default:
     return false;
@@ -113,7 +109,14 @@ void skipBalanced(Cursor &cursor, TokenKind open, TokenKind close) {
   } while (!cursor.atEnd());
 }
 
-std::unique_ptr<ConstantSyntax> parseTypeAtom(Cursor &cursor) {
+NodeId addNode(ParseTree &tree, NodeKind kind, TokenIndex begin, TokenIndex end,
+               uint32_t firstChild, uint16_t flags) {
+  NodeId id = tree.addNode(kind, begin, end, firstChild);
+  tree.getNode(id).Flags = flags;
+  return id;
+}
+
+NodeId parseTypeAtom(ParseTree &tree, Cursor &cursor) {
   TokenIndex begin = cursor.getIndex();
   if (cursor.at(TokenKind::LBrace) || cursor.at(TokenKind::LBracket) ||
       cursor.at(TokenKind::Less)) {
@@ -138,16 +141,14 @@ std::unique_ptr<ConstantSyntax> parseTypeAtom(Cursor &cursor) {
       skipBalanced(cursor, TokenKind::LParen, TokenKind::RParen);
     }
   }
-  auto type = std::make_unique<ConstantSyntax>();
-  type->SyntaxKind = ConstantSyntax::Kind::Type;
-  type->Begin = begin;
-  type->End = TokenIndex(cursor.getIndex().getRawEncoding() - 1);
-  return type;
+  return addNode(tree, NodeKind::Type, begin,
+                 TokenIndex(cursor.getIndex().getRawEncoding() - 1),
+                 static_cast<uint32_t>(tree.size()), 0);
 }
 
-std::unique_ptr<ConstantSyntax> parseConstant(Cursor &cursor, unsigned depth);
+NodeId parseConstant(ParseTree &tree, Cursor &cursor, unsigned depth);
 
-std::unique_ptr<ConstantSyntax> parseAggregate(Cursor &cursor, unsigned depth) {
+NodeId parseAggregate(ParseTree &tree, Cursor &cursor, unsigned depth) {
   TokenIndex begin = cursor.getIndex();
   bool packed = false;
   TokenKind opener = cursor.peek().Kind;
@@ -161,72 +162,57 @@ std::unique_ptr<ConstantSyntax> parseAggregate(Cursor &cursor, unsigned depth) {
   } else {
     cursor.advance();
   }
-  auto aggregate = std::make_unique<ConstantSyntax>();
-  aggregate->SyntaxKind = ConstantSyntax::Kind::Aggregate;
-  aggregate->Begin = begin;
+  uint32_t firstChild = static_cast<uint32_t>(tree.size());
   while (!cursor.atEnd() && !cursor.at(closer)) {
-    if (isTypeStart(cursor) && cursor.peek().Kind == TokenKind::Identifier) {
-      if (auto type = parseTypeAtom(cursor))
-        aggregate->Children.push_back(std::move(type));
-    }
-    auto value = parseConstant(cursor, depth + 1);
-    if (!value)
+    if (isTypeStart(cursor) && cursor.peek().Kind == TokenKind::Identifier)
+      (void)parseTypeAtom(tree, cursor);
+    NodeId value = parseConstant(tree, cursor, depth + 1);
+    if (!value.isValid())
       break;
-    aggregate->Children.push_back(std::move(value));
     if (!cursor.consume(TokenKind::Comma))
       break;
   }
   cursor.consume(closer);
   if (packed)
     cursor.consume(TokenKind::Greater);
-  aggregate->End = TokenIndex(cursor.getIndex().getRawEncoding() - 1);
-  return aggregate;
+  return addNode(tree, NodeKind::Constant, begin,
+                 TokenIndex(cursor.getIndex().getRawEncoding() - 1), firstChild,
+                 static_cast<uint16_t>(ConstantNodeKind::Aggregate));
 }
 
-std::unique_ptr<ConstantSyntax> parseExpression(Cursor &cursor,
-                                                unsigned depth) {
+NodeId parseExpression(ParseTree &tree, Cursor &cursor, unsigned depth) {
   TokenIndex begin = cursor.getIndex();
   std::string opcode = cursor.spelling().str();
   cursor.advance();
   if (opcode == "dso_local_equivalent" || opcode == "no_cfi") {
-    auto expression = std::make_unique<ConstantSyntax>();
-    expression->SyntaxKind = ConstantSyntax::Kind::Expression;
-    expression->Begin = begin;
-    expression->Opcode = opcode;
-    if (auto child = parseConstant(cursor, depth + 1))
-      expression->Children.push_back(std::move(child));
-    expression->End = TokenIndex(cursor.getIndex().getRawEncoding() - 1);
-    return expression;
+    uint32_t firstChild = static_cast<uint32_t>(tree.size());
+    (void)parseConstant(tree, cursor, depth + 1);
+    return addNode(tree, NodeKind::Constant, begin,
+                   TokenIndex(cursor.getIndex().getRawEncoding() - 1),
+                   firstChild,
+                   static_cast<uint16_t>(ConstantNodeKind::Expression));
   }
-  std::string prefix = opcode;
   while (!cursor.atEnd() && !cursor.at(TokenKind::LParen)) {
     if (cursor.at(TokenKind::Greater) || cursor.at(TokenKind::LBrace) ||
         cursor.at(TokenKind::Comma))
       break;
-    prefix += " ";
-    prefix += cursor.spelling().str();
     cursor.advance();
   }
   if (!cursor.consume(TokenKind::LParen))
-    return nullptr;
-  auto expression = std::make_unique<ConstantSyntax>();
-  expression->SyntaxKind = ConstantSyntax::Kind::Expression;
-  expression->Begin = begin;
-  expression->Opcode = prefix;
+    return {};
+  uint32_t firstChild = static_cast<uint32_t>(tree.size());
   bool expectType = true;
   while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
     if (expectType && isTypeStart(cursor)) {
-      if (auto type = parseTypeAtom(cursor))
-        expression->Children.push_back(std::move(type));
+      (void)parseTypeAtom(tree, cursor);
       expectType = false;
       if (cursor.consume(TokenKind::Comma))
         expectType = true;
       continue;
     }
-    auto value = parseConstant(cursor, depth + 1);
-    if (!value)
+    NodeId value = parseConstant(tree, cursor, depth + 1);
+    if (!value.isValid())
       break;
-    expression->Children.push_back(std::move(value));
     if (cursor.consumeKeyword("to")) {
       expectType = true;
       continue;
@@ -238,109 +224,81 @@ std::unique_ptr<ConstantSyntax> parseExpression(Cursor &cursor,
     break;
   }
   cursor.consume(TokenKind::RParen);
-  expression->End = TokenIndex(cursor.getIndex().getRawEncoding() - 1);
-  return expression;
+  return addNode(tree, NodeKind::Constant, begin,
+                 TokenIndex(cursor.getIndex().getRawEncoding() - 1), firstChild,
+                 static_cast<uint16_t>(ConstantNodeKind::Expression));
 }
 
-std::unique_ptr<ConstantSyntax> parseConstant(Cursor &cursor, unsigned depth) {
+NodeId parseConstant(ParseTree &tree, Cursor &cursor, unsigned depth) {
   if (depth > 256 || cursor.atEnd())
-    return nullptr;
+    return {};
   TokenIndex begin = cursor.getIndex();
   if (cursor.at(TokenKind::Minus) || cursor.at(TokenKind::Plus)) {
-    TokenKind sign = cursor.peek().Kind;
     cursor.advance();
     if (!cursor.at(TokenKind::Integer) && !cursor.at(TokenKind::Float))
-      return nullptr;
+      return {};
     cursor.advance();
-    auto leaf = std::make_unique<ConstantSyntax>();
-    leaf->Begin = begin;
-    leaf->End = TokenIndex(cursor.getIndex().getRawEncoding() - 1);
-    if (sign == TokenKind::Minus)
-      leaf->Opcode = "-";
-    else
-      leaf->Opcode = "+";
-    return leaf;
+    return addNode(tree, NodeKind::Constant, begin,
+                   TokenIndex(cursor.getIndex().getRawEncoding() - 1),
+                   static_cast<uint32_t>(tree.size()), 0);
   }
   if (cursor.at(TokenKind::Integer) || cursor.at(TokenKind::Float) ||
       cursor.at(TokenKind::String) || cursor.at(TokenKind::CString) ||
       cursor.at(TokenKind::GlobalName) || cursor.at(TokenKind::MetaName) ||
       cursor.at(TokenKind::LocalName)) {
-    auto leaf = std::make_unique<ConstantSyntax>();
-    leaf->Begin = begin;
-    leaf->End = begin;
     cursor.advance();
-    return leaf;
+    return addNode(tree, NodeKind::Constant, begin, begin,
+                   static_cast<uint32_t>(tree.size()), 0);
   }
   if (cursor.at(TokenKind::LBrace) || cursor.at(TokenKind::LBracket) ||
       cursor.at(TokenKind::Less))
-    return parseAggregate(cursor, depth);
+    return parseAggregate(tree, cursor, depth);
   if (cursor.at(TokenKind::Identifier)) {
     if (cursor.atKeyword("dso_local_equivalent") || cursor.atKeyword("no_cfi"))
-      return parseExpression(cursor, depth);
+      return parseExpression(tree, cursor, depth);
     if (cursor.atKeyword("blockaddress")) {
       cursor.advance();
       if (cursor.at(TokenKind::LParen))
         skipBalanced(cursor, TokenKind::LParen, TokenKind::RParen);
-      auto leaf = std::make_unique<ConstantSyntax>();
-      leaf->Begin = begin;
-      leaf->End = TokenIndex(cursor.getIndex().getRawEncoding() - 1);
-      return leaf;
+      return addNode(tree, NodeKind::Constant, begin,
+                     TokenIndex(cursor.getIndex().getRawEncoding() - 1),
+                     static_cast<uint32_t>(tree.size()), 0);
     }
     Cursor probe(cursor);
     probe.advance();
     while (!probe.atEnd() && probe.at(TokenKind::Identifier))
       probe.advance();
     if (probe.at(TokenKind::LParen))
-      return parseExpression(cursor, depth);
+      return parseExpression(tree, cursor, depth);
     cursor.advance();
-    auto leaf = std::make_unique<ConstantSyntax>();
-    leaf->Begin = begin;
-    leaf->End = begin;
-    return leaf;
+    return addNode(tree, NodeKind::Constant, begin, begin,
+                   static_cast<uint32_t>(tree.size()), 0);
   }
-  return nullptr;
+  return {};
 }
 
 } // namespace
 
-std::unique_ptr<ConstantSyntax>
-parseConstantSyntax(const TokenizedBuffer &tokens, TokenIndex begin,
-                    TokenIndex end, TokenIndex &next) {
+NodeId parseConstantNode(ParseTree &tree, const TokenizedBuffer &tokens,
+                         TokenIndex begin, TokenIndex end, TokenIndex &next) {
   Cursor cursor(tokens, begin, end);
-  auto result = parseConstant(cursor, 0);
+  NodeId result = parseConstant(tree, cursor, 0);
   next = cursor.getIndex();
   return result;
 }
 
-std::unique_ptr<ConstantSyntax> parseValueSyntax(const TokenizedBuffer &tokens,
-                                                 TokenIndex begin,
-                                                 TokenIndex end,
-                                                 TokenIndex &next) {
+NodeId parseValueNode(ParseTree &tree, const TokenizedBuffer &tokens,
+                      TokenIndex begin, TokenIndex end, TokenIndex &next) {
   Cursor cursor(tokens, begin, end);
   if (cursor.at(TokenKind::LocalName) || cursor.at(TokenKind::GlobalName) ||
       cursor.at(TokenKind::MetaName)) {
-    auto leaf = std::make_unique<ConstantSyntax>();
-    leaf->Begin = begin;
-    leaf->End = begin;
+    NodeId result = addNode(tree, NodeKind::Constant, begin, begin,
+                            static_cast<uint32_t>(tree.size()), 0);
     cursor.advance();
     next = cursor.getIndex();
-    return leaf;
+    return result;
   }
-  auto result = parseConstant(cursor, 0);
-  next = cursor.getIndex();
-  return result;
-}
-
-std::unique_ptr<ConstantSyntax> parseTypeSyntax(const TokenizedBuffer &tokens,
-                                                TokenIndex begin,
-                                                TokenIndex end,
-                                                TokenIndex &next) {
-  Cursor cursor(tokens, begin, end);
-  if (!isTypeStart(cursor)) {
-    next = begin;
-    return nullptr;
-  }
-  auto result = parseTypeAtom(cursor);
+  NodeId result = parseConstant(tree, cursor, 0);
   next = cursor.getIndex();
   return result;
 }

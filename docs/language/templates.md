@@ -96,3 +96,24 @@ Use a template when the abstraction is a typed IR definition parameterized by
 types or constants. Use a hygienic macro when the abstraction is a syntax
 fragment. Use a procedural macro when generation needs to inspect or mutate IR
 directly through the builder.
+
+## Imports
+
+A module interface carries the source of each exported template, so an importer
+can instantiate it without the defining module's source file:
+
+```llvm
+import foo::{id}
+
+define i32 @use(i32 %x) {
+entry:
+  %r = call i32 @id<i32>(i32 %x)
+  ret i32 %r
+}
+```
+
+The instantiation is emitted in the importing module as `linkonce_odr` and is
+mangled with the defining module path, not the importer. Parameter constraints,
+attribute defaults, target overrides, and nested instantiation are rechecked at
+each use site. Interface caches store the same source text, so imported
+templates remain available after a cache hit.

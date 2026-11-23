@@ -32,7 +32,17 @@ void dumpParseTree(const TokenizedBuffer &tokens, const ParseTree &tree,
     os << "<empty>\n";
     return;
   }
-  dumpNode(tokens, tree, tree.getRoot(), 0, os);
+  NodeId root;
+  for (size_t i = tree.size(); i != 0; --i) {
+    NodeId candidate(static_cast<uint32_t>(i - 1));
+    if (tree.getNodeKind(candidate) == NodeKind::File) {
+      root = candidate;
+      break;
+    }
+  }
+  if (!root.isValid())
+    root = tree.getRoot();
+  dumpNode(tokens, tree, root, 0, os);
 }
 
 } // namespace pllvm

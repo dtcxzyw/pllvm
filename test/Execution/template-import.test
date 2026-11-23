@@ -1,0 +1,16 @@
+; RUN: rm -rf %t.cache
+; RUN: %pllvm --cache-dir %t.cache --package helpers=%S/../Inputs/tpl_import_helper --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm --cache-dir %t.cache --package helpers=%S/../Inputs/tpl_import_helper %s -o %t
+; RUN: sh -c '%t; test $? -eq 3'
+
+import helpers as h
+
+define i32 @main() {
+entry:
+  %x = call i32 @h.add(i32 1, i32 2)
+  %y = call i32 @h.id<i32>(i32 %x)
+  ret i32 %y
+}
+
+; CHECK: define linkonce_odr i32 @_pllvm_v1_7helpers_2id_T_i32_(i32 %x)
