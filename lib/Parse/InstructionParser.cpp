@@ -666,6 +666,19 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
     return simple(semir::MetadataKind::Null);
   };
 
+  std::function<bool(semir::MetadataId, unsigned)> metadataHasLocalValue;
+  metadataHasLocalValue = [&](semir::MetadataId id, unsigned depth) -> bool {
+    if (!id.isValid() || depth > 64)
+      return false;
+    const semir::Metadata &node = Context.Module.Metadata.get(id);
+    if (node.Kind == semir::MetadataKind::Value)
+      return true;
+    for (semir::MetadataId operand : node.Operands)
+      if (metadataHasLocalValue(operand, depth + 1))
+        return true;
+    return false;
+  };
+
   auto add = [&](semir::Opcode kind, semir::TypeId type,
                  llvm::ArrayRef<semir::ValueId> operands, uint16_t flags = 0,
                  uint16_t extraFlags = 0) {
@@ -703,6 +716,12 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
           break;
         Cursor metadataCursor(Context.Tokens, valueStart, TokenIndex(endToken));
         semir::MetadataId metadata = parseMetadataValue(metadataCursor);
+        if (metadataHasLocalValue(metadata, 0)) {
+          Context.Host.reportError(
+              DiagnosticID::err_unsupported_construct, valueStart,
+              {"function-local value in metadata attachment"});
+          break;
+        }
         Context.Module.Insts.addMetadataAttachment(
             inst, {metadata, Context.Module.Names.add(kindName)});
         uint32_t consumed = metadataCursor.getIndex().getRawEncoding();
