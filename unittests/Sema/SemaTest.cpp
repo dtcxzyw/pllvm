@@ -181,7 +181,7 @@ entry:
   unsigned instantiations = 0;
   for (const semir::Function &function : result.module->Functions) {
     llvm::StringRef name = result.module->Names.get(function.Name);
-    if (name.starts_with("_pllvm_v1_")) {
+    if (name.starts_with("_pllvm_v2_")) {
       EXPECT_EQ(function.Link, semir::Linkage::LinkOnceODR);
       EXPECT_EQ(function.Blocks.size(), 1u);
       ++instantiations;

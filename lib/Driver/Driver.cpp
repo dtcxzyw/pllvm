@@ -1045,6 +1045,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   semaOptions.Config.append(OptionsRef.CFG.begin(), OptionsRef.CFG.end());
   semaOptions.DefaultNounwind = OptionsRef.DefaultNounwind;
   semaOptions.DefaultNoundef = OptionsRef.DefaultNoundef;
+  semaOptions.TemplateInstantiationDepth = OptionsRef.TemplateDepth;
   semaOptions.ImportedModules = interfaces;
 
   Sema sema(SourceManagerRef, *unit.Parsed, Diagnostics, semaOptions);

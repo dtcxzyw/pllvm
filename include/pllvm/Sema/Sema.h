@@ -45,6 +45,7 @@ struct SemaOptions {
   llvm::SmallVector<std::string, 0> Config;
   bool DefaultNounwind = false;
   bool DefaultNoundef = false;
+  unsigned TemplateInstantiationDepth = 256;
 };
 
 /// Checks a parsed file and produces SemIR.

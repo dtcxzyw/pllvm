@@ -90,7 +90,7 @@ TEST(SemIR, BlocksAndFunctions) {
 TEST(SemIR, InterfaceVersionCompatibility) {
   std::string header =
       "pllvm-interface 6\nmodule foo\ntarget x86_64\ndatalayout dl\n"
-      "config fast\nmangling 1\n";
+      "config fast\nmangling 2\n";
   EXPECT_TRUE(interfaceIsCompatible(header, "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(header, "aarch64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(header, "x86_64", "other", "fast"));
@@ -103,7 +103,7 @@ TEST(SemIR, InterfaceVersionCompatibility) {
       "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(
       "pllvm-interface 6\nmodule foo\ntarget x86_64\ndatalayout dl\n"
-      "config fast\nmangling 2\n",
+      "config fast\nmangling 1\n",
       "x86_64", "dl", "fast"));
 }
 
@@ -163,7 +163,7 @@ TEST(SemIR, InterfaceRoundTripsVisibleFacts) {
   EXPECT_NE(text.find("declare function external"), std::string::npos);
   EXPECT_NE(text.find("attr function visible function e nounwind"),
             std::string::npos);
-  EXPECT_NE(text.find("mangling 1"), std::string::npos);
+  EXPECT_NE(text.find("mangling 2"), std::string::npos);
 
   auto parsedOrErr = readInterface(text);
   if (!parsedOrErr) {

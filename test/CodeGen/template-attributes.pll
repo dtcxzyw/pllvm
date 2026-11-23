@@ -1,6 +1,6 @@
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
-; CHECK: define linkonce_odr float @_pllvm_v1_
+; CHECK: define linkonce_odr float @_pllvm_v2_
 ; CHECK: fadd nnan float
 ; CHECK: br i1 %c, label %yes, label %no, !prof
 ; CHECK: attributes #{{[0-9]+}} = { mustprogress "target-cpu"="generic" }

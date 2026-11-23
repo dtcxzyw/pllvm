@@ -1,15 +1,15 @@
-; RUN: %pllvm demangle _pllvm_v1_7pkg.tpl_8type_tag_T_i32_ | %FileCheck %s --check-prefix=I32
-; RUN: %pllvm demangle _pllvm_v1_7pkg.tpl_8type_tag_T_p0_v_ | %FileCheck %s --check-prefix=PTR
-; RUN: %pllvm demangle _pllvm_v1_7pkg.tpl_8type_tag_T_a4_i8_ | %FileCheck %s --check-prefix=ARRAY
-; RUN: %pllvm demangle _pllvm_v1_7pkg.tpl_8type_tag_T_s4_Pair_ | %FileCheck %s --check-prefix=STRUCT
-; RUN: %pllvm demangle _pllvm_v1_7pkg.tpl_8type_tag_T_t2_i32_i8__ | %FileCheck %s --check-prefix=ANON
-; RUN: %pllvm demangle _pllvm_v1_7pkg.tpl_7int_tag_C64_42_ | %FileCheck %s --check-prefix=INT
-; RUN: %pllvm demangle _pllvm_v1_7pkg.tpl_9float_tag_F64_3FF8000000000000_ | %FileCheck %s --check-prefix=FLOAT
-; RUN: %pllvm demangle _pllvm_v1_7pkg.tpl_10string_tag_S3_abc_ | %FileCheck %s --check-prefix=STRING
+; RUN: %pllvm demangle _pllvm_v2_7pkg.tpl_8type_tag_T_i32_ | %FileCheck %s --check-prefix=I32
+; RUN: %pllvm demangle _pllvm_v2_7pkg.tpl_8type_tag_T_p0_v_ | %FileCheck %s --check-prefix=PTR
+; RUN: %pllvm demangle _pllvm_v2_7pkg.tpl_8type_tag_T_a4_i8_ | %FileCheck %s --check-prefix=ARRAY
+; RUN: %pllvm demangle _pllvm_v2_7pkg.tpl_8type_tag_T_s4_Pair_S2_i32_i32__ | %FileCheck %s --check-prefix=STRUCT
+; RUN: %pllvm demangle _pllvm_v2_7pkg.tpl_8type_tag_T_t2_i32_i8__ | %FileCheck %s --check-prefix=ANON
+; RUN: %pllvm demangle _pllvm_v2_7pkg.tpl_7int_tag_C64_42_ | %FileCheck %s --check-prefix=INT
+; RUN: %pllvm demangle _pllvm_v2_7pkg.tpl_9float_tag_F64_3FF8000000000000_ | %FileCheck %s --check-prefix=FLOAT
+; RUN: %pllvm demangle _pllvm_v2_7pkg.tpl_10string_tag_S3_abc_ | %FileCheck %s --check-prefix=STRING
 ; I32: pkg.tpl::type_tag<i32>
 ; PTR: pkg.tpl::type_tag<ptr>
 ; ARRAY: pkg.tpl::type_tag<[4 x i8]>
-; STRUCT: pkg.tpl::type_tag<Pair>
+; STRUCT: pkg.tpl::type_tag<Pair {i32, i32}>
 ; ANON: pkg.tpl::type_tag<{i32, i8}>
 ; INT: pkg.tpl::int_tag<42>
 ; FLOAT: pkg.tpl::float_tag<0x3FF8000000000000>

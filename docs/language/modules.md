@@ -78,7 +78,7 @@ module `foo.util` produces `linkonce_odr` symbols built from its defining module
 path, name, and canonical arguments:
 
 ```
-_pllvm_v1_8foo.util_2id_T_i32_
+_pllvm_v2_8foo.util_2id_T_i32_
 ```
 
 The `_pllvm_` prefix is reserved for compiler-generated symbols. Mangled names
@@ -87,13 +87,13 @@ are part of the ABI; interfaces record the mangling version.
 The encoding is:
 
 ```
-_pllvm_v1_ <module-len> <module> _ <name-len> <name> _ <argument>*
+_pllvm_v2_ <module-len> <module> _ <name-len> <name> _ <argument>*
 ```
 
 Type arguments use `T_` followed by a self-delimiting type encoding and `_`:
 `v` void, `iN` integer, `h`/`b`/`f`/`d`/`x`/`q`/`r` floating-point kinds,
 `p<as>_T` pointers, `aN_T` arrays, `wN_T`/`WN_T` fixed/scalable vectors,
-`s<len>_Name` named structs, `tN_...` anonymous structs, `FN_...` function
+`s<len>_Name` opaque named structs and `s<len>_Name_S<count>_<field>...` sized named structs (use `P` for packed), `tN_...` anonymous structs, `FN_...` function
 types, `l` label, `k` token, `m` metadata, and `e<len>_Name` target extension
 types. Value arguments use `C<bits>_<decimal>_` for integers,
 `F<bits>_<hex-bits>_` for floating-point values, and `S<len>_<bytes>_` for
@@ -160,4 +160,4 @@ entry:
 ```
 
 `add` and `main` keep their exact link names. The instantiation of `id<i32>` is
-emitted as `_pllvm_v1_3foo_2id_T_i32_` with `linkonce_odr`.
+emitted as `_pllvm_v2_3foo_2id_T_i32_` with `linkonce_odr`.

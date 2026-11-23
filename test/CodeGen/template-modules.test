@@ -2,9 +2,9 @@
 ; RUN: %FileCheck %s --check-prefix=A --input-file=%t.a.ll
 ; RUN: %pllvm --module-path pkg_b.tpl_module_b --emit-llvm-text %S/../Inputs/tpl_module_b.pll -o %t.b.ll
 ; RUN: %FileCheck %s --check-prefix=B --input-file=%t.b.ll
-; RUN: %pllvm demangle _pllvm_v1_18pkg_a.tpl_module_a_2id_T_i32_ | %FileCheck %s --check-prefix=A-DEMANGLED
-; RUN: %pllvm demangle _pllvm_v1_18pkg_b.tpl_module_b_2id_T_i32_ | %FileCheck %s --check-prefix=B-DEMANGLED
-; A: define linkonce_odr i32 @_pllvm_v1_18pkg_a.tpl_module_a_2id_T_i32_
-; B: define linkonce_odr i32 @_pllvm_v1_18pkg_b.tpl_module_b_2id_T_i32_
+; RUN: %pllvm demangle _pllvm_v2_18pkg_a.tpl_module_a_2id_T_i32_ | %FileCheck %s --check-prefix=A-DEMANGLED
+; RUN: %pllvm demangle _pllvm_v2_18pkg_b.tpl_module_b_2id_T_i32_ | %FileCheck %s --check-prefix=B-DEMANGLED
+; A: define linkonce_odr i32 @_pllvm_v2_18pkg_a.tpl_module_a_2id_T_i32_
+; B: define linkonce_odr i32 @_pllvm_v2_18pkg_b.tpl_module_b_2id_T_i32_
 ; A-DEMANGLED: pkg_a.tpl_module_a::id<i32>
 ; B-DEMANGLED: pkg_b.tpl_module_b::id<i32>

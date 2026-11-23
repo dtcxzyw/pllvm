@@ -72,6 +72,10 @@ public:
   virtual semir::ConstantId parseConstantRange(semir::TypeId type,
                                                TokenIndex begin, TokenIndex end,
                                                TokenIndex &next) = 0;
+  virtual semir::ConstantId parseTemplateIntExpression(semir::TypeId type,
+                                                       TokenIndex begin,
+                                                       TokenIndex end,
+                                                       TokenIndex &next) = 0;
   virtual void parseAttributeRange(
       TokenIndex begin, TokenIndex end,
       llvm::SmallVectorImpl<semir::AttributeId> &attributes) = 0;

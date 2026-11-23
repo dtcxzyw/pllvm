@@ -124,6 +124,9 @@ def default_noundef : Flag<["--"], "default-noundef">,
 def default_fast_math : Separate<["--"], "default-fast-math">,
                         MetaVarName<"<flags>">,
                         HelpText<"Default fast-math flags">;
+def template_depth : Separate<["--"], "template-depth">,
+                     MetaVarName<"<count>">,
+                     HelpText<"Maximum template instantiation depth">;
 
 def c_include : Separate<["--"], "c-include">, MetaVarName<"<dir>">,
                 HelpText<"Add a directory to the C header search path">;

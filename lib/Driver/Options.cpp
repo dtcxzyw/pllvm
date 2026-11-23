@@ -100,6 +100,9 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
       getValue(parsed, OPT_fdebug_compilation_dir).str();
   options.DefaultNounwind = hasArg(parsed, OPT_default_nounwind);
   options.DefaultNoundef = hasArg(parsed, OPT_default_noundef);
+  llvm::StringRef templateDepth = getValue(parsed, OPT_template_depth);
+  if (!templateDepth.empty())
+    templateDepth.getAsInteger(10, options.TemplateDepth);
   options.PgoGenerate = hasArg(parsed, OPT_pgo_generate);
   options.PgoContextSensitive =
       hasArg(parsed, OPT_pgo_context_sensitive) || hasArg(parsed, OPT_pgo_cs);

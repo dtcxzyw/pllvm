@@ -10,7 +10,7 @@ of the LLVM IR abstract machine.
 - Hand-written lexer and iterative parser feeding a postorder `ParseTree`.
 - Dense SemIR with 16-byte instruction headers and parse-tree backreferences.
 - `#[cfg]`, `meta if`, `const`, `static_assert`, and pure meta functions.
-- Type and value templates with monomorphization and `_pllvm_v1_` mangling.
+- Type and value templates with monomorphization and `_pllvm_v2_` mangling.
 - Hygienic macros with `quote` and `$` splice, plus procedural macros.
 - Module imports with selective lists, aliases, globs, and interface dumps.
 - `importC`, bundled `pllvm.libc` declarations, and `#[c_export]` headers.

@@ -6,7 +6,7 @@
 ; CHECK: module interface-complete
 ; CHECK: target x86_64
 ; CHECK: datalayout e-
-; CHECK: mangling 1
+; CHECK: mangling 2
 ; CHECK: type Pair {i32,i64,}
 ; CHECK: meta template id
 ; CHECK: meta function helper

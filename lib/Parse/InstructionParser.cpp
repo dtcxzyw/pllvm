@@ -1554,15 +1554,47 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
                 Context.Host.templateParamType(calleeName, paramIndex);
             if (!valueType.isValid())
               valueType = Context.Module.Types.addInteger(64);
-            templateValueArgs.push_back(
-                parseInstructionConstant(valueType, cursor));
+            if (Context.Module.Types.get(valueType).Kind ==
+                semir::TypeKind::Integer) {
+              TokenIndex begin = cursor.getIndex();
+              TokenIndex next;
+              semir::ConstantId constant =
+                  Context.Host.parseTemplateIntExpression(
+                      valueType, cursor.getIndex(), cursor.getEnd(), next);
+              cursor.advanceTo(next);
+              pendingRanges.push_back({begin, cursor.previousIndex()});
+              templateValueArgs.push_back(constant);
+            } else {
+              templateValueArgs.push_back(
+                  parseInstructionConstant(valueType, cursor));
+            }
           }
           ++paramIndex;
           if (!cursor.consume(TokenKind::Comma))
             break;
         }
-        expect(cursor, TokenKind::Greater, ">");
+        if (!cursor.at(TokenKind::Greater)) {
+          Context.Host.reportError(DiagnosticID::err_template_too_many_args,
+                                   calleeNameIndex, {calleeName});
+          unsigned depth = 0;
+          while (!cursor.atEnd()) {
+            if (cursor.at(TokenKind::Less))
+              ++depth;
+            else if (cursor.at(TokenKind::Greater)) {
+              if (depth == 0) {
+                cursor.advance();
+                break;
+              }
+              --depth;
+            }
+            cursor.advance();
+          }
+        } else {
+          cursor.advance();
+        }
       } else if (cursor.at(TokenKind::Less)) {
+        Context.Host.reportError(DiagnosticID::err_template_not_template,
+                                 calleeNameIndex, {calleeName});
         unsigned depth = 0;
         do {
           if (cursor.at(TokenKind::Less))

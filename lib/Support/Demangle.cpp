@@ -16,7 +16,9 @@ public:
   explicit Reader(llvm::StringRef text) : Text(text) {}
 
   bool empty() const { return Position >= Text.size(); }
-  char peek() const { return empty() ? '\0' : Text[Position]; }
+  char peek(size_t offset = 0) const {
+    return Position + offset >= Text.size() ? '\0' : Text[Position + offset];
+  }
   bool consume(char c) {
     if (peek() != c)
       return false;
@@ -110,6 +112,16 @@ std::optional<std::string> parseTypeName(Reader &reader, unsigned depth) {
       return std::nullopt;
     return "i" + std::to_string(bits);
   }
+  case 'y': {
+    reader.consume('y');
+    size_t bits = 0;
+    if (!reader.readNumber(bits))
+      return std::nullopt;
+    return "b" + std::to_string(bits);
+  }
+  case 'z':
+    reader.consume('z');
+    return "x86_amx";
   case 'p': {
     reader.consume('p');
     size_t addressSpace = 0;
@@ -158,7 +170,29 @@ std::optional<std::string> parseTypeName(Reader &reader, unsigned depth) {
     llvm::StringRef name;
     if (!reader.readSeparatedLength(name))
       return std::nullopt;
-    return name.str();
+    if (reader.peek() != '_' ||
+        (reader.peek(1) != 'S' && reader.peek(1) != 'P'))
+      return name.str();
+    reader.consume('_');
+    bool packed = reader.peek() == 'P';
+    reader.consume(reader.peek());
+    size_t count = 0;
+    if (!reader.readNumber(count) || !reader.consume('_'))
+      return std::nullopt;
+    std::string result = name.str();
+    if (packed)
+      result += " packed";
+    result += " {";
+    for (size_t i = 0; i != count; ++i) {
+      auto field = parseType(reader, depth + 1);
+      if (!field || !reader.consume('_'))
+        return std::nullopt;
+      if (i)
+        result += ", ";
+      result += *field;
+    }
+    result += "}";
+    return result;
   }
   case 't': {
     reader.consume('t');
@@ -210,7 +244,41 @@ std::optional<std::string> parseTypeName(Reader &reader, unsigned depth) {
     llvm::StringRef name;
     if (!reader.readSeparatedLength(name))
       return std::nullopt;
-    return name.str();
+    if (!reader.consume('_'))
+      return name.str();
+    size_t count = 0;
+    if (!reader.readNumber(count) || !reader.consume('_'))
+      return std::nullopt;
+    std::string result = name.str();
+    if (count) {
+      result += "<";
+      for (size_t i = 0; i != count; ++i) {
+        auto parameter = parseType(reader, depth + 1);
+        if (!parameter || !reader.consume('_'))
+          return std::nullopt;
+        if (i)
+          result += ", ";
+        result += *parameter;
+      }
+      result += ">";
+    }
+    size_t integerCount = 0;
+    if (!reader.readNumber(integerCount) || !reader.consume('_'))
+      return std::nullopt;
+    if (integerCount) {
+      result += "[";
+      for (size_t i = 0; i != integerCount; ++i) {
+        size_t value = 0;
+        if (!reader.readNumber(value))
+          return std::nullopt;
+        if (i)
+          result += ", ";
+        result += std::to_string(value);
+        reader.consume('_');
+      }
+      result += "]";
+    }
+    return result;
   }
   default:
     return std::nullopt;

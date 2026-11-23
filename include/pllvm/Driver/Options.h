@@ -35,6 +35,7 @@ struct Options {
   std::string DebugCompilationDir;
   bool DefaultNounwind = false;
   bool DefaultNoundef = false;
+  unsigned TemplateDepth = 256;
   bool PgoGenerate = false;
   bool PgoContextSensitive = false;
   bool Verbose = false;
