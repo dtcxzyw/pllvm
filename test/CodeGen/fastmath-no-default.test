@@ -1,0 +1,28 @@
+; RUN: %pllvm --default-fast-math nnan,contract --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: define float @plain
+; CHECK: fadd ninf float
+; CHECK: define float @nodef
+; CHECK: fadd ninf float
+; CHECK: define float @file_default
+; CHECK: fadd ninf float
+
+fastmath_default(ninf)
+
+define float @plain(float %x, float %y) {
+entry:
+  %a = fadd float %x, %y
+  ret float %a
+}
+
+define float @nodef(float %x, float %y) no_default_attributes {
+entry:
+  %a = fadd float %x, %y
+  ret float %a
+}
+
+define float @file_default(float %x, float %y) {
+entry:
+  %a = fadd float %x, %y
+  ret float %a
+}

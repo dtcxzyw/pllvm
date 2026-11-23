@@ -131,7 +131,9 @@ private:
                                 llvm::IRBuilder<> &builder,
                                 semir::Function &function);
   unsigned getPredicate(semir::Opcode opcode, unsigned predicate) const;
-  llvm::FastMathFlags getFastMath(semir::InstId id) const;
+  llvm::FastMathFlags getFastMath(semir::InstId id,
+                                  const semir::Function &function,
+                                  bool allowDefaults) const;
   llvm::AtomicOrdering getAtomicOrdering(uint16_t encoded) const;
   llvm::SyncScope::ID getSyncScope(uint32_t encoded) const;
   llvm::Metadata *getMetadata(semir::MetadataId id);
@@ -946,11 +948,14 @@ void Lowering::applyAttributes(const semir::Function &function,
   // Sections are attached in lowerFunction because they are not attributes.
 }
 
-llvm::FastMathFlags Lowering::getFastMath(semir::InstId id) const {
+llvm::FastMathFlags Lowering::getFastMath(semir::InstId id,
+                                          const semir::Function &function,
+                                          bool allowDefaults) const {
   llvm::FastMathFlags flags;
   uint16_t encoded = Sem.Insts.getExtra(id).FastMathFlags;
   bool explicitFlags = (Sem.Insts.get(id).Flags & (1 << 7)) != 0;
-  if (!explicitFlags)
+  if (!explicitFlags && allowDefaults && !function.HasFastMathDefaults &&
+      !function.NoDefaultAttributes)
     encoded |= Options.DefaultFastMathFlags;
   if (encoded & 1)
     flags.setAllowReassoc();
@@ -1369,7 +1374,11 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
   for (semir::ValueId operand : operands)
     values.push_back(getValue(operand));
   const semir::InstExtra &extra = Sem.Insts.getExtra(instId);
-  llvm::FastMathFlags fmf = getFastMath(instId);
+  bool allowFastMathDefaults = inst.Kind != semir::Opcode::Call &&
+                               inst.Kind != semir::Opcode::Invoke &&
+                               inst.Kind != semir::Opcode::CallBr;
+  llvm::FastMathFlags fmf =
+      getFastMath(instId, function, allowFastMathDefaults);
   builder.setFastMathFlags(fmf);
   llvm::Type *type = getType(inst.Type);
   (void)function;
@@ -1751,7 +1760,7 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
       llvm::cast<llvm::CallInst>(call)->setTailCallKind(
           static_cast<llvm::CallInst::TailCallKind>(extra.TailCallKind));
     if (llvm::isa<llvm::FPMathOperator>(call))
-      call->setFastMathFlags(fmf);
+      call->setFastMathFlags(getFastMath(instId, function, false));
     if (auto *calleeFunction = llvm::dyn_cast<llvm::Function>(values[0])) {
       call->setAttributes(calleeFunction->getAttributes());
       call->removeFnAttr(llvm::Attribute::Speculatable);
@@ -1764,6 +1773,21 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
       return name == "may_unwind" || name == "maybe_undef" ||
              name == "no_default_attributes";
     };
+    bool siteMayUnwind = false;
+    for (semir::AttributeId id : Sem.Insts.getAttributes(instId))
+      if (Sem.Names.get(Sem.Attributes.get(id).Name) == "may_unwind")
+        siteMayUnwind = true;
+    if (siteMayUnwind || inst.Kind == semir::Opcode::Invoke)
+      call->removeFnAttr(llvm::Attribute::NoUnwind);
+    if (Options.DefaultNounwind && inst.Kind == semir::Opcode::Call &&
+        !siteMayUnwind && !call->hasFnAttr(llvm::Attribute::NoUnwind)) {
+      if (auto *calleeFunction = llvm::dyn_cast<llvm::Function>(values[0])) {
+        if (calleeFunction->hasFnAttribute(llvm::Attribute::NoUnwind))
+          call->addFnAttr(llvm::Attribute::NoUnwind);
+      } else {
+        call->addFnAttr(llvm::Attribute::NoUnwind);
+      }
+    }
     llvm::ArrayRef<semir::AttributeId> callAttributes =
         Sem.Insts.getAttributes(instId);
     for (semir::AttributeId id : callAttributes) {

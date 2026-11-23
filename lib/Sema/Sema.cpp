@@ -914,7 +914,7 @@ struct Sema::Impl : codegen::CImportHooks,
     NamedTypes[name] = type;
   }
   void applyFunctionDefaults(semir::Function &function) override {
-    applyDefaultAttributes(function);
+    applyDefaultAttributes(function, true);
   }
 
   struct FunctionInfo {
@@ -1367,7 +1367,7 @@ struct Sema::Impl : codegen::CImportHooks,
   bool evaluateAttributeRange(TokenIndex begin, TokenIndex end) const;
   bool isTypeKeyword(llvm::StringRef spelling) const;
   size_t getFixedParamCount(semir::TypeId functionType) const;
-  void applyDefaultAttributes(semir::Function &function);
+  void applyDefaultAttributes(semir::Function &function, bool cImport = false);
 };
 
 bool Sema::Impl::evaluateAttributeRange(TokenIndex begin,
@@ -1885,6 +1885,57 @@ void Sema::Impl::run() {
   for (FunctionInfo &info : FunctionInfos) {
     if (info.HasBody)
       parseFunctionBody(info);
+  }
+  if (Options.DefaultNounwind) {
+    for (const FunctionInfo &info : FunctionInfos) {
+      if (!info.HasBody || !info.ID.isValid())
+        continue;
+      const semir::Function &function =
+          Module.Functions[info.ID.getRawEncoding()];
+      if (function.MayUnwind)
+        continue;
+      bool mayUnwind = false;
+      for (semir::BlockId blockId : function.Blocks) {
+        const semir::Block &block = Module.Blocks.get(blockId);
+        for (semir::InstId instId : block.Insts) {
+          const semir::Inst &inst = Module.Insts.get(instId);
+          if (inst.Kind == semir::Opcode::Invoke) {
+            mayUnwind = true;
+            break;
+          }
+          for (semir::AttributeId attribute :
+               Module.Insts.getAttributes(instId))
+            if (Module.Names.get(Module.Attributes.get(attribute).Name) ==
+                "may_unwind") {
+              mayUnwind = true;
+              break;
+            }
+          if (mayUnwind)
+            break;
+          if (inst.Kind != semir::Opcode::Call)
+            continue;
+          llvm::ArrayRef<semir::ValueId> operands =
+              Module.Insts.getOperands(instId);
+          if (operands.empty())
+            continue;
+          const semir::Value &callee = Module.Values.get(operands[0]);
+          if (callee.Kind != semir::ValueKind::Constant)
+            continue;
+          const semir::Constant &constant =
+              Module.Constants.get(semir::ConstantId(callee.Data));
+          if (constant.Kind == semir::ConstantKind::Function &&
+              Module.Functions[constant.Data0].MayUnwind)
+            mayUnwind = true;
+        }
+        if (mayUnwind)
+          break;
+      }
+      if (mayUnwind)
+        Diagnostics.report(
+            DiagnosticID::warn_may_unwind,
+            this->syntax().Tree.getLocation(this->syntax().Tokens, info.Node),
+            {Module.Names.get(function.Name).str()});
+    }
   }
 
   for (NodeId item : Parsed.Items) {
@@ -11379,7 +11430,8 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
   getCImporter().addTargetExtensionAttributes(stored);
 }
 
-void Sema::Impl::applyDefaultAttributes(semir::Function &function) {
+void Sema::Impl::applyDefaultAttributes(semir::Function &function,
+                                        bool cImport) {
   auto add = [&](llvm::StringRef name) {
     for (semir::AttributeId id : function.Attributes)
       if (Module.Names.get(Module.Attributes.get(id).Name) == name)
@@ -11407,6 +11459,8 @@ void Sema::Impl::applyDefaultAttributes(semir::Function &function) {
   };
   bool noDefaults = find("no_default_attributes");
   bool mayUnwind = find("may_unwind");
+  function.MayUnwind = mayUnwind;
+  function.NoDefaultAttributes = noDefaults;
   if (find("nounwind") && mayUnwind)
     Diagnostics.report(DiagnosticID::err_conflicting_attributes,
                        SourceLocation(), {"nounwind", "may_unwind"});
@@ -11428,7 +11482,8 @@ void Sema::Impl::applyDefaultAttributes(semir::Function &function) {
                          SourceLocation(), {"noundef", "maybe_undef"});
   if (Options.DefaultNounwind && !noDefaults && !mayUnwind)
     add("nounwind");
-  if (Options.DefaultNoundef && !noDefaults) {
+  if (Options.DefaultNoundef && !noDefaults &&
+      (!function.IsDeclaration || cImport)) {
     bool maybeUndef = false;
     for (semir::AttributeId id : function.ReturnAttributes)
       if (Module.Names.get(Module.Attributes.get(id).Name) == "maybe_undef")

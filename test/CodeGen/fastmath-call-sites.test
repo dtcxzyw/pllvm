@@ -1,0 +1,15 @@
+; RUN: %pllvm --default-fast-math nnan,contract --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: fadd nnan contract float
+; CHECK: call float @f(float
+; CHECK: call fast float @f(float
+
+declare float @f(float)
+
+define float @g(float %x, float %y) {
+entry:
+  %a = fadd float %x, %y
+  %b = call float @f(float %a)
+  %c = call fast float @f(float %b)
+  ret float %c
+}

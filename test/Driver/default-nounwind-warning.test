@@ -1,0 +1,17 @@
+; RUN: %pllvm --default-nounwind --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: warning: function 'caller' may unwind but is not marked 'may_unwind'
+
+declare i32 @ext()
+
+define i32 @callee() may_unwind {
+entry:
+  ret i32 1
+}
+
+define i32 @caller() {
+entry:
+  %a = call i32 @callee()
+  %b = call i32 @ext() may_unwind
+  %r = add i32 %a, %b
+  ret i32 %r
+}

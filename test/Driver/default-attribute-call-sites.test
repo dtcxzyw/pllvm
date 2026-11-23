@@ -1,0 +1,33 @@
+; RUN: %pllvm --default-nounwind --default-noundef --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: declare i32 @decl(i32) #{{[0-9]+}}
+; CHECK-NOT: declare i32 @decl(i32) #{{[0-9]+}}
+; CHECK: define noundef i32 @nw(i32 noundef %x) #{{[0-9]+}}
+; CHECK: define noundef i32 @unwind() {
+; CHECK: define noundef i32 @caller(ptr noundef %fp, i32 noundef %x) #{{[0-9]+}}
+; CHECK: call noundef i32 @nw(i32 noundef %x) #{{[0-9]+}}
+; CHECK: call i32 %fp(i32 {{%[0-9]+}}) #{{[0-9]+}}
+; CHECK: call i32 @decl(i32 {{%[0-9]+}}) #{{[0-9]+}}
+; CHECK: call noundef i32 @unwind()
+
+declare i32 @decl(i32)
+
+define i32 @nw(i32 %x) nounwind {
+entry:
+  ret i32 %x
+}
+
+define i32 @unwind() may_unwind {
+entry:
+  ret i32 1
+}
+
+define i32 @caller(ptr %fp, i32 %x) {
+entry:
+  %a = call i32 @nw(i32 %x)
+  %b = call i32 %fp(i32 %a)
+  %c = call i32 @decl(i32 %b)
+  %d = call i32 @unwind() may_unwind
+  %r = add i32 %c, %d
+  ret i32 %r
+}

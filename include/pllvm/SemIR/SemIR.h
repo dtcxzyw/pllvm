@@ -396,6 +396,8 @@ struct Function {
   uint32_t DebugColumn = 0;
   uint16_t FastMathFlags = 0;
   bool HasFastMathDefaults = false;
+  bool MayUnwind = false;
+  bool NoDefaultAttributes = false;
   std::string Origin;
   uint32_t OriginLine = 0;
   bool DsoLocal = false;
@@ -481,6 +483,8 @@ struct MetaItem {
   MetaItemKind Kind = MetaItemKind::MetaFunction;
   uint16_t FastMathFlags = 0;
   bool HasFastMathDefaults = false;
+  bool MayUnwind = false;
+  bool NoDefaultAttributes = false;
   std::string Origin;
   uint32_t OriginLine = 0;
   /// Canonical source text of the definition, used to reconstruct compile-time

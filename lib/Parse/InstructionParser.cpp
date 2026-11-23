@@ -769,7 +769,12 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
       -> InstructionEmission & {
     uint16_t effectiveFastMath = fastMath;
     bool explicitFastMath = hasFastMath;
-    if (!explicitFastMath && inheritFastMath) {
+    bool fastMathDefaultsApply =
+        kind == semir::Opcode::FAdd || kind == semir::Opcode::FSub ||
+        kind == semir::Opcode::FMul || kind == semir::Opcode::FDiv ||
+        kind == semir::Opcode::FRem || kind == semir::Opcode::FNeg ||
+        kind == semir::Opcode::FCmp;
+    if (!explicitFastMath && inheritFastMath && fastMathDefaultsApply) {
       effectiveFastMath = inheritedFastMath;
       explicitFastMath = true;
     }

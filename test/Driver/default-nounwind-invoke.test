@@ -1,0 +1,17 @@
+; RUN: %pllvm --default-nounwind --emit-llvm-text %s -o %t.ll 2>/dev/null
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: invoke i32 @may()
+; CHECK: resume { ptr, i32 }
+
+declare i32 @may()
+declare i32 @personality(...)
+
+define i32 @f() personality ptr @personality {
+entry:
+  %r = invoke i32 @may() to label %ok unwind label %lp
+ok:
+  ret i32 %r
+lp:
+  %l = landingpad { ptr, i32 } cleanup
+  resume { ptr, i32 } %l
+}
