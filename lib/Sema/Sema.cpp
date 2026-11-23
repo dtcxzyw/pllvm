@@ -7004,6 +7004,25 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
                 Parsed.Tree.getEndTokenIndex(node));
   semir::Function &function = Module.Functions[info.ID.getRawEncoding()];
 
+  llvm::SmallVector<NodeId, 0> typeNodes;
+  for (NodeId child : Parsed.Tree.children(node))
+    if (Parsed.Tree.getNodeKind(child) == NodeKind::Type)
+      typeNodes.push_back(child);
+  size_t typeNodeIndex = 0;
+  auto parseInstructionType = [&](Cursor &cursor) -> semir::TypeId {
+    if (typeNodeIndex < typeNodes.size() &&
+        Parsed.Tree.getTokenIndex(typeNodes[typeNodeIndex]) ==
+            cursor.getIndex()) {
+      NodeId typeNode = typeNodes[typeNodeIndex++];
+      Cursor typeCursor(Parsed.Tokens, Parsed.Tree.getTokenIndex(typeNode),
+                        Parsed.Tree.getEndTokenIndex(typeNode));
+      semir::TypeId type = parseType(typeCursor);
+      cursor.advanceTo(typeCursor.getIndex());
+      return type;
+    }
+    return parseType(cursor);
+  };
+
   // Attributes before an instruction are conditional-compilation or metadata
   // annotations; they are handled by the meta layer, not by Sema.
   while (cursor.at(TokenKind::Hash) &&
@@ -7132,7 +7151,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
       operands.push_back(parseValue(Module.LabelType, cursor));
     } else {
       conditional = true;
-      semir::TypeId conditionType = parseType(cursor);
+      semir::TypeId conditionType = parseInstructionType(cursor);
       operands.push_back(parseValue(conditionType, cursor));
       cursor.consume(TokenKind::Comma);
       cursor.consumeKeyword("label");
@@ -7148,7 +7167,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
   }
   if (opcodeName == "switch") {
     llvm::SmallVector<semir::ValueId, 0> operands;
-    semir::TypeId conditionType = parseType(cursor);
+    semir::TypeId conditionType = parseInstructionType(cursor);
     operands.push_back(parseValue(conditionType, cursor));
     cursor.consume(TokenKind::Comma);
     cursor.consumeKeyword("label");
@@ -7156,7 +7175,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
     uint32_t caseCount = 0;
     if (cursor.consume(TokenKind::LBracket)) {
       while (!cursor.atEnd() && !cursor.at(TokenKind::RBracket)) {
-        semir::TypeId caseType = parseType(cursor);
+        semir::TypeId caseType = parseInstructionType(cursor);
         operands.push_back(parseValue(caseType, cursor));
         cursor.consume(TokenKind::Comma);
         cursor.consumeKeyword("label");
@@ -7175,7 +7194,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
     return;
   }
   if (opcodeName == "indirectbr") {
-    semir::TypeId pointerType = parseType(cursor);
+    semir::TypeId pointerType = parseInstructionType(cursor);
     llvm::SmallVector<semir::ValueId, 0> operands;
     operands.push_back(parseValue(pointerType, cursor));
     if (cursor.consume(TokenKind::Comma) &&
@@ -7193,10 +7212,10 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
     return;
   }
   if (opcodeName == "va_arg") {
-    semir::TypeId pointerType = parseType(cursor);
+    semir::TypeId pointerType = parseInstructionType(cursor);
     semir::ValueId pointer = parseValue(pointerType, cursor);
     cursor.consume(TokenKind::Comma);
-    semir::TypeId resultType = parseType(cursor);
+    semir::TypeId resultType = parseInstructionType(cursor);
     add(semir::Opcode::VAArg, resultType, {pointer});
     return;
   }
@@ -7297,7 +7316,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
     return;
   }
   if (opcodeName == "landingpad") {
-    semir::TypeId type = parseType(cursor);
+    semir::TypeId type = parseInstructionType(cursor);
     bool cleanup = false;
     if (cursor.atKeyword("cleanup")) {
       cleanup = true;
@@ -7318,7 +7337,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
         hasFastMath = true;
       }
     }
-    semir::TypeId operandType = parseType(cursor);
+    semir::TypeId operandType = parseInstructionType(cursor);
     semir::ValueId lhs = parseValue(operandType, cursor);
     cursor.consume(TokenKind::Comma);
     semir::ValueId rhs = parseValue(operandType, cursor);
@@ -7334,7 +7353,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
 
   if (opcodeName == "alloca") {
     uint16_t flags = parseInstructionFlags(cursor);
-    semir::TypeId allocatedType = parseType(cursor);
+    semir::TypeId allocatedType = parseInstructionType(cursor);
     llvm::SmallVector<semir::ValueId, 0> operands;
     uint32_t extraAlignment = 0;
     if (cursor.consume(TokenKind::Comma)) {
@@ -7373,7 +7392,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
     uint16_t flags = parseInstructionFlags(cursor);
     uint32_t operation = atomicOperation(cursor.spelling());
     cursor.advance();
-    semir::TypeId pointerType = parseType(cursor);
+    semir::TypeId pointerType = parseInstructionType(cursor);
     semir::ValueId pointer = parseValue(pointerType, cursor);
     cursor.consume(TokenKind::Comma);
     auto value = parseTypedValue(cursor);
@@ -7405,7 +7424,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
       weak = true;
       cursor.advance();
     }
-    semir::TypeId pointerType = parseType(cursor);
+    semir::TypeId pointerType = parseInstructionType(cursor);
     semir::ValueId pointer = parseValue(pointerType, cursor);
     cursor.consume(TokenKind::Comma);
     auto compare = parseTypedValue(cursor);
@@ -7445,9 +7464,9 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
 
   if (opcodeName == "load") {
     uint16_t flags = parseInstructionFlags(cursor);
-    semir::TypeId resultType = parseType(cursor);
+    semir::TypeId resultType = parseInstructionType(cursor);
     cursor.consume(TokenKind::Comma);
-    semir::TypeId pointerType = parseType(cursor);
+    semir::TypeId pointerType = parseInstructionType(cursor);
     semir::ValueId pointer = parseValue(pointerType, cursor);
     uint32_t scope = semir::NameId::Invalid;
     uint16_t ordering = 7;
@@ -7480,7 +7499,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
     uint16_t flags = parseInstructionFlags(cursor);
     auto typed = parseTypedValue(cursor);
     cursor.consume(TokenKind::Comma);
-    semir::TypeId pointerType = parseType(cursor);
+    semir::TypeId pointerType = parseInstructionType(cursor);
     semir::ValueId pointer = parseValue(pointerType, cursor);
     uint32_t scope = semir::NameId::Invalid;
     uint16_t ordering = 7;
@@ -7512,13 +7531,13 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
   }
   if (opcodeName == "getelementptr") {
     uint16_t flags = parseInstructionFlags(cursor);
-    semir::TypeId sourceType = parseType(cursor);
+    semir::TypeId sourceType = parseInstructionType(cursor);
     cursor.consume(TokenKind::Comma);
-    semir::TypeId pointerType = parseType(cursor);
+    semir::TypeId pointerType = parseInstructionType(cursor);
     llvm::SmallVector<semir::ValueId, 0> operands;
     operands.push_back(parseValue(pointerType, cursor));
     while (cursor.consume(TokenKind::Comma)) {
-      semir::TypeId indexType = parseType(cursor);
+      semir::TypeId indexType = parseInstructionType(cursor);
       operands.push_back(parseValue(indexType, cursor));
     }
     semir::TypeId resultType = Module.Types.addPointer(sourceType, 0);
@@ -7530,7 +7549,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
   }
 
   if (opcodeName == "phi") {
-    semir::TypeId type = parseType(cursor);
+    semir::TypeId type = parseInstructionType(cursor);
     llvm::SmallVector<semir::ValueId, 0> operands;
     while (cursor.consume(TokenKind::LBracket)) {
       semir::ValueId incoming = parseValue(type, cursor);
@@ -7546,7 +7565,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
     return;
   }
   if (opcodeName == "select") {
-    semir::TypeId conditionType = parseType(cursor);
+    semir::TypeId conditionType = parseInstructionType(cursor);
     semir::ValueId condition = parseValue(conditionType, cursor);
     cursor.consume(TokenKind::Comma);
     auto trueValue = parseTypedValue(cursor);
@@ -7558,7 +7577,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
   }
   if (opcodeName == "call" || opcodeName == "invoke" ||
       opcodeName == "callbr") {
-    semir::TypeId returnType = parseType(cursor);
+    semir::TypeId returnType = parseInstructionType(cursor);
     llvm::SmallVector<semir::ValueId, 0> operands;
     semir::TypeId calleeType;
     bool argumentsParsed = false;
@@ -7617,7 +7636,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
         cursor.advance();
         for (const TemplateParam &param : templateIt->second.Params) {
           if (param.ParamKind == TemplateParam::Kind::Type) {
-            templateTypeArgs.push_back(parseType(cursor));
+            templateTypeArgs.push_back(parseInstructionType(cursor));
           } else {
             semir::TypeId valueType = param.Type;
             if (!valueType.isValid())
@@ -7793,7 +7812,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
       fastMath |= inlineFastMath;
       hasFastMath = true;
     }
-    semir::TypeId type = parseType(cursor);
+    semir::TypeId type = parseInstructionType(cursor);
     semir::ValueId lhs = parseValue(type, cursor);
     cursor.consume(TokenKind::Comma);
     semir::ValueId rhs = parseValue(type, cursor);
@@ -7807,7 +7826,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
       fastMath |= inlineFastMath;
       hasFastMath = true;
     }
-    semir::TypeId type = parseType(cursor);
+    semir::TypeId type = parseInstructionType(cursor);
     semir::ValueId operand = parseValue(type, cursor);
     add(semir::Opcode::FNeg, type, {operand}, flags);
     return;
@@ -7831,10 +7850,10 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
   auto castIt = castOps.find(opcodeName);
   if (castIt != castOps.end()) {
     uint16_t flags = parseInstructionFlags(cursor);
-    semir::TypeId sourceType = parseType(cursor);
+    semir::TypeId sourceType = parseInstructionType(cursor);
     semir::ValueId operand = parseValue(sourceType, cursor);
     cursor.consumeKeyword("to");
-    semir::TypeId targetType = parseType(cursor);
+    semir::TypeId targetType = parseInstructionType(cursor);
     add(castIt->second, targetType, {operand}, flags);
     return;
   }

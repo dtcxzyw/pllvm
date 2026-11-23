@@ -109,6 +109,7 @@ private:
   bool isTypeStartToken(TokenIndex index) const;
   bool isTypeKeywordToken(TokenIndex index) const;
   NodeId parseTypeNode(TokenIndex limit);
+  void parseInstructionTypes(TokenIndex start, TokenIndex end);
   void parseFunctionHeaderNodes(TokenIndex start, TokenIndex nameIndex);
   void parseComdat();
   void parseAttributeGroup();
@@ -361,6 +362,28 @@ void ParserImpl::parseFunctionHeaderNodes(TokenIndex start,
   Tree.addNode(NodeKind::ParameterList, paramsOpen, paramsEnd, paramFirst);
   Cursor.advanceTo(nameIndex);
   Cursor.advance();
+}
+
+void ParserImpl::parseInstructionTypes(TokenIndex start, TokenIndex end) {
+  TokenCursor scan(Tokens);
+  scan.advanceTo(start);
+  while (!scan.isAtEnd() &&
+         scan.getIndex().getRawEncoding() <= end.getRawEncoding()) {
+    TokenKind kind = scan.peek().Kind;
+    if (kind == TokenKind::LocalName || kind == TokenKind::MetaName ||
+        !isTypeKeywordToken(scan.getIndex()) ||
+        Tokens.getSpelling(scan.getIndex()) == "label") {
+      scan.advance();
+      continue;
+    }
+    TokenIndex typeStart = scan.getIndex();
+    Cursor.advanceTo(typeStart);
+    parseTypeNode(TokenIndex(end.getRawEncoding() + 1));
+    if (Cursor.getIndex().getRawEncoding() <= typeStart.getRawEncoding())
+      scan.advance();
+    else
+      scan.advanceTo(Cursor.getIndex());
+  }
 }
 
 NodeId ParserImpl::parseTypeNode(TokenIndex limit) {
@@ -824,8 +847,9 @@ void ParserImpl::parseDeclaration(bool isDefinition) {
     NodeKind kind = isTerminator(instructionStart, instructionEnd)
                         ? NodeKind::Terminator
                         : NodeKind::Instruction;
-    Tree.addNode(kind, instructionStart, instructionEnd,
-                 static_cast<uint32_t>(Tree.size()));
+    uint32_t firstChild = static_cast<uint32_t>(Tree.size());
+    parseInstructionTypes(instructionStart, instructionEnd);
+    Tree.addNode(kind, instructionStart, instructionEnd, firstChild);
   }
 
   if (inBlock) {
