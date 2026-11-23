@@ -9,10 +9,12 @@ verifies it, and hands it to the clang driver for code generation and linking.
 ## Pipeline
 
 1. Lex the source into a tokenized buffer.
-2. Parse the tokenized buffer into a compact postorder parse tree for module
-   items, function signatures, blocks, and instructions.
-3. Evaluate configuration predicates and prune `meta if` branches.
-4. Expand hygienic macros. Macro bodies are JIT-compiled and executed.
+2. Evaluate configuration predicates, validate both conditional branches, and
+   prune untaken branches.
+3. Expand hygienic macros over the token stream. Macro bodies are JIT-compiled
+   and executed.
+4. Parse the expanded token stream into a compact postorder parse tree for
+   module items, function signatures, blocks, and instructions.
 5. Check the parse tree into SemIR: resolve names, check types, instantiate
    templates, evaluate constants, and monomorphize.
 6. Execute procedural macros and build the module through the builder.

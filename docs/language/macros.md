@@ -128,15 +128,17 @@ config functions.
 
 ## Expansion order
 
-1. Parse the source, including both branches of conditional compilation.
-2. Evaluate configuration predicates and prune `meta if` branches.
-3. Expand hygienic macros.
-4. Resolve names, check types, instantiate templates, and monomorphize.
-5. Execute procedural macros and construct the module.
-6. Verify the module and hand it to clang.
+1. Lex the source, including both branches of conditional compilation.
+2. Evaluate configuration predicates, validate both branches, and prune
+   untaken branches.
+3. Expand hygienic macros over the token stream.
+4. Parse the expanded stream once into the parse tree.
+5. Resolve names, check types, instantiate templates, and monomorphize.
+6. Execute procedural macros and construct the module.
+7. Verify the module and hand it to clang.
 
-The order is fixed. Hygienic macros see syntax before type checking; procedural
-macros see a checked module and mutate it through the builder.
+The order is fixed. Hygienic macros see source syntax before type checking;
+procedural macros see a checked module and mutate it through the builder.
 
 ## Builder and errors
 
