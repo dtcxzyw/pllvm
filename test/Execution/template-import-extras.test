@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text --package helper=%S/../Inputs/tpl_extras_helper %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; CHECK-DAG: @base = global i32 40
+; CHECK-DAG: declare i32 @adjust(i32)
+; CHECK-DAG: define linkonce_odr noundef i32 @{{.*}}attrs{{.*}}(i32 noundef %x, ...)
+; CHECK-DAG: load i32, ptr @base
+; CHECK-DAG: call i32 @adjust(i32 %x)
+
+import helper as h
+
+define i32 @main() {
+entry:
+  %r = call noundef i32 @h.attrs<i32>(i32 noundef 1, i32 2)
+  ret i32 %r
+}

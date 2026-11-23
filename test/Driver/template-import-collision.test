@@ -1,0 +1,9 @@
+; RUN: not %pllvm --emit-llvm-text --package helpers=%S/../Inputs/tpl_import_helper %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: imported name 'id' collides with a previous definition
+
+import helpers::id
+
+template define i32 @id<T>(T %x) {
+entry:
+  ret i32 0
+}

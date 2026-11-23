@@ -1,0 +1,24 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: error: static assertion failed: inner failure
+; CHECK-NEXT: static_assert 0, "inner failure"
+; CHECK-NEXT: ^
+; CHECK: note: instantiated here with arguments (i32)
+; CHECK: note: instantiated here with arguments (i32)
+
+template define i32 @inner<T>(i32 %x) {
+entry:
+  static_assert 0, "inner failure"
+  ret i32 %x
+}
+
+template define i32 @middle<T>(i32 %x) {
+entry:
+  %r = call i32 @inner<T>(i32 %x)
+  ret i32 %r
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @middle<i32>(i32 7)
+  ret i32 %r
+}

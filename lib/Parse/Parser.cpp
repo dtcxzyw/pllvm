@@ -1179,6 +1179,7 @@ void ParserImpl::parseDeclaration(bool isDefinition) {
 
   TokenCursor body(Tokens);
   body.advanceTo(blockStart);
+  TokenIndex pendingAttributes;
   while (!body.isAtEnd() && body.getIndex() < bodyEnd) {
     if (const MacroInsertion *insertion = insertionAt(body.getIndex());
         insertion && insertion->FunctionBody &&
@@ -1191,6 +1192,7 @@ void ParserImpl::parseDeclaration(bool isDefinition) {
     bool isLabel = body.getIndex().getRawEncoding() + 1 < Tokens.size() &&
                    (body.peek().Kind == TokenKind::Identifier ||
                     body.peek().Kind == TokenKind::String ||
+                    body.peek().Kind == TokenKind::Integer ||
                     body.peek().Kind == TokenKind::LocalName) &&
                    body.peek(1).Kind == TokenKind::Colon;
     if (isLabel) {
@@ -1205,6 +1207,7 @@ void ParserImpl::parseDeclaration(bool isDefinition) {
       blockStart = body.getIndex();
       blockFirstChild = static_cast<uint32_t>(Tree.size());
       inBlock = true;
+      pendingAttributes = TokenIndex();
       body.advance(2);
       continue;
     }
@@ -1242,6 +1245,37 @@ void ParserImpl::parseDeclaration(bool isDefinition) {
     }
     if (instructionEnd < instructionStart)
       instructionEnd = instructionStart;
+    if (Tokens.getToken(instructionStart).Kind == TokenKind::Hash) {
+      bool onlyAttributes = true;
+      TokenIndex scan = instructionStart;
+      while (scan.getRawEncoding() <= instructionEnd.getRawEncoding()) {
+        if (!Tokens.getToken(scan).is(TokenKind::Hash) ||
+            scan.getRawEncoding() + 1 > instructionEnd.getRawEncoding() ||
+            !Tokens.getToken(TokenIndex(scan.getRawEncoding() + 1))
+                 .is(TokenKind::LBracket)) {
+          onlyAttributes = false;
+          break;
+        }
+        TokenIndex close =
+            findMatching(TokenKind::LBracket, TokenKind::RBracket,
+                         TokenIndex(scan.getRawEncoding() + 1));
+        if (close.getRawEncoding() > instructionEnd.getRawEncoding()) {
+          onlyAttributes = false;
+          break;
+        }
+        scan = TokenIndex(close.getRawEncoding() + 1);
+      }
+      if (onlyAttributes) {
+        if (!pendingAttributes.isValid())
+          pendingAttributes = instructionStart;
+        continue;
+      }
+    }
+    if (pendingAttributes.isValid()) {
+      instructionLine = lineOf(pendingAttributes);
+      instructionStart = pendingAttributes;
+      pendingAttributes = TokenIndex();
+    }
     NodeKind kind = isTerminator(instructionStart, instructionEnd)
                         ? NodeKind::Terminator
                         : NodeKind::Instruction;
@@ -1267,6 +1301,16 @@ void ParserImpl::parseDeclaration(bool isDefinition) {
 
 bool ParserImpl::isTerminator(TokenIndex start, TokenIndex end) const {
   TokenIndex first = start;
+  while (first.getRawEncoding() + 1 <= end.getRawEncoding() &&
+         Tokens.getToken(first).is(TokenKind::Hash) &&
+         Tokens.getToken(TokenIndex(first.getRawEncoding() + 1))
+             .is(TokenKind::LBracket)) {
+    TokenIndex close = findMatching(TokenKind::LBracket, TokenKind::RBracket,
+                                    TokenIndex(first.getRawEncoding() + 1));
+    if (close.getRawEncoding() > end.getRawEncoding())
+      return false;
+    first = TokenIndex(close.getRawEncoding() + 1);
+  }
   if (Tokens.getToken(first).Kind == TokenKind::LocalName &&
       first.getRawEncoding() + 1 <= end.getRawEncoding() &&
       Tokens.getToken(TokenIndex(first.getRawEncoding() + 1)).Kind ==

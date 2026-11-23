@@ -1,0 +1,11 @@
+@base = global i32 40
+
+declare i32 @adjust(i32)
+
+template define noundef i32 @attrs<T>(i32 noundef %x, ...) {
+entry:
+  %g = load i32, ptr @base
+  %r = call i32 @adjust(i32 %x)
+  %s = add i32 %g, %r
+  ret i32 %s
+}

@@ -1,0 +1,7 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: a template requires a parameter list
+
+template define i32 @f() {
+entry:
+  ret i32 0
+}

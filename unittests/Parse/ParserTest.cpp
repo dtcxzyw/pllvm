@@ -166,9 +166,11 @@ TEST(Parser, ParsesUnExpandedMacroSyntax) {
 TEST(Parser, SplicesModuleFragmentTree) {
   SourceManager source;
   DiagnosticEngine diagnostics(source);
-  FileID file = source.addBuffer(
-      "macro.pll", "macro @decl() -> code { quote { @g = global i32 0 } }\n"
-                   "@decl!()\n");
+  FileID file =
+      source.addBuffer("macro.pll", "macro @decl($name: symbol) -> code {\n"
+                                    "  quote { $name = global i32 0 }\n"
+                                    "}\n"
+                                    "@decl!(symbol @g)\n");
   TokenizedBuffer tokens = Lexer::tokenize(source, file, diagnostics);
   ExpandedTokens expanded = expandHygienicMacros(tokens, diagnostics);
   ASSERT_FALSE(diagnostics.hasErrors());

@@ -1,0 +1,29 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; CHECK-DAG: @fp = global ptr @{{.*}}id{{.*}}
+; CHECK-DAG: @al = alias i32, ptr @{{.*}}id{{.*}}
+; CHECK-DAG: define linkonce_odr i32 @{{.*}}id{{.*}}(i32 %x)
+; CHECK-DAG: call i32 @{{.*}}id{{.*}}(i32 3)
+; CHECK-DAG: call i32 @{{.*}}id{{.*}}(i32 5)
+
+template define i32 @id<T>(T %x) {
+entry:
+  ret T %x
+}
+
+@fp = global ptr @id<i32>
+@al = alias i32, ptr @id<i32>
+
+define i32 @use() {
+entry:
+  %r = call i32 @id<i32>(i32 3)
+  ret i32 %r
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @id<i32>(i32 5)
+  ret i32 %r
+}

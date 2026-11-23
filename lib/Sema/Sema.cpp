@@ -1094,7 +1094,8 @@ struct Sema::Impl : codegen::CImportHooks,
   unsigned InstantiationDepth = 0;
   TokenIndex ActiveInstantiationLocation;
   std::string ActiveInstantiationArguments;
-  llvm::SmallVector<std::pair<TokenIndex, std::string>, 0> InstantiationStack;
+  llvm::SmallVector<std::pair<SourceLocation, std::string>, 0>
+      InstantiationStack;
   TokenIndex DiagnosticToken;
 
   Impl(SourceManager &sourceManager, ParsedFile &parsed,
@@ -5119,7 +5120,7 @@ void Sema::Impl::reportStaticAssertFailure(NodeId node,
   DiagnosticBuilder builder = Diagnostics.report(
       DiagnosticID::err_static_assert_failed, location, {message.str()});
   for (const auto &entry : InstantiationStack)
-    builder.addNote(this->syntax().Tokens.getLocation(entry.first),
+    builder.addNote(entry.first,
                     "instantiated here with arguments (" + entry.second + ")");
 }
 
@@ -5249,6 +5250,8 @@ void Sema::Impl::parseStaticAssert(NodeId node) {
         condition = lhs.ugt(rhs);
       else
         condition = lhs.uge(rhs);
+    } else {
+      condition = !lhs.isZero();
     }
   }
   if (!condition) {
@@ -5652,6 +5655,10 @@ Sema::Impl::templateMangling(const TemplateDef &definition,
 semir::FunctionId Sema::Impl::instantiateTemplate(
     const TemplateDef &definition, llvm::ArrayRef<semir::TypeId> typeArgs,
     llvm::ArrayRef<semir::ConstantId> valueArgs, TokenIndex useLocation) {
+  const ParsedFile &callerFile = ActiveFile ? *ActiveFile : Parsed;
+  SourceLocation useSourceLocation;
+  if (useLocation.isValid())
+    useSourceLocation = callerFile.Tokens.getLocation(useLocation);
   if (InstantiationDepth >= Options.TemplateInstantiationDepth) {
     error(DiagnosticID::err_template_recursion_limit, useLocation,
           {std::to_string(Options.TemplateInstantiationDepth)});
@@ -5940,7 +5947,8 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
       }
     }
     ActiveInstantiationArguments = std::move(arguments);
-    InstantiationStack.push_back({useLocation, ActiveInstantiationArguments});
+    InstantiationStack.push_back(
+        {useSourceLocation, ActiveInstantiationArguments});
   }
   parseTemplateBody(definition, functionId, paramNames);
   ActiveTemplateModule = savedTemplateModule;
@@ -5964,211 +5972,174 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
 void Sema::Impl::parseTemplateBody(const TemplateDef &definition,
                                    semir::FunctionId functionId,
                                    llvm::ArrayRef<std::string> paramNames) {
-  semir::Function &function = Module.Functions[functionId.getRawEncoding()];
-  NamedValues.clear();
-  NamedBlocks.clear();
-  FunctionInfo info;
-  info.ID = functionId;
-  info.Node = definition.Node;
-  info.BodyOpen = definition.BodyOpen;
-  info.BodyEnd = definition.BodyClose;
-  info.HasBody = true;
-  info.ParamNames.append(paramNames.begin(), paramNames.end());
-  for (size_t i = 0; i != function.Params.size(); ++i)
-    if (!info.ParamNames[i].empty())
-      NamedValues[info.ParamNames[i]] = function.Params[i];
+  const ParsedFile &file = definition.File ? *definition.File : Parsed;
+  ParsedFile *savedFile = ActiveFile;
+  ActiveFile = definition.File ? definition.File : &Parsed;
 
-  // First pass: block labels.
   TokenIndex bodyBegin(definition.BodyOpen.getRawEncoding() + 1);
-  for (uint32_t i = bodyBegin.getRawEncoding();
-       i < definition.BodyClose.getRawEncoding(); ++i) {
-    if ((this->syntax().Tokens.getToken(TokenIndex(i)).Kind ==
-             TokenKind::Identifier ||
-         this->syntax().Tokens.getToken(TokenIndex(i)).Kind ==
-             TokenKind::String) &&
-        this->syntax().Tokens.getToken(TokenIndex(i + 1)).Kind ==
-            TokenKind::Colon) {
-      std::string label =
-          stripSigil(this->syntax().Tokens.getSpelling(TokenIndex(i)));
-      if (NamedBlocks.count(label)) {
-        error(DiagnosticID::err_duplicate_definition, TokenIndex(i), {label});
-        continue;
+  uint32_t begin = bodyBegin.getRawEncoding();
+  uint32_t end = definition.BodyClose.getRawEncoding();
+
+  // Compile-time statements are evaluated in source order and removed from
+  // the instruction stream. Everything else is parsed by the normal function
+  // body parser.
+  llvm::SmallVector<Token, 0> bodyTokens;
+  llvm::DenseMap<uint32_t, std::string> bodySpellings;
+  llvm::DenseMap<uint32_t, uint32_t> bodyLines;
+  auto appendBodyToken = [&](uint32_t index) {
+    uint32_t position = static_cast<uint32_t>(bodyTokens.size());
+    bodyTokens.push_back(file.Tokens.getToken(TokenIndex(index)));
+    bodySpellings[position] = file.Tokens.getSpelling(TokenIndex(index)).str();
+    bodyLines[position] = file.Tokens.getLine(TokenIndex(index));
+  };
+
+  uint32_t index = begin;
+  while (index < end) {
+    bool lineStart =
+        index == begin || file.Tokens.getLine(TokenIndex(index)) >
+                              file.Tokens.getLine(TokenIndex(index - 1));
+    llvm::StringRef word = file.Tokens.getSpelling(TokenIndex(index));
+    if (lineStart && (word == "static_assert" || word == "const")) {
+      uint32_t last = index;
+      uint32_t line = file.Tokens.getLine(TokenIndex(index));
+      unsigned depth = 0;
+      for (uint32_t j = index; j < end; ++j) {
+        TokenKind tokenKind = file.Tokens.getToken(TokenIndex(j)).Kind;
+        if (depth == 0 && j != index &&
+            file.Tokens.getLine(TokenIndex(j)) > line)
+          break;
+        if (tokenKind == TokenKind::LParen ||
+            tokenKind == TokenKind::LBracket ||
+            tokenKind == TokenKind::LBrace || tokenKind == TokenKind::Less)
+          ++depth;
+        else if (tokenKind == TokenKind::RParen ||
+                 tokenKind == TokenKind::RBracket ||
+                 tokenKind == TokenKind::RBrace ||
+                 tokenKind == TokenKind::Greater) {
+          if (depth != 0)
+            --depth;
+        }
+        last = j;
       }
-      semir::BlockId block =
-          Module.Blocks.add(Module.Names.add(label), functionId);
-      function.Blocks.push_back(block);
-      NamedBlocks[label] = block;
+      NodeKind nodeKind = word == "static_assert" ? NodeKind::MetaStaticAssert
+                                                  : NodeKind::MetaConst;
+      NodeId node = this->syntax().Tree.addNode(
+          nodeKind, TokenIndex(index), TokenIndex(last),
+          static_cast<uint32_t>(this->syntax().Tree.size()));
+      if (word == "static_assert")
+        parseStaticAssert(node);
+      else
+        parseConst(node);
+      index = last + 1;
+      continue;
     }
+    appendBodyToken(index);
+    ++index;
   }
-  if (function.Blocks.empty()) {
+
+  // Detect whether the body already begins with a label. Attributes before a
+  // label are skipped.
+  bool startsWithLabel = false;
+  size_t probe = 0;
+  while (probe < bodyTokens.size()) {
+    if (bodyTokens[probe].Kind == TokenKind::Hash) {
+      unsigned depth = 0;
+      ++probe;
+      while (probe < bodyTokens.size()) {
+        TokenKind tokenKind = bodyTokens[probe].Kind;
+        if (tokenKind == TokenKind::LBracket)
+          ++depth;
+        else if (tokenKind == TokenKind::RBracket) {
+          --depth;
+          if (depth == 0) {
+            ++probe;
+            break;
+          }
+        }
+        ++probe;
+      }
+      continue;
+    }
+    if ((bodyTokens[probe].Kind == TokenKind::Identifier ||
+         bodyTokens[probe].Kind == TokenKind::String ||
+         bodyTokens[probe].Kind == TokenKind::Integer) &&
+        probe + 1 < bodyTokens.size() &&
+        bodyTokens[probe + 1].Kind == TokenKind::Colon)
+      startsWithLabel = true;
+    break;
+  }
+
+  llvm::SmallVector<Token, 0> wrapperTokens;
+  llvm::DenseMap<uint32_t, std::string> wrapperSpellings;
+  llvm::DenseMap<uint32_t, uint32_t> wrapperLines;
+  uint32_t syntheticOffset = bodyTokens.empty() ? 0 : bodyTokens.front().Offset;
+  uint32_t syntheticLine = bodyTokens.empty()
+                               ? file.Tokens.getLine(TokenIndex(begin))
+                               : bodyLines.lookup(0);
+  auto addSynthetic = [&](llvm::StringRef text, TokenKind kind) {
+    uint32_t position = static_cast<uint32_t>(wrapperTokens.size());
+    wrapperTokens.push_back(
+        Token{kind, syntheticOffset, static_cast<uint32_t>(text.size())});
+    wrapperSpellings[position] = text.str();
+    wrapperLines[position] = syntheticLine;
+  };
+  addSynthetic("define", TokenKind::Identifier);
+  addSynthetic("void", TokenKind::Identifier);
+  addSynthetic("@__pllvm_template_body", TokenKind::GlobalName);
+  addSynthetic("(", TokenKind::LParen);
+  addSynthetic(")", TokenKind::RParen);
+  addSynthetic("{", TokenKind::LBrace);
+  if (!startsWithLabel) {
+    addSynthetic("entry", TokenKind::Identifier);
+    addSynthetic(":", TokenKind::Colon);
+  }
+  for (size_t i = 0; i != bodyTokens.size(); ++i) {
+    uint32_t position = static_cast<uint32_t>(wrapperTokens.size());
+    wrapperTokens.push_back(bodyTokens[i]);
+    wrapperSpellings[position] = bodySpellings.lookup(i);
+    wrapperLines[position] = bodyLines.lookup(i);
+  }
+  addSynthetic("}", TokenKind::RBrace);
+  wrapperTokens.push_back(
+      Token{TokenKind::Eof,
+            static_cast<uint32_t>(
+                SourceManagerRef.getBuffer(file.getFileID()).size()),
+            0});
+  wrapperSpellings[static_cast<uint32_t>(wrapperTokens.size() - 1)] = "";
+
+  TokenizedBuffer wrapper(SourceManagerRef, file.getFileID(),
+                          std::move(wrapperTokens), std::move(wrapperSpellings),
+                          std::move(wrapperLines));
+  ParsedFile parsed =
+      Parser::parseTokens(SourceManagerRef, std::move(wrapper), Diagnostics);
+  if (Diagnostics.hasErrors()) {
+    ActiveFile = savedFile;
+    return;
+  }
+  NodeId functionNode;
+  for (NodeId item : parsed.Items)
+    if (parsed.Tree.getNodeKind(item) == NodeKind::FunctionDefinition) {
+      functionNode = item;
+      break;
+    }
+  if (!functionNode.isValid()) {
     error(DiagnosticID::err_expected_token, definition.Node,
-          {"basic block", "template body"});
+          {"function body", "template body"});
+    ActiveFile = savedFile;
     return;
   }
 
-  // Second pass: instructions, line-oriented.
-  llvm::StringSet<> terminatedBlocks;
-  bool hasPendingAttributes = false;
-  bool pendingEnabled = true;
-  uint32_t i = bodyBegin.getRawEncoding();
-  while (i < definition.BodyClose.getRawEncoding()) {
-    TokenKind kind = this->syntax().Tokens.getToken(TokenIndex(i)).Kind;
-    if (kind == TokenKind::Hash &&
-        i + 1 < definition.BodyClose.getRawEncoding() &&
-        this->syntax().Tokens.getToken(TokenIndex(i + 1)).Kind ==
-            TokenKind::LBracket) {
-      bool enabled = true;
-      uint32_t attributeIndex = i;
-      uint32_t end = definition.BodyClose.getRawEncoding();
-      while (
-          attributeIndex < end &&
-          this->syntax().Tokens.getToken(TokenIndex(attributeIndex)).Kind ==
-              TokenKind::Hash &&
-          this->syntax().Tokens.getToken(TokenIndex(attributeIndex + 1)).Kind ==
-              TokenKind::LBracket) {
-        unsigned depth = 0;
-        uint32_t close = attributeIndex + 1;
-        for (; close < end; ++close) {
-          TokenKind tokenKind =
-              this->syntax().Tokens.getToken(TokenIndex(close)).Kind;
-          if (tokenKind == TokenKind::LBracket)
-            ++depth;
-          else if (tokenKind == TokenKind::RBracket) {
-            if (--depth == 0)
-              break;
-          }
-        }
-        enabled =
-            enabled && evaluateAttributeRange(TokenIndex(attributeIndex + 2),
-                                              TokenIndex(close - 1));
-        attributeIndex = close + 1;
-      }
-      uint32_t attributeLine =
-          SourceManagerRef
-              .getLineCol(this->syntax().Tokens.getLocation(TokenIndex(i)))
-              .line;
-      if (attributeIndex >= end ||
-          SourceManagerRef
-                  .getLineCol(this->syntax().Tokens.getLocation(
-                      TokenIndex(attributeIndex)))
-                  .line != attributeLine) {
-        hasPendingAttributes = true;
-        pendingEnabled = pendingEnabled && enabled;
-        i = attributeIndex;
-        continue;
-      }
-    }
-    if (kind == TokenKind::Identifier &&
-        this->syntax().Tokens.getToken(TokenIndex(i + 1)).Kind ==
-            TokenKind::Colon) {
-      i += 2;
-      continue;
-    }
-    if (kind == TokenKind::RBrace)
-      break;
-    uint32_t start = i;
-    uint32_t startLine =
-        SourceManagerRef
-            .getLineCol(this->syntax().Tokens.getLocation(TokenIndex(i)))
-            .line;
-    unsigned depth = 0;
-    uint32_t last = i;
-    while (i < definition.BodyClose.getRawEncoding()) {
-      TokenKind tokenKind = this->syntax().Tokens.getToken(TokenIndex(i)).Kind;
-      if (tokenKind == TokenKind::RBrace && depth == 0)
-        break;
-      uint32_t line =
-          SourceManagerRef
-              .getLineCol(this->syntax().Tokens.getLocation(TokenIndex(i)))
-              .line;
-      if (depth == 0 && i != start && line > startLine &&
-          this->syntax().Tokens.getToken(TokenIndex(i - 1)).Kind !=
-              TokenKind::Comma)
-        break;
-      if (tokenKind == TokenKind::LParen || tokenKind == TokenKind::LBracket ||
-          tokenKind == TokenKind::LBrace || tokenKind == TokenKind::Less)
-        ++depth;
-      else if (tokenKind == TokenKind::RParen ||
-               tokenKind == TokenKind::RBracket ||
-               tokenKind == TokenKind::RBrace ||
-               tokenKind == TokenKind::Greater) {
-        if (depth != 0)
-          --depth;
-      }
-      last = i;
-      ++i;
-    }
-
-    // Find the block containing this instruction by scanning label order.
-    std::string currentBlock;
-    for (uint32_t j = start;; --j) {
-      if ((this->syntax().Tokens.getToken(TokenIndex(j)).Kind ==
-               TokenKind::Identifier ||
-           this->syntax().Tokens.getToken(TokenIndex(j)).Kind ==
-               TokenKind::String) &&
-          this->syntax().Tokens.getToken(TokenIndex(j + 1)).Kind ==
-              TokenKind::Colon) {
-        currentBlock =
-            stripSigil(this->syntax().Tokens.getSpelling(TokenIndex(j)));
-        break;
-      }
-      if (j == bodyBegin.getRawEncoding())
-        break;
-    }
-    auto blockIt = NamedBlocks.find(currentBlock);
-    if (blockIt == NamedBlocks.end())
-      continue;
-
-    llvm::StringRef opcode =
-        this->syntax().Tokens.getSpelling(TokenIndex(start));
-    bool terminator = llvm::StringSwitch<bool>(opcode)
-                          .Cases({"ret", "br", "switch", "indirectbr", "invoke",
-                                  "callbr", "resume", "unreachable",
-                                  "catchswitch", "catchret", "cleanupret"},
-                                 true)
-                          .Default(false);
-    NodeKind nodeKind =
-        terminator ? NodeKind::Terminator : NodeKind::Instruction;
-    if (this->syntax().Tokens.getSpelling(TokenIndex(start)) ==
-        "static_assert") {
-      NodeId node = this->syntax().Tree.addNode(
-          NodeKind::MetaStaticAssert, TokenIndex(start), TokenIndex(last),
-          static_cast<uint32_t>(this->syntax().Tree.size()));
-      parseStaticAssert(node);
-      continue;
-    }
-    if (this->syntax().Tokens.getSpelling(TokenIndex(start)) == "const") {
-      NodeId node = this->syntax().Tree.addNode(
-          NodeKind::MetaConst, TokenIndex(start), TokenIndex(last),
-          static_cast<uint32_t>(this->syntax().Tree.size()));
-      parseConst(node);
-      continue;
-    }
-    if (terminatedBlocks.contains(currentBlock)) {
-      error(DiagnosticID::err_terminator_not_last, TokenIndex(start), {});
-      continue;
-    }
-    NodeId node = this->syntax().Tree.addNode(
-        nodeKind, TokenIndex(start), TokenIndex(last),
-        static_cast<uint32_t>(this->syntax().Tree.size()));
-    bool enabled =
-        hasPendingAttributes ? pendingEnabled : isInstructionEnabled(node);
-    hasPendingAttributes = false;
-    pendingEnabled = true;
-    if (!enabled)
-      continue;
-    parseInstruction(node, info, blockIt->second);
-    if (terminator)
-      terminatedBlocks.insert(currentBlock);
-  }
-  for (semir::BlockId block : function.Blocks) {
-    llvm::StringRef label = Module.Names.get(Module.Blocks.get(block).Name);
-    const auto &instructions = Module.Blocks.get(block).Insts;
-    if (instructions.empty() ||
-        !semir::isTerminator(Module.Insts.get(instructions.back()).Kind))
-      error(DiagnosticID::err_expected_terminator,
-            this->syntax().Tree.getTokenIndex(definition.Node), {label.str()});
-  }
+  auto wrapperFile = std::make_unique<ParsedFile>(std::move(parsed));
+  ActiveFile = wrapperFile.get();
+  FunctionInfo info;
+  info.ID = functionId;
+  info.Node = functionNode;
+  info.BodyOpen = wrapperFile->Tree.getTokenIndex(functionNode);
+  info.BodyEnd = wrapperFile->Tree.getEndTokenIndex(functionNode);
+  info.HasBody = true;
+  info.ParamNames.append(paramNames.begin(), paramNames.end());
+  parseFunctionBody(info);
+  ActiveFile = savedFile;
 }
 
 void Sema::Impl::parseProcMacroDefinition(NodeId node) {
@@ -11298,12 +11269,20 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &info) {
   }
 
   // Pre-register blocks so forward branches and phi nodes resolve.
+  llvm::DenseSet<uint32_t> duplicateBlocks;
+  llvm::StringMap<NodeId> firstBlockForLabel;
   for (NodeId child : this->syntax().Tree.children(item)) {
     if (this->syntax().Tree.getNodeKind(child) != NodeKind::BasicBlock)
       continue;
     TokenIndex labelIndex = this->syntax().Tree.getTokenIndex(child);
     std::string label =
         stripSigil(this->syntax().Tokens.getSpelling(labelIndex));
+    auto inserted = firstBlockForLabel.try_emplace(label, child);
+    if (!inserted.second) {
+      error(DiagnosticID::err_duplicate_definition, labelIndex, {label});
+      duplicateBlocks.insert(child.getRawEncoding());
+      continue;
+    }
     semir::NameId name = Module.Names.add(label);
     semir::BlockId block = Module.Blocks.add(name, info.ID);
     function.Blocks.push_back(block);
@@ -11317,7 +11296,8 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &info) {
   }
 
   for (NodeId child : this->syntax().Tree.children(item)) {
-    if (this->syntax().Tree.getNodeKind(child) != NodeKind::BasicBlock)
+    if (this->syntax().Tree.getNodeKind(child) != NodeKind::BasicBlock ||
+        duplicateBlocks.contains(child.getRawEncoding()))
       continue;
     TokenIndex labelIndex = this->syntax().Tree.getTokenIndex(child);
     std::string label =

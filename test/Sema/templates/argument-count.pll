@@ -1,0 +1,13 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: template 'f' expects 2 arguments, got 1
+
+template define i32 @f<T, U>(T %x, U %y) {
+entry:
+  ret i32 0
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @f<i32>(i32 1)
+  ret i32 %r
+}

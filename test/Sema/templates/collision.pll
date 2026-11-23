@@ -1,0 +1,9 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: template 'f' collides with a function, global, or alias
+
+@f = global i32 0
+
+template define i32 @f<T>() {
+entry:
+  ret i32 0
+}
