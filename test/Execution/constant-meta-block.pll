@@ -1,0 +1,26 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: sh -c '%t; test $? -eq 0'
+; CHECK: ret i64 4112
+
+const $PAGE = i64 meta {
+entry:
+  %a = mul i64 4, 1024
+  %b = add i64 %a, 16
+  ret i64 %b
+}
+
+const $XS = list<i32> [1, 2, 3]
+
+static_assert $PAGE == 4112, "inline meta block"
+
+define i64 @page() {
+entry:
+  ret i64 $PAGE
+}
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

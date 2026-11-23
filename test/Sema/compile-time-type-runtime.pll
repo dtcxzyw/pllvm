@@ -1,0 +1,13 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: type 'str' is only available at compile time
+; CHECK: type 'list' is only available at compile time
+; CHECK: type 'list' is only available at compile time
+
+declare str @bad()
+
+define list<i32> @also_bad() {
+entry:
+  unreachable
+}
+
+@x = global list<i32> zeroinitializer

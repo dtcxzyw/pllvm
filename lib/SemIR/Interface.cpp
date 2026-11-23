@@ -193,12 +193,16 @@ std::string encodeConstant(const Module &module, ConstantId id) {
       appendLength(result, encodeConstant(module, element));
     return result;
   }
+  case ConstantKind::List:
   case ConstantKind::Array:
   case ConstantKind::Struct:
   case ConstantKind::Vector: {
-    char prefix = constant.Kind == ConstantKind::Array
-                      ? 'a'
-                      : (constant.Kind == ConstantKind::Struct ? 't' : 'v');
+    char prefix =
+        constant.Kind == ConstantKind::List
+            ? 'l'
+            : (constant.Kind == ConstantKind::Array
+                   ? 'a'
+                   : (constant.Kind == ConstantKind::Struct ? 't' : 'v'));
     llvm::ArrayRef<ConstantId> elements = module.Constants.getElements(id);
     std::string result =
         std::string(1, prefix) + std::to_string(elements.size()) + ":";
@@ -945,6 +949,7 @@ public:
       }
       return M.Constants.addAggregate(ConstantKind::Splat, expected, elements);
     }
+    case 'l':
     case 'a':
     case 't':
     case 'v': {
@@ -958,10 +963,17 @@ public:
       const Type &type = M.Types.get(expected);
       llvm::SmallVector<TypeId, 0> elementTypes;
       ConstantKind aggregateKind =
-          kind == 'a'
-              ? ConstantKind::Array
-              : (kind == 't' ? ConstantKind::Struct : ConstantKind::Vector);
-      if (kind == 'a' || kind == 'v') {
+          kind == 'l' ? ConstantKind::List
+                      : (kind == 'a' ? ConstantKind::Array
+                                     : (kind == 't' ? ConstantKind::Struct
+                                                    : ConstantKind::Vector));
+      if (kind == 'l') {
+        llvm::ArrayRef<TypeId> parameters =
+            M.Types.getTypeList(type.Data1, type.Data2);
+        TypeId element = parameters.empty() ? M.VoidType : parameters.front();
+        for (uint64_t i = 0; i != count; ++i)
+          elementTypes.push_back(element);
+      } else if (kind == 'a' || kind == 'v') {
         for (uint64_t i = 0; i != count; ++i)
           elementTypes.push_back(TypeId(type.Data0));
       } else {

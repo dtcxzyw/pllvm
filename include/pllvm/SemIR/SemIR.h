@@ -511,6 +511,7 @@ enum class ConstantKind : uint8_t {
   Expr,
   Splat,
   TokenNone,
+  List,
 };
 
 struct Constant {

@@ -833,7 +833,7 @@ NodeId ParserImpl::parseTypeNode(TokenIndex limit) {
           kind = TypeNodeKind::Void;
         else if (word == "ptr")
           kind = TypeNodeKind::Pointer;
-        else if (word == "target")
+        else if (word == "target" || word == "str" || word == "list")
           kind = TypeNodeKind::TargetExt;
         else if (llvm::StringRef(word).starts_with("i") && word.size() > 1 &&
                  llvm::all_of(llvm::StringRef(word).drop_front(),
@@ -843,6 +843,29 @@ NodeId ParserImpl::parseTypeNode(TokenIndex limit) {
                  word == "double" || word == "x86_fp80" || word == "fp128" ||
                  word == "ppc_fp128")
           kind = TypeNodeKind::Float;
+        if (word == "list" && Cursor.at(TokenKind::Less)) {
+          unsigned depth = 0;
+          TokenIndex close = Cursor.getIndex();
+          while (!Cursor.isAtEnd()) {
+            TokenKind tokenKind = Cursor.peek().Kind;
+            if (tokenKind == TokenKind::Less)
+              ++depth;
+            else if (tokenKind == TokenKind::Greater) {
+              if (--depth == 0) {
+                close = Cursor.getIndex();
+                Cursor.advance();
+                break;
+              }
+            }
+            Cursor.advance();
+          }
+          NodeId type =
+              markType(Tree.addNode(NodeKind::Type, start, close,
+                                    static_cast<uint32_t>(Tree.size())),
+                       TypeNodeKind::TargetExt);
+          pushPostfix(type, start);
+          break;
+        }
         NodeId type =
             markType(Tree.addNode(NodeKind::Type, start, Cursor.previousIndex(),
                                   static_cast<uint32_t>(Tree.size())),

@@ -2153,5 +2153,11 @@
     "name": "function_declaration_addrspace",
     "source": "declare i32 @f() addrspace(1)\n",
     "expect": "declare i32 @f() addrspace(1)"
+  },
+  {
+    "kind": "constant",
+    "name": "list",
+    "source": "const $XS = list<i32> [1, 2, 3]\n\ndefine i32 @main() {\nentry:\n  ret i32 0\n}\n",
+    "expect": "define i32 @main"
   }
 ]

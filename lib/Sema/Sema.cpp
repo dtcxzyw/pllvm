@@ -1292,6 +1292,14 @@ struct Sema::Impl : codegen::CImportHooks,
   std::string sourceText(const TokenizedBuffer &tokens, TokenIndex begin,
                          TokenIndex end);
   std::string templateSourceText(const TemplateDef &definition);
+  bool isCompileTimeOnlyType(semir::TypeId type) const;
+  llvm::Expected<meta::Value> evaluateInlineMetaBlock(TokenIndex open,
+                                                      TokenIndex close,
+                                                      semir::TypeId resultType);
+  semir::ConstantId materializeMetaConstant(semir::TypeId type,
+                                            const meta::Value &value,
+                                            TokenIndex location);
+  void validateRuntimeType(semir::TypeId type, TokenIndex location);
   semir::ConstantId parseIntegerConstant(semir::TypeId type,
                                          llvm::StringRef spelling);
   semir::ConstantId parseFloatConstant(semir::TypeId type,
@@ -3672,6 +3680,7 @@ void Sema::Impl::parseGlobal(NodeId node) {
     break;
   }
   semir::TypeId type = parseType(cursor);
+  validateRuntimeType(type, cursor.getIndex());
   semir::ConstantId init =
       Module.Constants.addSimple(semir::ConstantKind::Zero, type);
   if (!isDeclaration && !cursor.atEnd() && !cursor.at(TokenKind::Comma))
@@ -4239,6 +4248,7 @@ Sema::Impl::importConstant(const semir::Module &source,
     result =
         Module.Constants.addString(type, source.Constants.getString(constant));
     break;
+  case semir::ConstantKind::List:
   case semir::ConstantKind::Splat:
   case semir::ConstantKind::Array:
   case semir::ConstantKind::Struct:
@@ -4904,6 +4914,122 @@ bool Sema::Impl::parseMetaArguments(
   return cursor.consume(TokenKind::RParen);
 }
 
+bool Sema::Impl::isCompileTimeOnlyType(semir::TypeId type) const {
+  if (!type.isValid())
+    return false;
+  const semir::Type &record = Module.Types.get(type);
+  if (record.Kind == semir::TypeKind::TargetExt) {
+    llvm::StringRef name = Module.Names.get(semir::NameId(record.Data0));
+    if (name == "str" || name == "list")
+      return true;
+  }
+  if (record.Kind == semir::TypeKind::Struct)
+    for (semir::TypeId field :
+         Module.Types.getTypeList(record.Data0, record.Data1))
+      if (isCompileTimeOnlyType(field))
+        return true;
+  if (record.Kind == semir::TypeKind::Array ||
+      record.Kind == semir::TypeKind::Vector)
+    return isCompileTimeOnlyType(semir::TypeId(record.Data0));
+  if (record.Kind == semir::TypeKind::Function) {
+    if (isCompileTimeOnlyType(semir::TypeId(record.Data0)))
+      return true;
+    for (semir::TypeId parameter :
+         Module.Types.getTypeList(record.Data1, record.Data2))
+      if (isCompileTimeOnlyType(parameter))
+        return true;
+  }
+  return false;
+}
+
+void Sema::Impl::validateRuntimeType(semir::TypeId type, TokenIndex location) {
+  if (!isCompileTimeOnlyType(type))
+    return;
+  llvm::StringRef name = "str/list";
+  const semir::Type &record = Module.Types.get(type);
+  if (record.Kind == semir::TypeKind::TargetExt)
+    name = Module.Names.get(semir::NameId(record.Data0));
+  error(DiagnosticID::err_compile_time_type, location, {name.str()});
+}
+
+llvm::Expected<meta::Value>
+Sema::Impl::evaluateInlineMetaBlock(TokenIndex open, TokenIndex close,
+                                    semir::TypeId resultType) {
+  meta::FunctionDefinition function;
+  function.Name = "<inline meta block>";
+  function.Tokens = &this->syntax().Tokens;
+  function.BodyOpen = open;
+  function.BodyClose = close;
+  const semir::Type &type = Module.Types.get(resultType);
+  if (type.Kind == semir::TypeKind::Integer) {
+    function.ReturnKind = meta::ValueKind::Integer;
+    function.ReturnBits = type.Data0;
+  } else if (type.Kind == semir::TypeKind::Float) {
+    function.ReturnKind = meta::ValueKind::Float;
+  } else if (type.Kind == semir::TypeKind::TargetExt &&
+             Module.Names.get(semir::NameId(type.Data0)) == "str") {
+    function.ReturnKind = meta::ValueKind::String;
+  }
+  CompileTimeRuntime runtime(*this, false);
+  meta::Engine engine(runtime, Diagnostics);
+  return engine.execute(function, {});
+}
+
+semir::ConstantId Sema::Impl::materializeMetaConstant(semir::TypeId type,
+                                                      const meta::Value &value,
+                                                      TokenIndex location) {
+  const semir::Type &record = Module.Types.get(type);
+  if (record.Kind == semir::TypeKind::Integer) {
+    if (value.Kind != meta::ValueKind::Integer) {
+      error(DiagnosticID::err_meta_type, location, {"integer meta value"});
+      return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
+    }
+    return Module.Constants.addInteger(type,
+                                       value.Integer.sextOrTrunc(record.Data0));
+  }
+  if (record.Kind == semir::TypeKind::Byte) {
+    if (value.Kind != meta::ValueKind::Integer) {
+      error(DiagnosticID::err_meta_type, location, {"byte meta value"});
+      return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
+    }
+    return Module.Constants.addInteger(type,
+                                       value.Integer.sextOrTrunc(record.Data0));
+  }
+  if (record.Kind == semir::TypeKind::Float) {
+    if (value.Kind == meta::ValueKind::Float)
+      return Module.Constants.addFloat(type, value.Float);
+    if (value.Kind == meta::ValueKind::Integer) {
+      llvm::APFloat floating(
+          getFloatSemantics(static_cast<semir::FloatKind>(record.Data0)));
+      floating.convertFromAPInt(value.Integer, false,
+                                llvm::APFloat::rmNearestTiesToEven);
+      return Module.Constants.addFloat(type, floating);
+    }
+    error(DiagnosticID::err_meta_type, location, {"floating-point meta value"});
+    return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
+  }
+  if (record.Kind == semir::TypeKind::TargetExt) {
+    llvm::StringRef name = Module.Names.get(semir::NameId(record.Data0));
+    if (name == "str" && value.Kind == meta::ValueKind::String)
+      return Module.Constants.addString(type, value.Text);
+    if (name == "list" && (value.Kind == meta::ValueKind::List ||
+                           value.Kind == meta::ValueKind::Aggregate)) {
+      llvm::ArrayRef<semir::TypeId> parameters =
+          Module.Types.getTypeList(record.Data1, record.Data2);
+      semir::TypeId elementType =
+          parameters.empty() ? Module.VoidType : parameters.front();
+      llvm::SmallVector<semir::ConstantId, 0> elements;
+      for (const meta::Value &element : value.Elements)
+        elements.push_back(
+            materializeMetaConstant(elementType, element, location));
+      return Module.Constants.addAggregate(semir::ConstantKind::List, type,
+                                           elements);
+    }
+  }
+  error(DiagnosticID::err_meta_type, location, {"scalar meta value"});
+  return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
+}
+
 const Sema::Impl::ConstValue *
 Sema::Impl::findLocalConst(llvm::StringRef name) const {
   for (auto it = LocalConstScopes.rbegin(); it != LocalConstScopes.rend();
@@ -4962,6 +5088,58 @@ void Sema::Impl::parseConst(NodeId node) {
   const semir::Type &typeRecord = Module.Types.get(type);
   semir::TypeKind typeKind = typeRecord.Kind;
   unsigned typeData0 = typeRecord.Data0;
+  if (cursor.atKeyword("meta") && cursor.peek(1).Kind == TokenKind::LBrace) {
+    TokenIndex open = cursor.peekIndex(1);
+    unsigned depth = 0;
+    TokenIndex close = open;
+    for (uint32_t i = open.getRawEncoding(); i < this->syntax().Tokens.size();
+         ++i) {
+      TokenKind kind = this->syntax().Tokens.getToken(TokenIndex(i)).Kind;
+      if (kind == TokenKind::LBrace)
+        ++depth;
+      else if (kind == TokenKind::RBrace) {
+        if (--depth == 0) {
+          close = TokenIndex(i);
+          break;
+        }
+      }
+    }
+    auto evaluated = evaluateInlineMetaBlock(open, close, type);
+    if (!evaluated) {
+      std::string message = llvm::toString(evaluated.takeError());
+      error(DiagnosticID::err_meta_diagnostic, nameIndex, {message});
+      value = Module.Constants.addSimple(semir::ConstantKind::Undef, type);
+    } else {
+      value = materializeMetaConstant(type, *evaluated, nameIndex);
+    }
+    storeConstant(name, ConstValue{type, value}, nameIndex);
+    return;
+  }
+  if (typeKind == semir::TypeKind::TargetExt &&
+      Module.Names.get(semir::NameId(typeData0)) == "list") {
+    llvm::ArrayRef<semir::TypeId> parameters =
+        Module.Types.getTypeList(typeRecord.Data1, typeRecord.Data2);
+    semir::TypeId elementType =
+        parameters.empty() ? Module.VoidType : parameters.front();
+    if (!parameters.empty()) {
+      if (!cursor.consume(TokenKind::LBracket)) {
+        error(DiagnosticID::err_expected_token, cursor.getIndex(),
+              {"[", cursor.spelling().str()});
+      } else {
+        llvm::SmallVector<semir::ConstantId, 0> elements;
+        while (!cursor.atEnd() && !cursor.at(TokenKind::RBracket)) {
+          elements.push_back(parseConstant(elementType, cursor));
+          if (!cursor.consume(TokenKind::Comma))
+            break;
+        }
+        cursor.consume(TokenKind::RBracket);
+        value = Module.Constants.addAggregate(semir::ConstantKind::List, type,
+                                              elements);
+        storeConstant(name, ConstValue{type, value}, nameIndex);
+        return;
+      }
+    }
+  }
   if (cursor.at(TokenKind::GlobalName) &&
       cursor.peek(1).Kind == TokenKind::LParen) {
     std::string functionName = stripSigil(cursor.spelling());
@@ -6682,20 +6860,39 @@ Sema::Impl::findMetaConstantValue(llvm::StringRef name) {
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "unknown meta constant '$" + name.str() +
                                        "'");
-  const semir::Constant &constant = Module.Constants.get(binding->Value);
-  switch (constant.Kind) {
-  case semir::ConstantKind::Integer:
-    return meta::Value::integer(Module.Constants.getInteger(binding->Value));
-  case semir::ConstantKind::Float:
-    return meta::Value::floating(Module.Constants.getFloat(binding->Value));
-  case semir::ConstantKind::String:
-    return meta::Value::text(meta::ValueKind::String,
-                             Module.Constants.getString(binding->Value).str());
-  default:
+  std::function<llvm::Expected<meta::Value>(semir::ConstantId)> convert =
+      [&](semir::ConstantId id) -> llvm::Expected<meta::Value> {
+    const semir::Constant &constant = Module.Constants.get(id);
+    switch (constant.Kind) {
+    case semir::ConstantKind::Integer:
+      return meta::Value::integer(Module.Constants.getInteger(id));
+    case semir::ConstantKind::Float:
+      return meta::Value::floating(Module.Constants.getFloat(id));
+    case semir::ConstantKind::String:
+      return meta::Value::text(meta::ValueKind::String,
+                               Module.Constants.getString(id).str());
+    case semir::ConstantKind::List: {
+      std::vector<meta::Value> elements;
+      for (semir::ConstantId element : Module.Constants.getElements(id)) {
+        auto value = convert(element);
+        if (!value)
+          return value.takeError();
+        elements.push_back(std::move(*value));
+      }
+      return meta::Value::list(std::move(elements));
+    }
+    default:
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "constant has no compile-time value");
+    }
+  };
+  auto value = convert(binding->Value);
+  if (!value)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "meta constant '$" + name.str() +
-                                       "' has no compile-time value");
-  }
+                                       "' has no compile-time value: " +
+                                       llvm::toString(value.takeError()));
+  return *value;
 }
 
 namespace {
@@ -11010,6 +11207,7 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
                     this->syntax().Tree.getTokenIndex(returnTypeNode),
                     this->syntax().Tree.getEndTokenIndex(node));
   semir::TypeId returnType = parseType(cursor);
+  validateRuntimeType(returnType, cursor.getIndex());
   if (!cursor.at(TokenKind::GlobalName)) {
     error(DiagnosticID::err_expected_global, cursor.getIndex());
     return;
@@ -11110,6 +11308,7 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
           paramName =
               stripSigil(this->syntax().Tokens.getSpelling(TokenIndex(i)));
       }
+      validateRuntimeType(paramType, cursor.getIndex());
       paramTypes.push_back(paramType);
       paramNames.push_back(paramName);
       paramAttrs.push_back(std::move(attrs));
@@ -11146,6 +11345,7 @@ void Sema::Impl::parseFunctionHeader(NodeId node, FunctionInfo &info) {
         paramName = stripSigil(cursor.spelling());
         cursor.advance();
       }
+      validateRuntimeType(paramType, cursor.getIndex());
       paramTypes.push_back(paramType);
       paramNames.push_back(paramName);
       paramAttrs.push_back(std::move(attrs));

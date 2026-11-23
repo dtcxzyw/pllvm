@@ -265,11 +265,16 @@ semir::TypeId parseTypeAtom(Cursor &cursor, semir::Module &module,
       }
       return module.Types.addPointer(module.VoidType, addressSpace);
     }
-    if (word == "str" || word == "list") {
+    if (word == "str") {
+      return module.Types.addTargetExt(module.Names.add(word), {}, {});
+    }
+    if (word == "list") {
       llvm::SmallVector<semir::TypeId, 0> parameters;
-      llvm::SmallVector<uint32_t, 0> integers;
-      return module.Types.addTargetExt(module.Names.add(word), parameters,
-                                       integers);
+      if (cursor.consume(TokenKind::Less)) {
+        parameters.push_back(parseType(cursor, module, host, depth + 1));
+        cursor.consume(TokenKind::Greater);
+      }
+      return module.Types.addTargetExt(module.Names.add(word), parameters, {});
     }
     if (word == "target") {
       if (cursor.consume(TokenKind::LParen)) {

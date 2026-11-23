@@ -34,7 +34,8 @@
       "InlineAsm",
       "Expr",
       "Splat",
-      "TokenNone"
+      "TokenNone",
+      "List"
     ],
     "MetadataKind": [
       "String",
@@ -212,6 +213,9 @@
       ],
       "TokenNone": [
         "token_none"
+      ],
+      "List": [
+        "list"
       ]
     },
     "MetadataKind": {
@@ -353,7 +357,8 @@
       "expr_sitofp_rejected",
       "expr_dso_local_equivalent",
       "expr_no_cfi",
-      "expr_ptrauth"
+      "expr_ptrauth",
+      "list"
     ],
     "metadata": [
       "string",

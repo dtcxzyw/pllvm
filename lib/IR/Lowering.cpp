@@ -426,6 +426,7 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId id) {
     if (!result)
       result = llvm::Constant::getNullValue(type);
     break;
+  case semir::ConstantKind::List:
   case semir::ConstantKind::InlineAsm:
     break;
   case semir::ConstantKind::BlockAddress: {
