@@ -91,6 +91,8 @@ public:
                       bool varArg = false);
   Handle function(Handle type, llvm::StringRef name, unsigned linkage = 0);
   Handle global(Handle type, llvm::StringRef name, bool isConstant = false);
+  Handle globalInAddressSpace(Handle type, llvm::StringRef name,
+                              bool isConstant, unsigned addressSpace);
   Handle alias(Handle type, llvm::StringRef name, Handle aliasee,
                unsigned linkage = 0);
   Handle ifunc(Handle type, llvm::StringRef name, Handle resolver,
@@ -196,6 +198,7 @@ public:
   bool isValidHandle(Handle handle) const;
 
   Handle constantInteger(Handle type, uint64_t value);
+  Handle constantFloat(Handle type, double value);
   Handle constantString(Handle type, llvm::StringRef value);
   Handle constantArray(Handle type, llvm::ArrayRef<Handle> elements);
   Handle constantStruct(Handle type, llvm::ArrayRef<Handle> elements);

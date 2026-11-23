@@ -74,6 +74,11 @@ void registerBuilderSymbols(llvm::orc::LLJIT &jit) {
   addBoth("pllvm.named_metadata", "pllvm_named_metadata",
           &pllvm_named_metadata);
   addBoth("pllvm.ret", "pllvm_ret", &pllvm_ret);
+  addBoth("pllvm.global_in_address_space",
+          "pllvm_builder_global_in_address_space",
+          &pllvm_builder_global_in_address_space);
+  addBoth("pllvm.constant_float", "pllvm_builder_constant_float",
+          &pllvm_builder_constant_float);
   addBoth("pllvm.alias", "pllvm_builder_alias", &pllvm_builder_alias);
   addBoth("pllvm.ifunc", "pllvm_builder_ifunc", &pllvm_builder_ifunc);
   addBoth("pllvm.set_function_linkage", "pllvm_builder_set_function_linkage",

@@ -274,6 +274,21 @@ Handle Builder::global(Handle type, llvm::StringRef name, bool isConstant) {
                     static_cast<uint32_t>(P->Globals.size() - 1));
 }
 
+Handle Builder::globalInAddressSpace(Handle type, llvm::StringRef name,
+                                     bool isConstant, unsigned addressSpace) {
+  llvm::Type *valueType = P->get(P->Types, type, ObjectKind::Type);
+  if (!valueType) {
+    P->setError("invalid global type handle");
+    return InvalidHandle;
+  }
+  auto *global = new llvm::GlobalVariable(
+      *Module, valueType, isConstant, llvm::GlobalValue::ExternalLinkage,
+      nullptr, name, nullptr, llvm::GlobalValue::NotThreadLocal, addressSpace);
+  P->Globals.push_back(global);
+  return makeHandle(ObjectKind::Global,
+                    static_cast<uint32_t>(P->Globals.size() - 1));
+}
+
 Handle Builder::alias(Handle type, llvm::StringRef name, Handle aliasee,
                       unsigned linkage) {
   llvm::Type *aliasType = P->get(P->Types, type, ObjectKind::Type);
@@ -1438,6 +1453,15 @@ Handle Builder::constantInteger(Handle type, uint64_t value) {
   }
   return P->addValue(llvm::ConstantInt::get(
       integerType, llvm::APInt(integerType->getBitWidth(), value, true)));
+}
+
+Handle Builder::constantFloat(Handle type, double value) {
+  llvm::Type *constantType = P->get(P->Types, type, ObjectKind::Type);
+  if (!constantType || !constantType->isFloatingPointTy()) {
+    P->setError("constantFloat requires a floating-point type");
+    return InvalidHandle;
+  }
+  return P->addValue(llvm::ConstantFP::get(constantType, value));
 }
 
 Handle Builder::constantZero(Handle type) {
@@ -2672,6 +2696,23 @@ int pllvm_builder_attach_value_metadata(void *opaque, uint64_t value,
                        metadata)
              ? 1
              : 0;
+}
+
+uint64_t pllvm_builder_global_in_address_space(void *opaque, uint64_t type,
+                                               const char *name,
+                                               size_t nameLength,
+                                               int isConstant,
+                                               unsigned addressSpace) {
+  return opaque ? static_cast<Builder *>(opaque)->globalInAddressSpace(
+                      type, llvm::StringRef(name ? name : "", nameLength),
+                      isConstant != 0, addressSpace)
+                : InvalidHandle;
+}
+
+uint64_t pllvm_builder_constant_float(void *opaque, uint64_t type,
+                                      double value) {
+  return opaque ? static_cast<Builder *>(opaque)->constantFloat(type, value)
+                : InvalidHandle;
 }
 
 uint64_t pllvm_builder_constant_int(void *opaque, uint64_t type,

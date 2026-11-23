@@ -76,6 +76,8 @@ int pllvm_builder_add_param_attr(void *builder, uint64_t function,
                                  unsigned index, uint64_t attribute);
 int pllvm_builder_add_global_attr(void *builder, uint64_t global,
                                   uint64_t attribute);
+uint64_t pllvm_builder_constant_float(void *builder, uint64_t type,
+                                      double value);
 uint64_t pllvm_builder_constant_string(void *builder, uint64_t type,
                                        const char *value, size_t valueLength);
 uint64_t pllvm_builder_constant_array(void *builder, uint64_t type,
@@ -106,6 +108,11 @@ uint64_t pllvm_builder_block(void *builder, uint64_t function, const char *name,
                              size_t nameLength);
 uint64_t pllvm_builder_param(void *builder, uint64_t block, uint64_t type,
                              const char *name, size_t nameLength);
+uint64_t pllvm_builder_global_in_address_space(void *builder, uint64_t type,
+                                               const char *name,
+                                               size_t nameLength,
+                                               int isConstant,
+                                               unsigned addressSpace);
 uint64_t pllvm_builder_constant_int(void *builder, uint64_t type,
                                     uint64_t value);
 uint64_t pllvm_builder_instruction(void *builder, unsigned opcode,
