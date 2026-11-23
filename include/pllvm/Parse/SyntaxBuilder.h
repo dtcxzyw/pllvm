@@ -38,6 +38,17 @@ struct SyntaxFragment {
 /// splices the resulting tree instead of reparsing generated syntax.
 class SyntaxBuilder {
 public:
+  enum class FragmentContext { Module, FunctionBody };
+
+  /// Describes one top-level piece of a quote fragment. `Code` pieces are
+  /// replaced by placeholders in the template and instantiated from their
+  /// parsed argument fragment.
+  struct TemplateSlot {
+    bool Code = false;
+    uint32_t RawBegin = 0;
+    uint32_t RawEnd = 0;
+  };
+
   /// Collects a token range into a fragment, preserving synthetic spellings
   /// and source lines.
   static SyntaxFragment collect(const TokenizedBuffer &tokens, TokenIndex begin,
@@ -58,14 +69,23 @@ public:
                               SyntaxFragment fragment,
                               uint32_t eofOffset) const;
 
-  enum class FragmentContext { Module, FunctionBody };
-
   /// Builds the fragment's ParseTree in the requested context and attaches the
   /// parsed representation. Returns false if the fragment is malformed.
   bool buildParsedFragment(SyntaxFragment &fragment,
                            SourceManager &sourceManager, FileID file,
                            DiagnosticEngine &diagnostics,
                            FragmentContext context);
+
+  /// Builds a quote template with placeholders for code splices, parses the
+  /// template once, and instantiates the parsed code-splice subtrees into
+  /// `fragment`. The final materialized quote tokens are never reparsed as a
+  /// whole.
+  bool buildTemplateFragment(
+      SyntaxFragment &fragment, llvm::ArrayRef<Token> finalTokens,
+      const llvm::DenseMap<uint32_t, std::string> &synthetics,
+      const llvm::DenseMap<uint32_t, uint32_t> &lines,
+      llvm::ArrayRef<TemplateSlot> templateSlots, SourceManager &sourceManager,
+      FileID file, DiagnosticEngine &diagnostics, FragmentContext context);
 };
 
 } // namespace pllvm

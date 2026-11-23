@@ -1238,20 +1238,40 @@ void Expander::appendExpansion(
   }
   if (remapDiagnostics)
     diagnosticFile = sourceManager.addBuffer(macro.OriginFile, diagnosticText);
-  SyntaxBuilder parser;
-  SyntaxBuilder::FragmentContext context =
-      inFunction ? SyntaxBuilder::FragmentContext::FunctionBody
-                 : SyntaxBuilder::FragmentContext::Module;
-  DiagnosticEngine probe(sourceManager);
-  bool parsed = parser.buildParsedFragment(syntaxFragment, sourceManager,
-                                           diagnosticFile, probe, context);
-  if (!parsed) {
-    syntaxFragment.Parsed.reset();
-    parser.buildParsedFragment(syntaxFragment, sourceManager, diagnosticFile,
-                               Diagnostics, context);
+  llvm::SmallVector<SyntaxBuilder::TemplateSlot, 0> templateSlots;
+  uint32_t rawCursor = 0;
+  for (const CodeFragment::Piece &piece : fragment.Pieces) {
+    uint32_t count = 1;
+    if (piece.Splice)
+      count =
+          static_cast<uint32_t>(fragmentArgument(*piece.Splice).Tokens.size());
+    SyntaxBuilder::TemplateSlot slot;
+    slot.Code = piece.SpliceIsCode && piece.Splice;
+    slot.RawBegin = rawCursor;
+    slot.RawEnd = rawCursor + count;
+    templateSlots.push_back(slot);
+    rawCursor += count;
   }
-  if (!syntaxFragment.Parsed)
+  bool templateValid = rawCursor == fragmentTokens.size();
+  if (templateValid)
+    templateValid = builder.buildTemplateFragment(
+        syntaxFragment, fragmentTokens, fragmentSynthetic, fragmentLines,
+        templateSlots, sourceManager, diagnosticFile, Diagnostics,
+        inFunction ? SyntaxBuilder::FragmentContext::FunctionBody
+                   : SyntaxBuilder::FragmentContext::Module);
+  if (!templateValid) {
+    // Keep the expanded tokens for diagnostics if the template is malformed.
+    for (uint32_t i = 0; i != syntaxFragment.Tokens.size(); ++i) {
+      output.push_back(syntaxFragment.Tokens[i]);
+      uint32_t position = static_cast<uint32_t>(output.size() - 1);
+      lines[position] = syntaxFragment.Lines.lookup(i);
+      synthetic[position] = syntaxFragment.Spellings[i];
+      if (diagnosticFile != Tokens.getFileID())
+        locations[position] = sourceManager.getLocation(
+            diagnosticFile, syntaxFragment.Tokens[i].Offset);
+    }
     return;
+  }
   if (syntaxFragment.Parsed && syntaxFragment.ParsedToRaw.size() ==
                                    syntaxFragment.Parsed->Tokens.size()) {
     const TokenizedBuffer &parsedTokens = syntaxFragment.Parsed->Tokens;

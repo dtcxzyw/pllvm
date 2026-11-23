@@ -211,6 +211,8 @@ uint64_t pllvm_meta_quote_splice(uint64_t quote, uint64_t value,
     pllvm::meta::CodeFragment::Piece piece;
     piece.Splice = boxed->Fragment;
     piece.SpliceIsCode = boxed->Kind == pllvm::meta::ValueKind::Code;
+    piece.IsSplice = true;
+    piece.SpliceKind = boxed->Kind;
     piece.Line = static_cast<uint32_t>(line);
     fragment->Pieces.push_back(std::move(piece));
     return 1;
@@ -238,6 +240,8 @@ uint64_t pllvm_meta_quote_splice(uint64_t quote, uint64_t value,
   piece.Tok.Length = static_cast<uint32_t>(text.size());
   piece.Spelling = text;
   piece.Line = static_cast<uint32_t>(line);
+  piece.IsSplice = true;
+  piece.SpliceKind = boxed->Kind;
   fragment->Pieces.push_back(std::move(piece));
   return 1;
 }

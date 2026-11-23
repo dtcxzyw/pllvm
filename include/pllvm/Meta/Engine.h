@@ -20,23 +20,6 @@
 
 namespace pllvm::meta {
 
-/// A token-level code fragment produced by `quote` and spliced by macros.
-/// Pieces preserve splice boundaries so the expander can apply hygiene to
-/// each spliced fragment before materializing tokens.
-struct CodeFragment {
-  struct Piece {
-    Token Tok;
-    std::string Spelling;
-    uint32_t Line = 0;
-    /// When non-null this piece is an entire spliced fragment.
-    std::shared_ptr<const CodeFragment> Splice;
-    /// True when the spliced fragment is a `code` value that needs hygiene.
-    bool SpliceIsCode = false;
-  };
-
-  std::vector<Piece> Pieces;
-};
-
 /// Compile-time value categories shared by meta functions, hygienic macros,
 /// and procedural macros.
 enum class ValueKind : uint8_t {
@@ -59,6 +42,27 @@ enum class ValueKind : uint8_t {
   Alias,
   List,
   Null,
+};
+
+/// A token-level code fragment produced by `quote` and spliced by macros.
+/// Pieces preserve splice boundaries so the expander can apply hygiene to
+/// each spliced fragment before materializing tokens.
+struct CodeFragment {
+  struct Piece {
+    Token Tok;
+    std::string Spelling;
+    uint32_t Line = 0;
+    /// When non-null this piece is an entire spliced fragment.
+    std::shared_ptr<const CodeFragment> Splice;
+    /// True when the spliced fragment is a `code` value that needs hygiene.
+    bool SpliceIsCode = false;
+    /// True when this piece came from `$name`; non-code splices keep their
+    /// rendered token but are marked so the builder can align template slots.
+    bool IsSplice = false;
+    ValueKind SpliceKind = ValueKind::Void;
+  };
+
+  std::vector<Piece> Pieces;
 };
 
 struct Value {
