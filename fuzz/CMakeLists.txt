@@ -7,13 +7,16 @@ set(FUZZ_SOURCES
   FuzzLexer.cpp
   FuzzParser.cpp
   FuzzSema.cpp
+  FuzzMacros.cpp
+  FuzzTemplates.cpp
   FuzzCImport.cpp
   FuzzCodeGen.cpp)
 
 foreach(source ${FUZZ_SOURCES})
   get_filename_component(name ${source} NAME_WE)
   add_executable(${name} ${source})
-  if(name STREQUAL "FuzzSema")
+  if(name STREQUAL "FuzzSema" OR name STREQUAL "FuzzMacros" OR
+     name STREQUAL "FuzzTemplates")
     target_link_libraries(${name} PRIVATE pllvmSema)
   elseif(name STREQUAL "FuzzCImport" OR name STREQUAL "FuzzCodeGen")
     target_link_libraries(${name} PRIVATE pllvmCodeGen)

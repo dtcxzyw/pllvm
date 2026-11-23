@@ -52,12 +52,14 @@ jobs:
           cmake --preset asan
           cmake --build --preset asan
           ctest --preset asan
+          cmake --build --preset asan --target check-pllvm
 
       - name: Build and test (UBSan)
         run: |
           cmake --preset ubsan
           cmake --build --preset ubsan
           ctest --preset ubsan
+          cmake --build --preset ubsan --target check-pllvm
 
   cross-target:
     runs-on: ubuntu-26.04
