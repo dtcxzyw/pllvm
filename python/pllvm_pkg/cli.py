@@ -289,15 +289,20 @@ def _to_toml(entry: dict):
 
 def git_revision(url: str, reference: str | None) -> str:
     ref = reference or "HEAD"
-    result = subprocess.run(
-        ["git", "ls-remote", url, ref],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0 or not result.stdout.strip():
-        raise SystemExit(f"pllvm: cannot resolve git revision '{ref}' of {url}")
-    return result.stdout.splitlines()[0].split()[0]
+    candidates = [ref + "^{}"]
+    if not ref.startswith("refs/"):
+        candidates.append("refs/tags/" + ref + "^{}")
+    candidates.append(ref)
+    for candidate in candidates:
+        result = subprocess.run(
+            ["git", "ls-remote", url, candidate],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.splitlines()[0].split()[0]
+    raise SystemExit(f"pllvm: cannot resolve git revision '{ref}' of {url}")
 
 
 def git_cache_path(url: str) -> Path:

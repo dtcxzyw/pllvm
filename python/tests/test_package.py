@@ -476,3 +476,25 @@ def test_diamond_dependencies_are_deduplicated(tmp_path):
     )
     flags = cli.dependency_flags(cli.load_manifest(manifest), app, "dev")
     assert flags.count(f"leaf={leaf}") == 1
+
+
+def test_git_revision_peels_annotated_tags(tmp_path):
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"],
+                   cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo,
+                   check=True)
+    (repo / "README").write_text("tag\n")
+    subprocess.run(["git", "add", "README"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "tag"], cwd=repo, check=True,
+                   capture_output=True)
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                            check=True, capture_output=True,
+                            text=True).stdout.strip()
+    subprocess.run(["git", "tag", "-a", "v1", "-m", "release"],
+                   cwd=repo, check=True)
+    assert cli.git_revision(str(repo), "v1") == commit
