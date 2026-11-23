@@ -5233,6 +5233,22 @@ int pllvm_builder_add_call_param_attr(void *opaque, uint64_t call,
   return b && b->addCallParameterAttribute(call, index, attribute) ? 1 : 0;
 }
 
+uint64_t pllvm_builder_add_operand_bundle(void *opaque, uint64_t call,
+                                          const char *tag, size_t tagLength,
+                                          const uint64_t *inputs,
+                                          size_t count) {
+  auto *b = static_cast<Builder *>(opaque);
+  if (!b)
+    return InvalidHandle;
+  llvm::ArrayRef<uint64_t> inputHandles(
+      inputs ? llvm::ArrayRef<uint64_t>(inputs, count)
+             : llvm::ArrayRef<uint64_t>());
+  return b->addOperandBundle(call, llvm::StringRef(tag ? tag : "", tagLength),
+                             inputHandles)
+             ? call
+             : InvalidHandle;
+}
+
 int pllvm_builder_is_valid(void *opaque, uint64_t handle) {
   auto *b = static_cast<Builder *>(opaque);
   return b && b->isValidHandle(handle) ? 1 : 0;

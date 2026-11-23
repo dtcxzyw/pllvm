@@ -267,6 +267,8 @@ void registerBuilderSymbols(llvm::orc::LLJIT &jit) {
           &pllvm_builder_add_call_return_attr);
   addBoth("pllvm.add_call_param_attr", "pllvm_builder_add_call_param_attr",
           &pllvm_builder_add_call_param_attr);
+  addBoth("pllvm.add_operand_bundle", "pllvm_builder_add_operand_bundle",
+          &pllvm_builder_add_operand_bundle);
   addBoth("pllvm.error", "pllvm_error", &pllvm_error);
   addBoth("pllvm.verify_module", "pllvm_verify_module", &pllvm_verify_module);
 

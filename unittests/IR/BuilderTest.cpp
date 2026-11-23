@@ -476,6 +476,27 @@ TEST(Builder, CAbiReflectionAndControlFlow) {
   pllvm_builder_destroy(raw);
 }
 
+TEST(Builder, AddsOperandBundlesToCalls) {
+  llvm::LLVMContext context;
+  Builder builder(context, "operand-bundles");
+  Handle i32 = builder.integerType(32);
+  Handle type = builder.functionType(i32, {i32});
+  Handle callee = builder.function(type, "callee");
+  Handle caller = builder.function(type, "caller");
+  Handle block = builder.block(caller, "entry");
+  Handle argument = builder.parameter(block, i32, "x");
+  Handle call = builder.call(block, callee, {argument});
+  ASSERT_NE(call, InvalidHandle) << builder.lastError().str();
+  EXPECT_TRUE(builder.addOperandBundle(call, "deopt", {argument}))
+      << builder.lastError().str();
+  EXPECT_TRUE(builder.isValidHandle(call));
+  builder.ret(block, call);
+  std::string error;
+  EXPECT_TRUE(builder.verify(error)) << error;
+  std::string text = builder.print();
+  EXPECT_NE(text.find("\"deopt\"(i32 %x)"), std::string::npos) << text;
+}
+
 TEST(Builder, ErasedMetadataHandlesBecomeInvalid) {
   llvm::LLVMContext context;
   Builder builder(context, "metadata-erasure");

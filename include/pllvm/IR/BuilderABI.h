@@ -236,6 +236,9 @@ int pllvm_builder_add_call_return_attr(void *builder, uint64_t call,
                                        uint64_t attribute);
 int pllvm_builder_add_call_param_attr(void *builder, uint64_t call,
                                       unsigned index, uint64_t attribute);
+uint64_t pllvm_builder_add_operand_bundle(void *builder, uint64_t call,
+                                          const char *tag, size_t tagLength,
+                                          const uint64_t *inputs, size_t count);
 int pllvm_builder_is_valid(void *builder, uint64_t handle);
 uint64_t pllvm_builder_print(void *builder, char *buffer, size_t capacity);
 uint64_t pllvm_builder_last_error(void *builder, char *buffer, size_t capacity);
