@@ -867,6 +867,7 @@ struct Sema::Impl : codegen::CImportHooks,
       Function,
       Global,
       Metadata,
+      DebugMetadata,
       Block,
       Value,
       Type,
@@ -5388,6 +5389,187 @@ Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef callee,
     result.ID = id.getRawEncoding();
     return result;
   }
+  auto debugArg = [&](size_t index) -> semir::DebugMetadataId {
+    if (args.size() <= index ||
+        args[index].ValueKind != ProcValue::Kind::DebugMetadata)
+      return {};
+    return semir::DebugMetadataId(args[index].ID);
+  };
+  auto debugString = [&](size_t index) -> llvm::StringRef {
+    return args.size() > index ? llvm::StringRef(args[index].Text)
+                               : llvm::StringRef();
+  };
+  auto debugInteger = [&](size_t index) -> uint32_t {
+    return args.size() > index ? args[index].ID : 0;
+  };
+  if (callee == "@pllvm.di_file") {
+    semir::DebugMetadata node;
+    node.Kind = semir::DebugMetadataKind::File;
+    node.Name = Module.Names.add(debugString(0));
+    node.Directory = Module.Names.add(debugString(1));
+    result.ValueKind = ProcValue::Kind::DebugMetadata;
+    result.ID = Module.DebugMetadata.add(std::move(node)).getRawEncoding();
+    return result;
+  }
+  if (callee == "@pllvm.di_compile_unit") {
+    semir::DebugMetadata node;
+    node.Kind = semir::DebugMetadataKind::CompileUnit;
+    node.File = debugArg(0);
+    node.Producer = Module.Names.add(debugString(1));
+    node.Language = debugInteger(2);
+    node.Flags = Module.Names.add(debugString(4));
+    node.RuntimeVersion = debugInteger(5);
+    node.EmissionKind = debugInteger(6);
+    result.ValueKind = ProcValue::Kind::DebugMetadata;
+    result.ID = Module.DebugMetadata.add(std::move(node)).getRawEncoding();
+    return result;
+  }
+  if (callee == "@pllvm.di_basic_type") {
+    semir::DebugMetadata node;
+    node.Kind = semir::DebugMetadataKind::BasicType;
+    node.Name = Module.Names.add(debugString(0));
+    node.SizeInBits = debugInteger(1);
+    node.Encoding = debugInteger(2);
+    node.FlagsBits = debugInteger(3);
+    result.ValueKind = ProcValue::Kind::DebugMetadata;
+    result.ID = Module.DebugMetadata.add(std::move(node)).getRawEncoding();
+    return result;
+  }
+  if (callee == "@pllvm.di_subroutine_type") {
+    semir::DebugMetadata node;
+    node.Kind = semir::DebugMetadataKind::SubroutineType;
+    node.FlagsBits = debugInteger(1);
+    if (!args.empty())
+      for (uint32_t element : args[0].Elements)
+        node.Elements.push_back(semir::DebugMetadataId(element));
+    result.ValueKind = ProcValue::Kind::DebugMetadata;
+    result.ID = Module.DebugMetadata.add(std::move(node)).getRawEncoding();
+    return result;
+  }
+  if (callee == "@pllvm.di_composite_type") {
+    semir::DebugMetadata node;
+    node.Kind = semir::DebugMetadataKind::CompositeType;
+    node.Tag = debugInteger(0);
+    node.Scope = debugArg(1);
+    node.Name = Module.Names.add(debugString(2));
+    node.File = debugArg(3);
+    node.Line = debugInteger(4);
+    node.SizeInBits = debugInteger(5);
+    node.AlignInBits = debugInteger(6);
+    node.FlagsBits = debugInteger(7);
+    if (args.size() > 8)
+      for (uint32_t element : args[8].Elements)
+        node.Elements.push_back(semir::DebugMetadataId(element));
+    result.ValueKind = ProcValue::Kind::DebugMetadata;
+    result.ID = Module.DebugMetadata.add(std::move(node)).getRawEncoding();
+    return result;
+  }
+  if (callee == "@pllvm.di_member_type") {
+    semir::DebugMetadata node;
+    node.Kind = semir::DebugMetadataKind::MemberType;
+    node.Scope = debugArg(0);
+    node.Name = Module.Names.add(debugString(1));
+    node.File = debugArg(2);
+    node.Line = debugInteger(3);
+    node.SizeInBits = debugInteger(4);
+    node.AlignInBits = debugInteger(5);
+    node.OffsetInBits = debugInteger(6);
+    node.FlagsBits = debugInteger(7);
+    node.Type = debugArg(8);
+    result.ValueKind = ProcValue::Kind::DebugMetadata;
+    result.ID = Module.DebugMetadata.add(std::move(node)).getRawEncoding();
+    return result;
+  }
+  if (callee == "@pllvm.di_derived_type") {
+    semir::DebugMetadata node;
+    node.Kind = semir::DebugMetadataKind::DerivedType;
+    node.Tag = debugInteger(0);
+    node.Base = debugArg(1);
+    node.Name = Module.Names.add(debugString(2));
+    node.File = debugArg(3);
+    node.Line = debugInteger(4);
+    node.SizeInBits = debugInteger(5);
+    node.AlignInBits = debugInteger(6);
+    node.FlagsBits = debugInteger(7);
+    node.Scope = debugArg(8);
+    result.ValueKind = ProcValue::Kind::DebugMetadata;
+    result.ID = Module.DebugMetadata.add(std::move(node)).getRawEncoding();
+    return result;
+  }
+  if (callee == "@pllvm.di_subprogram") {
+    semir::DebugMetadata node;
+    node.Kind = semir::DebugMetadataKind::Subprogram;
+    node.Scope = debugArg(0);
+    node.Name = Module.Names.add(debugString(1));
+    node.LinkageName = Module.Names.add(debugString(2));
+    node.File = debugArg(3);
+    node.Line = debugInteger(4);
+    node.Type = debugArg(5);
+    node.FlagsBits = debugInteger(7);
+    node.SubprogramFlags = debugInteger(8);
+    result.ValueKind = ProcValue::Kind::DebugMetadata;
+    result.ID = Module.DebugMetadata.add(std::move(node)).getRawEncoding();
+    return result;
+  }
+  if (callee == "@pllvm.di_location") {
+    semir::DebugMetadata node;
+    node.Kind = semir::DebugMetadataKind::Location;
+    node.Line = debugInteger(0);
+    node.Column = debugInteger(1);
+    node.Scope = debugArg(2);
+    node.InlinedAt = debugArg(3);
+    result.ValueKind = ProcValue::Kind::DebugMetadata;
+    result.ID = Module.DebugMetadata.add(std::move(node)).getRawEncoding();
+    return result;
+  }
+  if (callee == "@pllvm.di_lexical_block") {
+    semir::DebugMetadata node;
+    node.Kind = semir::DebugMetadataKind::LexicalBlock;
+    node.Scope = debugArg(0);
+    node.File = debugArg(1);
+    node.Line = debugInteger(2);
+    node.Column = debugInteger(3);
+    result.ValueKind = ProcValue::Kind::DebugMetadata;
+    result.ID = Module.DebugMetadata.add(std::move(node)).getRawEncoding();
+    return result;
+  }
+  if (callee == "@pllvm.di_local_variable") {
+    semir::DebugMetadata node;
+    node.Kind = semir::DebugMetadataKind::LocalVariable;
+    node.Scope = debugArg(0);
+    node.Name = Module.Names.add(debugString(1));
+    node.File = debugArg(2);
+    node.Line = debugInteger(3);
+    node.Type = debugArg(4);
+    node.ArgNumber = debugInteger(5);
+    node.FlagsBits = debugInteger(6);
+    result.ValueKind = ProcValue::Kind::DebugMetadata;
+    result.ID = Module.DebugMetadata.add(std::move(node)).getRawEncoding();
+    return result;
+  }
+  if (callee == "@pllvm.attach_subprogram") {
+    if (args.size() < 2 || args[0].ValueKind != ProcValue::Kind::Function)
+      return result;
+    Module.Functions[args[0].ID].DebugSubprogram = debugArg(1);
+    result.ValueKind = ProcValue::Kind::Invalid;
+    return result;
+  }
+  if (callee == "@pllvm.attach_debug_location") {
+    if (args.size() < 2 || args[1].ValueKind != ProcValue::Kind::DebugMetadata)
+      return result;
+    if (args[0].ValueKind == ProcValue::Kind::Value) {
+      const semir::Value &value = Module.Values.get(semir::ValueId(args[0].ID));
+      if (value.Kind == semir::ValueKind::Instruction)
+        Module.Insts.getExtra(semir::InstId(value.Data)).DebugLocation =
+            args[1].ID;
+    }
+    result.ValueKind = ProcValue::Kind::Invalid;
+    return result;
+  }
+  if (callee == "@pllvm.finalize_debug_info") {
+    result.ValueKind = ProcValue::Kind::Invalid;
+    return result;
+  }
   if (callee == "@pllvm.alias" || callee == "@pllvm.ifunc") {
     if (!require(4) || args[1].ValueKind != ProcValue::Kind::Symbol ||
         args[2].ValueKind != ProcValue::Kind::Type ||
@@ -5766,7 +5948,9 @@ void Sema::Impl::executeProcMacro(llvm::StringRef name, Cursor &invocation,
           body.atKeyword("module") || body.atKeyword("function") ||
           body.atKeyword("global") || body.atKeyword("block") ||
           body.atKeyword("value") || body.atKeyword("type") ||
-          body.atKeyword("attribute") || body.atKeyword("metadata")) {
+          body.atKeyword("attribute") || body.atKeyword("metadata") ||
+          body.atKeyword("file") || body.atKeyword("debug") ||
+          body.atKeyword("compile_unit") || body.atKeyword("subprogram")) {
         if (body.at(TokenKind::Identifier) && isTypeKeyword(body.spelling()))
           (void)parseType(body);
         else

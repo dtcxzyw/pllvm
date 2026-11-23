@@ -48,6 +48,7 @@ struct FunctionIdTag {};
 struct GlobalIdTag {};
 struct ComdatIdTag {};
 struct AliasIdTag {};
+struct DebugMetadataIdTag {};
 
 using TypeId = Id<TypeIdTag>;
 using NameId = Id<NameIdTag>;
@@ -61,6 +62,7 @@ using FunctionId = Id<FunctionIdTag>;
 using GlobalId = Id<GlobalIdTag>;
 using ComdatId = Id<ComdatIdTag>;
 using AliasId = Id<AliasIdTag>;
+using DebugMetadataId = Id<DebugMetadataIdTag>;
 
 enum class TypeKind : uint8_t {
   Void,
@@ -265,12 +267,56 @@ struct InstExtra {
   uint32_t Extra2 = 0;
   uint32_t BundleStart = 0;
   uint32_t BundleCount = 0;
+  uint32_t DebugLocation = ~0u;
 };
 
 struct OperandBundle {
   NameId Tag;
   uint32_t InputStart = 0;
   uint32_t InputCount = 0;
+};
+
+enum class DebugMetadataKind : uint8_t {
+  File,
+  CompileUnit,
+  BasicType,
+  SubroutineType,
+  CompositeType,
+  MemberType,
+  DerivedType,
+  Subprogram,
+  Location,
+  LexicalBlock,
+  LocalVariable,
+  Expression,
+};
+
+struct DebugMetadata {
+  DebugMetadataKind Kind = DebugMetadataKind::File;
+  NameId Name;
+  NameId LinkageName;
+  NameId Directory;
+  NameId Producer;
+  NameId Flags;
+  DebugMetadataId File;
+  DebugMetadataId Scope;
+  DebugMetadataId Type;
+  DebugMetadataId Base;
+  DebugMetadataId InlinedAt;
+  uint32_t Line = 0;
+  uint32_t Column = 0;
+  uint32_t SizeInBits = 0;
+  uint32_t AlignInBits = 0;
+  uint32_t OffsetInBits = 0;
+  uint32_t FlagsBits = 0;
+  uint32_t Encoding = 0;
+  uint32_t Language = 0;
+  uint32_t RuntimeVersion = 0;
+  uint32_t EmissionKind = 1;
+  uint32_t ArgNumber = 0;
+  uint32_t SubprogramFlags = 0;
+  uint32_t Tag = 0;
+  llvm::SmallVector<DebugMetadataId, 0> Elements;
 };
 
 struct MetadataAttachment {
@@ -311,6 +357,7 @@ struct Function {
   NameId TargetCpu;
   NameId TargetFeatures;
   NameId TuneCpu;
+  DebugMetadataId DebugSubprogram;
   uint32_t DebugLine = 0;
   uint32_t DebugColumn = 0;
   uint16_t FastMathFlags = 0;
@@ -668,6 +715,24 @@ private:
   llvm::SmallVector<Metadata, 0> MetadataNodes;
 };
 
+class DebugMetadataStore {
+public:
+  DebugMetadataId add(DebugMetadata metadata) {
+    uint32_t index = static_cast<uint32_t>(Nodes.size());
+    Nodes.push_back(std::move(metadata));
+    return DebugMetadataId(index);
+  }
+  const DebugMetadata &get(DebugMetadataId id) const {
+    return Nodes[id.getRawEncoding()];
+  }
+  DebugMetadata &get(DebugMetadataId id) { return Nodes[id.getRawEncoding()]; }
+  size_t size() const { return Nodes.size(); }
+  bool empty() const { return Nodes.empty(); }
+
+private:
+  llvm::SmallVector<DebugMetadata, 0> Nodes;
+};
+
 struct Module {
   NameStore Names;
   TypeStore Types;
@@ -677,6 +742,7 @@ struct Module {
   BlockStore Blocks;
   AttributeStore Attributes;
   MetadataStore Metadata;
+  DebugMetadataStore DebugMetadata;
   llvm::SmallVector<Function, 0> Functions;
   llvm::SmallVector<Global, 0> Globals;
   llvm::SmallVector<Alias, 0> Aliases;

@@ -1,0 +1,38 @@
+; RUN: %pllvm -g --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+proc_macro define void @gen_debug(symbol $name) {
+entry:
+  $m = call module @pllvm.meta.current_module()
+  $ft = call type @pllvm.meta.function_type(i32, [i32], i1 0)
+  $f = call function @pllvm.meta.function($m, $name, $ft)
+  $file = call file @pllvm.meta.di_file("meta-debug-wrappers.pll", "/src")
+  $cu = call debug @pllvm.meta.di_compile_unit($file, "pllvm", i32 0, i1 0, "", i32 0, i32 1)
+  $st = call debug @pllvm.meta.di_subroutine_type([], i32 0)
+  $sp = call debug @pllvm.meta.di_subprogram($file, "debugged", "debugged", $file, i32 7, $st, i32 7, i32 0, i32 8)
+  call void @pllvm.meta.attach_subprogram($f, $sp)
+  $bb = call block @pllvm.meta.block($f, "entry")
+  $one = call value @pllvm.meta.constant_int(i32, i64 1)
+  $x = call value @pllvm.meta.param($bb, i32, "x")
+  $sum = call value @pllvm.meta.add($bb, $x, $one, "sum")
+  $loc = call debug @pllvm.meta.di_location(i32 8, i32 2, $sp, i32 0)
+  call void @pllvm.meta.attach_debug_location($sum, $loc)
+  call void @pllvm.meta.ret($bb, $sum)
+  ret void
+}
+
+@gen_debug!(symbol @debugged)
+
+define i32 @main() {
+entry:
+  %v = call i32 @debugged(i32 1)
+  ret i32 %v
+}
+
+; CHECK: define i32 @debugged(i32 %x) !dbg
+; CHECK: add i32 %x, 1, !dbg
+; CHECK: !DIFile(filename: "meta-debug-wrappers.pll", directory: "/src")
+; CHECK: distinct !DISubprogram(name: "debugged", linkageName: "debugged"
+; CHECK-SAME: line: 7
+; CHECK-SAME: DISPFlagDefinition
+; CHECK: !DILocation(line: 8, column: 2
