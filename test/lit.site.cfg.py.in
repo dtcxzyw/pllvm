@@ -17,5 +17,6 @@ config.pllvm_qemu_aarch64 = "@PLLVM_QEMU_AARCH64@"
 config.pllvm_aarch64_sysroot = "@PLLVM_AARCH64_SYSROOT@"
 config.pllvm_aarch64_gcc = "@PLLVM_AARCH64_GCC@"
 config.pllvm_qemu_riscv64 = "@PLLVM_QEMU_RISCV64@"
+config.pllvm_riscv64_gcc = "@PLLVM_RISCV64_GCC@"
 config.pllvm_riscv64_sysroot = "@PLLVM_RISCV64_SYSROOT@"
 lit_config.load_config(config, "@PLLVM_SOURCE_DIR@/test/lit.cfg.py")

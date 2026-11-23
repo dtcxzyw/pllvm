@@ -38,3 +38,6 @@ if config.pllvm_qemu_riscv64 and os.path.isdir(config.pllvm_riscv64_sysroot):
     config.available_features.add("riscv64-qemu")
     config.substitutions.append(("%qemu-riscv64", config.pllvm_qemu_riscv64))
     config.substitutions.append(("%riscv64-sysroot", config.pllvm_riscv64_sysroot))
+if config.pllvm_riscv64_gcc and os.path.exists(config.pllvm_riscv64_gcc):
+    config.available_features.add("riscv64-link")
+    config.substitutions.append(("%riscv64-gcc", config.pllvm_riscv64_gcc))

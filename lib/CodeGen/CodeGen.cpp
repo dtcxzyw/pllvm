@@ -201,14 +201,19 @@ createTargetMachine(const TargetSettings &settings,
     targetOptions.MCOptions.SplitDwarfFile = settings.SplitDwarfFile;
 
   std::string cpu = settings.CPU;
-  if (cpu.empty())
+  if (cpu.empty() && triple.getArch() == llvm::Triple::x86)
     cpu = "generic";
   std::string tuneCPU = settings.TuneCPU;
   if (tuneCPU.empty())
     tuneCPU = cpu;
 
+  std::string features = settings.Features;
+  if (features.empty() && triple.getArch() == llvm::Triple::riscv64 &&
+      triple.isOSLinux())
+    features = "+m,+a,+f,+d";
+
   auto machine = std::unique_ptr<llvm::TargetMachine>(
-      target->createTargetMachine(triple, cpu, settings.Features, targetOptions,
+      target->createTargetMachine(triple, cpu, features, targetOptions,
                                   std::nullopt, std::nullopt, level));
   if (!machine)
     return makeError("cannot create target machine for '" +

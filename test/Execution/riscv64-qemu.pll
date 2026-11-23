@@ -1,0 +1,16 @@
+; REQUIRES: riscv64-qemu, riscv64-link
+; RUN: %pllvm --target riscv64-unknown-linux-gnu --emit-obj %s -o %t.o
+; RUN: %riscv64-gcc %t.o -no-pie -o %t
+; RUN: %qemu-riscv64 -L %riscv64-sysroot %t | %FileCheck %s
+; CHECK: riscv64 ok
+
+declare i32 @puts(ptr)
+
+@msg = constant [11 x i8] c"riscv64 ok\00"
+
+define i32 @main() {
+entry:
+  %p = getelementptr [11 x i8], ptr @msg, i64 0, i64 0
+  %r = call i32 @puts(ptr %p)
+  ret i32 0
+}
