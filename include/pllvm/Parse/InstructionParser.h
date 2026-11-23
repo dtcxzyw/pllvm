@@ -16,6 +16,36 @@
 
 namespace pllvm {
 
+/// One parsed instruction. The opcode grammar fills this record; Sema lowers it
+/// into SemIR. Operands are already resolved handles, but the record owns no
+/// SemIR storage and can be inspected independently.
+struct InstructionBundle {
+  semir::NameId Tag;
+  llvm::SmallVector<semir::ValueId, 0> Inputs;
+};
+
+struct InstructionEmission {
+  semir::Opcode Kind = semir::Opcode::Unreachable;
+  semir::TypeId Type;
+  semir::BlockId Block;
+  NodeId ParseNode;
+  TokenIndex Location;
+  std::string ResultName;
+  llvm::SmallVector<semir::ValueId, 0> Operands;
+  llvm::SmallVector<semir::MetadataAttachment, 0> Metadata;
+  llvm::SmallVector<InstructionBundle, 0> Bundles;
+  llvm::SmallVector<semir::AttributeId, 0> Attributes;
+  llvm::SmallVector<uint32_t, 0> Indices;
+  uint16_t Flags = 0;
+  uint16_t FastMathFlags = 0;
+  uint16_t Predicate = 0;
+  uint16_t CallingConv = 0;
+  uint32_t Alignment = 0;
+  uint32_t Extra0 = 0;
+  uint32_t Extra1 = 0;
+  uint32_t Extra2 = 0;
+};
+
 /// Semantic services used by the opcode grammar.
 class InstructionParserHost {
 public:
@@ -53,13 +83,14 @@ public:
                                        TokenIndex location) = 0;
   virtual llvm::StringRef functionTargetCPU() = 0;
   virtual llvm::StringRef functionTargetFeatures() = 0;
+  virtual semir::ValueId emitInstruction(const InstructionEmission &) = 0;
 };
 
 struct InstructionParserContext {
   semir::Module &Module;
   semir::Function &Function;
   const TokenizedBuffer &Tokens;
-  const ParseTree &Tree;
+  ParseTree &Tree;
   SourceManager &SourceManagerRef;
   InstructionParserHost &Host;
   llvm::StringMap<semir::ValueId> &NamedValues;
@@ -77,7 +108,11 @@ public:
   void parse(NodeId node, semir::BlockId block);
 
 private:
+  void parseBody(NodeId node, semir::BlockId block);
+  void flush();
   InstructionParserContext &Context;
+  InstructionEmission Emission;
+  bool HasEmission = false;
 };
 
 } // namespace pllvm

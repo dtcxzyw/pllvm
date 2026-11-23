@@ -643,6 +643,95 @@ struct Sema::Impl : codegen::CImportHooks,
     return ActiveFunctionInfo ? getFunctionTargetFeatures(*ActiveFunctionInfo)
                               : llvm::StringRef();
   }
+  semir::ValueId emitInstruction(const InstructionEmission &emission) override {
+    ParseTree &tree = this->syntax().Tree;
+    TokenIndex location = emission.Location;
+    uint32_t firstChild = static_cast<uint32_t>(tree.size());
+    if (emission.Type.isValid())
+      (void)tree.addNode(NodeKind::Type, location, location,
+                         static_cast<uint32_t>(tree.size()));
+    for (semir::ValueId operand : emission.Operands) {
+      OperandRole role = OperandRole::Value;
+      if (operand.isValid()) {
+        const semir::Value &value = Module.Values.get(operand);
+        if (value.Kind == semir::ValueKind::BasicBlock)
+          role = OperandRole::Block;
+        else if (value.Kind == semir::ValueKind::Function)
+          role = OperandRole::Function;
+        else if (value.Kind == semir::ValueKind::Constant)
+          role = OperandRole::Constant;
+      }
+      NodeId operandNode = tree.addNode(NodeKind::Operand, location, location,
+                                        static_cast<uint32_t>(tree.size()));
+      tree.getNode(operandNode).Flags = static_cast<uint16_t>(role);
+    }
+    for (semir::AttributeId attribute : emission.Attributes) {
+      NodeId attributeNode =
+          tree.addNode(NodeKind::Attribute, location, location,
+                       static_cast<uint32_t>(tree.size()));
+      tree.getNode(attributeNode).Flags =
+          static_cast<uint16_t>(OperandRole::Attribute);
+      (void)attribute;
+    }
+    for (const semir::MetadataAttachment &attachment : emission.Metadata) {
+      NodeId metadataNode = tree.addNode(NodeKind::Metadata, location, location,
+                                         static_cast<uint32_t>(tree.size()));
+      tree.getNode(metadataNode).Flags =
+          static_cast<uint16_t>(OperandRole::Metadata);
+      (void)attachment;
+    }
+    for (const InstructionBundle &bundle : emission.Bundles) {
+      NodeId bundleNode =
+          tree.addNode(NodeKind::OperandBundle, location, location,
+                       static_cast<uint32_t>(tree.size()));
+      (void)bundleNode;
+      (void)bundle;
+    }
+    NodeId syntaxNode = tree.addNode(NodeKind::InstructionSyntax, location,
+                                     location, firstChild);
+    tree.getNode(syntaxNode).Flags = static_cast<uint16_t>(emission.Kind);
+
+    semir::InstId inst =
+        Module.Insts.add(emission.Kind, emission.Type, emission.Operands,
+                         syntaxNode, emission.Flags);
+    semir::InstExtra &extra = Module.Insts.getExtra(inst);
+    extra.FastMathFlags = emission.FastMathFlags;
+    extra.Predicate = emission.Predicate;
+    extra.CallingConv = emission.CallingConv;
+    extra.Alignment = emission.Alignment;
+    extra.Extra0 = emission.Extra0;
+    extra.Extra1 = emission.Extra1;
+    extra.Extra2 = emission.Extra2;
+    if (!emission.Indices.empty())
+      Module.Insts.setIndices(inst, emission.Indices);
+    for (const InstructionBundle &bundle : emission.Bundles)
+      Module.Insts.addOperandBundle(inst, bundle.Tag, bundle.Inputs);
+    for (semir::AttributeId attribute : emission.Attributes)
+      Module.Insts.addAttribute(inst, attribute);
+    for (const semir::MetadataAttachment &attachment : emission.Metadata)
+      Module.Insts.addMetadataAttachment(inst, attachment);
+    if (emission.Location.isValid()) {
+      SourceLocation sourceLocation =
+          this->syntax().Tokens.getLocation(emission.Location);
+      LineCol lineCol = SourceManagerRef.getLineCol(sourceLocation);
+      Module.InstDebugLocs.resize(Module.Insts.size());
+      Module.InstDebugLocs[inst.getRawEncoding()] = {lineCol.line,
+                                                     lineCol.column};
+    }
+    Module.Blocks.addInstruction(emission.Block, inst);
+    if (emission.Type.isValid() &&
+        Module.Types.get(emission.Type).Kind != semir::TypeKind::Void) {
+      semir::ValueId value = Module.Values.add(
+          semir::ValueKind::Instruction, emission.Type, inst.getRawEncoding());
+      if (!emission.ResultName.empty())
+        NamedValues[emission.ResultName] = value;
+      return value;
+    }
+    if (!emission.ResultName.empty())
+      error(DiagnosticID::err_invalid_instruction, emission.Location,
+            {"a void instruction cannot produce a value"});
+    return semir::ValueId();
+  }
 
   bool hasFunction(llvm::StringRef name) const override {
     return FunctionNames.count(name) != 0;

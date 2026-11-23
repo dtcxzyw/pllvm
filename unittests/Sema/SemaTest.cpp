@@ -75,6 +75,44 @@ entry:
   EXPECT_TRUE(foundStruct);
 }
 
+TEST(Sema, InstructionsCarryRoleTaggedSyntaxNodes) {
+  SemaResult result(R"(define i32 @add(i32 %a, i32 %b) {
+entry:
+  %sum = add i32 %a, %b
+  call void @use(i32 %sum)
+  ret i32 %sum
+}
+declare void @use(i32)
+)");
+  if (!result.module)
+    result.diagnostics.print(llvm::errs());
+  ASSERT_TRUE(result.module.has_value());
+  const semir::Module &module = *result.module;
+  ASSERT_EQ(module.Functions.size(), 2u);
+  semir::BlockId block = module.Functions[0].Blocks[0];
+  ASSERT_GE(module.Blocks.get(block).Insts.size(), 2u);
+  bool sawValueOperand = false;
+  bool sawTypeOperand = false;
+  for (semir::InstId inst : module.Blocks.get(block).Insts) {
+    NodeId syntax = module.Insts.getParseNode(inst);
+    ASSERT_TRUE(syntax.isValid());
+    EXPECT_EQ(result.parsed.Tree.getNodeKind(syntax),
+              NodeKind::InstructionSyntax);
+    EXPECT_EQ(result.parsed.Tree.getNode(syntax).Flags,
+              static_cast<uint16_t>(module.Insts.get(inst).Kind));
+    for (NodeId child : result.parsed.Tree.children(syntax)) {
+      if (result.parsed.Tree.getNodeKind(child) == NodeKind::Type)
+        sawTypeOperand = true;
+      if (result.parsed.Tree.getNodeKind(child) == NodeKind::Operand &&
+          result.parsed.Tree.getNode(child).Flags ==
+              static_cast<uint16_t>(OperandRole::Value))
+        sawValueOperand = true;
+    }
+  }
+  EXPECT_TRUE(sawValueOperand);
+  EXPECT_TRUE(sawTypeOperand);
+}
+
 TEST(Sema, DeclarationsAndForwardCalls) {
   SemaResult result(R"(declare i32 @helper(i32)
 define i32 @caller(i32 %x) {

@@ -32,6 +32,7 @@ enum class NodeKind : uint16_t {
   Definition,
   BasicBlock,
   Instruction,
+  InstructionSyntax,
   Terminator,
 
   MetaImport,
@@ -121,6 +122,17 @@ enum class TypeNodeKind : uint16_t {
   Struct,
   Function,
   TargetExt,
+};
+
+/// Role of one lowered instruction operand in an InstructionSyntax subtree.
+enum class OperandRole : uint16_t {
+  Value = 1,
+  Block = 2,
+  Function = 3,
+  Type = 4,
+  Constant = 5,
+  Attribute = 6,
+  Metadata = 7,
 };
 
 /// A postorder parse-tree node. Children immediately precede their parent and

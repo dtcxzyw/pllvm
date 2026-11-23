@@ -378,6 +378,22 @@ static unsigned getPredicate(llvm::StringRef name) {
 }
 
 void InstructionParser::parse(NodeId node, semir::BlockId block) {
+  Emission = InstructionEmission();
+  HasEmission = false;
+  parseBody(node, block);
+  flush();
+}
+
+void InstructionParser::flush() {
+  if (!HasEmission)
+    return;
+  HasEmission = false;
+  InstructionEmission emission = std::move(Emission);
+  Emission = InstructionEmission();
+  Context.Host.emitInstruction(emission);
+}
+
+void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
   Cursor cursor(Context.Tokens, Context.Tree.getTokenIndex(node),
                 Context.Tree.getEndTokenIndex(node));
   auto parseSyncScope = [&](Cursor &cursor) -> uint32_t {
@@ -610,7 +626,7 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
 
   auto add = [&](semir::Opcode kind, semir::TypeId type,
                  llvm::ArrayRef<semir::ValueId> operands, uint16_t flags = 0,
-                 uint16_t extraFlags = 0) {
+                 uint16_t extraFlags = 0) -> InstructionEmission & {
     uint16_t effectiveFastMath = fastMath;
     bool explicitFastMath = hasFastMath;
     if (!explicitFastMath && inheritFastMath) {
@@ -626,10 +642,17 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
     }
     if (explicitFastMath)
       flags |= FlagExplicitFastMath;
-    semir::InstId inst =
-        Context.Module.Insts.add(kind, type, operands, node, flags);
-    Context.Module.Insts.getExtra(inst).FastMathFlags =
-        effectiveFastMath | extraFlags;
+    Emission = InstructionEmission();
+    Emission.Kind = kind;
+    Emission.Type = type;
+    Emission.Block = block;
+    Emission.ParseNode = node;
+    Emission.Location = Context.Tree.getTokenIndex(node);
+    Emission.ResultName = resultName;
+    Emission.Flags = flags;
+    Emission.FastMathFlags = effectiveFastMath | extraFlags;
+    Emission.Operands.append(operands.begin(), operands.end());
+    HasEmission = true;
     if (node.isValid()) {
       uint32_t endToken = Context.Tree.getEndTokenIndex(node).getRawEncoding();
       for (uint32_t i = cursor.getIndex().getRawEncoding(); i + 1 <= endToken;
@@ -651,35 +674,13 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
               {"function-local value in metadata attachment"});
           break;
         }
-        Context.Module.Insts.addMetadataAttachment(
-            inst, {metadata, Context.Module.Names.add(kindName)});
+        Emission.Metadata.push_back(
+            {metadata, Context.Module.Names.add(kindName)});
         uint32_t consumed = metadataCursor.getIndex().getRawEncoding();
         i = consumed == 0 ? i : consumed - 1;
       }
     }
-    if (node.isValid()) {
-      SourceLocation sourceLocation =
-          Context.Tokens.getLocation(Context.Tree.getTokenIndex(node));
-      LineCol lineCol = Context.SourceManagerRef.getLineCol(sourceLocation);
-      Context.Module.InstDebugLocs.resize(Context.Module.Insts.size());
-      Context.Module.InstDebugLocs[inst.getRawEncoding()] = {lineCol.line,
-                                                             lineCol.column};
-    }
-    Context.Module.Blocks.addInstruction(block, inst);
-    if (type.isValid() &&
-        Context.Module.Types.get(type).Kind != semir::TypeKind::Void) {
-      semir::ValueId value = Context.Module.Values.add(
-          semir::ValueKind::Instruction, type, inst.getRawEncoding());
-      if (!resultName.empty())
-        Context.NamedValues[resultName] = value;
-      return std::make_pair(inst, value);
-    }
-    if (!resultName.empty() &&
-        Context.Module.Types.get(type).Kind == semir::TypeKind::Void)
-      Context.Host.reportError(DiagnosticID::err_invalid_instruction,
-                               Context.Tree.getTokenIndex(node),
-                               {"a void instruction cannot produce a value"});
-    return std::make_pair(inst, semir::ValueId());
+    return Emission;
   };
 
   if (opcodeName == "ret") {
@@ -712,10 +713,9 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
       operands.push_back(
           parseInstructionValue(Context.Module.LabelType, cursor));
     }
-    auto [inst, value] =
+    InstructionEmission &inst =
         add(semir::Opcode::Br, Context.Module.VoidType, operands);
-    Context.Module.Insts.getExtra(inst).Extra0 = conditional ? 1 : 0;
-    (void)value;
+    inst.Extra0 = conditional ? 1 : 0;
     return;
   }
   if (opcodeName == "switch") {
@@ -738,10 +738,9 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
       }
       cursor.consume(TokenKind::RBracket);
     }
-    auto [inst, value] =
+    InstructionEmission &inst =
         add(semir::Opcode::Switch, Context.Module.VoidType, operands);
-    Context.Module.Insts.getExtra(inst).Extra0 = caseCount;
-    (void)value;
+    inst.Extra0 = caseCount;
     return;
   }
   if (opcodeName == "unreachable") {
@@ -808,12 +807,11 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
     if (hasUnwind)
       operands.push_back(
           parseInstructionValue(Context.Module.LabelType, cursor));
-    auto added =
+    InstructionEmission &added =
         add(semir::Opcode::CatchSwitch, Context.Module.TokenType, operands);
-    semir::InstExtra &extra = Context.Module.Insts.getExtra(added.first);
-    extra.Extra0 = hasParent ? 1 : 0;
-    extra.Extra1 = handlers;
-    extra.Extra2 = hasUnwind ? 1 : 0;
+    added.Extra0 = hasParent ? 1 : 0;
+    added.Extra1 = handlers;
+    added.Extra2 = hasUnwind ? 1 : 0;
     return;
   }
   if (opcodeName == "catchpad" || opcodeName == "cleanuppad") {
@@ -836,10 +834,11 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
       }
       cursor.consume(TokenKind::RBracket);
     }
-    auto added = add(opcodeName == "catchpad" ? semir::Opcode::CatchPad
-                                              : semir::Opcode::CleanupPad,
-                     Context.Module.TokenType, operands);
-    Context.Module.Insts.getExtra(added.first).Extra0 = hasParent ? 1 : 0;
+    InstructionEmission &added =
+        add(opcodeName == "catchpad" ? semir::Opcode::CatchPad
+                                     : semir::Opcode::CleanupPad,
+            Context.Module.TokenType, operands);
+    added.Extra0 = hasParent ? 1 : 0;
     return;
   }
   if (opcodeName == "catchret") {
@@ -869,7 +868,7 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
           parseInstructionValue(Context.Module.LabelType, cursor));
     auto added =
         add(semir::Opcode::CleanupRet, Context.Module.VoidType, operands);
-    Context.Module.Insts.getExtra(added.first).Extra0 = hasUnwind ? 1 : 0;
+    added.Extra0 = hasUnwind ? 1 : 0;
     return;
   }
 
@@ -886,8 +885,8 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
       cleanup = true;
       cursor.advance();
     }
-    auto added = add(semir::Opcode::LandingPad, type, {});
-    Context.Module.Insts.getExtra(added.first).Extra0 = cleanup ? 1 : 0;
+    InstructionEmission &added = add(semir::Opcode::LandingPad, type, {});
+    added.Extra0 = cleanup ? 1 : 0;
     return;
   }
   if (opcodeName == "icmp" || opcodeName == "fcmp") {
@@ -906,12 +905,10 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
     cursor.consume(TokenKind::Comma);
     semir::ValueId rhs = parseInstructionValue(operandType, cursor);
     semir::TypeId resultType = Context.Module.Types.addInteger(1);
-    auto [inst, value] =
+    InstructionEmission &inst =
         add(opcodeName == "icmp" ? semir::Opcode::ICmp : semir::Opcode::FCmp,
             resultType, {lhs, rhs}, flags);
-    Context.Module.Insts.getExtra(inst).Predicate =
-        static_cast<uint16_t>(getPredicate(predicateName));
-    (void)value;
+    inst.Predicate = static_cast<uint16_t>(getPredicate(predicateName));
     return;
   }
 
@@ -938,18 +935,19 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
       }
     }
     semir::TypeId pointer = Context.Module.Types.addPointer(allocatedType, 0);
-    auto [inst, value] = add(semir::Opcode::Alloca, pointer, operands, flags);
-    Context.Module.Insts.getExtra(inst).Extra0 = allocatedType.getRawEncoding();
-    Context.Module.Insts.getExtra(inst).Alignment = extraAlignment;
-    (void)value;
+    InstructionEmission &inst =
+        add(semir::Opcode::Alloca, pointer, operands, flags);
+    inst.Extra0 = allocatedType.getRawEncoding();
+    inst.Alignment = extraAlignment;
     return;
   }
   if (opcodeName == "fence") {
     uint32_t scope = parseSyncScope(cursor);
     uint16_t ordering = parseAtomicOrdering(cursor);
-    auto added = add(semir::Opcode::Fence, Context.Module.VoidType, {});
-    Context.Module.Insts.getExtra(added.first).Predicate = ordering;
-    Context.Module.Insts.getExtra(added.first).Extra1 = scope;
+    InstructionEmission &added =
+        add(semir::Opcode::Fence, Context.Module.VoidType, {});
+    added.Predicate = ordering;
+    added.Extra1 = scope;
     return;
   }
   if (opcodeName == "atomicrmw") {
@@ -972,13 +970,12 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
         cursor.advance();
       }
     }
-    auto added = add(semir::Opcode::AtomicRMW, value.first,
-                     {pointer, value.second}, flags);
-    semir::InstExtra &extra = Context.Module.Insts.getExtra(added.first);
-    extra.Extra0 = operation;
-    extra.Predicate = ordering;
-    extra.Extra1 = scope;
-    extra.Alignment = alignment;
+    InstructionEmission &added = add(semir::Opcode::AtomicRMW, value.first,
+                                     {pointer, value.second}, flags);
+    added.Extra0 = operation;
+    added.Predicate = ordering;
+    added.Extra1 = scope;
+    added.Alignment = alignment;
     return;
   }
   if (opcodeName == "cmpxchg") {
@@ -1016,14 +1013,14 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
         semir::NameId());
     if (weak)
       flags |= 1 << 9;
-    auto added = add(semir::Opcode::CmpXchg, resultType,
-                     {pointer, compare.second, replacement.second}, flags);
-    semir::InstExtra &extra = Context.Module.Insts.getExtra(added.first);
-    extra.Predicate = success;
-    extra.Extra0 = failure;
-    extra.Extra1 = weak ? 1 : 0;
-    extra.Extra2 = scope;
-    extra.Alignment = alignment;
+    InstructionEmission &added =
+        add(semir::Opcode::CmpXchg, resultType,
+            {pointer, compare.second, replacement.second}, flags);
+    added.Predicate = success;
+    added.Extra0 = failure;
+    added.Extra1 = weak ? 1 : 0;
+    added.Extra2 = scope;
+    added.Alignment = alignment;
     return;
   }
 
@@ -1053,11 +1050,11 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
         break;
       }
     }
-    auto [inst, value] = add(semir::Opcode::Load, resultType, {pointer}, flags);
-    Context.Module.Insts.getExtra(inst).Alignment = alignment;
-    Context.Module.Insts.getExtra(inst).Predicate = ordering;
-    Context.Module.Insts.getExtra(inst).Extra1 = scope;
-    (void)value;
+    InstructionEmission &inst =
+        add(semir::Opcode::Load, resultType, {pointer}, flags);
+    inst.Alignment = alignment;
+    inst.Predicate = ordering;
+    inst.Extra1 = scope;
     return;
   }
   if (opcodeName == "store") {
@@ -1086,12 +1083,12 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
         break;
       }
     }
-    auto [inst, value] = add(semir::Opcode::Store, Context.Module.VoidType,
-                             {typed.second, pointer}, flags);
-    Context.Module.Insts.getExtra(inst).Alignment = alignment;
-    Context.Module.Insts.getExtra(inst).Predicate = ordering;
-    Context.Module.Insts.getExtra(inst).Extra1 = scope;
-    (void)value;
+    InstructionEmission &inst =
+        add(semir::Opcode::Store, Context.Module.VoidType,
+            {typed.second, pointer}, flags);
+    inst.Alignment = alignment;
+    inst.Predicate = ordering;
+    inst.Extra1 = scope;
     return;
   }
   if (opcodeName == "getelementptr") {
@@ -1106,10 +1103,9 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
       operands.push_back(parseInstructionValue(indexType, cursor));
     }
     semir::TypeId resultType = Context.Module.Types.addPointer(sourceType, 0);
-    auto [inst, value] =
+    InstructionEmission &inst =
         add(semir::Opcode::GetElementPtr, resultType, operands, flags);
-    Context.Module.Insts.getExtra(inst).Extra0 = sourceType.getRawEncoding();
-    (void)value;
+    inst.Extra0 = sourceType.getRawEncoding();
     return;
   }
 
@@ -1356,12 +1352,9 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
       if (!cursor.consume(TokenKind::Comma))
         break;
     }
-    semir::InstId inst;
-    semir::ValueId value;
+    InstructionEmission *inst = nullptr;
     if (opcodeName == "call") {
-      auto added = add(semir::Opcode::Call, returnType, operands);
-      inst = added.first;
-      value = added.second;
+      inst = &add(semir::Opcode::Call, returnType, operands);
     } else if (opcodeName == "invoke") {
       cursor.consumeKeyword("to");
       cursor.consumeKeyword("label");
@@ -1371,9 +1364,7 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
       cursor.consumeKeyword("label");
       operands.push_back(
           parseInstructionValue(Context.Module.LabelType, cursor));
-      auto added = add(semir::Opcode::Invoke, returnType, operands);
-      inst = added.first;
-      value = added.second;
+      inst = &add(semir::Opcode::Invoke, returnType, operands);
     } else {
       cursor.consumeKeyword("to");
       if (cursor.atKeyword("label"))
@@ -1391,15 +1382,13 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
         }
         cursor.consume(TokenKind::RBracket);
       }
-      auto added = add(semir::Opcode::CallBr, returnType, operands);
-      inst = added.first;
-      value = added.second;
+      inst = &add(semir::Opcode::CallBr, returnType, operands);
     }
     for (auto &bundle : bundles)
-      Context.Module.Insts.addOperandBundle(inst, bundle.first, bundle.second);
-    Context.Module.Insts.getExtra(inst).Extra0 = calleeType.getRawEncoding();
-    Context.Module.Insts.getExtra(inst).Extra1 = argumentCount;
-    Context.Module.Insts.getExtra(inst).CallingConv = callingConv;
+      inst->Bundles.push_back({bundle.first, std::move(bundle.second)});
+    inst->Extra0 = calleeType.getRawEncoding();
+    inst->Extra1 = argumentCount;
+    inst->CallingConv = callingConv;
     // Call-site attributes.
     while (!cursor.atEnd()) {
       if (cursor.at(TokenKind::Hash) || cursor.at(TokenKind::String) ||
@@ -1408,7 +1397,7 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
         llvm::SmallVector<semir::AttributeId, 0> callAttributes;
         parseInstructionAttributes(cursor, callAttributes, false);
         for (semir::AttributeId attribute : callAttributes)
-          Context.Module.Insts.addAttribute(inst, attribute);
+          inst->Attributes.push_back(attribute);
         break;
       }
       if (cursor.atKeyword("!dbg")) {
@@ -1417,7 +1406,6 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
       }
       cursor.advance();
     }
-    (void)value;
     return;
   }
 
@@ -1542,11 +1530,10 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
         resultType = semir::TypeId(type.Data0);
       }
     }
-    auto [inst, value] = add(semir::Opcode::ExtractValue, resultType, operands);
-    Context.Module.Insts.setIndices(inst, indices);
-    Context.Module.Insts.getExtra(inst).Extra0 =
-        indices.empty() ? 0 : indices[0];
-    (void)value;
+    InstructionEmission &inst =
+        add(semir::Opcode::ExtractValue, resultType, operands);
+    inst.Indices.append(indices.begin(), indices.end());
+    inst.Extra0 = indices.empty() ? 0 : indices[0];
     return;
   }
   if (opcodeName == "insertvalue") {
@@ -1562,12 +1549,10 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
       indices.push_back(static_cast<unsigned>(index));
       cursor.advance();
     }
-    auto [inst, value] =
+    InstructionEmission &inst =
         add(semir::Opcode::InsertValue, aggregate.first, operands);
-    Context.Module.Insts.setIndices(inst, indices);
-    Context.Module.Insts.getExtra(inst).Extra0 =
-        indices.empty() ? 0 : indices[0];
-    (void)value;
+    inst.Indices.append(indices.begin(), indices.end());
+    inst.Extra0 = indices.empty() ? 0 : indices[0];
     return;
   }
 
