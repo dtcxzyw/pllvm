@@ -418,3 +418,30 @@ def test_git_cache_supports_offline_vendoring(tmp_path, monkeypatch):
     shutil.rmtree(root / "vendor")
     resolved = cli.ensure_git_dependency("cached", spec, root, True)
     assert resolved.exists()
+
+
+def test_lockfile_records_transitive_dependencies(tmp_path):
+    import tomlkit
+
+    leaf = tmp_path / "leaf"
+    middle = tmp_path / "middle"
+    app = tmp_path / "app"
+    for root, name in ((leaf, "leaf"), (middle, "middle"), (app, "app")):
+        root.mkdir()
+    (leaf / "pllvm.toml").write_text(
+        "[package]\nname = \"leaf\"\nversion = \"0.1.0\"\n"
+    )
+    (middle / "pllvm.toml").write_text(
+        "[package]\nname = \"middle\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nleaf = { path = \"../leaf\" }\n"
+    )
+    manifest = app / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nmiddle = { path = \"../middle\" }\n"
+    )
+    cli.write_lockfile(app, cli.load_manifest(manifest), offline=True)
+    lock = tomlkit.parse((app / "pllvm.lock").read_text())
+    entries = {str(entry["name"]): entry for entry in lock["package"]}
+    assert entries["middle"]["dependencies"] == ["leaf"]
+    assert entries["leaf"]["source"] == "path"

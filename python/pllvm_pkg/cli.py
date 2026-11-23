@@ -193,42 +193,99 @@ def write_lockfile(root: Path, document: tomlkit.TOMLDocument,
     old_commits = load_lock_commits(root)
     lock = tomlkit.document()
     packages = tomlkit.array()
+    seen: dict[str, Path] = {}
+
+    def source_entry(name: str, spec, owner_root: Path) -> tuple[dict, Path | None]:
+        entry = {
+            "name": name,
+            "source": "version",
+            "dependencies": [],
+        }
+        package_root = None
+        if isinstance(spec, dict) and "path" in spec and "git" not in spec:
+            entry["source"] = "path"
+            entry["path"] = str(spec["path"])
+            package_root = (owner_root / str(spec["path"])).resolve()
+        elif isinstance(spec, dict) and "git" in spec:
+            entry["source"] = "git"
+            entry["git"] = str(spec["git"])
+            for key in ("rev", "tag", "branch"):
+                if key in spec:
+                    entry[key] = str(spec[key])
+            refresh_this = refresh and (
+                not update_name or name == update_name)
+            commit = None if refresh_this else old_commits.get(name)
+            if commit is None:
+                if offline:
+                    raise SystemExit(
+                        f"pllvm: no pinned commit for '{name}' in "
+                        f"{LOCKFILE} and --offline is set"
+                    )
+                commit = git_revision(
+                    str(spec["git"]), spec.get("rev") or spec.get("tag")
+                    or spec.get("branch")
+                )
+            entry["commit"] = commit
+            package_root = owner_root / "vendor" / name
+            if spec.get("path"):
+                package_root = package_root / str(spec["path"])
+        else:
+            entry["version"] = str(spec)
+        return entry, package_root
+
+    def manifest_dependencies(package_root: Path | None) -> tuple[dict, list[str]]:
+        if package_root is None:
+            return {}, []
+        manifest_path = package_root / MANIFEST
+        if not manifest_path.exists():
+            return {}, []
+        dependency_document = load_manifest(manifest_path)
+        nested = dependency_document.get("dependencies", {})
+        if not isinstance(nested, dict):
+            nested = {}
+        return nested, [str(name) for name in nested]
+
+    def add_transitive(package_root: Path, dep_document, stack: tuple[Path, ...]):
+        nested, names = manifest_dependencies(package_root)
+        for name, spec in nested.items():
+            actual = str(spec.get("package", name)) if isinstance(spec, dict) else name
+            if actual in seen:
+                continue
+            entry, root_path = source_entry(actual, spec, package_root)
+            entry["package"] = actual
+            child_root = root_path
+            _, child_names = manifest_dependencies(child_root)
+            entry["dependencies"] = child_names
+            packages.append(_to_toml(entry))
+            if child_root is not None and child_root not in stack:
+                seen[actual] = child_root
+                child_manifest = child_root / MANIFEST
+                if child_manifest.exists():
+                    add_transitive(child_root, load_manifest(child_manifest),
+                                   stack + (child_root,))
+
     if isinstance(dependencies, dict):
         for name, spec in dependencies.items():
-            entry = tomlkit.inline_table()
-            entry["name"] = str(name)
-            if isinstance(spec, dict) and "path" in spec and "git" not in spec:
-                entry["source"] = "path"
-                entry["path"] = str(spec["path"])
-            elif isinstance(spec, dict) and "git" in spec:
-                entry["source"] = "git"
-                entry["git"] = str(spec["git"])
-                for key in ("rev", "tag", "branch"):
-                    if key in spec:
-                        entry[key] = str(spec[key])
-                refresh_this = refresh and (
-                    not update_name or str(name) == update_name)
-                commit = None if refresh_this else old_commits.get(str(name))
-                if commit is None:
-                    if offline:
-                        raise SystemExit(
-                            f"pllvm: no pinned commit for '{name}' in "
-                            f"{LOCKFILE} and --offline is set"
-                        )
-                    commit = git_revision(
-                        str(spec["git"]), spec.get("rev") or spec.get("tag")
-                        or spec.get("branch")
-                    )
-                entry["commit"] = commit
-            else:
-                entry["source"] = "version"
-                entry["version"] = str(spec)
-            entry["dependencies"] = []
-            packages.append(entry)
+            entry, package_root = source_entry(str(name), spec, root)
+            nested, names = manifest_dependencies(package_root)
+            entry["dependencies"] = names
+            packages.append(_to_toml(entry))
+            if package_root is not None:
+                seen[str(name)] = package_root
+                manifest_path = package_root / MANIFEST
+                if manifest_path.exists():
+                    add_transitive(package_root, load_manifest(manifest_path),
+                                   (root, package_root))
     lock["version"] = 1
     lock["package"] = packages
     (root / LOCKFILE).write_text(tomlkit.dumps(lock))
 
+
+def _to_toml(entry: dict):
+    table = tomlkit.inline_table()
+    for key, value in entry.items():
+        table[key] = value
+    return table
 
 def git_revision(url: str, reference: str | None) -> str:
     ref = reference or "HEAD"
