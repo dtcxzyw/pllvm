@@ -1040,6 +1040,8 @@ def _build_package(args: argparse.Namespace, state: BuildState,
             if len(generated) != 1:
                 return 1, None, None
             header = generated[0]
+        if not output.exists():
+            return 1, None, None
         artifact.mkdir(parents=True, exist_ok=True)
         shutil.copy2(output, artifact / "output")
         if header.exists():
