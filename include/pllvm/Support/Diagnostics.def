@@ -45,6 +45,7 @@ PLLVM_DIAG(err_template_recursion_limit, Error,
            "template instantiation depth exceeds {0}")
 PLLVM_DIAG(err_macro_invalid, Error, "invalid macro usage: {0}")
 PLLVM_DIAG(err_import_not_found, Error, "cannot resolve module '{0}'")
+PLLVM_DIAG(err_unknown_libc_area, Error, "unknown pllvm.libc area '{0}'")
 PLLVM_DIAG(err_import_cycle, Error, "cyclic import involving module '{0}'")
 PLLVM_DIAG(err_duplicate_import, Error, "duplicate import of '{0}'")
 PLLVM_DIAG(err_invalid_module_path, Error, "invalid module path '{0}'")

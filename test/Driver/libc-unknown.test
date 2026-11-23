@@ -1,0 +1,9 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: unknown pllvm.libc area 'pllvm.libc.bogus'
+
+import pllvm.libc.bogus
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

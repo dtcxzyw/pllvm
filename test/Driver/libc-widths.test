@@ -1,0 +1,18 @@
+; RUN: %pllvm --target i686-pc-linux-gnu --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK-DAG: declare ptr @malloc(i32)
+; CHECK-DAG: declare ptr @memmove(ptr, ptr, i32)
+; CHECK-DAG: declare i32 @fread(ptr, i32, i32, ptr)
+; CHECK-DAG: declare i32 @read(i32, ptr, i32)
+; CHECK-DAG: declare i32 @clock()
+
+import pllvm.libc.string
+import pllvm.libc.stdlib
+import pllvm.libc.stdio
+import pllvm.libc.time
+import pllvm.libc.posix
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

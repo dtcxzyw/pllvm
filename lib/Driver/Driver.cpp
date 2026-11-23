@@ -799,8 +799,13 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     file =
         SourceManagerRef.addBuffer("pllvm.meta", meta::getMetaPackageSource());
   } else if (builtinLibc) {
-    file =
-        SourceManagerRef.addBuffer(canonical, libc::getLibcPackageSource(path));
+    llvm::StringRef source = libc::getLibcPackageSource(path);
+    if (source.empty()) {
+      Diagnostics.report(DiagnosticID::err_unknown_libc_area, SourceLocation(),
+                         {path.str()});
+      return nullptr;
+    }
+    file = SourceManagerRef.addBuffer(canonical, source);
   } else {
     auto fileOrErr = SourceManagerRef.addFile(canonical);
     if (!fileOrErr) {
