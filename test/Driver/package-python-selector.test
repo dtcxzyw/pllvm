@@ -1,0 +1,7 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: printf 'import sys\nfrom pathlib import Path\ndef build(ctx):\n    Path(ctx.out_dir, "python.txt").write_text(sys.executable)\n    ctx.default_build()\n' > %t/app/build.py
+; RUN: %python -c 'import sys; sys.stdout.write(sys.executable)' > %t.expected
+; RUN: cd %t/app && %pllvm build --python %python
+; RUN: diff %t.expected %t/app/build/dev/python.txt
+; RUN: cd %t/app && not %pllvm build --python /nonexistent/python 2>&1 | %FileCheck %s
+; CHECK: was not found

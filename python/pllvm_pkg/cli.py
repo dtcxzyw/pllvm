@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -710,19 +711,62 @@ class BuildContext:
         self.default_called = True
 
 
-def run_build_script(script: Path, context: BuildContext) -> None:
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("pllvm_user_build", script)
-    if spec is None or spec.loader is None:
-        raise SystemExit(f"pllvm: cannot load build script '{script}'")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    build_function = getattr(module, "build", None)
-    if build_function is None:
+def resolve_build_python(selected: str | None) -> str:
+    candidate = selected
+    if not candidate:
+        candidate = shutil.which("python3") or sys.executable
+    elif os.sep in candidate:
+        candidate = str(Path(candidate))
+    else:
+        found = shutil.which(candidate)
+        if not found:
+            raise SystemExit(
+                f"pllvm: Python interpreter '{selected}' was not found")
+        candidate = found
+    try:
+        probe = subprocess.run(
+            [candidate, "-c",
+             "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) "
+             "else 1)"],
+            capture_output=True)
+    except OSError:
         raise SystemExit(
-            f"pllvm: build script '{script}' does not define build(ctx)")
-    build_function(context)
+            f"pllvm: Python interpreter '{candidate}' was not found")
+    if probe.returncode != 0:
+        raise SystemExit(
+            f"pllvm: '{candidate}' is not Python 3.11 or newer")
+    return candidate
+
+
+def run_build_script(script: Path, context: BuildContext,
+                     python: str | None = None) -> None:
+    interpreter = resolve_build_python(python)
+    driver = Path(__file__).with_name("build_driver.py")
+    with tempfile.TemporaryDirectory(prefix="pllvm-build-") as directory:
+        context_path = Path(directory) / "context.json"
+        result_path = Path(directory) / "result.json"
+        context_path.write_text(json.dumps({
+            "root": str(context._root),
+            "package": context.package,
+            "profile": context.profile,
+            "target": context.target,
+            "out_dir": str(context.out_dir),
+            "cfgs": context.cfgs,
+            "env": context.env,
+            "flags": context._flags,
+            "compiler": compiler(),
+        }))
+        result = subprocess.run(
+            [interpreter, str(driver), str(script), str(context_path),
+             str(result_path)],
+            cwd=context._root, env=context.env)
+        if result.returncode != 0:
+            raise SystemExit(result.returncode)
+        data = json.loads(result_path.read_text())
+    context.cfgs[:] = [str(item) for item in data["cfgs"]]
+    context.extra_objects.extend(str(item) for item in data["extra_objects"])
+    context.extra_libs.extend(str(item) for item in data["extra_libs"])
+    context.default_called = bool(data["default_called"])
 
 
 class BuildState:
@@ -839,6 +883,7 @@ def _build_package(args: argparse.Namespace, state: BuildState,
                     target=getattr(args, "target", None),
                     offline=getattr(args, "offline", False),
                     jobs=getattr(args, "jobs", None),
+                    python=getattr(args, "python", None),
                     root=dependency_root,
                     build_stack=stack + (root,),
                     build_state=state,
@@ -949,7 +994,8 @@ def _build_package(args: argparse.Namespace, state: BuildState,
                 for key, value in profile_cfgs.items())
         context = BuildContext(root, package_name, profile, args.target,
                                output_dir, context_cfgs, environment, flags)
-        run_build_script(build_script, context)
+        run_build_script(build_script, context,
+                         getattr(args, "python", None))
         for cfg in context.cfgs:
             if cfg not in context_cfgs:
                 flags.extend(["--cfg", cfg])
@@ -1090,7 +1136,7 @@ def _build_package(args: argparse.Namespace, state: BuildState,
 def command_run(args: argparse.Namespace) -> int:
     build_args = argparse.Namespace(
         release=args.release, profile=args.profile, target=None,
-        offline=args.offline
+        offline=args.offline, python=getattr(args, "python", None)
     )
     manifest_path = find_manifest(Path.cwd())
     root = manifest_path.parent
@@ -1292,12 +1338,14 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--profile")
     build.add_argument("-j", "--jobs", type=int)
     build.add_argument("--target")
+    build.add_argument("--python")
     build.add_argument("--offline", action="store_true")
     build.set_defaults(func=command_build)
     run = subcommands.add_parser("run", help="build and run the package")
     run.add_argument("--release", action="store_true")
     run.add_argument("--profile")
     run.add_argument("--bin")
+    run.add_argument("--python")
     run.add_argument("--offline", action="store_true")
     run.add_argument("args", nargs=argparse.REMAINDER)
     run.set_defaults(func=command_run)

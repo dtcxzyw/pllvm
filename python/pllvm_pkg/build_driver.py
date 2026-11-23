@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Run a package build script under the selected Python interpreter.
+
+The driver is intentionally standalone: it only needs the standard library so
+that ``pllvm build --python <interpreter>`` can use an interpreter other than
+the one running the package tool.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+
+class BuildContext:
+    def __init__(self, data: dict) -> None:
+        self.api_version = 1
+        self.package = data["package"]
+        self.profile = data["profile"]
+        self.target = data["target"]
+        self.out_dir = Path(data["out_dir"])
+        self.cfgs = [str(item) for item in data["cfgs"]]
+        self.env = dict(data["env"])
+        self.extra_objects: list[str] = []
+        self.extra_libs: list[str] = []
+        self.default_called = False
+        self._root = Path(data["root"])
+        self._flags = [str(item) for item in data["flags"]]
+        self._compiler = data["compiler"]
+
+    def run(self, command: list[str], cwd: str | None = None,
+            env: dict[str, str] | None = None, check: bool = True) -> int:
+        merged_env = self.env
+        if env:
+            merged_env = dict(self.env)
+            merged_env.update(env)
+        directory = self._root if cwd is None else self._root / cwd
+        result = subprocess.run([str(item) for item in command],
+                                cwd=directory, env=merged_env)
+        if check and result.returncode != 0:
+            raise SystemExit(result.returncode)
+        return result.returncode
+
+    def compile(self, source: str, module: str | None = None,
+                out: str | None = None,
+                flags: list[str] | None = None) -> Path:
+        source_path = self._root / source
+        stem = source_path.stem
+        module_name = module or stem
+        if "." not in module_name:
+            module_name = f"{self.package}.{module_name}"
+        destination = Path(out) if out else self.out_dir / f"{stem}.o"
+        if not destination.is_absolute():
+            destination = self._root / destination
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        command = [self._compiler, str(source_path), "--module-path",
+                   module_name, "--emit-obj", "-o", str(destination),
+                   *self._flags]
+        if flags:
+            command.extend(flags)
+        for cfg in self.cfgs:
+            command.extend(["--cfg", cfg])
+        self.run(command)
+        self.extra_objects.append(str(destination))
+        return destination
+
+    def link(self, name: str, objects: list[str] | None = None,
+             libs: list[str] | None = None,
+             flags: list[str] | None = None) -> Path:
+        destination = self.out_dir / name
+        inputs = list(objects or [])
+        for index, item in enumerate(inputs):
+            path = Path(item)
+            if not path.is_absolute():
+                inputs[index] = str(self._root / path)
+        command = ["clang", *inputs, "-o", str(destination)]
+        for library in (libs or []):
+            command.append(f"-l{library}")
+        if flags:
+            command.extend(flags)
+        self.run(command)
+        return destination
+
+    def default_build(self) -> None:
+        self.default_called = True
+
+
+def main() -> int:
+    if len(sys.argv) != 4:
+        sys.stderr.write(
+            "usage: build_driver.py <script> <context.json> <result.json>\n")
+        return 2
+    script = Path(sys.argv[1])
+    context_path = Path(sys.argv[2])
+    result_path = Path(sys.argv[3])
+    data = json.loads(context_path.read_text())
+    context = BuildContext(data)
+    spec = importlib.util.spec_from_file_location("pllvm_user_build", script)
+    if spec is None or spec.loader is None:
+        sys.stderr.write(f"pllvm: cannot load build script '{script}'\n")
+        return 1
+    module = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(script.parent))
+    spec.loader.exec_module(module)
+    build_function = getattr(module, "build", None)
+    if build_function is None:
+        sys.stderr.write(
+            f"pllvm: build script '{script}' does not define build(ctx)\n")
+        return 1
+    build_function(context)
+    result_path.write_text(json.dumps({
+        "cfgs": context.cfgs,
+        "extra_objects": context.extra_objects,
+        "extra_libs": context.extra_libs,
+        "default_called": context.default_called,
+    }))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
