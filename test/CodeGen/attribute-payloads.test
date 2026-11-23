@@ -1,0 +1,29 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+; CHECK-DAG: declare void @no_memory(ptr) #{{[0-9]+}}
+; CHECK-DAG: attributes #{{[0-9]+}} = { memory(none) }
+; CHECK-DAG: attributes #{{[0-9]+}} = { memory(argmem: readwrite) }
+; CHECK-DAG: attributes #{{[0-9]+}} = { uwtable }
+; CHECK-DAG: define i32 @r(i32 range(i32 -10, 10) %x)
+; CHECK-DAG: call i32 @r(i32 range(i32 -5, 5) %x)
+
+declare void @no_memory(ptr) memory(none)
+declare void @arg_memory(ptr) memory(argmem: readwrite)
+
+define void @async() uwtable(async) {
+entry:
+  ret void
+}
+
+define i32 @r(i32 range(i32 -10, 10) %x) {
+entry:
+  %r = add i32 %x, 1
+  ret i32 %r
+}
+
+define i32 @caller(i32 %x) {
+entry:
+  %r = call i32 @r(i32 range(i32 -5, 5) %x) memory(none)
+  ret i32 %r
+}

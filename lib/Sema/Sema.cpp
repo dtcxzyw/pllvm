@@ -11195,11 +11195,22 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(Cursor &cursor) {
       attr.Text = Module.Names.add(payload);
     } else if (name == "uwtable") {
       attr.Kind = semir::AttributeKind::UWTable;
-      if (cursor.atKeyword("sync"))
+      if (cursor.atKeyword("sync")) {
         attr.Value = 1;
-      else if (cursor.atKeyword("async"))
+        cursor.advance();
+      } else if (cursor.atKeyword("async")) {
         attr.Value = 2;
-      while (!cursor.atEnd() && !cursor.at(TokenKind::RParen))
+        cursor.advance();
+      } else if (cursor.consume(TokenKind::LParen)) {
+        if (cursor.atKeyword("sync"))
+          attr.Value = 1;
+        else if (cursor.atKeyword("async"))
+          attr.Value = 2;
+        while (!cursor.atEnd() && !cursor.at(TokenKind::RParen))
+          cursor.advance();
+        cursor.consume(TokenKind::RParen);
+      }
+      if (cursor.at(TokenKind::RParen))
         cursor.advance();
     } else if (name == "denormal_fpenv") {
       attr.Kind = semir::AttributeKind::DenormalFPEnv;
