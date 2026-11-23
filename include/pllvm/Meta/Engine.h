@@ -199,6 +199,16 @@ public:
                                      llvm::ArrayRef<Value> arguments,
                                      TokenIndex location) = 0;
 
+  /// Evaluates a configuration predicate used as a value. Returns i1.
+  virtual llvm::Expected<Value> evaluatePredicate(llvm::StringRef expression,
+                                                  TokenIndex location) {
+    (void)expression;
+    (void)location;
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "configuration predicates are not available in this context");
+  }
+
   /// Returns true when builder intrinsics are available. Pure meta contexts
   /// reject them with a deterministic diagnostic.
   virtual bool allowsBuilderCalls() const { return false; }

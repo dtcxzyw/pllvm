@@ -36,6 +36,8 @@ public:
   llvm::Expected<meta::Value> call(llvm::StringRef callee,
                                    llvm::ArrayRef<meta::Value> arguments,
                                    TokenIndex location) override;
+  llvm::Expected<meta::Value> evaluatePredicate(llvm::StringRef expression,
+                                                TokenIndex location) override;
   bool allowsBuilderCalls() const override { return false; }
 
 private:
@@ -757,6 +759,14 @@ ConfigRuntime::call(llvm::StringRef callee,
                     llvm::ArrayRef<meta::Value> arguments,
                     TokenIndex location) {
   return P->callConfigFunction(callee, arguments, location, UseIndex, Depth);
+}
+
+llvm::Expected<meta::Value>
+ConfigRuntime::evaluatePredicate(llvm::StringRef expression,
+                                 TokenIndex location) {
+  (void)location;
+  return meta::Value::integer(
+      llvm::APInt(1, P->ConfigRef.evaluate(expression) ? 1 : 0));
 }
 
 } // namespace

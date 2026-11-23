@@ -595,6 +595,8 @@ struct Engine::Impl {
                                    const llvm::StringMap<Value> &ssaValues,
                                    const llvm::StringMap<Value> &metaValues,
                                    TokenIndex location) {
+    if (type.isInteger() && type.Bits == 1 && startsConfigPredicate(cursor))
+      return parseConfigPredicate(cursor, location);
     if (type.isMeta() && type.Meta == ValueKind::Code &&
         cursor.atKeyword("quote"))
       return evaluateQuoteAfterKeyword(cursor, metaValues, location);
@@ -794,10 +796,59 @@ struct Engine::Impl {
     return text;
   }
 
+  bool startsConfigPredicate(const Cursor &cursor) const {
+    size_t offset = cursor.peek().Kind == TokenKind::Exclaim ? 1 : 0;
+    if (cursor.peek(offset).Kind != TokenKind::Identifier)
+      return false;
+    return llvm::StringSwitch<bool>(cursor.spelling(offset))
+        .Cases({"cfg", "llvm_version", "target_arch", "target_os", "target_env",
+                "target_pointer_width", "target_feature"},
+               true)
+        .Default(false);
+  }
+
+  llvm::Expected<Value> parseConfigPredicate(Cursor &cursor,
+                                             TokenIndex location) {
+    TokenIndex begin = cursor.getIndex();
+    if (cursor.at(TokenKind::Exclaim))
+      cursor.advance();
+    llvm::StringRef name = cursor.spelling();
+    cursor.advance();
+    if (name == "cfg") {
+      if (!cursor.consume(TokenKind::LParen))
+        return errorAt("expected '(' after cfg", location);
+      unsigned depth = 1;
+      while (!cursor.atEnd()) {
+        if (cursor.at(TokenKind::LParen))
+          ++depth;
+        else if (cursor.at(TokenKind::RParen)) {
+          if (--depth == 0) {
+            cursor.advance();
+            break;
+          }
+        }
+        cursor.advance();
+      }
+    } else {
+      if (cursor.at(TokenKind::EqualEqual) || cursor.at(TokenKind::NotEqual) ||
+          cursor.at(TokenKind::Less) || cursor.at(TokenKind::LessEqual) ||
+          cursor.at(TokenKind::Greater) || cursor.at(TokenKind::GreaterEqual) ||
+          cursor.at(TokenKind::Equal))
+        cursor.advance();
+      if (cursor.at(TokenKind::Integer) || cursor.at(TokenKind::String) ||
+          cursor.at(TokenKind::CString))
+        cursor.advance();
+    }
+    return RuntimeRef.evaluatePredicate(
+        tokenRangeText(begin, cursor.previousIndex()), location);
+  }
+
   llvm::Expected<Value>
   parseTypedValue(Cursor &cursor, const llvm::StringMap<Value> &ssaValues,
                   const llvm::StringMap<Value> &metaValues,
                   TokenIndex location) {
+    if (startsConfigPredicate(cursor))
+      return parseConfigPredicate(cursor, location);
     // Untyped value forms.
     if (cursor.at(TokenKind::LocalName) || cursor.at(TokenKind::MetaName) ||
         cursor.at(TokenKind::GlobalName) || cursor.at(TokenKind::String) ||

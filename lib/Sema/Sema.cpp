@@ -1101,6 +1101,13 @@ struct Sema::Impl : codegen::CImportHooks,
                                             TokenIndex location) override {
       return Self.resolveTypeValue(spelling, location);
     }
+    llvm::Expected<meta::Value>
+    evaluatePredicate(llvm::StringRef expression,
+                      TokenIndex location) override {
+      (void)location;
+      return meta::Value::integer(
+          llvm::APInt(1, Self.ConfigData.evaluate(expression) ? 1 : 0));
+    }
     bool allowsBuilderCalls() const override { return AllowBuilder; }
   };
   llvm::StringSet<> ActiveMetaCalls;
