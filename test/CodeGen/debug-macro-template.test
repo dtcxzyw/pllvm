@@ -1,0 +1,23 @@
+; RUN: %pllvm -g --emit-llvm-text %s -o %t.ll
+; RUN: %python %S/../Support/check-debug-locations.py %t.ll
+
+template define i32 @id<T>(T %x) {
+entry:
+  ret T %x
+}
+
+macro @emit() -> code {
+  quote {
+    %v = add i32 1, 2
+    store i32 %v, ptr @g
+  }
+}
+
+@g = global i32 0
+
+define i32 @main() {
+entry:
+  @emit!()
+  %r = call i32 @id<i32>(i32 3)
+  ret i32 %r
+}
