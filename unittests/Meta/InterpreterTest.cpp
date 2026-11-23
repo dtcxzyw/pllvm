@@ -260,3 +260,26 @@ TEST_F(InterpreterTest, EvaluatesMultipleArgumentsAndVectorOperations) {
   ASSERT_TRUE(static_cast<bool>(second)) << llvm::toString(second.takeError());
   EXPECT_EQ(second->getZExtValue(), 46u);
 }
+
+TEST_F(InterpreterTest, EvaluatesCastsFreezeAndSwitch) {
+  Source = "meta define i64 @mixed(i64 %x) {\n"
+           "entry:\n"
+           "  %a = fptosi double 3.9 to i64\n"
+           "  %b = sitofp i64 %a to double\n"
+           "  %c = fptoui double %b to i64\n"
+           "  %f = freeze i64 7\n"
+           "  switch i64 %x, label %fallback [ i64 1, label %one ]\n"
+           "one:\n"
+           "  %r1 = add i64 %a, %c\n"
+           "  %r2 = add i64 %r1, %f\n"
+           "  ret i64 %r2\n"
+           "fallback:\n"
+           "  ret i64 0\n"
+           "}\n";
+  host.Functions["mixed"] = define("mixed");
+  meta::Interpreter interpreter(host, Diagnostics);
+  llvm::APInt arguments[] = {llvm::APInt(64, 1)};
+  auto result = interpreter.evaluate("mixed", arguments);
+  ASSERT_TRUE(static_cast<bool>(result)) << llvm::toString(result.takeError());
+  EXPECT_EQ(result->getZExtValue(), 13u);
+}

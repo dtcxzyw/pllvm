@@ -19,7 +19,11 @@ void dumpNode(const TokenizedBuffer &tokens, const ParseTree &tree, NodeId id,
       os << " '" << spelling << "'";
   }
   os << " [" << node.Token.getRawEncoding() << ".."
-     << node.EndToken.getRawEncoding() << "]\n";
+     << node.EndToken.getRawEncoding() << "]";
+  if (node.Kind == NodeKind::Operand ||
+      node.Kind == NodeKind::InstructionSyntax)
+    os << " role=" << node.Flags;
+  os << "\n";
   for (NodeId child : tree.children(id))
     dumpNode(tokens, tree, child, indent + 1, os);
 }
