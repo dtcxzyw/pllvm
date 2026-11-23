@@ -423,8 +423,13 @@ Handle Builder::targetExtType(llvm::StringRef name,
     }
     parameterTypes.push_back(type);
   }
-  P->Types.push_back(llvm::TargetExtType::get(Module->getContext(), name,
-                                              parameterTypes, integers));
+  auto targetExt = llvm::TargetExtType::getOrError(Module->getContext(), name,
+                                                   parameterTypes, integers);
+  if (!targetExt) {
+    P->setError(llvm::toString(targetExt.takeError()).c_str());
+    return InvalidHandle;
+  }
+  P->Types.push_back(*targetExt);
   return makeHandle(ObjectKind::Type,
                     static_cast<uint32_t>(P->Types.size() - 1));
 }

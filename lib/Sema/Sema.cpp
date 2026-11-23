@@ -4676,6 +4676,17 @@ void Sema::Impl::createCExportWrappers() {
     semir::TypeId returnType(functionType.Data0);
     llvm::ArrayRef<semir::TypeId> params =
         Module.Types.getTypeList(functionType.Data1, functionType.Data2);
+    auto hasTargetExt = [&](semir::TypeId type) {
+      return Module.Types.get(type).Kind == semir::TypeKind::TargetExt;
+    };
+    bool targetExt = hasTargetExt(returnType);
+    for (semir::TypeId param : params)
+      targetExt |= hasTargetExt(param);
+    if (targetExt) {
+      Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
+                         {"C export does not support target extension types"});
+      continue;
+    }
     codegen::CImporter &importer = getCImporter();
     bool aggregate = importer.isCAbiAggregate(returnType);
     for (semir::TypeId param : params)

@@ -158,6 +158,7 @@ private:
   llvm::SmallVector<llvm::GlobalValue *, 0> Aliases;
   llvm::SmallVector<llvm::BasicBlock *, 0> Blocks;
   llvm::StringMap<llvm::Comdat *> Comdats;
+  llvm::Error PendingError = llvm::Error::success();
   std::unique_ptr<llvm::DIBuilder> DebugBuilder;
   llvm::DICompileUnit *CompileUnit = nullptr;
   llvm::DIFile *DebugFile = nullptr;
@@ -291,9 +292,15 @@ llvm::Type *Lowering::getType(semir::TypeId id) {
     llvm::SmallVector<unsigned, 0> integers;
     for (uint32_t value : Sem.Types.getTargetExtIntegers(id))
       integers.push_back(value);
-    result = llvm::TargetExtType::get(Context,
-                                      Sem.Names.get(semir::NameId(type.Data0)),
-                                      parameters, integers);
+    auto targetExt = llvm::TargetExtType::getOrError(
+        Context, Sem.Names.get(semir::NameId(type.Data0)), parameters,
+        integers);
+    if (!targetExt) {
+      PendingError = targetExt.takeError();
+      result = llvm::Type::getInt8Ty(Context);
+      break;
+    }
+    result = *targetExt;
     break;
   }
   }
@@ -1985,6 +1992,10 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
   Types.resize(Sem.Types.size(), nullptr);
   Values.resize(Sem.Values.size(), nullptr);
   Constants.resize(Sem.Constants.size(), nullptr);
+  for (size_t i = 0; i != Sem.Types.size(); ++i)
+    (void)getType(semir::TypeId(static_cast<uint32_t>(i)));
+  if (PendingError)
+    return std::move(PendingError);
 
   if (Options.DebugInfo || Options.DebugLineTablesOnly ||
       !Sem.DebugMetadata.empty()) {
