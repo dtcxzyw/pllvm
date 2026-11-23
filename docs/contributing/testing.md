@@ -57,8 +57,9 @@ Parser and lexer fuzz targets are built with `-DPLLVM_ENABLE_FUZZERS=ON`.
 
 ## Verification
 
-The LLVM verifier runs after macro expansion and after procedural macro
-execution, before clang sees the module. The builder validates operand types and
+Hygienic macro expansion is syntax-only, so it has no LLVM module to verify.
+The LLVM verifier runs after procedural-macro IR construction and again after
+lowering, before clang sees the module. The builder validates operand types and
 reports source locations; the verifier catches structural errors the builder
 misses.
 
@@ -83,7 +84,8 @@ aarch64 and riscv64 through clang; aarch64 binaries also run under QEMU. Layout
 and ABI tests compare against clang for each target.
 
 Source features are gated by the dialect version, which equals the LLVM major
-version. The suite runs against the pinned LLVM release. `test/Driver/llvm-
+version. The merge gate runs against the pinned LLVM nightly revision;
+release-line CI runs against the pinned LLVM release branch. `test/Driver/llvm-
 differential.test` also assembles and disassembles emitted IR with a previous
 LLVM installation and compares the canonical modules. Point
 `PLLVM_PREVIOUS_LLVM_DIR` at that installation when configuring CMake; the test
@@ -104,7 +106,7 @@ scope.
 
 | Construct group | Parser/unit coverage | End-to-end coverage |
 |---|---|---|
-| Module items, aliases, comdats, globals | `unittests/Parse/ParserTest.cpp` | `test/CodeGen/module-attributes.pll`, `test/Execution/atomics.pll` |
+| Module items, aliases, comdats, globals | `unittests/Parse/ParserTest.cpp` | `test/CodeGen/surface-audit.pll`, `test/CodeGen/module-attributes.pll` |
 | Types, named structs, arrays, vectors, pointers | `unittests/Sema/SemaTest.cpp` | `test/Execution/hello.pll`, `test/CodeGen/c-types.test` |
 | Constants and block addresses | `unittests/IR/LoweringTest.cpp` | `test/Execution/asm-goto.pll` |
 | Functions, attributes, personality, GC, prefix/prologue | `unittests/Sema/SemaTest.cpp` | `test/CodeGen/function-extras.pll`, `test/Driver/attribute-defaults.pll` |

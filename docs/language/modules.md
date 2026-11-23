@@ -20,7 +20,10 @@ module paths, are errors.
 
 An import loads a module interface, not runtime bodies or object code. It brings
 in top-level meta items and external runtime signatures; the compiler emits
-declarations for imported symbols, and clang links the defining objects.
+declarations for imported symbols, and clang links the defining objects. In a
+linking build, the driver compiles each resolved dependency into its own object
+and links those objects; dependency bodies are never merged into the importing
+module.
 
 ```llvm
 import util
@@ -33,9 +36,11 @@ import foo.util::*
 
 - `import util` resolves a module in the current package.
 - `import foo` loads the dependency package's root module.
-- `import foo.util` loads a specific module from a dependency package.
+- `import foo.util` loads a specific module and makes its visible names
+  available qualified or unqualified.
 - `::{...}` imports selected names unqualified; `as` aliases a module or name.
-- `::*` imports all visible names; collisions are errors.
+- `::*` is the explicit glob spelling for all visible names; collisions are
+  errors.
 - There are no re-exports. Write a wrapper instead.
 - Import cycles are rejected.
 
@@ -98,9 +103,11 @@ appending `_S<count>_<field>...` for sized named structs (use `P` for packed),
 `tS<count>_...`/`tP<count>_...` unpacked/packed anonymous structs,
 `F<result>_<count>_<parameter>..._<vararg>` function types, `l` label,
 `k` token, `m` metadata, and
-`e<len(name)>_name_<count>_<parameter>..._<ints>` target extension types. Value arguments use `C<bits>_<decimal>_` for integers,
-`F<bits>_<hex-bits>_` for floating-point values, and `S<len>_<bytes>_` for
-strings. Length prefixes make identifiers and string values self-delimiting.
+`e<len(name)>_name_<count>_<parameter>..._<ints>` target extension types. Value
+arguments use `C<bits>_<n?>decimal_` for integers (`n` marks a negative
+magnitude), `F<bits>_<padded-lowercase-hex-bits>_` for floating-point values,
+and `S<byte-length>_<lowercase-hex-bytes>_` for strings. Length prefixes make
+identifiers and string values self-delimiting.
 Free functions in a module keep their exact names; only template instantiations
 are mangled.
 
@@ -116,10 +123,13 @@ Declarations remain available for type information but are not re-exported by
 importers.
 
 The baseline implementation parses the imported source's top level and extracts
-the interface without emitting code. A `.plli` cache may be written to avoid
-reparsing. It is target- and configuration-specific and records a cache hash
-that includes the source hash and every imported interface hash; a mismatch
-falls back to source, and changing a dependency invalidates all importers. `pllvm iface dump <module>` prints an interface for debugging.
+the interface; in a linking build, the driver also compiles each dependency into
+its own object and links it. Every `.pll` file remains a separate compilation
+unit. A `.plli` cache may be written to avoid reparsing. It is target- and
+configuration-specific and records a cache hash that includes the source hash
+and every imported interface hash. An automatically discovered cache with a
+mismatch falls back to source; an explicitly selected incompatible `.plli` is
+an error. `pllvm iface dump <module>` prints an interface for debugging.
 
 ## Search paths
 

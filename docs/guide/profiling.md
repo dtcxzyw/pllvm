@@ -40,7 +40,8 @@ pllvm compile src/main.pll --module-path myapp --pgo-sample-use=sample.prof -o m
 ```
 
 Use `--pgo-kind=ir|sample` to select the profile kind and `--pgo-cs` for
-context-sensitive instrumentation.
+context-sensitive instrumentation. IR outputs carry frontend-applied profile
+metadata; object, assembly, and executable outputs leave PGO to clang.
 
 ## Manifest profiles
 

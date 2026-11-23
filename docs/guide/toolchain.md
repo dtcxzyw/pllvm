@@ -51,9 +51,10 @@ Linking is delegated to clang.
 | `--pgo-kind` (`ir`, `cs`, or `sample`), `--pgo-cs` | PGO kind and context sensitivity. |
 | `--pgo-sample-use <file>` | Sample profile; alias for `--pgo-sample`. |
 
-The compiler processes one file per invocation. Every `.pll` file is a separate
-compilation unit and module. Imports parse interfaces only; bodies are not
-included.
+Every `.pll` file is a separate compilation unit and module. A linking build
+may compile imported modules into separate objects in the same driver
+invocation and link them; imports never merge dependency bodies into the
+importing module. Non-linking outputs use interfaces only.
 
 ## Package commands
 

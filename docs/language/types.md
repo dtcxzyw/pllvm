@@ -141,9 +141,10 @@ static_assert @pllvm.meta.size_is(i32, 4), "i32 must be 4 bytes"
 
 Module-level assertions are checked after conditional pruning. Assertions inside
 templates are checked per instantiation after substitution. A failure reports
-the message, source location, and template arguments. There are no `&&` or `||`
-operators in assertion conditions; write separate assertions or a pure meta
-function.
+the message, source location, and template arguments. Conditions support `!`,
+`&&`, `||`, and parentheses; `&&` binds more tightly than `||`.
+
+`meta if` and `#[cfg]` use the same condition grammar.
 
 ## Target extension types
 

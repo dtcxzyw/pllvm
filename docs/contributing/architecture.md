@@ -74,7 +74,9 @@ Support -> SemIR
 Syntax/Parse/SemIR -> Sema
 SemIR -> IR
 Syntax/SemIR/IR -> Meta
+Parse -> Meta
 Sema -> Meta
+Sema -> Parse
 IR -> CodeGen
 SemIR -> CodeGen
 Sema -> CodeGen
@@ -99,7 +101,7 @@ The JIT registers the `pllvmIR` builder C ABI on its main JITDylib. Builder
 calls use the current builder, which also backs `@pllvm.current_module` and
 `@pllvm.verify_module`.
 
-Module interfaces are emitted in a versioned `pllvm-interface 2` format that
+Module interfaces are emitted in a versioned `pllvm-interface` format that
 records the module path, target, configuration, visible functions, globals, and
 type encodings. `pllvm iface dump` reads either source or an emitted `.plli`
 file.
@@ -124,15 +126,17 @@ reparsing generated quote tokens. Procedural macros run in their post-check
 phase and construct IR directly through the builder. The lowered module is
 verified after procedural macro execution.
 
-Every compilation unit owns one `LLVMContext` and one `Module`. Handles are
+The driver owns one shared `LLVMContext`; every module unit owns one `Module`.
+Handles are
 compiler-owned and stable until the object is erased. Erasing an object
 invalidates its handle and its children. One meta execution mutates one module
 at a time; parallel compilation uses separate contexts and modules.
 
 ## Verification and errors
 
-The LLVM verifier runs after macro expansion and after procedural macro
-execution, before clang sees the module. The builder validates operand types and
+Hygienic macro expansion is syntax-only, so it has no LLVM module to verify.
+The LLVM verifier runs after procedural-macro IR construction and again after
+lowering, before clang sees the module. The builder validates operand types and
 reports source locations; the verifier catches structural errors the builder
 misses.
 

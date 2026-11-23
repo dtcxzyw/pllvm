@@ -141,10 +141,11 @@ entry:
 }
 ```
 
-`#[cfg]` accepts a single predicate or its negation: a `--cfg` flag, an LLVM
-version comparison, a target property, or a target feature. Multiple attributes
-on one unit are combined with AND. For alternatives, use `meta if` / `else`;
-complex conditions use a pure config function.
+`#[cfg]` accepts predicates for `--cfg` flags, LLVM version comparisons,
+target properties, and target features. Conditions support `!`, `&&`, `||`,
+and parentheses; `&&` binds more tightly than `||`. Multiple attributes on one
+unit are combined with AND. For alternatives, use `meta if` / `else`, or call a
+pure config function.
 
 ```llvm
 meta if @use_fast_path() {

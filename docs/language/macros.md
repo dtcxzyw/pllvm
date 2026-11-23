@@ -27,17 +27,23 @@ entry:
 }
 ```
 
+Macro parameters may be `code`, `type`, `symbol`, `value`, a scalar integer
+type (`iN`), a floating-point type, or `str`. Scalar arguments are written as
+literals and their kind is inferred from the corresponding parameter.
+
 Expansion rules:
 
 - The macro body is JIT-compiled and executed during the macro-expansion phase.
 - Quote evaluation builds a code fragment through the quote builder ABI. At
   macro and meta-function definition collection the syntax builder pre-parses
   quote templates with placeholders for every splice kind and assigns template
-  IDs; quote pieces carry those IDs. Expansion instantiates runtime splice
-  tokens into a ParseTree-backed `SyntaxFragment`, recursively instantiates
-  code-splice arguments that carry template IDs, and concatenates multiple
-  template sections through `MacroInsertion`. The main parser splices the
-  trees instead of reparsing generated quote tokens.
+  IDs; quote pieces carry those IDs and their template slot. Expansion
+  instantiates runtime splice tokens into a ParseTree-backed `SyntaxFragment`,
+  recursively instantiates code-splice arguments that carry template IDs, and
+  concatenates multiple template sections through `MacroInsertion`. A code
+  splice inside a function definition is parsed and instantiated in
+  function-body context, including when the quote itself is module-level. The
+  main parser splices the trees instead of reparsing generated quote tokens.
 - Multiple quote expressions executed by one macro or meta function accumulate
   in execution order and are concatenated before insertion.
 - Its result replaces the invocation before type checking.

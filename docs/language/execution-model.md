@@ -53,13 +53,17 @@ add no new language semantics.
 
 ## Compilation phases
 
-1. Parse the source, including both branches of conditional compilation.
-2. Evaluate configuration predicates and prune untaken branches.
-3. Expand hygienic macros.
-4. Resolve names, check types, instantiate templates, and monomorphize.
-5. Execute procedural macros and build the module in memory.
-6. Verify the module with the LLVM verifier.
-7. Hand the module to the clang driver for code generation and linking.
+1. Lex the source, including both branches of conditional compilation.
+2. Evaluate configuration predicates, validate both branches, and prune
+   untaken branches.
+3. Expand hygienic macros over the token stream.
+4. Parse the expanded stream into the syntax tree.
+5. Resolve names, check types, instantiate templates, and monomorphize.
+6. Execute procedural macros and build the module in memory.
+7. Verify the module with the LLVM verifier.
+8. Hand the module to the clang driver for code generation and linking.
 
-The observable order is fixed: configuration, macro expansion, type checking
-and template instantiation, procedural macro execution, verification.
+The observable order is fixed: configuration, macro expansion, parsing, type
+checking and template instantiation, procedural macro execution, verification.
+Untaken branches are validated before pruning but are never checked or
+emitted.
