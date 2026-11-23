@@ -1,0 +1,8 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: negative shift count in constant
+; CHECK: constant expression exceeds the implementation limit
+
+const $NEG = i32 1 << -1
+const $BIG = i32 1 << 1024
+; CHECK: constant expression exceeds the implementation limit
+const $OVF = i32 (1 << 1022) * 4

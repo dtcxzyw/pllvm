@@ -1,0 +1,27 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: sh -c '%t; test $? -eq 247'
+; CHECK: define i32 @main()
+; CHECK: ret i32 -9
+
+const $A = i32 -7 / 2
+const $B = i32 -7 % 2
+const $C = i32 -8 >> 1
+const $D = i32 -1
+const $E = i32 0x7FFFFFFF
+
+static_assert $A == -3, "signed division"
+static_assert $B == -1, "signed remainder"
+static_assert $C == -4, "arithmetic shift"
+static_assert $D == -1, "negative literal"
+static_assert $E == 2147483647, "unsigned maximum"
+static_assert $D < 0, "signed comparison"
+
+define i32 @main() {
+entry:
+  %a = add i32 $A, $B
+  %b = add i32 %a, $C
+  %c = add i32 %b, $D
+  ret i32 %c
+}

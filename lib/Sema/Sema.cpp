@@ -4889,16 +4889,13 @@ void Sema::Impl::parseConst(NodeId node) {
   if (typeKind == semir::TypeKind::Integer) {
     llvm::APInt result = parseMetaIntExpr(cursor, 1024);
     unsigned bits = typeData0;
-    if (result.getActiveBits() > bits) {
+    if (!result.isSignedIntN(bits) && !result.isIntN(bits)) {
       llvm::SmallString<32> text;
-      result.toString(text, 10, false);
+      result.toString(text, 10, true);
       error(DiagnosticID::err_integer_range, nameIndex,
             {text.str().str(), std::to_string(bits)});
-      result = result.trunc(bits);
-    } else {
-      result = result.sextOrTrunc(bits);
     }
-    value = Module.Constants.addInteger(type, result);
+    value = Module.Constants.addInteger(type, result.trunc(bits));
   } else if (typeKind == semir::TypeKind::Float) {
     value = parseConstant(type, cursor);
   } else if (typeKind == semir::TypeKind::TargetExt &&
@@ -4932,8 +4929,13 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(Cursor &cursor, unsigned width,
       bool complement = cursor.at(TokenKind::Tilde);
       cursor.advance();
       llvm::APInt value = parseMetaIntExpr(cursor, width, 12);
-      if (negative)
+      if (negative) {
+        if (value.isMinSignedValue()) {
+          error(DiagnosticID::err_constant_limit, cursor.getIndex());
+          return llvm::APInt(width, 0);
+        }
         return -value;
+      }
       if (complement)
         return ~value;
       return value;
@@ -5017,29 +5019,65 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(Cursor &cursor, unsigned width,
       lhs = lhs ^ rhs;
     else if (op == "&")
       lhs = lhs & rhs;
-    else if (op == "<<")
-      lhs = lhs << rhs.getLimitedValue(width);
-    else if (op == ">>")
-      lhs = lhs.lshr(rhs.getLimitedValue(width));
-    else if (op == "+")
-      lhs = lhs + rhs;
-    else if (op == "-")
-      lhs = lhs - rhs;
-    else if (op == "*")
-      lhs = lhs * rhs;
-    else if (op == "/") {
+    else if (op == "<<" || op == ">>") {
+      if (rhs.isNegative()) {
+        error(DiagnosticID::err_negative_shift, cursor.getIndex());
+        lhs = llvm::APInt(width, 0);
+      } else if (rhs.getActiveBits() > 64 || rhs.getLimitedValue() >= width) {
+        error(DiagnosticID::err_constant_limit, cursor.getIndex());
+        lhs = llvm::APInt(width, 0);
+      } else {
+        unsigned count = static_cast<unsigned>(rhs.getLimitedValue());
+        if (op == "<<") {
+          bool overflow = false;
+          lhs = lhs.sshl_ov(count, overflow);
+          if (overflow) {
+            error(DiagnosticID::err_constant_limit, cursor.getIndex());
+            lhs = llvm::APInt(width, 0);
+          }
+        } else {
+          lhs = lhs.ashr(count);
+        }
+      }
+    } else if (op == "+") {
+      bool overflow = false;
+      lhs = lhs.sadd_ov(rhs, overflow);
+      if (overflow) {
+        error(DiagnosticID::err_constant_limit, cursor.getIndex());
+        lhs = llvm::APInt(width, 0);
+      }
+    } else if (op == "-") {
+      bool overflow = false;
+      lhs = lhs.ssub_ov(rhs, overflow);
+      if (overflow) {
+        error(DiagnosticID::err_constant_limit, cursor.getIndex());
+        lhs = llvm::APInt(width, 0);
+      }
+    } else if (op == "*") {
+      bool overflow = false;
+      lhs = lhs.smul_ov(rhs, overflow);
+      if (overflow) {
+        error(DiagnosticID::err_constant_limit, cursor.getIndex());
+        lhs = llvm::APInt(width, 0);
+      }
+    } else if (op == "/") {
       if (rhs.isZero()) {
         error(DiagnosticID::err_division_by_zero, cursor.getIndex());
         lhs = llvm::APInt(width, 0);
+      } else if (lhs.isMinSignedValue() && rhs.isAllOnes()) {
+        error(DiagnosticID::err_constant_limit, cursor.getIndex());
+        lhs = llvm::APInt(width, 0);
       } else {
-        lhs = lhs.udiv(rhs);
+        lhs = lhs.sdiv(rhs);
       }
     } else if (op == "%") {
       if (rhs.isZero()) {
         error(DiagnosticID::err_division_by_zero, cursor.getIndex());
         lhs = llvm::APInt(width, 0);
+      } else if (lhs.isMinSignedValue() && rhs.isAllOnes()) {
+        lhs = llvm::APInt(width, 0);
       } else {
-        lhs = lhs.urem(rhs);
+        lhs = lhs.srem(rhs);
       }
     }
   }
@@ -5243,13 +5281,13 @@ void Sema::Impl::parseStaticAssert(NodeId node) {
       else if (op == "!=")
         condition = lhs != rhs;
       else if (op == "<")
-        condition = lhs.ult(rhs);
+        condition = lhs.slt(rhs);
       else if (op == "<=")
-        condition = lhs.ule(rhs);
+        condition = lhs.sle(rhs);
       else if (op == ">")
-        condition = lhs.ugt(rhs);
+        condition = lhs.sgt(rhs);
       else
-        condition = lhs.uge(rhs);
+        condition = lhs.sge(rhs);
     } else {
       condition = !lhs.isZero();
     }

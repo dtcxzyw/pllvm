@@ -102,7 +102,7 @@ private:
 
   TokenIndex findMatching(TokenKind open, TokenKind close,
                           TokenIndex start) const;
-  TokenIndex findEndOfLine(TokenIndex start) const;
+  TokenIndex findEndOfLine(TokenIndex start, bool trackAngles = true) const;
   TokenIndex findFirstOf(TokenKind kind, TokenIndex start) const;
   void diagnoseExpected(llvm::StringRef expected);
   void diagnoseRejected(TokenIndex index);
@@ -208,7 +208,7 @@ TokenIndex ParserImpl::findFirstOf(TokenKind kind, TokenIndex start) const {
   return cursor.getIndex();
 }
 
-TokenIndex ParserImpl::findEndOfLine(TokenIndex start) const {
+TokenIndex ParserImpl::findEndOfLine(TokenIndex start, bool trackAngles) const {
   TokenCursor cursor(Tokens);
   cursor.advanceTo(start);
   uint32_t startLine = lineOf(start);
@@ -222,10 +222,11 @@ TokenIndex ParserImpl::findEndOfLine(TokenIndex start) const {
         lineOf(cursor.getIndex()) > startLine)
       break;
     if (kind == TokenKind::LParen || kind == TokenKind::LBracket ||
-        kind == TokenKind::LBrace || kind == TokenKind::Less) {
+        kind == TokenKind::LBrace || (trackAngles && kind == TokenKind::Less)) {
       ++depth;
     } else if (kind == TokenKind::RParen || kind == TokenKind::RBracket ||
-               kind == TokenKind::RBrace || kind == TokenKind::Greater) {
+               kind == TokenKind::RBrace ||
+               (trackAngles && kind == TokenKind::Greater)) {
       if (depth != 0)
         --depth;
     }
@@ -1124,7 +1125,9 @@ void ParserImpl::parseGlobalItem() {
 
 void ParserImpl::parseSimpleItem(NodeKind kind) {
   TokenIndex start = Cursor.getIndex();
-  TokenIndex end = findEndOfLine(start);
+  TokenIndex end = kind == NodeKind::MetaStaticAssert
+                       ? findEndOfLine(start, false)
+                       : findEndOfLine(start);
   Cursor.advancePast(end);
   addItem(kind, start, end);
 }

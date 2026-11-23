@@ -1,0 +1,6 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: integer value -2147483649 does not fit in type '32'
+; CHECK: integer value 4294967296 does not fit in type '32'
+
+const $NEG = i32 -2147483649
+const $POS = i32 0x100000000

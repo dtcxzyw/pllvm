@@ -80,6 +80,8 @@ PLLVM_DIAG(err_integer_range, Error,
            "integer value {0} does not fit in type '{1}'")
 PLLVM_DIAG(err_division_by_zero, Error, "division by zero in constant")
 PLLVM_DIAG(err_negative_shift, Error, "negative shift count in constant")
+PLLVM_DIAG(err_constant_limit, Error,
+           "constant expression exceeds the implementation limit")
 PLLVM_DIAG(err_variable_init_constant, Error,
            "global variable initializer is not a constant")
 PLLVM_DIAG(err_call_signature, Error,
