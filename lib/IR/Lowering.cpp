@@ -656,14 +656,29 @@ llvm::Metadata *Lowering::getMetadata(semir::MetadataId id) {
     result = llvm::ConstantAsMetadata::get(
         llvm::ConstantPointerNull::get(llvm::PointerType::get(Context, 0)));
     break;
+  case semir::MetadataKind::Global:
+    if (llvm::GlobalVariable *global =
+            Out->getNamedGlobal(Sem.Names.get(node.Name)))
+      result = llvm::ValueAsMetadata::get(global);
+    else if (llvm::Function *function =
+                 Out->getFunction(Sem.Names.get(node.Name)))
+      result = llvm::ValueAsMetadata::get(function);
+    break;
+  case semir::MetadataKind::FunctionValue:
+    if (llvm::Function *function = Out->getFunction(Sem.Names.get(node.Name)))
+      result = llvm::ValueAsMetadata::get(function);
+    break;
   case semir::MetadataKind::Node:
+  case semir::MetadataKind::DistinctNode:
   case semir::MetadataKind::Named: {
     llvm::SmallVector<llvm::Metadata *, 8> operands;
     for (semir::MetadataId operand : node.Operands) {
       if (llvm::Metadata *value = getMetadata(operand))
         operands.push_back(value);
     }
-    result = llvm::MDNode::get(Context, operands);
+    result = node.Kind == semir::MetadataKind::DistinctNode
+                 ? llvm::MDNode::getDistinct(Context, operands)
+                 : llvm::MDNode::get(Context, operands);
     break;
   }
   }

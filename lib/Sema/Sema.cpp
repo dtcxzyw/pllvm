@@ -5228,6 +5228,20 @@ void Sema::Impl::prepareMetadata() {
         cursor.peek(1).Kind == TokenKind::String) {
       cursor.advance();
     }
+    if (cursor.at(TokenKind::Identifier) &&
+        cursor.peek(1).Kind == TokenKind::GlobalName) {
+      cursor.advance();
+    }
+    if (cursor.at(TokenKind::GlobalName)) {
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::Global;
+      llvm::StringRef valueName = cursor.spelling();
+      if (valueName.starts_with("@"))
+        valueName = valueName.drop_front();
+      node.Name = Module.Names.add(valueName);
+      cursor.advance();
+      return Module.Metadata.add(node);
+    }
     if (cursor.at(TokenKind::String)) {
       semir::Metadata node;
       node.Kind = semir::MetadataKind::String;
@@ -5278,6 +5292,14 @@ void Sema::Impl::prepareMetadata() {
       }
       return Module.Metadata.add(node);
     }
+    if (cursor.atKeyword("distinct")) {
+      cursor.advance();
+      semir::MetadataId id = parseMetadataValue(cursor);
+      semir::Metadata &node = Module.Metadata.get(id);
+      if (node.Kind == semir::MetadataKind::Node)
+        node.Kind = semir::MetadataKind::DistinctNode;
+      return id;
+    }
     if (cursor.at(TokenKind::Exclaim) &&
         cursor.peek(1).Kind == TokenKind::LBrace) {
       cursor.advance(2);
@@ -5304,8 +5326,11 @@ void Sema::Impl::prepareMetadata() {
                   Parsed.Tree.getEndTokenIndex(entry.Item));
     cursor.advance();
     cursor.consume(TokenKind::Equal);
-    while (cursor.atKeyword("distinct"))
+    bool distinct = false;
+    while (cursor.atKeyword("distinct")) {
+      distinct = true;
       cursor.advance();
+    }
     semir::MetadataId id = MetadataDefs[entry.Name];
     if (entry.Named) {
       cursor.consume(TokenKind::Exclaim);
@@ -5327,7 +5352,8 @@ void Sema::Impl::prepareMetadata() {
     if (!cursor.consume(TokenKind::LBrace))
       continue;
     semir::Metadata node;
-    node.Kind = semir::MetadataKind::Node;
+    node.Kind = distinct ? semir::MetadataKind::DistinctNode
+                         : semir::MetadataKind::Node;
     while (!cursor.atEnd() && !cursor.at(TokenKind::RBrace)) {
       node.Operands.push_back(parseMetadataValue(cursor));
       if (!cursor.consume(TokenKind::Comma))

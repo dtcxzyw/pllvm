@@ -1,0 +1,12 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: !0 = !{ptr @g}
+
+@g = global i32 1
+!named = !{!0}
+!0 = !{ptr @g}
+
+define void @f() {
+entry:
+  ret void
+}

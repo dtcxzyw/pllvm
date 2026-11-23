@@ -407,6 +407,9 @@ enum class MetadataKind : uint8_t {
   Float,
   Null,
   Node,
+  DistinctNode,
+  Global,
+  FunctionValue,
   Named,
 };
 
