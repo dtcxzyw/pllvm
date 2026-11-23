@@ -7,6 +7,7 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/StringSet.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
@@ -89,6 +90,7 @@ struct CImporter::Impl {
 
   semir::Module &Module;
   CImportOptions Options;
+  llvm::StringSet<> SkippedMacros;
   CImportHooks &Hooks;
   DiagnosticEngine &Diagnostics;
   unsigned PointerWidth = 64;
@@ -1587,14 +1589,16 @@ void CImporter::Impl::importCVar(CXCursor cursor, llvm::StringRef nameSpace) {
 
 void CImporter::Impl::importCMacro(CXTranslationUnit unit, CXCursor cursor,
                                    llvm::StringRef nameSpace) {
-  if (clang_Cursor_isMacroFunctionLike(cursor))
-    return;
   CXString nameValue = clang_getCursorSpelling(cursor);
   std::string name = clang_getCString(nameValue);
   clang_disposeString(nameValue);
   if (name.empty())
     return;
   std::string qualified = nameSpace.str() + "." + name;
+  if (clang_Cursor_isMacroFunctionLike(cursor)) {
+    SkippedMacros.insert(qualified);
+    return;
+  }
   if (Hooks.hasConstant(qualified))
     return;
   CXSourceRange range = clang_getCursorExtent(cursor);
@@ -1604,6 +1608,7 @@ void CImporter::Impl::importCMacro(CXTranslationUnit unit, CXCursor cursor,
   if (!tokens || count < 2) {
     if (tokens)
       clang_disposeTokens(unit, tokens, count);
+    SkippedMacros.insert(qualified);
     return;
   }
   llvm::SmallVector<std::string, 8> spellings;
@@ -2095,6 +2100,10 @@ CImporter::CImporter(semir::Module &module, CImportOptions options,
                                             diagnostics)) {}
 
 CImporter::~CImporter() = default;
+
+bool CImporter::isSkippedMacro(llvm::StringRef qualifiedName) const {
+  return Implementation->SkippedMacros.contains(qualifiedName);
+}
 
 void CImporter::importHeader(llvm::StringRef header,
                              llvm::StringRef nameSpace) {

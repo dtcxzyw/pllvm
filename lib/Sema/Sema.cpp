@@ -688,6 +688,10 @@ struct Sema::Impl : codegen::CImportHooks,
     auto existing = DeferredFunctions.find(name);
     if (existing != DeferredFunctions.end())
       return existing->second;
+    if (CImporterState && CImporterState->isSkippedMacro(name))
+      error(DiagnosticID::err_c_abi, location,
+            {"function-like C macro '" + name.str() +
+             "' cannot be imported; write a wrapper function"});
     semir::TypeId type = Module.Types.addFunction(returnType, {}, true);
     semir::Function function;
     function.Name = Module.Names.add(name);
@@ -3355,6 +3359,9 @@ void Sema::Impl::resolveDeferredFunctions() {
     semir::FunctionId placeholder = entry.getValue();
     auto real = FunctionNames.find(name);
     if (real == FunctionNames.end()) {
+      // A skipped C macro was already diagnosed at the call site.
+      if (CImporterState && CImporterState->isSkippedMacro(name))
+        continue;
       auto location = DeferredLocations.find(placeholder.getRawEncoding());
       error(DiagnosticID::err_unknown_symbol,
             location == DeferredLocations.end() ? TokenIndex()
@@ -12771,7 +12778,12 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId node, semir::TypeId type,
       Module.Constants.get(constant).Data0 = ait->second.getRawEncoding();
       return constant;
     }
-    error(DiagnosticID::err_unknown_symbol, start, {name});
+    if (CImporterState && CImporterState->isSkippedMacro(name))
+      error(DiagnosticID::err_c_abi, start,
+            {"function-like C macro '" + name +
+             "' cannot be imported; write a wrapper function"});
+    else
+      error(DiagnosticID::err_unknown_symbol, start, {name});
     return Module.Constants.addSimple(semir::ConstantKind::Undef, type);
   }
   llvm::StringRef spelling = tokens.getSpelling(start);
@@ -13059,7 +13071,12 @@ semir::ValueId Sema::Impl::lookupValue(llvm::StringRef name, TokenIndex index,
   auto blockIt = NamedBlocks.find(name);
   if (blockIt != NamedBlocks.end())
     return makeBlockValue(blockIt->second);
-  error(DiagnosticID::err_unknown_symbol, index, {name.str()});
+  if (CImporterState && CImporterState->isSkippedMacro(name))
+    error(DiagnosticID::err_c_abi, index,
+          {"function-like C macro '" + name.str() +
+           "' cannot be imported; write a wrapper function"});
+  else
+    error(DiagnosticID::err_unknown_symbol, index, {name.str()});
   (void)expected;
   return makeConstantValue(expected, Module.Constants.addSimple(
                                          semir::ConstantKind::Undef, expected));
@@ -13094,7 +13111,12 @@ semir::ValueId Sema::Impl::lookupGlobal(llvm::StringRef name, TokenIndex index,
     Module.Constants.get(constant).Data0 = ait->second.getRawEncoding();
     return makeConstantValue(alias.Type, constant);
   }
-  error(DiagnosticID::err_unknown_symbol, index, {name.str()});
+  if (CImporterState && CImporterState->isSkippedMacro(name))
+    error(DiagnosticID::err_c_abi, index,
+          {"function-like C macro '" + name.str() +
+           "' cannot be imported; write a wrapper function"});
+  else
+    error(DiagnosticID::err_unknown_symbol, index, {name.str()});
   return makeConstantValue(expected, Module.Constants.addSimple(
                                          semir::ConstantKind::Undef, expected));
 }

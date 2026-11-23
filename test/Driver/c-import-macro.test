@@ -1,0 +1,11 @@
+; RUN: not %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: function-like C macro 'c.C_ADD' cannot be imported
+; CHECK: write a wrapper function
+
+importC "c_macro.h" as c
+
+define i32 @main() {
+entry:
+  %r = call i32 @c.C_ADD(i32 1, i32 2)
+  ret i32 0
+}

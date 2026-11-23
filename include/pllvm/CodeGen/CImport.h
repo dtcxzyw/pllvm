@@ -80,6 +80,9 @@ public:
   /// Imports one header under nameSpace. Reports diagnostics on failure.
   void importHeader(llvm::StringRef header, llvm::StringRef nameSpace);
 
+  /// Returns whether a function-like or unevaluable C macro was skipped.
+  bool isSkippedMacro(llvm::StringRef qualifiedName) const;
+
   /// Returns whether type uses the aggregate C ABI.
   bool isCAbiAggregate(semir::TypeId type) const;
 
