@@ -31,12 +31,13 @@ Expansion rules:
 
 - The macro body is JIT-compiled and executed during the macro-expansion phase.
 - Quote evaluation builds a code fragment through the quote builder ABI. At
-  macro-definition time the syntax builder pre-parses quote templates with
-  placeholders for every splice kind and assigns template IDs; quote pieces
-  carry those IDs. Expansion instantiates runtime splice tokens and parsed
-  code-splice subtrees into a ParseTree-backed `SyntaxFragment`. The parsed
-  fragment is carried through `MacroInsertion`; the main parser splices the
-  tree instead of reparsing generated quote tokens.
+  macro and meta-function definition collection the syntax builder pre-parses
+  quote templates with placeholders for every splice kind and assigns template
+  IDs; quote pieces carry those IDs. Expansion instantiates runtime splice
+  tokens into a ParseTree-backed `SyntaxFragment`, recursively instantiates
+  code-splice arguments that carry template IDs, and concatenates multiple
+  template sections through `MacroInsertion`. The main parser splices the
+  trees instead of reparsing generated quote tokens.
 - Its result replaces the invocation before type checking.
 - Names introduced by the quote are fresh at every evaluation.
 - Bindings inside a spliced `code` value keep their original identity; splicing
@@ -134,8 +135,9 @@ config functions.
 2. Evaluate configuration predicates, validate both branches, and prune
    untaken branches.
 3. Expand hygienic macros over the token stream. Quote templates were
-   pre-parsed at definition collection; the syntax builder instantiates splice
-   subtrees from them.
+   pre-parsed at macro and meta-function definition collection; the syntax
+   builder recursively instantiates splice subtrees and concatenates multiple
+   template sections.
 4. Parse the expanded stream; the parser splices the carried macro fragment
    trees instead of reparsing generated quote tokens.
 5. Resolve names, check types, instantiate templates, and monomorphize.
