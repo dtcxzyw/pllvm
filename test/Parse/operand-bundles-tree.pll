@@ -1,0 +1,17 @@
+; RUN: %pllvm --dump-parse-tree %s | %FileCheck %s
+
+declare void @g()
+
+define void @f(i32 %x) {
+entry:
+  call void @g() [ "deopt"(i32 %x) ], !pllvm.test !0
+  switch i32 %x, label %exit [ i32 1, label %exit ]
+exit:
+  ret void
+}
+
+!0 = !{i32 1}
+
+; CHECK-DAG: OperandBundle
+; CHECK-DAG: MetadataAttachment
+; CHECK-DAG: BlockList
