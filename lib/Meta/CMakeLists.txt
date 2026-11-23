@@ -15,6 +15,8 @@ add_library(pllvmMeta STATIC
   Engine.cpp
   Interpreter.cpp
   JIT.cpp
+  JITExecutor.cpp
+  JITRuntime.cpp
   MetaPackage.cpp
   ValueABI.cpp)
 add_dependencies(pllvmMeta pllvmMetaSource)

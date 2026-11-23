@@ -18,6 +18,8 @@
 
 namespace pllvm::meta {
 
+void registerJITRuntimeSymbols(llvm::orc::LLJIT &jit);
+
 namespace {
 
 std::atomic<uint64_t> JITCallCount{0};
@@ -400,6 +402,7 @@ llvm::Expected<std::unique_ptr<JIT>> JIT::create() {
   impl->Context =
       llvm::orc::ThreadSafeContext(std::make_unique<llvm::LLVMContext>());
   registerBuilderSymbols(*impl->JIT);
+  registerJITRuntimeSymbols(*impl->JIT);
   return std::unique_ptr<JIT>(new JIT(std::move(impl)));
 }
 

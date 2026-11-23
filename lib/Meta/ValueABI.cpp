@@ -4,7 +4,10 @@
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 
+#include "llvm/ADT/SmallString.h"
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <memory>
@@ -28,6 +31,30 @@ CodeFragment *getFragment(uint64_t handle) {
   if (handle == 0 || handle > fragmentStorage().size())
     return nullptr;
   return fragmentStorage()[handle - 1].get();
+}
+
+TokenKind classifyText(llvm::StringRef text) {
+  if (text.empty())
+    return TokenKind::Identifier;
+  if (text.front() == '"' || text.starts_with("c\""))
+    return TokenKind::String;
+  if (text.front() == '@')
+    return TokenKind::GlobalName;
+  if (text.front() == '%')
+    return TokenKind::LocalName;
+  if (text.front() == '$')
+    return TokenKind::MetaName;
+  if (text.front() == '!')
+    return TokenKind::MetadataName;
+  auto isDigit = [](char c) {
+    return std::isdigit(static_cast<unsigned char>(c)) != 0;
+  };
+  if (isDigit(text.front()) || ((text.front() == '-' || text.front() == '+') &&
+                                text.size() > 1 && isDigit(text[1])))
+    return text.contains('.') || text.contains('e') || text.contains('E')
+               ? TokenKind::Float
+               : TokenKind::Integer;
+  return TokenKind::Identifier;
 }
 
 } // namespace
@@ -178,11 +205,38 @@ uint64_t pllvm_meta_quote_splice(uint64_t quote, uint64_t value,
                                  uint64_t line) {
   auto *fragment = pllvm::meta::getFragment(quote);
   auto *boxed = pllvm::meta::getValue(value);
-  if (!fragment || !boxed || !boxed->Fragment)
+  if (!fragment || !boxed)
+    return 0;
+  if (boxed->Fragment) {
+    pllvm::meta::CodeFragment::Piece piece;
+    piece.Splice = boxed->Fragment;
+    piece.SpliceIsCode = boxed->Kind == pllvm::meta::ValueKind::Code;
+    piece.Line = static_cast<uint32_t>(line);
+    fragment->Pieces.push_back(std::move(piece));
+    return 1;
+  }
+  std::string text = boxed->Text;
+  pllvm::TokenKind kind = pllvm::meta::classifyText(text);
+  if (boxed->Kind == pllvm::meta::ValueKind::Integer) {
+    llvm::SmallString<64> rendered;
+    boxed->Integer.toString(rendered, 10, true);
+    text = rendered.str().str();
+    kind = pllvm::TokenKind::Integer;
+  } else if (boxed->Kind == pllvm::meta::ValueKind::Float) {
+    llvm::SmallString<64> rendered;
+    boxed->Float.toString(rendered);
+    text = rendered.str().str();
+    kind = pllvm::TokenKind::Float;
+  } else if (boxed->Kind == pllvm::meta::ValueKind::Null) {
+    text = "null";
+    kind = pllvm::TokenKind::Identifier;
+  }
+  if (text.empty())
     return 0;
   pllvm::meta::CodeFragment::Piece piece;
-  piece.Splice = boxed->Fragment;
-  piece.SpliceIsCode = boxed->Kind == pllvm::meta::ValueKind::Code;
+  piece.Tok.Kind = kind;
+  piece.Tok.Length = static_cast<uint32_t>(text.size());
+  piece.Spelling = text;
   piece.Line = static_cast<uint32_t>(line);
   fragment->Pieces.push_back(std::move(piece));
   return 1;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Meta/Engine.h"
 
+#include "pllvm/Meta/JITExecutor.h"
+
 #include "pllvm/Meta/ValueABI.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -2075,7 +2077,13 @@ Engine::~Engine() = default;
 
 llvm::Expected<Value> Engine::execute(const FunctionDefinition &definition,
                                       llvm::ArrayRef<Value> arguments) {
-  return P->execute(definition, arguments);
+  // The production path executes meta code through ORC JIT. The interpreter
+  // remains reachable only through the explicit debug switch while the last
+  // unsupported constructs are retired.
+  if (::getenv("PLLVM_META_INTERPRETER"))
+    return P->execute(definition, arguments);
+  JITExecutor executor(P->RuntimeRef, P->Diagnostics);
+  return executor.execute(definition, arguments);
 }
 
 llvm::Expected<llvm::SmallVector<Parameter, 0>>
