@@ -25,10 +25,43 @@ entry:
   ret i64 %w
 }
 
+meta define i64 @float_math() {
+entry:
+  %a = fadd double 1.5, 2.0
+  %b = fmul double %a, 2.0
+  %ok = fcmp oeq double %b, 7.0
+  %r = select i1 %ok, i64 1, i64 0
+  ret i64 %r
+}
+
+meta define i64 @aggregate() {
+entry:
+  %a = insertvalue { i64, i64 } zeroinitializer, i64 40, 0
+  %b = insertvalue { i64, i64 } %a, i64 2, 1
+  %x = extractvalue { i64, i64 } %b, 0
+  %y = extractvalue { i64, i64 } %b, 1
+  %r = add i64 %x, %y
+  ret i64 %r
+}
+
+meta define i64 @memory() {
+entry:
+  %p = alloca i64
+  store i64 42, ptr %p
+  %v = load i64, ptr %p
+  ret i64 %v
+}
+
 const $COMPUTED = i64 @compute()
 const $CALLED = i64 @caller()
+const $FLOAT = i64 @float_math()
+const $AGGREGATE = i64 @aggregate()
+const $MEMORY = i64 @memory()
 static_assert $COMPUTED == 28, "interpreter branch result"
 static_assert $CALLED == 14, "interpreter call result"
+static_assert $FLOAT == 1, "interpreter float result"
+static_assert $AGGREGATE == 42, "interpreter aggregate result"
+static_assert $MEMORY == 42, "interpreter memory result"
 
 define i32 @main() {
 entry:

@@ -163,4 +163,54 @@ TEST_F(InterpreterTest, ReportsRecursiveMetaFunctions) {
       llvm::StringRef(llvm::toString(value.takeError())).contains("recursive"));
 }
 
+TEST_F(InterpreterTest, EvaluatesFloatingPointOperations) {
+  Source = "meta define i64 @float_math() {\n"
+           "entry:\n"
+           "  %a = fadd double 1.5, 2.0\n"
+           "  %b = fmul double %a, 2.0\n"
+           "  %c = fcmp oeq double %b, 7.0\n"
+           "  %r = select i1 %c, i64 1, i64 0\n"
+           "  ret i64 %r\n"
+           "}\n";
+  host.Functions["float_math"] = define("float_math");
+  meta::Interpreter interpreter(host, Diagnostics);
+  auto value = interpreter.evaluate("float_math");
+  if (!value) {
+    ADD_FAILURE() << llvm::toString(value.takeError());
+    return;
+  }
+  EXPECT_EQ(*value, 1u);
+}
+
+TEST_F(InterpreterTest, EvaluatesAggregateValues) {
+  Source = "meta define i64 @aggregate() {\n"
+           "entry:\n"
+           "  %a = insertvalue { i64, i64 } zeroinitializer, i64 40, 0\n"
+           "  %b = insertvalue { i64, i64 } %a, i64 2, 1\n"
+           "  %x = extractvalue { i64, i64 } %b, 0\n"
+           "  %y = extractvalue { i64, i64 } %b, 1\n"
+           "  %r = add i64 %x, %y\n"
+           "  ret i64 %r\n"
+           "}\n";
+  host.Functions["aggregate"] = define("aggregate");
+  meta::Interpreter interpreter(host, Diagnostics);
+  auto value = interpreter.evaluate("aggregate");
+  ASSERT_TRUE(static_cast<bool>(value)) << llvm::toString(value.takeError());
+  EXPECT_EQ(*value, 42u);
+}
+
+TEST_F(InterpreterTest, EvaluatesMemoryOperations) {
+  Source = "meta define i64 @memory() {\n"
+           "entry:\n"
+           "  %p = alloca i64\n"
+           "  store i64 42, ptr %p\n"
+           "  %v = load i64, ptr %p\n"
+           "  ret i64 %v\n"
+           "}\n";
+  host.Functions["memory"] = define("memory");
+  meta::Interpreter interpreter(host, Diagnostics);
+  auto value = interpreter.evaluate("memory");
+  ASSERT_TRUE(static_cast<bool>(value)) << llvm::toString(value.takeError());
+  EXPECT_EQ(*value, 42u);
+}
 } // namespace
