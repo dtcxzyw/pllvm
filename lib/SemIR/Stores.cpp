@@ -419,6 +419,13 @@ llvm::ArrayRef<unsigned> InstStore::getIndices(InstId id) const {
                                                  extra.IndexCount);
 }
 
+void InstStore::setOperands(InstId id, llvm::ArrayRef<ValueId> operands) {
+  OperandRange &range = OperandRanges[id.getRawEncoding()];
+  range.Start = static_cast<uint32_t>(Operands.size());
+  range.Count = static_cast<uint32_t>(operands.size());
+  Operands.append(operands.begin(), operands.end());
+}
+
 llvm::ArrayRef<ValueId> InstStore::getOperands(InstId id) const {
   const OperandRange &range = OperandRanges[id.getRawEncoding()];
   return llvm::ArrayRef<ValueId>(Operands).slice(range.Start, range.Count);

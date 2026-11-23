@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Meta/JIT.h"
 
+#include "pllvm/IR/Builder.h"
 #include "pllvm/IR/BuilderABI.h"
 
 #include "llvm/ExecutionEngine/Orc/AbsoluteSymbols.h"
@@ -30,6 +31,16 @@ void initializeNativeTarget() {
   initialized = true;
 }
 
+template <auto Function> struct BuilderThunk;
+
+template <typename Result, typename... Args,
+          Result (*Function)(void *, Args...)>
+struct BuilderThunk<Function> {
+  static Result call(Args... args) {
+    return Function(builder::Builder::getCurrent(), args...);
+  }
+};
+
 void registerBuilderSymbols(llvm::orc::LLJIT &jit) {
   llvm::orc::ExecutionSession &session = jit.getExecutionSession();
   llvm::orc::SymbolMap symbols;
@@ -49,7 +60,19 @@ void registerBuilderSymbols(llvm::orc::LLJIT &jit) {
   };
   addBoth("pllvm.current_module", "pllvm_current_module",
           &pllvm_current_module);
+  addBoth("pllvm.set_current_builder", "pllvm_builder_set_current",
+          &pllvm_builder_set_current);
   addBoth("pllvm.integer_type", "pllvm_integer_type", &pllvm_integer_type);
+  addBoth("pllvm.float_type", "pllvm_builder_float_type",
+          &BuilderThunk<&pllvm_builder_float_type>::call);
+  addBoth("pllvm.pointer_type", "pllvm_builder_pointer_type",
+          &BuilderThunk<&pllvm_builder_pointer_type>::call);
+  addBoth("pllvm.array_type", "pllvm_builder_array_type",
+          &BuilderThunk<&pllvm_builder_array_type>::call);
+  addBoth("pllvm.vector_type", "pllvm_builder_vector_type",
+          &BuilderThunk<&pllvm_builder_vector_type>::call);
+  addBoth("pllvm.struct_type", "pllvm_builder_struct_type",
+          &BuilderThunk<&pllvm_builder_struct_type>::call);
   addBoth("pllvm.function_type", "pllvm_function_type", &pllvm_function_type);
   addBoth("pllvm.function", "pllvm_function", &pllvm_function);
   addBoth("pllvm.global", "pllvm_global", &pllvm_global);
@@ -76,86 +99,107 @@ void registerBuilderSymbols(llvm::orc::LLJIT &jit) {
   addBoth("pllvm.ret", "pllvm_ret", &pllvm_ret);
   addBoth("pllvm.global_in_address_space",
           "pllvm_builder_global_in_address_space",
-          &pllvm_builder_global_in_address_space);
+          &BuilderThunk<&pllvm_builder_global_in_address_space>::call);
   addBoth("pllvm.constant_float", "pllvm_builder_constant_float",
-          &pllvm_builder_constant_float);
+          &BuilderThunk<&pllvm_builder_constant_float>::call);
   addBoth("pllvm.constant_expr", "pllvm_builder_constant_expr",
-          &pllvm_builder_constant_expr);
-  addBoth("pllvm.alias", "pllvm_builder_alias", &pllvm_builder_alias);
-  addBoth("pllvm.ifunc", "pllvm_builder_ifunc", &pllvm_builder_ifunc);
+          &BuilderThunk<&pllvm_builder_constant_expr>::call);
+  addBoth("pllvm.alias", "pllvm_builder_alias",
+          &BuilderThunk<&pllvm_builder_alias>::call);
+  addBoth("pllvm.ifunc", "pllvm_builder_ifunc",
+          &BuilderThunk<&pllvm_builder_ifunc>::call);
   addBoth("pllvm.set_function_linkage", "pllvm_builder_set_function_linkage",
-          &pllvm_builder_set_function_linkage);
+          &BuilderThunk<&pllvm_builder_set_function_linkage>::call);
   addBoth("pllvm.set_function_visibility",
           "pllvm_builder_set_function_visibility",
-          &pllvm_builder_set_function_visibility);
+          &BuilderThunk<&pllvm_builder_set_function_visibility>::call);
   addBoth("pllvm.set_function_calling_conv",
           "pllvm_builder_set_function_calling_conv",
-          &pllvm_builder_set_function_calling_conv);
+          &BuilderThunk<&pllvm_builder_set_function_calling_conv>::call);
   addBoth("pllvm.set_function_dso_local",
           "pllvm_builder_set_function_dso_local",
-          &pllvm_builder_set_function_dso_local);
+          &BuilderThunk<&pllvm_builder_set_function_dso_local>::call);
   addBoth("pllvm.set_function_unnamed_addr",
           "pllvm_builder_set_function_unnamed_addr",
-          &pllvm_builder_set_function_unnamed_addr);
+          &BuilderThunk<&pllvm_builder_set_function_unnamed_addr>::call);
   addBoth("pllvm.set_function_section", "pllvm_builder_set_function_section",
-          &pllvm_builder_set_function_section);
+          &BuilderThunk<&pllvm_builder_set_function_section>::call);
   addBoth("pllvm.set_function_comdat", "pllvm_builder_set_function_comdat",
-          &pllvm_builder_set_function_comdat);
+          &BuilderThunk<&pllvm_builder_set_function_comdat>::call);
   addBoth("pllvm.set_global_linkage", "pllvm_builder_set_global_linkage",
-          &pllvm_builder_set_global_linkage);
+          &BuilderThunk<&pllvm_builder_set_global_linkage>::call);
   addBoth("pllvm.set_global_visibility", "pllvm_builder_set_global_visibility",
-          &pllvm_builder_set_global_visibility);
+          &BuilderThunk<&pllvm_builder_set_global_visibility>::call);
   addBoth("pllvm.set_global_thread_local",
           "pllvm_builder_set_global_thread_local",
-          &pllvm_builder_set_global_thread_local);
+          &BuilderThunk<&pllvm_builder_set_global_thread_local>::call);
   addBoth("pllvm.set_global_dso_local", "pllvm_builder_set_global_dso_local",
-          &pllvm_builder_set_global_dso_local);
+          &BuilderThunk<&pllvm_builder_set_global_dso_local>::call);
   addBoth("pllvm.set_global_unnamed_addr",
           "pllvm_builder_set_global_unnamed_addr",
-          &pllvm_builder_set_global_unnamed_addr);
+          &BuilderThunk<&pllvm_builder_set_global_unnamed_addr>::call);
   addBoth("pllvm.set_global_section", "pllvm_builder_set_global_section",
-          &pllvm_builder_set_global_section);
+          &BuilderThunk<&pllvm_builder_set_global_section>::call);
   addBoth("pllvm.set_global_comdat", "pllvm_builder_set_global_comdat",
-          &pllvm_builder_set_global_comdat);
+          &BuilderThunk<&pllvm_builder_set_global_comdat>::call);
   addBoth("pllvm.set_global_alignment", "pllvm_builder_set_global_alignment",
-          &pllvm_builder_set_global_alignment);
-  addBoth("pllvm.set_global_externally_initialized",
-          "pllvm_builder_set_global_externally_initialized",
-          &pllvm_builder_set_global_externally_initialized);
+          &BuilderThunk<&pllvm_builder_set_global_alignment>::call);
+  addBoth(
+      "pllvm.set_global_externally_initialized",
+      "pllvm_builder_set_global_externally_initialized",
+      &BuilderThunk<&pllvm_builder_set_global_externally_initialized>::call);
   addBoth("pllvm.set_global_initializer",
           "pllvm_builder_set_global_initializer",
-          &pllvm_builder_set_global_initializer);
+          &BuilderThunk<&pllvm_builder_set_global_initializer>::call);
   addBoth("pllvm.add_return_attr", "pllvm_builder_add_return_attr",
-          &pllvm_builder_add_return_attr);
+          &BuilderThunk<&pllvm_builder_add_return_attr>::call);
   addBoth("pllvm.add_param_attr", "pllvm_builder_add_param_attr",
-          &pllvm_builder_add_param_attr);
+          &BuilderThunk<&pllvm_builder_add_param_attr>::call);
   addBoth("pllvm.add_global_attr", "pllvm_builder_add_global_attr",
-          &pllvm_builder_add_global_attr);
+          &BuilderThunk<&pllvm_builder_add_global_attr>::call);
   addBoth("pllvm.constant_string", "pllvm_builder_constant_string",
-          &pllvm_builder_constant_string);
+          &BuilderThunk<&pllvm_builder_constant_string>::call);
   addBoth("pllvm.constant_array", "pllvm_builder_constant_array",
-          &pllvm_builder_constant_array);
+          &BuilderThunk<&pllvm_builder_constant_array>::call);
   addBoth("pllvm.constant_struct", "pllvm_builder_constant_struct",
-          &pllvm_builder_constant_struct);
+          &BuilderThunk<&pllvm_builder_constant_struct>::call);
   addBoth("pllvm.constant_vector", "pllvm_builder_constant_vector",
-          &pllvm_builder_constant_vector);
+          &BuilderThunk<&pllvm_builder_constant_vector>::call);
   addBoth("pllvm.constant_inline_asm", "pllvm_builder_constant_inline_asm",
-          &pllvm_builder_constant_inline_asm);
+          &BuilderThunk<&pllvm_builder_constant_inline_asm>::call);
   addBoth("pllvm.constant_block_address",
           "pllvm_builder_constant_block_address",
-          &pllvm_builder_constant_block_address);
+          &BuilderThunk<&pllvm_builder_constant_block_address>::call);
   addBoth("pllvm.metadata_distinct_node",
           "pllvm_builder_metadata_distinct_node",
-          &pllvm_builder_metadata_distinct_node);
+          &BuilderThunk<&pllvm_builder_metadata_distinct_node>::call);
   addBoth("pllvm.metadata_float", "pllvm_builder_metadata_float",
-          &pllvm_builder_metadata_float);
+          &BuilderThunk<&pllvm_builder_metadata_float>::call);
   addBoth("pllvm.metadata_null", "pllvm_builder_metadata_null",
-          &pllvm_builder_metadata_null);
+          &BuilderThunk<&pllvm_builder_metadata_null>::call);
   addBoth("pllvm.metadata_global", "pllvm_builder_metadata_global",
-          &pllvm_builder_metadata_global);
+          &BuilderThunk<&pllvm_builder_metadata_global>::call);
   addBoth("pllvm.attach_value_metadata", "pllvm_builder_attach_value_metadata",
-          &pllvm_builder_attach_value_metadata);
+          &BuilderThunk<&pllvm_builder_attach_value_metadata>::call);
 
+  addBoth("pllvm.add_function_attr", "pllvm_builder_add_function_attr",
+          &BuilderThunk<&pllvm_builder_add_function_attr>::call);
+  addBoth("pllvm.add_module_flag", "pllvm_builder_add_module_flag",
+          &BuilderThunk<&pllvm_builder_add_module_flag>::call);
+  addBoth("pllvm.constant_int", "pllvm_builder_constant_int",
+          &BuilderThunk<&pllvm_builder_constant_int>::call);
+  addBoth("pllvm.function_name", "pllvm_builder_function_name",
+          &BuilderThunk<&pllvm_builder_function_name>::call);
+  addBoth("pllvm.is_valid", "pllvm_builder_is_valid",
+          &BuilderThunk<&pllvm_builder_is_valid>::call);
+  addBoth("pllvm.erase_function", "pllvm_builder_erase_function",
+          &BuilderThunk<&pllvm_builder_erase_function>::call);
+  addBoth("pllvm.print", "pllvm_builder_print",
+          &BuilderThunk<&pllvm_builder_print>::call);
+  addBoth("pllvm.last_error", "pllvm_builder_last_error",
+          &BuilderThunk<&pllvm_builder_last_error>::call);
+  addBoth("pllvm.clear_error", "pllvm_builder_clear_error",
+          &BuilderThunk<&pllvm_builder_clear_error>::call);
   addBoth("pllvm.di_file", "pllvm_di_file", &pllvm_di_file);
   addBoth("pllvm.di_compile_unit", "pllvm_di_compile_unit",
           &pllvm_di_compile_unit);

@@ -56,6 +56,7 @@ enum class ValueKind : uint8_t {
   Attribute,
   Metadata,
   DebugMetadata,
+  Alias,
   List,
   Null,
 };

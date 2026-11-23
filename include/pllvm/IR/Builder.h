@@ -50,6 +50,28 @@ enum class TypeKind : uint32_t {
   Struct = 6,
   Function = 7,
   Other = 8,
+  Byte = 9,
+  Label = 10,
+  Token = 11,
+  Metadata = 12,
+  TargetExt = 13,
+  X86AMX = 14,
+  ScalableVector = 15,
+};
+
+/// Instruction facts that do not change the opcode or operand list.
+struct InstructionFacts {
+  uint16_t Flags = 0;
+  uint16_t FastMathFlags = 0;
+  uint16_t Predicate = 0;
+  uint16_t CallingConv = 0;
+  uint8_t TailCallKind = 0;
+  uint32_t Alignment = 0;
+  uint32_t AddressSpace = ~0u;
+  uint32_t Extra0 = 0;
+  uint32_t Extra1 = 0;
+  uint32_t Extra2 = 0;
+  uint32_t SyncScope = ~0u;
 };
 
 enum class ObjectKind : uint32_t {
@@ -61,6 +83,7 @@ enum class ObjectKind : uint32_t {
   Value = 6,
   Attribute = 7,
   Metadata = 8,
+  NamedMetadata = 9,
 };
 
 /// A builder owns an in-memory LLVM module and all handles into it. Handles are
@@ -89,7 +112,17 @@ public:
                     llvm::StringRef name = {});
   Handle functionType(Handle result, llvm::ArrayRef<Handle> params,
                       bool varArg = false);
+  Handle voidType();
+  Handle labelType();
+  Handle tokenType();
+  Handle metadataType();
+  Handle x86AmxType();
+  Handle byteType(unsigned bits);
+  Handle targetExtType(llvm::StringRef name, llvm::ArrayRef<Handle> params,
+                       llvm::ArrayRef<uint32_t> integers = {});
   Handle function(Handle type, llvm::StringRef name, unsigned linkage = 0);
+  Handle functionInAddressSpace(Handle type, llvm::StringRef name,
+                                unsigned linkage, unsigned addressSpace);
   Handle global(Handle type, llvm::StringRef name, bool isConstant = false);
   /// Creates a global in an explicit address space. LLVM has no address-space
   /// setter for existing globals or functions, so the address space is chosen
@@ -107,6 +140,17 @@ public:
   bool setFunctionUnnamedAddr(Handle function, unsigned kind);
   bool setFunctionSection(Handle function, llvm::StringRef section);
   bool setFunctionComdat(Handle function, llvm::StringRef name);
+  bool setFunctionPartition(Handle function, llvm::StringRef partition);
+  bool setFunctionDLLStorage(Handle function, unsigned storage);
+  bool setFunctionPersonality(Handle function, Handle personality);
+  bool setFunctionGC(Handle function, llvm::StringRef gc);
+  bool setFunctionPrefixData(Handle function, Handle data);
+  bool setFunctionPrologueData(Handle function, Handle data);
+  bool setFunctionAlignment(Handle function, uint64_t alignment);
+  bool setFunctionPreferredAlignment(Handle function, uint64_t alignment);
+  bool setFunctionTargetCPU(Handle function, llvm::StringRef cpu);
+  bool setFunctionTargetFeatures(Handle function, llvm::StringRef features);
+  bool setFunctionTuneCPU(Handle function, llvm::StringRef cpu);
   bool setGlobalLinkage(Handle global, unsigned linkage);
   bool setGlobalVisibility(Handle global, unsigned visibility);
   bool setGlobalThreadLocal(Handle global, bool threadLocal,
@@ -118,6 +162,14 @@ public:
   bool setGlobalAlignment(Handle global, uint64_t alignment);
   bool setGlobalExternallyInitialized(Handle global, bool value);
   bool setGlobalInitializer(Handle global, Handle value);
+  bool setGlobalPartition(Handle global, llvm::StringRef partition);
+  bool setGlobalDLLStorage(Handle global, unsigned storage);
+  bool setAliasLinkage(Handle alias, unsigned linkage);
+  bool setAliasVisibility(Handle alias, unsigned visibility);
+  bool setAliasDSOLocal(Handle alias, bool dsoLocal);
+  bool setAliasUnnamedAddr(Handle alias, unsigned kind);
+  bool setAliasPartition(Handle alias, llvm::StringRef partition);
+  bool setAliasThreadLocal(Handle alias, bool threadLocal, unsigned model = 0);
   Handle block(Handle function, llvm::StringRef name);
   Handle parameter(Handle block, Handle type, llvm::StringRef name = {});
 
@@ -126,12 +178,23 @@ public:
   Handle attributeInteger(llvm::StringRef name, uint64_t value);
   Handle attributeType(llvm::StringRef name, Handle type);
   Handle attributeAlignment(uint64_t alignment);
+  Handle attributeMemory(unsigned kind);
+  Handle attributeCaptures(unsigned captures);
+  Handle attributeAllocSize(llvm::ArrayRef<uint32_t> sizes);
+  Handle attributeAllocFamily(llvm::StringRef family);
+  Handle attributeRange(uint64_t start, uint64_t end);
+  Handle attributeVScaleRange(uint32_t min, uint32_t max);
+  Handle attributeUWTable(unsigned kind);
+  Handle attributeNoFPClass(uint64_t mask);
+  Handle attributeDenormal(llvm::StringRef mode);
+  Handle attributeAllocKind(uint64_t mask);
   bool addFunctionAttribute(Handle function, Handle attribute);
   bool addReturnAttribute(Handle function, Handle attribute);
   bool addParameterAttribute(Handle function, unsigned index, Handle attribute);
   bool addGlobalAttribute(Handle global, Handle attribute);
   Handle metadataString(llvm::StringRef text);
   Handle metadataInteger(uint32_t value);
+  Handle metadataIntegerWidth(unsigned bits, uint64_t value);
   Handle metadataNode(llvm::ArrayRef<Handle> operands);
   Handle metadataDistinctNode(llvm::ArrayRef<Handle> operands);
   Handle metadataFloat(double value);
@@ -198,11 +261,46 @@ public:
   bool isFunctionVarArg(Handle type) const;
   llvm::StringRef typeName(Handle type) const;
   bool eraseFunction(Handle function);
+  bool eraseInstruction(Handle instruction);
+  bool eraseBlock(Handle block);
+  bool eraseGlobal(Handle global);
+  bool replaceAllUsesWith(Handle value, Handle replacement);
   bool isValidHandle(Handle handle) const;
+  unsigned functionArgumentCount(Handle function) const;
+  Handle functionArgument(Handle function, unsigned index) const;
+  unsigned functionBlockCount(Handle function) const;
+  Handle functionBlock(Handle function, unsigned index) const;
+  unsigned blockInstructionCount(Handle block) const;
+  Handle blockInstruction(Handle block, unsigned index) const;
+  unsigned instructionOperandCount(Handle instruction) const;
+  Handle instructionOperand(Handle instruction, unsigned index) const;
+  unsigned instructionOpcode(Handle instruction) const;
+  uint16_t instructionFlags(Handle instruction) const;
+  Handle instructionResultType(Handle instruction) const;
+  unsigned valueUseCount(Handle value) const;
+  Handle valueUse(Handle value, unsigned index) const;
+  unsigned functionAttributeCount(Handle function) const;
+  Handle functionAttribute(Handle function, unsigned index) const;
+  unsigned returnAttributeCount(Handle function) const;
+  Handle returnAttribute(Handle function, unsigned index) const;
+  unsigned parameterAttributeCount(Handle function, unsigned parameter) const;
+  Handle parameterAttribute(Handle function, unsigned parameter,
+                            unsigned index) const;
+  unsigned globalAttributeCount(Handle global) const;
+  Handle globalAttribute(Handle global, unsigned index) const;
+  unsigned instructionAttributeCount(Handle instruction) const;
+  Handle instructionAttribute(Handle instruction, unsigned index) const;
+  Handle lookupFunction(llvm::StringRef name) const;
+  Handle lookupGlobal(llvm::StringRef name) const;
+  bool structIsPacked(Handle type) const;
+  bool structIsOpaque(Handle type) const;
+  bool vectorIsScalable(Handle type) const;
 
   Handle constantInteger(Handle type, uint64_t value);
+  Handle constantInteger(Handle type, const llvm::APInt &value);
   Handle constantByte(Handle type, const llvm::APInt &value);
   Handle constantFloat(Handle type, double value);
+  Handle constantFloatBits(Handle type, const llvm::APInt &bits);
   Handle constantString(Handle type, llvm::StringRef value);
   Handle constantArray(Handle type, llvm::ArrayRef<Handle> elements);
   Handle constantStruct(Handle type, llvm::ArrayRef<Handle> elements);
@@ -212,6 +310,10 @@ public:
   Handle constantBlockAddress(Handle function, Handle block);
   Handle constantExpr(unsigned opcode, Handle type,
                       llvm::ArrayRef<Handle> operands);
+  Handle constantGEP(Handle sourceType, Handle pointer,
+                     llvm::ArrayRef<Handle> indices, bool inbounds = false);
+  Handle constantICmp(unsigned predicate, Handle lhs, Handle rhs);
+  Handle constantSelect(Handle condition, Handle trueValue, Handle falseValue);
   Handle constantZero(Handle type);
   Handle constantNull(Handle type);
   Handle undef(Handle type);
@@ -222,27 +324,44 @@ public:
   Handle instruction(unsigned opcode, Handle block,
                      llvm::ArrayRef<Handle> operands, Handle resultType,
                      llvm::StringRef name = {});
+  Handle instruction(unsigned opcode, Handle block,
+                     llvm::ArrayRef<Handle> operands, Handle resultType,
+                     llvm::StringRef name, const InstructionFacts &facts);
   Handle ret(Handle block, Handle value = InvalidHandle);
   Handle br(Handle block, Handle target);
   Handle condBr(Handle block, Handle condition, Handle trueTarget,
                 Handle falseTarget);
-  Handle add(Handle block, Handle lhs, Handle rhs, llvm::StringRef name = {});
-  Handle sub(Handle block, Handle lhs, Handle rhs, llvm::StringRef name = {});
-  Handle mul(Handle block, Handle lhs, Handle rhs, llvm::StringRef name = {});
+  Handle add(Handle block, Handle lhs, Handle rhs, llvm::StringRef name = {},
+             uint16_t flags = 0);
+  Handle sub(Handle block, Handle lhs, Handle rhs, llvm::StringRef name = {},
+             uint16_t flags = 0);
+  Handle mul(Handle block, Handle lhs, Handle rhs, llvm::StringRef name = {},
+             uint16_t flags = 0);
   Handle icmp(unsigned predicate, Handle block, Handle lhs, Handle rhs);
   Handle fcmp(unsigned predicate, Handle block, Handle lhs, Handle rhs);
   Handle fneg(Handle block, Handle value, llvm::StringRef name = {});
   Handle call(Handle block, Handle callee, llvm::ArrayRef<Handle> arguments,
               llvm::StringRef name = {});
+  Handle callWithFacts(Handle block, Handle callee,
+                       llvm::ArrayRef<Handle> arguments,
+                       const InstructionFacts &facts,
+                       llvm::StringRef name = {});
 
   Handle createAlloca(Handle block, Handle allocatedType,
                       Handle count = InvalidHandle, uint32_t alignment = 0);
   Handle load(Handle block, Handle type, Handle pointer, uint32_t alignment = 0,
               bool isVolatile = false);
+  Handle loadWithFacts(Handle block, Handle type, Handle pointer,
+                       const InstructionFacts &facts);
   Handle store(Handle block, Handle value, Handle pointer,
                uint32_t alignment = 0, bool isVolatile = false);
+  Handle storeWithFacts(Handle block, Handle value, Handle pointer,
+                        const InstructionFacts &facts);
   Handle gep(Handle block, Handle sourceType, Handle pointer,
              llvm::ArrayRef<Handle> indices, bool inbounds = false);
+  Handle gepWithFacts(Handle block, Handle sourceType, Handle pointer,
+                      llvm::ArrayRef<Handle> indices,
+                      const InstructionFacts &facts);
   Handle cast(unsigned opcode, Handle block, Handle value, Handle targetType);
   Handle select(Handle block, Handle condition, Handle trueValue,
                 Handle falseValue);
@@ -265,8 +384,14 @@ public:
   Handle cmpxchg(Handle block, Handle pointer, Handle compare, Handle newValue,
                  unsigned successOrdering, unsigned failureOrdering,
                  bool weak = false);
+  Handle cmpxchgWithFacts(Handle block, Handle pointer, Handle compare,
+                          Handle newValue, unsigned successOrdering,
+                          unsigned failureOrdering, bool weak,
+                          const InstructionFacts &facts);
   Handle atomicrmw(Handle block, unsigned operation, Handle pointer,
                    Handle value, unsigned ordering, bool volatileFlag = false);
+  Handle atomicrmwWithFacts(Handle block, unsigned operation, Handle pointer,
+                            Handle value, const InstructionFacts &facts);
   Handle extractElement(Handle block, Handle vector, Handle index);
   Handle insertElement(Handle block, Handle vector, Handle value, Handle index);
   Handle bitExtract(Handle block, Handle type, Handle source, Handle offset);

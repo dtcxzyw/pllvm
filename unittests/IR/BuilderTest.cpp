@@ -194,7 +194,9 @@ TEST(Builder, CoversInstructionFamiliesAndReflection) {
   Handle mdNode = builder.metadataNode({mdString, mdInt});
   ASSERT_NE(mdNode, InvalidHandle);
   EXPECT_TRUE(builder.attachMetadata(loaded, "pllvm.test", mdNode));
-  EXPECT_EQ(builder.namedMetadata("llvm.test", {mdNode}), InvalidHandle);
+  Handle named = builder.namedMetadata("llvm.test", {mdNode});
+  ASSERT_NE(named, InvalidHandle);
+  EXPECT_TRUE(builder.isValidHandle(named));
   EXPECT_EQ(builder.functionName(memory), "memory");
   (void)stringAttr;
   (void)integerAttr;

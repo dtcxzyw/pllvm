@@ -1,5 +1,5 @@
 ; RUN: %not %pllvm %s --package metareexport=%S/../Inputs/metareexport -o %t 2>&1 | %FileCheck %s
-; CHECK: cannot evaluate meta function 'max_hfa_members'
+; CHECK: unknown meta function '@max_hfa_members'
 
 import metareexport
 

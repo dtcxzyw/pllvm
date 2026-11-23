@@ -11,6 +11,7 @@ extern "C" {
 void *pllvm_builder_create(const char *name, size_t nameLength,
                            const char *triple, size_t tripleLength);
 void pllvm_builder_destroy(void *builder);
+void pllvm_builder_set_current(void *builder);
 
 uint64_t pllvm_builder_module(void *builder);
 uint64_t pllvm_builder_integer_type(void *builder, unsigned bits);

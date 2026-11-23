@@ -96,6 +96,8 @@ PLLVM_DIAG(err_meta_value_in_ir, Error,
 PLLVM_DIAG(err_meta_phase, Error, "meta operation not allowed here: {0}")
 PLLVM_DIAG(err_meta_cycle, Error, "cycle detected while evaluating '{0}'")
 PLLVM_DIAG(err_meta_type, Error, "meta type mismatch: expected {0}, got {1}")
+PLLVM_DIAG(err_meta_diagnostic, Error, "{0}")
+PLLVM_DIAG(warn_meta_diagnostic, Warning, "{0}")
 PLLVM_DIAG(err_meta_arity, Error, "meta function '{0}' expects {1} arguments")
 PLLVM_DIAG(err_handle_invalid, Error, "invalid builder handle")
 PLLVM_DIAG(err_handle_kind, Error, "builder handle has the wrong kind")

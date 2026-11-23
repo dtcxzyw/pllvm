@@ -815,6 +815,10 @@ struct Engine::Impl {
     const TokenizedBuffer &tokens = *ActiveTokens;
     for (uint32_t index = open + 1; index < close; ++index) {
       TokenIndex token(index);
+      if (tokens.getToken(token).Kind == TokenKind::Identifier &&
+          tokens.getSpelling(token) == "quote" && index + 1 < close &&
+          tokens.getToken(TokenIndex(index + 1)).Kind == TokenKind::LBrace)
+        return errorAt("quotes do not nest", token);
       if (tokens.getToken(token).Kind == TokenKind::MetaName) {
         llvm::StringRef name = tokens.getSpelling(token).drop_front();
         auto found = metaValues.find(name);
@@ -988,12 +992,12 @@ struct Engine::Impl {
       Value value = args[i];
       switch (parameter.ParamKind) {
       case Parameter::Kind::SSAContainer:
-        if (value.Kind != ValueKind::Integer)
-          return errorAt("parameter '%" + parameter.Name +
-                             "' expects an integer",
+        if (value.Kind == ValueKind::Integer && parameter.Bits)
+          value.Integer = value.Integer.sextOrTrunc(parameter.Bits);
+        else if (value.Kind != ValueKind::Integer &&
+                 value.Kind != ValueKind::Float)
+          return errorAt("parameter '%" + parameter.Name + "' expects a scalar",
                          definition.ParamsBegin);
-        value.Integer =
-            value.Integer.sextOrTrunc(parameter.Bits ? parameter.Bits : 64);
         ssaValues[parameter.Name] = std::move(value);
         break;
       case Parameter::Kind::Integer:
@@ -1870,10 +1874,11 @@ parseParameters(const TokenizedBuffer &tokens, TokenIndex begin, TokenIndex end,
           parameter.ParamKind = Parameter::Kind::Code;
       }
       if (!cursor.consume(TokenKind::Colon)) {
-        if (!parameter.Name.empty()) {
-          // A bare `$name` parameter is code, as documented.
-          parameters.push_back(std::move(parameter));
-        }
+        if (parameter.Name.empty())
+          return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                         "macro parameter requires a name");
+        // A bare `$name` parameter is code, as documented.
+        parameters.push_back(std::move(parameter));
         if (!cursor.consume(TokenKind::Comma))
           break;
         continue;
@@ -1896,6 +1901,13 @@ parseParameters(const TokenizedBuffer &tokens, TokenIndex begin, TokenIndex end,
         parameter.ParamKind = Parameter::Kind::Float;
       else if (kind == "str" || kind == "string")
         parameter.ParamKind = Parameter::Kind::String;
+      else
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "unknown macro parameter kind '" +
+                                           kind.str() + "'");
+      if (parameter.Name.empty())
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "macro parameter requires a name");
       parameters.push_back(std::move(parameter));
       if (!cursor.consume(TokenKind::Comma))
         break;
@@ -1921,7 +1933,8 @@ parseParameters(const TokenizedBuffer &tokens, TokenIndex begin, TokenIndex end,
         parameter.Bits = type.Bits;
       } else if (type.isFloat()) {
         parameter.ParamKind = Parameter::Kind::Float;
-      } else if (type.TypeKind == TypeSpec::Kind::String) {
+      } else if (type.TypeKind == TypeSpec::Kind::String ||
+                 type.Spelling == "string") {
         parameter.ParamKind = Parameter::Kind::String;
       } else if (type.TypeKind == TypeSpec::Kind::List) {
         parameter.ParamKind = Parameter::Kind::List;

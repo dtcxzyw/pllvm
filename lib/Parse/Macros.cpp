@@ -165,6 +165,7 @@ private:
                           llvm::StringRef expansionId, bool renameLocals,
                           TokenIndex invocation, unsigned &spliceCounter,
                           llvm::StringMap<std::string> &renames,
+                          llvm::StringMap<std::string> &labelRenames,
                           llvm::SmallVectorImpl<Token> &output,
                           llvm::DenseMap<uint32_t, std::string> &synthetic,
                           llvm::DenseMap<uint32_t, uint32_t> &lines,
@@ -951,7 +952,9 @@ void Expander::appendSplice(const Argument &argument,
 void Expander::materializeLiteral(
     const CodeFragment &fragment, llvm::StringRef expansionId,
     bool renameLocals, TokenIndex invocation, unsigned &spliceCounter,
-    llvm::StringMap<std::string> &renames, llvm::SmallVectorImpl<Token> &output,
+    llvm::StringMap<std::string> &renames,
+    llvm::StringMap<std::string> &labelRenames,
+    llvm::SmallVectorImpl<Token> &output,
     llvm::DenseMap<uint32_t, std::string> &synthetic,
     llvm::DenseMap<uint32_t, uint32_t> &lines, uint32_t lineBase) {
   for (size_t i = 0; i != fragment.Pieces.size(); ++i) {
@@ -976,6 +979,26 @@ void Expander::materializeLiteral(
       continue;
     }
     Token token = piece.Tok;
+    if (renameLocals &&
+        (token.Kind == TokenKind::Integer || token.Kind == TokenKind::String)) {
+      auto label = labelRenames.find(piece.Spelling);
+      if (label != labelRenames.end()) {
+        token.Kind = TokenKind::Identifier;
+        output.push_back(token);
+        synthetic[static_cast<uint32_t>(output.size() - 1)] = label->second;
+        lines[static_cast<uint32_t>(output.size() - 1)] = lineBase + piece.Line;
+        continue;
+      }
+    }
+    if (renameLocals && token.Kind == TokenKind::LocalName) {
+      auto label = labelRenames.find(piece.Spelling);
+      if (label != labelRenames.end()) {
+        output.push_back(token);
+        synthetic[static_cast<uint32_t>(output.size() - 1)] = label->second;
+        lines[static_cast<uint32_t>(output.size() - 1)] = lineBase + piece.Line;
+        continue;
+      }
+    }
     bool isLabel = token.Kind == TokenKind::Identifier &&
                    i + 1 < fragment.Pieces.size() &&
                    !fragment.Pieces[i + 1].Splice &&
@@ -1016,8 +1039,22 @@ void Expander::materialize(const CodeFragment &fragment,
                            uint32_t lineBase) {
   unsigned spliceCounter = 0;
   llvm::StringMap<std::string> renames;
+  llvm::StringMap<std::string> labelRenames;
+  for (size_t i = 0; i + 1 < fragment.Pieces.size(); ++i) {
+    const CodeFragment::Piece &piece = fragment.Pieces[i];
+    if (piece.Splice)
+      continue;
+    if ((piece.Tok.Kind == TokenKind::Integer ||
+         piece.Tok.Kind == TokenKind::String) &&
+        fragment.Pieces[i + 1].Tok.Kind == TokenKind::Colon) {
+      std::string fresh =
+          "__pllvm_macro_" + expansionId.str() + "_label" + std::to_string(i);
+      labelRenames[piece.Spelling] = fresh;
+      labelRenames["%" + piece.Spelling] = "%" + fresh;
+    }
+  }
   materializeLiteral(fragment, expansionId, true, invocation, spliceCounter,
-                     renames, output, synthetic, lines, lineBase);
+                     renames, labelRenames, output, synthetic, lines, lineBase);
 }
 
 void Expander::appendExpansion(
@@ -1223,6 +1260,12 @@ ExpandedTokens Expander::run() {
       }
       lines[i] = nextLine;
     }
+  }
+  if (::getenv("PLLVM_DEBUG_MACRO")) {
+    for (uint32_t i = 0; i + 1 < output.size(); ++i)
+      llvm::errs() << "OUT [" << synthetic.lookup(i)
+                   << "] kind=" << static_cast<unsigned>(output[i].Kind)
+                   << " line=" << lines.lookup(i) << "\n";
   }
   output.push_back(
       Token{TokenKind::Eof,

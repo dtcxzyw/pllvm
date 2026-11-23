@@ -689,6 +689,7 @@ public:
   const Inst &get(InstId id) const { return Insts[id.getRawEncoding()]; }
   Inst &get(InstId id) { return Insts[id.getRawEncoding()]; }
   llvm::ArrayRef<ValueId> getOperands(InstId id) const;
+  void setOperands(InstId id, llvm::ArrayRef<ValueId> operands);
   uint32_t getOperandCount(InstId id) const;
   NodeId getParseNode(InstId id) const { return get(id).ParseNode; }
   InstExtra &getExtra(InstId id) { return Extras[id.getRawEncoding()]; }
