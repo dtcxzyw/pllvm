@@ -5,4 +5,6 @@ namespace pllvm {
 
 std::string_view version() { return PLLVM_VERSION; }
 
+std::string_view llvmVersionFull() { return PLLVM_LLVM_VERSION_FULL; }
+
 } // namespace pllvm

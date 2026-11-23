@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Support/Config.h"
 
+#include "pllvm/Support/Version.h"
+
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Config/llvm-config.h"
@@ -12,7 +14,7 @@ namespace pllvm {
 
 Config::Config() {
   LLVMVersion = LLVM_VERSION_MAJOR;
-  LLVMVersionFull = LLVM_VERSION_STRING;
+  LLVMVersionFull = llvmVersionFull();
 }
 
 void Config::setTarget(llvm::StringRef triple) {

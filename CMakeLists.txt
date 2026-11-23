@@ -29,6 +29,48 @@ find_package(LLVM CONFIG REQUIRED)
 find_package(Clang CONFIG REQUIRED)
 find_package(MLIR CONFIG REQUIRED)
 
+# pllvm's major version follows the linked LLVM major version. The dialect is
+# defined against the LLVM IR of that toolchain, so a mismatch is a configure
+# error rather than a runtime surprise.
+if(NOT "${PROJECT_VERSION_MAJOR}" STREQUAL "${LLVM_VERSION_MAJOR}")
+  message(FATAL_ERROR
+    "pllvm ${PROJECT_VERSION} requires LLVM ${PROJECT_VERSION_MAJOR}, "
+    "but the linked toolchain is LLVM ${LLVM_VERSION_MAJOR}")
+endif()
+
+# Nightlies are identified by the upstream commit recorded in the LLVM build
+# or package metadata. Release builds have no revision and keep the plain
+# version string.
+set(PLLVM_LLVM_REVISION "")
+file(STRINGS "${LLVM_INCLUDE_DIRS}/llvm/Config/llvm-config.h"
+  _PLLVM_LLVM_REVISION_LINE REGEX "#define LLVM_REVISION ")
+if(_PLLVM_LLVM_REVISION_LINE MATCHES "\"([^\"]+)\"")
+  set(PLLVM_LLVM_REVISION "${CMAKE_MATCH_1}")
+endif()
+if(NOT PLLVM_LLVM_REVISION)
+  find_program(PLLVM_DPKG_QUERY NAMES dpkg-query)
+  if(PLLVM_DPKG_QUERY)
+    execute_process(
+      COMMAND "${PLLVM_DPKG_QUERY}" -W
+              "-f=\${Version}" "llvm-${LLVM_VERSION_MAJOR}"
+      OUTPUT_VARIABLE _PLLVM_LLVM_PACKAGE_VERSION
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET)
+    if(_PLLVM_LLVM_PACKAGE_VERSION MATCHES "\\+([0-9a-fA-F]+)-")
+      set(PLLVM_LLVM_REVISION "${CMAKE_MATCH_1}")
+    elseif(_PLLVM_LLVM_PACKAGE_VERSION MATCHES "\\+([0-9a-fA-F]+)")
+      set(PLLVM_LLVM_REVISION "${CMAKE_MATCH_1}")
+    endif()
+  endif()
+endif()
+if(PLLVM_LLVM_REVISION)
+  set(PLLVM_VERSION_STRING
+    "${PROJECT_VERSION}-dev+llvm.${PLLVM_LLVM_REVISION}")
+else()
+  set(PLLVM_VERSION_STRING "${PROJECT_VERSION}")
+endif()
+message(STATUS "pllvm version ${PLLVM_VERSION_STRING}")
+
 execute_process(
   COMMAND ${LLVM_CONFIG_EXECUTABLE} --cxxflags
   OUTPUT_VARIABLE LLVM_CXX_FLAGS
