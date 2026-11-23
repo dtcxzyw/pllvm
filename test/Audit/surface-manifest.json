@@ -2147,5 +2147,11 @@
     "name": "alias_local_unnamed_addr_order",
     "source": "@g = global i32 0\n@a = local_unnamed_addr alias i32, ptr @g\n",
     "expect": "@a = local_unnamed_addr alias i32, ptr @g"
+  },
+  {
+    "kind": "module",
+    "name": "function_declaration_addrspace",
+    "source": "declare i32 @f() addrspace(1)\n",
+    "expect": "declare i32 @f() addrspace(1)"
   }
 ]

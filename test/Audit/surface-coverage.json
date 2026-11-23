@@ -427,7 +427,8 @@
       "ifunc_partition",
       "alias_dllexport",
       "alias_dllimport_unsupported",
-      "alias_local_unnamed_addr_order"
+      "alias_local_unnamed_addr_order",
+      "function_declaration_addrspace"
     ]
   },
   "moduleFormGroups": {
@@ -473,7 +474,8 @@
       "function_addrspace",
       "function_partition",
       "function_dllimport",
-      "function_dllexport"
+      "function_dllexport",
+      "function_declaration_addrspace"
     ],
     "alias": [
       "alias",
