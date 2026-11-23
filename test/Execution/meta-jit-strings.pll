@@ -1,0 +1,27 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; CHECK: define i32 @main()
+
+meta define i64 @string_length(str $s) {
+entry:
+  %n = call i64 @pllvm.meta.value_text_length($s)
+  ret i64 %n
+}
+
+meta define i64 @string_kind(str $s) {
+entry:
+  %k = call i64 @pllvm.meta.value_kind($s)
+  ret i64 %k
+}
+
+const $L = i64 @string_length("hello")
+const $K = i64 @string_kind("hello")
+static_assert $L == 5, "jit string length"
+static_assert $K == 4, "jit string kind"
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

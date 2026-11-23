@@ -8,6 +8,7 @@
 #include "pllvm/Meta/Interpreter.h"
 #include "pllvm/Meta/JIT.h"
 #include "pllvm/Meta/MetaPackage.h"
+#include "pllvm/Meta/ValueABI.h"
 #include "pllvm/Parse/ConstantParser.h"
 #include "pllvm/Parse/InstructionParser.h"
 #include "pllvm/Parse/Lexer.h"
@@ -7175,11 +7176,17 @@ Sema::Impl::evaluateMetaFunctionValue(llvm::StringRef name,
   }
   if (function.ReturnKind == meta::ValueKind::Integer &&
       llvm::all_of(args, [](const meta::Value &value) {
-        return value.Kind == meta::ValueKind::Integer;
+        return value.Kind == meta::ValueKind::Integer ||
+               value.Kind == meta::ValueKind::String ||
+               value.Kind == meta::ValueKind::List;
       })) {
     llvm::SmallVector<llvm::APInt, 4> integerArgs;
-    for (const meta::Value &value : args)
-      integerArgs.push_back(value.Integer);
+    for (const meta::Value &value : args) {
+      if (value.Kind == meta::ValueKind::Integer)
+        integerArgs.push_back(value.Integer);
+      else
+        integerArgs.push_back(llvm::APInt(64, meta::boxValue(value)));
+    }
     if (auto evaluated =
             evaluateMetaFunctionJIT(definition, integerArgs,
                                     function.ReturnKind, function.ReturnBits)) {
@@ -10269,7 +10276,7 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
       bool negative = cursor.at(TokenKind::Minus);
       if (negative)
         cursor.advance();
-      if (cursor.at(TokenKind::LocalName)) {
+      if (cursor.at(TokenKind::LocalName) || cursor.at(TokenKind::MetaName)) {
         std::string name = stripSigil(cursor.spelling());
         cursor.advance();
         auto it = values.find(name);
@@ -10483,10 +10490,31 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
             return builder::InvalidHandle;
           std::string callee = stripSigil(body.spelling());
           body.advance();
-          auto calleeDef = MetaFunctions.find(callee);
-          if (calleeDef == MetaFunctions.end())
-            return builder::InvalidHandle;
-          builder::Handle calleeFunction = compileFunction(calleeDef->second);
+          builder::Handle calleeFunction = builder::InvalidHandle;
+          bool abiFunction = false;
+          unsigned abiParamCount = 0;
+          if (callee == "pllvm.meta.value_text_length" ||
+              callee == "pllvm.meta.value_text_data" ||
+              callee == "pllvm.meta.value_integer_data" ||
+              callee == "pllvm.meta.value_float_data" ||
+              callee == "pllvm.meta.value_kind" ||
+              callee == "pllvm.meta.value_element_count") {
+            abiFunction = true;
+            abiParamCount = 1;
+          } else if (callee == "pllvm.meta.value_element") {
+            abiFunction = true;
+            abiParamCount = 2;
+          }
+          if (abiFunction) {
+            llvm::SmallVector<builder::Handle, 4> abiParams(abiParamCount, i64);
+            builder::Handle abiType = builder.functionType(i64, abiParams);
+            calleeFunction = builder.function(abiType, callee);
+          } else {
+            auto calleeDef = MetaFunctions.find(callee);
+            if (calleeDef == MetaFunctions.end())
+              return builder::InvalidHandle;
+            calleeFunction = compileFunction(calleeDef->second);
+          }
           if (calleeFunction == builder::InvalidHandle)
             return builder::InvalidHandle;
           if (!body.consume(TokenKind::LParen))
@@ -10646,11 +10674,17 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
     return function;
   };
 
-  if (compileFunction(definition) == builder::InvalidHandle)
+  if (compileFunction(definition) == builder::InvalidHandle) {
+    if (::getenv("PLLVM_DEBUG_JIT"))
+      llvm::errs() << "JIT compile failed: " << builder.lastError() << "\n";
     return std::nullopt;
+  }
   std::string errorText;
-  if (!builder.verify(errorText))
+  if (!builder.verify(errorText)) {
+    if (::getenv("PLLVM_DEBUG_JIT"))
+      llvm::errs() << "JIT verify failed: " << errorText << "\n";
     return std::nullopt;
+  }
   if (llvm::Error error = jit->addModule(builder.takeModule())) {
     llvm::consumeError(std::move(error));
     return std::nullopt;
