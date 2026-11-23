@@ -16,6 +16,21 @@ entry:
 const $V = i64 @calc(42, 2)
 static_assert $V == 22, "jit scalar evaluation"
 
+meta define i64 @choose(i64 %x) {
+entry:
+  %c = icmp sgt i64 %x, 10
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 42
+no:
+  ret i64 7
+}
+
+const $A = i64 @choose(20)
+const $B = i64 @choose(2)
+static_assert $A == 42, "jit branch taken"
+static_assert $B == 7, "jit branch not taken"
+
 define i32 @main() {
 entry:
   ret i32 0

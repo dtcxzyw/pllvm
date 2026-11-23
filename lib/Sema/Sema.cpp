@@ -10006,6 +10006,28 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
   Cursor body(*definition.Tokens,
               TokenIndex(definition.BodyOpen.getRawEncoding() + 1),
               definition.BodyClose);
+  llvm::StringMap<builder::Handle> blocks;
+  blocks["entry"] = block;
+  {
+    Cursor scan(*definition.Tokens,
+                TokenIndex(definition.BodyOpen.getRawEncoding() + 1),
+                definition.BodyClose);
+    while (!scan.atEnd()) {
+      if (scan.at(TokenKind::Identifier) &&
+          scan.peek(1).Kind == TokenKind::Colon) {
+        std::string label = scan.spelling().str();
+        scan.advance(2);
+        if (!blocks.count(label)) {
+          builder::Handle labelBlock = builder.block(function, label);
+          if (labelBlock == builder::InvalidHandle)
+            return std::nullopt;
+          blocks[label] = labelBlock;
+        }
+        continue;
+      }
+      scan.advance();
+    }
+  }
   auto operand = [&](Cursor &cursor) -> std::optional<builder::Handle> {
     bool negative = cursor.at(TokenKind::Minus);
     if (negative)
@@ -10035,6 +10057,7 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
     return std::nullopt;
   };
 
+  bool sawReturn = false;
   while (!body.atEnd()) {
     if (body.at(TokenKind::LocalName) &&
         body.peek(1).Kind == TokenKind::Equal) {
@@ -10149,26 +10172,57 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
       auto result = operand(body);
       if (!result || builder.ret(block, *result) != builder::InvalidHandle)
         return std::nullopt;
-      std::string errorText;
-      if (!builder.verify(errorText))
-        return std::nullopt;
-      if (llvm::Error error = jit->addModule(builder.takeModule())) {
-        llvm::consumeError(std::move(error));
-        return std::nullopt;
+      sawReturn = true;
+      uint32_t line = definition.Tokens->getLine(body.getIndex());
+      while (!body.atEnd() &&
+             definition.Tokens->getLine(body.getIndex()) == line)
+        body.advance();
+      continue;
+    }
+    if (body.atKeyword("br")) {
+      body.advance();
+      if (body.consumeKeyword("label")) {
+        if (!body.at(TokenKind::LocalName))
+          return std::nullopt;
+        std::string target = stripSigil(body.spelling());
+        auto found = blocks.find(target);
+        if (found == blocks.end() ||
+            builder.br(block, found->second) != builder::InvalidHandle)
+          return std::nullopt;
+      } else {
+        while (!body.atEnd() && body.at(TokenKind::Identifier) &&
+               isTypeKeyword(body.spelling()))
+          body.advance();
+        auto condition = operand(body);
+        if (!condition || !body.consume(TokenKind::Comma) ||
+            !body.consumeKeyword("label") || !body.at(TokenKind::LocalName))
+          return std::nullopt;
+        std::string yesName = stripSigil(body.spelling());
+        body.advance();
+        if (!body.consume(TokenKind::Comma) || !body.consumeKeyword("label") ||
+            !body.at(TokenKind::LocalName))
+          return std::nullopt;
+        std::string noName = stripSigil(body.spelling());
+        auto yes = blocks.find(yesName);
+        auto no = blocks.find(noName);
+        if (yes == blocks.end() || no == blocks.end() ||
+            builder.condBr(block, *condition, yes->second, no->second) ==
+                builder::InvalidHandle)
+          return std::nullopt;
       }
-      llvm::SmallVector<int64_t, 4> callArguments;
-      for (const llvm::APInt &argument : arguments)
-        callArguments.push_back(static_cast<int64_t>(argument.getSExtValue()));
-      auto value = jit->callInt(definition.Name, callArguments);
-      if (!value) {
-        llvm::consumeError(value.takeError());
-        return std::nullopt;
-      }
-      return llvm::APInt(64, static_cast<uint64_t>(*value), true)
-          .sextOrTrunc(returnBits ? returnBits : 64);
+      uint32_t line = definition.Tokens->getLine(body.getIndex());
+      while (!body.atEnd() &&
+             definition.Tokens->getLine(body.getIndex()) == line)
+        body.advance();
+      continue;
     }
     if (body.at(TokenKind::Identifier) &&
         body.peek(1).Kind == TokenKind::Colon) {
+      std::string label = body.spelling().str();
+      auto found = blocks.find(label);
+      if (found == blocks.end())
+        return std::nullopt;
+      block = found->second;
       body.advance(2);
       continue;
     }
@@ -10177,7 +10231,25 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
       return std::nullopt;
     body.advance();
   }
-  return std::nullopt;
+  if (!sawReturn)
+    return std::nullopt;
+  std::string errorText;
+  if (!builder.verify(errorText))
+    return std::nullopt;
+  if (llvm::Error error = jit->addModule(builder.takeModule())) {
+    llvm::consumeError(std::move(error));
+    return std::nullopt;
+  }
+  llvm::SmallVector<int64_t, 4> callArguments;
+  for (const llvm::APInt &argument : arguments)
+    callArguments.push_back(static_cast<int64_t>(argument.getSExtValue()));
+  auto value = jit->callInt(definition.Name, callArguments);
+  if (!value) {
+    llvm::consumeError(value.takeError());
+    return std::nullopt;
+  }
+  return llvm::APInt(64, static_cast<uint64_t>(*value), true)
+      .sextOrTrunc(returnBits ? returnBits : 64);
 }
 
 std::optional<llvm::APInt>
