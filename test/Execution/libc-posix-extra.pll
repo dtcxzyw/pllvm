@@ -1,0 +1,40 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+import pllvm.libc.posix
+
+@fds = global [2 x i32] zeroinitializer
+@msg = constant [3 x i8] c"abc"
+@iov = global %iovec { ptr @msg, i64 3 }
+@iov2 = global %iovec { ptr @buf, i64 3 }
+@buf = global [3 x i8] zeroinitializer
+@ts = global %timespec { i64 0, i64 0 }
+
+define i32 @main() {
+entry:
+  %p = call i32 @pipe(ptr @fds)
+  %rp = getelementptr [2 x i32], ptr @fds, i64 0, i64 0
+  %wp = getelementptr [2 x i32], ptr @fds, i64 0, i64 1
+  %rfd = load i32, ptr %rp
+  %wfd = load i32, ptr %wp
+  %w = call i64 @writev(i32 %wfd, ptr @iov, i32 1)
+  %r = call i64 @readv(i32 %rfd, ptr @iov2, i32 1)
+  %newfd = call i32 @dup(i32 %rfd)
+  %dup2ok = call i32 @dup2(i32 %newfd, i32 %rfd)
+  %seek = call i64 @lseek(i32 %wfd, i64 0, i32 0)
+  %sleep = call i32 @nanosleep(ptr @ts, ptr null)
+  %c1 = call i32 @close(i32 %rfd)
+  %c2 = call i32 @close(i32 %wfd)
+  %c3 = call i32 @close(i32 %newfd)
+  %ok0 = icmp eq i64 %w, 3
+  %ok1 = icmp eq i64 %r, 3
+  %ok2 = icmp sge i32 %newfd, 0
+  %ok3 = icmp sge i32 %dup2ok, 0
+  %ok4 = icmp eq i32 %sleep, 0
+  %a = and i1 %ok0, %ok1
+  %b = and i1 %a, %ok2
+  %c = and i1 %b, %ok3
+  %d = and i1 %c, %ok4
+  %ret = select i1 %d, i32 0, i32 1
+  ret i32 %ret
+}
