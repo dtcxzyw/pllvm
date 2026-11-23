@@ -203,6 +203,23 @@ struct Interpreter::Impl {
   InterpreterHost &Host;
   DiagnosticEngine &Diagnostics;
   const TokenizedBuffer *ActiveTokens = nullptr;
+  std::string ActiveFunctionName;
+
+  static uint64_t blockAddressValue(llvm::StringRef function,
+                                    llvm::StringRef block) {
+    uint64_t hash = 1469598103934665603ull;
+    for (char c : function) {
+      hash ^= static_cast<unsigned char>(c);
+      hash *= 1099511628211ull;
+    }
+    hash ^= 0xff;
+    hash *= 1099511628211ull;
+    for (char c : block) {
+      hash ^= static_cast<unsigned char>(c);
+      hash *= 1099511628211ull;
+    }
+    return hash;
+  }
   llvm::StringMap<Value> Cache;
   llvm::StringSet<> Active;
   llvm::DenseMap<const MetaFunctionDefinition *,
@@ -407,6 +424,7 @@ struct Interpreter::Impl {
     llvm::DenseMap<uint64_t, Value> memory;
     uint64_t nextAddress = 1;
     ActiveTokens = &tokens;
+    ActiveFunctionName = definition.Name;
 
     unsigned blockIndex = 0;
     std::string predecessor;
@@ -693,6 +711,46 @@ struct Interpreter::Impl {
               cursor.consume(TokenKind::Comma);
             }
           }
+          auto found = function.BlockIndex.find(target);
+          if (found == function.BlockIndex.end())
+            return errorAt("unknown block", location);
+          nextBlock = found->second;
+          nextPredecessor = block.Label;
+          branched = true;
+          returned = true;
+          break;
+        }
+
+        if (opcode == "indirectbr") {
+          TypeInfo type;
+          if (!parseType(cursor, type))
+            return errorAt("expected an indirectbr address type", location);
+          auto address =
+              parseValue(cursor, type, values, memory, nextAddress, location);
+          if (!address)
+            return address.takeError();
+          if (address->Kind != Value::Kind::Integer)
+            return errorAt("indirectbr address must be an integer", location);
+          cursor.consume(TokenKind::Comma);
+          std::string target;
+          if (cursor.consume(TokenKind::LBracket)) {
+            uint64_t wanted = address->Integer.getZExtValue();
+            while (!cursor.atEnd() && !cursor.at(TokenKind::RBracket)) {
+              if (cursor.consumeKeyword("label") &&
+                  cursor.at(TokenKind::LocalName)) {
+                std::string label = cursor.spelling().drop_front().str();
+                if (blockAddressValue(definition.Name, label) == wanted)
+                  target = label;
+                cursor.advance();
+              }
+              if (!cursor.consume(TokenKind::Comma))
+                break;
+            }
+            cursor.consume(TokenKind::RBracket);
+          }
+          if (target.empty())
+            return errorAt("indirectbr target is not in the destination list",
+                           location);
           auto found = function.BlockIndex.find(target);
           if (found == function.BlockIndex.end())
             return errorAt("unknown block", location);
@@ -1005,7 +1063,7 @@ struct Interpreter::Impl {
             status =
                 value.divide(rhs->Float, llvm::APFloat::rmNearestTiesToEven);
           else
-            status = value.remainder(rhs->Float);
+            status = value.mod(rhs->Float);
           (void)status;
           values[resultName] = Value::floating(std::move(value));
           continue;
@@ -1015,7 +1073,10 @@ struct Interpreter::Impl {
         if (!lhs)
           return lhs.takeError();
         if (operation == "zext" || operation == "sext" ||
-            operation == "trunc" || operation == "bitcast") {
+            operation == "trunc" || operation == "bitcast" ||
+            operation == "fptrunc" || operation == "fpext" ||
+            operation == "ptrtoint" || operation == "ptrtoaddr" ||
+            operation == "inttoptr" || operation == "addrspacecast") {
           TypeInfo target = type;
           if (cursor.consumeKeyword("to")) {
             if (!parseType(cursor, target))
@@ -1024,8 +1085,10 @@ struct Interpreter::Impl {
           if (lhs->Kind == Value::Kind::Integer &&
               target.Kind == TypeInfo::Kind::Integer) {
             llvm::APInt result = lhs->Integer;
-            if (operation == "zext")
-              result = result.zext(target.Bits);
+            if (operation == "zext" || operation == "ptrtoint" ||
+                operation == "ptrtoaddr" || operation == "inttoptr" ||
+                operation == "addrspacecast")
+              result = result.zextOrTrunc(target.Bits);
             else if (operation == "sext")
               result = result.sext(target.Bits);
             else if (operation == "trunc")
@@ -1281,6 +1344,27 @@ struct Interpreter::Impl {
       if (!constant)
         return errorAt("unknown meta constant '$" + name.str() + "'", location);
       return Value::integer(*constant);
+    }
+    if (cursor.atKeyword("blockaddress")) {
+      cursor.advance();
+      if (!cursor.consume(TokenKind::LParen))
+        return errorAt("expected '(' in blockaddress", location);
+      std::string functionName;
+      if (cursor.at(TokenKind::GlobalName)) {
+        functionName = cursor.spelling().drop_front().str();
+        cursor.advance();
+      }
+      cursor.consume(TokenKind::Comma);
+      std::string blockName;
+      if (cursor.at(TokenKind::LocalName)) {
+        blockName = cursor.spelling().drop_front().str();
+        cursor.advance();
+      }
+      cursor.consume(TokenKind::RParen);
+      if (functionName.empty())
+        functionName = ActiveFunctionName;
+      return Value::integer(
+          llvm::APInt(64, blockAddressValue(functionName, blockName)));
     }
     if (type.isVoid())
       return errorAt("void is not a meta value", location);
