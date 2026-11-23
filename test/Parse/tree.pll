@@ -1,18 +1,18 @@
-;
-RUN : % pllvm-- dump - parse - tree % s | % FileCheck % s;
-CHECK : File;
-CHECK - NEXT : FunctionDefinition;
-CHECK - NEXT : Type 'i32';
-CHECK - NEXT : ParameterList;
-CHECK - NEXT : Parameter;
-CHECK - NEXT : Type 'i32';
-CHECK - NEXT : BasicBlock 'entry';
-CHECK - NEXT : Instruction '%r';
-CHECK - NEXT : Type 'i32';
-CHECK - NEXT : Terminator 'ret';
-CHECK - NEXT : Type 'i32'
+; RUN: %pllvm --dump-parse-tree %s | %FileCheck %s
+; CHECK: File
+; CHECK-NEXT:   FunctionDefinition
+; CHECK-NEXT:     Type 'i32'
+; CHECK-NEXT:     ParameterList
+; CHECK-NEXT:       Parameter
+; CHECK-NEXT:         Type 'i32'
+; CHECK-NEXT:     BasicBlock 'entry'
+; CHECK-NEXT:       Instruction '%r'
+; CHECK-NEXT:         Type 'i32'
+; CHECK-NEXT:       Terminator 'ret'
+; CHECK-NEXT:         Type 'i32'
 
-               define i32 @f(i32 % x) {
+define i32 @f(i32 %x) {
 entry:
-  % r = add i32 % x, 1 ret i32 % r
+  %r = add i32 %x, 1
+  ret i32 %r
 }
