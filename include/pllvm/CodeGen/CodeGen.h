@@ -81,6 +81,7 @@ struct LinkSettings {
   llvm::ArrayRef<std::string> ExtraObjects;
   llvm::ArrayRef<std::string> Libraries;
   llvm::ArrayRef<std::string> Sanitizers;
+  bool Freestanding = false;
 };
 
 /// Registers all target backends. Idempotent and thread-safe after the first

@@ -1,0 +1,12 @@
+; RUN: %pllvm --freestanding --target x86_64-unknown-none --emit-obj %s -o %t.o
+; RUN: %llvm-readobj --file-headers %t.o | %FileCheck %s
+; CHECK: Format: elf64-x86-64
+
+import pllvm.meta
+
+static_assert @pllvm.meta.size_is(i32, 4), "meta in freestanding"
+
+define i32 @f(i32 %x) {
+entry:
+  ret i32 %x
+}

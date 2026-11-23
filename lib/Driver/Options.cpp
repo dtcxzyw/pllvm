@@ -169,6 +169,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
   options.RemoveDependency = getValue(parsed, OPT_remove).str();
   options.CStandard = getValue(parsed, OPT_std).str();
   options.NoEmitHeader = hasArg(parsed, OPT_no_emit_header);
+  options.Freestanding = hasArg(parsed, OPT_freestanding);
   options.EmitHeaderPath = getValue(parsed, OPT_emit_header).str();
   options.EmitHeaderDir = getValue(parsed, OPT_emit_header_dir).str();
   options.EmitInterfacePath = getValue(parsed, OPT_emit_interface).str();

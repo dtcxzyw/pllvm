@@ -27,6 +27,7 @@ struct Options {
   bool EmitObj = false;
   bool EmitHeader = false;
   bool NoEmitHeader = false;
+  bool Freestanding = false;
   bool DebugInfo = false;
   bool DebugLineTablesOnly = false;
   bool SplitDwarf = false;
