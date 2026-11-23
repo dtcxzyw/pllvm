@@ -57,6 +57,24 @@ TEST(Lexer, NumbersStringsAndPunctuation) {
   EXPECT_FALSE(result.diagnostics.hasErrors());
 }
 
+TEST(Lexer, BareSigilsKeepTheirSpelling) {
+  LexResult result("% @ $ ! %a @b $c !dbg");
+  const auto &tokens = result.tokens;
+  ASSERT_EQ(tokens.size(), 9u);
+  EXPECT_EQ(tokens.getToken(TokenIndex(0)).Kind, TokenKind::Percent);
+  EXPECT_EQ(tokens.getSpelling(TokenIndex(0)), "%");
+  EXPECT_EQ(tokens.getToken(TokenIndex(1)).Kind, TokenKind::At);
+  EXPECT_EQ(tokens.getSpelling(TokenIndex(1)), "@");
+  EXPECT_EQ(tokens.getToken(TokenIndex(2)).Kind, TokenKind::Dollar);
+  EXPECT_EQ(tokens.getSpelling(TokenIndex(2)), "$");
+  EXPECT_EQ(tokens.getToken(TokenIndex(3)).Kind, TokenKind::Exclaim);
+  EXPECT_EQ(tokens.getSpelling(TokenIndex(3)), "!");
+  EXPECT_EQ(tokens.getSpelling(TokenIndex(4)), "%a");
+  EXPECT_EQ(tokens.getSpelling(TokenIndex(5)), "@b");
+  EXPECT_EQ(tokens.getSpelling(TokenIndex(6)), "$c");
+  EXPECT_EQ(tokens.getSpelling(TokenIndex(7)), "!dbg");
+}
+
 TEST(Lexer, CommentsAndNewlines) {
   LexResult result("; comment\n%a ; trailing\n%b");
   ASSERT_EQ(result.tokens.size(), 3u);

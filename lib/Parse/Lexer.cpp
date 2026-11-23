@@ -95,7 +95,7 @@ void Lexer::lexName(TokenKind sigilKind, TokenKind nameKind) {
     return;
   }
   if (Position >= Buffer.size() || !isNameChar(peek())) {
-    emitSimple(sigilKind);
+    emit(sigilKind, begin, begin + 1);
     return;
   }
   while (!atEnd() && isNameChar(peek()))
