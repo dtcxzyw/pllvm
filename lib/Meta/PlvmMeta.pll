@@ -229,3 +229,12 @@ entry:
   call void @pllvm.meta.error($message)
   ret void
 }
+
+proc_macro define void @gen_global(type $ty, symbol $name) {
+entry:
+  $m = call module @pllvm.meta.current_module()
+  $g = call global @pllvm.meta.global($m, $name, $ty)
+  call void @pllvm.meta.set_global_alignment($g, i64 8)
+  call void @pllvm.meta.set_global_dso_local($g, i1 1)
+  ret void
+}
