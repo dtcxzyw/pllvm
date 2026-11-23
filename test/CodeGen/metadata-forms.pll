@@ -1,0 +1,21 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+@data = global i32 0, !glob !0
+
+declare void @f(i32)
+
+define void @g(i32 %x) !fn !0 {
+entry:
+  call void @f(i32 %x), !call !1
+  ret void
+}
+
+!0 = !{i32 1, !"text"}
+!1 = distinct !{!0, i32 2}
+
+; CHECK: @data = global i32 0, !glob !0
+; CHECK: define void @g(i32 %x) !fn !0
+; CHECK: call void @f(i32 %x), !call !1
+; CHECK: !0 = !{i32 1, !"text"}
+; CHECK: !1 = distinct !{!0, i32 2}

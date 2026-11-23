@@ -41,6 +41,31 @@ TEST(Options, EmitAndPolicyFlags) {
   EXPECT_TRUE(parsed->PgoGenerate);
 }
 
+TEST(Options, ParsesDocumentedCAndPgoSpellings) {
+  const char *cArgs[] = {"--c-include", "/opt/include", "--c-define",
+                         "FEATURE=1", "in.pll"};
+  auto cParsed = parse(cArgs);
+  ASSERT_TRUE(static_cast<bool>(cParsed))
+      << llvm::toString(cParsed.takeError());
+  ASSERT_EQ(cParsed->CIncludePaths.size(), 1u);
+  EXPECT_EQ(cParsed->CIncludePaths[0], "/opt/include");
+  ASSERT_EQ(cParsed->CDefines.size(), 1u);
+  EXPECT_EQ(cParsed->CDefines[0], "FEATURE=1");
+
+  const char *csArgs[] = {"--pgo-kind", "cs", "--pgo-cs", "in.pll"};
+  auto csParsed = parse(csArgs);
+  ASSERT_TRUE(static_cast<bool>(csParsed))
+      << llvm::toString(csParsed.takeError());
+  EXPECT_TRUE(csParsed->PgoGenerate);
+  EXPECT_TRUE(csParsed->PgoContextSensitive);
+
+  const char *sampleArgs[] = {"--pgo-sample-use", "sample.prof", "in.pll"};
+  auto sampleParsed = parse(sampleArgs);
+  ASSERT_TRUE(static_cast<bool>(sampleParsed))
+      << llvm::toString(sampleParsed.takeError());
+  EXPECT_EQ(sampleParsed->PgoSample, "sample.prof");
+}
+
 TEST(Options, RejectsUnknownAndMissingArguments) {
   const char *unknown[] = {"--not-a-real-option", "in.pll"};
   auto unknownResult = parse(unknown);
