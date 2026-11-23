@@ -8885,7 +8885,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
     return toHandle(type);
   }
   if (callee == "@pllvm.add_module_flag") {
-    if (require(3) && args[2].ValueKind == ProcValue::Kind::Metadata) {
+    if (require(3) && args[0].ValueKind == ProcValue::Kind::Metadata &&
+        args[2].ValueKind == ProcValue::Kind::Integer) {
       semir::Module::ModuleFlag flag;
       flag.Name = Module.Names.add(symbolText(1));
       flag.Behavior = static_cast<uint32_t>(procInt(args[2]));

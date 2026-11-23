@@ -1,0 +1,23 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK-DAG: !llvm.module.flags = !{!{{[0-9]+}}}
+; CHECK-DAG: !"test.flag"
+; CHECK-DAG: !test.named = !{!{{[0-9]+}}}
+; CHECK-DAG: !"hello"
+
+proc_macro define void @gen() {
+entry:
+  $s = call metadata @pllvm.metadata_string("hello")
+  call void @pllvm.add_module_flag($s, "test.flag", i64 1)
+  $tuple = call metadata @pllvm.metadata_node([$s])
+  $n = call metadata @pllvm.named_metadata("test.named", [$tuple])
+  $d = call metadata @pllvm.metadata_distinct_node([$s])
+  ret void
+}
+
+@gen!()
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
