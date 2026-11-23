@@ -445,3 +445,34 @@ def test_lockfile_records_transitive_dependencies(tmp_path):
     entries = {str(entry["name"]): entry for entry in lock["package"]}
     assert entries["middle"]["dependencies"] == ["leaf"]
     assert entries["leaf"]["source"] == "path"
+
+
+def test_diamond_dependencies_are_deduplicated(tmp_path):
+    leaf = tmp_path / "leaf"
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    app = tmp_path / "app"
+    for root, name in ((leaf, "leaf"), (first, "first"),
+                       (second, "second"), (app, "app")):
+        root.mkdir()
+        (root / "src").mkdir()
+        (root / "pllvm.toml").write_text(
+            f"[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"
+        )
+    (first / "pllvm.toml").write_text(
+        "[package]\nname = \"first\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nleaf = { path = \"../leaf\" }\n"
+    )
+    (second / "pllvm.toml").write_text(
+        "[package]\nname = \"second\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nleaf = { path = \"../leaf\" }\n"
+    )
+    manifest = app / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\n"
+        "first = { path = \"../first\" }\n"
+        "second = { path = \"../second\" }\n"
+    )
+    flags = cli.dependency_flags(cli.load_manifest(manifest), app, "dev")
+    assert flags.count(f"leaf={leaf}") == 1
