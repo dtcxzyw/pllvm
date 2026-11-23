@@ -10206,6 +10206,65 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
     }
 
     builder::Handle current = entry;
+    std::function<builder::Handle(Cursor &)> parseTypeHandle;
+    parseTypeHandle = [&](Cursor &cursor) -> builder::Handle {
+      if (cursor.consume(TokenKind::LBrace)) {
+        llvm::SmallVector<builder::Handle, 4> fields;
+        while (!cursor.atEnd() && !cursor.at(TokenKind::RBrace)) {
+          builder::Handle field = parseTypeHandle(cursor);
+          if (field == builder::InvalidHandle)
+            return builder::InvalidHandle;
+          fields.push_back(field);
+          if (!cursor.consume(TokenKind::Comma))
+            break;
+        }
+        if (!cursor.consume(TokenKind::RBrace))
+          return builder::InvalidHandle;
+        return builder.structType(fields, false);
+      }
+      if (cursor.consume(TokenKind::LBracket)) {
+        uint64_t count = 0;
+        if (cursor.at(TokenKind::Integer)) {
+          if (cursor.spelling().getAsInteger(10, count))
+            return builder::InvalidHandle;
+          cursor.advance();
+        }
+        if (!cursor.consumeKeyword("x"))
+          return builder::InvalidHandle;
+        builder::Handle element = parseTypeHandle(cursor);
+        if (element == builder::InvalidHandle)
+          return builder::InvalidHandle;
+        if (!cursor.consume(TokenKind::RBracket))
+          return builder::InvalidHandle;
+        return builder.arrayType(element, count);
+      }
+      if (!cursor.at(TokenKind::Identifier))
+        return builder::InvalidHandle;
+      llvm::StringRef spelling = cursor.spelling();
+      cursor.advance();
+      if (spelling == "float")
+        return builder.floatType(2);
+      if (spelling == "double")
+        return builder.floatType(3);
+      if (spelling == "half")
+        return builder.floatType(0);
+      if (spelling == "bfloat")
+        return builder.floatType(1);
+      if (spelling == "x86_fp80")
+        return builder.floatType(4);
+      if (spelling == "fp128")
+        return builder.floatType(5);
+      if (spelling == "ppc_fp128")
+        return builder.floatType(6);
+      if (spelling == "ptr")
+        return builder.pointerType();
+      if (spelling.starts_with("i") && spelling.size() > 1) {
+        unsigned bits = 0;
+        if (!spelling.drop_front().getAsInteger(10, bits))
+          return builder.integerType(bits);
+      }
+      return builder::InvalidHandle;
+    };
     auto operand = [&](Cursor &cursor) -> std::optional<builder::Handle> {
       bool negative = cursor.at(TokenKind::Minus);
       if (negative)
@@ -10308,6 +10367,114 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
           if (!falseValue)
             return builder::InvalidHandle;
           value = builder.select(current, *condition, *trueValue, *falseValue);
+        } else if (opcode == "insertvalue") {
+          builder::Handle aggregateType = parseTypeHandle(body);
+          if (aggregateType == builder::InvalidHandle)
+            return builder::InvalidHandle;
+          builder::Handle aggregate;
+          if (body.atKeyword("zeroinitializer")) {
+            body.advance();
+            aggregate = builder.constantZero(aggregateType);
+          } else if (body.atKeyword("undef")) {
+            body.advance();
+            aggregate = builder.undef(aggregateType);
+          } else {
+            auto found = operand(body);
+            if (!found)
+              return builder::InvalidHandle;
+            aggregate = *found;
+          }
+          if (!body.consume(TokenKind::Comma))
+            return builder::InvalidHandle;
+          builder::Handle elementType = parseTypeHandle(body);
+          if (elementType == builder::InvalidHandle)
+            return builder::InvalidHandle;
+          auto element = operand(body);
+          if (!element || !body.consume(TokenKind::Comma) ||
+              !body.at(TokenKind::Integer))
+            return builder::InvalidHandle;
+          uint64_t index = 0;
+          if (body.spelling().getAsInteger(10, index))
+            return builder::InvalidHandle;
+          body.advance();
+          value = builder.insertValue(current, aggregate, *element,
+                                      static_cast<unsigned>(index));
+        } else if (opcode == "extractvalue") {
+          builder::Handle aggregateType = parseTypeHandle(body);
+          if (aggregateType == builder::InvalidHandle)
+            return builder::InvalidHandle;
+          auto aggregate = operand(body);
+          if (!aggregate || !body.consume(TokenKind::Comma) ||
+              !body.at(TokenKind::Integer))
+            return builder::InvalidHandle;
+          uint64_t index = 0;
+          if (body.spelling().getAsInteger(10, index))
+            return builder::InvalidHandle;
+          body.advance();
+          value = builder.extractValue(current, *aggregate,
+                                       static_cast<unsigned>(index));
+        } else if (opcode == "fadd" || opcode == "fsub" || opcode == "fmul" ||
+                   opcode == "fdiv" || opcode == "frem") {
+          builder::Handle type = parseTypeHandle(body);
+          if (type == builder::InvalidHandle)
+            return builder::InvalidHandle;
+          auto lhs = operand(body);
+          if (!lhs || !body.consume(TokenKind::Comma))
+            return builder::InvalidHandle;
+          auto rhs = operand(body);
+          if (!rhs)
+            return builder::InvalidHandle;
+          unsigned instructionOpcode = llvm::Instruction::FAdd;
+          if (opcode == "fsub")
+            instructionOpcode = llvm::Instruction::FSub;
+          else if (opcode == "fmul")
+            instructionOpcode = llvm::Instruction::FMul;
+          else if (opcode == "fdiv")
+            instructionOpcode = llvm::Instruction::FDiv;
+          else if (opcode == "frem")
+            instructionOpcode = llvm::Instruction::FRem;
+          value = builder.instruction(instructionOpcode, current, {*lhs, *rhs},
+                                      type);
+        } else if (opcode == "fcmp") {
+          std::string predicate = body.spelling().str();
+          body.advance();
+          builder::Handle type = parseTypeHandle(body);
+          if (type == builder::InvalidHandle)
+            return builder::InvalidHandle;
+          auto lhs = operand(body);
+          if (!lhs || !body.consume(TokenKind::Comma))
+            return builder::InvalidHandle;
+          auto rhs = operand(body);
+          if (!rhs)
+            return builder::InvalidHandle;
+          unsigned predicateValue = 0;
+          if (predicate == "oeq")
+            predicateValue = llvm::CmpInst::FCMP_OEQ;
+          else if (predicate == "one")
+            predicateValue = llvm::CmpInst::FCMP_ONE;
+          else if (predicate == "olt")
+            predicateValue = llvm::CmpInst::FCMP_OLT;
+          else if (predicate == "ole")
+            predicateValue = llvm::CmpInst::FCMP_OLE;
+          else if (predicate == "ogt")
+            predicateValue = llvm::CmpInst::FCMP_OGT;
+          else if (predicate == "oge")
+            predicateValue = llvm::CmpInst::FCMP_OGE;
+          else if (predicate == "ueq")
+            predicateValue = llvm::CmpInst::FCMP_UEQ;
+          else if (predicate == "une")
+            predicateValue = llvm::CmpInst::FCMP_UNE;
+          else if (predicate == "ult")
+            predicateValue = llvm::CmpInst::FCMP_ULT;
+          else if (predicate == "ule")
+            predicateValue = llvm::CmpInst::FCMP_ULE;
+          else if (predicate == "ugt")
+            predicateValue = llvm::CmpInst::FCMP_UGT;
+          else if (predicate == "uge")
+            predicateValue = llvm::CmpInst::FCMP_UGE;
+          else
+            return builder::InvalidHandle;
+          value = builder.fcmp(predicateValue, current, *lhs, *rhs);
         } else if (opcode == "call") {
           while (!body.atEnd() && body.at(TokenKind::Identifier) &&
                  isTypeKeyword(body.spelling()))

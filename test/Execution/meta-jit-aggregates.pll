@@ -1,0 +1,31 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+; CHECK: define i32 @main()
+
+meta define i64 @aggregate(i64 %x) {
+entry:
+  %a = insertvalue { i64, i64 } zeroinitializer, i64 %x, 0
+  %b = insertvalue { i64, i64 } %a, i64 2, 1
+  %v = extractvalue { i64, i64 } %b, 1
+  ret i64 %v
+}
+
+meta define i64 @array(i64 %x) {
+entry:
+  %a = insertvalue [2 x i64] zeroinitializer, i64 %x, 0
+  %b = insertvalue [2 x i64] %a, i64 7, 1
+  %v = extractvalue [2 x i64] %b, 0
+  ret i64 %v
+}
+
+const $A = i64 @aggregate(40)
+const $B = i64 @array(9)
+static_assert $A == 2, "jit struct aggregate"
+static_assert $B == 9, "jit array aggregate"
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
