@@ -44,6 +44,7 @@ uint64_t pllvm_meta_quote_append(uint64_t quote, uint64_t kind,
                                  uint64_t line);
 uint64_t pllvm_meta_quote_splice(uint64_t quote, uint64_t value, uint64_t line);
 uint64_t pllvm_meta_quote_merge(uint64_t quote, uint64_t fragment);
+uint64_t pllvm_meta_quote_merge_values(uint64_t left, uint64_t right);
 uint64_t pllvm_meta_quote_finish(uint64_t quote);
 uint64_t pllvm_meta_quote_size(uint64_t quote);
 uint64_t pllvm_meta_quote_text(uint64_t quote, size_t index, char *buffer,

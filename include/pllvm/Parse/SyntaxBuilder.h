@@ -135,6 +135,15 @@ public:
                         const llvm::DenseMap<uint32_t, uint32_t> &lines,
                         SourceManager &sourceManager, FileID file,
                         DiagnosticEngine &diagnostics, FragmentContext context);
+
+  /// Concatenates independently instantiated template sections into one parsed
+  /// fragment. `ParsedToRaw` values in the sections are absolute argument token
+  /// indices.
+  static bool
+  concatenateParsedFragments(llvm::ArrayRef<SyntaxFragment> sections,
+                             bool functionBody, SourceManager &sourceManager,
+                             FileID file, std::shared_ptr<ParsedFile> &parsed,
+                             llvm::SmallVectorImpl<uint32_t> &parsedToRaw);
 };
 
 } // namespace pllvm

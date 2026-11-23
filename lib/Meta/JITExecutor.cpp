@@ -692,7 +692,7 @@ builder::Handle Compiler::evaluateQuote(Cursor &cursor, TokenIndex location,
   if (accumulate) {
     if (hasImplicitQuote) {
       builder::Handle merge =
-          declareHost("pllvm.meta.quote_merge", I64, {I64, I64});
+          declareHost("pllvm.meta.quote_merge_values", I64, {I64, I64});
       implicitQuote = Builder.call(Current, merge, {implicitQuote, result});
     } else {
       implicitQuote = result;

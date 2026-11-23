@@ -311,6 +311,8 @@ void registerBuilderSymbols(llvm::orc::LLJIT &jit) {
           &pllvm_meta_quote_splice);
   addBoth("pllvm.quote_merge", "pllvm_meta_quote_merge",
           &pllvm_meta_quote_merge);
+  addBoth("pllvm.quote_merge_values", "pllvm_meta_quote_merge_values",
+          &pllvm_meta_quote_merge_values);
   addBoth("pllvm.quote_finish", "pllvm_meta_quote_finish",
           &pllvm_meta_quote_finish);
   addBoth("pllvm.quote_size", "pllvm_meta_quote_size", &pllvm_meta_quote_size);

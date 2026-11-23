@@ -260,6 +260,21 @@ uint64_t pllvm_meta_quote_merge(uint64_t quote, uint64_t fragment) {
   return 1;
 }
 
+uint64_t pllvm_meta_quote_merge_values(uint64_t left, uint64_t right) {
+  auto *lhs = pllvm::meta::getValue(left);
+  auto *rhs = pllvm::meta::getValue(right);
+  if (!lhs || !rhs || lhs->Kind != pllvm::meta::ValueKind::Code ||
+      rhs->Kind != pllvm::meta::ValueKind::Code || !lhs->Fragment ||
+      !rhs->Fragment)
+    return 0;
+  auto combined = std::make_shared<pllvm::meta::CodeFragment>();
+  combined->Pieces.insert(combined->Pieces.end(), lhs->Fragment->Pieces.begin(),
+                          lhs->Fragment->Pieces.end());
+  combined->Pieces.insert(combined->Pieces.end(), rhs->Fragment->Pieces.begin(),
+                          rhs->Fragment->Pieces.end());
+  return pllvm::meta::boxValue(pllvm::meta::Value::code(std::move(combined)));
+}
+
 uint64_t pllvm_meta_quote_finish(uint64_t quote) {
   auto *fragment = pllvm::meta::getFragment(quote);
   if (!fragment)

@@ -195,3 +195,79 @@ TEST(Macros, InstantiatesMetaFunctionQuoteTemplate) {
   ASSERT_TRUE(insertion.Parsed);
   EXPECT_TRUE(hasParsedInstruction(*insertion.Parsed, "store"));
 }
+
+TEST(Macros, ConcatenatesMultipleQuoteTemplates) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file = source.addBuffer("test.pll", "@g = global i32 0\n"
+                                             "macro @two_quotes() -> code {\n"
+                                             "  quote { store i32 1, ptr @g }\n"
+                                             "  quote { store i32 2, ptr @g }\n"
+                                             "}\n"
+                                             "define i32 @main() {\n"
+                                             "entry:\n"
+                                             "  @two_quotes!()\n"
+                                             "  ret i32 0\n"
+                                             "}\n");
+  TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 2u);
+  for (const MacroInsertion &insertion : expanded.Insertions) {
+    EXPECT_TRUE(insertion.FunctionBody);
+    ASSERT_TRUE(insertion.Parsed);
+    EXPECT_TRUE(hasParsedInstruction(*insertion.Parsed, "store"));
+  }
+}
+
+namespace {
+
+unsigned countParsedInstructions(const ParsedFile &parsed,
+                                 llvm::StringRef spelling) {
+  unsigned count = 0;
+  for (NodeId item : parsed.Items) {
+    if (parsed.Tree.getNodeKind(item) != NodeKind::FunctionDefinition)
+      continue;
+    for (NodeId block : parsed.Tree.children(item)) {
+      for (NodeId instruction : parsed.Tree.children(block)) {
+        NodeKind kind = parsed.Tree.getNodeKind(instruction);
+        if (kind != NodeKind::Instruction && kind != NodeKind::Terminator)
+          continue;
+        if (parsed.Tokens.getSpelling(parsed.Tree.getTokenIndex(instruction)) ==
+            spelling)
+          ++count;
+      }
+    }
+  }
+  return count;
+}
+
+} // namespace
+
+TEST(Macros, InstantiatesMixedTemplateCodeArgument) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file = source.addBuffer("test.pll", "meta define code @helper() {\n"
+                                             "entry:\n"
+                                             "  quote { store i32 1, ptr @g }\n"
+                                             "  quote { store i32 2, ptr @g }\n"
+                                             "}\n"
+                                             "@g = global i32 0\n"
+                                             "macro @outer() -> code {\n"
+                                             "  $frag = call code @helper()\n"
+                                             "  quote { $frag }\n"
+                                             "}\n"
+                                             "define i32 @main() {\n"
+                                             "entry:\n"
+                                             "  @outer!()\n"
+                                             "  ret i32 0\n"
+                                             "}\n");
+  TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 1u);
+  const MacroInsertion &insertion = expanded.Insertions[0];
+  EXPECT_TRUE(insertion.FunctionBody);
+  ASSERT_TRUE(insertion.Parsed);
+  EXPECT_EQ(countParsedInstructions(*insertion.Parsed, "store"), 2u);
+}

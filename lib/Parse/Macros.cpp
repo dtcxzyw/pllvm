@@ -1447,6 +1447,100 @@ SyntaxBuilder::ParsedCodeArgument Expander::buildParsedCodeArgument(
   if (cursor != tokens.size())
     return {};
 
+  uint64_t templateId = 0;
+  bool mixedTemplates = false;
+  for (const CodeFragment::Piece &piece : argument.Pieces) {
+    if (piece.TemplateId == 0)
+      continue;
+    if (templateId == 0)
+      templateId = piece.TemplateId;
+    else if (templateId != piece.TemplateId)
+      mixedTemplates = true;
+  }
+  SourceManager &sourceManager =
+      const_cast<SourceManager &>(Tokens.getSourceManager());
+  SyntaxBuilder::FragmentContext context =
+      inFunction ? SyntaxBuilder::FragmentContext::FunctionBody
+                 : SyntaxBuilder::FragmentContext::Module;
+
+  if (mixedTemplates) {
+    llvm::SmallVector<SyntaxFragment, 0> sections;
+    size_t pieceBegin = 0;
+    while (pieceBegin != argument.Pieces.size()) {
+      size_t pieceEnd = pieceBegin + 1;
+      while (pieceEnd != argument.Pieces.size() &&
+             argument.Pieces[pieceEnd].TemplateId ==
+                 argument.Pieces[pieceBegin].TemplateId)
+        ++pieceEnd;
+      llvm::SmallVector<SyntaxBuilder::TemplateSlot, 0> sectionSlots;
+      for (size_t i = pieceBegin; i != pieceEnd; ++i)
+        sectionSlots.push_back(slots[i]);
+      llvm::SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> sectionArgs(
+          sectionSlots.size());
+      for (size_t slotIndex = 0; slotIndex != sectionSlots.size();
+           ++slotIndex) {
+        const SyntaxBuilder::TemplateSlot &slot = sectionSlots[slotIndex];
+        if (!slot.Code || slot.RawBegin == slot.RawEnd)
+          continue;
+        const CodeFragment::Piece &piece =
+            argument.Pieces[pieceBegin + slotIndex];
+        if (!piece.Splice)
+          continue;
+        llvm::SmallVector<Token, 0> argumentTokens;
+        llvm::DenseMap<uint32_t, std::string> argumentSynthetics;
+        llvm::DenseMap<uint32_t, uint32_t> argumentLines;
+        for (uint32_t raw = slot.RawBegin; raw != slot.RawEnd; ++raw) {
+          uint32_t index = static_cast<uint32_t>(argumentTokens.size());
+          argumentTokens.push_back(fragment.Tokens[raw]);
+          argumentSynthetics[index] = synthetics.lookup(raw);
+          argumentLines[index] = lines.lookup(raw);
+        }
+        sectionArgs[slotIndex] = buildParsedCodeArgument(
+            *piece.Splice, argumentTokens, argumentSynthetics, argumentLines,
+            inFunction);
+      }
+      SyntaxFragment section;
+      auto found = Templates.find(argument.Pieces[pieceBegin].TemplateId);
+      bool valid =
+          found != Templates.end() &&
+          (inFunction ? found->second->BodyValid : found->second->ModuleValid);
+      if (valid)
+        valid = builder.buildTemplateFragment(
+            section, *found->second, sectionSlots, sectionArgs, fragment.Tokens,
+            synthetics, lines, sourceManager, Tokens.getFileID(), Diagnostics,
+            context);
+      if (!valid) {
+        uint32_t rawBegin = sectionSlots.front().RawBegin;
+        uint32_t rawEnd = sectionSlots.back().RawEnd;
+        llvm::DenseMap<uint32_t, std::string> sectionSynthetics;
+        llvm::DenseMap<uint32_t, uint32_t> sectionLines;
+        for (uint32_t raw = rawBegin; raw != rawEnd; ++raw) {
+          uint32_t index = static_cast<uint32_t>(section.Tokens.size());
+          builder.append(section, fragment.Tokens[raw], synthetics.lookup(raw),
+                         lines.lookup(raw));
+          sectionSynthetics[index] = synthetics.lookup(raw);
+          sectionLines[index] = lines.lookup(raw);
+        }
+        if (!builder.buildParsedFragment(section, sourceManager,
+                                         Tokens.getFileID(), Diagnostics,
+                                         context))
+          return {};
+        for (uint32_t &raw : section.ParsedToRaw)
+          if (raw != TokenIndex::InvalidIndex)
+            raw += rawBegin;
+      }
+      sections.push_back(std::move(section));
+      pieceBegin = pieceEnd;
+    }
+    std::shared_ptr<ParsedFile> parsed;
+    llvm::SmallVector<uint32_t, 0> parsedToRaw;
+    if (!SyntaxBuilder::concatenateParsedFragments(
+            sections, inFunction, sourceManager, Tokens.getFileID(), parsed,
+            parsedToRaw))
+      return {};
+    return {parsed, parsedToRaw};
+  }
+
   llvm::SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> nested(slots.size());
   for (size_t slotIndex = 0; slotIndex != slots.size(); ++slotIndex) {
     if (!slots[slotIndex].Code ||
@@ -1461,7 +1555,7 @@ SyntaxBuilder::ParsedCodeArgument Expander::buildParsedCodeArgument(
     for (uint32_t raw = slots[slotIndex].RawBegin;
          raw != slots[slotIndex].RawEnd; ++raw) {
       uint32_t index = static_cast<uint32_t>(argumentTokens.size());
-      argumentTokens.push_back(tokens[raw]);
+      argumentTokens.push_back(fragment.Tokens[raw]);
       argumentSynthetics[index] = synthetics.lookup(raw);
       argumentLines[index] = lines.lookup(raw);
     }
@@ -1470,25 +1564,10 @@ SyntaxBuilder::ParsedCodeArgument Expander::buildParsedCodeArgument(
                                 argumentSynthetics, argumentLines, inFunction);
   }
 
-  uint64_t templateId = 0;
-  bool mixedTemplates = false;
-  for (const CodeFragment::Piece &piece : argument.Pieces) {
-    if (piece.TemplateId == 0)
-      continue;
-    if (templateId == 0)
-      templateId = piece.TemplateId;
-    else if (templateId != piece.TemplateId)
-      mixedTemplates = true;
-  }
   auto found = Templates.find(templateId);
   bool valid =
-      templateId != 0 && !mixedTemplates && found != Templates.end() &&
+      templateId != 0 && found != Templates.end() &&
       (inFunction ? found->second->BodyValid : found->second->ModuleValid);
-  SourceManager &sourceManager =
-      const_cast<SourceManager &>(Tokens.getSourceManager());
-  SyntaxBuilder::FragmentContext context =
-      inFunction ? SyntaxBuilder::FragmentContext::FunctionBody
-                 : SyntaxBuilder::FragmentContext::Module;
   if (valid)
     builder.buildTemplateFragment(
         fragment, *found->second, slots, nested, fragment.Tokens, synthetics,
