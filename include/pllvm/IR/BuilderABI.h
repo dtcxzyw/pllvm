@@ -220,6 +220,8 @@ int pllvm_builder_erase_function(void *builder, uint64_t function);
 int pllvm_builder_erase_instruction(void *builder, uint64_t instruction);
 int pllvm_builder_erase_block(void *builder, uint64_t block);
 int pllvm_builder_erase_global(void *builder, uint64_t global);
+int pllvm_builder_erase_metadata(void *builder, uint64_t metadata);
+int pllvm_builder_erase_named_metadata(void *builder, uint64_t metadata);
 int pllvm_builder_replace_all_uses(void *builder, uint64_t value,
                                    uint64_t replacement);
 uint64_t pllvm_builder_module_triple(void *builder, char *buffer,
@@ -525,6 +527,8 @@ uint64_t pllvm_constant_null(uint64_t type);
 uint64_t pllvm_undef(uint64_t type);
 uint64_t pllvm_poison(uint64_t type);
 uint64_t pllvm_error(const char *message, size_t length);
+void pllvm_reset_pending_error(void);
+uint64_t pllvm_pending_error(char *buffer, size_t capacity);
 uint64_t pllvm_verify_module(void);
 
 } // extern "C"

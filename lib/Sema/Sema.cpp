@@ -7027,7 +7027,8 @@ Sema::Impl::callCompileTime(llvm::StringRef callee,
   std::string name = callee.str();
   if (llvm::StringRef(name).starts_with("@"))
     name.erase(0, 1);
-  bool metaReflection = llvm::StringRef(name).starts_with("pllvm.meta.");
+  bool metaReflection =
+      llvm::StringRef(name).starts_with("pllvm.meta.") || name == "pllvm.error";
   if (llvm::StringRef(name).starts_with("pllvm.")) {
     if (!allowBuilder && !metaReflection)
       return llvm::createStringError(

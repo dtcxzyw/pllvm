@@ -1,0 +1,15 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: meta boom
+
+meta define i64 @fail() {
+entry:
+  call void @pllvm.error(str "meta boom")
+  ret i64 0
+}
+
+const $X = i64 @fail()
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

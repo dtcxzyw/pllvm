@@ -247,6 +247,10 @@ void registerBuilderSymbols(llvm::orc::LLJIT &jit) {
           &pllvm_builder_erase_block);
   addBoth("pllvm.erase_global", "pllvm_builder_erase_global",
           &pllvm_builder_erase_global);
+  addBoth("pllvm.erase_metadata", "pllvm_builder_erase_metadata",
+          &pllvm_builder_erase_metadata);
+  addBoth("pllvm.erase_named_metadata", "pllvm_builder_erase_named_metadata",
+          &pllvm_builder_erase_named_metadata);
   addBoth("pllvm.replace_all_uses", "pllvm_builder_replace_all_uses",
           &pllvm_builder_replace_all_uses);
   addBoth("pllvm.module_triple", "pllvm_builder_module_triple",
@@ -392,8 +396,12 @@ llvm::Expected<int64_t> JIT::callInt(llvm::StringRef name,
   int64_t values[4] = {0, 0, 0, 0};
   for (size_t i = 0; i != arguments.size() && i != 4; ++i)
     values[i] = arguments[i];
+  pllvm_reset_pending_error();
   int64_t result = function(values[0], values[1], values[2], values[3]);
   ++JITCallCount;
+  char error[512] = {};
+  if (pllvm_pending_error(error, sizeof(error)) != 0)
+    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s", error);
   return result;
 }
 
@@ -407,8 +415,12 @@ llvm::Expected<uint64_t> JIT::callUInt(llvm::StringRef name,
   uint64_t values[4] = {0, 0, 0, 0};
   for (size_t i = 0; i != arguments.size() && i != 4; ++i)
     values[i] = arguments[i];
+  pllvm_reset_pending_error();
   uint64_t result = function(values[0], values[1], values[2], values[3]);
   ++JITCallCount;
+  char error[512] = {};
+  if (pllvm_pending_error(error, sizeof(error)) != 0)
+    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s", error);
   return result;
 }
 

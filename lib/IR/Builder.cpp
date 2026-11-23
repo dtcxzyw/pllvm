@@ -25,6 +25,7 @@
 namespace pllvm::builder {
 
 namespace {
+thread_local std::string PendingJITError;
 
 constexpr uint32_t kindOf(Handle handle) {
   return static_cast<uint32_t>(handle >> 32);
@@ -2078,6 +2079,29 @@ bool Builder::eraseGlobal(Handle globalHandle) {
   return true;
 }
 
+bool Builder::eraseMetadata(Handle metadataHandle) {
+  llvm::Metadata *metadata =
+      P->get(P->Metadata, metadataHandle, ObjectKind::Metadata);
+  if (!metadata) {
+    P->setError("invalid metadata handle");
+    return false;
+  }
+  P->Metadata[slotOf(metadataHandle)] = nullptr;
+  return true;
+}
+
+bool Builder::eraseNamedMetadata(Handle metadataHandle) {
+  llvm::NamedMDNode *node =
+      P->get(P->NamedMetadata, metadataHandle, ObjectKind::NamedMetadata);
+  if (!node) {
+    P->setError("invalid named metadata handle");
+    return false;
+  }
+  P->NamedMetadata[slotOf(metadataHandle)] = nullptr;
+  node->eraseFromParent();
+  return true;
+}
+
 bool Builder::replaceAllUsesWith(Handle valueHandle, Handle replacementHandle) {
   llvm::Value *value = P->value(valueHandle);
   llvm::Value *replacement = P->value(replacementHandle);
@@ -2955,6 +2979,8 @@ Handle Builder::instruction(unsigned opcode, Handle blockHandle,
     if (!value &&
         kindOf(operand) == static_cast<uint32_t>(ObjectKind::Function))
       value = P->get(P->Functions, operand, ObjectKind::Function);
+    if (!value && kindOf(operand) == static_cast<uint32_t>(ObjectKind::Global))
+      value = P->get(P->Globals, operand, ObjectKind::Global);
     if (!value && kindOf(operand) == static_cast<uint32_t>(ObjectKind::Block))
       value = P->get(P->Blocks, operand, ObjectKind::Block);
     if (!value) {
@@ -5103,14 +5129,22 @@ uint64_t pllvm_ret(uint64_t block, uint64_t value) {
 
 uint64_t pllvm_error(const char *message, size_t length) {
   Builder *builder = Builder::getCurrent();
-  if (!builder)
-    return 0;
-  // Reuse the builder error channel; empty input clears it.
-  if (!message || length == 0)
-    builder->clearError();
-  else
-    builder->setError(llvm::StringRef(message, length));
+  if (message && length != 0) {
+    PendingJITError.assign(message, length);
+    if (builder)
+      builder->setError(PendingJITError);
+  } else {
+    PendingJITError.clear();
+    if (builder)
+      builder->clearError();
+  }
   return 0;
+}
+
+void pllvm_reset_pending_error(void) { PendingJITError.clear(); }
+
+uint64_t pllvm_pending_error(char *buffer, size_t capacity) {
+  return copyString(PendingJITError, buffer, capacity);
 }
 
 uint64_t pllvm_verify_module() {
@@ -5139,6 +5173,16 @@ int pllvm_builder_erase_block(void *opaque, uint64_t block) {
 int pllvm_builder_erase_global(void *opaque, uint64_t global) {
   auto *b = static_cast<Builder *>(opaque);
   return b && b->eraseGlobal(global) ? 1 : 0;
+}
+
+int pllvm_builder_erase_metadata(void *opaque, uint64_t metadata) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b && b->eraseMetadata(metadata) ? 1 : 0;
+}
+
+int pllvm_builder_erase_named_metadata(void *opaque, uint64_t metadata) {
+  auto *b = static_cast<Builder *>(opaque);
+  return b && b->eraseNamedMetadata(metadata) ? 1 : 0;
 }
 
 int pllvm_builder_replace_all_uses(void *opaque, uint64_t value,

@@ -267,6 +267,8 @@ public:
   bool eraseInstruction(Handle instruction);
   bool eraseBlock(Handle block);
   bool eraseGlobal(Handle global);
+  bool eraseMetadata(Handle metadata);
+  bool eraseNamedMetadata(Handle metadata);
   bool replaceAllUsesWith(Handle value, Handle replacement);
   bool addCallFunctionAttribute(Handle call, Handle attribute);
   bool addCallReturnAttribute(Handle call, Handle attribute);

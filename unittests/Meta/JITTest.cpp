@@ -73,6 +73,40 @@ TEST(JIT, BuilderAbiSymbolsAreCallable) {
   EXPECT_NE(*result, 0);
 }
 
+TEST(JIT, ErrorIntrinsicAbortsAJITCall) {
+  JITContext state;
+  ASSERT_NE(state.JIT, nullptr);
+  builder::Builder &builder = *state.Builder;
+  builder::Handle i8 = builder.integerType(8);
+  builder::Handle i64 = builder.integerType(64);
+  builder::Handle pointer = builder.pointerType();
+  builder::Handle arrayType = builder.arrayType(i8, 4);
+  builder::Handle message = builder.global(arrayType, "message");
+  ASSERT_NE(message, builder::InvalidHandle);
+  builder::Handle initializer = builder.constantString(arrayType, "boom");
+  ASSERT_TRUE(builder.setGlobalInitializer(message, initializer));
+
+  builder::Handle errorType = builder.functionType(i64, {pointer, i64});
+  builder::Handle errorFunction = builder.function(errorType, "pllvm_error", 0);
+  builder::Handle functionType =
+      builder.functionType(i64, llvm::ArrayRef<builder::Handle>());
+  builder::Handle function = builder.function(functionType, "fail");
+  builder::Handle block = builder.block(function, "entry");
+  builder::Handle length = builder.constantInteger(i64, 4);
+  builder::Handle call = builder.call(block, errorFunction, {message, length});
+  builder.ret(block, call);
+
+  std::string error;
+  ASSERT_TRUE(builder.verify(error)) << error;
+  ASSERT_FALSE(state.JIT->addModule(builder.takeModule()));
+  auto result = state.JIT->callInt("fail", {});
+  EXPECT_FALSE(static_cast<bool>(result));
+  if (!result) {
+    std::string text = llvm::toString(result.takeError());
+    EXPECT_NE(text.find("boom"), std::string::npos) << text;
+  }
+}
+
 TEST(JIT, ReportsMissingSymbols) {
   JITContext state;
   ASSERT_NE(state.JIT, nullptr);

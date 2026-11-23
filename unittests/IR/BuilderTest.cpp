@@ -476,6 +476,23 @@ TEST(Builder, CAbiReflectionAndControlFlow) {
   pllvm_builder_destroy(raw);
 }
 
+TEST(Builder, ErasedMetadataHandlesBecomeInvalid) {
+  llvm::LLVMContext context;
+  Builder builder(context, "metadata-erasure");
+  Handle text = builder.metadataString("tag");
+  ASSERT_NE(text, InvalidHandle);
+  EXPECT_TRUE(builder.eraseMetadata(text));
+  EXPECT_FALSE(builder.isValidHandle(text));
+
+  Handle value = builder.metadataInteger(1);
+  Handle node = builder.metadataNode({value});
+  ASSERT_NE(node, InvalidHandle);
+  Handle named = builder.namedMetadata("pllvm.test", {node});
+  ASSERT_NE(named, InvalidHandle);
+  EXPECT_TRUE(builder.eraseNamedMetadata(named));
+  EXPECT_FALSE(builder.isValidHandle(named));
+}
+
 TEST(Builder, CAbiErasureModuleAndCallAttributes) {
   void *raw = pllvm_builder_create("cabi-erasure", 12, nullptr, 0);
   ASSERT_NE(raw, nullptr);
