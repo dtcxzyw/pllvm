@@ -1,0 +1,11 @@
+; RUN: rm -rf %t.dir && mkdir %t.dir
+; RUN: %pllvm --pgo-generate --pgo-context-sensitive -O0 %s -o %t.dir/prog
+; RUN: env LLVM_PROFILE_FILE=%t.dir/prof.raw %t.dir/prog
+; RUN: %pllvm --pgo merge %t.dir/prof.raw -o %t.dir/prof.data
+; RUN: %pllvm --pgo-use %t.dir/prof.data --pgo-context-sensitive -O0 %s -o %t.dir/prog2
+; RUN: %t.dir/prog2
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
