@@ -1,0 +1,4 @@
+template define i32 @id<T>(i32 %x) {
+entry:
+  ret i32 %x
+}
