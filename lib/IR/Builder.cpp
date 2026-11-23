@@ -2561,7 +2561,8 @@ Handle Builder::poison(Handle type) {
 }
 
 Handle Builder::constantExpr(unsigned opcode, Handle typeHandle,
-                             llvm::ArrayRef<Handle> operands) {
+                             llvm::ArrayRef<Handle> operands,
+                             unsigned predicate) {
   llvm::Type *type = P->get(P->Types, typeHandle, ObjectKind::Type);
   if (!type) {
     P->setError("constant expression requires a result type");
@@ -2615,10 +2616,20 @@ Handle Builder::constantExpr(unsigned opcode, Handle typeHandle,
           llvm::GEPNoWrapFlags::none());
     break;
   case llvm::Instruction::ICmp:
+    if (values.size() == 2 &&
+        llvm::CmpInst::isIntPredicate(
+            static_cast<llvm::CmpInst::Predicate>(predicate)))
+      result = llvm::ConstantFoldCompareInstruction(
+          static_cast<llvm::CmpInst::Predicate>(predicate), values[0],
+          values[1]);
+    break;
   case llvm::Instruction::FCmp:
-    if (values.size() == 2)
-      result = llvm::ConstantFoldCompareInstruction(llvm::CmpInst::ICMP_EQ,
-                                                    values[0], values[1]);
+    if (values.size() == 2 &&
+        llvm::CmpInst::isFPPredicate(
+            static_cast<llvm::CmpInst::Predicate>(predicate)))
+      result = llvm::ConstantFoldCompareInstruction(
+          static_cast<llvm::CmpInst::Predicate>(predicate), values[0],
+          values[1]);
     break;
   case llvm::Instruction::Select:
     if (values.size() == 3)
@@ -4040,9 +4051,10 @@ uint64_t pllvm_builder_constant_block_address(void *opaque, uint64_t function,
 
 uint64_t pllvm_builder_constant_expr(void *opaque, unsigned opcode,
                                      uint64_t type, const uint64_t *operands,
-                                     size_t count) {
+                                     size_t count, unsigned predicate) {
   return opaque ? static_cast<Builder *>(opaque)->constantExpr(
-                      opcode, type, llvm::ArrayRef<uint64_t>(operands, count))
+                      opcode, type, llvm::ArrayRef<uint64_t>(operands, count),
+                      predicate)
                 : InvalidHandle;
 }
 

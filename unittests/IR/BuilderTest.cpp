@@ -51,8 +51,32 @@ TEST(Builder, CoversConstantExpressionsAddressSpacesAndFloats) {
   Handle floatType = builder.floatType(3);
   Handle two = builder.constantInteger(i64, 2);
   Handle three = builder.constantInteger(i64, 3);
-  Handle sum = builder.constantExpr(llvm::Instruction::Add, i64, {two, three});
+  Handle sum =
+      builder.constantExpr(llvm::Instruction::Add, i64, {two, three}, 0);
   ASSERT_NE(sum, InvalidHandle);
+  Handle i1 = builder.integerType(1);
+  Handle less = builder.constantExpr(llvm::Instruction::ICmp, i1, {two, three},
+                                     llvm::CmpInst::ICMP_SLT);
+  ASSERT_NE(less, InvalidHandle);
+  Handle flag = builder.global(i1, "less", false);
+  ASSERT_NE(flag, InvalidHandle);
+  ASSERT_TRUE(builder.setGlobalInitializer(flag, less));
+  Handle greater = builder.constantExpr(llvm::Instruction::ICmp, i1,
+                                        {two, three}, llvm::CmpInst::ICMP_SGT);
+  ASSERT_NE(greater, InvalidHandle);
+  Handle flag2 = builder.global(i1, "greater", false);
+  ASSERT_NE(flag2, InvalidHandle);
+  ASSERT_TRUE(builder.setGlobalInitializer(flag2, greater));
+  Handle eq = builder.constantExpr(llvm::Instruction::ICmp, i1, {two, three},
+                                   llvm::CmpInst::ICMP_EQ);
+  ASSERT_NE(eq, InvalidHandle);
+  Handle flag3 = builder.global(i1, "equal", false);
+  ASSERT_NE(flag3, InvalidHandle);
+  ASSERT_TRUE(builder.setGlobalInitializer(flag3, eq));
+  Handle badPredicate = builder.constantExpr(
+      llvm::Instruction::ICmp, i1, {two, three}, llvm::CmpInst::FCMP_OEQ);
+  EXPECT_EQ(badPredicate, InvalidHandle);
+  builder.clearError();
   Handle floating = builder.constantFloat(floatType, 1.5);
   ASSERT_NE(floating, InvalidHandle);
   Handle addressSpace = builder.globalInAddressSpace(i64, "gs", false, 256);
@@ -61,6 +85,35 @@ TEST(Builder, CoversConstantExpressionsAddressSpacesAndFloats) {
   std::string error;
   EXPECT_TRUE(builder.verify(error)) << error;
   EXPECT_NE(builder.print().find("addrspace(256)"), std::string::npos);
+  std::string text = builder.print();
+  EXPECT_NE(text.find("@less = global i1 true"), std::string::npos);
+  EXPECT_NE(text.find("@greater = global i1 false"), std::string::npos);
+  EXPECT_NE(text.find("@equal = global i1 false"), std::string::npos);
+}
+
+TEST(Builder, BitExtractAndInsert) {
+  llvm::LLVMContext context;
+  Builder builder(context, "bit-access");
+  Handle byte = builder.byteType(8);
+  Handle i32 = builder.integerType(32);
+  Handle voidType = builder.voidType();
+  Handle params[] = {byte};
+  Handle functionType = builder.functionType(voidType, params);
+  Handle function = builder.function(functionType, "bits");
+  Handle block = builder.block(function, "entry");
+  Handle value = builder.parameter(block, byte, "v");
+  Handle offset = builder.constantInteger(i32, 0);
+  Handle extracted = builder.bitExtract(block, byte, value, offset);
+  ASSERT_NE(extracted, InvalidHandle);
+  Handle inserted = builder.bitInsert(block, value, extracted, offset);
+  ASSERT_NE(inserted, InvalidHandle);
+  builder.ret(block);
+  EXPECT_TRUE(builder.lastError().empty());
+  std::string error;
+  EXPECT_TRUE(builder.verify(error)) << error;
+  std::string text = builder.print();
+  EXPECT_NE(text.find("bitextract"), std::string::npos) << text;
+  EXPECT_NE(text.find("bitinsert"), std::string::npos) << text;
 }
 
 TEST(Builder, InvalidHandlesProduceErrors) {

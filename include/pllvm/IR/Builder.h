@@ -311,8 +311,11 @@ public:
   Handle constantInlineAsm(Handle functionType, llvm::StringRef asmString,
                            llvm::StringRef constraints, bool sideEffects);
   Handle constantBlockAddress(Handle function, Handle block);
+  /// Builds a constant expression. `predicate` is required for ICmp and FCmp
+  /// and must be an integer or floating-point predicate respectively; it is
+  /// ignored for all other opcodes.
   Handle constantExpr(unsigned opcode, Handle type,
-                      llvm::ArrayRef<Handle> operands);
+                      llvm::ArrayRef<Handle> operands, unsigned predicate = 0);
   Handle constantGEP(Handle sourceType, Handle pointer,
                      llvm::ArrayRef<Handle> indices, bool inbounds = false);
   Handle constantICmp(unsigned predicate, Handle lhs, Handle rhs);
