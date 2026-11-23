@@ -2,9 +2,12 @@
 
 !0 = !{!"x"}
 
+declare void @g()
+
 define void @f(i32 %x) {
 entry:
   %y = add i32 %x, 1, !annotation !0
+  call void @g() nounwind
   ret void
 }
 
@@ -17,3 +20,6 @@ entry:
 ; CHECK-NEXT: MetadataAttachment
 ; CHECK-NEXT: Metadata '!annotation'
 ; CHECK-NEXT: Metadata '!0'
+; CHECK: Instruction 'call'
+; CHECK: AttributeList
+; CHECK-NEXT: Attribute 'nounwind'
