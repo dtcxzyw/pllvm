@@ -164,9 +164,11 @@ bool isRootFileStem(llvm::StringRef stem) {
 
 struct ImportSpec {
   SourceLocation Location;
+  SourceRange Range;
   std::string Path;
   std::string Alias;
   llvm::SmallVector<std::pair<std::string, std::string>, 0> Selected;
+  llvm::SmallVector<SourceRange, 0> SelectedRanges;
   bool Glob = false;
 };
 
@@ -256,6 +258,13 @@ ModuleCompiler::collectImports(ParsedFile &parsed, bool warnPlacement) const {
     TokenIndex end = parsed.Tree.getEndTokenIndex(item);
     ImportSpec spec;
     spec.Location = parsed.Tokens.getLocation(start);
+    auto tokenEnd = [&](TokenIndex index) {
+      SourceLocation location = parsed.Tokens.getLocation(index);
+      return SourceLocation(location.getFile(),
+                            location.getOffset() +
+                                parsed.Tokens.getSpelling(index).size());
+    };
+    spec.Range = SourceRange(spec.Location, tokenEnd(end));
     uint32_t i = start.getRawEncoding();
     while (i <= end.getRawEncoding() &&
            parsed.Tokens.getToken(TokenIndex(i)).Kind != TokenKind::Identifier)
@@ -292,7 +301,8 @@ ModuleCompiler::collectImports(ParsedFile &parsed, bool warnPlacement) const {
                    TokenKind::RBrace) {
           if (parsed.Tokens.getToken(TokenIndex(i)).Kind ==
               TokenKind::Identifier) {
-            std::string name = parsed.Tokens.getSpelling(TokenIndex(i)).str();
+            TokenIndex nameStart(i);
+            std::string name = parsed.Tokens.getSpelling(nameStart).str();
             std::string alias;
             ++i;
             if (i <= end.getRawEncoding() &&
@@ -305,7 +315,31 @@ ModuleCompiler::collectImports(ParsedFile &parsed, bool warnPlacement) const {
                 ++i;
               }
             }
+            TokenIndex nameEnd(i - 1);
+            SourceRange range(parsed.Tokens.getLocation(nameStart),
+                              tokenEnd(nameEnd));
+            if (i <= end.getRawEncoding() &&
+                parsed.Tokens.getToken(TokenIndex(i)).Kind ==
+                    TokenKind::Comma) {
+              range = SourceRange(parsed.Tokens.getLocation(nameStart),
+                                  tokenEnd(TokenIndex(i)));
+            } else {
+              uint32_t before = nameStart.getRawEncoding();
+              while (before > 0 &&
+                     parsed.Tokens.getToken(TokenIndex(before - 1)).Kind !=
+                         TokenKind::LBrace) {
+                if (parsed.Tokens.getToken(TokenIndex(before - 1)).Kind ==
+                    TokenKind::Comma) {
+                  range = SourceRange(
+                      parsed.Tokens.getLocation(TokenIndex(before - 1)),
+                      range.getEnd());
+                  break;
+                }
+                --before;
+              }
+            }
             spec.Selected.emplace_back(name, alias);
+            spec.SelectedRanges.push_back(range);
             continue;
           }
           ++i;
@@ -1069,9 +1103,12 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
       ImportedModule imported;
       imported.Module = dependency->Interface.get();
       imported.Location = spec.Location;
+      imported.Range = spec.Range;
       imported.Path = spec.Path;
       imported.Alias = spec.Alias;
       imported.Selected.append(spec.Selected.begin(), spec.Selected.end());
+      imported.SelectedRanges.append(spec.SelectedRanges.begin(),
+                                     spec.SelectedRanges.end());
       imported.Glob = spec.Glob;
       interfaces.push_back(std::move(imported));
       continue;
@@ -1101,9 +1138,12 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
     imported.Module = dependency->Interface.get();
     imported.Meta = dependency->CompileTimeExports.get();
     imported.Location = spec.Location;
+    imported.Range = spec.Range;
     imported.Path = spec.Path;
     imported.Alias = spec.Alias;
     imported.Selected.append(spec.Selected.begin(), spec.Selected.end());
+    imported.SelectedRanges.append(spec.SelectedRanges.begin(),
+                                   spec.SelectedRanges.end());
     imported.Glob = spec.Glob;
     interfaces.push_back(std::move(imported));
   }

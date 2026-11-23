@@ -2012,32 +2012,52 @@ void Sema::Impl::run() {
     for (const ImportedModule &import : Options.ImportedModules) {
       if (import.Selected.empty())
         continue;
-      bool used = false;
-      for (const auto &selected : import.Selected) {
-        llvm::StringRef key =
-            selected.second.empty() ? selected.first : selected.second;
-        if (UsedImportedSymbols.contains(key)) {
-          used = true;
-          break;
-        }
+      auto isUsed = [&](llvm::StringRef key) {
+        if (UsedImportedSymbols.contains(key))
+          return true;
         LineCol importLine = SourceManagerRef.getLineCol(import.Location);
         for (uint32_t i = 0; i != Parsed.Tokens.size(); ++i) {
           TokenIndex index(i);
           if (Parsed.Tokens.getLine(index) == importLine.line)
             continue;
           llvm::StringRef spelling = Parsed.Tokens.getSpelling(index);
-          if (spelling == key ||
-              (spelling.size() > 1 && spelling.drop_front() == key)) {
-            used = true;
-            break;
-          }
+          if (!spelling.empty() &&
+              (spelling.front() == '@' || spelling.front() == '%' ||
+               spelling.front() == '$'))
+            spelling = spelling.drop_front();
+          if (spelling == key)
+            return true;
+          if (spelling.size() > key.size() && spelling.ends_with(key) &&
+              spelling[spelling.size() - key.size() - 1] == '.')
+            return true;
         }
-        if (used)
-          break;
+        return false;
+      };
+      bool anyUsed = false;
+      for (const auto &selected : import.Selected)
+        anyUsed |=
+            isUsed(selected.second.empty() ? selected.first : selected.second);
+      if (!anyUsed) {
+        DiagnosticBuilder builder = Diagnostics.report(
+            DiagnosticID::warn_import_unused, import.Location, {import.Path});
+        if (import.Range.isValid())
+          builder.addFixIt(import.Range, "");
+        continue;
       }
-      if (!used)
-        Diagnostics.report(DiagnosticID::warn_import_unused, import.Location,
-                           {import.Path});
+      for (size_t i = 0; i != import.Selected.size(); ++i) {
+        llvm::StringRef key = import.Selected[i].second.empty()
+                                  ? import.Selected[i].first
+                                  : import.Selected[i].second;
+        if (isUsed(key))
+          continue;
+        SourceLocation location = i < import.SelectedRanges.size()
+                                      ? import.SelectedRanges[i].getBegin()
+                                      : import.Location;
+        DiagnosticBuilder builder = Diagnostics.report(
+            DiagnosticID::warn_import_unused, location, {key.str()});
+        if (i < import.SelectedRanges.size())
+          builder.addFixIt(import.SelectedRanges[i], "");
+      }
     }
   }
   llvm::SmallVector<llvm::StringRef, 0> metaNames;

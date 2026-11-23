@@ -1,5 +1,6 @@
 ; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
 ; CHECK: warning: unused import 'util'
+; CHECK: fix-it:{{.*}}import-unused.test:5:1: ""
 
 import util::{add}
 

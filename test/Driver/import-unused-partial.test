@@ -1,0 +1,13 @@
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: warning: unused import 'sub'
+; CHECK: fix-it:{{.*}}import-unused-partial.test:7:23: ""
+; CHECK-NOT: unused import 'add'
+; CHECK-NOT: unused import 'util_math'
+
+import util_math::{add, sub}
+
+define i32 @main() {
+entry:
+  %r = call i32 @add(i32 20, i32 22)
+  ret i32 0
+}
