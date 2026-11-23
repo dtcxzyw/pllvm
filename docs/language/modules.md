@@ -114,8 +114,9 @@ importers.
 
 The baseline implementation parses the imported source's top level and extracts
 the interface without emitting code. A `.plli` cache may be written to avoid
-reparsing. It is target- and configuration-specific; a mismatch falls back to
-source. `pllvm iface dump <module>` prints an interface for debugging.
+reparsing. It is target- and configuration-specific and records a cache hash
+that includes the source hash and every imported interface hash; a mismatch
+falls back to source, and changing a dependency invalidates all importers. `pllvm iface dump <module>` prints an interface for debugging.
 
 ## Search paths
 

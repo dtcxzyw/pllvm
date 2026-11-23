@@ -345,6 +345,7 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
   os << "mangling " << ManglingVersion << "\n";
   for (const std::string &path : module.ImportPaths)
     os << "imports " << path << "\n";
+  os << "cache-hash " << llvm::utohexstr(module.CacheHash) << "\n";
   for (const ExportedType &type : module.ExportedTypes) {
     os << "type " << module.Names.get(type.Name) << " ";
     writeTypeBody(module, type.Type, os);
@@ -1029,11 +1030,17 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
   }
 
   for (llvm::StringRef line : lines) {
-    if (!line.starts_with("imports "))
+    if (line.starts_with("imports ")) {
+      line = line.drop_front(8);
+      if (!line.empty())
+        module->ImportPaths.push_back(line.str());
       continue;
-    line = line.drop_front(8);
-    if (!line.empty())
-      module->ImportPaths.push_back(line.str());
+    }
+    if (line.starts_with("cache-hash ")) {
+      uint64_t hash = 0;
+      if (!line.drop_front(11).getAsInteger(16, hash))
+        module->CacheHash = hash;
+    }
   }
 
   llvm::StringMap<FunctionId> functions;

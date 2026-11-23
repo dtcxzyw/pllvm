@@ -695,6 +695,7 @@ struct Module {
   std::string TargetTriple;
   std::string DataLayout;
   std::string Configuration;
+  uint64_t CacheHash = 0;
   std::string CHeaderName;
   llvm::SmallVector<NameId, 0> CIncludes;
   llvm::SmallVector<std::string, 0> CDeclarations;

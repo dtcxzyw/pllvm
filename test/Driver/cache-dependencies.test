@@ -1,0 +1,19 @@
+; RUN: rm -rf %t.cache %t.base
+; RUN: mkdir -p %t.base/src
+; RUN: cp %S/../Inputs/reexport/base/src/lib.pll %t.base/src/lib.pll
+; RUN: %pllvm --cache-dir %t.cache --package base=%t.base --package middle=%S/../Inputs/reexport/middle %s -o %t
+; RUN: %pllvm -v --cache-dir %t.cache --package base=%t.base --package middle=%S/../Inputs/reexport/middle %s -o %t 2>&1 | %FileCheck %s --check-prefix=HIT
+; RUN: echo '; change' >> %t.base/src/lib.pll
+; RUN: %pllvm -v --cache-dir %t.cache --package base=%t.base --package middle=%S/../Inputs/reexport/middle %s -o %t 2>&1 | %FileCheck %s --check-prefix=MISS
+; RUN: %pllvm -v --cache-dir %t.cache --package base=%t.base --package middle=%S/../Inputs/reexport/middle %s -o %t 2>&1 | %FileCheck %s --check-prefix=HIT
+
+import middle
+
+define i32 @main() {
+entry:
+  %r = call i32 @middle_call(i32 1, i32 2)
+  ret i32 %r
+}
+
+; HIT: cache hit for {{.*}}middle{{.*}}
+; MISS-NOT: cache hit for {{.*}}middle{{.*}}
