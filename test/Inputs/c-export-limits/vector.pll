@@ -1,0 +1,5 @@
+#[c_export]
+define <4 x i32> @vec(<4 x i32> %x) {
+entry:
+  ret <4 x i32> %x
+}

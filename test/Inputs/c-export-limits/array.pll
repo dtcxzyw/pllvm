@@ -1,0 +1,5 @@
+#[c_export]
+define void @arr([2 x i32] %x) {
+entry:
+  ret void
+}

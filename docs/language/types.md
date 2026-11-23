@@ -144,3 +144,16 @@ templates are checked per instantiation after substitution. A failure reports
 the message, source location, and template arguments. There are no `&&` or `||`
 operators in assertion conditions; write separate assertions or a pure meta
 function.
+
+## Target extension types
+
+LLVM target extension types are written with their LLVM spelling:
+
+```llvm
+@image = global target("spirv.Image", i32, 1) zeroinitializer
+```
+
+Type parameters and integer parameters are preserved in SemIR, interfaces, and
+mangled template arguments, and lower to `llvm::TargetExtType`. C import and
+export reject target extension types because the C ABI has no corresponding
+type.

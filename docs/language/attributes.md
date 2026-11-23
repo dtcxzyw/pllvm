@@ -207,3 +207,23 @@ profile or target, not written per declaration.
 
 For the source-level checklist of facts a conventional frontend would add for
 you, see [Writing Fast IR](../guide/performance.md).
+
+## Attribute payloads
+
+Structured payloads keep their LLVM meaning and are emitted through LLVM's
+attribute constructors rather than as opaque strings:
+
+- `memory(...)` with location and access pairs, including `argmem`,
+  `inaccessiblemem`, `errnomem`, `othermem`, `target_mem0`, and
+  `target_mem1`.
+- `captures(...)` with `address`, `address_is_null`, `provenance`,
+  `read_provenance`, `ret:`, and `none`.
+- `allocsize(...)`, `range(...)`, `vscale_range(...)`, `allockind(...)`,
+  `nofpclass(...)`, `dereferenceable(...)`, `dereferenceable_or_null(...)`,
+  `align(...)`, and `alignstack(...)`.
+- ABI type attributes `byval`, `byref`, `sret`, `preallocated`, and
+  `inalloca`, with their trailing alignment operand when present.
+
+Target-prefixed string attributes such as `x86-*`, `aarch64-*`, `riscv-*`,
+`amdgpu-*`, and `nvptx-*` are checked against the selected target triple.
+Unknown attributes without a recognized target prefix are preserved for LLVM.

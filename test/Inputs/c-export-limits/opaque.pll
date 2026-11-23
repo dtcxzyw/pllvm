@@ -1,0 +1,6 @@
+%O = type opaque
+#[c_export]
+define void @op(%O %x) {
+entry:
+  ret void
+}

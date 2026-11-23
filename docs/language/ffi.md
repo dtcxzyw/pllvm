@@ -180,6 +180,14 @@ same way. C names, field names, enum values, and duplicate C identifiers are
 checked while the module is built. Templates and internal functions cannot be
 exported directly; wrap them in a concrete function.
 
+C export accepts scalar integers of 1, 8, 16, 32, 64, and 128 bits,
+`float`, `double`, `x86_fp80`, pointers, non-empty structs or unions of
+representable fields, and fixed arrays in fields. It rejects arrays or vectors
+as parameters or returns, vector types, opaque structs, empty structs, and
+target extension types, because C has no matching parameter or return
+convention. The generated wrapper reports the rejected type during compilation;
+it never falls back to `void *`.
+
 The generated header has a deterministic include guard derived from its file
 name, includes `<stdint.h>`, and wraps declarations in `extern "C"` for C++
 consumers. The package build installs headers under

@@ -30,7 +30,8 @@ Linking is delegated to clang.
 | `--package <name>=<dir>` | Map a dependency package to its interface or source root. |
 | `--cfg <name>` / `--cfg <name>=<value>` | Set a compile-time configuration flag. |
 | `-isystem <dir>` | System include directory for `importC`. |
-| `-D <name[=value]>` | Preprocessor define for `importC`. |
+| `-D <name[=value]>` / `--c-define <name[=value]>` | Preprocessor define for `importC`. |
+| `--c-include <dir>` | Additional C header search directory for `importC`. |
 | `-std <standard>` | C standard used by `importC`. |
 | `-l <library>` | Link against a library. |
 | `--default-nounwind` / `--default-noundef` | Enable the opt-in attribute defaults. |
@@ -47,7 +48,8 @@ Linking is delegated to clang.
 | `--strip <debug\|all>` | Strip debug or all symbols. |
 | `--emit-header <file>` / `--emit-header-dir <dir>` | Write generated C headers. |
 | `--cache-dir <dir>` | Cache interfaces and objects. |
-| `--pgo-kind` (`ir` or `sample`), `--pgo-cs` | PGO kind and context sensitivity. |
+| `--pgo-kind` (`ir`, `cs`, or `sample`), `--pgo-cs` | PGO kind and context sensitivity. |
+| `--pgo-sample-use <file>` | Sample profile; alias for `--pgo-sample`. |
 
 The compiler processes one file per invocation. Every `.pll` file is a separate
 compilation unit and module. Imports parse interfaces only; bodies are not

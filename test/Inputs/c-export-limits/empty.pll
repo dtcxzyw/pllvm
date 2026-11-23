@@ -1,0 +1,6 @@
+%E = type {}
+#[c_export]
+define void @es(%E %x) {
+entry:
+  ret void
+}
