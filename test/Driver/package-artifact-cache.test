@@ -1,0 +1,8 @@
+; RUN: rm -rf %t && %pllvm new %t/app --lib
+; RUN: rm -rf %t.cache
+; RUN: cd %t/app && env PLLVM_ARTIFACT_CACHE=%t.cache %pllvm build 2>&1 | %FileCheck %s --check-prefix=BUILD
+; RUN: rm -rf %t/app/build
+; RUN: cd %t/app && env PLLVM_ARTIFACT_CACHE=%t.cache %pllvm build > %t.log 2>&1
+; RUN: not grep -q "src/lib.pll" %t.log
+; RUN: test -f %t/app/build/dev/app
+; BUILD: src/lib.pll

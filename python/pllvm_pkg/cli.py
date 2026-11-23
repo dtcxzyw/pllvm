@@ -118,6 +118,29 @@ def package_output_dir(root: Path, profile: str, target: str | None) -> Path:
     return directory
 
 
+def artifact_cache_path(root: Path, profile: str, target: str | None,
+                        name: str, source: Path, flags: list[str]) -> Path:
+    digest = hashlib.sha256()
+    digest.update((root / MANIFEST).read_bytes())
+    lock = root / LOCKFILE
+    if lock.exists():
+        digest.update(lock.read_bytes())
+    digest.update(source.read_bytes())
+    digest.update(profile.encode())
+    digest.update((target or "").encode())
+    digest.update(name.encode())
+    digest.update("\0".join(flags).encode())
+    compiler_path = compiler()
+    try:
+        stat = Path(compiler_path).stat()
+        digest.update(f"{stat.st_mtime_ns}:{stat.st_size}".encode())
+    except OSError:
+        digest.update(compiler_path.encode())
+    base = Path(os.environ.get("PLLVM_ARTIFACT_CACHE",
+                               Path.home() / ".cache" / "pllvm" / "artifacts"))
+    return base / digest.hexdigest()
+
+
 def load_lock_entries(root: Path) -> dict[str, dict]:
     lock_path = root / LOCKFILE
     if not lock_path.exists():
@@ -976,6 +999,23 @@ def _build_package(args: argparse.Namespace, state: BuildState,
         output = output_dir / name
         cache_dir = output_dir / "cache" / name
         module_path = package_name if is_library else name
+        artifact = artifact_cache_path(root, profile, args.target, name,
+                                       source, flags)
+        if artifact.is_dir():
+            cached_output = artifact / "output"
+            if cached_output.exists():
+                shutil.copy2(cached_output, output)
+                for header in artifact.glob("*.h"):
+                    shutil.copy2(header, include_dir / header.name)
+                if is_library:
+                    cached_interface = artifact / f"{name}.plli"
+                    if cached_interface.exists():
+                        interface = output_dir / "cache" / f"{name}.plli"
+                        interface.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(cached_interface, interface)
+                headers = list(artifact.glob("*.h"))
+                header = include_dir / (headers[0].name if headers else f"{name}.h")
+                return 0, output, header
         command = [
             compiler(), str(source), "--module-path", module_path,
             "-o", str(output), "--emit-header-dir", str(include_dir),
@@ -1000,6 +1040,14 @@ def _build_package(args: argparse.Namespace, state: BuildState,
             if len(generated) != 1:
                 return 1, None, None
             header = generated[0]
+        artifact.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(output, artifact / "output")
+        if header.exists():
+            shutil.copy2(header, artifact / header.name)
+        if is_library:
+            interface = output_dir / "cache" / f"{name}.plli"
+            if interface.exists():
+                shutil.copy2(interface, artifact / f"{name}.plli")
         return 0, output, header
 
     results = []
