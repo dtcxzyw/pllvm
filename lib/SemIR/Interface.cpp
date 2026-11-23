@@ -2,9 +2,12 @@
 #include "pllvm/SemIR/Interface.h"
 
 #include "pllvm/Support/Mangling.h"
+#include "pllvm/Support/Version.h"
+
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/Twine.h"
+#include "llvm/Config/llvm-config.h"
 
 namespace pllvm::semir {
 
@@ -386,7 +389,16 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
                     llvm::StringRef target, llvm::StringRef dataLayout,
                     llvm::StringRef configuration, llvm::raw_ostream &os) {
   os << "pllvm-interface " << InterfaceVersion << "\n";
+  llvm::StringRef packageName = module.ModulePath.empty()
+                                    ? llvm::StringRef(modulePath)
+                                    : llvm::StringRef(module.ModulePath);
+  if (size_t dot = packageName.find('.'); dot != llvm::StringRef::npos)
+    packageName = packageName.take_front(dot);
+  os << "package " << packageName << "\n";
   os << "module " << modulePath << "\n";
+  os << "pllvm-version " << pllvm::version() << "\n";
+  os << "llvm-version " << LLVM_VERSION_MAJOR << "\n";
+  os << "llvm-version-full " << LLVM_VERSION_STRING << "\n";
   os << "target " << target << "\n";
   os << "datalayout " << dataLayout << "\n";
   os << "config " << configuration << "\n";
@@ -574,23 +586,37 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
 bool interfaceIsCompatible(llvm::StringRef header, llvm::StringRef target,
                            llvm::StringRef dataLayout,
                            llvm::StringRef configuration) {
-  llvm::SmallVector<llvm::StringRef, 4> lines;
+  llvm::SmallVector<llvm::StringRef, 16> lines;
   header.split(lines, "\n");
-  if (lines.size() < 6)
+  if (lines.empty() ||
+      lines[0] != ("pllvm-interface " + llvm::Twine(InterfaceVersion)).str())
     return false;
-  if (lines[0] != ("pllvm-interface " + llvm::Twine(InterfaceVersion)).str())
-    return false;
-  if (!lines[1].starts_with("module "))
-    return false;
-  if (lines[2] != ("target " + target).str())
-    return false;
-  if (lines[3] != ("datalayout " + dataLayout).str())
-    return false;
-  if (lines[4] != ("config " + configuration).str())
-    return false;
-  return lines[5] == ("mangling " + llvm::Twine(ManglingVersion)).str();
+  bool sawModule = false;
+  bool sawTarget = false;
+  bool sawDataLayout = false;
+  bool sawConfiguration = false;
+  bool sawMangling = false;
+  for (llvm::StringRef line : lines) {
+    if (line.starts_with("module ")) {
+      sawModule = true;
+    } else if (line == ("target " + target).str()) {
+      sawTarget = true;
+    } else if (line == ("datalayout " + dataLayout).str()) {
+      sawDataLayout = true;
+    } else if (line == ("config " + configuration).str()) {
+      sawConfiguration = true;
+    } else if (line == ("mangling " + llvm::Twine(ManglingVersion)).str()) {
+      sawMangling = true;
+    } else if (line.starts_with("llvm-version ")) {
+      unsigned major = 0;
+      if (line.drop_front(13).getAsInteger(10, major) ||
+          major != LLVM_VERSION_MAJOR)
+        return false;
+    }
+  }
+  return sawModule && sawTarget && sawDataLayout && sawConfiguration &&
+         sawMangling;
 }
-
 namespace {
 
 class TypeReader {
@@ -1134,6 +1160,12 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
   for (llvm::StringRef line : lines) {
     if (line.starts_with("module "))
       module->ModulePath = line.drop_front(7).str();
+    else if (line.starts_with("package "))
+      module->PackageName = line.drop_front(8).str();
+    else if (line.starts_with("pllvm-version "))
+      module->PllvmVersion = line.drop_front(14).str();
+    else if (line.starts_with("llvm-version "))
+      module->LLVMVersion = line.drop_front(13).str();
     else if (line.starts_with("target "))
       module->TargetTriple = line.drop_front(7).str();
     else if (line.starts_with("datalayout "))

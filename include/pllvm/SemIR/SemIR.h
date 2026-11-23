@@ -841,6 +841,9 @@ struct Module {
   uint32_t SourceFileId = 0;
   std::string SourceFilename;
   std::string ModulePath;
+  std::string PackageName;
+  std::string PllvmVersion;
+  std::string LLVMVersion;
   std::string TargetTriple;
   std::string DataLayout;
   std::string Configuration;

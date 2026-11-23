@@ -372,6 +372,8 @@ std::string ModuleCompiler::resolveImport(llvm::StringRef importer,
     if (name != packageName)
       continue;
     llvm::SmallVector<llvm::SmallString<256>, 6> candidates;
+    if (!modulePath.contains('.') && llvm::StringRef(root).ends_with(".plli"))
+      return root.str();
     llvm::SmallString<256> candidate(root);
     llvm::sys::path::append(candidate, "src");
     llvm::sys::path::append(candidate, relative);
@@ -390,7 +392,15 @@ std::string ModuleCompiler::resolveImport(llvm::StringRef importer,
       llvm::sys::path::append(candidate, "src");
       llvm::sys::path::append(candidate, "root.pll");
       candidates.push_back(candidate);
+      candidate = root;
+      llvm::sys::path::append(candidate, "lib.plli");
+      candidates.push_back(candidate);
     }
+    candidate = root;
+    llvm::sys::path::append(candidate, "src");
+    llvm::sys::path::append(candidate, relative);
+    llvm::sys::path::replace_extension(candidate, ".plli");
+    candidates.push_back(candidate);
     for (const auto &path : candidates)
       if (std::string result = tryCandidate(path); !result.empty())
         return result;
@@ -745,8 +755,73 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   bool builtinMeta = path == "pllvm.meta";
   bool builtinLibc = libc::isLibcPackage(path);
   bool builtin = builtinMeta || builtinLibc;
-  std::string canonical = builtin ? path.str() : canonicalPath(path);
+  std::string interfacePath;
+  if (!builtin) {
+    if (llvm::sys::fs::is_directory(path)) {
+      llvm::SmallString<256> candidate(path);
+      llvm::sys::path::append(candidate, "lib.plli");
+      if (llvm::sys::fs::exists(candidate))
+        interfacePath = candidate.str().str();
+      if (interfacePath.empty()) {
+        candidate = path;
+        llvm::sys::path::append(candidate, "root.plli");
+        if (llvm::sys::fs::exists(candidate))
+          interfacePath = candidate.str().str();
+      }
+    } else if (llvm::StringRef(path).ends_with(".plli")) {
+      interfacePath = path.str();
+    }
+  }
+  std::string canonical =
+      builtin ? path.str()
+              : canonicalPath(interfacePath.empty() ? path : interfacePath);
   std::string modulePathText = modulePath.str();
+  if (!interfacePath.empty()) {
+    if (auto it = ByPath.find(canonical); it != ByPath.end()) {
+      if (it->second->InProgress) {
+        Diagnostics.report(DiagnosticID::err_import_cycle, SourceLocation(),
+                           {modulePath.str()});
+        return nullptr;
+      }
+      return it->second;
+    }
+    auto bufferOrErr = llvm::MemoryBuffer::getFile(interfacePath);
+    if (!bufferOrErr) {
+      Diagnostics.report(DiagnosticID::err_invalid_interface, SourceLocation(),
+                         {interfacePath, bufferOrErr.getError().message()});
+      return nullptr;
+    }
+    std::string target = OptionsRef.Target;
+    if (target.empty())
+      target = llvm::sys::getDefaultTargetTriple();
+    llvm::StringRef text = (*bufferOrErr)->getBuffer();
+    if (!semir::interfaceIsCompatible(text, target, DataLayout,
+                                      cacheConfiguration())) {
+      Diagnostics.report(DiagnosticID::err_invalid_interface, SourceLocation(),
+                         {interfacePath, "incompatible target, configuration, "
+                                         "or interface version"});
+      return nullptr;
+    }
+    auto interfaceOrErr = semir::readInterface(text);
+    if (!interfaceOrErr) {
+      Diagnostics.report(
+          DiagnosticID::err_invalid_interface, SourceLocation(),
+          {interfacePath, llvm::toString(interfaceOrErr.takeError())});
+      return nullptr;
+    }
+    auto unitOwned = std::make_unique<ModuleUnit>();
+    ModuleUnit &unit = *unitOwned;
+    unit.Path = canonical;
+    unit.ModulePath = modulePath.str();
+    unit.Interface = std::move(*interfaceOrErr);
+    unit.Interface->ModulePath = unit.ModulePath;
+    unit.InProgress = false;
+    unit.Compiled = true;
+    ModuleUnit *unitPtr = unitOwned.get();
+    Units.push_back(std::move(unitOwned));
+    ByPath[canonical] = unitPtr;
+    return unitPtr;
+  }
   if (!builtin) {
     std::string pathError;
     if (!validateModulePath(modulePathText, pathError)) {
@@ -1391,17 +1466,12 @@ int compileProgram(const Options &options, llvm::StringRef input) {
                    << options.EmitInterfacePath << "'\n";
       return 1;
     }
-    std::string configuration;
-    for (const std::string &cfg : options.CFG) {
-      if (!configuration.empty())
-        configuration += ",";
-      configuration += cfg;
-    }
     std::string interfaceTarget = options.Target;
     if (interfaceTarget.empty())
       interfaceTarget = llvm::sys::getDefaultTargetTriple();
     semir::writeInterface(*mainUnit->Interface, modulePath, interfaceTarget,
-                          interfaceDataLayout, configuration, interfaceStream);
+                          interfaceDataLayout,
+                          mainUnit->Interface->Configuration, interfaceStream);
   }
 
   llvm::SmallVector<std::string, 0> objects;

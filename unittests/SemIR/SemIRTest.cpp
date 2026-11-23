@@ -89,21 +89,21 @@ TEST(SemIR, BlocksAndFunctions) {
 
 TEST(SemIR, InterfaceVersionCompatibility) {
   std::string header =
-      "pllvm-interface 9\nmodule foo\ntarget x86_64\ndatalayout dl\n"
-      "config fast\nmangling 2\n";
+      "pllvm-interface 10\npackage foo\nmodule foo\ntarget x86_64\n"
+      "datalayout dl\nconfig fast\nmangling 2\n";
   EXPECT_TRUE(interfaceIsCompatible(header, "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(header, "aarch64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(header, "x86_64", "other", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(header, "x86_64", "dl", "slow"));
   EXPECT_FALSE(
-      interfaceIsCompatible("pllvm-interface 9", "x86_64", "dl", "fast"));
+      interfaceIsCompatible("pllvm-interface 10", "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(
-      "pllvm-interface 9\nmodule foo\ntarget x86_64\ndatalayout dl\n"
-      "config fast\n",
+      "pllvm-interface 10\npackage foo\nmodule foo\ntarget x86_64\n"
+      "datalayout dl\nconfig fast\n",
       "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(
-      "pllvm-interface 9\nmodule foo\ntarget x86_64\ndatalayout dl\n"
-      "config fast\nmangling 1\n",
+      "pllvm-interface 10\npackage foo\nmodule foo\ntarget x86_64\n"
+      "datalayout dl\nconfig fast\nmangling 1\n",
       "x86_64", "dl", "fast"));
 }
 
