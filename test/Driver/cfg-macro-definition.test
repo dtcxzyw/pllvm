@@ -1,0 +1,32 @@
+; RUN: %pllvm --cfg keep --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK-DAG: define i32 @kept()
+; CHECK-NOT: @dropped
+
+#[cfg(never)]
+macro @dropped($name: symbol) -> code {
+  quote {
+    define i32 $name() {
+    entry:
+      ret i32 1
+    }
+  }
+}
+
+macro @kept_macro($name: symbol) -> code {
+  quote {
+    define i32 $name() {
+    entry:
+      ret i32 2
+    }
+  }
+}
+
+#[cfg(keep)]
+@kept_macro!(symbol @kept)
+
+define i32 @main() {
+entry:
+  %r = call i32 @kept()
+  ret i32 %r
+}

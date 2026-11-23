@@ -1,0 +1,23 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm --emit-llvm-text --cfg enabled --package cfg_helper=%S/../Inputs/cfg_helper %s -o %t.enabled.ll
+; RUN: %FileCheck %s --check-prefix=ENABLED --input-file=%t.enabled.ll
+; CHECK-NOT: @helper
+; ENABLED-DAG: define i32 @helper()
+; ENABLED-DAG: call i32 @helper()
+
+#[cfg(enabled)]
+import cfg_helper::helper
+
+#[cfg(enabled)]
+define i32 @main() {
+entry:
+  %r = call i32 @helper()
+  ret i32 %r
+}
+
+#[cfg(!enabled)]
+define i32 @main() {
+entry:
+  ret i32 0
+}

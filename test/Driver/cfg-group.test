@@ -1,0 +1,33 @@
+; RUN: %pllvm --cfg one --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK-DAG: define i32 @one()
+; CHECK-NOT: @two
+; CHECK-NOT: @never
+
+#[cfg(one)]
+#[cfg(!two)]
+{
+  define i32 @one() {
+  entry:
+    ret i32 1
+  }
+}
+
+#[cfg(two)] {
+  define i32 @two() {
+  entry:
+    ret i32 2
+  }
+}
+
+#[cfg(never)]
+#[cfg(one)]
+define i32 @never() {
+entry:
+  ret i32 3
+}
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

@@ -1,0 +1,25 @@
+; RUN: %pllvm --cfg always --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK-DAG: define i32 @shown()
+; CHECK-NOT: @hidden
+
+macro @gen($name: symbol) -> code {
+  quote {
+    define i32 $name() {
+    entry:
+      ret i32 1
+    }
+  }
+}
+
+#[cfg(never)]
+@gen!(symbol @hidden)
+
+#[cfg(always)]
+@gen!(symbol @shown)
+
+define i32 @main() {
+entry:
+  %r = call i32 @shown()
+  ret i32 %r
+}
