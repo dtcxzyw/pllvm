@@ -102,7 +102,13 @@ def test_manifest_validation_rejects_conflicting_dependency(tmp_path):
 
 def test_dependency_flags_support_renames_and_patches(tmp_path):
     (tmp_path / "foo").mkdir()
+    (tmp_path / "foo" / "pllvm.toml").write_text(
+        "[package]\nname = \"actual\"\nversion = \"0.1.0\"\n"
+    )
     (tmp_path / "patched").mkdir()
+    (tmp_path / "patched" / "pllvm.toml").write_text(
+        "[package]\nname = \"fixed\"\nversion = \"0.1.0\"\n"
+    )
     manifest = tmp_path / "pllvm.toml"
     manifest.write_text(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
@@ -249,3 +255,83 @@ def test_add_git_tag_branch_and_update_selection(tmp_path, monkeypatch):
                         lambda url, reference: calls.append(reference) or "a" * 40)
     assert cli.main(["update", "tagged"]) == 0
     assert calls[-1] == "v1"
+
+
+def test_dependency_flags_include_transitive_packages(tmp_path):
+    app = tmp_path / "app"
+    middle = tmp_path / "middle"
+    leaf = tmp_path / "leaf"
+    for root, name in ((app, "app"), (middle, "middle"), (leaf, "leaf")):
+        root.mkdir()
+        (root / "src").mkdir()
+    (middle / "pllvm.toml").write_text(
+        "[package]\nname = \"middle\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nleaf = { path = \"../leaf\" }\n"
+    )
+    (leaf / "pllvm.toml").write_text(
+        "[package]\nname = \"leaf\"\nversion = \"0.1.0\"\n"
+    )
+    manifest = app / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nmiddle = { path = \"../middle\" }\n"
+    )
+    document = cli.load_manifest(manifest)
+    flags = cli.dependency_flags(document, app, "dev")
+    assert f"middle={middle}" in flags
+    assert f"leaf={leaf}" in flags
+
+
+def test_output_directory_is_target_qualified(tmp_path):
+    dev = cli.package_output_dir(tmp_path, "dev", None)
+    cross = cli.package_output_dir(tmp_path, "dev", "aarch64-unknown-linux-gnu")
+    assert dev == tmp_path / "build" / "dev"
+    assert cross != dev
+    assert cross.parent == dev
+
+
+def test_lockfile_validation_rejects_stale_manifest(tmp_path):
+    root = tmp_path / "app"
+    root.mkdir()
+    manifest = root / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\ndep = { path = \"../dep\" }\n"
+    )
+    document = cli.load_manifest(manifest)
+    cli.write_lockfile(root, document, offline=True)
+    cli.ensure_lock(root, document, offline=True)
+
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\ndep = { path = \"../other\" }\n"
+    )
+    document = cli.load_manifest(manifest)
+    try:
+        cli.ensure_lock(root, document, offline=True)
+    except SystemExit as error:
+        assert "no longer matches" in str(error)
+    else:
+        raise AssertionError("stale lockfile was accepted")
+
+
+def test_dependency_name_mismatch_is_rejected(tmp_path):
+    dep = tmp_path / "dep"
+    dep.mkdir()
+    (dep / "pllvm.toml").write_text(
+        "[package]\nname = \"real\"\nversion = \"0.1.0\"\n"
+    )
+    app = tmp_path / "app"
+    app.mkdir()
+    manifest = app / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nalias = { path = \"../dep\" }\n"
+    )
+    document = cli.load_manifest(manifest)
+    try:
+        cli.dependency_flags(document, app, "dev")
+    except SystemExit as error:
+        assert "manifest expects 'alias'" in str(error)
+    else:
+        raise AssertionError("dependency name mismatch was accepted")

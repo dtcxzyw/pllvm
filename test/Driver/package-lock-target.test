@@ -1,0 +1,18 @@
+; RUN: rm -rf %t.pkg && %pllvm new %t.pkg/app --lib
+; RUN: cd %t.pkg/app && %pllvm build --target i686-pc-linux-gnu
+; RUN: test -f %t.pkg/app/pllvm.lock
+; RUN: test -f %t.pkg/app/build/dev/i686-pc-linux-gnu/app
+; RUN: test -f %t.pkg/app/build/dev/i686-pc-linux-gnu/cache/app.plli
+; RUN: %FileCheck %s --input-file=%t.pkg/app/pllvm.lock
+; CHECK: version = 1
+; RUN: rm -rf %t.stale && mkdir -p %t.stale/dep/src %t.stale/dep2/src
+; RUN: printf '[package]\nname = "dep"\nversion = "0.1.0"\n[lib]\nname = "dep"\npath = "src/lib.pll"\n' > %t.stale/dep/pllvm.toml
+; RUN: printf '[package]\nname = "dep"\nversion = "0.1.0"\n[lib]\nname = "dep"\npath = "src/lib.pll"\n' > %t.stale/dep2/pllvm.toml
+; RUN: printf 'define i32 @dep_fn() {\nentry:\n  ret i32 1\n}\n' > %t.stale/dep/src/lib.pll
+; RUN: printf 'define i32 @dep_fn() {\nentry:\n  ret i32 2\n}\n' > %t.stale/dep2/src/lib.pll
+; RUN: %pllvm new %t.stale/app --lib
+; RUN: printf '\n[dependencies]\ndep = { path = "../dep" }\n' >> %t.stale/app/pllvm.toml
+; RUN: cd %t.stale/app && %pllvm build
+; RUN: sed -i 's#../dep#../dep2#' %t.stale/app/pllvm.toml
+; RUN: cd %t.stale/app && not %pllvm build 2>&1 | %FileCheck %s --check-prefix=STALE
+; STALE: no longer matches pllvm.lock

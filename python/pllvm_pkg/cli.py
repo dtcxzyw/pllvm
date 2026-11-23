@@ -106,6 +106,129 @@ def load_lock_commits(root: Path) -> dict[str, str]:
     return commits
 
 
+def package_output_dir(root: Path, profile: str, target: str | None) -> Path:
+    directory = root / "build" / profile
+    if target:
+        safe = "".join(
+            character if character.isalnum() or character in "-_." else "_"
+            for character in target
+        )
+        directory = directory / safe
+    return directory
+
+
+def load_lock_entries(root: Path) -> dict[str, dict]:
+    lock_path = root / LOCKFILE
+    if not lock_path.exists():
+        return {}
+    document = tomlkit.parse(lock_path.read_text())
+    packages = document.get("package", [])
+    if isinstance(packages, dict):
+        packages = [packages]
+    entries: dict[str, dict] = {}
+    if isinstance(packages, list):
+        for entry in packages:
+            if isinstance(entry, dict) and "name" in entry:
+                entries[str(entry["name"])] = dict(entry)
+    return entries
+
+
+def ensure_lock(root: Path, document: tomlkit.TOMLDocument,
+                offline: bool) -> None:
+    lock_path = root / LOCKFILE
+    if not lock_path.exists():
+        write_lockfile(root, document, offline)
+        return
+    entries = load_lock_entries(root)
+    dependencies = document.get("dependencies", {})
+    if not isinstance(dependencies, dict):
+        dependencies = {}
+    for name, spec in dependencies.items():
+        entry = entries.get(str(name))
+        if entry is None:
+            raise SystemExit(
+                f"pllvm: dependency '{name}' is missing from {LOCKFILE}; "
+                "run 'pllvm update'"
+            )
+        if isinstance(spec, str):
+            if str(entry.get("version", "")) != spec:
+                raise SystemExit(
+                    f"pllvm: dependency '{name}' no longer matches {LOCKFILE}; "
+                    "run 'pllvm update'"
+                )
+            continue
+        if not isinstance(spec, dict):
+            continue
+        if "path" in spec and "git" not in spec:
+            if str(entry.get("path", "")) != str(spec["path"]):
+                raise SystemExit(
+                    f"pllvm: path dependency '{name}' no longer matches "
+                    f"{LOCKFILE}; run 'pllvm update'"
+                )
+            continue
+        if "git" in spec:
+            if str(entry.get("git", "")) != str(spec["git"]):
+                raise SystemExit(
+                    f"pllvm: git dependency '{name}' no longer matches "
+                    f"{LOCKFILE}; run 'pllvm update'"
+                )
+            for key in ("rev", "tag", "branch"):
+                if key in spec and str(entry.get(key, "")) != str(spec[key]):
+                    raise SystemExit(
+                        f"pllvm: dependency '{name}' {key} no longer matches "
+                        f"{LOCKFILE}; run 'pllvm update'"
+                    )
+            if not entry.get("commit"):
+                raise SystemExit(
+                    f"pllvm: dependency '{name}' has no pinned commit in "
+                    f"{LOCKFILE}; run 'pllvm update'"
+                )
+
+
+def write_lockfile(root: Path, document: tomlkit.TOMLDocument,
+                   offline: bool, refresh: bool = False,
+                   update_name: str | None = None) -> None:
+    dependencies = document.get("dependencies", {})
+    old_commits = load_lock_commits(root)
+    lock = tomlkit.document()
+    packages = tomlkit.array()
+    if isinstance(dependencies, dict):
+        for name, spec in dependencies.items():
+            entry = tomlkit.inline_table()
+            entry["name"] = str(name)
+            if isinstance(spec, dict) and "path" in spec and "git" not in spec:
+                entry["source"] = "path"
+                entry["path"] = str(spec["path"])
+            elif isinstance(spec, dict) and "git" in spec:
+                entry["source"] = "git"
+                entry["git"] = str(spec["git"])
+                for key in ("rev", "tag", "branch"):
+                    if key in spec:
+                        entry[key] = str(spec[key])
+                refresh_this = refresh and (
+                    not update_name or str(name) == update_name)
+                commit = None if refresh_this else old_commits.get(str(name))
+                if commit is None:
+                    if offline:
+                        raise SystemExit(
+                            f"pllvm: no pinned commit for '{name}' in "
+                            f"{LOCKFILE} and --offline is set"
+                        )
+                    commit = git_revision(
+                        str(spec["git"]), spec.get("rev") or spec.get("tag")
+                        or spec.get("branch")
+                    )
+                entry["commit"] = commit
+            else:
+                entry["source"] = "version"
+                entry["version"] = str(spec)
+            entry["dependencies"] = []
+            packages.append(entry)
+    lock["version"] = 1
+    lock["package"] = packages
+    (root / LOCKFILE).write_text(tomlkit.dumps(lock))
+
+
 def git_revision(url: str, reference: str | None) -> str:
     ref = reference or "HEAD"
     result = subprocess.run(
@@ -125,6 +248,12 @@ def ensure_git_dependency(name: str, spec: dict, root: Path,
     subdir = spec.get("path")
     package_root = target / str(subdir) if subdir else target
     if (target / ".git").is_dir():
+        commits = load_lock_commits(root)
+        commit = commits.get(name)
+        if commit:
+            subprocess.run(
+                ["git", "-C", str(target), "checkout", str(commit)],
+                check=True, capture_output=True)
         return package_root
     if offline:
         raise SystemExit(
@@ -281,46 +410,86 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
                     "be dwarf or codeview")
 
 
-def dependency_flags(document: tomlkit.TOMLDocument, root: Path,
-                     profile: str) -> list[str]:
-    flags: list[str] = []
-    dependencies = document.get("dependencies", {})
-    if not isinstance(dependencies, dict):
-        return flags
-    patches = document.get("patch", {})
-    if not isinstance(patches, dict):
-        patches = {}
-    for name, spec in dependencies.items():
-        if name in patches:
-            patch = patches[name]
-            if isinstance(patch, dict) and "path" in patch:
-                spec = patch
-        if isinstance(spec, str):
-            continue
-        if isinstance(spec, dict) and "path" in spec:
-            path = (root / str(spec["path"])).resolve()
-            actual = str(spec.get("package", name))
-            flags.extend(["--package", f"{actual}={path}"])
-            if (path / "src").is_dir():
-                flags.extend(["-I", str(path / "src")])
-            include = path / "build" / profile / "include"
-            if include.is_dir():
-                flags.extend(["-I", str(include)])
-        elif isinstance(spec, dict) and "git" in spec:
-            checkout = root / "vendor" / name
-            if spec.get("path"):
-                checkout = checkout / str(spec["path"])
-            if checkout.is_dir():
-                actual = str(spec.get("package", name))
-                flags.extend(["--package", f"{actual}={checkout}"])
-                flags.extend(["-I", str(checkout / "src")])
-            else:
-                raise SystemExit(
-                    f"pllvm: dependency '{name}' is not fetched; run "
-                    f"'pllvm fetch' or 'pllvm vendor'"
-                )
-    return flags
+def _dependency_root(owner_root: Path, name: str, spec: dict,
+                     offline: bool) -> Path:
+    if "git" in spec:
+        return ensure_git_dependency(name, spec, owner_root, offline)
+    if "path" in spec:
+        return (owner_root / str(spec["path"])).resolve()
+    raise SystemExit(
+        f"pllvm: dependency '{name}' is not a path or git source"
+    )
 
+
+def dependency_flags(document: tomlkit.TOMLDocument, root: Path,
+                     profile: str, target: str | None = None,
+                     offline: bool = False) -> list[str]:
+    flags: list[str] = []
+    root_patches = document.get("patch", {})
+    if not isinstance(root_patches, dict):
+        root_patches = {}
+    seen: dict[str, Path] = {}
+
+    def add_package(package_root: Path, actual: str) -> None:
+        previous = seen.get(actual)
+        if previous is not None:
+            if previous != package_root:
+                raise SystemExit(
+                    f"pllvm: package '{actual}' resolves to both "
+                    f"'{previous}' and '{package_root}'"
+                )
+            return
+        seen[actual] = package_root
+        flags.extend(["--package", f"{actual}={package_root}"])
+        source = package_root / "src"
+        if source.is_dir():
+            flags.extend(["-I", str(source)])
+        include = package_output_dir(package_root, profile, target) / "include"
+        if include.is_dir():
+            flags.extend(["-I", str(include)])
+
+    def visit(owner_root: Path, owner_document: tomlkit.TOMLDocument,
+              patches: dict, stack: tuple[Path, ...]) -> None:
+        dependencies = owner_document.get("dependencies", {})
+        if not isinstance(dependencies, dict):
+            return
+        for name, spec in dependencies.items():
+            effective = spec
+            if name in patches:
+                patch = patches[name]
+                if isinstance(patch, dict) and "path" in patch:
+                    effective = patch
+            if isinstance(effective, str):
+                continue
+            if not isinstance(effective, dict):
+                raise SystemExit(
+                    f"pllvm: dependency '{name}' must be a string or table")
+            package_root = _dependency_root(owner_root, str(name), effective,
+                                            offline)
+            if package_root in stack:
+                raise SystemExit(f"pllvm: dependency cycle at '{package_root}'")
+            manifest_path = package_root / MANIFEST
+            if not manifest_path.exists():
+                raise SystemExit(
+                    f"pllvm: dependency '{name}' has no {MANIFEST} in "
+                    f"'{package_root}'"
+                )
+            dependency_document = load_manifest(manifest_path)
+            dependency_name = str(
+                dependency_document.get("package", {}).get(
+                    "name", package_root.name))
+            actual = str(effective.get("package", name))
+            if dependency_name != actual:
+                raise SystemExit(
+                    f"pllvm: dependency '{name}' names package "
+                    f"'{dependency_name}' but the manifest expects '{actual}'"
+                )
+            add_package(package_root, actual)
+            visit(package_root, dependency_document, root_patches,
+                  stack + (package_root,))
+
+    visit(root, document, root_patches, (root,))
+    return flags
 
 
 def resolve_profile(document: tomlkit.TOMLDocument, name: str) -> dict:
@@ -499,7 +668,8 @@ def _build_package(args: argparse.Namespace, state: BuildState,
     else:
         profile = "release" if args.release else "dev"
     profile_config = resolve_profile(document, profile)
-    output_dir = root / "build" / profile
+    ensure_lock(root, document, bool(getattr(args, "offline", False)))
+    output_dir = package_output_dir(root, profile, args.target)
     output_dir.mkdir(parents=True, exist_ok=True)
     dependencies = document.get("dependencies", {})
     dependency_roots: list[Path] = []
@@ -545,7 +715,8 @@ def _build_package(args: argparse.Namespace, state: BuildState,
             for future in futures:
                 if future.result() != 0:
                     return 1
-    flags = dependency_flags(document, root, profile)
+    flags = dependency_flags(document, root, profile, args.target,
+                             bool(getattr(args, "offline", False)))
     codegen = document.get("codegen", {})
     if isinstance(codegen, dict):
         if codegen.get("target-cpu"):
@@ -684,6 +855,9 @@ def _build_package(args: argparse.Namespace, state: BuildState,
         ]
         if is_library:
             command.insert(2, "--emit-obj")
+            interface = output_dir / "cache" / f"{name}.plli"
+            interface.parent.mkdir(parents=True, exist_ok=True)
+            command.extend(["--emit-interface", str(interface)])
         print(" ".join(command), flush=True)
         result = subprocess.run(command)
         if result.returncode != 0:
@@ -709,15 +883,21 @@ def _build_package(args: argparse.Namespace, state: BuildState,
         results = [build_target(target) for target in targets]
     built: dict[str, Path] = {}
     headers: dict[str, Path] = {}
-    for (name, _, _), (status, output, header) in zip(targets, results):
+    interfaces: dict[str, Path] = {}
+    for (name, _, is_library), (status, output, header) in zip(targets, results):
         if status != 0:
             return status
         built[name] = output
         headers[name] = header
+        if is_library:
+            interfaces[name] = output_dir / "cache" / f"{name}.plli"
     if built:
         metadata = {
             "targets": {name: str(path) for name, path in built.items()},
             "headers": {name: str(path) for name, path in headers.items()},
+            "interfaces": {
+                name: str(path) for name, path in interfaces.items()
+            },
         }
         if profile_config.get("pgo-output"):
             metadata["pgo-output"] = str(profile_config["pgo-output"])
@@ -745,7 +925,7 @@ def command_run(args: argparse.Namespace) -> int:
         bins = [bins]
     name = args.bin or (str(bins[0].get("name", package_name)) if bins else package_name)
     profile = args.profile or ("release" if args.release else "dev")
-    binary = root / "build" / profile / name
+    binary = package_output_dir(root, profile, None) / name
     if not binary.exists():
         raise SystemExit(f"pllvm: binary '{binary}' was not built")
     run_args = list(args.args)
@@ -865,45 +1045,10 @@ def command_lock(args: argparse.Namespace, refresh: bool = False) -> int:
     manifest_path = find_manifest(Path.cwd())
     root = manifest_path.parent
     document = load_manifest(manifest_path)
-    dependencies = document.get("dependencies", {})
-    old_commits = load_lock_commits(root)
-    lock = tomlkit.document()
-    packages = tomlkit.array()
-    offline = bool(getattr(args, "offline", False))
-    if isinstance(dependencies, dict):
-        for name, spec in dependencies.items():
-            entry = tomlkit.inline_table()
-            entry["name"] = str(name)
-            if isinstance(spec, dict) and "path" in spec:
-                entry["path"] = str(spec["path"])
-            elif isinstance(spec, dict) and "git" in spec:
-                entry["git"] = str(spec["git"])
-                for key in ("rev", "tag", "branch"):
-                    if key in spec:
-                        entry[key] = str(spec[key])
-                refresh_this = refresh and (not update_name or
-                                             str(name) == update_name)
-                commit = None if refresh_this else old_commits.get(str(name))
-                if commit is None:
-                    if offline:
-                        raise SystemExit(
-                            f"pllvm: no pinned commit for '{name}' in "
-                            f"{LOCKFILE} and --offline is set"
-                        )
-                    commit = git_revision(
-                        str(spec["git"]), spec.get("rev") or spec.get("tag")
-                        or spec.get("branch")
-                    )
-                entry["commit"] = commit
-            else:
-                entry["version"] = str(spec)
-            packages.append(entry)
-    lock["version"] = 1
-    lock["package"] = packages
-    (root / LOCKFILE).write_text(tomlkit.dumps(lock))
+    write_lockfile(root, document, bool(getattr(args, "offline", False)),
+                   refresh, update_name)
     print(f"wrote {LOCKFILE}")
     return 0
-
 
 def command_fetch(args: argparse.Namespace) -> int:
     manifest_path = find_manifest(Path.cwd())
