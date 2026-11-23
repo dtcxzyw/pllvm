@@ -397,71 +397,15 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
     return Context.Module.Names.add(name).getRawEncoding();
   };
 
-  llvm::SmallVector<NodeId, 0> typeNodes;
-  for (NodeId child : Context.Tree.children(node))
-    if (Context.Tree.getNodeKind(child) == NodeKind::Type)
-      typeNodes.push_back(child);
-  size_t typeNodeIndex = 0;
   auto parseInstructionType = [&](Cursor &cursor) -> semir::TypeId {
-    while (typeNodeIndex < typeNodes.size() &&
-           Context.Tree.getEndTokenIndex(typeNodes[typeNodeIndex])
-                   .getRawEncoding() < cursor.getIndex().getRawEncoding())
-      ++typeNodeIndex;
-    if (typeNodeIndex < typeNodes.size() &&
-        Context.Tree.getTokenIndex(typeNodes[typeNodeIndex]) ==
-            cursor.getIndex()) {
-      NodeId typeNode = typeNodes[typeNodeIndex++];
-      Cursor typeCursor(Context.Tokens, Context.Tree.getTokenIndex(typeNode),
-                        Context.Tree.getEndTokenIndex(typeNode));
-      TokenIndex next;
-      semir::TypeId type = Context.Host.parseTypeRange(
-          typeCursor.getIndex(), typeCursor.getEnd(), next);
-      cursor.advanceTo(next);
-      return type;
-    }
     TokenIndex next;
     semir::TypeId type =
         Context.Host.parseTypeRange(cursor.getIndex(), cursor.getEnd(), next);
     cursor.advanceTo(next);
     return type;
   };
-  llvm::SmallVector<NodeId, 0> operandNodes;
-  for (NodeId child : Context.Tree.children(node)) {
-    if (Context.Tree.getNodeKind(child) != NodeKind::OperandList)
-      continue;
-    for (NodeId operand : Context.Tree.children(child))
-      operandNodes.push_back(operand);
-  }
-  llvm::DenseSet<uint32_t> usedOperands;
-  auto findOperand = [&](TokenIndex index) -> NodeId {
-    for (NodeId operand : operandNodes) {
-      if (usedOperands.contains(operand.getRawEncoding()))
-        continue;
-      TokenIndex begin = Context.Tree.getTokenIndex(operand);
-      TokenIndex finish = Context.Tree.getEndTokenIndex(operand);
-      if (index.getRawEncoding() < begin.getRawEncoding() ||
-          index.getRawEncoding() > finish.getRawEncoding())
-        continue;
-      usedOperands.insert(operand.getRawEncoding());
-      return operand;
-    }
-    return NodeId();
-  };
   auto parseInstructionValue = [&](semir::TypeId type,
                                    Cursor &cursor) -> semir::ValueId {
-    NodeId operand = findOperand(cursor.getIndex());
-    if (operand.isValid()) {
-      Cursor valueCursor(Context.Tokens, Context.Tree.getTokenIndex(operand),
-                         Context.Tree.getEndTokenIndex(operand));
-      if (valueCursor.atKeyword("label"))
-        valueCursor.advance();
-      TokenIndex next;
-      semir::ValueId value = Context.Host.parseValueRange(
-          type, valueCursor.getIndex(), valueCursor.getEnd(), next);
-      cursor.advanceTo(TokenIndex(
-          Context.Tree.getEndTokenIndex(operand).getRawEncoding() + 1));
-      return value;
-    }
     TokenIndex next;
     semir::ValueId value = Context.Host.parseValueRange(type, cursor.getIndex(),
                                                         cursor.getEnd(), next);
@@ -476,21 +420,6 @@ void InstructionParser::parse(NodeId node, semir::BlockId block) {
   };
   auto parseInstructionConstant = [&](semir::TypeId type,
                                       Cursor &cursor) -> semir::ConstantId {
-    NodeId operand = findOperand(cursor.getIndex());
-    if (operand.isValid()) {
-      for (NodeId child : Context.Tree.children(operand)) {
-        if (Context.Tree.getNodeKind(child) != NodeKind::Constant)
-          continue;
-        Cursor constantCursor(Context.Tokens, Context.Tree.getTokenIndex(child),
-                              Context.Tree.getEndTokenIndex(child));
-        TokenIndex next;
-        semir::ConstantId constant = Context.Host.parseConstantRange(
-            type, constantCursor.getIndex(), constantCursor.getEnd(), next);
-        cursor.advanceTo(TokenIndex(
-            Context.Tree.getEndTokenIndex(operand).getRawEncoding() + 1));
-        return constant;
-      }
-    }
     TokenIndex next;
     semir::ConstantId constant = Context.Host.parseConstantRange(
         type, cursor.getIndex(), cursor.getEnd(), next);

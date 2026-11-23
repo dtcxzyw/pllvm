@@ -55,6 +55,27 @@ protected:
         break;
       }
     }
+    uint32_t paramsOpen = nameIndex;
+    for (uint32_t i = nameIndex; i < buffer.size(); ++i) {
+      if (buffer.getToken(TokenIndex(i)).Kind == TokenKind::LParen) {
+        paramsOpen = i;
+        break;
+      }
+    }
+    unsigned paramsDepth = 0;
+    uint32_t paramsClose = paramsOpen;
+    for (uint32_t i = paramsOpen; i < buffer.size(); ++i) {
+      if (buffer.getToken(TokenIndex(i)).Kind == TokenKind::LParen)
+        ++paramsDepth;
+      else if (buffer.getToken(TokenIndex(i)).Kind == TokenKind::RParen) {
+        if (--paramsDepth == 0) {
+          paramsClose = i;
+          break;
+        }
+      }
+    }
+    definition.ParamsBegin = TokenIndex(paramsOpen + 1);
+    definition.ParamsEnd = TokenIndex(paramsClose - 1);
     uint32_t open = nameIndex;
     for (uint32_t i = nameIndex; i < buffer.size(); ++i) {
       if (buffer.getToken(TokenIndex(i)).Kind == TokenKind::LBrace) {
@@ -214,3 +235,28 @@ TEST_F(InterpreterTest, EvaluatesMemoryOperations) {
   EXPECT_EQ(*value, 42u);
 }
 } // namespace
+
+TEST_F(InterpreterTest, EvaluatesMultipleArgumentsAndVectorOperations) {
+  Source = "meta define i64 @vector_math(i64 %a, i64 %b) {\n"
+           "entry:\n"
+           "  %v = insertelement <2 x i64> zeroinitializer, i64 %a, i32 0\n"
+           "  %w = insertelement <2 x i64> %v, i64 %b, i32 1\n"
+           "  %x = extractelement <2 x i64> %w, i32 0\n"
+           "  %y = extractelement <2 x i64> %w, i32 1\n"
+           "  %s = add i64 %x, %y\n"
+           "  %m = shufflevector <2 x i64> <i64 1, i64 2>, <2 x i64> <i64 3, "
+           "i64 4>, <2 x i32> <i32 3, i32 0>\n"
+           "  %e = extractelement <2 x i64> %m, i32 0\n"
+           "  %r = add i64 %s, %e\n"
+           "  ret i64 %r\n"
+           "}\n";
+  host.Functions["vector_math"] = define("vector_math");
+  meta::Interpreter interpreter(host, Diagnostics);
+  llvm::APInt arguments[] = {llvm::APInt(64, 40), llvm::APInt(64, 2)};
+  auto first = interpreter.evaluate("vector_math", arguments);
+  ASSERT_TRUE(static_cast<bool>(first)) << llvm::toString(first.takeError());
+  EXPECT_EQ(first->getZExtValue(), 46u);
+  auto second = interpreter.evaluate("vector_math", arguments);
+  ASSERT_TRUE(static_cast<bool>(second)) << llvm::toString(second.takeError());
+  EXPECT_EQ(second->getZExtValue(), 46u);
+}
