@@ -426,6 +426,16 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
         targets.add(target)
         if "path" not in entry:
             raise SystemExit(f"pllvm: target '{target}' has no path")
+    source_dir = root / "src"
+    if source_dir.is_dir():
+        stems: dict[str, Path] = {}
+        for source in sorted(source_dir.rglob("*.pll")):
+            existing = stems.get(source.stem)
+            if existing is not None:
+                raise SystemExit(
+                    f"pllvm: duplicate module stem '{source.stem}' in "
+                    f"'{existing}' and '{source}'")
+            stems[source.stem] = source
     dependencies = document.get("dependencies", {})
     if not isinstance(dependencies, dict):
         raise SystemExit("pllvm: [dependencies] must be a table")
@@ -920,13 +930,19 @@ def _build_package(args: argparse.Namespace, state: BuildState,
     c_config = document.get("c", {})
     if isinstance(c_config, dict):
         for directory in c_config.get("include-dirs", []):
-            flags.extend(["-I", str(directory)])
+            path = Path(str(directory))
+            if not path.is_absolute():
+                path = root / path
+            flags.extend(["-I", str(path)])
         for directory in c_config.get("system-include-dirs", []):
-            flags.extend(["-isystem", str(directory)])
+            path = Path(str(directory))
+            if not path.is_absolute():
+                path = root / path
+            flags.extend(["-isystem", str(path)])
         for define in c_config.get("defines", []):
             flags.extend(["-D", str(define)])
         if c_config.get("standard"):
-            flags.extend(["--std", str(c_config["standard"])])
+            flags.extend(["-std", str(c_config["standard"])])
     flags.extend(["--cfg", f"profile={profile}"])
     profile_cfgs = profile_config.get("cfg", {})
     if isinstance(profile_cfgs, dict):
@@ -980,6 +996,11 @@ def _build_package(args: argparse.Namespace, state: BuildState,
     if isinstance(build_config, dict) and build_config.get("script"):
         script_name = str(build_config["script"])
     build_script = root / script_name
+    configured_script = isinstance(build_config, dict) and bool(
+        build_config.get("script"))
+    if configured_script and not build_script.exists():
+        raise SystemExit(
+            f"pllvm: configured build script '{build_script}' not found")
     if build_script.exists():
         print(f"running build script {build_script}")
         environment = dict(os.environ)
@@ -1309,11 +1330,20 @@ def command_fetch(args: argparse.Namespace) -> int:
     manifest_path = find_manifest(Path.cwd())
     root = manifest_path.parent
     document = load_manifest(manifest_path)
-    dependencies = document.get("dependencies", {})
-    if isinstance(dependencies, dict):
-        for name, spec in dependencies.items():
-            if isinstance(spec, dict) and "git" in spec:
-                ensure_git_dependency(str(name), spec, root, args.offline)
+    entries = load_lock_entries(root)
+    if entries:
+        for name, entry in entries.items():
+            if entry.get("source") != "git":
+                continue
+            spec = {key: entry[key] for key in
+                    ("git", "path", "rev", "tag", "branch") if key in entry}
+            ensure_git_dependency(name, spec, root, args.offline)
+    else:
+        dependencies = document.get("dependencies", {})
+        if isinstance(dependencies, dict):
+            for name, spec in dependencies.items():
+                if isinstance(spec, dict) and "git" in spec:
+                    ensure_git_dependency(str(name), spec, root, args.offline)
     if args.offline:
         print("offline: using vendored dependencies")
     return command_lock(args)

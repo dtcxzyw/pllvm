@@ -163,14 +163,14 @@ jobs:
             FuzzBuilder FuzzMacros FuzzTemplates FuzzCImport FuzzCodeGen
       - name: Short fuzz run
         run: |
-          build/fuzz/bin/FuzzLexer -max_total_time=60
-          build/fuzz/bin/FuzzParser -max_total_time=60
-          build/fuzz/bin/FuzzSema -max_total_time=60
-          build/fuzz/bin/FuzzBuilder -max_total_time=60
+          build/fuzz/bin/FuzzLexer -max_total_time=60 fuzz/corpus/FuzzLexer
+          build/fuzz/bin/FuzzParser -max_total_time=60 fuzz/corpus/FuzzParser
+          build/fuzz/bin/FuzzSema -max_total_time=60 fuzz/corpus/FuzzSema
+          build/fuzz/bin/FuzzBuilder -max_total_time=60 fuzz/corpus/FuzzBuilder
           build/fuzz/bin/FuzzMacros -max_total_time=60 fuzz/corpus/FuzzMacros
           build/fuzz/bin/FuzzTemplates -max_total_time=60 fuzz/corpus/FuzzTemplates
-          build/fuzz/bin/FuzzCImport -max_total_time=60
-          build/fuzz/bin/FuzzCodeGen -max_total_time=60
+          build/fuzz/bin/FuzzCImport -max_total_time=60 fuzz/corpus/FuzzCImport
+          build/fuzz/bin/FuzzCodeGen -max_total_time=60 fuzz/corpus/FuzzCodeGen
 
   clang-tidy:
     runs-on: ubuntu-26.04

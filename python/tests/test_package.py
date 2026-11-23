@@ -564,3 +564,21 @@ def test_update_refreshes_git_lock_and_fetch_checks_out(tmp_path, monkeypatch):
                            "rev-parse", "HEAD"], check=True,
                           capture_output=True, text=True).stdout.strip()
     assert head == second
+
+
+def test_manifest_rejects_duplicate_module_stems(tmp_path):
+    manifest = tmp_path / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"dups\"\nversion = \"0.1.0\"\n"
+    )
+    (tmp_path / "src" / "a").mkdir(parents=True)
+    (tmp_path / "src" / "b").mkdir(parents=True)
+    (tmp_path / "src" / "a" / "util.pll").write_text("")
+    (tmp_path / "src" / "b" / "util.pll").write_text("")
+    document = cli.load_manifest(manifest)
+    try:
+        cli.validate_manifest(document, tmp_path)
+    except SystemExit as error:
+        assert "duplicate module stem" in str(error)
+    else:
+        raise AssertionError("duplicate module stem was accepted")
