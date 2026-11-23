@@ -1,0 +1,41 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: sh -c '%t; test $? -eq 58'
+; CHECK: define i32 @f()
+; CHECK: ret i32 42
+; CHECK: define i32 @g()
+; CHECK: ret i32 1
+; CHECK: define i32 @h()
+; CHECK: ret i32 15
+
+const $K = i32 1
+
+define i32 @f() {
+entry:
+  const $K = i32 42
+  ret i32 $K
+}
+
+define i32 @g() {
+entry:
+  ret i32 $K
+}
+
+define i32 @h() {
+entry:
+  %a = add i32 $K, 1
+  const $K = i32 7
+  %b = add i32 %a, $K
+  ret i32 %b
+}
+
+define i32 @main() {
+entry:
+  %a = call i32 @f()
+  %b = call i32 @g()
+  %c = call i32 @h()
+  %ab = add i32 %a, %b
+  %r = add i32 %ab, %c
+  ret i32 %r
+}

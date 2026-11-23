@@ -1,0 +1,9 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: redefinition of 'K'
+
+define i32 @f() {
+entry:
+  const $K = i32 1
+  const $K = i32 2
+  ret i32 $K
+}

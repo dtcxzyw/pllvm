@@ -13,10 +13,12 @@
 #include "pllvm/Parse/Lexer.h"
 #include "pllvm/Parse/Parser.h"
 #include "pllvm/Parse/TypeParser.h"
+
 #include "pllvm/Support/Config.h"
 #include "pllvm/Support/Mangling.h"
 #include "pllvm/Support/Version.h"
 #include "pllvm/Syntax/Attributes.h"
+#include "llvm/ADT/ScopeExit.h"
 
 #include "clang-c/Index.h"
 #include "clang/Basic/Diagnostic.h"
@@ -585,13 +587,18 @@ struct Sema::Impl : codegen::CImportHooks,
 
   std::optional<llvm::APInt>
   findMetaConstant(llvm::StringRef name) const override {
-    auto found = ConstValues.find(name);
-    if (found == ConstValues.end())
+    const ConstValue *binding = findLocalConst(name);
+    if (!binding) {
+      auto found = ConstValues.find(name);
+      if (found != ConstValues.end())
+        binding = &found->second;
+    }
+    if (!binding)
       return std::nullopt;
-    const semir::Constant &constant = Module.Constants.get(found->second.Value);
+    const semir::Constant &constant = Module.Constants.get(binding->Value);
     if (constant.Kind != semir::ConstantKind::Integer)
       return std::nullopt;
-    return Module.Constants.getInteger(found->second.Value);
+    return Module.Constants.getInteger(binding->Value);
   }
 
   semir::TypeId parseTypeRange(TokenIndex begin, TokenIndex end,
@@ -897,11 +904,11 @@ struct Sema::Impl : codegen::CImportHooks,
     GlobalNames[name] = id;
   }
   bool hasConstant(llvm::StringRef name) const override {
-    return ConstValues.count(name) != 0;
+    return findLocalConst(name) || ConstValues.count(name) != 0;
   }
   void addConstant(llvm::StringRef name, semir::TypeId type,
                    semir::ConstantId value) override {
-    ConstValues[name] = ConstValue{type, value};
+    storeConstant(name, ConstValue{type, value}, TokenIndex());
   }
   void addNamedType(llvm::StringRef name, semir::TypeId type) override {
     NamedTypes[name] = type;
@@ -978,7 +985,11 @@ struct Sema::Impl : codegen::CImportHooks,
     semir::TypeId Type;
     semir::ConstantId Value;
   };
+  struct ConstScope {
+    llvm::StringMap<ConstValue> Values;
+  };
   llvm::StringMap<ConstValue> ConstValues;
+  llvm::SmallVector<ConstScope, 4> LocalConstScopes;
 
   struct TemplateParam {
     enum class Kind { Type, Integer, Float, String } ParamKind = Kind::Type;
@@ -1297,6 +1308,10 @@ struct Sema::Impl : codegen::CImportHooks,
   importConstant(const semir::Module &source, semir::ConstantId constant,
                  llvm::DenseMap<uint32_t, semir::ConstantId> &cache,
                  llvm::DenseMap<uint32_t, semir::TypeId> &typeCache);
+  const ConstValue *findLocalConst(llvm::StringRef name) const;
+  void storeConstant(llvm::StringRef name, ConstValue value,
+                     TokenIndex location);
+  void evaluateFunctionConstants(const FunctionInfo &info);
   void parseConst(NodeId node);
   void parseStaticAssert(NodeId node);
   void reportStaticAssertFailure(NodeId node, llvm::StringRef message);
@@ -4007,6 +4022,8 @@ bool Sema::Impl::importTemplateDependencyTemplate(llvm::StringRef name) {
 
 std::optional<semir::ConstantId>
 Sema::Impl::getConstValue(llvm::StringRef name) {
+  if (const ConstValue *local = findLocalConst(name))
+    return local->Value;
   auto binding = ConstBindings.find(name);
   if (binding != ConstBindings.end())
     return binding->second;
@@ -4836,6 +4853,39 @@ bool Sema::Impl::parseMetaArguments(
   return cursor.consume(TokenKind::RParen);
 }
 
+const Sema::Impl::ConstValue *
+Sema::Impl::findLocalConst(llvm::StringRef name) const {
+  for (auto it = LocalConstScopes.rbegin(); it != LocalConstScopes.rend();
+       ++it) {
+    auto found = it->Values.find(name);
+    if (found != it->Values.end())
+      return &found->second;
+  }
+  return nullptr;
+}
+
+void Sema::Impl::storeConstant(llvm::StringRef name, ConstValue value,
+                               TokenIndex location) {
+  if (!LocalConstScopes.empty()) {
+    auto &scope = LocalConstScopes.back().Values;
+    if (scope.count(name)) {
+      error(DiagnosticID::err_duplicate_definition, location, {name.str()});
+      return;
+    }
+    scope[name] = std::move(value);
+    return;
+  }
+  if (ConstValues.count(name)) {
+    error(DiagnosticID::err_duplicate_definition, location, {name.str()});
+    return;
+  }
+  ConstValues[name] = std::move(value);
+  if (InstantiationDepth == 0)
+    Module.ExportedConstants.push_back({Module.Names.add(name),
+                                        ConstValues[name].Type,
+                                        ConstValues[name].Value});
+}
+
 void Sema::Impl::parseConst(NodeId node) {
   Cursor cursor(this->syntax().Tokens, this->syntax().Tree.getTokenIndex(node),
                 this->syntax().Tree.getEndTokenIndex(node));
@@ -4883,9 +4933,7 @@ void Sema::Impl::parseConst(NodeId node) {
         result = llvm::APInt(64, number);
         value =
             Module.Constants.addInteger(type, result->sextOrTrunc(typeData0));
-        ConstValues[name] = ConstValue{type, value};
-        Module.ExportedConstants.push_back(
-            {Module.Names.add(name), type, value});
+        storeConstant(name, ConstValue{type, value}, nameIndex);
         return;
       }
     } else {
@@ -4940,8 +4988,7 @@ void Sema::Impl::parseConst(NodeId node) {
         value = Module.Constants.addSimple(semir::ConstantKind::Undef, type);
       }
     }
-    ConstValues[name] = ConstValue{type, value};
-    Module.ExportedConstants.push_back({Module.Names.add(name), type, value});
+    storeConstant(name, ConstValue{type, value}, nameIndex);
     return;
   }
   if (typeKind == semir::TypeKind::Integer) {
@@ -4963,13 +5010,63 @@ void Sema::Impl::parseConst(NodeId node) {
     value = parseConstant(type, cursor);
   }
 
-  if (ConstValues.count(name)) {
-    error(DiagnosticID::err_duplicate_definition, nameIndex, {name});
+  storeConstant(name, ConstValue{type, value}, nameIndex);
+}
+
+void Sema::Impl::evaluateFunctionConstants(const FunctionInfo &info) {
+  if (!info.BodyOpen.isValid() || !info.BodyEnd.isValid())
     return;
+  uint32_t begin = info.BodyOpen.getRawEncoding() + 1;
+  uint32_t end = info.BodyEnd.getRawEncoding();
+  for (uint32_t index = begin; index < end; ++index) {
+    TokenIndex tokenIndex(index);
+    TokenKind tokenKind = this->syntax().Tokens.getToken(tokenIndex).Kind;
+    if (tokenKind == TokenKind::LBrace) {
+      LocalConstScopes.push_back(ConstScope{});
+      continue;
+    }
+    if (tokenKind == TokenKind::RBrace) {
+      if (LocalConstScopes.size() > 1)
+        LocalConstScopes.pop_back();
+      continue;
+    }
+    bool lineStart = index == begin ||
+                     this->syntax().Tokens.getLine(tokenIndex) >
+                         this->syntax().Tokens.getLine(TokenIndex(index - 1));
+    llvm::StringRef word = this->syntax().Tokens.getSpelling(tokenIndex);
+    if (!lineStart || (word != "const" && word != "static_assert"))
+      continue;
+    uint32_t last = index;
+    uint32_t line = this->syntax().Tokens.getLine(tokenIndex);
+    unsigned depth = 0;
+    for (uint32_t j = index; j < end; ++j) {
+      TokenKind kind = this->syntax().Tokens.getToken(TokenIndex(j)).Kind;
+      if (depth == 0 && j != index &&
+          this->syntax().Tokens.getLine(TokenIndex(j)) > line)
+        break;
+      bool trackAngles = word == "const";
+      if (kind == TokenKind::LParen || kind == TokenKind::LBracket ||
+          kind == TokenKind::LBrace || (trackAngles && kind == TokenKind::Less))
+        ++depth;
+      else if (kind == TokenKind::RParen || kind == TokenKind::RBracket ||
+               kind == TokenKind::RBrace ||
+               (trackAngles && kind == TokenKind::Greater)) {
+        if (depth != 0)
+          --depth;
+      }
+      last = j;
+    }
+    NodeKind nodeKind = word == "static_assert" ? NodeKind::MetaStaticAssert
+                                                : NodeKind::MetaConst;
+    NodeId node = this->syntax().Tree.addNode(
+        nodeKind, tokenIndex, TokenIndex(last),
+        static_cast<uint32_t>(this->syntax().Tree.size()));
+    if (word == "static_assert")
+      parseStaticAssert(node);
+    else
+      parseConst(node);
+    index = last;
   }
-  ConstValues[name] = ConstValue{type, value};
-  if (InstantiationDepth == 0)
-    Module.ExportedConstants.push_back({Module.Names.add(name), type, value});
 }
 
 llvm::APInt Sema::Impl::parseMetaIntExpr(Cursor &cursor, unsigned width,
@@ -6524,23 +6621,25 @@ Sema::Impl::resolveTypeValue(llvm::StringRef spelling, TokenIndex location) {
 
 llvm::Expected<meta::Value>
 Sema::Impl::findMetaConstantValue(llvm::StringRef name) {
-  auto found = ConstValues.find(name);
-  if (found == ConstValues.end())
+  const ConstValue *binding = findLocalConst(name);
+  if (!binding) {
+    auto found = ConstValues.find(name);
+    if (found != ConstValues.end())
+      binding = &found->second;
+  }
+  if (!binding)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "unknown meta constant '$" + name.str() +
                                        "'");
-  const semir::Constant &constant = Module.Constants.get(found->second.Value);
+  const semir::Constant &constant = Module.Constants.get(binding->Value);
   switch (constant.Kind) {
   case semir::ConstantKind::Integer:
-    return meta::Value::integer(
-        Module.Constants.getInteger(found->second.Value));
+    return meta::Value::integer(Module.Constants.getInteger(binding->Value));
   case semir::ConstantKind::Float:
-    return meta::Value::floating(
-        Module.Constants.getFloat(found->second.Value));
+    return meta::Value::floating(Module.Constants.getFloat(binding->Value));
   case semir::ConstantKind::String:
-    return meta::Value::text(
-        meta::ValueKind::String,
-        Module.Constants.getString(found->second.Value).str());
+    return meta::Value::text(meta::ValueKind::String,
+                             Module.Constants.getString(binding->Value).str());
   default:
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "meta constant '$" + name.str() +
@@ -11367,6 +11466,11 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &info) {
   NodeId item = info.Node;
   NamedValues.clear();
   NamedBlocks.clear();
+  size_t savedConstScopes = LocalConstScopes.size();
+  LocalConstScopes.push_back(ConstScope{});
+  llvm::scope_exit restoreConstScopes(
+      [&] { LocalConstScopes.resize(savedConstScopes); });
+  evaluateFunctionConstants(info);
 
   // Add argument names before instructions.
   for (size_t i = 0; i != info.ParamNames.size(); ++i) {
@@ -11422,6 +11526,10 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &info) {
       }
       TokenIndex instructionStart =
           this->syntax().Tree.getTokenIndex(instruction);
+      llvm::StringRef instructionWord =
+          this->syntax().Tokens.getSpelling(instructionStart);
+      if (instructionWord == "const" || instructionWord == "static_assert")
+        continue;
       if (this->syntax().Tokens.getToken(instructionStart).Kind ==
               TokenKind::GlobalName &&
           instructionStart.getRawEncoding() + 1 <
