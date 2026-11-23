@@ -1,0 +1,25 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+; CHECK: define linkonce_odr i32 @{{.*}}f{{.*}}i32
+; CHECK: define linkonce_odr i64 @{{.*}}f{{.*}}i64
+
+template define T @f<T>(T %x) {
+entry:
+  %local = add T %x, %x
+  br label %next
+next:
+  ret T %local
+}
+
+define i32 @use32(i32 %x) {
+entry:
+  %r = call i32 @f<i32>(i32 %x)
+  ret i32 %r
+}
+
+define i64 @use64(i64 %x) {
+entry:
+  %r = call i64 @f<i64>(i64 %x)
+  ret i64 %r
+}

@@ -1,0 +1,58 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+%Opaque = type opaque
+
+template define void @any<T: any>() {
+entry:
+  ret void
+}
+template define void @integral<T: integer>() {
+entry:
+  ret void
+}
+template define void @floating<T: float>() {
+entry:
+  ret void
+}
+template define void @pointer<T: ptr>() {
+entry:
+  ret void
+}
+template define void @numeric<T: numeric>() {
+entry:
+  ret void
+}
+template define void @scalar<T: scalar>() {
+entry:
+  ret void
+}
+template define void @vector<T: vector>() {
+entry:
+  ret void
+}
+template define void @aggregate<T: aggregate>() {
+entry:
+  ret void
+}
+template define void @sized<T: sized>() {
+entry:
+  ret void
+}
+
+define void @use() {
+entry:
+  call void @any<i32>()
+  call void @integral<i32>()
+  call void @floating<double>()
+  call void @pointer<ptr>()
+  call void @numeric<i8>()
+  call void @numeric<float>()
+  call void @scalar<ptr>()
+  call void @vector< <4 x i32> >()
+  call void @aggregate<[4 x i8]>()
+  call void @aggregate<{ i32, i8 }>()
+  call void @sized<i32>()
+  call void @sized<[4 x i8]>()
+  ret void
+}

@@ -1,0 +1,12 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: quotes do not nest
+
+macro @bad() -> code {
+  quote { quote { %x = add i32 1, 2 } }
+}
+
+define i32 @main() {
+entry:
+  @bad!()
+  ret i32 0
+}

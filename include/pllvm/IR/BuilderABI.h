@@ -23,6 +23,9 @@ uint64_t pllvm_builder_vector_type(void *builder, uint64_t element,
                                    uint64_t count, int scalable);
 uint64_t pllvm_builder_struct_type(void *builder, const uint64_t *fields,
                                    size_t count, int packed);
+uint64_t pllvm_builder_struct_type_named(void *builder, const uint64_t *fields,
+                                         size_t count, int packed,
+                                         const char *name, size_t nameLength);
 uint64_t pllvm_builder_function_type(void *builder, uint64_t result,
                                      const uint64_t *params, size_t count,
                                      int varArg);
@@ -79,6 +82,8 @@ int pllvm_builder_add_global_attr(void *builder, uint64_t global,
                                   uint64_t attribute);
 uint64_t pllvm_builder_constant_float(void *builder, uint64_t type,
                                       double value);
+uint64_t pllvm_builder_constant_float_bits(void *builder, uint64_t type,
+                                           uint64_t bits, unsigned width);
 uint64_t pllvm_builder_constant_string(void *builder, uint64_t type,
                                        const char *value, size_t valueLength);
 uint64_t pllvm_builder_constant_array(void *builder, uint64_t type,

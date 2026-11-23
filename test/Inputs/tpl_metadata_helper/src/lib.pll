@@ -1,0 +1,15 @@
+fastmath_default(nnan)
+
+!0 = !{!"branch_weights", i32 1, i32 10}
+
+#[target(cpu = "generic")]
+template define float @tpl<T>(float %x) {
+entry:
+  %c = fcmp oeq float %x, 0.0
+  br i1 %c, label %yes, label %no, !prof !0
+yes:
+  %a = fadd float %x, 1.0
+  ret float %a
+no:
+  ret float 0.0
+}

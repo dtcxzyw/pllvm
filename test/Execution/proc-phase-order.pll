@@ -1,0 +1,25 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK-DAG: define linkonce_odr i32 @{{.*}}inst{{.*}}
+; CHECK-DAG: define i32 @main()
+
+template define i32 @inst<T>(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+proc_macro define void @check() {
+entry:
+  $n = call i64 @pllvm.function_count()
+  %enough = icmp uge i64 $n, 2
+  call void @pllvm.meta.require_true(%enough)
+  ret void
+}
+
+@check!()
+
+define i32 @main() {
+entry:
+  %r = call i32 @inst<i32>(i32 1)
+  ret i32 %r
+}

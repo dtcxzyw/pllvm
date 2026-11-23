@@ -1,0 +1,18 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: define linkonce_odr i32 @{{.*}}f{{.*}}(i32 %x)
+; CHECK: ret i32 %x
+; CHECK-NOT: ret i32 0
+
+template define i32 @f<T>(i32 %x) {
+entry:
+  #[cfg(target_os = "windows")]
+  ret i32 0
+  ret i32 %x
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @f<i32>(i32 7)
+  ret i32 %r
+}

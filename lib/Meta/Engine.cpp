@@ -121,6 +121,7 @@ struct TypeSpec {
   ValueKind Meta = ValueKind::Value;
   std::string Spelling;
   std::vector<TypeSpec> Elements;
+  uint64_t ArrayCount = 0;
   bool Packed = false;
 
   bool isVoid() const { return TypeKind == Kind::Void; }
@@ -252,8 +253,10 @@ bool parseTypeSpec(Cursor &cursor, TypeSpec &type) {
       type.TypeKind = TypeSpec::Kind::Aggregate;
       type.Spelling = "[";
       cursor.advance();
-      if (cursor.at(TokenKind::Integer))
+      if (cursor.at(TokenKind::Integer)) {
+        cursor.spelling().getAsInteger(10, type.ArrayCount);
         cursor.advance();
+      }
       cursor.consumeKeyword("x");
       TypeSpec element;
       if (parseTypeSpec(cursor, element))
@@ -357,6 +360,32 @@ Value zeroValue(const TypeSpec &type) {
     return Value();
   unsigned bits = type.Bits ? type.Bits : 1;
   return Value::integer(llvm::APInt(bits, 0));
+}
+
+uint64_t typeSize(const TypeSpec &type) {
+  switch (type.TypeKind) {
+  case TypeSpec::Kind::Void:
+    return 0;
+  case TypeSpec::Kind::Integer:
+    return (type.Bits + 7) / 8;
+  case TypeSpec::Kind::Float:
+    return (llvm::APFloat::semanticsSizeInBits(floatSemantics(type.Float)) +
+            7) /
+           8;
+  case TypeSpec::Kind::Pointer:
+    return 8;
+  case TypeSpec::Kind::Aggregate: {
+    if (type.ArrayCount != 0)
+      return type.ArrayCount *
+             (type.Elements.empty() ? 1 : typeSize(type.Elements.front()));
+    uint64_t size = 0;
+    for (const TypeSpec &element : type.Elements)
+      size += typeSize(element);
+    return size;
+  }
+  default:
+    return 1;
+  }
 }
 
 TokenKind classifySpelling(llvm::StringRef text) {
@@ -877,7 +906,8 @@ struct Engine::Impl {
     switch (value.Kind) {
     case ValueKind::Type:
     case ValueKind::Symbol:
-    case ValueKind::String: {
+    case ValueKind::String:
+    case ValueKind::Value: {
       if (value.Fragment) {
         appendFragmentPiece(fragment, value.Fragment, false,
                             ActiveTokens->getLine(location));
@@ -1406,9 +1436,28 @@ struct Engine::Impl {
           TypeSpec allocatedType;
           if (!parseTypeSpec(cursor, allocatedType))
             return errorAt("expected an allocated type", location);
-          // A compile-time address is a stable integer in the address map.
-          uint64_t address = nextAddress++;
-          memory[address] = zeroValue(allocatedType);
+          uint64_t count = 1;
+          if (cursor.consume(TokenKind::Comma)) {
+            if (cursor.consumeKeyword("align")) {
+              if (cursor.at(TokenKind::Integer))
+                cursor.advance();
+            } else {
+              TypeSpec countType;
+              if (parseTypeSpec(cursor, countType)) {
+                auto value = parseValue(cursor, countType, ssaValues,
+                                        metaValues, location);
+                if (!value)
+                  return value.takeError();
+                if (value->Kind == ValueKind::Integer && value->Integer != 0)
+                  count = value->Integer.getZExtValue();
+              }
+            }
+          }
+          uint64_t elementSize = std::max<uint64_t>(typeSize(allocatedType), 1);
+          uint64_t address = nextAddress;
+          for (uint64_t i = 0; i != count; ++i)
+            memory[address + i * elementSize] = zeroValue(allocatedType);
+          nextAddress += count * elementSize;
           ssaValues[resultName] = Value::integer(llvm::APInt(64, address));
           continue;
         }
@@ -1426,8 +1475,21 @@ struct Engine::Impl {
           if (pointer->Kind != ValueKind::Integer)
             return errorAt("load pointer must be an integer address", location);
           auto found = memory.find(pointer->Integer.getZExtValue());
-          ssaValues[resultName] =
-              found == memory.end() ? zeroValue(type) : found->second;
+          if (found == memory.end()) {
+            ssaValues[resultName] = zeroValue(type);
+          } else if (type.isInteger() &&
+                     found->second.Kind == ValueKind::Integer) {
+            ssaValues[resultName] = Value::integer(
+                found->second.Integer.sextOrTrunc(type.Bits ? type.Bits : 64));
+          } else if (type.isFloat() && found->second.Kind == ValueKind::Float) {
+            llvm::APFloat value = found->second.Float;
+            bool losesInfo = false;
+            value.convert(floatSemantics(type.Float),
+                          llvm::APFloat::rmNearestTiesToEven, &losesInfo);
+            ssaValues[resultName] = Value::floating(std::move(value));
+          } else {
+            ssaValues[resultName] = found->second;
+          }
           continue;
         }
         if (opcode == "store") {
@@ -1466,8 +1528,8 @@ struct Engine::Impl {
           if (!pointer)
             return pointer.takeError();
           uint64_t offset = 0;
-          uint64_t scale = 1;
           bool first = true;
+          TypeSpec currentType = sourceType;
           while (cursor.consume(TokenKind::Comma)) {
             TypeSpec indexType;
             if (!parseTypeSpec(cursor, indexType))
@@ -1478,10 +1540,16 @@ struct Engine::Impl {
               return index.takeError();
             if (index->Kind == ValueKind::Integer) {
               uint64_t value = index->Integer.getSExtValue();
-              offset += first ? value * 1 : value * scale;
+              if (first) {
+                offset += value * typeSize(sourceType);
+              } else if (!currentType.Elements.empty()) {
+                offset += value * typeSize(currentType.Elements[0]);
+                currentType = currentType.Elements[0];
+              } else {
+                offset += value;
+              }
             }
             first = false;
-            scale = std::max<uint64_t>(scale, 1);
           }
           uint64_t address = pointer->Kind == ValueKind::Integer
                                  ? pointer->Integer.getZExtValue()
@@ -1511,7 +1579,33 @@ struct Engine::Impl {
               parseValue(cursor, type, ssaValues, metaValues, location);
           if (!aggregate)
             return aggregate.takeError();
-          if (opcode == "extractvalue" || opcode == "extractelement") {
+          if (opcode == "extractvalue") {
+            Value selected = *aggregate;
+            while (cursor.consume(TokenKind::Comma)) {
+              uint64_t index = 0;
+              if (cursor.at(TokenKind::Integer)) {
+                cursor.spelling().getAsInteger(10, index);
+                cursor.advance();
+              } else {
+                TypeSpec indexType;
+                if (!parseTypeSpec(cursor, indexType))
+                  return errorAt("expected an extractvalue index", location);
+                auto value = parseValue(cursor, indexType, ssaValues,
+                                        metaValues, location);
+                if (!value || value->Kind != ValueKind::Integer)
+                  return errorAt("extractvalue index must be an integer",
+                                 location);
+                index = value->Integer.getZExtValue();
+              }
+              if (selected.Kind != ValueKind::Aggregate ||
+                  index >= selected.Elements.size())
+                return errorAt("extractvalue index out of range", location);
+              selected = selected.Elements[index];
+            }
+            ssaValues[resultName] = std::move(selected);
+            continue;
+          }
+          if (opcode == "extractelement") {
             cursor.consume(TokenKind::Comma);
             uint64_t index = 0;
             if (cursor.at(TokenKind::Integer)) {
@@ -1571,27 +1665,51 @@ struct Engine::Impl {
               parseValue(cursor, elementType, ssaValues, metaValues, location);
           if (!element)
             return element.takeError();
-          cursor.consume(TokenKind::Comma);
-          uint64_t index = 0;
-          if (cursor.at(TokenKind::Integer)) {
-            cursor.spelling().getAsInteger(10, index);
-            cursor.advance();
-          } else {
-            TypeSpec indexType;
-            if (parseTypeSpec(cursor, indexType)) {
+          std::vector<uint64_t> path;
+          while (cursor.consume(TokenKind::Comma)) {
+            uint64_t index = 0;
+            if (cursor.at(TokenKind::Integer)) {
+              cursor.spelling().getAsInteger(10, index);
+              cursor.advance();
+            } else {
+              TypeSpec indexType;
+              if (!parseTypeSpec(cursor, indexType))
+                return errorAt("expected an insertvalue index", location);
               auto value = parseValue(cursor, indexType, ssaValues, metaValues,
                                       location);
-              if (value && value->Kind == ValueKind::Integer)
-                index = value->Integer.getZExtValue();
+              if (!value || value->Kind != ValueKind::Integer)
+                return errorAt("insertvalue index must be an integer",
+                               location);
+              index = value->Integer.getZExtValue();
             }
+            path.push_back(index);
           }
+          if (path.empty())
+            path.push_back(0);
           if (aggregate->Kind != ValueKind::Aggregate)
             return errorAt("insert requires an aggregate", location);
-          std::vector<Value> elements = aggregate->Elements;
-          while (elements.size() <= index)
-            elements.push_back(Value::integer(llvm::APInt(1, 0)));
-          elements[index] = *element;
-          ssaValues[resultName] = Value::aggregate(std::move(elements));
+          std::function<llvm::Expected<Value>(const Value &, size_t)> insert =
+              [&](const Value &source, size_t depth) -> llvm::Expected<Value> {
+            if (source.Kind != ValueKind::Aggregate)
+              return errorAt("insertvalue path is not an aggregate", location);
+            std::vector<Value> elements = source.Elements;
+            uint64_t index = path[depth];
+            while (elements.size() <= index)
+              elements.push_back(Value::integer(llvm::APInt(1, 0)));
+            if (depth + 1 == path.size()) {
+              elements[index] = *element;
+            } else {
+              auto nested = insert(elements[index], depth + 1);
+              if (!nested)
+                return nested.takeError();
+              elements[index] = *nested;
+            }
+            return Value::aggregate(std::move(elements));
+          };
+          auto inserted = insert(*aggregate, 0);
+          if (!inserted)
+            return inserted.takeError();
+          ssaValues[resultName] = *inserted;
           continue;
         }
 

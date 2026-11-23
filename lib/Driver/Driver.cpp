@@ -713,7 +713,7 @@ buildCachedMetaExports(ModuleUnit &unit, semir::Module &module,
       definition.BodyClose = bodyClose;
       exports->MetaFunctions.try_emplace(definition.Name,
                                          std::move(definition));
-    } else {
+    } else if (item.Kind == semir::MetaItemKind::ProcMacro) {
       ProcMacroDefinition definition;
       definition.Name = module.Names.get(item.Name).str();
       definition.Tokens = buffer.get();

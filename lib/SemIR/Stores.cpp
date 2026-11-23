@@ -285,6 +285,15 @@ llvm::StringRef ConstantStore::getInlineAsmConstraints(ConstantId id) const {
   return Strings[Constants[id.getRawEncoding()].Data1];
 }
 
+void ConstantStore::remapFunctions(llvm::ArrayRef<uint32_t> remap) {
+  for (Constant &constant : Constants) {
+    if (constant.Kind != ConstantKind::Function)
+      continue;
+    if (constant.Data0 < remap.size() && remap[constant.Data0] != ~0u)
+      constant.Data0 = remap[constant.Data0];
+  }
+}
+
 llvm::ArrayRef<ConstantId> ConstantStore::getElements(ConstantId id) const {
   const Constant &constant = get(id);
   uint32_t start =

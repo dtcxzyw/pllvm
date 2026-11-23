@@ -370,6 +370,7 @@ struct Function {
   CallingConv CC = CallingConv::C;
   bool IsDeclaration = false;
   bool IsExternal = false;
+  bool IsPlaceholder = false;
   bool IsImported = false;
   bool HasCExport = false;
   NameId CExportName;
@@ -475,6 +476,8 @@ enum class MetaItemKind : uint8_t {
 struct MetaItem {
   NameId Name;
   MetaItemKind Kind = MetaItemKind::MetaFunction;
+  uint16_t FastMathFlags = 0;
+  bool HasFastMathDefaults = false;
   /// Canonical source text of the definition, used to reconstruct compile-time
   /// definitions when an interface is loaded from cache.
   std::string Text;
@@ -661,6 +664,7 @@ public:
   llvm::StringRef getString(ConstantId id) const;
   llvm::StringRef getInlineAsmConstraints(ConstantId id) const;
   llvm::ArrayRef<ConstantId> getElements(ConstantId id) const;
+  void remapFunctions(llvm::ArrayRef<uint32_t> remap);
   size_t size() const { return Constants.size(); }
 
 private:
@@ -831,6 +835,12 @@ struct Module {
   uint64_t CacheHash = 0;
   std::string CHeaderName;
   llvm::SmallVector<NameId, 0> CIncludes;
+  struct ModuleFlag {
+    NameId Name;
+    uint32_t Behavior = 0;
+    MetadataId Metadata;
+  };
+  llvm::SmallVector<ModuleFlag, 0> ModuleFlags;
   llvm::SmallVector<std::string, 0> CDeclarations;
   llvm::StringMap<std::string> CTypeNames;
   llvm::SmallVector<DebugLocation, 0> InstDebugLocs;

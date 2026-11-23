@@ -73,6 +73,10 @@ void registerBuilderSymbols(llvm::orc::LLJIT &jit) {
           &BuilderThunk<&pllvm_builder_vector_type>::call);
   addBoth("pllvm.struct_type", "pllvm_builder_struct_type",
           &BuilderThunk<&pllvm_builder_struct_type>::call);
+  addBoth("pllvm.struct_type_named", "pllvm_builder_struct_type_named",
+          &BuilderThunk<&pllvm_builder_struct_type_named>::call);
+  addBoth("pllvm.constant_float_bits", "pllvm_builder_constant_float_bits",
+          &BuilderThunk<&pllvm_builder_constant_float_bits>::call);
   addBoth("pllvm.function_type", "pllvm_function_type", &pllvm_function_type);
   addBoth("pllvm.function", "pllvm_function", &pllvm_function);
   addBoth("pllvm.global", "pllvm_global", &pllvm_global);

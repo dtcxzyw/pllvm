@@ -1636,13 +1636,25 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
                                       semir::ConstantKind::Undef, calleeType)));
           }
         } else if (!fit.isValid()) {
-          Context.Host.reportError(DiagnosticID::err_unknown_symbol,
-                                   calleeIndex, {calleeName});
-          calleeType = Context.Module.Types.addFunction(returnType, {}, true);
-          operands.push_back(
-              makeConstantValue(Context.Module, calleeType,
-                                Context.Module.Constants.addSimple(
-                                    semir::ConstantKind::Undef, calleeType)));
+          semir::FunctionId deferred =
+              Context.Host.findOrCreateDeferredFunction(calleeName, returnType,
+                                                        calleeIndex);
+          if (deferred.isValid()) {
+            semir::Function &callee =
+                Context.Module.Functions[deferred.getRawEncoding()];
+            calleeType = callee.Type;
+            operands.push_back(makeConstantValue(
+                Context.Module, callee.Type,
+                Context.Module.Constants.addFunction(callee.Type, deferred)));
+          } else {
+            Context.Host.reportError(DiagnosticID::err_unknown_symbol,
+                                     calleeIndex, {calleeName});
+            calleeType = Context.Module.Types.addFunction(returnType, {}, true);
+            operands.push_back(
+                makeConstantValue(Context.Module, calleeType,
+                                  Context.Module.Constants.addSimple(
+                                      semir::ConstantKind::Undef, calleeType)));
+          }
         } else {
           semir::Function &callee =
               Context.Module.Functions[fit.getRawEncoding()];

@@ -424,7 +424,8 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId id) {
     llvm::StringRef blockName = Sem.Names.get(semir::NameId(constant.Data1));
     for (size_t i = 0; i != Sem.Functions.size(); ++i) {
       const semir::Function &function = Sem.Functions[i];
-      if (Sem.Names.get(function.Name) != functionName)
+      if (function.IsPlaceholder ||
+          Sem.Names.get(function.Name) != functionName)
         continue;
       for (semir::BlockId blockId : function.Blocks) {
         const semir::Block &block = Sem.Blocks.get(blockId);
@@ -2029,6 +2030,8 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
   Functions.resize(Sem.Functions.size(), nullptr);
   for (size_t i = 0; i != Sem.Functions.size(); ++i) {
     semir::Function &function = Sem.Functions[i];
+    if (function.IsPlaceholder)
+      continue;
     llvm::Type *type = getType(function.Type);
     auto *functionType = llvm::dyn_cast<llvm::FunctionType>(type);
     if (!functionType)
@@ -2160,7 +2163,8 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
   // Function bodies before global initializers so blockaddress constants can
   // refer to blocks.
   for (size_t i = 0; i != Sem.Functions.size(); ++i)
-    lowerFunction(semir::FunctionId(i));
+    if (!Sem.Functions[i].IsPlaceholder)
+      lowerFunction(semir::FunctionId(i));
 
   for (size_t i = 0; i != Sem.Globals.size(); ++i) {
     semir::Global &global = Sem.Globals[i];
@@ -2185,6 +2189,13 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
       if (llvm::Metadata *metadata = getMetadata(operand))
         if (auto *tuple = llvm::dyn_cast<llvm::MDNode>(metadata))
           named->addOperand(tuple);
+  }
+
+  for (const semir::Module::ModuleFlag &flag : Sem.ModuleFlags) {
+    if (llvm::Metadata *metadata = getMetadata(flag.Metadata))
+      Out->addModuleFlag(
+          static_cast<llvm::Module::ModFlagBehavior>(flag.Behavior),
+          Sem.Names.get(flag.Name), metadata);
   }
 
   if (DebugBuilder) {

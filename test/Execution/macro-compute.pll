@@ -1,0 +1,37 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+; CHECK: define i32 @main()
+
+meta define i64 @two() {
+entry:
+  ret i64 2
+}
+
+macro @emit_twice($n: value, $body: code) -> code {
+entry:
+  %k = call i64 @two()
+  %same = icmp eq i64 $n, %k
+  br i1 %same, label %twice, label %once
+twice:
+  quote { $body $body }
+once:
+  quote { $body }
+}
+
+@g = global i32 0
+
+define i32 @main() {
+entry:
+  @emit_twice!(value 2, {
+    %v = load i32, ptr @g
+    %next = add i32 %v, 21
+    store i32 %next, ptr @g
+  })
+  %v = load i32, ptr @g
+  %ok = icmp eq i32 %v, 42
+  %r = select i1 %ok, i32 0, i32 1
+  ret i32 %r
+}

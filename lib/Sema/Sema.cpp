@@ -675,6 +675,25 @@ struct Sema::Impl : codegen::CImportHooks,
       return TemplateDependencyFunctions[name];
     return semir::FunctionId();
   }
+  semir::FunctionId findOrCreateDeferredFunction(llvm::StringRef name,
+                                                 semir::TypeId returnType,
+                                                 TokenIndex location) override {
+    auto existing = DeferredFunctions.find(name);
+    if (existing != DeferredFunctions.end())
+      return existing->second;
+    semir::TypeId type = Module.Types.addFunction(returnType, {}, true);
+    semir::Function function;
+    function.Name = Module.Names.add(name);
+    function.Type = type;
+    function.IsDeclaration = true;
+    function.IsExternal = true;
+    function.IsPlaceholder = true;
+    semir::FunctionId id(static_cast<uint32_t>(Module.Functions.size()));
+    Module.Functions.push_back(function);
+    DeferredFunctions[name] = id;
+    DeferredLocations[id.getRawEncoding()] = location;
+    return id;
+  }
   const TemplateDef *findTemplateDefinition(llvm::StringRef name);
   bool hasTemplate(llvm::StringRef name) override {
     return findTemplateDefinition(name) != nullptr;
@@ -987,6 +1006,7 @@ struct Sema::Impl : codegen::CImportHooks,
     semir::NameId TargetCpu;
     semir::NameId TargetFeatures;
     semir::NameId TuneCpu;
+    llvm::StringMap<semir::MetadataId> MetadataDefs;
   };
   llvm::StringMap<TemplateDef> Templates;
   const semir::Module *ActiveTemplateModule = nullptr;
@@ -994,6 +1014,8 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::StringMap<semir::ConstantId> TemplateDependencyConstants;
   llvm::StringMap<semir::FunctionId> TemplateDependencyFunctions;
   llvm::StringMap<semir::GlobalId> TemplateDependencyGlobals;
+  llvm::StringMap<semir::FunctionId> DeferredFunctions;
+  llvm::DenseMap<uint32_t, TokenIndex> DeferredLocations;
   llvm::StringSet<> TemplateDependencyTemplates;
   llvm::DenseMap<uint32_t, semir::TypeId> TemplateTypeImportCache;
   llvm::DenseMap<uint32_t, semir::ConstantId> TemplateConstantImportCache;
@@ -1043,6 +1065,7 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::StringMap<meta::Value> MetaFunctionCache;
   llvm::StringMap<ProcValue> ProcValueHandles;
   semir::BlockId ActiveProcBlock;
+  TokenIndex ActiveProcInvocation;
 
   struct CompileTimeRuntime : meta::Runtime {
     Impl &Self;
@@ -1071,6 +1094,7 @@ struct Sema::Impl : codegen::CImportHooks,
   unsigned InstantiationDepth = 0;
   TokenIndex ActiveInstantiationLocation;
   std::string ActiveInstantiationArguments;
+  llvm::SmallVector<std::pair<TokenIndex, std::string>, 0> InstantiationStack;
   TokenIndex DiagnosticToken;
 
   Impl(SourceManager &sourceManager, ParsedFile &parsed,
@@ -1140,6 +1164,8 @@ struct Sema::Impl : codegen::CImportHooks,
                                std::string &error);
   void prepareGlobals();
   void prepareFunctions();
+  void preinstantiateTemplates();
+  void resolveDeferredFunctions();
   void prepareTemplates();
   void parseTemplateDefinition(NodeId node);
   void prepareProcMacros();
@@ -1253,6 +1279,7 @@ struct Sema::Impl : codegen::CImportHooks,
   std::string parseString(Cursor &cursor);
   std::string sourceText(const TokenizedBuffer &tokens, TokenIndex begin,
                          TokenIndex end);
+  std::string templateSourceText(const TemplateDef &definition);
   semir::ConstantId parseIntegerConstant(semir::TypeId type,
                                          llvm::StringRef spelling);
   semir::ConstantId parseFloatConstant(semir::TypeId type,
@@ -1283,6 +1310,7 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::APInt parseMetaIntExpr(Cursor &cursor, unsigned width,
                                unsigned minPrecedence = 0);
   std::optional<semir::ConstantId> getConstValue(llvm::StringRef name);
+  bool sameType(semir::TypeId lhs, semir::TypeId rhs) const;
   bool importTemplateDependencyType(llvm::StringRef name);
   bool importTemplateDependencyConstant(llvm::StringRef name);
   bool importTemplateDependencyFunction(llvm::StringRef name);
@@ -1812,31 +1840,23 @@ void Sema::Impl::run() {
   prepareMetadata();
   prepareFunctions();
   prepareGlobals();
+  preinstantiateTemplates();
+  for (const auto &entry : Templates) {
+    const TemplateDef &definition = entry.getValue();
+    llvm::StringRef name = entry.getKey();
+    if (!FunctionNames.count(name) && !GlobalNames.count(name) &&
+        !AliasIds.count(name))
+      continue;
+    const ParsedFile &file = definition.File ? *definition.File : Parsed;
+    SourceLocation location =
+        file.Tokens.getLocation(file.Tree.getTokenIndex(definition.Node));
+    llvm::SmallVector<std::string, 1> args{name.str()};
+    Diagnostics.report(DiagnosticID::err_template_name_collision, location,
+                       args);
+  }
   for (const ImportedModule &import : Options.ImportedModules)
     if (!import.Path.empty())
       Module.ImportPaths.push_back(import.Path);
-
-  for (NodeId item : Parsed.Items) {
-    if (this->syntax().Tree.getNodeKind(item) == NodeKind::MetaTemplate &&
-        isEnabled(item) && hasAttribute(item, "c_export")) {
-      error(DiagnosticID::err_c_abi, item,
-            {"templates cannot be exported directly; provide a concrete "
-             "wrapper function"});
-    }
-    if (this->syntax().Tree.getNodeKind(item) != NodeKind::MetaItem)
-      continue;
-    if (!isEnabled(item))
-      continue;
-    Cursor cursor(this->syntax().Tokens,
-                  this->syntax().Tree.getTokenIndex(item),
-                  this->syntax().Tree.getEndTokenIndex(item));
-    if (cursor.at(TokenKind::GlobalName) &&
-        cursor.peek(1).Kind == TokenKind::Exclaim) {
-      std::string name = stripSigil(cursor.spelling());
-      cursor.advance(2);
-      executeProcMacro(name, cursor, semir::BlockId(), cursor.getIndex());
-    }
-  }
 
   for (NodeId item : Parsed.Items) {
     if (this->syntax().Tree.getNodeKind(item) == NodeKind::MetaStaticAssert &&
@@ -1851,7 +1871,41 @@ void Sema::Impl::run() {
     if (info.HasBody)
       parseFunctionBody(info);
   }
+
+  for (NodeId item : Parsed.Items) {
+    if (this->syntax().Tree.getNodeKind(item) == NodeKind::MetaTemplate &&
+        isEnabled(item) && hasAttribute(item, "c_export")) {
+      error(DiagnosticID::err_c_abi, item,
+            {"templates cannot be exported directly; provide a concrete "
+             "wrapper function"});
+    }
+  }
+
+  {
+    llvm::StringMap<semir::ValueId> savedValues;
+    savedValues.swap(NamedValues);
+    llvm::StringMap<semir::BlockId> savedBlocks;
+    savedBlocks.swap(NamedBlocks);
+    for (NodeId item : Parsed.Items) {
+      if (this->syntax().Tree.getNodeKind(item) != NodeKind::MetaItem)
+        continue;
+      if (!isEnabled(item))
+        continue;
+      Cursor cursor(this->syntax().Tokens,
+                    this->syntax().Tree.getTokenIndex(item),
+                    this->syntax().Tree.getEndTokenIndex(item));
+      if (cursor.at(TokenKind::GlobalName) &&
+          cursor.peek(1).Kind == TokenKind::Exclaim) {
+        std::string name = stripSigil(cursor.spelling());
+        cursor.advance(2);
+        executeProcMacro(name, cursor, semir::BlockId(), cursor.getIndex());
+      }
+    }
+    NamedValues.swap(savedValues);
+    NamedBlocks.swap(savedBlocks);
+  }
   createCExportWrappers();
+  resolveDeferredFunctions();
 
   // Named module asm items are kept as source-order strings for lowering.
   for (NodeId item : Parsed.Items) {
@@ -1879,13 +1933,12 @@ void Sema::Impl::run() {
     const TemplateDef &definition = Templates.find(name)->second;
     if (definition.Imported)
       continue;
-    const ParsedFile &file = definition.File ? *definition.File : Parsed;
     semir::MetaItem item;
     item.Name = Module.Names.add(name);
     item.Kind = semir::MetaItemKind::Template;
-    item.Text =
-        sourceText(file.Tokens, file.Tree.getTokenIndex(definition.Node),
-                   file.Tree.getEndTokenIndex(definition.Node));
+    item.FastMathFlags = definition.FastMathFlags;
+    item.HasFastMathDefaults = definition.HasFastMathDefaults;
+    item.Text = templateSourceText(definition);
     Module.MetaItems.push_back(std::move(item));
   }
   metaNames.clear();
@@ -3173,6 +3226,113 @@ void Sema::Impl::validateCApi() {
   clang_disposeIndex(index);
 }
 
+void Sema::Impl::resolveDeferredFunctions() {
+  for (const auto &entry : DeferredFunctions) {
+    llvm::StringRef name = entry.getKey();
+    semir::FunctionId placeholder = entry.getValue();
+    auto real = FunctionNames.find(name);
+    if (real == FunctionNames.end()) {
+      auto location = DeferredLocations.find(placeholder.getRawEncoding());
+      error(DiagnosticID::err_unknown_symbol,
+            location == DeferredLocations.end() ? TokenIndex()
+                                                : location->second,
+            {name.str()});
+      continue;
+    }
+    semir::Function &target = Module.Functions[real->second.getRawEncoding()];
+    semir::TypeId targetType = target.Type;
+    semir::ConstantId replacement =
+        Module.Constants.addFunction(targetType, real->second);
+    for (semir::Function &function : Module.Functions)
+      for (semir::BlockId block : function.Blocks)
+        for (semir::InstId instance : Module.Blocks.get(block).Insts) {
+          llvm::SmallVector<semir::ValueId, 4> operands(
+              Module.Insts.getOperands(instance));
+          bool changed = false;
+          for (semir::ValueId &operand : operands) {
+            const semir::Value &value = Module.Values.get(operand);
+            if (value.Kind != semir::ValueKind::Constant)
+              continue;
+            const semir::Constant &constant =
+                Module.Constants.get(semir::ConstantId(value.Data));
+            if (constant.Kind == semir::ConstantKind::Function &&
+                constant.Data0 == placeholder.getRawEncoding()) {
+              operand =
+                  Module.Values.add(semir::ValueKind::Constant, targetType,
+                                    replacement.getRawEncoding());
+              changed = true;
+            }
+          }
+          if (!changed)
+            continue;
+          Module.Insts.setOperands(instance, operands);
+          semir::Inst &inst = Module.Insts.get(instance);
+          if (inst.Kind == semir::Opcode::Call ||
+              inst.Kind == semir::Opcode::Invoke ||
+              inst.Kind == semir::Opcode::CallBr) {
+            semir::InstExtra &extra = Module.Insts.getExtra(instance);
+            extra.Extra0 = targetType.getRawEncoding();
+            extra.Extra1 = static_cast<uint32_t>(operands.size() - 1);
+          }
+        }
+    Module.Functions[placeholder.getRawEncoding()].IsPlaceholder = true;
+  }
+
+  llvm::SmallVector<uint32_t, 0> remap(Module.Functions.size(), ~0u);
+  llvm::SmallVector<semir::Function, 0> compacted;
+  for (size_t i = 0; i != Module.Functions.size(); ++i) {
+    if (Module.Functions[i].IsPlaceholder)
+      continue;
+    remap[i] = static_cast<uint32_t>(compacted.size());
+    compacted.push_back(std::move(Module.Functions[i]));
+  }
+  Module.Functions = std::move(compacted);
+  Module.Constants.remapFunctions(remap);
+  for (size_t i = 0; i != Module.Blocks.size(); ++i) {
+    semir::BlockId block(i);
+    semir::FunctionId parent = Module.Blocks.get(block).Parent;
+    if (parent.isValid() && parent.getRawEncoding() < remap.size() &&
+        remap[parent.getRawEncoding()] != ~0u)
+      Module.Blocks.get(block).Parent =
+          semir::FunctionId(remap[parent.getRawEncoding()]);
+  }
+  auto remapFunctionMap = [&](auto &map) {
+    for (auto &entry : map) {
+      uint32_t index = entry.getValue().getRawEncoding();
+      if (index < remap.size() && remap[index] != ~0u)
+        entry.setValue(semir::FunctionId(remap[index]));
+    }
+  };
+  remapFunctionMap(FunctionNames);
+  remapFunctionMap(TemplateDependencyFunctions);
+}
+
+void Sema::Impl::preinstantiateTemplates() {
+  for (const FunctionInfo &info : FunctionInfos) {
+    if (!info.HasBody || !info.ID.isValid())
+      continue;
+    uint32_t begin = info.BodyOpen.getRawEncoding() + 1;
+    uint32_t end = info.BodyEnd.getRawEncoding();
+    for (uint32_t i = begin; i < end; ++i) {
+      if (this->syntax().Tokens.getToken(TokenIndex(i)).Kind !=
+              TokenKind::GlobalName ||
+          i + 1 >= end ||
+          this->syntax().Tokens.getToken(TokenIndex(i + 1)).Kind !=
+              TokenKind::Less)
+        continue;
+      std::string name =
+          stripSigil(this->syntax().Tokens.getSpelling(TokenIndex(i)));
+      if (!hasTemplate(name))
+        continue;
+      Cursor cursor(this->syntax().Tokens, TokenIndex(i), TokenIndex(end - 1));
+      parseTemplateReference(semir::TypeId(), cursor, 0);
+      i = cursor.getIndex().getRawEncoding() > i
+              ? cursor.getIndex().getRawEncoding() - 1
+              : i;
+    }
+  }
+}
+
 void Sema::Impl::prepareGlobals() {
   for (NodeId item : Parsed.Items) {
     if (this->syntax().Tree.getNodeKind(item) != NodeKind::Global)
@@ -3640,6 +3800,69 @@ void Sema::Impl::parseTypeBody(NodeId node) {
   Module.Types.setStructBody(typeId, fields, packed);
 }
 
+bool Sema::Impl::sameType(semir::TypeId lhs, semir::TypeId rhs) const {
+  if (lhs == rhs)
+    return true;
+  if (!lhs.isValid() || !rhs.isValid())
+    return false;
+  const semir::Type &left = Module.Types.get(lhs);
+  const semir::Type &right = Module.Types.get(rhs);
+  if (left.Kind != right.Kind)
+    return false;
+  switch (left.Kind) {
+  case semir::TypeKind::Void:
+  case semir::TypeKind::Label:
+  case semir::TypeKind::Token:
+  case semir::TypeKind::Metadata:
+  case semir::TypeKind::X86AMX:
+    return true;
+  case semir::TypeKind::Integer:
+  case semir::TypeKind::Byte:
+  case semir::TypeKind::Float:
+    return left.Data0 == right.Data0;
+  case semir::TypeKind::Pointer:
+    return left.Data1 == right.Data1 &&
+           sameType(semir::TypeId(left.Data0), semir::TypeId(right.Data0));
+  case semir::TypeKind::Array:
+  case semir::TypeKind::Vector:
+    return left.Data1 == right.Data1 && left.Flags == right.Flags &&
+           sameType(semir::TypeId(left.Data0), semir::TypeId(right.Data0));
+  case semir::TypeKind::Struct: {
+    if (left.Data1 != right.Data1 || left.Flags != right.Flags)
+      return false;
+    llvm::ArrayRef<semir::TypeId> leftFields =
+        Module.Types.getTypeList(left.Data0, left.Data1);
+    llvm::ArrayRef<semir::TypeId> rightFields =
+        Module.Types.getTypeList(right.Data0, right.Data1);
+    for (size_t i = 0; i != leftFields.size(); ++i)
+      if (!sameType(leftFields[i], rightFields[i]))
+        return false;
+    return true;
+  }
+  case semir::TypeKind::Function: {
+    if (left.Data2 != right.Data2 || left.Flags != right.Flags)
+      return false;
+    if (!sameType(semir::TypeId(left.Data0), semir::TypeId(right.Data0)))
+      return false;
+    llvm::ArrayRef<semir::TypeId> leftParams =
+        Module.Types.getTypeList(left.Data1, left.Data2);
+    llvm::ArrayRef<semir::TypeId> rightParams =
+        Module.Types.getTypeList(right.Data1, right.Data2);
+    for (size_t i = 0; i != leftParams.size(); ++i)
+      if (!sameType(leftParams[i], rightParams[i]))
+        return false;
+    return true;
+  }
+  case semir::TypeKind::TargetExt: {
+    if (Module.Names.get(semir::NameId(left.Data0)) !=
+        Module.Names.get(semir::NameId(right.Data0)))
+      return false;
+    return left.Data1 == right.Data1 && left.Data2 == right.Data2;
+  }
+  }
+  return false;
+}
+
 std::string Sema::Impl::dependencyTemplateKey(llvm::StringRef name) {
   return ("\x01" + name).str();
 }
@@ -3743,6 +3966,15 @@ bool Sema::Impl::importTemplateDependencyTemplate(llvm::StringRef name) {
       }
     if (!templateNode.isValid())
       return false;
+    llvm::StringMap<semir::MetadataId> savedMetadataDefs;
+    savedMetadataDefs.swap(MetadataDefs);
+    ParsedFile *savedMetadataFile = ActiveFile;
+    ActiveFile = parsed.get();
+    prepareMetadata();
+    ActiveFile = savedMetadataFile;
+    llvm::StringMap<semir::MetadataId> templateMetadata;
+    templateMetadata.swap(MetadataDefs);
+    MetadataDefs.swap(savedMetadataDefs);
     llvm::StringMap<TemplateDef> savedTemplates;
     savedTemplates.swap(Templates);
     ParsedFile *savedFile = ActiveFile;
@@ -3760,6 +3992,7 @@ bool Sema::Impl::importTemplateDependencyTemplate(llvm::StringRef name) {
     definition.File = parsed.get();
     definition.DefiningModule = ActiveTemplateModule->ModulePath;
     definition.SourceModule = ActiveTemplateModule;
+    definition.MetadataDefs = std::move(templateMetadata);
     definition.Imported = true;
     ImportedFiles.push_back(std::move(parsed));
     Templates.try_emplace(key, std::move(definition));
@@ -4885,11 +5118,9 @@ void Sema::Impl::reportStaticAssertFailure(NodeId node,
       this->syntax().Tree.getLocation(this->syntax().Tokens, node);
   DiagnosticBuilder builder = Diagnostics.report(
       DiagnosticID::err_static_assert_failed, location, {message.str()});
-  if (InstantiationDepth > 0 && ActiveInstantiationLocation.isValid())
-    builder.addNote(
-        this->syntax().Tokens.getLocation(ActiveInstantiationLocation),
-        "instantiated here with arguments (" + ActiveInstantiationArguments +
-            ")");
+  for (const auto &entry : InstantiationStack)
+    builder.addNote(this->syntax().Tokens.getLocation(entry.first),
+                    "instantiated here with arguments (" + entry.second + ")");
 }
 
 void Sema::Impl::parseStaticAssert(NodeId node) {
@@ -5507,7 +5738,7 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
       continue;
     semir::ConstantId id = valueArgs[valueCheckIndex++];
     const semir::Constant &constant = Module.Constants.get(id);
-    bool typeMatches = constant.Type == param.Type;
+    bool typeMatches = sameType(constant.Type, param.Type);
     if (!typeMatches) {
       const semir::Type &actual = Module.Types.get(constant.Type);
       const semir::Type &expected = Module.Types.get(param.Type);
@@ -5676,6 +5907,12 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
   TokenIndex savedInstantiationLocation = ActiveInstantiationLocation;
   std::string savedInstantiationArguments =
       std::move(ActiveInstantiationArguments);
+  llvm::StringMap<semir::MetadataId> savedMetadataDefs;
+  bool useTemplateMetadata = !definition.MetadataDefs.empty();
+  if (useTemplateMetadata) {
+    savedMetadataDefs.swap(MetadataDefs);
+    MetadataDefs = definition.MetadataDefs;
+  }
   ActiveTemplateModule = definition.SourceModule;
   ActiveInstantiationLocation = useLocation;
   {
@@ -5703,9 +5940,14 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
       }
     }
     ActiveInstantiationArguments = std::move(arguments);
+    InstantiationStack.push_back({useLocation, ActiveInstantiationArguments});
   }
   parseTemplateBody(definition, functionId, paramNames);
   ActiveTemplateModule = savedTemplateModule;
+  if (useTemplateMetadata)
+    MetadataDefs.swap(savedMetadataDefs);
+  if (!InstantiationStack.empty())
+    InstantiationStack.pop_back();
   ActiveInstantiationLocation = savedInstantiationLocation;
   ActiveInstantiationArguments = std::move(savedInstantiationArguments);
   ConstValues = std::move(savedConsts);
@@ -5766,9 +6008,56 @@ void Sema::Impl::parseTemplateBody(const TemplateDef &definition,
 
   // Second pass: instructions, line-oriented.
   llvm::StringSet<> terminatedBlocks;
+  bool hasPendingAttributes = false;
+  bool pendingEnabled = true;
   uint32_t i = bodyBegin.getRawEncoding();
   while (i < definition.BodyClose.getRawEncoding()) {
     TokenKind kind = this->syntax().Tokens.getToken(TokenIndex(i)).Kind;
+    if (kind == TokenKind::Hash &&
+        i + 1 < definition.BodyClose.getRawEncoding() &&
+        this->syntax().Tokens.getToken(TokenIndex(i + 1)).Kind ==
+            TokenKind::LBracket) {
+      bool enabled = true;
+      uint32_t attributeIndex = i;
+      uint32_t end = definition.BodyClose.getRawEncoding();
+      while (
+          attributeIndex < end &&
+          this->syntax().Tokens.getToken(TokenIndex(attributeIndex)).Kind ==
+              TokenKind::Hash &&
+          this->syntax().Tokens.getToken(TokenIndex(attributeIndex + 1)).Kind ==
+              TokenKind::LBracket) {
+        unsigned depth = 0;
+        uint32_t close = attributeIndex + 1;
+        for (; close < end; ++close) {
+          TokenKind tokenKind =
+              this->syntax().Tokens.getToken(TokenIndex(close)).Kind;
+          if (tokenKind == TokenKind::LBracket)
+            ++depth;
+          else if (tokenKind == TokenKind::RBracket) {
+            if (--depth == 0)
+              break;
+          }
+        }
+        enabled =
+            enabled && evaluateAttributeRange(TokenIndex(attributeIndex + 2),
+                                              TokenIndex(close - 1));
+        attributeIndex = close + 1;
+      }
+      uint32_t attributeLine =
+          SourceManagerRef
+              .getLineCol(this->syntax().Tokens.getLocation(TokenIndex(i)))
+              .line;
+      if (attributeIndex >= end ||
+          SourceManagerRef
+                  .getLineCol(this->syntax().Tokens.getLocation(
+                      TokenIndex(attributeIndex)))
+                  .line != attributeLine) {
+        hasPendingAttributes = true;
+        pendingEnabled = pendingEnabled && enabled;
+        i = attributeIndex;
+        continue;
+      }
+    }
     if (kind == TokenKind::Identifier &&
         this->syntax().Tokens.getToken(TokenIndex(i + 1)).Kind ==
             TokenKind::Colon) {
@@ -5862,7 +6151,11 @@ void Sema::Impl::parseTemplateBody(const TemplateDef &definition,
     NodeId node = this->syntax().Tree.addNode(
         nodeKind, TokenIndex(start), TokenIndex(last),
         static_cast<uint32_t>(this->syntax().Tree.size()));
-    if (!isInstructionEnabled(node))
+    bool enabled =
+        hasPendingAttributes ? pendingEnabled : isInstructionEnabled(node);
+    hasPendingAttributes = false;
+    pendingEnabled = true;
+    if (!enabled)
       continue;
     parseInstruction(node, info, blockIt->second);
     if (terminator)
@@ -5945,7 +6238,8 @@ Sema::Impl::ProcValue Sema::Impl::emitProcInstruction(
   emission.Kind = kind;
   emission.Type = type;
   emission.Block = block;
-  emission.Location = location;
+  emission.Location =
+      ActiveProcInvocation.isValid() ? ActiveProcInvocation : location;
   emission.OpcodeToken = location;
   emission.ResultName = name.str();
   emission.Operands.append(operands.begin(), operands.end());
@@ -6904,25 +7198,41 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
     return result;
   }
   if (callee == "@pllvm.alias" || callee == "@pllvm.ifunc") {
-    if (!require(4) || args[1].ValueKind != ProcValue::Kind::Symbol ||
-        args[2].ValueKind != ProcValue::Kind::Type ||
-        args[3].ValueKind != ProcValue::Kind::Symbol) {
+    size_t base = args.size() >= 4 ? 1 : 0;
+    if (args.size() < base + 3 ||
+        args[base].ValueKind != ProcValue::Kind::Symbol ||
+        args[base + 1].ValueKind != ProcValue::Kind::Type) {
       error(DiagnosticID::err_builder, location,
-            {"alias expects a name, type, and target symbol"});
+            {"alias expects a name, type, and target"});
       return result;
     }
-    std::string name = args[1].Text;
-    std::string targetName = args[3].Text;
-    semir::TypeId type(args[2].ID);
-    auto function = FunctionNames.find(targetName);
-    auto global = GlobalNames.find(targetName);
+    std::string name = args[base].Text;
+    semir::TypeId type =
+        semir::TypeId(static_cast<uint32_t>(args[base + 1].ID));
     semir::ConstantId aliasee;
-    if (function != FunctionNames.end())
-      aliasee = Module.Constants.addFunction(type, function->second);
-    else if (global != GlobalNames.end())
-      aliasee = Module.Constants.addGlobal(type, global->second);
-    else {
-      error(DiagnosticID::err_unknown_symbol, location, {targetName});
+    const ProcValue &target = args[base + 2];
+    if (target.ValueKind == ProcValue::Kind::Value) {
+      const semir::Value &value =
+          Module.Values.get(semir::ValueId(static_cast<uint32_t>(target.ID)));
+      if (value.Kind == semir::ValueKind::Constant)
+        aliasee = semir::ConstantId(value.Data);
+    } else if (target.ValueKind == ProcValue::Kind::Global &&
+               target.ID < Module.Globals.size()) {
+      aliasee = Module.Constants.addGlobal(type, semir::GlobalId(target.ID));
+    } else if (target.ValueKind == ProcValue::Kind::Function &&
+               target.ID < Module.Functions.size()) {
+      aliasee =
+          Module.Constants.addFunction(type, semir::FunctionId(target.ID));
+    } else {
+      auto function = FunctionNames.find(target.Text);
+      auto global = GlobalNames.find(target.Text);
+      if (function != FunctionNames.end())
+        aliasee = Module.Constants.addFunction(type, function->second);
+      else if (global != GlobalNames.end())
+        aliasee = Module.Constants.addGlobal(type, global->second);
+    }
+    if (!aliasee.isValid()) {
+      error(DiagnosticID::err_unknown_symbol, location, {target.Text});
       return result;
     }
     semir::Alias alias;
@@ -7371,6 +7681,31 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
     }
     return result;
   }
+  if (callee == "@pllvm.add_call_site_attr") {
+    if (require(2) && args[0].ValueKind == ProcValue::Kind::Value &&
+        args[1].ValueKind == ProcValue::Kind::Attribute) {
+      const semir::Value &value = Module.Values.get(semir::ValueId(args[0].ID));
+      if (value.Kind == semir::ValueKind::Instruction)
+        Module.Insts.addAttribute(
+            semir::InstId(value.Data),
+            semir::AttributeId(static_cast<uint32_t>(args[1].ID)));
+    }
+    return result;
+  }
+  if (callee == "@pllvm.add_operand_bundle") {
+    if (require(3) && args[0].ValueKind == ProcValue::Kind::Value &&
+        args[2].ValueKind == ProcValue::Kind::List) {
+      const semir::Value &value = Module.Values.get(semir::ValueId(args[0].ID));
+      if (value.Kind == semir::ValueKind::Instruction) {
+        llvm::SmallVector<semir::ValueId, 4> inputs;
+        for (uint64_t id : args[2].Elements)
+          inputs.push_back(semir::ValueId(static_cast<uint32_t>(id)));
+        Module.Insts.addOperandBundle(semir::InstId(value.Data),
+                                      Module.Names.add(symbolText(1)), inputs);
+      }
+    }
+    return result;
+  }
   if (callee == "@pllvm.function_attr_count" ||
       callee == "@pllvm.return_attr_count" ||
       callee == "@pllvm.param_attr_count" ||
@@ -7525,6 +7860,58 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
       return Module.Values.add(semir::ValueKind::Constant, type,
                                constant.getRawEncoding());
     }
+    if (args[index].ValueKind == ProcValue::Kind::Global) {
+      uint32_t id = static_cast<uint32_t>(args[index].ID);
+      if (id >= Module.Globals.size())
+        return {};
+      semir::TypeId pointerType =
+          type.isValid() ? type
+                         : Module.Types.addPointer(Module.Globals[id].Type, 0);
+      semir::ConstantId constant =
+          Module.Constants.addGlobal(pointerType, semir::GlobalId(id));
+      return Module.Values.add(semir::ValueKind::Constant, pointerType,
+                               constant.getRawEncoding());
+    }
+    if (args[index].ValueKind == ProcValue::Kind::Function) {
+      uint32_t id = static_cast<uint32_t>(args[index].ID);
+      if (id >= Module.Functions.size())
+        return {};
+      semir::TypeId pointerType =
+          type.isValid()
+              ? type
+              : Module.Types.addPointer(Module.Functions[id].Type, 0);
+      semir::ConstantId constant =
+          Module.Constants.addFunction(pointerType, semir::FunctionId(id));
+      return Module.Values.add(semir::ValueKind::Constant, pointerType,
+                               constant.getRawEncoding());
+    }
+    if (args[index].ValueKind == ProcValue::Kind::Symbol) {
+      llvm::StringRef name = args[index].Text;
+      auto global = GlobalNames.find(name);
+      if (global != GlobalNames.end()) {
+        uint32_t id = global->second.getRawEncoding();
+        semir::TypeId pointerType =
+            type.isValid()
+                ? type
+                : Module.Types.addPointer(Module.Globals[id].Type, 0);
+        semir::ConstantId constant =
+            Module.Constants.addGlobal(pointerType, semir::GlobalId(id));
+        return Module.Values.add(semir::ValueKind::Constant, pointerType,
+                                 constant.getRawEncoding());
+      }
+      auto function = FunctionNames.find(name);
+      if (function != FunctionNames.end()) {
+        uint32_t id = function->second.getRawEncoding();
+        semir::TypeId pointerType =
+            type.isValid()
+                ? type
+                : Module.Types.addPointer(Module.Functions[id].Type, 0);
+        semir::ConstantId constant =
+            Module.Constants.addFunction(pointerType, semir::FunctionId(id));
+        return Module.Values.add(semir::ValueKind::Constant, pointerType,
+                                 constant.getRawEncoding());
+      }
+    }
     return {};
   };
   auto stringArg = [&](size_t index) -> llvm::StringRef {
@@ -7604,8 +7991,21 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
       predicate = static_cast<uint16_t>(procInt(args[1]));
     else
       predicate = static_cast<uint16_t>(getPredicate(args[1].Text));
-    semir::ValueId lhs = valueArg(2);
-    semir::ValueId rhs = args.size() > 3 ? valueArg(3) : semir::ValueId();
+    semir::TypeId operandType = Module.Types.addInteger(64);
+    if (args.size() > 3 && args[3].ValueKind == ProcValue::Kind::Value)
+      operandType = Module.Values.get(valueArg(3)).Type;
+    else if (args[2].ValueKind == ProcValue::Kind::Value)
+      operandType = Module.Values.get(valueArg(2)).Type;
+    semir::ValueId lhs = args[2].ValueKind == ProcValue::Kind::Value
+                             ? valueArg(2)
+                             : coerceValue(2, operandType);
+    semir::ValueId rhs =
+        args.size() > 3
+            ? (args[3].ValueKind == ProcValue::Kind::Value
+                   ? valueArg(3)
+                   : coerceValue(3, lhs.isValid() ? Module.Values.get(lhs).Type
+                                                  : operandType))
+            : semir::ValueId();
     llvm::SmallVector<semir::ValueId, 2> operands{lhs};
     if (rhs.isValid())
       operands.push_back(rhs);
@@ -7785,8 +8185,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
 
   if (callee == "@pllvm.load") {
     if (!require(3) || args[0].ValueKind != ProcValue::Kind::Block ||
-        args[1].ValueKind != ProcValue::Kind::Type ||
-        args[2].ValueKind != ProcValue::Kind::Value) {
+        args[1].ValueKind != ProcValue::Kind::Type) {
       error(DiagnosticID::err_builder, location,
             {"load expects a block, loaded type, and pointer"});
       return result;
@@ -7798,15 +8197,18 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
         args.size() > 5 ? static_cast<uint16_t>(procInt(args[5])) : 7;
     uint32_t scope = args.size() > 6 ? static_cast<uint32_t>(procInt(args[6]))
                                      : semir::NameId::Invalid;
+    semir::ValueId pointer =
+        args[2].ValueKind == ProcValue::Kind::Value
+            ? valueArg(2)
+            : coerceValue(2, Module.Types.addPointer(Module.VoidType, 0));
     return emitProcInstruction(blockArg(0), semir::Opcode::Load, typeArg(1),
-                               {valueArg(2)}, location, flags, alignment,
-                               ordering, 0, scope);
+                               {pointer}, location, flags, alignment, ordering,
+                               0, scope);
   }
 
   if (callee == "@pllvm.store") {
     if (!require(3) || args[0].ValueKind != ProcValue::Kind::Block ||
-        args[1].ValueKind != ProcValue::Kind::Value ||
-        args[2].ValueKind != ProcValue::Kind::Value) {
+        args[1].ValueKind != ProcValue::Kind::Value) {
       error(DiagnosticID::err_builder, location,
             {"store expects a block, value, and pointer"});
       return result;
@@ -7818,8 +8220,12 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
         args.size() > 5 ? static_cast<uint16_t>(procInt(args[5])) : 7;
     uint32_t scope = args.size() > 6 ? static_cast<uint32_t>(procInt(args[6]))
                                      : semir::NameId::Invalid;
+    semir::ValueId pointer =
+        args[2].ValueKind == ProcValue::Kind::Value
+            ? valueArg(2)
+            : coerceValue(2, Module.Types.addPointer(Module.VoidType, 0));
     return emitProcInstruction(blockArg(0), semir::Opcode::Store,
-                               Module.VoidType, {valueArg(1), valueArg(2)},
+                               Module.VoidType, {valueArg(1), pointer},
                                location, flags, alignment, ordering, 0, scope);
   }
 
@@ -8062,6 +8468,60 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
     result.ID = value.getRawEncoding();
     return result;
   };
+  if (callee == "@pllvm.function_count" || callee == "@pllvm.global_count") {
+    result.ValueKind = ProcValue::Kind::Integer;
+    result.Integer = llvm::APInt(64, callee == "@pllvm.function_count"
+                                         ? Module.Functions.size()
+                                         : Module.Globals.size());
+    return result;
+  }
+  if (callee == "@pllvm.module_function" || callee == "@pllvm.module_global") {
+    if (!require(1))
+      return result;
+    uint64_t index = procInt(args[0]);
+    if (callee == "@pllvm.module_function" && index < Module.Functions.size()) {
+      result.ValueKind = ProcValue::Kind::Function;
+      result.ID = index;
+    } else if (callee == "@pllvm.module_global" &&
+               index < Module.Globals.size()) {
+      result.ValueKind = ProcValue::Kind::Global;
+      result.ID = index;
+    }
+    return result;
+  }
+  if (callee == "@pllvm.function_name" || callee == "@pllvm.global_name") {
+    if (!require(1))
+      return result;
+    if (callee == "@pllvm.function_name" &&
+        args[0].ValueKind == ProcValue::Kind::Function) {
+      result.ValueKind = ProcValue::Kind::String;
+      result.Text = Module.Names.get(Module.Functions[args[0].ID].Name).str();
+    } else if (callee == "@pllvm.global_name" &&
+               args[0].ValueKind == ProcValue::Kind::Global) {
+      result.ValueKind = ProcValue::Kind::String;
+      result.Text = Module.Names.get(Module.Globals[args[0].ID].Name).str();
+    }
+    return result;
+  }
+  if (callee == "@pllvm.lookup_function" || callee == "@pllvm.lookup_global") {
+    if (!require(1))
+      return result;
+    llvm::StringRef name = symbolText(0);
+    if (callee == "@pllvm.lookup_function") {
+      auto found = FunctionNames.find(name);
+      if (found != FunctionNames.end()) {
+        result.ValueKind = ProcValue::Kind::Function;
+        result.ID = found->second.getRawEncoding();
+      }
+    } else {
+      auto found = GlobalNames.find(name);
+      if (found != GlobalNames.end()) {
+        result.ValueKind = ProcValue::Kind::Global;
+        result.ID = found->second.getRawEncoding();
+      }
+    }
+    return result;
+  }
   if (callee == "@pllvm.function_param_count" ||
       callee == "@pllvm.function_block_count" ||
       callee == "@pllvm.block_instruction_count" ||
@@ -8306,6 +8766,45 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
       fields.push_back(semir::TypeId(static_cast<uint32_t>(id)));
     Module.Types.setStructBody(type, fields, procInt(args[1]) != 0);
     return toHandle(type);
+  }
+  if (callee == "@pllvm.add_module_flag") {
+    if (require(3) && args[2].ValueKind == ProcValue::Kind::Metadata) {
+      semir::Module::ModuleFlag flag;
+      flag.Name = Module.Names.add(symbolText(1));
+      flag.Behavior = static_cast<uint32_t>(procInt(args[2]));
+      flag.Metadata = semir::MetadataId(static_cast<uint32_t>(args[0].ID));
+      Module.ModuleFlags.push_back(flag);
+    }
+    return result;
+  }
+  if (callee == "@pllvm.metadata_kind" ||
+      callee == "@pllvm.metadata_operand_count" ||
+      callee == "@pllvm.metadata_operand" ||
+      callee == "@pllvm.metadata_string_value" ||
+      callee == "@pllvm.metadata_int_value") {
+    if (!require(1) || args[0].ValueKind != ProcValue::Kind::Metadata)
+      return result;
+    const semir::Metadata &node = Module.Metadata.get(
+        semir::MetadataId(static_cast<uint32_t>(args[0].ID)));
+    if (callee == "@pllvm.metadata_kind") {
+      result.ValueKind = ProcValue::Kind::Integer;
+      result.Integer = llvm::APInt(64, static_cast<uint32_t>(node.Kind));
+    } else if (callee == "@pllvm.metadata_operand_count") {
+      result.ValueKind = ProcValue::Kind::Integer;
+      result.Integer = llvm::APInt(64, node.Operands.size());
+    } else if (callee == "@pllvm.metadata_operand") {
+      if (require(2) && procInt(args[1]) < node.Operands.size()) {
+        result.ValueKind = ProcValue::Kind::Metadata;
+        result.ID = node.Operands[procInt(args[1])].getRawEncoding();
+      }
+    } else if (callee == "@pllvm.metadata_string_value") {
+      result.ValueKind = ProcValue::Kind::String;
+      result.Text = Module.Names.get(node.Name).str();
+    } else {
+      result.ValueKind = ProcValue::Kind::Integer;
+      result.Integer = llvm::APInt(64, node.IntValue);
+    }
+    return result;
   }
   if (callee == "@pllvm.metadata_distinct_node") {
     semir::Metadata node;
@@ -8601,11 +9100,14 @@ void Sema::Impl::executeProcMacro(llvm::StringRef name, Cursor &invocation,
   function.ReturnKind = meta::ValueKind::Void;
 
   semir::BlockId savedBlock = ActiveProcBlock;
+  TokenIndex savedInvocation = ActiveProcInvocation;
   ActiveProcBlock = currentBlock;
+  ActiveProcInvocation = location;
   CompileTimeRuntime runtime(*this, true);
   meta::Engine engine(runtime, Diagnostics);
   auto result = engine.execute(function, arguments);
   ActiveProcBlock = savedBlock;
+  ActiveProcInvocation = savedInvocation;
   if (!result) {
     error(DiagnosticID::err_macro_invalid, location,
           {llvm::toString(result.takeError())});
@@ -8746,6 +9248,16 @@ void Sema::Impl::importMetaDefinitions() {
           }
         if (!templateNode.isValid())
           continue;
+        llvm::StringMap<semir::MetadataId> savedMetadataDefs;
+        savedMetadataDefs.swap(MetadataDefs);
+        ParsedFile *metadataFile = parsed.get();
+        ParsedFile *savedMetadataFile = ActiveFile;
+        ActiveFile = metadataFile;
+        prepareMetadata();
+        ActiveFile = savedMetadataFile;
+        llvm::StringMap<semir::MetadataId> templateMetadata;
+        templateMetadata.swap(MetadataDefs);
+        MetadataDefs.swap(savedMetadataDefs);
         llvm::StringMap<TemplateDef> savedTemplates;
         savedTemplates.swap(Templates);
         ParsedFile *savedFile = ActiveFile;
@@ -8759,9 +9271,14 @@ void Sema::Impl::importMetaDefinitions() {
         TemplateDef definition = std::move(Templates.begin()->second);
         llvm::StringRef sourceName = Templates.begin()->getKey();
         Templates.swap(savedTemplates);
+        if (item.HasFastMathDefaults) {
+          definition.HasFastMathDefaults = true;
+          definition.FastMathFlags |= item.FastMathFlags;
+        }
         definition.File = parsed.get();
         definition.DefiningModule = import.Module->ModulePath;
         definition.SourceModule = import.Module;
+        definition.MetadataDefs = std::move(templateMetadata);
         definition.Imported = true;
         ImportedFiles.push_back(std::move(parsed));
         auto insertTemplate = [&](llvm::StringRef name) {
@@ -8963,7 +9480,7 @@ void Sema::Impl::prepareMetadata() {
   };
 
   llvm::SmallVector<Pending, 0> pending;
-  for (NodeId item : Parsed.Items) {
+  for (NodeId item : this->syntax().Items) {
     NodeKind kind = this->syntax().Tree.getNodeKind(item);
     if (kind != NodeKind::MetadataDefinition && kind != NodeKind::NamedMetadata)
       continue;
@@ -11945,6 +12462,83 @@ std::string Sema::Impl::sourceText(const TokenizedBuffer &tokens,
     if (!text.empty())
       text += line != previousLine ? '\n' : ' ';
     text += tokens.getSpelling(index).str();
+    previousLine = line;
+  }
+  return text;
+}
+
+std::string Sema::Impl::templateSourceText(const TemplateDef &definition) {
+  const ParsedFile &file = definition.File ? *definition.File : Parsed;
+  const TokenizedBuffer &tokens = file.Tokens;
+  TokenIndex begin = file.Tree.getTokenIndex(definition.Node);
+  uint32_t position = begin.getRawEncoding();
+  while (position >= 2) {
+    uint32_t close = position - 1;
+    if (tokens.getToken(TokenIndex(close)).Kind != TokenKind::RBracket)
+      break;
+    unsigned depth = 0;
+    uint32_t open = close;
+    for (; open > 0; --open) {
+      TokenKind kind = tokens.getToken(TokenIndex(open)).Kind;
+      if (kind == TokenKind::RBracket)
+        ++depth;
+      else if (kind == TokenKind::LBracket) {
+        if (--depth == 0)
+          break;
+      }
+    }
+    if (open == 0 ||
+        tokens.getToken(TokenIndex(open - 1)).Kind != TokenKind::Hash)
+      break;
+    begin = TokenIndex(open - 1);
+    position = open - 1;
+  }
+  TokenIndex end = file.Tree.getEndTokenIndex(definition.Node);
+  std::string text;
+  for (NodeId item : file.Items) {
+    NodeKind kind = file.Tree.getNodeKind(item);
+    if (kind != NodeKind::MetadataDefinition && kind != NodeKind::NamedMetadata)
+      continue;
+    text += sourceText(tokens, file.Tree.getTokenIndex(item),
+                       file.Tree.getEndTokenIndex(item));
+    text += "\n";
+  }
+  uint32_t previousLine = 0;
+  for (uint32_t i = begin.getRawEncoding(); i <= end.getRawEncoding(); ++i) {
+    TokenIndex index(i);
+    const Token &token = tokens.getToken(index);
+    uint32_t line = tokens.getLine(index);
+    if (!text.empty())
+      text += line != previousLine ? '\n' : ' ';
+    if (token.Kind == TokenKind::AttrGroup) {
+      unsigned group = 0;
+      llvm::StringRef number = tokens.getSpelling(index).drop_front();
+      number.getAsInteger(10, group);
+      auto found = AttributeGroups.find(group);
+      bool first = true;
+      if (found != AttributeGroups.end()) {
+        for (semir::AttributeId id : found->second) {
+          const semir::Attribute &attribute = Module.Attributes.get(id);
+          if (!first)
+            text += ' ';
+          first = false;
+          llvm::StringRef name = Module.Names.get(attribute.Name);
+          if (attribute.Kind == semir::AttributeKind::String) {
+            text += name.empty()
+                        ? ("\"" + Module.Names.get(attribute.Text).str() + "\"")
+                        : name.str();
+          } else {
+            text += name.str();
+            if (attribute.Value)
+              text += "(" + std::to_string(attribute.Value) + ")";
+          }
+        }
+      }
+      if (first)
+        text += tokens.getSpelling(index).str();
+    } else {
+      text += tokens.getSpelling(index).str();
+    }
     previousLine = line;
   }
   return text;

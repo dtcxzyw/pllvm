@@ -1,0 +1,16 @@
+; RUN: rm -rf %t.cache
+; RUN: %pllvm --cache-dir %t.cache --package helpers=%S/../Inputs/tpl_import_helper %s -o %t
+; RUN: %pllvm --cache-dir %t.cache --package helpers=%S/../Inputs/tpl_import_helper -v %s -o %t2 2>&1 | %FileCheck %s --check-prefix=CACHE
+; RUN: sh -c '%t2; test $? -eq 42'
+
+; CACHE: cache hit for
+
+import helpers as h
+
+define i32 @main() {
+entry:
+  %a = call i32 @h.id<i32>(i32 20)
+  %b = call i32 @h.id<i32>(i32 22)
+  %r = call i32 @h.add(i32 %a, i32 %b)
+  ret i32 %r
+}

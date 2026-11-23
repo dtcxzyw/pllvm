@@ -1,0 +1,19 @@
+const $K = i32 7
+%Pair = type { i32, i32 }
+
+declare i32 @puts(ptr)
+
+template define i32 @helper<T>(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+template define i32 @get<T>(i32 %x) {
+entry:
+  %a = call i32 @helper<i32>(i32 %x)
+  %b = add i32 %a, $K
+  %p = alloca %Pair
+  store i32 %b, ptr %p
+  %r = load i32, ptr %p
+  ret i32 %r
+}

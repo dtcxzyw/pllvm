@@ -400,7 +400,8 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
     else if (item.Kind == MetaItemKind::Macro)
       kind = "macro";
     os << "meta " << kind << " " << module.Names.get(item.Name) << " "
-       << hexEncode(item.Text) << "\n";
+       << hexEncode(item.Text) << " " << (item.HasFastMathDefaults ? 1 : 0)
+       << " " << item.FastMathFlags << "\n";
   }
   for (const ExportedConstant &constant : module.ExportedConstants) {
     os << "constant " << module.Names.get(constant.Name) << " "
@@ -408,7 +409,8 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
        << encodeConstant(module, constant.Value) << "\n";
   }
   for (const Function &function : module.Functions) {
-    if (function.Link == Linkage::Internal || function.Link == Linkage::Private)
+    if (function.IsPlaceholder || function.Link == Linkage::Internal ||
+        function.Link == Linkage::Private)
       continue;
     os << (function.IsDeclaration ? "declare function " : "function ")
        << module.Names.get(function.Name) << " ";
@@ -424,7 +426,8 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
     os << "\n";
   }
   for (const Function &function : module.Functions) {
-    if (function.Link == Linkage::Internal || function.Link == Linkage::Private)
+    if (function.IsPlaceholder || function.Link == Linkage::Internal ||
+        function.Link == Linkage::Private)
       continue;
     if (function.IsDeclaration && function.Link == Linkage::External &&
         function.Vis == Visibility::Default &&
@@ -510,7 +513,8 @@ void writeInterface(const Module &module, llvm::StringRef modulePath,
        << module.Names.get(comdat.Kind) << "\n";
 
   for (const Function &function : module.Functions) {
-    if (function.Link == Linkage::Internal || function.Link == Linkage::Private)
+    if (function.IsPlaceholder || function.Link == Linkage::Internal ||
+        function.Link == Linkage::Private)
       continue;
     llvm::StringRef name = module.Names.get(function.Name);
     writeAttributes(module, "function", name, function.ReturnAttributes,
@@ -1142,9 +1146,27 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
     MetaItem item;
     item.Name = module->Names.add(name);
     item.Kind = metaKind;
-    if (!encodedText.empty() && !hexDecode(encodedText, item.Text))
+    llvm::StringRef encoded = encodedText;
+    size_t encodedEnd = encoded.find(' ');
+    llvm::StringRef options = encodedEnd == llvm::StringRef::npos
+                                  ? llvm::StringRef()
+                                  : encoded.drop_front(encodedEnd + 1);
+    if (encodedEnd != llvm::StringRef::npos)
+      encoded = encoded.take_front(encodedEnd);
+    if (!encoded.empty() && !hexDecode(encoded, item.Text))
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed meta text");
+    size_t flagsEnd = options.find(' ');
+    if (!options.empty()) {
+      uint64_t hasDefaults = 0;
+      if (!options.take_front(flagsEnd).getAsInteger(10, hasDefaults))
+        item.HasFastMathDefaults = hasDefaults != 0;
+      if (flagsEnd != llvm::StringRef::npos) {
+        uint64_t flags = 0;
+        if (!options.drop_front(flagsEnd + 1).getAsInteger(10, flags))
+          item.FastMathFlags = static_cast<uint16_t>(flags);
+      }
+    }
     module->MetaItems.push_back(std::move(item));
   }
 

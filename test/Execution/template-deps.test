@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text --package helper=%S/../Inputs/tpl_deps_helper %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm --package helper=%S/../Inputs/tpl_deps_helper %s -o %t
+; RUN: sh -c '%t; test $? -eq 42'
+
+; CHECK-DAG: define i32 @main()
+; CHECK-DAG: linkonce_odr i32 @{{.*}}get{{.*}}
+; CHECK-DAG: linkonce_odr i32 @{{.*}}helper{{.*}}
+; CHECK-DAG: alloca %Pair
+
+import helper::{get}
+
+define i32 @main() {
+entry:
+  %r = call i32 @get<i32>(i32 35)
+  ret i32 %r
+}

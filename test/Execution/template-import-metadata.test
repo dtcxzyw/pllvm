@@ -1,0 +1,15 @@
+; RUN: %pllvm --emit-llvm-text --package helper=%S/../Inputs/tpl_metadata_helper %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; CHECK-DAG: !prof !{{[0-9]+}}
+; CHECK-DAG: !{{[0-9]+}} = !{!"branch_weights", i32 1, i32 10}
+; CHECK-DAG: fadd nnan float
+; CHECK-DAG: "target-cpu"="generic"
+
+import helper
+
+define float @main() {
+entry:
+  %r = call float @tpl<i32>(float 1.0)
+  ret float %r
+}

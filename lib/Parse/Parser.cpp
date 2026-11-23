@@ -1385,8 +1385,37 @@ bool ParserImpl::spliceFunctionBody(const MacroInsertion &insertion,
 
 void ParserImpl::parseMetaBody(NodeKind kind) {
   TokenIndex start = Cursor.getIndex();
-  TokenIndex open = findFirstOf(TokenKind::LBrace, start);
-  if (!Tokens.getToken(open).is(TokenKind::LBrace)) {
+  uint32_t index = start.getRawEncoding() + 1;
+  while (index < Tokens.size() &&
+         Tokens.getToken(TokenIndex(index)).Kind != TokenKind::GlobalName)
+    ++index;
+  if (index < Tokens.size())
+    ++index;
+  if (index < Tokens.size() &&
+      Tokens.getToken(TokenIndex(index)).Kind == TokenKind::Less) {
+    index = findMatching(TokenKind::Less, TokenKind::Greater, TokenIndex(index))
+                .getRawEncoding() +
+            1;
+  }
+  if (index < Tokens.size() &&
+      Tokens.getToken(TokenIndex(index)).Kind == TokenKind::LParen) {
+    index =
+        findMatching(TokenKind::LParen, TokenKind::RParen, TokenIndex(index))
+            .getRawEncoding() +
+        1;
+  }
+  TokenIndex open;
+  while (index < Tokens.size()) {
+    TokenKind tokenKind = Tokens.getToken(TokenIndex(index)).Kind;
+    if (tokenKind == TokenKind::LBrace) {
+      open = TokenIndex(index);
+      break;
+    }
+    if (tokenKind == TokenKind::Eof || tokenKind == TokenKind::RBrace)
+      break;
+    ++index;
+  }
+  if (!open.isValid() || !Tokens.getToken(open).is(TokenKind::LBrace)) {
     Diagnostics.report(DiagnosticID::err_expected_token,
                        Tokens.getLocation(start), {"{", "end of file"});
     skipToNextItem();

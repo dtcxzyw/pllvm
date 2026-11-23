@@ -1,0 +1,42 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+; CHECK: define i32 @generated(i32 %x)
+; CHECK: icmp eq i32 %x, 7
+; CHECK: br i1
+
+proc_macro define void @gen() {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type(i32, [i32], i1 0)
+  $f = call function @pllvm.function($m, @generated, $ft)
+  $entry = call block @pllvm.block($f, "entry")
+  $yes = call block @pllvm.block($f, "yes")
+  $no = call block @pllvm.block($f, "no")
+  $x = call value @pllvm.param($entry, i32, "x")
+  %seven = add i64 3, 4
+  $cmp = call value @pllvm.icmp($entry, i64 0, $x, i32 7, "is")
+  call void @pllvm.cond_br($entry, $cmp, $yes, $no)
+  call void @pllvm.ret($yes, $x)
+  call void @pllvm.ret($no, i32 0)
+  ret void
+}
+
+proc_macro define void @ret_on_body(value $value) {
+entry:
+  $bb = call block @pllvm.current_block()
+  call void @pllvm.ret($bb, $value)
+  ret void
+}
+
+@gen!()
+
+define i32 @main() {
+entry:
+  %r = call i32 @generated(i32 7)
+  %ok = icmp eq i32 %r, 7
+  %out = select i1 %ok, i32 0, i32 1
+  @ret_on_body!(value %out)
+}

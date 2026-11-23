@@ -85,6 +85,9 @@ public:
   virtual semir::ValueId lookupValue(llvm::StringRef name, TokenIndex location,
                                      semir::TypeId expected) = 0;
   virtual semir::FunctionId findFunction(llvm::StringRef name) = 0;
+  virtual semir::FunctionId
+  findOrCreateDeferredFunction(llvm::StringRef name, semir::TypeId returnType,
+                               TokenIndex location) = 0;
   virtual bool hasTemplate(llvm::StringRef name) = 0;
   virtual bool templateParamIsType(llvm::StringRef name, size_t index) = 0;
   virtual semir::TypeId templateParamType(llvm::StringRef name,

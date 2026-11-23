@@ -1,0 +1,16 @@
+; RUN: rm -rf %t.cache
+; RUN: %pllvm --cache-dir %t.cache --package helpers=%S/../Inputs/macro_import_helper %s -o %t
+; RUN: %pllvm --cache-dir %t.cache --package helpers=%S/../Inputs/macro_import_helper -v %s -o %t2 2>&1 | %FileCheck %s --check-prefix=CACHE
+; RUN: sh -c '%t2; test $? -eq 42'
+
+; CACHE: cache hit for
+
+import helpers
+
+@declare_add!(type i32, symbol @sum)
+
+define i32 @main() {
+entry:
+  %r = call i32 @sum(i32 20, i32 22)
+  ret i32 %r
+}

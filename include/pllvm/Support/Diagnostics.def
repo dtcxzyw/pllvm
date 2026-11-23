@@ -140,6 +140,8 @@ PLLVM_DIAG(err_template_not_template, Error,
            "'{0}' is not a template")
 PLLVM_DIAG(err_template_too_many_args, Error,
            "template '{0}' has too many arguments")
+PLLVM_DIAG(err_template_name_collision, Error,
+           "template '{0}' collides with a function, global, or alias")
 PLLVM_DIAG(err_template_argument_type, Error,
            "template argument for '{0}' does not match parameter type '{1}'")
 PLLVM_DIAG(err_constant_type, Error,

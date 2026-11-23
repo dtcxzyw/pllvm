@@ -1,0 +1,22 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; CHECK: define i32 @main()
+; CHECK: br label %
+; CHECK: ret i32 0
+
+macro @labels($body: code) -> code {
+  quote {
+    br label %1
+  1:
+    br label %2
+  2:
+    $body
+  }
+}
+
+define i32 @main() {
+entry:
+  @labels!({ ret i32 0 })
+}

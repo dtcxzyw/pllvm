@@ -192,6 +192,9 @@ public:
   bool addReturnAttribute(Handle function, Handle attribute);
   bool addParameterAttribute(Handle function, unsigned index, Handle attribute);
   bool addGlobalAttribute(Handle global, Handle attribute);
+  bool addCallSiteAttribute(Handle call, Handle attribute);
+  bool addOperandBundle(Handle call, llvm::StringRef tag,
+                        llvm::ArrayRef<Handle> inputs);
   Handle metadataString(llvm::StringRef text);
   Handle metadataInteger(uint32_t value);
   Handle metadataIntegerWidth(unsigned bits, uint64_t value);
@@ -348,7 +351,8 @@ public:
                        llvm::StringRef name = {});
 
   Handle createAlloca(Handle block, Handle allocatedType,
-                      Handle count = InvalidHandle, uint32_t alignment = 0);
+                      Handle count = InvalidHandle, uint32_t alignment = 0,
+                      uint32_t addressSpace = 0, uint16_t flags = 0);
   Handle load(Handle block, Handle type, Handle pointer, uint32_t alignment = 0,
               bool isVolatile = false);
   Handle loadWithFacts(Handle block, Handle type, Handle pointer,

@@ -1157,6 +1157,17 @@ void Expander::appendExpansion(
 
 ExpandedTokens Expander::run() {
   collectDefinitions();
+  for (uint32_t i = 0; i < Tokens.size(); ++i) {
+    if (Removed[i] || at(i, TokenKind::Eof) ||
+        Tokens.hasSyntheticSpelling(TokenIndex(i)))
+      continue;
+    if (!at(i, TokenKind::LocalName))
+      continue;
+    llvm::StringRef name = Tokens.getSpelling(TokenIndex(i));
+    if (name.starts_with("%__pllvm_"))
+      Diagnostics.report(DiagnosticID::err_reserved_symbol,
+                         Tokens.getLocation(TokenIndex(i)), {name.str()});
+  }
   llvm::SmallVector<Token, 0> output;
   llvm::DenseMap<uint32_t, std::string> synthetic;
   llvm::DenseMap<uint32_t, uint32_t> lines;
