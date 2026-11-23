@@ -1,0 +1,81 @@
+; REQUIRES: previous-llvm
+; RUN: %pllvm --target x86_64-pc-linux-gnu --emit-llvm-text %s -o %t.ll
+; RUN: %llvm-as-prev %t.ll -o %t.prev.bc
+; RUN: %llvm-dis-prev %t.prev.bc -o %t.prev.ll
+; RUN: %llvm-as %t.ll -o %t.cur.bc
+; RUN: %llvm-dis %t.cur.bc -o %t.cur.ll
+; RUN: diff -u -I '^; ModuleID' %t.prev.ll %t.cur.ll
+
+@table = global [4 x i32] [i32 1, i32 2, i32 3, i32 4]
+@message = constant [4 x i8] c"abc\00"
+@counter = global i64 0
+
+define i32 @arithmetic(i32 %a, i32 %b) {
+entry:
+  %sum = add nuw i32 %a, %b
+  %diff = sub nsw i32 %sum, 1
+  %prod = mul i32 %diff, 3
+  %q = sdiv i32 %prod, 2
+  %r = srem i32 %q, 5
+  %shifted = ashr i32 %r, 1
+  %rotated = or i32 %shifted, %sum
+  ret i32 %rotated
+}
+
+define i32 @control(i32 %x) {
+entry:
+  switch i32 %x, label %default [
+    i32 0, label %zero
+    i32 1, label %one
+  ]
+zero:
+  br label %join
+one:
+  br label %join
+default:
+  br label %join
+join:
+  %phi = phi i32 [ 10, %zero ], [ 20, %one ], [ 30, %default ]
+  ret i32 %phi
+}
+
+define i32 @aggregates(i32 %x) {
+entry:
+  %v = insertvalue { i32, i32 } undef, i32 %x, 0
+  %w = insertvalue { i32, i32 } %v, i32 7, 1
+  %a = extractvalue { i32, i32 } %w, 0
+  %b = extractvalue { i32, i32 } %w, 1
+  %sum = add i32 %a, %b
+  %idx = getelementptr [4 x i32], ptr @table, i64 0, i64 2
+  %load = load i32, ptr %idx
+  %result = add i32 %sum, %load
+  ret i32 %result
+}
+
+define <4 x i32> @vectors(<4 x i32> %a, <4 x i32> %b) {
+entry:
+  %sum = add <4 x i32> %a, %b
+  %shuffled = shufflevector <4 x i32> %sum, <4 x i32> %b, <4 x i32> <i32 0, i32 5, i32 2, i32 7>
+  ret <4 x i32> %shuffled
+}
+
+define double @floating(double %x) {
+entry:
+  %a = fadd double %x, 1.0
+  %b = fmul double %a, 2.0
+  %c = fdiv double %b, 3.0
+  %d = call double @llvm.sqrt.f64(double %c)
+  ret double %d
+}
+
+define i64 @atomics(ptr %p) {
+entry:
+  %old = atomicrmw add ptr %p, i64 1 seq_cst
+  %val = atomicrmw xchg ptr %p, i64 0 acq_rel
+  %sum = add i64 %old, %val
+  ret i64 %sum
+}
+
+declare double @llvm.sqrt.f64(double)
+
+!0 = !{i32 1, !"kind", !"corpus"}

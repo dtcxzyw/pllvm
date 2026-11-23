@@ -1,0 +1,91 @@
+; RUN: %pllvm %s -o %t -lm
+; RUN: %t
+
+import pllvm.libc.string
+import pllvm.libc.stdlib
+import pllvm.libc.stdio
+import pllvm.libc.math
+import pllvm.libc.time
+import pllvm.libc.errno
+import pllvm.libc.posix
+
+@buf = global [16 x i8] zeroinitializer
+@iov = global %iovec { ptr @buf, i64 3 }
+@ts = global %timespec { i64 0, i64 0 }
+
+define void @reference_all_libc_functions() {
+entry:
+  %m1 = call ptr @memmove(ptr @buf, ptr @buf, i64 1)
+  %m2 = call ptr @memset(ptr @buf, i32 0, i64 1)
+  %m3 = call i32 @memcmp(ptr @buf, ptr @buf, i64 1)
+  %m4 = call ptr @memchr(ptr @buf, i32 0, i64 1)
+
+  %s1 = call ptr @malloc(i64 1)
+  %s2 = call ptr @calloc(i64 1, i64 1)
+  %s3 = call ptr @realloc(ptr %s2, i64 2)
+  call void @free(ptr %s3)
+  %s4 = call i32 @abs(i32 -1)
+  %s5 = call i64 @labs(i64 -1)
+  %s6 = call i64 @llabs(i64 -1)
+
+  %in = load ptr, ptr @stdin
+  %out = load ptr, ptr @stdout
+  %err = load ptr, ptr @stderr
+  %f1 = call i64 @fread(ptr @buf, i64 0, i64 1, ptr %in)
+  %f2 = call i64 @fwrite(ptr @buf, i64 0, i64 1, ptr %out)
+  %f3 = call i32 @fflush(ptr %out)
+  %f4 = call i32 @feof(ptr %in)
+  %f5 = call i32 @ferror(ptr %in)
+  %f6 = call i32 @fputc(i32 0, ptr %err)
+  %f7 = call i32 @putchar(i32 0)
+  %f8 = call i32 @fclose(ptr %in)
+
+  %d1 = call double @sqrt(double 1.0)
+  %d2 = call double @sin(double 0.0)
+  %d3 = call double @cos(double 0.0)
+  %d4 = call double @tan(double 0.0)
+  %d5 = call double @asin(double 0.0)
+  %d6 = call double @acos(double 1.0)
+  %d7 = call double @atan(double 0.0)
+  %d8 = call double @atan2(double 0.0, double 1.0)
+  %d9 = call double @pow(double 1.0, double 1.0)
+  %d10 = call double @exp(double 0.0)
+  %d11 = call double @log(double 1.0)
+  %d12 = call double @log2(double 1.0)
+  %d13 = call double @log10(double 1.0)
+  %d14 = call double @floor(double 1.0)
+  %d15 = call double @ceil(double 1.0)
+  %d16 = call double @trunc(double 1.0)
+  %d17 = call double @round(double 1.0)
+  %d18 = call double @fabs(double 1.0)
+  %d19 = call double @fmod(double 1.0, double 1.0)
+  %d20 = call double @copysign(double 1.0, double 1.0)
+
+  %t1 = call i64 @time(ptr null)
+  %t2 = call i64 @clock()
+  %t3 = call double @difftime(i64 %t1, i64 %t1)
+
+  %e1 = call ptr @__errno_location()
+
+  %p1 = call i64 @read(i32 0, ptr @buf, i64 0)
+  %p2 = call i64 @write(i32 1, ptr @buf, i64 0)
+  %p3 = call i32 @close(i32 -1)
+  %p4 = call i64 @lseek(i32 -1, i64 0, i32 0)
+  %p5 = call i32 @dup(i32 -1)
+  %p6 = call i32 @dup2(i32 -1, i32 -1)
+  %p7 = call i32 @pipe(ptr @buf)
+  %p8 = call i32 @getpid()
+  %p9 = call i64 @pread(i32 -1, ptr @buf, i64 0, i64 0)
+  %p10 = call i64 @pwrite(i32 -1, ptr @buf, i64 0, i64 0)
+  %p11 = call i64 @readv(i32 -1, ptr @iov, i32 1)
+  %p12 = call i64 @writev(i32 -1, ptr @iov, i32 1)
+  %p13 = call i32 @nanosleep(ptr @ts, ptr null)
+  call void @exit(i32 0)
+  call void @abort()
+  ret void
+}
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

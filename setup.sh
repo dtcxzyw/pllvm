@@ -3,6 +3,7 @@
 set -euo pipefail
 
 LLVM_VERSION="${LLVM_VERSION:-24}"
+LLVM_CHANNEL="${LLVM_CHANNEL:-nightly}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
@@ -38,7 +39,12 @@ log "Installing base packages"
   apt-transport-https gnupg lsb-release xz-utils \
   libzstd-dev
 
-log "Configuring apt.llvm.org for LLVM ${LLVM_VERSION}"
+case "$LLVM_CHANNEL" in
+  nightly|release) ;;
+  *) die "LLVM_CHANNEL must be nightly or release, got '${LLVM_CHANNEL}'" ;;
+esac
+
+log "Configuring apt.llvm.org for LLVM ${LLVM_VERSION} (${LLVM_CHANNEL})"
 KEYRING=/etc/apt/keyrings/apt.llvm.org.asc
 "${SUDO[@]}" install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
@@ -48,7 +54,11 @@ curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
 # development/nightly branch. Versioned packages such as llvm-24/clang-24 from
 # that repository are the nightly snapshots; the unversioned meta packages can
 # point at a stable release, so install the versioned packages explicitly.
-REPO="llvm-toolchain-${CODENAME}"
+if [ "$LLVM_CHANNEL" = "release" ]; then
+  REPO="llvm-toolchain-${CODENAME}-${LLVM_VERSION}"
+else
+  REPO="llvm-toolchain-${CODENAME}"
+fi
 SOURCE_LINE="deb [signed-by=${KEYRING}] http://apt.llvm.org/${CODENAME}/ ${REPO} main"
 SOURCE_FILE=/etc/apt/sources.list.d/apt.llvm.org.list
 if [ ! -f "$SOURCE_FILE" ] || [ "$(cat "$SOURCE_FILE")" != "$SOURCE_LINE" ]; then
@@ -56,7 +66,7 @@ if [ ! -f "$SOURCE_FILE" ] || [ "$(cat "$SOURCE_FILE")" != "$SOURCE_LINE" ]; the
 fi
 "${SUDO[@]}" apt-get update
 
-log "Installing LLVM/clang nightly ${LLVM_VERSION} packages"
+log "Installing LLVM/clang ${LLVM_CHANNEL} ${LLVM_VERSION} packages"
 "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   "llvm-${LLVM_VERSION}" \
   "llvm-${LLVM_VERSION}-dev" \
@@ -77,10 +87,12 @@ LLVM_BIN="/usr/lib/llvm-${LLVM_VERSION}/bin"
 "$LLVM_BIN/llvm-config" --version | grep -q "^${LLVM_VERSION}\\." \
   || die "installed LLVM is not version ${LLVM_VERSION}"
 LLVM_PACKAGE_VERSION="$(dpkg-query -W -f='${Version}' "llvm-${LLVM_VERSION}")"
-case "$LLVM_PACKAGE_VERSION" in
-  *++*) ;;
-  *) die "llvm-${LLVM_VERSION} is not a nightly package: ${LLVM_PACKAGE_VERSION}" ;;
-esac
+if [ "$LLVM_CHANNEL" = "nightly" ]; then
+  case "$LLVM_PACKAGE_VERSION" in
+    *++*) ;;
+    *) die "llvm-${LLVM_VERSION} is not a nightly package: ${LLVM_PACKAGE_VERSION}" ;;
+  esac
+fi
 [ -f "/usr/lib/llvm-${LLVM_VERSION}/lib/cmake/mlir/MLIRConfig.cmake" ] \
   || die "MLIR CMake config not found (needed by ClangIR)"
 
