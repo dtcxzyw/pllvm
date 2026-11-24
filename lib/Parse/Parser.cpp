@@ -14,9 +14,13 @@ namespace {
 
 class TokenCursor {
 public:
-  explicit TokenCursor(const TokenizedBuffer &tokens) : Tokens(&tokens) {
-    if (!tokens.empty())
-      Current = TokenIndex(0);
+  explicit TokenCursor(const TokenizedBuffer &tokens,
+                       TokenIndex start = TokenIndex(0))
+      : Tokens(&tokens), Current(start) {
+    if (tokens.empty())
+      return;
+    if (Current.getRawEncoding() >= tokens.size())
+      Current = TokenIndex(static_cast<uint32_t>(tokens.size() - 1));
   }
 
   TokenIndex getIndex() const { return Current; }
@@ -189,8 +193,7 @@ void ParserImpl::skipToNextItem() {
 
 TokenIndex ParserImpl::findMatching(TokenKind open, TokenKind close,
                                     TokenIndex start) const {
-  TokenCursor cursor(Tokens);
-  cursor.advanceTo(start);
+  TokenCursor cursor(Tokens, start);
   if (!cursor.at(open))
     return start;
   unsigned depth = 0;
@@ -207,16 +210,14 @@ TokenIndex ParserImpl::findMatching(TokenKind open, TokenKind close,
 }
 
 TokenIndex ParserImpl::findFirstOf(TokenKind kind, TokenIndex start) const {
-  TokenCursor cursor(Tokens);
-  cursor.advanceTo(start);
+  TokenCursor cursor(Tokens, start);
   while (!cursor.isAtEnd() && !cursor.at(kind))
     cursor.advance();
   return cursor.getIndex();
 }
 
 TokenIndex ParserImpl::findEndOfLine(TokenIndex start, bool trackAngles) const {
-  TokenCursor cursor(Tokens);
-  cursor.advanceTo(start);
+  TokenCursor cursor(Tokens, start);
   uint32_t startLine = lineOf(start);
   unsigned depth = 0;
   TokenIndex last = start;
@@ -324,8 +325,7 @@ bool ParserImpl::isTypeKeywordToken(TokenIndex index) const {
 void ParserImpl::parseFunctionHeaderNodes(TokenIndex start,
                                           TokenIndex nameIndex,
                                           TokenIndex headerEnd) {
-  TokenCursor header(Tokens);
-  header.advanceTo(TokenIndex(start.getRawEncoding() + 1));
+  TokenCursor header(Tokens, TokenIndex(start.getRawEncoding() + 1));
   while (!header.isAtEnd() && header.getIndex() < nameIndex &&
          !isTypeKeywordToken(header.getIndex()))
     header.advance();
@@ -356,8 +356,7 @@ void ParserImpl::parseFunctionHeaderNodes(TokenIndex start,
     TokenIndex paramStart = Cursor.getIndex();
     unsigned depth = 0;
     TokenIndex paramEnd = paramStart;
-    TokenCursor scan(Tokens);
-    scan.advanceTo(paramStart);
+    TokenCursor scan(Tokens, paramStart);
     while (!scan.isAtEnd()) {
       TokenKind kind = scan.peek().Kind;
       if (depth == 0 && (kind == TokenKind::Comma || kind == TokenKind::RParen))
@@ -396,8 +395,7 @@ void ParserImpl::parseFunctionHeaderNodes(TokenIndex start,
 
 void ParserImpl::parseInstructionTypes(TokenIndex start, TokenIndex end) {
   LastTypeRanges.clear();
-  TokenCursor scan(Tokens);
-  scan.advanceTo(start);
+  TokenCursor scan(Tokens, start);
   while (!scan.isAtEnd() &&
          scan.getIndex().getRawEncoding() <= end.getRawEncoding()) {
     TokenKind kind = scan.peek().Kind;
@@ -437,8 +435,7 @@ void ParserImpl::parseInstructionTypes(TokenIndex start, TokenIndex end) {
 
 void ParserImpl::parseAttributeRange(TokenIndex start, TokenIndex end,
                                      bool skipLead) {
-  TokenCursor scan(Tokens);
-  scan.advanceTo(start);
+  TokenCursor scan(Tokens, start);
   bool sawOpcode = false;
   TokenIndex firstAttribute;
   TokenIndex lastAttribute;
@@ -527,8 +524,7 @@ void ParserImpl::parseAttributeRange(TokenIndex start, TokenIndex end,
 }
 
 void ParserImpl::parseInstructionOperands(TokenIndex start, TokenIndex end) {
-  TokenCursor scan(Tokens);
-  scan.advanceTo(start);
+  TokenCursor scan(Tokens, start);
   bool sawOpcode = false;
   TokenIndex firstOperand;
   TokenIndex lastOperand;
@@ -1218,8 +1214,7 @@ void ParserImpl::parseDeclaration(bool isDefinition) {
   uint32_t blockFirstChild = firstChild;
   bool inBlock = false;
 
-  TokenCursor body(Tokens);
-  body.advanceTo(blockStart);
+  TokenCursor body(Tokens, blockStart);
   TokenIndex pendingAttributes;
   while (!body.isAtEnd() && body.getIndex() < bodyEnd) {
     if (const MacroInsertion *insertion = insertionAt(body.getIndex());
