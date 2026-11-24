@@ -19,13 +19,13 @@ jobs:
       - name: Build and test
         run: |
           cmake --preset dev -DPLLVM_PREVIOUS_LLVM_DIR=/usr/lib/llvm-23
-          cmake --build --preset dev
-          ctest --preset dev
-          cmake --build --preset dev --target check-pllvm
+          cmake --build --preset dev --parallel "$(nproc)"
+          ctest --preset dev -j "$(nproc)"
+          cmake --build --preset dev --target check-pllvm --parallel "$(nproc)"
       - name: Fuzz smoke
         run: |
           cmake -S . -B build/fuzz -G Ninja             -DCMAKE_BUILD_TYPE=Debug             -DCMAKE_CXX_COMPILER=clang++             -DCMAKE_C_COMPILER=clang             -DPLLVM_ENABLE_FUZZERS=ON
-          cmake --build build/fuzz --target FuzzLexer FuzzParser FuzzSema FuzzBuilder
+          cmake --build build/fuzz --parallel "$(nproc)" --target FuzzLexer FuzzParser FuzzSema FuzzBuilder
           for fuzzer in FuzzLexer FuzzParser FuzzSema FuzzBuilder; do
             ./build/fuzz/bin/$fuzzer -runs=2000
           done
@@ -45,6 +45,6 @@ jobs:
       - name: Build and test
         run: |
           cmake --preset dev -DPLLVM_CHANNEL=release
-          cmake --build --preset dev
-          ctest --preset dev
-          cmake --build --preset dev --target check-pllvm
+          cmake --build --preset dev --parallel "$(nproc)"
+          ctest --preset dev -j "$(nproc)"
+          cmake --build --preset dev --target check-pllvm --parallel "$(nproc)"

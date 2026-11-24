@@ -36,30 +36,30 @@ jobs:
       - name: Build and test (dev)
         run: |
           cmake --preset dev
-          cmake --build --preset dev
-          ctest --preset dev
-          cmake --build --preset dev --target check-pllvm
+          cmake --build --preset dev --parallel "$(nproc)"
+          ctest --preset dev -j "$(nproc)"
+          cmake --build --preset dev --target check-pllvm --parallel "$(nproc)"
 
       - name: Build and test (release)
         run: |
           cmake --preset release
-          cmake --build --preset release
-          ctest --preset release
-          cmake --build --preset release --target check-pllvm
+          cmake --build --preset release --parallel "$(nproc)"
+          ctest --preset release -j "$(nproc)"
+          cmake --build --preset release --target check-pllvm --parallel "$(nproc)"
 
       - name: Build and test (ASan)
         run: |
           cmake --preset asan
-          cmake --build --preset asan
-          ctest --preset asan
-          cmake --build --preset asan --target check-pllvm
+          cmake --build --preset asan --parallel "$(nproc)"
+          ctest --preset asan -j "$(nproc)"
+          cmake --build --preset asan --target check-pllvm --parallel "$(nproc)"
 
       - name: Build and test (UBSan)
         run: |
           cmake --preset ubsan
-          cmake --build --preset ubsan
-          ctest --preset ubsan
-          cmake --build --preset ubsan --target check-pllvm
+          cmake --build --preset ubsan --parallel "$(nproc)"
+          ctest --preset ubsan -j "$(nproc)"
+          cmake --build --preset ubsan --target check-pllvm --parallel "$(nproc)"
 
   differential:
     runs-on: ubuntu-26.04
@@ -76,11 +76,11 @@ jobs:
       - name: Build
         run: |
           cmake --preset dev -DPLLVM_PREVIOUS_LLVM_DIR=/usr/lib/llvm-23
-          cmake --build --preset dev
+          cmake --build --preset dev --parallel "$(nproc)"
 
       - name: LLVM differential corpus
         run: |
-          uv run lit -v \
+          uv run lit -v --workers "$(nproc)" \
             build/dev/test/Driver/llvm-differential.test \
             build/dev/test/Driver/llvm-differential-corpus.test
 
@@ -106,11 +106,11 @@ jobs:
       - name: Build
         run: |
           cmake --preset dev
-          cmake --build --preset dev
+          cmake --build --preset dev --parallel "$(nproc)"
 
       - name: Cross-target tests
         run: |
-          cmake --build --preset dev --target check-pllvm
+          cmake --build --preset dev --target check-pllvm --parallel "$(nproc)"
 
   package:
     runs-on: ubuntu-26.04
@@ -127,14 +127,14 @@ jobs:
       - name: Build
         run: |
           cmake --preset dev
-          cmake --build --preset dev
+          cmake --build --preset dev --parallel "$(nproc)"
 
       - name: Package workflow
         run: |
           work=$(mktemp -d)
           pllvm="$PWD/build/dev/bin/pllvm"
           "$pllvm" new "$work/hello" --bin
-          (cd "$work/hello" && "$pllvm" build)
+          (cd "$work/hello" && "$pllvm" build -j "$(nproc)")
           "$work/hello/build/dev/hello" > "$work/hello.out"
           grep -q "hello, world" "$work/hello.out"
           (cd "$work/hello" && "$pllvm" vendor --offline || true)
@@ -156,7 +156,7 @@ jobs:
           cmake -S . -B build/fuzz -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DPLLVM_ENABLE_FUZZERS=ON
-          cmake --build build/fuzz --target FuzzLexer FuzzParser FuzzSema \
+          cmake --build build/fuzz --parallel "$(nproc)" --target FuzzLexer FuzzParser FuzzSema \
             FuzzBuilder FuzzMacros FuzzTemplates FuzzCImport FuzzCodeGen
       - name: Short fuzz run
         run: |
