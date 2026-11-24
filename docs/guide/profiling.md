@@ -23,6 +23,7 @@ use pass. The flags are passed through to clang and LLVM.
 
 ```sh
 pllvm build --profile pgo-generate
+# build.json records the resolved pgo-output directory
 # run the built binary on a representative workload
 pllvm pgo merge pgo/*.profraw -o pgo/default.profdata
 pllvm build --profile pgo-use

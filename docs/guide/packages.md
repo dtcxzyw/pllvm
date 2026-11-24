@@ -127,6 +127,9 @@ PGO profiles add `pgo`, `pgo-kind`, `pgo-profile`, and `pgo-output`; see
 `pllvm build --profile fast` selects a profile; `--release` is shorthand for
 `--profile release`. The profile is part of the build cache key, and
 dependencies build with the same profile and target as the requested package.
+Within a package, modules are precompiled in import order and in parallel;
+dependencies contribute their interfaces and built library objects rather than
+being recompiled.
 
 ## Build pipeline
 
@@ -148,7 +151,8 @@ parallel after their imports' interfaces exist.
 ## Custom builds
 
 `[build].script` names a Python 3.11+ file that exports `build(ctx)`. Without
-the file, the default compile-and-link build runs.
+the file, the default compile-and-link build runs. `ctx.default_build()` runs
+the manifest build at the call site with the cfgs and flags set so far.
 
 ```python
 def build(ctx):

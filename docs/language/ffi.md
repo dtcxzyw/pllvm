@@ -85,7 +85,10 @@ Access uses the same qualification as modules: `@name.func`, `%name.Type`,
 The namespace exposes function and global declarations with exact C names,
 typedefs, structs, unions, enums, target-width integer types, and simple
 object-like integer, character, and string macros. Struct layout, padding,
-alignment, unions, and bitfields come from clang's record layout. Declarations
+alignment, unions, and bitfields come from clang's record layout. Ordinary and
+packed structs keep named fields; unions, bitfields, and irregular packed
+records use a storage layout whose first field is a byte array and whose
+alignment is restored by a zero-length integer array. Declarations
 are lowered with clang's target ABI information, so `sret`, `byval`, `signext`,
 `zeroext`, alignment, and varargs match the C header. Calls to imported
 functions apply the imported extension attributes. Function-like macros and

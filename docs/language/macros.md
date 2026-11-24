@@ -160,8 +160,10 @@ macros see a checked module and mutate it through the builder.
 Builder operations are declared as `@pllvm.*` external functions and are
 available only during compile-time execution. Handles cross the JIT boundary as
 opaque pointers. Strings are passed as pointer plus length; arrays as pointer
-plus count. Operations that can fail return `i1` and report a diagnostic through
-`@pllvm.error`; structural errors are caught by `@pllvm.verify_module`.
+plus count. Operations that can fail return an `i32` status; creators return a
+handle or `0`. Failed operations store a message retrievable with
+`@pllvm.last_error`, and `@pllvm.error` aborts with an explicit message.
+Structural errors are caught by `@pllvm.verify_module`.
 
 A failed meta execution fails the compilation. There is no silent fallback, and
 the compiler verifies every generated module before code generation.

@@ -63,7 +63,8 @@ Procedural macros call builder intrinsics and construct IR objects directly:
 proc_macro define void @gen_add(type $ty, symbol $name) {
 entry:
   $m = call module @pllvm.current_module()
-  $f = call function @pllvm.function($m, $name, $ty)
+  $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
+  $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
   $a = call value @pllvm.param($bb, $ty)
   $b = call value @pllvm.param($bb, $ty)
