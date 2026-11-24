@@ -312,10 +312,13 @@ semir::TypeId CImporter::Impl::convertCType(CXType type) {
     llvm::Triple triple(Options.TargetTriple.empty()
                             ? llvm::sys::getDefaultTargetTriple()
                             : Options.TargetTriple);
-    if (triple.isX86())
-      return Module.Types.addFloat(semir::FloatKind::X86_FP80);
+    long long size = clang_Type_getSizeOf(type);
+    if (size == 8)
+      return Module.Types.addFloat(semir::FloatKind::Double);
     if (triple.isPPC())
       return Module.Types.addFloat(semir::FloatKind::PPC_FP128);
+    if (triple.isX86())
+      return Module.Types.addFloat(semir::FloatKind::X86_FP80);
     return Module.Types.addFloat(semir::FloatKind::FP128);
   }
   case CXType_Pointer:

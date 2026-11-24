@@ -15,5 +15,6 @@ struct floats {
   float d;
 };
 struct pair make_pair(struct pair p);
+long double ld_identity(long double value);
 struct triple make_triple(struct triple t);
 struct floats make_floats(struct floats f);

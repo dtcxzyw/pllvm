@@ -16,6 +16,7 @@
 ; I386: declare void @make_pair(ptr {{.*}}, i32, i32)
 ; I386: declare void @make_triple(ptr {{.*}}, ptr {{.*}})
 ; WIN64: declare i64 @make_pair(i64)
+; WIN64: declare double @ld_identity(double)
 ; WIN64: declare void @make_triple(ptr {{.*}}, ptr {{.*}})
 ; ARM: declare void @make_pair(ptr {{.*}}, i32, i32)
 ; ARM: declare i32 @make_triple(i32)
