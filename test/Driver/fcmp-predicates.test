@@ -1,0 +1,32 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+define i32 @compare(double %x, double %y) {
+entry:
+  %u1 = fcmp ult double %x, %y
+  %u2 = fcmp ule double %x, %y
+  %u3 = fcmp ugt double %x, %y
+  %u4 = fcmp uge double %x, %y
+  %o1 = fcmp olt double %x, %y
+  %o2 = fcmp ole double %x, %y
+  %o3 = fcmp ogt double %x, %y
+  %o4 = fcmp oge double %x, %y
+  %a = and i1 %u1, %u2
+  %b = and i1 %u3, %u4
+  %c = and i1 %o1, %o2
+  %d = and i1 %o3, %o4
+  %e = and i1 %a, %b
+  %f = and i1 %c, %d
+  %g = and i1 %e, %f
+  %r = select i1 %g, i32 0, i32 1
+  ret i32 %r
+}
+
+; CHECK-DAG: fcmp ult double
+; CHECK-DAG: fcmp ule double
+; CHECK-DAG: fcmp ugt double
+; CHECK-DAG: fcmp uge double
+; CHECK-DAG: fcmp olt double
+; CHECK-DAG: fcmp ole double
+; CHECK-DAG: fcmp ogt double
+; CHECK-DAG: fcmp oge double

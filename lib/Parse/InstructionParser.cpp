@@ -331,7 +331,42 @@ static semir::ValueId makeConstantValue(semir::Module &module,
                            constant.getRawEncoding());
 }
 
-static unsigned getPredicate(llvm::StringRef name) {
+static unsigned getPredicate(llvm::StringRef name, bool isFloat) {
+  if (isFloat) {
+    if (name == "false")
+      return 10;
+    if (name == "oeq")
+      return 11;
+    if (name == "ogt")
+      return 12;
+    if (name == "oge")
+      return 13;
+    if (name == "olt")
+      return 14;
+    if (name == "ole")
+      return 15;
+    if (name == "one")
+      return 16;
+    if (name == "ord")
+      return 17;
+    if (name == "ueq")
+      return 18;
+    if (name == "ugt")
+      return 19;
+    if (name == "uge")
+      return 20;
+    if (name == "ult")
+      return 21;
+    if (name == "ule")
+      return 22;
+    if (name == "une")
+      return 23;
+    if (name == "uno")
+      return 24;
+    if (name == "true")
+      return 25;
+    return 0;
+  }
   if (name == "eq")
     return 0;
   if (name == "ne")
@@ -352,30 +387,6 @@ static unsigned getPredicate(llvm::StringRef name) {
     return 8;
   if (name == "sle")
     return 9;
-  if (name == "false")
-    return 10;
-  if (name == "oeq")
-    return 11;
-  if (name == "ogt")
-    return 12;
-  if (name == "oge")
-    return 13;
-  if (name == "olt")
-    return 14;
-  if (name == "ole")
-    return 15;
-  if (name == "one")
-    return 16;
-  if (name == "ord")
-    return 17;
-  if (name == "ueq")
-    return 18;
-  if (name == "une")
-    return 23;
-  if (name == "uno")
-    return 24;
-  if (name == "true")
-    return 25;
   return 0;
 }
 
@@ -1094,7 +1105,8 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     InstructionEmission &inst =
         add(opcodeName == "icmp" ? semir::Opcode::ICmp : semir::Opcode::FCmp,
             resultType, {lhs, rhs}, flags);
-    inst.Predicate = static_cast<uint16_t>(getPredicate(predicateName));
+    inst.Predicate = static_cast<uint16_t>(
+        getPredicate(predicateName, opcodeName == "fcmp"));
     return;
   }
 

@@ -1007,6 +1007,14 @@ unsigned Lowering::getPredicate(semir::Opcode opcode,
       return llvm::CmpInst::FCMP_ORD;
     case 18:
       return llvm::CmpInst::FCMP_UEQ;
+    case 19:
+      return llvm::CmpInst::FCMP_UGT;
+    case 20:
+      return llvm::CmpInst::FCMP_UGE;
+    case 21:
+      return llvm::CmpInst::FCMP_ULT;
+    case 22:
+      return llvm::CmpInst::FCMP_ULE;
     case 23:
       return llvm::CmpInst::FCMP_UNE;
     case 24:

@@ -1,0 +1,25 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+@nan = global double +qnan
+
+define i32 @main() {
+entry:
+  %u1 = fcmp ult double 1.0, +qnan
+  %u2 = fcmp ule double +qnan, 1.0
+  %u3 = fcmp ugt double 1.0, +qnan
+  %u4 = fcmp uge double +qnan, 1.0
+  %o1 = fcmp olt double 1.0, 2.0
+  %o2 = fcmp ole double 1.0, 1.0
+  %o3 = fcmp ogt double 2.0, 1.0
+  %o4 = fcmp oge double 1.0, 1.0
+  %a = and i1 %u1, %u2
+  %b = and i1 %u3, %u4
+  %c = and i1 %o1, %o2
+  %d = and i1 %o3, %o4
+  %e = and i1 %a, %b
+  %f = and i1 %c, %d
+  %g = and i1 %e, %f
+  %bad = select i1 %g, i32 0, i32 1
+  ret i32 %bad
+}

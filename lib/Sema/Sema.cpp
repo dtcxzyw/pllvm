@@ -535,7 +535,7 @@ const llvm::fltSemantics &getFloatSemantics(semir::FloatKind kind) {
 
 } // namespace
 
-unsigned getPredicate(llvm::StringRef name);
+unsigned getPredicate(llvm::StringRef name, bool isFloat);
 
 struct Sema::Impl : codegen::CImportHooks,
                     meta::InterpreterHost,
@@ -8975,7 +8975,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
     if (args[1].ValueKind == ProcValue::Kind::Integer)
       predicate = static_cast<uint16_t>(procInt(args[1]));
     else
-      predicate = static_cast<uint16_t>(getPredicate(args[1].Text));
+      predicate = static_cast<uint16_t>(
+          getPredicate(args[1].Text, callee == "@pllvm.fcmp"));
     semir::TypeId operandType = Module.Types.addInteger(64);
     if (args.size() > 3 && args[3].ValueKind == ProcValue::Kind::Value)
       operandType = Module.Values.get(valueArg(3)).Type;
@@ -14366,7 +14367,42 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
 }
 
 // The predicate names are used by lowering; keep them in one place.
-unsigned getPredicate(llvm::StringRef name) {
+unsigned getPredicate(llvm::StringRef name, bool isFloat) {
+  if (isFloat) {
+    if (name == "false")
+      return 10;
+    if (name == "oeq")
+      return 11;
+    if (name == "ogt")
+      return 12;
+    if (name == "oge")
+      return 13;
+    if (name == "olt")
+      return 14;
+    if (name == "ole")
+      return 15;
+    if (name == "one")
+      return 16;
+    if (name == "ord")
+      return 17;
+    if (name == "ueq")
+      return 18;
+    if (name == "ugt")
+      return 19;
+    if (name == "uge")
+      return 20;
+    if (name == "ult")
+      return 21;
+    if (name == "ule")
+      return 22;
+    if (name == "une")
+      return 23;
+    if (name == "uno")
+      return 24;
+    if (name == "true")
+      return 25;
+    return 0;
+  }
   switch (name.size()) {
   default:
     break;
@@ -14391,30 +14427,6 @@ unsigned getPredicate(llvm::StringRef name) {
     return 8;
   if (name == "sle")
     return 9;
-  if (name == "false")
-    return 10;
-  if (name == "oeq")
-    return 11;
-  if (name == "ogt")
-    return 12;
-  if (name == "oge")
-    return 13;
-  if (name == "olt")
-    return 14;
-  if (name == "ole")
-    return 15;
-  if (name == "one")
-    return 16;
-  if (name == "ord")
-    return 17;
-  if (name == "ueq")
-    return 18;
-  if (name == "une")
-    return 23;
-  if (name == "uno")
-    return 24;
-  if (name == "true")
-    return 25;
   return 0;
 }
 
