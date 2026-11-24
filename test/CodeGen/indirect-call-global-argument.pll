@@ -1,0 +1,13 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; CHECK: call i32 %f(ptr @.str)
+
+@.str = private unnamed_addr constant [2 x i8] c"x\00"
+
+define i32 @call_through(ptr %f) {
+entry:
+  %r = call i32 %f(ptr @.str)
+  ret i32 %r
+}

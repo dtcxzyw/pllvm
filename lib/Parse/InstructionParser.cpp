@@ -1414,6 +1414,7 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     }
     semir::TypeId returnType = parseInstructionType(cursor);
     llvm::SmallVector<semir::ValueId, 0> operands;
+    llvm::SmallVector<semir::TypeId, 0> argumentTypes;
     llvm::SmallVector<llvm::SmallVector<semir::AttributeId, 0>, 0>
         argumentAttributes;
     llvm::SmallVector<llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0>,
@@ -1688,6 +1689,7 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
         llvm::SmallVector<semir::AttributeId, 0> attributes;
         llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> attributeRanges;
         parseCallAttributes(attributes, &attributeRanges);
+        argumentTypes.push_back(argumentType);
         operands.push_back(parseInstructionValue(argumentType, cursor));
         argumentAttributes.push_back(std::move(attributes));
         argumentAttributeRanges.push_back(std::move(attributeRanges));
@@ -1702,8 +1704,11 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
         parameterTypes.append(explicitParamTypes.begin(),
                               explicitParamTypes.end());
       } else {
-        for (size_t i = 1; i < operands.size(); ++i)
-          parameterTypes.push_back(Context.Module.Values.get(operands[i]).Type);
+        // The callee is an indirect value, so its function type comes from
+        // the argument types written in the instruction.  Do not derive them
+        // from the values: a global object operand has pointer type in LLVM
+        // IR even when its definition is an array or struct.
+        parameterTypes.append(argumentTypes.begin(), argumentTypes.end());
       }
       calleeType = Context.Module.Types.addFunction(returnType, parameterTypes,
                                                     explicitVarArg);
