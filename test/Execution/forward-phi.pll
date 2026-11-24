@@ -1,0 +1,19 @@
+; RUN: %pllvm %s -o %t
+; RUN: sh -c '%t; test $? -eq 5'
+
+define i32 @forward_phi(i32 %v) {
+entry:
+  br label %right
+merge:
+  %x = phi i32 [ %y, %right ]
+  ret i32 %x
+right:
+  %y = add i32 %v, 1
+  br label %merge
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @forward_phi(i32 4)
+  ret i32 %r
+}

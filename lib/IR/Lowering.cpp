@@ -170,6 +170,14 @@ private:
   llvm::DenseSet<uint32_t> MetadataInProgress;
   llvm::SmallVector<llvm::Metadata *, 0> DebugNodes;
   llvm::DenseMap<uint32_t, llvm::InlineAsm *> InlineAsms;
+  llvm::DenseMap<uint32_t, llvm::SmallVector<semir::ValueId, 2>>
+      InstructionResultValues;
+  struct PendingPhiValue {
+    llvm::PHINode *Phi;
+    unsigned Index;
+    semir::ValueId Value;
+  };
+  llvm::SmallVector<PendingPhiValue, 0> PendingPhiValues;
 };
 
 static bool hasModuleFlag(llvm::Module &module, llvm::StringRef key) {
@@ -1713,8 +1721,20 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId instId,
     return builder.CreateAddrSpaceCast(values[0], type);
   case semir::Opcode::Phi: {
     llvm::PHINode *phi = builder.CreatePHI(type, values.size() / 2);
-    for (size_t i = 0; i + 1 < values.size(); i += 2)
-      phi->addIncoming(values[i], llvm::cast<llvm::BasicBlock>(values[i + 1]));
+    for (size_t i = 0; i + 1 < values.size(); i += 2) {
+      llvm::BasicBlock *incomingBlock =
+          llvm::cast<llvm::BasicBlock>(values[i + 1]);
+      if (!values[i]) {
+        // The incoming value is defined by a block that has not been lowered
+        // yet.  LLVM requires a real value here, so use undef and patch the
+        // edge after the whole function has been lowered.
+        unsigned incomingIndex = phi->getNumIncomingValues();
+        phi->addIncoming(llvm::UndefValue::get(type), incomingBlock);
+        PendingPhiValues.push_back({phi, incomingIndex, operands[i]});
+      } else {
+        phi->addIncoming(values[i], incomingBlock);
+      }
+    }
     return phi;
   }
   case semir::Opcode::Select:
@@ -1920,17 +1940,12 @@ void Lowering::lowerBlock(semir::Function &function, semir::BlockId blockId,
     }
     if (value && inst.Type.isValid() &&
         Sem.Types.get(inst.Type).Kind != semir::TypeKind::Void) {
-      Values.resize(Sem.Values.size(), nullptr);
-      // The instruction result value is appended after operands; find it by
-      // scanning the value store once and matching the instruction index.
-      for (size_t i = 0; i != Sem.Values.size(); ++i) {
-        const semir::Value &candidate = Sem.Values.get(semir::ValueId(i));
-        if (candidate.Kind == semir::ValueKind::Instruction &&
-            candidate.Data == instId.getRawEncoding()) {
-          Values[i] = value;
-          break;
-        }
-      }
+      // Both the result value and any resolved forward-reference placeholders
+      // point at this instruction, so update every alias.
+      auto resultIt = InstructionResultValues.find(instId.getRawEncoding());
+      if (resultIt != InstructionResultValues.end())
+        for (semir::ValueId result : resultIt->second)
+          Values[result.getRawEncoding()] = value;
     }
   }
   (void)function;
@@ -2030,6 +2045,7 @@ void Lowering::lowerFunction(semir::FunctionId id) {
     Subprograms[llvmFn] = Subprogram;
   }
 
+  PendingPhiValues.clear();
   Blocks.resize(Sem.Blocks.size(), nullptr);
   for (semir::BlockId blockId : function.Blocks) {
     semir::Block &block = Sem.Blocks.get(blockId);
@@ -2047,6 +2063,13 @@ void Lowering::lowerFunction(semir::FunctionId id) {
   }
   for (semir::BlockId blockId : function.Blocks)
     lowerBlock(function, blockId, llvmFn);
+  for (const PendingPhiValue &pending : PendingPhiValues) {
+    llvm::Value *incoming = getValue(pending.Value);
+    if (!incoming)
+      incoming = llvm::UndefValue::get(pending.Phi->getType());
+    pending.Phi->setIncomingValue(pending.Index, incoming);
+  }
+  PendingPhiValues.clear();
 }
 
 llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
@@ -2062,6 +2085,11 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
   Types.resize(Sem.Types.size(), nullptr);
   Values.resize(Sem.Values.size(), nullptr);
   Constants.resize(Sem.Constants.size(), nullptr);
+  for (size_t i = 0; i != Sem.Values.size(); ++i) {
+    const semir::Value &value = Sem.Values.get(semir::ValueId(i));
+    if (value.Kind == semir::ValueKind::Instruction)
+      InstructionResultValues[value.Data].push_back(semir::ValueId(i));
+  }
   for (size_t i = 0; i != Sem.Types.size(); ++i)
     (void)getType(semir::TypeId(static_cast<uint32_t>(i)));
   if (PendingError)

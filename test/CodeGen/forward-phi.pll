@@ -1,0 +1,25 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; A phi may use a value defined by a block that appears later in the
+; textual function body.
+; CHECK: phi i32 [ %{{[0-9]+}}, %right ]
+; CHECK: add i32 %v, 1
+
+define i32 @forward_phi(i32 %v) {
+entry:
+  br label %right
+merge:
+  %x = phi i32 [ %y, %right ]
+  ret i32 %x
+right:
+  %y = add i32 %v, 1
+  br label %merge
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @forward_phi(i32 4)
+  ret i32 %r
+}

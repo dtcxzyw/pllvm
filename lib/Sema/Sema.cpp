@@ -886,8 +886,11 @@ struct Sema::Impl : codegen::CImportHooks,
         Module.Types.get(emission.Type).Kind != semir::TypeKind::Void) {
       semir::ValueId value = Module.Values.add(
           semir::ValueKind::Instruction, emission.Type, inst.getRawEncoding());
-      if (!emission.ResultName.empty())
+      if (!emission.ResultName.empty()) {
         NamedValues[emission.ResultName] = value;
+        resolveDeferredLocal(Module.Blocks.get(emission.Block).Parent,
+                             emission.ResultName, value);
+      }
       return value;
     }
     if (!emission.ResultName.empty())
@@ -945,6 +948,17 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::StringSet<> UsedImportedSymbols;
   llvm::StringMap<semir::ValueId> NamedValues;
   llvm::StringMap<semir::BlockId> NamedBlocks;
+  struct DeferredLocalUse {
+    semir::ValueId Placeholder;
+    TokenIndex Location;
+  };
+  /// Phi operands may refer to values defined later in the textual function
+  /// body, as long as the definition dominates the incoming edge.  Keep one
+  /// placeholder per unresolved use, grouped by function and symbol.
+  llvm::DenseMap<uint32_t,
+                 llvm::StringMap<llvm::SmallVector<DeferredLocalUse, 2>>>
+      DeferredLocalUses;
+  semir::FunctionId CurrentFunction;
   llvm::StringMap<semir::ComdatId> Comdats;
   std::unique_ptr<codegen::CImporter> CImporterState;
   std::unique_ptr<meta::Interpreter> MetaInterpreter;
@@ -1305,6 +1319,10 @@ struct Sema::Impl : codegen::CImportHooks,
   semir::ValueId makeBlockValue(semir::BlockId block);
   semir::ValueId lookupValue(llvm::StringRef name, TokenIndex index,
                              semir::TypeId expected) override;
+  void resolveDeferredLocal(semir::FunctionId function, llvm::StringRef name,
+                            semir::ValueId definition);
+  void reportUnresolvedDeferredLocals();
+  std::string typeSpelling(semir::TypeId type) const;
   semir::ValueId lookupGlobal(llvm::StringRef name, TokenIndex index,
                               semir::TypeId expected);
   semir::FunctionId getOrCreateFunction(llvm::StringRef name);
@@ -2043,6 +2061,7 @@ void Sema::Impl::run() {
       error(DiagnosticID::err_expected_terminator, check.Node,
             {Module.Names.get(block.Name).str()});
   }
+  reportUnresolvedDeferredLocals();
   createCExportWrappers();
   resolveDeferredFunctions();
   if (RanProcMacro && !Diagnostics.hasErrors())
@@ -8762,6 +8781,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
     result.ValueKind = ProcValue::Kind::Value;
     result.ID = value.getRawEncoding();
     NamedValues[name] = value;
+    resolveDeferredLocal(functionId, name, value);
     return result;
   }
   auto blockArg = [&](size_t index) -> semir::BlockId {
@@ -12623,6 +12643,9 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &info) {
   NodeId item = info.Node;
   NamedValues.clear();
   NamedBlocks.clear();
+  semir::FunctionId savedFunction = CurrentFunction;
+  CurrentFunction = info.ID;
+  llvm::scope_exit restoreFunction([&] { CurrentFunction = savedFunction; });
   size_t savedConstScopes = LocalConstScopes.size();
   LocalConstScopes.push_back(ConstScope{});
   llvm::scope_exit restoreConstScopes(
@@ -13589,6 +13612,110 @@ semir::ValueId Sema::Impl::makeBlockValue(semir::BlockId block) {
                            block.getRawEncoding());
 }
 
+std::string Sema::Impl::typeSpelling(semir::TypeId type) const {
+  if (!type.isValid())
+    return "<invalid>";
+  const semir::Type &record = Module.Types.get(type);
+  auto element = [&](uint32_t raw) { return typeSpelling(semir::TypeId(raw)); };
+  switch (record.Kind) {
+  case semir::TypeKind::Void:
+    return "void";
+  case semir::TypeKind::Integer:
+  case semir::TypeKind::Byte:
+    return "i" + std::to_string(record.Data0);
+  case semir::TypeKind::Float: {
+    static constexpr const char *Names[] = {
+        "half", "bfloat", "float", "double", "x86_fp80", "fp128", "ppc_fp128"};
+    unsigned kind = record.Data0;
+    return kind < 7 ? Names[kind] : "float";
+  }
+  case semir::TypeKind::Pointer:
+    return "ptr";
+  case semir::TypeKind::Array:
+    return "[" + std::to_string(record.Data1) + " x " + element(record.Data0) +
+           "]";
+  case semir::TypeKind::Vector:
+    return "<" + std::to_string(record.Data1) + " x " + element(record.Data0) +
+           ">";
+  case semir::TypeKind::Struct: {
+    if ((record.Flags & 2) != 0)
+      return "opaque";
+    std::string text = (record.Flags & 1) != 0 ? "<{" : "{";
+    llvm::ArrayRef<semir::TypeId> fields =
+        Module.Types.getTypeList(record.Data0, record.Data1);
+    for (size_t i = 0; i != fields.size(); ++i) {
+      if (i != 0)
+        text += ", ";
+      text += typeSpelling(fields[i]);
+    }
+    text += (record.Flags & 1) != 0 ? "}>" : "}";
+    return text;
+  }
+  case semir::TypeKind::Function: {
+    std::string text = typeSpelling(semir::TypeId(record.Data0)) + " (";
+    llvm::ArrayRef<semir::TypeId> params =
+        Module.Types.getTypeList(record.Data1, record.Data2);
+    for (size_t i = 0; i != params.size(); ++i) {
+      if (i != 0)
+        text += ", ";
+      text += typeSpelling(params[i]);
+    }
+    if ((record.Flags & 1) != 0) {
+      if (!params.empty())
+        text += ", ";
+      text += "...";
+    }
+    text += ")";
+    return text;
+  }
+  case semir::TypeKind::Label:
+    return "label";
+  case semir::TypeKind::Token:
+    return "token";
+  case semir::TypeKind::Metadata:
+    return "metadata";
+  case semir::TypeKind::TargetExt:
+    return Module.Names.get(semir::NameId(record.Data0)).str();
+  case semir::TypeKind::X86AMX:
+    return "x86_amx";
+  }
+  return "<type>";
+}
+
+void Sema::Impl::resolveDeferredLocal(semir::FunctionId function,
+                                      llvm::StringRef name,
+                                      semir::ValueId definition) {
+  auto functionIt = DeferredLocalUses.find(function.getRawEncoding());
+  if (functionIt == DeferredLocalUses.end())
+    return;
+  auto useIt = functionIt->second.find(name);
+  if (useIt == functionIt->second.end())
+    return;
+  const semir::Value &defined = Module.Values.get(definition);
+  for (const DeferredLocalUse &use : useIt->second) {
+    semir::Value &placeholder = Module.Values.get(use.Placeholder);
+    if (!sameType(placeholder.Type, defined.Type)) {
+      error(DiagnosticID::err_type_mismatch, use.Location,
+            {typeSpelling(placeholder.Type), typeSpelling(defined.Type)});
+      continue;
+    }
+    placeholder.Kind = defined.Kind;
+    placeholder.Data = defined.Data;
+  }
+  functionIt->second.erase(useIt);
+  if (functionIt->second.empty())
+    DeferredLocalUses.erase(functionIt);
+}
+
+void Sema::Impl::reportUnresolvedDeferredLocals() {
+  for (auto &function : DeferredLocalUses)
+    for (auto &entry : function.second)
+      for (const DeferredLocalUse &use : entry.second)
+        error(DiagnosticID::err_unknown_symbol, use.Location,
+              {entry.getKey().str()});
+  DeferredLocalUses.clear();
+}
+
 semir::ValueId Sema::Impl::lookupValue(llvm::StringRef name, TokenIndex index,
                                        semir::TypeId expected) {
   auto it = NamedValues.find(name);
@@ -13597,13 +13724,22 @@ semir::ValueId Sema::Impl::lookupValue(llvm::StringRef name, TokenIndex index,
   auto blockIt = NamedBlocks.find(name);
   if (blockIt != NamedBlocks.end())
     return makeBlockValue(blockIt->second);
+  if (CurrentFunction.isValid() && expected.isValid()) {
+    // A phi value may be defined by a later block in the same function.
+    // Record the use and patch the placeholder when the definition appears.
+    semir::ValueId placeholder = makeConstantValue(
+        expected,
+        Module.Constants.addSimple(semir::ConstantKind::Undef, expected));
+    DeferredLocalUses[CurrentFunction.getRawEncoding()][name].push_back(
+        DeferredLocalUse{placeholder, index});
+    return placeholder;
+  }
   if (CImporterState && CImporterState->isSkippedMacro(name))
     error(DiagnosticID::err_c_abi, index,
           {"function-like C macro '" + name.str() +
            "' cannot be imported; write a wrapper function"});
   else
     error(DiagnosticID::err_unknown_symbol, index, {name.str()});
-  (void)expected;
   return makeConstantValue(expected, Module.Constants.addSimple(
                                          semir::ConstantKind::Undef, expected));
 }
