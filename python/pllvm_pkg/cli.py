@@ -1353,7 +1353,8 @@ def _build_package(args: argparse.Namespace, state: BuildState,
         if split_kind == "unpacked":
             flags.append("--split-dwarf")
         elif split_kind == "packed":
-            flags.append("-g")
+            if not debug and debug not in ("line-tables", "line-tables-only"):
+                flags.append("-gline-tables-only")
         elif split_kind != "off":
             raise SystemExit(
                 f"pllvm: profile '{profile}' has invalid split-debuginfo "
