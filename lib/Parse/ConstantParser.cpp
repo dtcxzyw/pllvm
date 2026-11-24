@@ -172,7 +172,10 @@ NodeId parseAggregate(ParseTree &tree, Cursor &cursor, unsigned depth) {
   }
   uint32_t firstChild = static_cast<uint32_t>(tree.size());
   while (!cursor.atEnd() && !cursor.at(closer)) {
-    if (isTypeStart(cursor) && cursor.peek().Kind == TokenKind::Identifier)
+    // Every element of a canonical LLVM aggregate is written as `type value`.
+    // The type can be an identifier (`i32`, `ptr`, `%T`) or an aggregate type
+    // (`[N x T]`, `<N x T>`, `{...}`); parse all of them before the value.
+    if (isTypeStart(cursor))
       (void)parseTypeAtom(tree, cursor);
     NodeId value = parseConstant(tree, cursor, depth + 1);
     if (!value.isValid())
