@@ -535,7 +535,7 @@ const llvm::fltSemantics &getFloatSemantics(semir::FloatKind kind) {
 
 } // namespace
 
-unsigned getPredicate(llvm::StringRef name, bool isFloat);
+std::optional<unsigned> getPredicate(llvm::StringRef name, bool isFloat);
 
 struct Sema::Impl : codegen::CImportHooks,
                     meta::InterpreterHost,
@@ -8971,12 +8971,26 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
             {"comparison expects a block, predicate, and operands"});
       return result;
     }
-    uint16_t predicate = 0;
-    if (args[1].ValueKind == ProcValue::Kind::Integer)
-      predicate = static_cast<uint16_t>(procInt(args[1]));
-    else
-      predicate = static_cast<uint16_t>(
-          getPredicate(args[1].Text, callee == "@pllvm.fcmp"));
+    bool floatPredicate = callee == "@pllvm.fcmp";
+    std::optional<unsigned> resolvedPredicate;
+    if (args[1].ValueKind == ProcValue::Kind::Integer) {
+      uint64_t raw = procInt(args[1]);
+      if ((floatPredicate && (raw < 10 || raw > 25)) ||
+          (!floatPredicate && raw > 9)) {
+        error(DiagnosticID::err_builder, location,
+              {"invalid comparison predicate encoding"});
+        return result;
+      }
+      resolvedPredicate = static_cast<unsigned>(raw);
+    } else {
+      resolvedPredicate = getPredicate(args[1].Text, floatPredicate);
+    }
+    if (!resolvedPredicate) {
+      error(DiagnosticID::err_invalid_instruction, location,
+            {"invalid comparison predicate '" + args[1].Text + "'"});
+      return result;
+    }
+    uint16_t predicate = static_cast<uint16_t>(*resolvedPredicate);
     semir::TypeId operandType = Module.Types.addInteger(64);
     if (args.size() > 3 && args[3].ValueKind == ProcValue::Kind::Value)
       operandType = Module.Values.get(valueArg(3)).Type;
@@ -14367,7 +14381,7 @@ void Sema::Impl::parseInstruction(NodeId node, const FunctionInfo &info,
 }
 
 // The predicate names are used by lowering; keep them in one place.
-unsigned getPredicate(llvm::StringRef name, bool isFloat) {
+std::optional<unsigned> getPredicate(llvm::StringRef name, bool isFloat) {
   if (isFloat) {
     if (name == "false")
       return 10;
@@ -14401,7 +14415,7 @@ unsigned getPredicate(llvm::StringRef name, bool isFloat) {
       return 24;
     if (name == "true")
       return 25;
-    return 0;
+    return std::nullopt;
   }
   switch (name.size()) {
   default:
@@ -14427,7 +14441,7 @@ unsigned getPredicate(llvm::StringRef name, bool isFloat) {
     return 8;
   if (name == "sle")
     return 9;
-  return 0;
+  return std::nullopt;
 }
 
 const Sema::Impl::TemplateDef *

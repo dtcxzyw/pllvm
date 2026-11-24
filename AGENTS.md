@@ -100,6 +100,10 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
   complexity.
 - Do not use exceptions or RTTI. Use `llvm_unreachable` for invariants and the
   diagnostic engine for user errors.
+- Handle every case of an internal enum or encoded value explicitly. An
+  unreachable or impossible state must be marked with `llvm_unreachable` or an
+  `assert`, never with a concrete fallback value. If the value comes from user
+  input, validate it and report a diagnostic instead of falling back.
 - Run `clang-format` and `clang-tidy`; warnings are errors in CI.
 
 ### Reference documentation

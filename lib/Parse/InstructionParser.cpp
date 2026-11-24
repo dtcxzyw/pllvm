@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace pllvm {
@@ -331,7 +332,8 @@ static semir::ValueId makeConstantValue(semir::Module &module,
                            constant.getRawEncoding());
 }
 
-static unsigned getPredicate(llvm::StringRef name, bool isFloat) {
+static std::optional<unsigned> getPredicate(llvm::StringRef name,
+                                            bool isFloat) {
   if (isFloat) {
     if (name == "false")
       return 10;
@@ -365,7 +367,7 @@ static unsigned getPredicate(llvm::StringRef name, bool isFloat) {
       return 24;
     if (name == "true")
       return 25;
-    return 0;
+    return std::nullopt;
   }
   if (name == "eq")
     return 0;
@@ -387,7 +389,7 @@ static unsigned getPredicate(llvm::StringRef name, bool isFloat) {
     return 8;
   if (name == "sle")
     return 9;
-  return 0;
+  return std::nullopt;
 }
 
 void InstructionParser::parse(NodeId node, semir::BlockId block) {
@@ -1095,6 +1097,7 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
       fastMath |= inlineFlags;
       hasFastMath = true;
     }
+    TokenIndex predicateToken = cursor.getIndex();
     std::string predicateName = cursor.spelling().str();
     cursor.advance();
     semir::TypeId operandType = parseInstructionType(cursor);
@@ -1102,11 +1105,17 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
     cursor.consume(TokenKind::Comma);
     semir::ValueId rhs = parseInstructionValue(operandType, cursor);
     semir::TypeId resultType = Context.Module.Types.addInteger(1);
+    auto predicate = getPredicate(predicateName, opcodeName == "fcmp");
+    if (!predicate) {
+      Context.Host.reportError(
+          DiagnosticID::err_invalid_instruction, predicateToken,
+          {std::string(opcodeName) + " predicate '" + predicateName + "'"});
+      return;
+    }
     InstructionEmission &inst =
         add(opcodeName == "icmp" ? semir::Opcode::ICmp : semir::Opcode::FCmp,
             resultType, {lhs, rhs}, flags);
-    inst.Predicate = static_cast<uint16_t>(
-        getPredicate(predicateName, opcodeName == "fcmp"));
+    inst.Predicate = static_cast<uint16_t>(*predicate);
     return;
   }
 

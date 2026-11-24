@@ -231,10 +231,30 @@ void applyInstructionFacts(llvm::Module &module, llvm::Instruction *inst,
 }
 
 llvm::CmpInst::Predicate decodeICmpPredicate(unsigned predicate) {
-  if (predicate < 10)
-    return static_cast<llvm::CmpInst::Predicate>(
-        static_cast<unsigned>(llvm::CmpInst::ICMP_EQ) + predicate);
-  return static_cast<llvm::CmpInst::Predicate>(predicate);
+  switch (predicate) {
+  case 0:
+    return llvm::CmpInst::ICMP_EQ;
+  case 1:
+    return llvm::CmpInst::ICMP_NE;
+  case 2:
+    return llvm::CmpInst::ICMP_UGT;
+  case 3:
+    return llvm::CmpInst::ICMP_UGE;
+  case 4:
+    return llvm::CmpInst::ICMP_ULT;
+  case 5:
+    return llvm::CmpInst::ICMP_ULE;
+  case 6:
+    return llvm::CmpInst::ICMP_SGT;
+  case 7:
+    return llvm::CmpInst::ICMP_SGE;
+  case 8:
+    return llvm::CmpInst::ICMP_SLT;
+  case 9:
+    return llvm::CmpInst::ICMP_SLE;
+  default:
+    llvm_unreachable("invalid icmp predicate encoding");
+  }
 }
 
 llvm::CmpInst::Predicate decodeFCmpPredicate(unsigned predicate) {
@@ -272,7 +292,7 @@ llvm::CmpInst::Predicate decodeFCmpPredicate(unsigned predicate) {
   case 25:
     return llvm::CmpInst::FCMP_TRUE;
   default:
-    return static_cast<llvm::CmpInst::Predicate>(predicate);
+    llvm_unreachable("invalid fcmp predicate encoding");
   }
 }
 

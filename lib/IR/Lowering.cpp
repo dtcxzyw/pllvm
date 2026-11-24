@@ -1022,7 +1022,7 @@ unsigned Lowering::getPredicate(semir::Opcode opcode,
     case 25:
       return llvm::CmpInst::FCMP_TRUE;
     default:
-      return llvm::CmpInst::FCMP_OEQ;
+      llvm_unreachable("invalid fcmp predicate encoding");
     }
   }
   switch (predicate) {
@@ -1047,7 +1047,7 @@ unsigned Lowering::getPredicate(semir::Opcode opcode,
   case 9:
     return llvm::CmpInst::ICMP_SLE;
   default:
-    return llvm::CmpInst::ICMP_EQ;
+    llvm_unreachable("invalid icmp predicate encoding");
   }
 }
 

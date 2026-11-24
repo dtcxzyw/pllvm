@@ -1,5 +1,6 @@
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: not %pllvm --check %S/../Inputs/fcmp-invalid-predicate.pll 2>&1 | %FileCheck %s --check-prefix=BAD
 
 define i32 @compare(double %x, double %y) {
 entry:
@@ -30,3 +31,4 @@ entry:
 ; CHECK-DAG: fcmp ole double
 ; CHECK-DAG: fcmp ogt double
 ; CHECK-DAG: fcmp oge double
+; BAD: fcmp predicate 'bogus'
