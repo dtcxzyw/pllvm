@@ -1,5 +1,7 @@
 ; RUN: rm -rf %t.cache && mkdir -p %t.cache
 ; RUN: %pllvm --cache-dir %t.cache --emit-llvm-text -I %S/../Inputs %s -o %t.first.ll
+; RUN: find %t.cache -maxdepth 1 -name '*.plli' -delete
+; RUN: find %t.cache -maxdepth 1 -name '*.o' -delete
 ; RUN: %pllvm --cache-dir %t.cache -v --emit-llvm-text -I %S/../Inputs %s -o %t.second.ll 2>&1 | %FileCheck %s
 ; CHECK: importC cache hit for 'c_set_a.h, c_set_b.h'
 
