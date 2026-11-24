@@ -2,7 +2,7 @@
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; CHECK: @x = global i32 0 #0
 ; CHECK: call i32 @f(i32 1) #1
-; CHECK: attributes #{{[0-9]+}} = { "bar" "foo" }
+; CHECK: attributes #{{[0-9]+}} = { "foo"="bar" }
 ; CHECK: attributes #{{[0-9]+}} = { nounwind }
 
 attributes #0 = { "foo"="bar" }

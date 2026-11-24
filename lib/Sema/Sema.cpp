@@ -11611,6 +11611,14 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(Cursor &cursor) {
   if (cursor.at(TokenKind::String)) {
     std::string text = unquote(cursor.spelling());
     cursor.advance();
+    // A quoted attribute name may carry a quoted value: "name"="value".
+    // Keep it as one string attribute rather than emitting both sides as
+    // independent bare attributes.
+    if (cursor.consume(TokenKind::Equal) && cursor.at(TokenKind::String)) {
+      std::string value = unquote(cursor.spelling());
+      cursor.advance();
+      text += "=" + value;
+    }
     semir::Attribute attr;
     attr.Kind = semir::AttributeKind::String;
     attr.Name = Module.Names.add(text);

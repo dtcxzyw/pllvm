@@ -166,6 +166,8 @@ private:
   llvm::DIFile *DebugFile = nullptr;
   llvm::DenseMap<const llvm::Function *, llvm::DISubprogram *> Subprograms;
   llvm::DenseMap<uint32_t, llvm::Metadata *> MetadataCache;
+  llvm::DenseMap<uint32_t, llvm::MDNode *> MetadataTemporaries;
+  llvm::DenseSet<uint32_t> MetadataInProgress;
   llvm::SmallVector<llvm::Metadata *, 0> DebugNodes;
   llvm::DenseMap<uint32_t, llvm::InlineAsm *> InlineAsms;
 };
@@ -1061,6 +1063,25 @@ llvm::Metadata *Lowering::getMetadata(semir::MetadataId id) {
   if (cached != MetadataCache.end())
     return cached->second;
   const semir::Metadata &node = Sem.Metadata.get(id);
+  // Metadata may be cyclic (for example `!0 = distinct !{!0}` for loop
+  // hints).  When a node is revisited before it is finished, hand out a
+  // temporary placeholder and replace it with the final node afterwards.
+  if (MetadataInProgress.contains(id.getRawEncoding())) {
+    auto existing = MetadataTemporaries.find(id.getRawEncoding());
+    if (existing != MetadataTemporaries.end())
+      return existing->second;
+    if (node.Kind != semir::MetadataKind::Node &&
+        node.Kind != semir::MetadataKind::DistinctNode &&
+        node.Kind != semir::MetadataKind::Named)
+      return nullptr;
+    llvm::SmallVector<llvm::Metadata *, 8> placeholders(node.Operands.size(),
+                                                        nullptr);
+    llvm::MDNode *placeholder =
+        llvm::MDNode::getTemporary(Context, placeholders).release();
+    MetadataTemporaries[id.getRawEncoding()] = placeholder;
+    return placeholder;
+  }
+  MetadataInProgress.insert(id.getRawEncoding());
   llvm::Metadata *result = nullptr;
   switch (node.Kind) {
   case semir::MetadataKind::String:
@@ -1124,7 +1145,15 @@ llvm::Metadata *Lowering::getMetadata(semir::MetadataId id) {
     break;
   }
   }
+  MetadataInProgress.erase(id.getRawEncoding());
   MetadataCache[id.getRawEncoding()] = result;
+  auto seeded = MetadataTemporaries.find(id.getRawEncoding());
+  if (seeded != MetadataTemporaries.end()) {
+    if (result)
+      seeded->second->replaceAllUsesWith(result);
+    llvm::MDNode::deleteTemporary(seeded->second);
+    MetadataTemporaries.erase(seeded);
+  }
   return result;
 }
 

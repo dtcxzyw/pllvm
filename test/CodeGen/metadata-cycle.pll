@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; CHECK: br label %loop, !llvm.loop ![[LOOP:[0-9]+]]
+; CHECK: ![[MUST:[0-9]+]] = !{!"llvm.loop.mustprogress"}
+; CHECK: ![[LOOP]] = distinct !{![[LOOP]], ![[MUST]]}
+
+define void @f() {
+entry:
+  br label %loop
+loop:
+  br label %loop, !llvm.loop !0
+}
+
+!0 = distinct !{!0, !1}
+!1 = !{!"llvm.loop.mustprogress"}
