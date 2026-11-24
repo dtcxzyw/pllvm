@@ -160,8 +160,8 @@ macros see a checked module and mutate it through the builder.
 Builder operations are declared as `@pllvm.*` external functions and are
 available only during compile-time execution. Handles cross the JIT boundary as
 opaque pointers. Strings are passed as pointer plus length; arrays as pointer
-plus count. Operations that can fail return an `i32` status; creators return a
-handle or `0`. Failed operations store a message retrievable with
+plus count. Operations that can fail return an `i32` status (`1` on success,
+`0` on failure); creators return a handle or `0`. Failed operations store a message retrievable with
 `@pllvm.last_error`, and `@pllvm.error` aborts with an explicit message.
 Structural errors are caught by `@pllvm.verify_module`.
 

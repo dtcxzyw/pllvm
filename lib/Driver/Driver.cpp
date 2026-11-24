@@ -179,6 +179,7 @@ std::string expandTargetFeatures(llvm::StringRef tripleName,
       continue;
     if (!expanded.empty())
       expanded += ",";
+    expanded += "+";
     expanded += entry.first().str();
   }
   for (const std::string &feature : explicitFeatures) {
@@ -1084,10 +1085,11 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   std::string targetTriple = OptionsRef.Target;
   if (targetTriple.empty())
     targetTriple = llvm::sys::getDefaultTargetTriple();
+  std::string expandedFeatures = expandTargetFeatures(
+      targetTriple, OptionsRef.TargetCPU, OptionsRef.TargetFeatures);
   config.setTarget(targetTriple);
   config.setTargetCPU(OptionsRef.TargetCPU);
-  config.setTargetFeatures(expandTargetFeatures(
-      targetTriple, OptionsRef.TargetCPU, OptionsRef.TargetFeatures));
+  config.setTargetFeatures(expandedFeatures);
   for (const std::string &definition : OptionsRef.CFG) {
     size_t equals = definition.find('=');
     if (equals == std::string::npos)
@@ -1351,7 +1353,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   semaOptions.TargetTriple = targetTriple;
   semaOptions.DataLayout = DataLayout;
   semaOptions.TargetCPU = OptionsRef.TargetCPU;
-  semaOptions.TargetFeatures = OptionsRef.TargetFeatures;
+  semaOptions.TargetFeatures = expandedFeatures;
   semaOptions.TuneCPU = OptionsRef.TuneCPU;
   semaOptions.OptLevel = OptionsRef.OptLevel;
   semaOptions.ModulePath = modulePath.str();

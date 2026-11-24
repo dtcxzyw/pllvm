@@ -6,6 +6,9 @@
 ; CPU: @g = global i32 1
 ; FEATURES: @g = global i32 1
 
+static_assert target_feature = "avx2", "CPU features feed assertions"
+static_assert @pllvm.target_feature("avx2"), "callable features are expanded"
+
 #[cfg(target_feature = "avx2")] {
   @g = global i32 1
 }
