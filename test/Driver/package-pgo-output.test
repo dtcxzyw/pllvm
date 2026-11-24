@@ -1,0 +1,6 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: printf '\n[profile.pgo-generate]\ninherits = "release"\npgo = "generate"\npgo-kind = "ir"\npgo-output = "pgo"\n' >> %t/app/pllvm.toml
+; RUN: cd %t/app && %pllvm build --profile pgo-generate
+; RUN: test -d %t/app/pgo
+; RUN: %FileCheck %s --input-file=%t/app/build/pgo-generate/build.json
+; CHECK: "pgo-output": "{{.*}}/pgo"

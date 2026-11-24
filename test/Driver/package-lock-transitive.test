@@ -1,0 +1,13 @@
+; RUN: rm -rf %t && mkdir -p %t/leaf/src %t/leaf2/src %t/middle/src
+; RUN: printf '[package]\nname = "leaf"\nversion = "0.1.0"\n[lib]\nname = "leaf"\npath = "src/lib.pll"\n' > %t/leaf/pllvm.toml
+; RUN: printf '[package]\nname = "leaf"\nversion = "0.1.0"\n[lib]\nname = "leaf"\npath = "src/lib.pll"\n' > %t/leaf2/pllvm.toml
+; RUN: printf 'define i32 @v() {\nentry:\n  ret i32 1\n}\n' > %t/leaf/src/lib.pll
+; RUN: printf 'define i32 @v() {\nentry:\n  ret i32 2\n}\n' > %t/leaf2/src/lib.pll
+; RUN: printf '[package]\nname = "middle"\nversion = "0.1.0"\n[lib]\nname = "middle"\npath = "src/lib.pll"\n[dependencies]\nleaf = { path = "../leaf" }\n' > %t/middle/pllvm.toml
+; RUN: printf 'define i32 @m() {\nentry:\n  ret i32 0\n}\n' > %t/middle/src/lib.pll
+; RUN: %pllvm new %t/app --lib
+; RUN: printf '\n[dependencies]\nmiddle = { path = "../middle" }\n' >> %t/app/pllvm.toml
+; RUN: cd %t/app && %pllvm build
+; RUN: sed -i 's#../leaf#../leaf2#' %t/middle/pllvm.toml
+; RUN: cd %t/app && not %pllvm build 2>&1 | %FileCheck %s
+; CHECK: no longer matches pllvm.lock

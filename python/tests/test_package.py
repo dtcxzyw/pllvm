@@ -582,3 +582,130 @@ def test_manifest_rejects_duplicate_module_stems(tmp_path):
         assert "duplicate module stem" in str(error)
     else:
         raise AssertionError("duplicate module stem was accepted")
+
+
+def test_patched_transitive_dependency_is_locked(tmp_path):
+    import tomlkit
+
+    leaf = tmp_path / "leaf"
+    fixed = tmp_path / "fixed"
+    middle = tmp_path / "middle"
+    app = tmp_path / "app"
+    for root, name in ((leaf, "leaf"), (fixed, "leaf"), (middle, "middle"),
+                       (app, "app")):
+        root.mkdir()
+        (root / "pllvm.toml").write_text(
+            f"[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"
+        )
+    (middle / "pllvm.toml").write_text(
+        "[package]\nname = \"middle\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nleaf = { path = \"../leaf\" }\n"
+    )
+    manifest = app / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nmiddle = { path = \"../middle\" }\n"
+        "[patch]\nleaf = { path = \"../fixed\" }\n"
+    )
+    document = cli.load_manifest(manifest)
+    cli.write_lockfile(app, document, offline=True)
+    lock = tomlkit.parse((app / "pllvm.lock").read_text())
+    entries = {str(entry["name"]): entry for entry in lock["package"]}
+    assert entries["leaf"]["source"] == "path"
+    assert entries["leaf"]["path"] == "../fixed"
+    assert entries["middle"]["dependencies"] == ["leaf"]
+    cli.ensure_lock(app, document, offline=True)
+
+
+def test_lock_validation_rejects_missing_transitive_package(tmp_path):
+    import tomlkit
+
+    root = tmp_path / "app"
+    root.mkdir()
+    manifest = root / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nmiddle = { path = \"../middle\" }\n"
+    )
+    lock = tomlkit.document()
+    lock["version"] = 1
+    packages = tomlkit.array()
+    packages.append(tomlkit.inline_table())
+    packages[-1]["name"] = "middle"
+    packages[-1]["source"] = "path"
+    packages[-1]["path"] = "../middle"
+    packages[-1]["dependencies"] = ["leaf"]
+    lock["package"] = packages
+    (root / "pllvm.lock").write_text(tomlkit.dumps(lock))
+    document = cli.load_manifest(manifest)
+    try:
+        cli.ensure_lock(root, document, offline=True)
+    except SystemExit as error:
+        assert "which is missing" in str(error)
+    else:
+        raise AssertionError("missing transitive lock entry was accepted")
+
+
+def test_artifact_cache_tracks_dependency_and_profile_contents(tmp_path):
+    dep = tmp_path / "dep"
+    app = tmp_path / "app"
+    dep.mkdir()
+    app.mkdir()
+    (app / "src").mkdir()
+    (dep / "src").mkdir()
+    (dep / "src" / "lib.pll").write_text("define i32 @f() {\nentry:\n"
+                                         "  ret i32 1\n}\n")
+    (dep / "pllvm.toml").write_text(
+        "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n"
+        "[lib]\nname = \"dep\"\npath = \"src/lib.pll\"\n"
+    )
+    manifest = app / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\ndep = { path = \"../dep\" }\n"
+        "[profile.release]\npgo = \"use\"\npgo-profile = \"prof.data\"\n"
+    )
+    (app / "src" / "main.pll").write_text("define i32 @main() {\nentry:\n"
+                                         "  ret i32 0\n}\n")
+    (app / "prof.data").write_bytes(b"one")
+    (app / "pllvm.lock").write_text("version = 1\npackage = []\n")
+    document = cli.load_manifest(manifest)
+    profile = cli.resolve_profile(document, "release")
+    first = cli.artifact_cache_path(
+        app, "release", None, "app", app / "src" / "main.pll",
+        ["-O2"], profile)
+    (dep / "src" / "lib.pll").write_text("define i32 @f() {\nentry:\n"
+                                         "  ret i32 2\n}\n")
+    second = cli.artifact_cache_path(
+        app, "release", None, "app", app / "src" / "main.pll",
+        ["-O2"], profile)
+    assert first != second
+    (app / "prof.data").write_bytes(b"two")
+    third = cli.artifact_cache_path(
+        app, "release", None, "app", app / "src" / "main.pll",
+        ["-O2"], profile)
+    assert second != third
+
+
+def test_lock_records_renamed_dependency_names(tmp_path):
+    import tomlkit
+
+    dep = tmp_path / "dep"
+    app = tmp_path / "app"
+    dep.mkdir()
+    app.mkdir()
+    (dep / "pllvm.toml").write_text(
+        "[package]\nname = \"actual\"\nversion = \"0.1.0\"\n"
+    )
+    manifest = app / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nrenamed = { path = \"../dep\", package = \"actual\" }\n"
+    )
+    document = cli.load_manifest(manifest)
+    cli.write_lockfile(app, document, offline=True)
+    lock = tomlkit.parse((app / "pllvm.lock").read_text())
+    entries = {str(entry["name"]): entry for entry in lock["package"]}
+    assert entries["actual"]["source"] == "path"
+    assert entries["actual"]["dependencies"] == []
+    cli.ensure_lock(app, document, offline=True)

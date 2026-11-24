@@ -31,6 +31,10 @@ class BuildContext:
         self._root = Path(data["root"])
         self._flags = [str(item) for item in data["flags"]]
         self._compiler = data["compiler"]
+        self.targets = [dict(item) for item in data.get("targets", [])]
+        self.built: dict[str, str] = {}
+        self.headers: dict[str, str] = {}
+        self.interfaces: dict[str, str] = {}
 
     def run(self, command: list[str], cwd: str | None = None,
             env: dict[str, str] | None = None, check: bool = True) -> int:
@@ -86,6 +90,43 @@ class BuildContext:
         return destination
 
     def default_build(self) -> None:
+        if self.default_called:
+            return
+        for target in self.targets:
+            name = str(target["name"])
+            source = self._root / str(target["source"])
+            output = self.out_dir / name
+            include_dir = self.out_dir / "include"
+            include_dir.mkdir(parents=True, exist_ok=True)
+            interface = self.out_dir / "cache" / f"{name}.plli"
+            before = {path: path.stat().st_mtime_ns
+                      for path in include_dir.glob("*.h")}
+            command = [self._compiler, str(source), "--module-path",
+                       str(target["module"]), "-o", str(output),
+                       "--emit-header-dir", str(include_dir),
+                       "--cache-dir", str(self.out_dir / "cache" / name)]
+            if target.get("library"):
+                command.insert(2, "--emit-obj")
+                interface.parent.mkdir(parents=True, exist_ok=True)
+                command.extend(["--emit-interface", str(interface)])
+            command.extend(self._flags)
+            for cfg in self.cfgs:
+                command.extend(["--cfg", str(cfg)])
+            self.run(command)
+            if not output.exists():
+                raise SystemExit(
+                    f"pllvm: default build did not produce '{output}'")
+            self.built[name] = str(output)
+            header = include_dir / f"{name}.h"
+            if not header.exists():
+                generated = [path for path in include_dir.glob("*.h")
+                             if before.get(path) != path.stat().st_mtime_ns]
+                if len(generated) == 1:
+                    header = generated[0]
+            if header.exists():
+                self.headers[name] = str(header)
+            if target.get("library") and interface.exists():
+                self.interfaces[name] = str(interface)
         self.default_called = True
 
 
@@ -117,6 +158,9 @@ def main() -> int:
         "extra_objects": context.extra_objects,
         "extra_libs": context.extra_libs,
         "default_called": context.default_called,
+        "built": context.built,
+        "headers": context.headers,
+        "interfaces": context.interfaces,
     }))
     return 0
 

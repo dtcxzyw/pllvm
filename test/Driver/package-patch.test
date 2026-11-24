@@ -1,0 +1,15 @@
+; RUN: rm -rf %t && mkdir -p %t/leaf/src %t/fixed/src %t/middle/src
+; RUN: printf '[package]\nname = "leaf"\nversion = "0.1.0"\n[lib]\nname = "leaf"\npath = "src/lib.pll"\n' > %t/leaf/pllvm.toml
+; RUN: printf 'define i32 @leaf_value() {\nentry:\n  ret i32 1\n}\n' > %t/leaf/src/lib.pll
+; RUN: printf '[package]\nname = "leaf"\nversion = "0.1.0"\n[lib]\nname = "leaf"\npath = "src/lib.pll"\n' > %t/fixed/pllvm.toml
+; RUN: printf 'define i32 @leaf_value() {\nentry:\n  ret i32 7\n}\n' > %t/fixed/src/lib.pll
+; RUN: printf '[package]\nname = "middle"\nversion = "0.1.0"\n[lib]\nname = "middle"\npath = "src/lib.pll"\n[dependencies]\nleaf = { path = "../leaf" }\n' > %t/middle/pllvm.toml
+; RUN: printf 'import leaf\ndefine i32 @middle_value() {\nentry:\n  %%%%r = call i32 @leaf_value()\n  ret i32 %%%%r\n}\n' > %t/middle/src/lib.pll
+; RUN: %pllvm new %t/app --bin
+; RUN: printf '\n[dependencies]\nmiddle = { path = "../middle" }\n[patch]\nleaf = { path = "../fixed" }\n' >> %t/app/pllvm.toml
+; RUN: printf '%%s\n' 'import middle' '' 'define i32 @main() {' 'entry:' '  %%r = call i32 @middle_value()' '  %%ok = icmp eq i32 %%r, 7' '  %%bad = select i1 %%ok, i32 0, i32 1' '  ret i32 %%bad' '}' > %t/app/src/main.pll
+; RUN: cd %t/app && %pllvm build
+; RUN: cd %t/app && %pllvm run
+; RUN: %FileCheck %s --input-file=%t/app/pllvm.lock
+; CHECK: name = "leaf"
+; CHECK: path = "../fixed"
