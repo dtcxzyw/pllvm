@@ -13,4 +13,4 @@ entry:
   ret i32 %y
 }
 
-; CHECK: define linkonce_odr i32 @_pllvm_v2_7helpers_2id_T_i32_(i32 %x)
+; CHECK: define linkonce_odr i32 @_pllvm_v3_7helpers_2id_T_i32_(i32 %x)

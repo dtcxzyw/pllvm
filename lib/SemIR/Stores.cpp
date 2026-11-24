@@ -62,10 +62,9 @@ TypeId TypeStore::addFloat(FloatKind kind) {
   return add(type);
 }
 
-TypeId TypeStore::addPointer(TypeId pointee, unsigned addressSpace) {
+TypeId TypeStore::addPointer(unsigned addressSpace) {
   Type type;
   type.Kind = TypeKind::Pointer;
-  type.Data0 = pointee.getRawEncoding();
   type.Data1 = addressSpace;
   return add(type);
 }

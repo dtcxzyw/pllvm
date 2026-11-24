@@ -1,0 +1,9 @@
+; RUN: %pllvm --emit-obj %s -o %t.o --emit-interface %t.plli
+; RUN: %FileCheck %s --input-file=%t.plli
+
+; Pointers are encoded by address space only; there is no pointee type.
+; CHECK: pllvm-interface 11
+; CHECK: mangling 3
+; CHECK: global p p0
+
+@p = global ptr null

@@ -68,8 +68,7 @@ void writeType(const Module &module, TypeId type, llvm::raw_ostream &os) {
     os << "f" << record.Data0;
     break;
   case TypeKind::Pointer:
-    os << "p" << record.Data1 << "_";
-    writeType(module, TypeId(record.Data0), os);
+    os << "p" << record.Data1;
     break;
   case TypeKind::Array:
     os << "a" << record.Data1 << "_";
@@ -657,13 +656,7 @@ public:
       uint64_t addressSpace = 0;
       if (llvm::Error error = parseNumber(addressSpace))
         return std::move(error);
-      if (Position >= Text.size() || Text[Position++] != '_')
-        return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                       "malformed pointer type");
-      auto pointee = parse();
-      if (!pointee)
-        return pointee.takeError();
-      return M.Types.addPointer(*pointee, static_cast<unsigned>(addressSpace));
+      return M.Types.addPointer(static_cast<unsigned>(addressSpace));
     }
     case 'a':
     case 'x':

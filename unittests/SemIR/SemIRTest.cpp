@@ -10,12 +10,15 @@ using pllvm::NodeId;
 TEST(SemIR, StableIdsAndStores) {
   Module module;
   TypeId i32 = module.Types.addInteger(32);
-  TypeId ptr = module.Types.addPointer(i32, 0);
+  TypeId ptr = module.Types.addPointer(0);
   EXPECT_EQ(i32.getRawEncoding(), 0u);
   EXPECT_EQ(ptr.getRawEncoding(), 1u);
   EXPECT_EQ(module.Types.get(i32).Kind, TypeKind::Integer);
   EXPECT_EQ(module.Types.get(i32).Data0, 32u);
-  EXPECT_EQ(module.Types.get(ptr).Data0, i32.getRawEncoding());
+  EXPECT_EQ(module.Types.get(ptr).Kind, TypeKind::Pointer);
+  EXPECT_EQ(module.Types.get(ptr).Data1, 0u);
+  TypeId ptr1 = module.Types.addPointer(1);
+  EXPECT_EQ(module.Types.get(ptr1).Data1, 1u);
 
   NameId name = module.Names.add("entry");
   EXPECT_EQ(module.Names.get(name), "entry");
@@ -89,20 +92,20 @@ TEST(SemIR, BlocksAndFunctions) {
 
 TEST(SemIR, InterfaceVersionCompatibility) {
   std::string header =
-      "pllvm-interface 10\npackage foo\nmodule foo\ntarget x86_64\n"
-      "datalayout dl\nconfig fast\nmangling 2\n";
+      "pllvm-interface 11\npackage foo\nmodule foo\ntarget x86_64\n"
+      "datalayout dl\nconfig fast\nmangling 3\n";
   EXPECT_TRUE(interfaceIsCompatible(header, "foo", "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(header, "foo", "aarch64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(header, "foo", "x86_64", "other", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(header, "foo", "x86_64", "dl", "slow"));
-  EXPECT_FALSE(interfaceIsCompatible("pllvm-interface 10", "foo", "x86_64",
+  EXPECT_FALSE(interfaceIsCompatible("pllvm-interface 11", "foo", "x86_64",
                                      "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(
-      "pllvm-interface 10\npackage foo\nmodule foo\ntarget x86_64\n"
+      "pllvm-interface 11\npackage foo\nmodule foo\ntarget x86_64\n"
       "datalayout dl\nconfig fast\n",
       "foo", "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(
-      "pllvm-interface 10\npackage foo\nmodule foo\ntarget x86_64\n"
+      "pllvm-interface 11\npackage foo\nmodule foo\ntarget x86_64\n"
       "datalayout dl\nconfig fast\nmangling 1\n",
       "foo", "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(header, "bar", "x86_64", "dl", "fast"));
@@ -173,7 +176,7 @@ TEST(SemIR, InterfaceRoundTripsVisibleFacts) {
   EXPECT_NE(text.find("declare function external"), std::string::npos);
   EXPECT_NE(text.find("attr function visible function e nounwind"),
             std::string::npos);
-  EXPECT_NE(text.find("mangling 2"), std::string::npos);
+  EXPECT_NE(text.find("mangling 3"), std::string::npos);
 
   auto parsedOrErr = readInterface(text);
   if (!parsedOrErr) {

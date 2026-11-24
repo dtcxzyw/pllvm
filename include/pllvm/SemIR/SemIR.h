@@ -621,7 +621,8 @@ public:
   TypeId addInteger(unsigned bits);
   TypeId addByte(unsigned bits);
   TypeId addFloat(FloatKind kind);
-  TypeId addPointer(TypeId pointee, unsigned addressSpace);
+  /// Pointers are opaque: they record only the address space.
+  TypeId addPointer(unsigned addressSpace);
   TypeId addArray(TypeId element, uint64_t count);
   TypeId addVector(TypeId element, uint64_t count, bool scalable);
   TypeId addStruct(llvm::ArrayRef<TypeId> fields, bool packed, NameId name);

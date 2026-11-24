@@ -2,11 +2,11 @@
 ; RUN: %FileCheck %s --input-file=%t.plli
 ; RUN: %pllvm iface dump %t.plli | %FileCheck %s --check-prefix=DUMP
 ; RUN: %pllvm iface dump %s | %FileCheck %s --check-prefix=SOURCE
-; CHECK: pllvm-interface 10
+; CHECK: pllvm-interface 11
 ; CHECK: module interface-complete
 ; CHECK: target x86_64
 ; CHECK: datalayout e-
-; CHECK: mangling 2
+; CHECK: mangling 3
 ; CHECK: type Pair {i32,i64,}
 ; CHECK: meta template id
 ; CHECK: meta function helper

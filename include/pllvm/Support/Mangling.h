@@ -7,11 +7,11 @@
 namespace pllvm {
 
 /// Version of the `_pllvm_vN_` template mangling scheme.
-inline constexpr unsigned ManglingVersion = 2;
+inline constexpr unsigned ManglingVersion = 3;
 
 /// Prefix shared by compiler-generated template symbols.
-inline constexpr llvm::StringLiteral ManglingPrefix = "_pllvm_v2_";
-static_assert(ManglingVersion == 2, "update ManglingPrefix with the version");
+inline constexpr llvm::StringLiteral ManglingPrefix = "_pllvm_v3_";
+static_assert(ManglingVersion == 3, "update ManglingPrefix with the version");
 
 } // namespace pllvm
 

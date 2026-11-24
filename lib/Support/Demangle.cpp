@@ -140,16 +140,9 @@ std::optional<std::string> parseTypeName(Reader &reader, unsigned depth) {
   case 'p': {
     reader.consume('p');
     size_t addressSpace = 0;
-    if (!reader.readNumber(addressSpace) || !reader.consume('_'))
+    if (!reader.readNumber(addressSpace))
       return std::nullopt;
-    auto pointee = parseType(reader, depth + 1);
-    if (!pointee)
-      return std::nullopt;
-    std::string result = *pointee;
-    if (result == "void")
-      result = "ptr";
-    else
-      result += "*";
+    std::string result = "ptr";
     if (addressSpace != 0)
       result += " addrspace(" + std::to_string(addressSpace) + ")";
     return result;

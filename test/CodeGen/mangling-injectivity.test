@@ -1,11 +1,11 @@
 ; RUN: %pllvm --module-path p.mangling-injectivity --emit-llvm-text --package a=%S/../Inputs/type_module_a --package b=%S/../Inputs/type_module_b %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
-; CHECK-DAG: @_pllvm_v2_22p.mangling-injectivity_3tag_T_tS2_i32_i8__
-; CHECK-DAG: @_pllvm_v2_22p.mangling-injectivity_3tag_T_tP2_i32_i8__
-; CHECK-DAG: @_pllvm_v2_22p.mangling-injectivity_3tag_T_s1_a_4_Pair_S1_i32__
-; CHECK-DAG: @_pllvm_v2_22p.mangling-injectivity_3tag_T_s1_b_4_Pair_S1_i32__
-; CHECK-DAG: @_pllvm_v2_22p.mangling-injectivity_3tag_T_s22_p.mangling-injectivity_1_O_
-; CHECK-DAG: @_pllvm_v2_22p.mangling-injectivity_3tag_T_e11_spirv.Image_1_i32_0_
+; CHECK-DAG: @_pllvm_v3_22p.mangling-injectivity_3tag_T_tS2_i32_i8__
+; CHECK-DAG: @_pllvm_v3_22p.mangling-injectivity_3tag_T_tP2_i32_i8__
+; CHECK-DAG: @_pllvm_v3_22p.mangling-injectivity_3tag_T_s1_a_4_Pair_S1_i32__
+; CHECK-DAG: @_pllvm_v3_22p.mangling-injectivity_3tag_T_s1_b_4_Pair_S1_i32__
+; CHECK-DAG: @_pllvm_v3_22p.mangling-injectivity_3tag_T_s22_p.mangling-injectivity_1_O_
+; CHECK-DAG: @_pllvm_v3_22p.mangling-injectivity_3tag_T_e11_spirv.Image_1_i32_0_
 
 import a::{Pair as P}
 import b::{Pair as Q}

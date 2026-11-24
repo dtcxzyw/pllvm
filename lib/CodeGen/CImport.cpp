@@ -324,7 +324,7 @@ semir::TypeId CImporter::Impl::convertCType(CXType type) {
   case CXType_Pointer:
   case CXType_BlockPointer:
   case CXType_MemberPointer:
-    return Module.Types.addPointer(Module.VoidType, 0);
+    return Module.Types.addPointer(0);
   case CXType_Enum: {
     CXString spelling = clang_getTypeSpelling(type);
     std::string name = clang_getCString(spelling);
@@ -350,11 +350,11 @@ semir::TypeId CImporter::Impl::convertCType(CXType type) {
     long long count = clang_getArraySize(type);
     return count > 0 ? Module.Types.addArray(convertCType(element),
                                              static_cast<uint64_t>(count))
-                     : Module.Types.addPointer(Module.VoidType, 0);
+                     : Module.Types.addPointer(0);
   }
   case CXType_IncompleteArray:
   case CXType_VariableArray:
-    return Module.Types.addPointer(Module.VoidType, 0);
+    return Module.Types.addPointer(0);
   case CXType_Vector: {
     CXType element = clang_getElementType(type);
     long long count = clang_getNumElements(type);
@@ -1355,12 +1355,12 @@ void CImporter::Impl::createCExportWrapper(
 
   llvm::SmallVector<semir::TypeId, 8> abiParams;
   if (returnAbi.SRet)
-    abiParams.push_back(Module.Types.addPointer(logicalReturn, 0));
+    abiParams.push_back(Module.Types.addPointer(0));
   for (const CAbiInfo &info : parameterAbi) {
     if (!info.Aggregate)
       abiParams.push_back(info.LogicalType);
     else if (info.ByVal)
-      abiParams.push_back(Module.Types.addPointer(info.LogicalType, 0));
+      abiParams.push_back(Module.Types.addPointer(0));
     else
       for (const CAbiPart &part : info.ParamParts)
         abiParams.push_back(part.Type);
@@ -1411,7 +1411,7 @@ void CImporter::Impl::createCExportWrapper(
                              constant.getRawEncoding());
   };
   auto makeAlloca = [&](semir::TypeId type, uint64_t alignment) {
-    semir::TypeId pointer = Module.Types.addPointer(type, 0);
+    semir::TypeId pointer = Module.Types.addPointer(0);
     auto result = addInstruction(semir::Opcode::Alloca, pointer, {},
                                  type.getRawEncoding());
     Module.Insts.getExtra(result.first).Alignment =
@@ -1435,7 +1435,7 @@ void CImporter::Impl::createCExportWrapper(
   semir::TypeId i8Type = Module.Types.addInteger(8);
   auto gep = [&](semir::ValueId pointer, uint64_t offset) {
     semir::ValueId index = integerConstant(Module.Types.addInteger(64), offset);
-    semir::TypeId pointerType = Module.Types.addPointer(i8Type, 0);
+    semir::TypeId pointerType = Module.Types.addPointer(0);
     return addInstruction(semir::Opcode::GetElementPtr, pointerType,
                           {pointer, index}, i8Type.getRawEncoding())
         .second;
@@ -1614,7 +1614,7 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
                              constant.getRawEncoding());
   };
   auto makeAlloca = [&](semir::TypeId type, uint64_t alignment) {
-    semir::TypeId pointer = Module.Types.addPointer(type, 0);
+    semir::TypeId pointer = Module.Types.addPointer(0);
     auto result = addInstruction(semir::Opcode::Alloca, pointer, {},
                                  type.getRawEncoding());
     Module.Insts.getExtra(result.first).Alignment =
@@ -1638,7 +1638,7 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
   semir::TypeId i8 = Module.Types.addInteger(8);
   auto gep = [&](semir::ValueId pointer, uint64_t offset) {
     semir::ValueId index = integerConstant(Module.Types.addInteger(64), offset);
-    semir::TypeId pointerType = Module.Types.addPointer(i8, 0);
+    semir::TypeId pointerType = Module.Types.addPointer(0);
     return addInstruction(semir::Opcode::GetElementPtr, pointerType,
                           {pointer, index}, i8.getRawEncoding())
         .second;
@@ -2332,14 +2332,12 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> headers,
 
     llvm::SmallVector<semir::TypeId, 0> abiParams;
     if (returnAbi.SRet)
-      abiParams.push_back(
-          context.Self->Module.Types.addPointer(returnAbi.LogicalType, 0));
+      abiParams.push_back(context.Self->Module.Types.addPointer(0));
     for (const CAbiInfo &info : parameterAbi) {
       if (!info.Aggregate)
         abiParams.push_back(info.LogicalType);
       else if (info.ByVal)
-        abiParams.push_back(
-            context.Self->Module.Types.addPointer(info.LogicalType, 0));
+        abiParams.push_back(context.Self->Module.Types.addPointer(0));
       else
         for (const CAbiPart &part : info.ParamParts)
           abiParams.push_back(part.Type);

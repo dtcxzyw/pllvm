@@ -3,7 +3,7 @@
 ; RUN: %pllvm --module-path example %s -o %t
 ; RUN: sh -c '%t | tr -d "\n" | grep -q "424242"'
 
-; CHECK-DAG: define linkonce_odr i32 @_pllvm_v2_7example_3add_T_i32_
+; CHECK-DAG: define linkonce_odr i32 @_pllvm_v3_7example_3add_T_i32_
 ; CHECK-DAG: define i32 @add_i32(i32
 ; CHECK-DAG: call i32 {{.*}}@printf
 

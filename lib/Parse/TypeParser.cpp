@@ -263,7 +263,7 @@ semir::TypeId parseTypeAtom(Cursor &cursor, semir::Module &module,
           cursor.consume(TokenKind::RParen);
         }
       }
-      return module.Types.addPointer(module.VoidType, addressSpace);
+      return module.Types.addPointer(addressSpace);
     }
     if (word == "str") {
       return module.Types.addTargetExt(module.Names.add(word), {}, {});

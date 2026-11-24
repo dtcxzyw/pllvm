@@ -1130,8 +1130,7 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
         break;
       }
     }
-    semir::TypeId pointer =
-        Context.Module.Types.addPointer(allocatedType, addressSpace);
+    semir::TypeId pointer = Context.Module.Types.addPointer(addressSpace);
     InstructionEmission &inst =
         add(semir::Opcode::Alloca, pointer, operands, flags);
     inst.Extra0 = allocatedType.getRawEncoding();
@@ -1301,7 +1300,7 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
       semir::TypeId indexType = parseInstructionType(cursor);
       operands.push_back(parseInstructionValue(indexType, cursor));
     }
-    semir::TypeId resultType = Context.Module.Types.addPointer(sourceType, 0);
+    semir::TypeId resultType = Context.Module.Types.addPointer(0);
     InstructionEmission &inst =
         add(semir::Opcode::GetElementPtr, resultType, operands, flags);
     inst.Extra0 = sourceType.getRawEncoding();

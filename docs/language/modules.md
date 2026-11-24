@@ -83,7 +83,7 @@ module `foo.util` produces `linkonce_odr` symbols built from its defining module
 path, name, and canonical arguments:
 
 ```
-_pllvm_v2_8foo.util_2id_T_i32_
+_pllvm_v3_8foo.util_2id_T_i32_
 ```
 
 The `_pllvm_` prefix is reserved for compiler-generated symbols. Mangled names
@@ -92,12 +92,13 @@ are part of the ABI; interfaces record the mangling version.
 The encoding is:
 
 ```
-_pllvm_v2_ <module-len> <module> _ <name-len> <name> _ <argument>*
+_pllvm_v3_ <module-len> <module> _ <name-len> <name> _ <argument>*
 ```
 
 Type arguments use `T_` followed by a self-delimiting type encoding and `_`:
 `v` void, `iN` integer, `h`/`b`/`f`/`d`/`x`/`q`/`r` floating-point kinds,
-`p<as>_T` pointers, `aN_T` arrays, `wN_T`/`WN_T` fixed/scalable vectors,
+`p<as>` opaque pointers (address space only), `aN_T` arrays,
+`wN_T`/`WN_T` fixed/scalable vectors,
 `s<len(module)>_<module>_<len(Name)>_Name` opaque named structs,
 appending `_S<count>_<field>...` for sized named structs (use `P` for packed),
 `tS<count>_...`/`tP<count>_...` unpacked/packed anonymous structs,
@@ -173,4 +174,4 @@ entry:
 ```
 
 `add` and `main` keep their exact link names. The instantiation of `id<i32>` is
-emitted as `_pllvm_v2_3foo_2id_T_i32_` with `linkonce_odr`.
+emitted as `_pllvm_v3_3foo_2id_T_i32_` with `linkonce_odr`.

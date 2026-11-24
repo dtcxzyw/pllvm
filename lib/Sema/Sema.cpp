@@ -4126,8 +4126,7 @@ bool Sema::Impl::sameType(semir::TypeId lhs, semir::TypeId rhs) const {
   case semir::TypeKind::Float:
     return left.Data0 == right.Data0;
   case semir::TypeKind::Pointer:
-    // LLVM uses opaque pointers, so pointee types are not part of pointer
-    // identity; two pointers are compatible when their address spaces match.
+    // Pointer types record only the address space.
     return left.Data1 == right.Data1;
   case semir::TypeKind::Array:
   case semir::TypeKind::Vector:
@@ -4363,9 +4362,7 @@ Sema::Impl::importType(const semir::Module &source, semir::TypeId type,
     result = Module.Types.addFloat(static_cast<semir::FloatKind>(record.Data0));
     break;
   case semir::TypeKind::Pointer:
-    // Opaque pointers only need the address space; preserving the pointee is
-    // unnecessary for semantic identity.
-    result = Module.Types.addPointer(Module.VoidType, record.Data1);
+    result = Module.Types.addPointer(record.Data1);
     break;
   case semir::TypeKind::Array:
     result = Module.Types.addArray(
@@ -6243,8 +6240,7 @@ std::string Sema::Impl::typeMangling(semir::TypeId type) const {
     }
     return "f";
   case semir::TypeKind::Pointer:
-    return "p" + std::to_string(record.Data1) + "_" +
-           typeMangling(semir::TypeId(record.Data0));
+    return "p" + std::to_string(record.Data1);
   case semir::TypeKind::Array:
     return "a" + std::to_string(record.Data1) + "_" +
            typeMangling(semir::TypeId(record.Data0));
@@ -8171,7 +8167,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
   }
   if (callee == "@pllvm.pointer_type") {
     unsigned addressSpace = args.empty() ? 0 : procInt(args[0]);
-    return toHandle(Module.Types.addPointer(Module.VoidType, addressSpace));
+    return toHandle(Module.Types.addPointer(addressSpace));
   }
   if (callee == "@pllvm.array_type") {
     if (!require(2) || args[0].ValueKind != ProcValue::Kind::Type ||
@@ -8823,8 +8819,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
       if (id >= Module.Globals.size())
         return {};
       semir::TypeId pointerType =
-          type.isValid() ? type
-                         : Module.Types.addPointer(Module.Globals[id].Type, 0);
+          type.isValid() ? type : Module.Types.addPointer(0);
       semir::ConstantId constant =
           Module.Constants.addGlobal(pointerType, semir::GlobalId(id));
       return Module.Values.add(semir::ValueKind::Constant, pointerType,
@@ -8835,9 +8830,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
       if (id >= Module.Functions.size())
         return {};
       semir::TypeId pointerType =
-          type.isValid()
-              ? type
-              : Module.Types.addPointer(Module.Functions[id].Type, 0);
+          type.isValid() ? type : Module.Types.addPointer(0);
       semir::ConstantId constant =
           Module.Constants.addFunction(pointerType, semir::FunctionId(id));
       return Module.Values.add(semir::ValueKind::Constant, pointerType,
@@ -8849,9 +8842,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
       if (global != GlobalNames.end()) {
         uint32_t id = global->second.getRawEncoding();
         semir::TypeId pointerType =
-            type.isValid()
-                ? type
-                : Module.Types.addPointer(Module.Globals[id].Type, 0);
+            type.isValid() ? type : Module.Types.addPointer(0);
         semir::ConstantId constant =
             Module.Constants.addGlobal(pointerType, semir::GlobalId(id));
         return Module.Values.add(semir::ValueKind::Constant, pointerType,
@@ -8861,9 +8852,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
       if (function != FunctionNames.end()) {
         uint32_t id = function->second.getRawEncoding();
         semir::TypeId pointerType =
-            type.isValid()
-                ? type
-                : Module.Types.addPointer(Module.Functions[id].Type, 0);
+            type.isValid() ? type : Module.Types.addPointer(0);
         semir::ConstantId constant =
             Module.Constants.addFunction(pointerType, semir::FunctionId(id));
         return Module.Values.add(semir::ValueKind::Constant, pointerType,
@@ -9128,8 +9117,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
         args.size() > 3 && args[3].ValueKind == ProcValue::Kind::Integer
             ? static_cast<unsigned>(procInt(args[3]))
             : 0;
-    semir::TypeId pointerType =
-        Module.Types.addPointer(allocated, addressSpace);
+    semir::TypeId pointerType = Module.Types.addPointer(addressSpace);
     llvm::SmallVector<semir::ValueId, 1> operands;
     if (args.size() > 2 && args[2].ValueKind == ProcValue::Kind::Value)
       operands.push_back(valueArg(2));
@@ -9155,10 +9143,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
         args.size() > 5 ? static_cast<uint16_t>(procInt(args[5])) : 7;
     uint32_t scope = args.size() > 6 ? static_cast<uint32_t>(procInt(args[6]))
                                      : semir::NameId::Invalid;
-    semir::ValueId pointer =
-        args[2].ValueKind == ProcValue::Kind::Value
-            ? valueArg(2)
-            : coerceValue(2, Module.Types.addPointer(Module.VoidType, 0));
+    semir::ValueId pointer = args[2].ValueKind == ProcValue::Kind::Value
+                                 ? valueArg(2)
+                                 : coerceValue(2, Module.Types.addPointer(0));
     return emitProcInstruction(blockArg(0), semir::Opcode::Load, typeArg(1),
                                {pointer}, location, flags, alignment, ordering,
                                0, scope);
@@ -9178,10 +9165,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
         args.size() > 5 ? static_cast<uint16_t>(procInt(args[5])) : 7;
     uint32_t scope = args.size() > 6 ? static_cast<uint32_t>(procInt(args[6]))
                                      : semir::NameId::Invalid;
-    semir::ValueId pointer =
-        args[2].ValueKind == ProcValue::Kind::Value
-            ? valueArg(2)
-            : coerceValue(2, Module.Types.addPointer(Module.VoidType, 0));
+    semir::ValueId pointer = args[2].ValueKind == ProcValue::Kind::Value
+                                 ? valueArg(2)
+                                 : coerceValue(2, Module.Types.addPointer(0));
     return emitProcInstruction(blockArg(0), semir::Opcode::Store,
                                Module.VoidType, {valueArg(1), pointer},
                                location, flags, alignment, ordering, 0, scope);
@@ -9207,7 +9193,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef callee,
       ++index;
     llvm::StringRef name = trailingName(index);
     semir::TypeId source = typeArg(1);
-    semir::TypeId resultType = Module.Types.addPointer(source, 0);
+    semir::TypeId resultType = Module.Types.addPointer(0);
     return emitProcInstruction(blockArg(0), semir::Opcode::GetElementPtr,
                                resultType, operands, location, flags, 0, 0,
                                source.getRawEncoding(), 0, 0, 0, 0, 0, name);

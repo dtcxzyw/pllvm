@@ -51,5 +51,5 @@ entry:
 ; CHECK: fadd float
 ; CHECK-LABEL: define float @strict
 ; CHECK: fadd float
-; CHECK-LABEL: define linkonce_odr float @_pllvm_v2_
+; CHECK-LABEL: define linkonce_odr float @_pllvm_v3_
 ; CHECK: fadd nnan contract float
