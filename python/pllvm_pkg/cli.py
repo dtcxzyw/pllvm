@@ -2543,6 +2543,9 @@ def _build_package(args: argparse.Namespace, state: BuildState,
     cache_dir = output_dir / "cache"
     flags.extend(["--cache-dir", str(cache_dir)])
 
+    check_mode = bool(getattr(args, "check", False))
+    check_flags = ["--check"] if check_mode else []
+
     build_config = document.get("build", {})
     if isinstance(build_config, dict):
         libraries = build_config.get("libs", [])
@@ -2620,7 +2623,8 @@ def _build_package(args: argparse.Namespace, state: BuildState,
     context_cfgs.extend(_feature_cfgs(selection))
     if build_script.exists():
         context = BuildContext(root, package_name, profile, args.target,
-                               output_dir, context_cfgs, environment, flags)
+                               output_dir, context_cfgs, environment,
+                               flags + check_flags)
         context.build_dependencies = build_dependency_dirs
         context.targets = [
             {
@@ -2703,8 +2707,6 @@ def _build_package(args: argparse.Namespace, state: BuildState,
             return 0
         raise SystemExit("pllvm: manifest has no selected targets")
 
-    check_mode = bool(getattr(args, "check", False))
-    check_flags = ["--check"] if check_mode else []
     src_sources = _support_sources(root, all_targets, "lib")
     precompile_status = precompile_sources(
         root, package_name, src_sources, root / "src",

@@ -135,6 +135,8 @@ class BuildContext:
                     command.extend(["-L", str(path)])
             self.run(command)
             if not output.exists():
+                if "--check" in self._flags:
+                    continue
                 raise SystemExit(
                     f"pllvm: default build did not produce '{output}'")
             self.built[name] = str(output)
