@@ -1221,6 +1221,7 @@ struct Sema::Impl : codegen::CImportHooks,
                                std::string &error);
   llvm::Error validateCGlobalType(semir::TypeId type, NodeId node);
   void prepareGlobals();
+  void prepareBuiltinGlobals();
   void prepareFunctions();
   void preinstantiateTemplates();
   void resolveDeferredFunctions();
@@ -1916,6 +1917,7 @@ void Sema::Impl::run() {
   prepareMetadata();
   prepareFunctions();
   prepareGlobals();
+  prepareBuiltinGlobals();
   for (const auto &entry : Templates) {
     const TemplateDef &definition = entry.getValue();
     llvm::StringRef name = entry.getKey();
@@ -4040,6 +4042,38 @@ void Sema::Impl::parseGlobal(NodeId node) {
   semir::GlobalId id(static_cast<uint32_t>(Module.Globals.size()));
   Module.Globals.push_back(global);
   GlobalNames[name] = id;
+}
+
+void Sema::Impl::prepareBuiltinGlobals() {
+  if (GlobalNames.count("__FILE__") || FunctionNames.count("__FILE__"))
+    return;
+  bool referenced = false;
+  for (uint32_t index = 0; index < Parsed.Tokens.size(); ++index) {
+    TokenIndex tokenIndex(index);
+    if (Parsed.Tokens.getToken(tokenIndex).Kind == TokenKind::GlobalName &&
+        Parsed.Tokens.getSpelling(tokenIndex) == "@__FILE__") {
+      referenced = true;
+      break;
+    }
+  }
+  if (!referenced)
+    return;
+  std::string value = Options.SourceFilename;
+  if (value.empty())
+    value = Options.ModulePath;
+  semir::TypeId i8 = Module.Types.addInteger(8);
+  semir::TypeId type = Module.Types.addArray(i8, value.size() + 1);
+  semir::Global global;
+  global.Name = Module.Names.add("__FILE__");
+  global.Type = type;
+  global.Init = Module.Constants.addString(type, value);
+  global.Link = semir::Linkage::Private;
+  global.IsConstant = true;
+  global.UnnamedAddr = 2;
+  global.Alignment = 1;
+  semir::GlobalId id(static_cast<uint32_t>(Module.Globals.size()));
+  Module.Globals.push_back(global);
+  GlobalNames["__FILE__"] = id;
 }
 
 void Sema::Impl::parseTypeBody(NodeId node) {

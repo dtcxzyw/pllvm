@@ -175,3 +175,25 @@ entry:
 
 `add` and `main` keep their exact link names. The instantiation of `id<i32>` is
 emitted as `_pllvm_v3_3foo_2id_T_i32_` with `linkonce_odr`.
+
+## Built-in module globals
+
+A module that references `@__FILE__` gets a private constant global of that
+name whose value is the module's source file name. It is the IR equivalent of
+C's `__FILE__` and can be passed wherever a `ptr` to a NUL-terminated string is
+expected:
+
+```llvm
+declare i32 @puts(ptr)
+
+define i32 @main() {
+entry:
+  %r = call i32 @puts(ptr @__FILE__)
+  ret i32 %r
+}
+```
+
+If the module defines `@__FILE__` itself, that definition is used instead. The
+global is emitted only when the module mentions `@__FILE__`; it is intended for
+generated ports and diagnostics, not a general preprocessor macro layer.
+`__LINE__` and `__func__` remain frontend concerns.
