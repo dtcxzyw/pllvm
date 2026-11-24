@@ -1,0 +1,6 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: printf '%%s\n' 'define i32 @extra_value() {' 'entry:' '  ret i32 9' '}' > %t/app/extra.pll
+; RUN: printf '%%s\n' 'from pathlib import Path' '' 'def build(ctx):' '    ctx.compile("extra.pll", module="extra")' '    ctx.cfgs.append("generated")' '    ctx.default_build()' > %t/app/build.py
+; RUN: printf '%%s\n' 'declare i32 @extra_value()' '' 'define i32 @main() {' 'entry:' '  %%r = call i32 @extra_value()' '  %%ok = icmp eq i32 %%r, 9' '  %%bad = select i1 %%ok, i32 0, i32 1' '  ret i32 %%bad' '}' > %t/app/src/main.pll
+; RUN: cd %t/app && %pllvm build
+; RUN: cd %t/app && %pllvm run

@@ -112,6 +112,11 @@ class BuildContext:
             command.extend(self._flags)
             for cfg in self.cfgs:
                 command.extend(["--cfg", str(cfg)])
+            if not target.get("library"):
+                for object_path in self.extra_objects:
+                    command.extend(["--link-object", str(object_path)])
+                for library in self.extra_libs:
+                    command.extend(["-l", str(library)])
             self.run(command)
             if not output.exists():
                 raise SystemExit(
