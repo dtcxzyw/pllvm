@@ -82,19 +82,15 @@ entry:
 #[c_export]
 define %Color @next_color(%Color %c) {
 entry:
-  %v = extractvalue %Color %c, 0
-  %r = add i32 %v, 1
-  %out = insertvalue %Color poison, i32 %r, 0
-  ret %Color %out
+  %r = add i32 %c, 1
+  ret %Color %r
 }
 
 #[c_export]
 define %handle @next_handle(%handle %h) {
 entry:
-  %p = extractvalue %handle %h, 0
-  %r = getelementptr i8, ptr %p, i64 1
-  %out = insertvalue %handle poison, ptr %r, 0
-  ret %handle %out
+  %r = getelementptr i8, ptr %h, i64 1
+  ret %handle %r
 }
 
 #[c_export]

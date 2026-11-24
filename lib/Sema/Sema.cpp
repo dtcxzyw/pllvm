@@ -1205,6 +1205,7 @@ struct Sema::Impl : codegen::CImportHooks,
                                llvm::DenseMap<uint32_t, llvm::Type *> &cache,
                                llvm::DenseSet<uint32_t> &active,
                                std::string &error);
+  llvm::Error validateCGlobalType(semir::TypeId type, NodeId node);
   void prepareGlobals();
   void prepareFunctions();
   void preinstantiateTemplates();
@@ -2437,8 +2438,11 @@ void Sema::Impl::collectCDeclarations() {
         continue;
       }
       typeNames[name] = targetName;
-      Module.CTypeNames[targetName] =
+      std::string cTypeName =
           llvm::StringRef(attributeName) == "c_enum" ? "enum " + name : name;
+      Module.CTypeNames[targetName] = cTypeName;
+      if (auto target = NamedTypes.find(targetName); target != NamedTypes.end())
+        Module.CTypeNamesByType[target->second.getRawEncoding()] = cTypeName;
       if (llvm::StringRef(attributeName) != "c_enum")
         CIdentifierNames[name] = cNameKind(attributeName);
 
@@ -3113,6 +3117,31 @@ Sema::Impl::getCDataLLVMType(semir::TypeId type, llvm::LLVMContext &context,
   return result;
 }
 
+llvm::Error Sema::Impl::validateCGlobalType(semir::TypeId type, NodeId node) {
+  (void)node;
+  llvm::LLVMContext context;
+  llvm::DenseMap<uint32_t, llvm::Type *> cache;
+  llvm::DenseSet<uint32_t> active;
+  std::string typeError;
+  llvm::Type *llvmType =
+      getCDataLLVMType(type, context, cache, active, typeError);
+  if (!llvmType)
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        typeError.empty() ? "C global type is not representable in C"
+                          : typeError);
+  if (llvmType->isVoidTy() || llvmType->isFunctionTy() ||
+      llvmType->isLabelTy() || llvmType->isTokenTy() ||
+      llvmType->isMetadataTy() || llvmType->isVectorTy())
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "C global type is not representable in C");
+  if (auto *record = llvm::dyn_cast<llvm::StructType>(llvmType))
+    if (record->getNumElements() == 0)
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "C global type cannot be an empty struct");
+  return llvm::Error::success();
+}
+
 void Sema::Impl::validateCApi() {
   if (CRecords.empty() && CEnums.empty() && CTypedefs.empty())
     return;
@@ -3316,6 +3345,8 @@ void Sema::Impl::validateCApi() {
           clang_disposeString(spelling);
           return CXVisit_Break;
         }
+      } else {
+        context.Widths.push_back(-1);
       }
       return CXVisit_Continue;
     };
@@ -3324,13 +3355,43 @@ void Sema::Impl::validateCApi() {
       error(DiagnosticID::err_c_abi, info.Node, {fieldContext.Error});
       continue;
     }
-    if (info.Union || fieldContext.HasBitField)
-      continue;
     if (fieldContext.Count != info.Fields.size()) {
       error(DiagnosticID::err_c_abi, info.Node,
             {std::string("C declaration '") + info.Name + "' has " +
              llvm::Twine(fieldContext.Count).str() + " fields, but " +
              llvm::Twine(info.Fields.size()).str() + " were declared"});
+      continue;
+    }
+    if (info.Union) {
+      bool mismatch = false;
+      for (long long offset : fieldContext.Offsets)
+        mismatch |= offset != 0;
+      if (mismatch)
+        error(DiagnosticID::err_c_abi, info.Node,
+              {std::string("C union field offset mismatch in '") + info.Name +
+               "'"});
+      continue;
+    }
+    if (fieldContext.HasBitField) {
+      bool mismatch = false;
+      for (size_t i = 0; i != info.Fields.size(); ++i) {
+        if (!info.Fields[i].BitWidth)
+          continue;
+        if (fieldContext.Widths[i] < 0 ||
+            *info.Fields[i].BitWidth !=
+                static_cast<unsigned>(fieldContext.Widths[i]))
+          mismatch = true;
+        long long offset = fieldContext.Offsets[i];
+        long long width = fieldContext.Widths[i];
+        if (offset < 0 || width < 0 || csize < 0 ||
+            static_cast<unsigned long long>(offset + width) >
+                static_cast<unsigned long long>(csize) * 8)
+          mismatch = true;
+      }
+      if (mismatch)
+        error(
+            DiagnosticID::err_c_abi, info.Node,
+            {std::string("C bitfield layout mismatch in '") + info.Name + "'"});
       continue;
     }
     if (structLayout) {
@@ -3922,6 +3983,9 @@ void Sema::Impl::parseGlobal(NodeId node) {
                clash != CIdentifierNames.end()) {
       error(DiagnosticID::err_c_abi, node,
             {"C name '" + cname + "' is already used by " + clash->second});
+    } else if (llvm::Error typeError = validateCGlobalType(global.Type, node)) {
+      error(DiagnosticID::err_c_abi, node,
+            {llvm::toString(std::move(typeError))});
     } else {
       auto self = GlobalNames.find(name);
       auto occupying = GlobalNames.find(cname);
@@ -4009,10 +4073,14 @@ void Sema::Impl::parseTypeBody(NodeId node) {
     expect(cursor, TokenKind::RBrace, "}");
     expect(cursor, TokenKind::Greater, ">");
   } else {
-    // A type alias to an existing type.
+    // A type alias to an existing type. Copy the resolved record so every
+    // reference through the alias has the aliased type's kind and layout.
     semir::TypeId alias = parseType(cursor);
-    // Named aliases are represented by copying the resolved type record.
-    Module.Types.setStructBody(typeId, {alias}, false);
+    if (alias.isValid()) {
+      uint32_t originalName = Module.Types.get(typeId).Data2;
+      Module.Types.get(typeId) = Module.Types.get(alias);
+      Module.Types.get(typeId).Data2 = originalName;
+    }
     return;
   }
   Module.Types.setStructBody(typeId, fields, packed);
@@ -4901,8 +4969,7 @@ void Sema::Impl::importCHeaders() {
             {"importC requires an 'as' namespace"});
       continue;
     }
-    for (const std::string &header : headers)
-      getCImporter().importHeader(header, nameSpace);
+    getCImporter().importHeaders(headers, nameSpace);
   }
 }
 

@@ -65,6 +65,9 @@ std::string getStructDefinition(const semir::Module &module, semir::TypeId id,
 std::string getCType(const semir::Module &module, semir::TypeId id,
                      CTypeState &state) {
   const semir::Type &type = module.Types.get(id);
+  if (auto named = module.CTypeNamesByType.find(id.getRawEncoding());
+      named != module.CTypeNamesByType.end())
+    return named->second;
   if (type.Kind == semir::TypeKind::Struct &&
       semir::NameId(static_cast<uint32_t>(type.Data2)).isValid()) {
     llvm::StringRef llvmName =

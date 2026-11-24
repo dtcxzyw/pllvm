@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: sh -c '%t; test $? -eq 7'
+
+; CHECK: @value = global i64 7
+
+%counter = type i64
+
+@value = global %counter 7
+
+define i32 @main() {
+entry:
+  %v = load %counter, ptr @value
+  %r = trunc i64 %v to i32
+  ret i32 %r
+}
