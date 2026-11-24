@@ -1522,10 +1522,22 @@ def _build_package(args: argparse.Namespace, state: BuildState,
             return 0
     if not targets:
         raise SystemExit("pllvm: manifest has no [[bin]] or [lib]")
+    build_config = document.get("build", {})
+    if isinstance(build_config, dict):
+        libraries = build_config.get("libs", [])
+        if isinstance(libraries, str):
+            libraries = [libraries]
+        for library in libraries:
+            flags.extend(["-l", str(library)])
     precompile_status = precompile_package_modules(
         root, document, package_name, flags, output_dir / "cache", jobs)
     if precompile_status != 0:
         return precompile_status
+    prebuilt = output_dir / "cache" / "prebuilt"
+    target_stems = {source.stem for _, source, _ in targets}
+    for object_path in sorted(prebuilt.glob("*.o")):
+        if object_path.stem not in target_stems:
+            flags.extend(["--link-object", str(object_path)])
     custom_headers = False
     for _, source, _ in targets:
         try:

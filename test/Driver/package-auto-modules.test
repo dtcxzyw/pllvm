@@ -1,0 +1,5 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: printf '%%s\n' 'define i32 @util_value() {' 'entry:' '  ret i32 42' '}' > %t/app/src/util.pll
+; RUN: printf '%%s\n' 'declare i32 @util_value()' '' 'define i32 @main() {' 'entry:' '  %%r = call i32 @util_value()' '  %%ok = icmp eq i32 %%r, 42' '  %%bad = select i1 %%ok, i32 0, i32 1' '  ret i32 %%bad' '}' > %t/app/src/main.pll
+; RUN: cd %t/app && %pllvm build -j 4
+; RUN: cd %t/app && %pllvm run

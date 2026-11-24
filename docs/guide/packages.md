@@ -80,6 +80,12 @@ default-fast-math = ["nnan", "ninf", "contract"]
   paths, and dependent packages receive that include directory.
 - `[profile.*]` configures build profiles; `dev` is the default.
 
+`[build] libs` lists native libraries to pass to the linker for the default
+build, for example `libs = ["m", "pthread"]`. Modules under `src/**/*.pll`
+that are not the `[lib]` or a `[[bin]]` source are precompiled and linked into
+the package binaries as support objects; a custom `[build].script` may instead
+compile and link them explicitly.
+
 ## Dependencies
 
 A dependency is exactly one of a git source or a local path:
