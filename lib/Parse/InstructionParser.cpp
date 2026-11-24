@@ -674,6 +674,18 @@ void InstructionParser::parseBody(NodeId node, semir::BlockId block) {
       return module.Metadata.add(node);
     }
     if (metadataCursor.at(TokenKind::Exclaim) &&
+        metadataCursor.peek(1).Kind == TokenKind::String) {
+      metadataCursor.advance();
+      semir::Metadata node;
+      node.Kind = semir::MetadataKind::String;
+      llvm::StringRef text = metadataCursor.spelling();
+      if (text.size() >= 2 && text.front() == '"' && text.back() == '"')
+        text = text.drop_front().drop_back();
+      node.Name = module.Names.add(text);
+      metadataCursor.advance();
+      return module.Metadata.add(node);
+    }
+    if (metadataCursor.at(TokenKind::Exclaim) &&
         metadataCursor.peek(1).Kind == TokenKind::LBrace) {
       metadataCursor.advance(2);
       llvm::SmallVector<semir::MetadataId, 0> operands;

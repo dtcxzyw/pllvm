@@ -13463,6 +13463,15 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(Cursor &cursor,
     return Module.Metadata.add(node);
   }
   if (cursor.at(TokenKind::Exclaim) &&
+      cursor.peek(1).Kind == TokenKind::String) {
+    cursor.advance();
+    semir::Metadata node;
+    node.Kind = semir::MetadataKind::String;
+    node.Name = Module.Names.add(unquote(cursor.spelling()));
+    cursor.advance();
+    return Module.Metadata.add(node);
+  }
+  if (cursor.at(TokenKind::Exclaim) &&
       cursor.peek(1).Kind == TokenKind::LBrace) {
     cursor.advance(2);
     llvm::SmallVector<semir::MetadataId, 0> operands;
