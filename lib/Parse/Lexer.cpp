@@ -250,6 +250,14 @@ void Lexer::lexToken() {
     return;
   }
 
+  // LLVM prints infinite float constants as +inf or -inf.
+  if ((c == '+' || c == '-') && peek(1) == 'i' && peek(2) == 'n' &&
+      peek(3) == 'f' && !isNameChar(peek(4))) {
+    Position += 4;
+    emit(TokenKind::Float, begin, Position);
+    return;
+  }
+
   if (c == 'c' && peek(1) == '"') {
     lexString(true);
     return;

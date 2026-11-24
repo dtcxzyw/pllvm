@@ -1,0 +1,15 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; CHECK: @positive = global double +inf
+; CHECK: @negative = global double -inf
+; CHECK: ret double +inf
+
+@positive = global double +inf
+@negative = global double -inf
+
+define double @infinity() {
+entry:
+  ret double +inf
+}
