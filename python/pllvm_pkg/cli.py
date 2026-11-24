@@ -1521,6 +1521,13 @@ class BuildState:
         self.failed: dict[Path, BaseException] = {}
         self.packages: dict[str, Path] = {}
         self.feature_plans: dict[Path, FeatureSelection] | None = None
+        self.slots: threading.BoundedSemaphore | None = None
+
+    def limiter(self, jobs: int) -> threading.BoundedSemaphore:
+        with self.lock:
+            if self.slots is None:
+                self.slots = threading.BoundedSemaphore(max(1, int(jobs)))
+            return self.slots
 
 
 class FeatureSelection:
@@ -2034,7 +2041,8 @@ def _support_sources(root: Path, targets: list[Target],
 def precompile_sources(root: Path, package_name: str, sources: list[Path],
                        base: Path, flags: list[str], cache_dir: Path,
                        jobs: int, flat_stem: bool = True,
-                       package_mapping: str | None = None) -> int:
+                       package_mapping: str | None = None,
+                       slots: threading.BoundedSemaphore | None = None) -> int:
     if not sources:
         return 0
     modules: dict[Path, str] = {}
@@ -2097,11 +2105,15 @@ def precompile_sources(root: Path, package_name: str, sources: list[Path],
             if package_mapping:
                 command.extend(["--package", package_mapping])
             commands.append(command)
+        def run_command(command):
+            if slots is None:
+                return subprocess.run(command, capture_output=True, text=True)
+            with slots:
+                return subprocess.run(command, capture_output=True, text=True)
+
         with concurrent.futures.ThreadPoolExecutor(
                 max_workers=max(1, min(int(jobs), len(commands)))) as executor:
-            results = list(executor.map(
-                lambda command: subprocess.run(command, capture_output=True,
-                                               text=True), commands))
+            results = list(executor.map(run_command, commands))
         for path, result in zip(ready, results):
             if result.returncode != 0:
                 if result.stdout:
@@ -2191,7 +2203,7 @@ def command_build(args: argparse.Namespace) -> int:
                             getattr(args, "features", None),
                             bool(getattr(args, "all_features", False)),
                             bool(getattr(args, "no_default_features", False)))
-            status = 0
+            nested_args = []
             for member in members:
                 nested = argparse.Namespace(**vars(args))
                 nested.root = member
@@ -2200,9 +2212,17 @@ def command_build(args: argparse.Namespace) -> int:
                 nested.workspace = False
                 nested.build_state = state
                 nested.build_stack = (workspace,)
-                if command_build(nested) != 0:
-                    status = 1
-            return status
+                nested_args.append(nested)
+            jobs = getattr(args, "jobs", None) or min(32, os.cpu_count() or 1)
+            results = []
+            with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=max(1, min(int(jobs), len(nested_args)))
+            ) as executor:
+                futures = [executor.submit(command_build, nested)
+                           for nested in nested_args]
+                for future in futures:
+                    results.append(future.result())
+            return 0 if all(result == 0 for result in results) else 1
     root = find_manifest(start).parent
     stack = tuple(getattr(args, "build_stack", ()))
     if root in stack:
@@ -2342,6 +2362,7 @@ def _build_package(args: argparse.Namespace, state: BuildState,
     output_dir = package_output_dir(root, profile, args.target)
     output_dir.mkdir(parents=True, exist_ok=True)
     jobs = getattr(args, "jobs", None) or min(32, os.cpu_count() or 1)
+    slots = state.limiter(jobs)
 
     def dependency_roots(table: str, feature_aware: bool) -> list[Path]:
         roots: list[Path] = []
@@ -2710,7 +2731,7 @@ def _build_package(args: argparse.Namespace, state: BuildState,
     src_sources = _support_sources(root, all_targets, "lib")
     precompile_status = precompile_sources(
         root, package_name, src_sources, root / "src",
-        flags + check_flags, cache_dir, jobs)
+        flags + check_flags, cache_dir, jobs, slots=slots)
     if precompile_status != 0:
         return precompile_status
     support_objects: dict[str, list[str]] = {
@@ -2726,7 +2747,7 @@ def _build_package(args: argparse.Namespace, state: BuildState,
         status = precompile_sources(
             root, package_name, sources, root / DEFAULT_TARGET_DIR[kind],
             flags + check_flags, cache_dir / f"prebuilt-{kind}s", jobs,
-            flat_stem=False)
+            flat_stem=False, slots=slots)
         if status != 0:
             return status
         kind_stems = {target.source.stem for target in all_targets
@@ -2768,7 +2789,8 @@ def _build_package(args: argparse.Namespace, state: BuildState,
                 interface.parent.mkdir(parents=True, exist_ok=True)
                 command.extend(["--emit-interface", str(interface)])
             print(" ".join(command), flush=True)
-            result = subprocess.run(command)
+            with slots:
+                result = subprocess.run(command)
             return result.returncode, output, None
         before = {path: path.stat().st_mtime_ns
                   for path in include_dir.glob("*.h")}
@@ -2802,7 +2824,8 @@ def _build_package(args: argparse.Namespace, state: BuildState,
             interface.parent.mkdir(parents=True, exist_ok=True)
             command.extend(["--emit-interface", str(interface)])
         print(" ".join(command), flush=True)
-        result = subprocess.run(command)
+        with slots:
+            result = subprocess.run(command)
         if result.returncode != 0:
             return result.returncode, None, None
         expected = include_dir / f"{name}.h"

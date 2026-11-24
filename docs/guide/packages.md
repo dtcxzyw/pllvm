@@ -288,8 +288,10 @@ interfaces and built library objects rather than being recompiled.
 9. Cache artifacts by package, commit, profile, features, target, compiler
    version, and dependency interface versions.
 
-Independent packages build in parallel. Within a package, modules may compile in
-parallel after their imports' interfaces exist.
+Independent packages and workspace members build in parallel. Within a package,
+modules and targets may compile in parallel after their imports' interfaces
+exist. `-j N` limits the total number of concurrent compiler invocations across
+the build, including dependencies and workspace members.
 
 ## Custom builds
 
