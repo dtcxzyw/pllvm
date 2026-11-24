@@ -376,3 +376,77 @@ TEST(Macros, ParsesDirectSourceCodeArgumentAsFragment) {
   ASSERT_TRUE(insertion.Parsed);
   EXPECT_TRUE(hasParsedInstruction(*insertion.Parsed, "store"));
 }
+
+TEST(Macros, PreservesOuterInsertionAcrossNestedExpansion) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file =
+      source.addBuffer("test.pll", "@g = global i32 0\n"
+                                   "macro @inner() -> code {\n"
+                                   "  quote { store i32 7, ptr @g }\n"
+                                   "}\n"
+                                   "macro @outer($body: code) -> code {\n"
+                                   "  quote { @inner!() $body }\n"
+                                   "}\n"
+                                   "define i32 @main() {\n"
+                                   "entry:\n"
+                                   "  @outer!({ store i32 9, ptr @g })\n"
+                                   "  ret i32 0\n"
+                                   "}\n");
+  TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  if (diagnostics.hasErrors())
+    diagnostics.print(llvm::errs());
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 2u);
+  const MacroInsertion *outer = nullptr;
+  const MacroInsertion *inner = nullptr;
+  for (const MacroInsertion &insertion : expanded.Insertions) {
+    if (!outer || insertion.TokenEnd - insertion.TokenStart >
+                      outer->TokenEnd - outer->TokenStart)
+      outer = &insertion;
+    if (!inner || insertion.TokenStart < inner->TokenStart)
+      inner = &insertion;
+  }
+  ASSERT_NE(outer, nullptr);
+  ASSERT_NE(inner, nullptr);
+  EXPECT_NE(outer, inner);
+  EXPECT_LE(outer->TokenStart, inner->TokenStart);
+  EXPECT_GE(outer->TokenEnd, inner->TokenEnd);
+  EXPECT_TRUE(outer->FunctionBody);
+  EXPECT_TRUE(inner->FunctionBody);
+}
+
+TEST(Macros, ExpandsNestedInvocationInsideModuleFunction) {
+  SourceManager source;
+  DiagnosticEngine diagnostics(source);
+  FileID file = source.addBuffer(
+      "test.pll", "@g = global i32 0\n"
+                  "macro @inner() -> code {\n"
+                  "  quote { store i32 7, ptr @g }\n"
+                  "}\n"
+                  "macro @gen($name: symbol, $body: code) -> code {\n"
+                  "  quote {\n"
+                  "    define i32 $name() {\n"
+                  "    entry:\n"
+                  "      @inner!()\n"
+                  "      $body\n"
+                  "    }\n"
+                  "  }\n"
+                  "}\n"
+                  "@gen!(symbol @f, { ret i32 9 })\n");
+  TokenizedBuffer lexed = Lexer::tokenize(source, file, diagnostics);
+  ExpandedTokens expanded = expandHygienicMacros(lexed, diagnostics);
+  if (diagnostics.hasErrors())
+    diagnostics.print(llvm::errs());
+  ASSERT_FALSE(diagnostics.hasErrors());
+  ASSERT_EQ(expanded.Insertions.size(), 2u);
+  bool sawModuleFunction = false;
+  for (const MacroInsertion &insertion : expanded.Insertions)
+    if (!insertion.FunctionBody && insertion.Parsed)
+      for (NodeId item : insertion.Parsed->Items)
+        if (insertion.Parsed->Tree.getNodeKind(item) ==
+            NodeKind::FunctionDefinition)
+          sawModuleFunction = true;
+  EXPECT_TRUE(sawModuleFunction);
+}

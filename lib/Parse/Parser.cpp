@@ -89,7 +89,7 @@ public:
       : Tokens(std::move(tokens)), Diagnostics(diagnostics), Cursor(Tokens) {
     (void)sourceManager;
     for (const MacroInsertion &insertion : insertions)
-      Insertions[insertion.TokenStart] = &insertion;
+      Insertions[insertion.TokenStart].push_back(&insertion);
   }
 
   ParsedFile parse();
@@ -126,12 +126,17 @@ private:
   void parseMetaIf();
   void parseCfgGroup();
   bool isTerminator(TokenIndex start, TokenIndex end) const;
-  const MacroInsertion *insertionAt(TokenIndex index) const;
+  const MacroInsertion *
+  insertionAt(TokenIndex index, const MacroInsertion *exclude = nullptr) const;
+  llvm::SmallVector<const MacroInsertion *, 2>
+  nestedInsertions(const MacroInsertion &outer, uint32_t begin,
+                   uint32_t end) const;
   TokenIndex mapInsertionToken(const MacroInsertion &insertion,
                                TokenIndex token) const;
   bool spliceFunctionBody(const MacroInsertion &insertion, bool &inBlock,
                           TokenIndex &blockLabel, TokenIndex &blockStart,
                           uint32_t &blockFirstChild);
+  bool appendFunctionItem(const MacroInsertion &insertion, NodeId function);
 
   NodeId addItem(NodeKind kind, TokenIndex start, TokenIndex end) {
     return addItemWithChildren(kind, start, end,
@@ -149,7 +154,8 @@ private:
   TokenCursor Cursor;
   ParseTree Tree;
   llvm::SmallVector<NodeId, 0> Items;
-  llvm::DenseMap<uint32_t, const MacroInsertion *> Insertions;
+  llvm::DenseMap<uint32_t, llvm::SmallVector<const MacroInsertion *, 2>>
+      Insertions;
   llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 8> LastTypeRanges;
   llvm::StringSet<> TypeNames;
 };
@@ -1361,9 +1367,60 @@ bool ParserImpl::isTerminator(TokenIndex start, TokenIndex end) const {
       .Default(false);
 }
 
-const MacroInsertion *ParserImpl::insertionAt(TokenIndex index) const {
+const MacroInsertion *
+ParserImpl::insertionAt(TokenIndex index, const MacroInsertion *exclude) const {
   auto it = Insertions.find(index.getRawEncoding());
-  return it == Insertions.end() ? nullptr : it->second;
+  if (it == Insertions.end())
+    return nullptr;
+  const MacroInsertion *best = nullptr;
+  for (const MacroInsertion *candidate : it->second) {
+    if (candidate == exclude)
+      continue;
+    if (exclude && (candidate->TokenStart < exclude->TokenStart ||
+                    candidate->TokenEnd > exclude->TokenEnd))
+      continue;
+    if (!best || candidate->TokenEnd > best->TokenEnd)
+      best = candidate;
+  }
+  return best;
+}
+
+llvm::SmallVector<const MacroInsertion *, 2>
+ParserImpl::nestedInsertions(const MacroInsertion &outer, uint32_t begin,
+                             uint32_t end) const {
+  llvm::SmallVector<const MacroInsertion *, 2> candidates;
+  for (const auto &entry : Insertions) {
+    uint32_t start = entry.first;
+    if (start < begin || start >= end)
+      continue;
+    for (const MacroInsertion *candidate : entry.second) {
+      if (candidate == &outer || !candidate->FunctionBody || !candidate->Parsed)
+        continue;
+      if (candidate->TokenStart < outer.TokenStart ||
+          candidate->TokenEnd > outer.TokenEnd || candidate->TokenEnd >= end)
+        continue;
+      candidates.push_back(candidate);
+    }
+  }
+  llvm::sort(candidates,
+             [](const MacroInsertion *lhs, const MacroInsertion *rhs) {
+               if (lhs->TokenStart != rhs->TokenStart)
+                 return lhs->TokenStart < rhs->TokenStart;
+               return lhs->TokenEnd > rhs->TokenEnd;
+             });
+  llvm::SmallVector<const MacroInsertion *, 2> result;
+  for (const MacroInsertion *candidate : candidates) {
+    bool contained = false;
+    for (const MacroInsertion *selected : result)
+      if (candidate->TokenStart >= selected->TokenStart &&
+          candidate->TokenEnd <= selected->TokenEnd) {
+        contained = true;
+        break;
+      }
+    if (!contained)
+      result.push_back(candidate);
+  }
+  return result;
 }
 
 TokenIndex ParserImpl::mapInsertionToken(const MacroInsertion &insertion,
@@ -1455,10 +1512,113 @@ bool ParserImpl::spliceFunctionBody(const MacroInsertion &insertion,
       blockStart = label;
       blockFirstChild = static_cast<uint32_t>(Tree.size());
     }
-    for (NodeId instruction :
-         insertion.Parsed->Tree.children(bodyBlocks[blockIndex]))
+    ChildRange instructionList =
+        insertion.Parsed->Tree.children(bodyBlocks[blockIndex]);
+    llvm::ArrayRef<NodeId> instructions = instructionList.Children;
+    for (size_t instructionIndex = 0; instructionIndex != instructions.size();
+         ++instructionIndex) {
+      NodeId instruction = instructions[instructionIndex];
+      TokenIndex mappedStart = mapInsertionToken(
+          insertion, insertion.Parsed->Tree.getTokenIndex(instruction));
+      uint32_t limit =
+          instructionIndex + 1 < instructions.size()
+              ? mapInsertionToken(insertion,
+                                  insertion.Parsed->Tree.getTokenIndex(
+                                      instructions[instructionIndex + 1]))
+                    .getRawEncoding()
+              : insertion.TokenEnd + 1;
+      auto nested =
+          nestedInsertions(insertion, mappedStart.getRawEncoding(), limit);
+      if (!nested.empty() &&
+          nested.front()->TokenStart == mappedStart.getRawEncoding()) {
+        bool ok = true;
+        for (const MacroInsertion *candidate : nested)
+          if (!spliceFunctionBody(*candidate, inBlock, blockLabel, blockStart,
+                                  blockFirstChild)) {
+            ok = false;
+            break;
+          }
+        if (!ok)
+          return false;
+        continue;
+      }
       Tree.appendSubtree(insertion.Parsed->Tree, instruction, mapToken);
+    }
   }
+  return true;
+}
+
+bool ParserImpl::appendFunctionItem(const MacroInsertion &insertion,
+                                    NodeId function) {
+  if (!insertion.Parsed)
+    return false;
+  const ParseTree &source = insertion.Parsed->Tree;
+  auto mapToken = [&](TokenIndex token) {
+    return mapInsertionToken(insertion, token);
+  };
+  uint32_t firstChild = static_cast<uint32_t>(Tree.size());
+  bool inBlock = false;
+  TokenIndex blockLabel;
+  TokenIndex blockStart;
+  uint32_t blockFirstChild = 0;
+  auto closeBlock = [&]() {
+    if (!inBlock)
+      return;
+    TokenIndex end = blockLabel;
+    if (Tree.size() > blockFirstChild)
+      end =
+          Tree.getNode(NodeId(static_cast<uint32_t>(Tree.size() - 1))).EndToken;
+    Tree.addNode(NodeKind::BasicBlock, blockLabel, end, blockFirstChild);
+    inBlock = false;
+  };
+  for (NodeId child : source.children(function)) {
+    NodeKind kind = source.getNodeKind(child);
+    if (kind != NodeKind::BasicBlock) {
+      Tree.appendSubtree(source, child, mapToken);
+      continue;
+    }
+    closeBlock();
+    blockLabel = mapToken(source.getTokenIndex(child));
+    blockStart = blockLabel;
+    blockFirstChild = static_cast<uint32_t>(Tree.size());
+    inBlock = true;
+    ChildRange instructionList = source.children(child);
+    llvm::ArrayRef<NodeId> instructions = instructionList.Children;
+    for (size_t instructionIndex = 0; instructionIndex != instructions.size();
+         ++instructionIndex) {
+      NodeId instruction = instructions[instructionIndex];
+      TokenIndex mappedStart = mapToken(source.getTokenIndex(instruction));
+      uint32_t limit = instructionIndex + 1 < instructions.size()
+                           ? mapToken(source.getTokenIndex(
+                                          instructions[instructionIndex + 1]))
+                                 .getRawEncoding()
+                           : insertion.TokenEnd + 1;
+      auto nested =
+          nestedInsertions(insertion, mappedStart.getRawEncoding(), limit);
+      if (!nested.empty() &&
+          nested.front()->TokenStart == mappedStart.getRawEncoding()) {
+        bool ok = true;
+        for (const MacroInsertion *candidate : nested)
+          if (!spliceFunctionBody(*candidate, inBlock, blockLabel, blockStart,
+                                  blockFirstChild)) {
+            ok = false;
+            break;
+          }
+        if (!ok)
+          return false;
+        continue;
+      }
+      Tree.appendSubtree(source, instruction, mapToken);
+    }
+  }
+  closeBlock();
+  TokenIndex start = mapToken(source.getTokenIndex(function));
+  TokenIndex end = start;
+  if (Tree.size() > firstChild)
+    end = Tree.getNode(NodeId(static_cast<uint32_t>(Tree.size() - 1))).EndToken;
+  NodeId copy =
+      Tree.addNode(NodeKind::FunctionDefinition, start, end, firstChild);
+  Items.push_back(copy);
   return true;
 }
 
@@ -1558,6 +1718,13 @@ ParsedFile ParserImpl::parse() {
         return mapInsertionToken(*insertion, token);
       };
       for (NodeId item : insertion->Parsed->Items) {
+        if (insertion->Parsed->Tree.getNodeKind(item) ==
+            NodeKind::FunctionDefinition) {
+          if (!appendFunctionItem(*insertion, item))
+            return ParsedFile{std::move(Tokens), std::move(Tree),
+                              std::move(Items)};
+          continue;
+        }
         NodeId copied =
             Tree.appendSubtree(insertion->Parsed->Tree, item, mapToken);
         if (copied.isValid())

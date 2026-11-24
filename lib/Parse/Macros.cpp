@@ -126,10 +126,11 @@ public:
   Expander(const TokenizedBuffer &tokens, DiagnosticEngine &diagnostics,
            llvm::StringMap<MacroDefinition> &macros,
            llvm::StringMap<MetaDefinition> &metaFunctions,
-           llvm::ArrayRef<MacroOrigin> origins)
+           llvm::ArrayRef<MacroOrigin> origins,
+           llvm::ArrayRef<MacroInsertion> inherited)
       : Tokens(tokens), Diagnostics(diagnostics), Origins(origins),
-        Macros(macros), MetaFunctions(metaFunctions), RuntimeImpl(*this),
-        Engine(RuntimeImpl, diagnostics) {}
+        Inherited(inherited), Macros(macros), MetaFunctions(metaFunctions),
+        RuntimeImpl(*this), Engine(RuntimeImpl, diagnostics) {}
 
   ExpandedTokens run();
   bool didExpand() const { return DidExpand; }
@@ -214,6 +215,7 @@ private:
   const TokenizedBuffer &Tokens;
   DiagnosticEngine &Diagnostics;
   llvm::ArrayRef<MacroOrigin> Origins;
+  llvm::ArrayRef<MacroInsertion> Inherited;
   llvm::StringMap<MacroDefinition> &Macros;
   llvm::StringMap<MetaDefinition> &MetaFunctions;
   llvm::StringSet<> NamedTypeNames;
@@ -2192,6 +2194,11 @@ ExpandedTokens Expander::run() {
   llvm::DenseMap<uint32_t, uint32_t> lines;
   llvm::DenseMap<uint32_t, SourceLocation> locations;
   llvm::SmallVector<MacroInsertion, 0> insertions;
+  llvm::SmallVector<uint32_t, 0> oldToNew(Tokens.size(),
+                                          TokenIndex::InvalidIndex);
+  llvm::SmallVector<uint32_t, 0> oldToNewEnd(Tokens.size(),
+                                             TokenIndex::InvalidIndex);
+  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 0> emptyExpansions;
   unsigned expansionLineBase = 0;
   for (uint32_t i = 0; i < Tokens.size(); ++i) {
     if (Removed[i] || at(i, TokenKind::Eof))
@@ -2273,16 +2280,28 @@ ExpandedTokens Expander::run() {
           continue;
         }
         DidExpand = true;
+        uint32_t expansionStart = static_cast<uint32_t>(output.size());
         appendExpansion(*result->Fragment, macro->second, TokenIndex(i),
                         isInsideFunction(i), std::to_string(++ExpansionCounter),
                         output, synthetic, lines, locations, insertions,
                         expansionLineBase++);
+        uint32_t expansionEnd = output.empty()
+                                    ? expansionStart
+                                    : static_cast<uint32_t>(output.size() - 1);
+        if (output.size() == expansionStart)
+          emptyExpansions.push_back({i, end});
+        for (uint32_t old = i; old <= end && old < oldToNew.size(); ++old) {
+          oldToNew[old] = expansionStart;
+          oldToNewEnd[old] = expansionEnd;
+        }
         i = end;
         continue;
       }
     }
     output.push_back(Tokens.getToken(TokenIndex(i)));
     uint32_t position = static_cast<uint32_t>(output.size() - 1);
+    oldToNew[i] = position;
+    oldToNewEnd[i] = position;
     lines[position] = Tokens.getLine(TokenIndex(i));
     synthetic[position] = spelling(i);
     if (Tokens.hasSyntheticLocation(TokenIndex(i)))
@@ -2301,6 +2320,39 @@ ExpandedTokens Expander::run() {
       }
       lines[i] = nextLine;
     }
+  }
+  for (const MacroInsertion &inherited : Inherited) {
+    if (inherited.TokenStart >= oldToNew.size() ||
+        inherited.TokenEnd >= oldToNew.size())
+      continue;
+    // An empty nested expansion removes the placeholder that the enclosing
+    // parsed fragment referred to. Fall back to token parsing for that
+    // fragment instead of producing an invalid tree span.
+    bool containsEmptyExpansion = false;
+    for (const auto &empty : emptyExpansions)
+      if (empty.first >= inherited.TokenStart &&
+          empty.second <= inherited.TokenEnd) {
+        containsEmptyExpansion = true;
+        break;
+      }
+    if (containsEmptyExpansion)
+      continue;
+    uint32_t remappedStart = oldToNew[inherited.TokenStart];
+    uint32_t remappedEnd = oldToNewEnd[inherited.TokenEnd];
+    if (remappedStart == TokenIndex::InvalidIndex ||
+        remappedEnd == TokenIndex::InvalidIndex)
+      continue;
+    MacroInsertion copy = inherited;
+    copy.TokenStart = remappedStart;
+    copy.TokenEnd = remappedEnd;
+    for (uint32_t &final : copy.ParsedToFinal) {
+      if (final == TokenIndex::InvalidIndex || final >= oldToNew.size())
+        continue;
+      uint32_t mapped = oldToNew[final];
+      if (mapped != TokenIndex::InvalidIndex)
+        final = mapped;
+    }
+    insertions.push_back(std::move(copy));
   }
   output.push_back(
       Token{TokenKind::Eof,
@@ -2343,14 +2395,17 @@ ExpandedTokens expandHygienicMacros(const TokenizedBuffer &tokens,
   llvm::StringMap<MetaDefinition> metaFunctions;
   TokenizedBuffer current = tokens;
   std::optional<ExpandedTokens> last;
+  llvm::SmallVector<MacroInsertion, 0> inherited;
   for (unsigned pass = 0; pass != 256; ++pass) {
-    Expander expander(current, diagnostics, macros, metaFunctions, origins);
+    Expander expander(current, diagnostics, macros, metaFunctions, origins,
+                      inherited);
     ExpandedTokens next = expander.run();
     if (!expander.didExpand()) {
       if (last && last->Tokens.size() == next.Tokens.size())
         return std::move(*last);
       return next;
     }
+    inherited = next.Insertions;
     last = std::move(next);
     current = last->Tokens;
   }
