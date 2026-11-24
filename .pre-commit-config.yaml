@@ -18,3 +18,10 @@ repos:
         entry: clang-format -i
         language: system
         types_or: [c++, c]
+      - id: clang-tidy
+        name: clang-tidy (changed lines)
+        entry: python3 tools/run_clang_tidy.py
+        language: system
+        types_or: [c++, c]
+        pass_filenames: false
+        require_serial: true

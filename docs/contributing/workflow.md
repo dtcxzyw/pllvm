@@ -49,10 +49,16 @@ unit test for the parameter table.
 uv run pre-commit install
 ```
 
-Hooks include clang-format, the SPDX header check, and repository hygiene
-checks. The SPDX check requires `SPDX-License-Identifier: Apache-2.0` on the
-first line of each C or C++ source or header file. Run the hooks on all files
-before a commit:
+Hooks include clang-format, clang-tidy, the SPDX header check, and repository
+hygiene checks. The SPDX check requires
+`SPDX-License-Identifier: Apache-2.0` on the first line of each C or C++ source
+or header file.
+
+clang-tidy has no persistent result cache. The hook therefore runs
+`clang-tidy-diff.py` only on staged changed lines, using
+`build/dev/compile_commands.json` or another configured build directory. It
+skips with a message before a build directory exists; CI still runs clang-tidy
+over the complete tree. Run the hooks on all files before a commit:
 
 ```sh
 uv run pre-commit run --all-files
