@@ -37,7 +37,7 @@ log "Installing base packages"
   build-essential ninja-build cmake sudo ccache wget curl jq git ca-certificates \
   python3 python3-venv software-properties-common ripgrep tmux vim \
   apt-transport-https gnupg lsb-release xz-utils \
-  libzstd-dev
+  libzstd-dev libgtest-dev
 
 case "$LLVM_CHANNEL" in
   nightly|release) ;;
