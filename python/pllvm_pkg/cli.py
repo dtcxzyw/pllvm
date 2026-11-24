@@ -2763,6 +2763,10 @@ def _build_package(args: argparse.Namespace, state: BuildState,
         if check_mode:
             command = [compiler(), str(source), "--check", "--module-path",
                        module_path, *group_flags]
+            if is_library:
+                interface = output_dir / "cache" / f"{name}.plli"
+                interface.parent.mkdir(parents=True, exist_ok=True)
+                command.extend(["--emit-interface", str(interface)])
             print(" ".join(command), flush=True)
             result = subprocess.run(command)
             return result.returncode, output, None
