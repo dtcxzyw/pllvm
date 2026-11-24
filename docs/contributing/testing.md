@@ -89,7 +89,9 @@ release-line CI runs against the pinned LLVM release branch. `test/Driver/llvm-
 differential.test` also assembles and disassembles emitted IR with a previous
 LLVM installation and compares the canonical modules. Point
 `PLLVM_PREVIOUS_LLVM_DIR` at that installation when configuring CMake; the test
-is skipped when no previous `llvm-as` and `llvm-dis` are available.
+is skipped when no previous `llvm-as` and `llvm-dis` are available. Set
+`PLLVM_PREVIOUS_LLVM_VERSION=23` when running `setup.sh` to install that version
+alongside the primary toolchain.
 
 ## Debug and PGO tests
 

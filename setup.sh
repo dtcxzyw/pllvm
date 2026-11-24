@@ -4,6 +4,7 @@ set -euo pipefail
 
 LLVM_VERSION="${LLVM_VERSION:-24}"
 LLVM_CHANNEL="${LLVM_CHANNEL:-nightly}"
+PREVIOUS_LLVM_VERSION="${PLLVM_PREVIOUS_LLVM_VERSION:-}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
@@ -64,6 +65,16 @@ SOURCE_FILE=/etc/apt/sources.list.d/apt.llvm.org.list
 if [ ! -f "$SOURCE_FILE" ] || [ "$(cat "$SOURCE_FILE")" != "$SOURCE_LINE" ]; then
   printf '%s\n' "$SOURCE_LINE" | "${SUDO[@]}" tee "$SOURCE_FILE" >/dev/null
 fi
+PREVIOUS_SOURCE_FILE=/etc/apt/sources.list.d/apt.llvm.org-previous.list
+if [ -n "$PREVIOUS_LLVM_VERSION" ]; then
+  PREVIOUS_REPO="llvm-toolchain-${CODENAME}-${PREVIOUS_LLVM_VERSION}"
+  PREVIOUS_SOURCE_LINE="deb [signed-by=${KEYRING}] http://apt.llvm.org/${CODENAME}/ ${PREVIOUS_REPO} main"
+  if [ ! -f "$PREVIOUS_SOURCE_FILE" ] || [ "$(cat "$PREVIOUS_SOURCE_FILE")" != "$PREVIOUS_SOURCE_LINE" ]; then
+    printf '%s\n' "$PREVIOUS_SOURCE_LINE" | "${SUDO[@]}" tee "$PREVIOUS_SOURCE_FILE" >/dev/null
+  fi
+else
+  "${SUDO[@]}" rm -f "$PREVIOUS_SOURCE_FILE"
+fi
 "${SUDO[@]}" apt-get update
 
 log "Installing LLVM/clang ${LLVM_CHANNEL} ${LLVM_VERSION} packages"
@@ -81,6 +92,17 @@ log "Installing LLVM/clang ${LLVM_CHANNEL} ${LLVM_VERSION} packages"
   "libclang-rt-${LLVM_VERSION}-dev" \
   "libmlir-${LLVM_VERSION}-dev" \
   "mlir-${LLVM_VERSION}-tools"
+
+if [ -n "$PREVIOUS_LLVM_VERSION" ]; then
+  log "Installing previous LLVM ${PREVIOUS_LLVM_VERSION} packages"
+  "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    "llvm-${PREVIOUS_LLVM_VERSION}"
+  PREVIOUS_LLVM_BIN="/usr/lib/llvm-${PREVIOUS_LLVM_VERSION}/bin"
+  [ -x "$PREVIOUS_LLVM_BIN/llvm-as" ] \
+    || die "previous llvm-as not found at $PREVIOUS_LLVM_BIN"
+  [ -x "$PREVIOUS_LLVM_BIN/llvm-dis" ] \
+    || die "previous llvm-dis not found at $PREVIOUS_LLVM_BIN"
+fi
 
 LLVM_BIN="/usr/lib/llvm-${LLVM_VERSION}/bin"
 [ -x "$LLVM_BIN/llvm-config" ] || die "llvm-config not found at $LLVM_BIN"

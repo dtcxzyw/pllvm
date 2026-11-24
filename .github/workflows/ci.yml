@@ -70,12 +70,8 @@ jobs:
 
       - name: Set up toolchain
         run: |
-          ./setup.sh
+          PLLVM_PREVIOUS_LLVM_VERSION=23 ./setup.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Previous LLVM tools
-        run: |
-          sudo apt-get install -y --no-install-recommends llvm-23
 
       - name: Build
         run: |
@@ -136,12 +132,13 @@ jobs:
       - name: Package workflow
         run: |
           work=$(mktemp -d)
-          build/dev/bin/pllvm new "$work/hello" --bin
-          (cd "$work/hello" && /pllvm/build/dev/bin/pllvm build)
+          pllvm="$PWD/build/dev/bin/pllvm"
+          "$pllvm" new "$work/hello" --bin
+          (cd "$work/hello" && "$pllvm" build)
           "$work/hello/build/dev/hello" > "$work/hello.out"
           grep -q "hello, world" "$work/hello.out"
-          (cd "$work/hello" && /pllvm/build/dev/bin/pllvm vendor --offline || true)
-          (cd "$work/hello" && /pllvm/build/dev/bin/pllvm clean)
+          (cd "$work/hello" && "$pllvm" vendor --offline || true)
+          (cd "$work/hello" && "$pllvm" clean)
           test ! -d "$work/hello/build"
 
   fuzz:
