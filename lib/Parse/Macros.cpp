@@ -21,7 +21,9 @@ namespace pllvm {
 namespace {
 
 using meta::CodeFragment;
+
 using meta::Value;
+
 using meta::ValueKind;
 
 struct MacroDefinition {
@@ -61,61 +63,66 @@ struct Argument {
 };
 
 std::atomic<uint64_t> MacroExecutionCount{0};
+
 std::atomic<uint64_t> NextQuoteTemplateId{1};
 
-std::string valueKey(const Value &value) {
-  switch (value.Kind) {
+} // namespace
+
+static std::string valueKey(const Value &InputValue) {
+  switch (InputValue.Kind) {
   case ValueKind::Integer: {
-    llvm::SmallString<40> text;
-    value.Integer.toString(text, 10, true);
-    return "i" + std::to_string(value.Integer.getBitWidth()) + ":" +
-           text.str().str();
+    llvm::SmallString<40> Text;
+    InputValue.Integer.toString(Text, 10, true);
+    return "i" + std::to_string(InputValue.Integer.getBitWidth()) + ":" +
+           Text.str().str();
   }
   case ValueKind::Float: {
-    llvm::SmallString<40> text;
-    value.Float.bitcastToAPInt().toString(text, 16, false);
-    return "f" + text.str().str();
+    llvm::SmallString<40> Text;
+    InputValue.Float.bitcastToAPInt().toString(Text, 16, false);
+    return "f" + Text.str().str();
   }
   case ValueKind::String:
   case ValueKind::Symbol:
   case ValueKind::Type:
-    return "t" + value.Text;
+    return "t" + InputValue.Text;
   case ValueKind::Code:
     return "code";
   case ValueKind::Aggregate:
   case ValueKind::List: {
-    std::string key = "a[";
-    for (const Value &element : value.Elements)
-      key += valueKey(element) + ",";
-    return key + "]";
+    std::string Key = "a[";
+    for (const Value &Element : InputValue.Elements)
+      Key += valueKey(Element) + ",";
+    return Key + "]";
   }
   default:
-    return "h" + std::to_string(value.Handle);
+    return "h" + std::to_string(InputValue.Handle);
   }
 }
 
-std::string joinSpellings(const TokenizedBuffer &tokens, uint32_t begin,
-                          uint32_t end) {
-  std::string text;
-  for (uint32_t i = begin; i < end; ++i) {
-    if (!text.empty())
-      text += " ";
-    text += tokens.getSpelling(TokenIndex(i));
+static std::string joinSpellings(const TokenizedBuffer &Tokens, uint32_t Begin,
+                                 uint32_t End) {
+  std::string Text;
+  for (uint32_t I = Begin; I < End; ++I) {
+    if (!Text.empty())
+      Text += " ";
+    Text += Tokens.getSpelling(TokenIndex(I));
   }
-  return text;
+  return Text;
 }
+
+namespace {
 
 class Expander;
 
 class ExpansionRuntime : public meta::Runtime {
 public:
-  explicit ExpansionRuntime(Expander &expander) : ExpanderRef(expander) {}
-  llvm::Expected<Value> findConstant(llvm::StringRef name) override;
-  llvm::Expected<Value> call(llvm::StringRef callee,
-                             llvm::ArrayRef<Value> arguments,
-                             TokenIndex location) override;
-  llvm::Expected<Value> resolveType(llvm::StringRef spelling,
-                                    TokenIndex location) override;
+  explicit ExpansionRuntime(Expander &Expander) : ExpanderRef(Expander) {}
+  llvm::Expected<Value> findConstant(llvm::StringRef Name) override;
+  llvm::Expected<Value> call(llvm::StringRef Callee,
+                             llvm::ArrayRef<Value> Arguments,
+                             TokenIndex Location) override;
+  llvm::Expected<Value> resolveType(llvm::StringRef Spelling,
+                                    TokenIndex Location) override;
 
 private:
   Expander &ExpanderRef;
@@ -123,94 +130,94 @@ private:
 
 class Expander {
 public:
-  Expander(const TokenizedBuffer &tokens, DiagnosticEngine &diagnostics,
-           llvm::StringMap<MacroDefinition> &macros,
-           llvm::StringMap<MetaDefinition> &metaFunctions,
-           llvm::ArrayRef<MacroOrigin> origins,
-           llvm::ArrayRef<MacroInsertion> inherited)
-      : Tokens(tokens), Diagnostics(diagnostics), Origins(origins),
-        Inherited(inherited), Macros(macros), MetaFunctions(metaFunctions),
-        RuntimeImpl(*this), Engine(RuntimeImpl, diagnostics) {}
+  Expander(const TokenizedBuffer &Tokens, DiagnosticEngine &Diagnostics,
+           llvm::StringMap<MacroDefinition> &Macros,
+           llvm::StringMap<MetaDefinition> &MetaFunctions,
+           llvm::ArrayRef<MacroOrigin> Origins,
+           llvm::ArrayRef<MacroInsertion> Inherited)
+      : Tokens(Tokens), Diagnostics(Diagnostics), Origins(Origins),
+        Inherited(Inherited), Macros(Macros), MetaFunctions(MetaFunctions),
+        RuntimeImpl(*this), Engine(RuntimeImpl, Diagnostics) {}
 
   ExpandedTokens run();
   bool didExpand() const { return DidExpand; }
 
-  llvm::Expected<Value> findConstant(llvm::StringRef name);
-  llvm::Expected<Value> callFunction(llvm::StringRef callee,
-                                     llvm::ArrayRef<Value> arguments,
-                                     TokenIndex location);
+  llvm::Expected<Value> findConstant(llvm::StringRef Name);
+  llvm::Expected<Value> callFunction(llvm::StringRef Callee,
+                                     llvm::ArrayRef<Value> Arguments,
+                                     TokenIndex Location);
 
 private:
-  uint32_t findMatching(uint32_t open, TokenKind openKind,
-                        TokenKind closeKind) const;
-  bool at(uint32_t index, TokenKind kind) const {
-    return index < Tokens.size() &&
-           Tokens.getToken(TokenIndex(index)).Kind == kind;
+  uint32_t findMatching(uint32_t Open, TokenKind OpenKind,
+                        TokenKind CloseKind) const;
+  bool at(uint32_t Index, TokenKind Kind) const {
+    return Index < Tokens.size() &&
+           Tokens.getToken(TokenIndex(Index)).Kind == Kind;
   }
-  bool keyword(uint32_t index, llvm::StringRef text) const {
-    return at(index, TokenKind::Identifier) &&
-           Tokens.getSpelling(TokenIndex(index)) == text;
+  bool keyword(uint32_t Index, llvm::StringRef Text) const {
+    return at(Index, TokenKind::Identifier) &&
+           Tokens.getSpelling(TokenIndex(Index)) == Text;
   }
-  std::string spelling(uint32_t index) const {
-    return Tokens.getSpelling(TokenIndex(index)).str();
+  std::string spelling(uint32_t Index) const {
+    return Tokens.getSpelling(TokenIndex(Index)).str();
   }
   void collectDefinitions();
-  std::shared_ptr<TokenizedBuffer> copyRange(uint32_t begin, uint32_t end);
+  std::shared_ptr<TokenizedBuffer> copyRange(uint32_t Begin, uint32_t End);
   void collectMacroDefinitions();
   void buildQuoteTemplates(
-      TokenizedBuffer &buffer, TokenIndex bodyOpen, TokenIndex bodyClose,
-      llvm::ArrayRef<meta::Parameter> parameters,
-      llvm::SmallVectorImpl<std::shared_ptr<QuoteTemplate>> &quotes,
-      llvm::DenseMap<uint32_t, uint64_t> &quoteIds);
+      TokenizedBuffer &Buffer, TokenIndex BodyOpen, TokenIndex BodyClose,
+      llvm::ArrayRef<meta::Parameter> Parameters,
+      llvm::SmallVectorImpl<std::shared_ptr<QuoteTemplate>> &Quotes,
+      llvm::DenseMap<uint32_t, uint64_t> &QuoteIds);
   void collectMetaDefinitions();
   void collectNamedTypes();
-  bool parseInvocation(uint32_t start, uint32_t &end,
-                       llvm::ArrayRef<meta::Parameter> parameters,
-                       llvm::SmallVector<Argument, 0> &arguments) const;
-  bool isInsideFunction(uint32_t index) const;
-  Value argumentValue(const Argument &argument,
-                      const meta::Parameter &parameter, TokenIndex location);
+  bool parseInvocation(uint32_t Start, uint32_t &End,
+                       llvm::ArrayRef<meta::Parameter> Parameters,
+                       llvm::SmallVector<Argument, 0> &Arguments) const;
+  bool isInsideFunction(uint32_t Index) const;
+  Value argumentValue(const Argument &Argument,
+                      const meta::Parameter &Parameter, TokenIndex Location);
   std::shared_ptr<const CodeFragment>
-  argumentFragment(const Argument &argument) const;
-  CodeFragment buildFragment(const Argument &argument) const;
-  Argument fragmentArgument(const CodeFragment &fragment) const;
-  void materialize(const CodeFragment &fragment, llvm::StringRef expansionId,
-                   TokenIndex invocation, llvm::SmallVectorImpl<Token> &output,
-                   llvm::DenseMap<uint32_t, std::string> &synthetic,
-                   llvm::DenseMap<uint32_t, uint32_t> &lines,
-                   uint32_t lineBase);
-  void materializeLiteral(const CodeFragment &fragment,
-                          llvm::StringRef expansionId, bool renameLocals,
-                          TokenIndex invocation, unsigned &spliceCounter,
-                          llvm::StringMap<std::string> &renames,
-                          llvm::StringMap<std::string> &labelRenames,
-                          const llvm::StringMap<std::string> &typeRenames,
-                          llvm::SmallVectorImpl<Token> &output,
-                          llvm::DenseMap<uint32_t, std::string> &synthetic,
-                          llvm::DenseMap<uint32_t, uint32_t> &lines,
-                          uint32_t lineBase);
-  void appendSplice(const Argument &argument, llvm::StringRef expansionId,
-                    unsigned spliceIndex, TokenIndex invocation,
-                    llvm::SmallVectorImpl<Token> &output,
-                    llvm::DenseMap<uint32_t, std::string> &synthetic,
-                    llvm::DenseMap<uint32_t, uint32_t> &lines,
-                    uint32_t lineBase);
-  std::string remapMacroError(const MacroDefinition &macro,
-                              llvm::StringRef message) const;
-  void appendExpansion(const CodeFragment &fragment,
-                       const MacroDefinition &macro, TokenIndex invocation,
-                       bool inFunction, llvm::StringRef expansionId,
-                       llvm::SmallVectorImpl<Token> &output,
-                       llvm::DenseMap<uint32_t, std::string> &synthetic,
-                       llvm::DenseMap<uint32_t, uint32_t> &lines,
-                       llvm::DenseMap<uint32_t, SourceLocation> &locations,
-                       llvm::SmallVectorImpl<MacroInsertion> &insertions,
-                       unsigned expansionLineBase);
+  argumentFragment(const Argument &Argument) const;
+  CodeFragment buildFragment(const Argument &Argument) const;
+  Argument fragmentArgument(const CodeFragment &Fragment) const;
+  void materialize(const CodeFragment &Fragment, llvm::StringRef ExpansionId,
+                   TokenIndex Invocation, llvm::SmallVectorImpl<Token> &Output,
+                   llvm::DenseMap<uint32_t, std::string> &Synthetic,
+                   llvm::DenseMap<uint32_t, uint32_t> &Lines,
+                   uint32_t LineBase);
+  void materializeLiteral(const CodeFragment &Fragment,
+                          llvm::StringRef ExpansionId, bool RenameLocals,
+                          TokenIndex Invocation, unsigned &SpliceCounter,
+                          llvm::StringMap<std::string> &Renames,
+                          llvm::StringMap<std::string> &LabelRenames,
+                          const llvm::StringMap<std::string> &TypeRenames,
+                          llvm::SmallVectorImpl<Token> &Output,
+                          llvm::DenseMap<uint32_t, std::string> &Synthetic,
+                          llvm::DenseMap<uint32_t, uint32_t> &Lines,
+                          uint32_t LineBase);
+  void appendSplice(const Argument &Argument, llvm::StringRef ExpansionId,
+                    unsigned SpliceIndex, TokenIndex Invocation,
+                    llvm::SmallVectorImpl<Token> &Output,
+                    llvm::DenseMap<uint32_t, std::string> &Synthetic,
+                    llvm::DenseMap<uint32_t, uint32_t> &Lines,
+                    uint32_t LineBase);
+  std::string remapMacroError(const MacroDefinition &Macro,
+                              llvm::StringRef Message) const;
+  void appendExpansion(const CodeFragment &Fragment,
+                       const MacroDefinition &Macro, TokenIndex Invocation,
+                       bool InFunction, llvm::StringRef ExpansionId,
+                       llvm::SmallVectorImpl<Token> &Output,
+                       llvm::DenseMap<uint32_t, std::string> &Synthetic,
+                       llvm::DenseMap<uint32_t, uint32_t> &Lines,
+                       llvm::DenseMap<uint32_t, SourceLocation> &Locations,
+                       llvm::SmallVectorImpl<MacroInsertion> &Insertions,
+                       unsigned ExpansionLineBase);
   SyntaxBuilder::ParsedCodeArgument buildParsedCodeArgument(
-      const CodeFragment &argument, llvm::ArrayRef<Token> tokens,
-      const llvm::DenseMap<uint32_t, std::string> &synthetics,
-      const llvm::DenseMap<uint32_t, uint32_t> &lines, bool inFunction);
-  bool codePieceContext(const CodeFragment::Piece &piece, bool fallback) const;
+      const CodeFragment &Argument, llvm::ArrayRef<Token> Tokens,
+      const llvm::DenseMap<uint32_t, std::string> &Synthetics,
+      const llvm::DenseMap<uint32_t, uint32_t> &Lines, bool InFunction);
+  bool codePieceContext(const CodeFragment::Piece &Piece, bool Fallback) const;
 
   const TokenizedBuffer &Tokens;
   DiagnosticEngine &Diagnostics;
@@ -230,70 +237,72 @@ private:
   bool DidExpand = false;
 };
 
-uint32_t Expander::findMatching(uint32_t open, TokenKind openKind,
-                                TokenKind closeKind) const {
-  unsigned depth = 0;
-  for (uint32_t i = open; i < Tokens.size(); ++i) {
-    if (at(i, openKind))
-      ++depth;
-    else if (at(i, closeKind)) {
-      if (--depth == 0)
-        return i;
+} // namespace
+
+uint32_t Expander::findMatching(uint32_t Open, TokenKind OpenKind,
+                                TokenKind CloseKind) const {
+  unsigned Depth = 0;
+  for (uint32_t I = Open; I < Tokens.size(); ++I) {
+    if (at(I, OpenKind))
+      ++Depth;
+    else if (at(I, CloseKind)) {
+      if (--Depth == 0)
+        return I;
     }
   }
   return static_cast<uint32_t>(Tokens.size() - 1);
 }
 
-std::shared_ptr<TokenizedBuffer> Expander::copyRange(uint32_t begin,
-                                                     uint32_t end) {
-  llvm::SmallVector<Token, 0> tokens;
-  llvm::DenseMap<uint32_t, std::string> spellings;
-  llvm::DenseMap<uint32_t, uint32_t> lines;
-  for (uint32_t i = begin; i <= end; ++i) {
-    uint32_t index = static_cast<uint32_t>(tokens.size());
-    tokens.push_back(Tokens.getToken(TokenIndex(i)));
-    spellings[index] = spelling(i);
-    lines[index] = Tokens.getLine(TokenIndex(i));
+std::shared_ptr<TokenizedBuffer> Expander::copyRange(uint32_t Begin,
+                                                     uint32_t End) {
+  llvm::SmallVector<Token, 0> CopiedTokens;
+  llvm::DenseMap<uint32_t, std::string> Spellings;
+  llvm::DenseMap<uint32_t, uint32_t> Lines;
+  for (uint32_t I = Begin; I <= End; ++I) {
+    uint32_t Index = static_cast<uint32_t>(CopiedTokens.size());
+    CopiedTokens.push_back(Tokens.getToken(TokenIndex(I)));
+    Spellings[Index] = spelling(I);
+    Lines[Index] = Tokens.getLine(TokenIndex(I));
   }
-  tokens.push_back(Token{TokenKind::Eof, 0, 0});
+  CopiedTokens.push_back(Token{TokenKind::Eof, 0, 0});
   return std::make_shared<TokenizedBuffer>(
       const_cast<SourceManager &>(Tokens.getSourceManager()),
-      Tokens.getFileID(), std::move(tokens), std::move(spellings),
-      std::move(lines));
+      Tokens.getFileID(), std::move(CopiedTokens), std::move(Spellings),
+      std::move(Lines));
 }
 
 void Expander::collectDefinitions() {
   Removed.assign(Tokens.size(), false);
   collectMacroDefinitions();
-  for (const auto &entry : Macros)
-    for (const auto &quote : entry.second.Quotes)
-      Templates[quote->Id] = quote;
-  for (const auto &entry : MetaFunctions)
-    for (const auto &quote : entry.second.Quotes)
-      Templates[quote->Id] = quote;
+  for (const auto &Entry : Macros)
+    for (const auto &Quote : Entry.second.Quotes)
+      Templates[Quote->Id] = Quote;
+  for (const auto &Entry : MetaFunctions)
+    for (const auto &Quote : Entry.second.Quotes)
+      Templates[Quote->Id] = Quote;
   collectMetaDefinitions();
   collectNamedTypes();
 }
 
 void Expander::buildQuoteTemplates(
-    TokenizedBuffer &buffer, TokenIndex bodyOpen, TokenIndex bodyClose,
-    llvm::ArrayRef<meta::Parameter> parameters,
-    llvm::SmallVectorImpl<std::shared_ptr<QuoteTemplate>> &quotes,
-    llvm::DenseMap<uint32_t, uint64_t> &quoteIds) {
-  auto findMatchingInBuffer = [&](uint32_t open, TokenKind openKind,
-                                  TokenKind closeKind) -> uint32_t {
-    unsigned depth = 0;
-    for (uint32_t i = open; i < buffer.size(); ++i) {
-      TokenKind kind = buffer.getToken(TokenIndex(i)).Kind;
-      if (kind == openKind)
-        ++depth;
-      else if (kind == closeKind && --depth == 0)
-        return i;
+    TokenizedBuffer &Buffer, TokenIndex BodyOpen, TokenIndex BodyClose,
+    llvm::ArrayRef<meta::Parameter> Parameters,
+    llvm::SmallVectorImpl<std::shared_ptr<QuoteTemplate>> &Quotes,
+    llvm::DenseMap<uint32_t, uint64_t> &QuoteIds) {
+  auto FindMatchingInBuffer = [&](uint32_t Open, TokenKind OpenKind,
+                                  TokenKind CloseKind) -> uint32_t {
+    unsigned Depth = 0;
+    for (uint32_t I = Open; I < Buffer.size(); ++I) {
+      TokenKind Kind = Buffer.getToken(TokenIndex(I)).Kind;
+      if (Kind == OpenKind)
+        ++Depth;
+      else if (Kind == CloseKind && --Depth == 0)
+        return I;
     }
-    return static_cast<uint32_t>(buffer.size() - 1);
+    return static_cast<uint32_t>(Buffer.size() - 1);
   };
-  auto toSpliceKind = [](meta::Parameter::Kind kind) {
-    switch (kind) {
+  auto ToSpliceKind = [](meta::Parameter::Kind Kind) {
+    switch (Kind) {
     case meta::Parameter::Kind::Type:
       return TemplateSpliceKind::Type;
     case meta::Parameter::Kind::Symbol:
@@ -313,571 +322,573 @@ void Expander::buildQuoteTemplates(
     }
   };
 
-  SourceManager &sourceManager =
+  SourceManager &SourceManagerRef =
       const_cast<SourceManager &>(Tokens.getSourceManager());
 
   // Infer code/type/symbol/value kinds for local meta variables in the macro
   // body. Parameters are resolved first; this covers values such as
   // `$frag = call code @helper()`.
-  llvm::StringMap<TemplateSpliceKind> locals;
-  for (uint32_t i = bodyOpen.getRawEncoding() + 1;
-       i + 2 < bodyClose.getRawEncoding(); ++i) {
-    if (buffer.getToken(TokenIndex(i)).Kind != TokenKind::MetaName ||
-        buffer.getToken(TokenIndex(i + 1)).Kind != TokenKind::Equal)
+  llvm::StringMap<TemplateSpliceKind> Locals;
+  for (uint32_t I = BodyOpen.getRawEncoding() + 1;
+       I + 2 < BodyClose.getRawEncoding(); ++I) {
+    if (Buffer.getToken(TokenIndex(I)).Kind != TokenKind::MetaName ||
+        Buffer.getToken(TokenIndex(I + 1)).Kind != TokenKind::Equal)
       continue;
-    llvm::StringRef name = buffer.getSpelling(TokenIndex(i)).drop_front();
-    uint32_t rhs = i + 2;
-    auto kindOf =
-        [&](llvm::StringRef spelling) -> std::optional<TemplateSpliceKind> {
-      if (spelling == "quote" || spelling == "code")
+    llvm::StringRef Name = Buffer.getSpelling(TokenIndex(I)).drop_front();
+    uint32_t Rhs = I + 2;
+    auto KindOf =
+        [&](llvm::StringRef Spelling) -> std::optional<TemplateSpliceKind> {
+      if (Spelling == "quote" || Spelling == "code")
         return TemplateSpliceKind::Code;
-      if (spelling == "type")
+      if (Spelling == "type")
         return TemplateSpliceKind::Type;
-      if (spelling == "symbol")
+      if (Spelling == "symbol")
         return TemplateSpliceKind::Symbol;
-      if (spelling == "value")
+      if (Spelling == "value")
         return TemplateSpliceKind::Value;
-      if (spelling == "str")
+      if (Spelling == "str")
         return TemplateSpliceKind::String;
-      if (spelling == "float" || spelling == "double" || spelling == "half" ||
-          spelling == "bfloat")
+      if (Spelling == "float" || Spelling == "double" || Spelling == "half" ||
+          Spelling == "bfloat")
         return TemplateSpliceKind::Float;
-      if (spelling.starts_with("i") || spelling.starts_with("b"))
+      if (Spelling.starts_with("i") || Spelling.starts_with("b"))
         return TemplateSpliceKind::Integer;
       return std::nullopt;
     };
-    if (buffer.getToken(TokenIndex(rhs)).Kind != TokenKind::Identifier)
+    if (Buffer.getToken(TokenIndex(Rhs)).Kind != TokenKind::Identifier)
       continue;
-    llvm::StringRef spelling = buffer.getSpelling(TokenIndex(rhs));
-    if (spelling == "call") {
-      if (rhs + 1 >= bodyClose.getRawEncoding())
+    llvm::StringRef Spelling = Buffer.getSpelling(TokenIndex(Rhs));
+    if (Spelling == "call") {
+      if (Rhs + 1 >= BodyClose.getRawEncoding())
         continue;
-      auto kind = kindOf(buffer.getSpelling(TokenIndex(rhs + 1)));
-      if (!kind)
+      auto Kind = KindOf(Buffer.getSpelling(TokenIndex(Rhs + 1)));
+      if (!Kind)
         continue;
-      locals[name] = *kind;
+      Locals[Name] = *Kind;
       continue;
     }
-    auto kind = kindOf(spelling);
-    if (kind)
-      locals[name] = *kind;
+    auto Kind = KindOf(Spelling);
+    if (Kind)
+      Locals[Name] = *Kind;
   }
 
-  for (uint32_t i = bodyOpen.getRawEncoding() + 1;
-       i + 1 < bodyClose.getRawEncoding(); ++i) {
-    if (buffer.getToken(TokenIndex(i)).Kind != TokenKind::Identifier ||
-        buffer.getSpelling(TokenIndex(i)) != "quote" ||
-        buffer.getToken(TokenIndex(i + 1)).Kind != TokenKind::LBrace)
+  for (uint32_t I = BodyOpen.getRawEncoding() + 1;
+       I + 1 < BodyClose.getRawEncoding(); ++I) {
+    if (Buffer.getToken(TokenIndex(I)).Kind != TokenKind::Identifier ||
+        Buffer.getSpelling(TokenIndex(I)) != "quote" ||
+        Buffer.getToken(TokenIndex(I + 1)).Kind != TokenKind::LBrace)
       continue;
-    uint32_t open = i + 1;
-    uint32_t close =
-        findMatchingInBuffer(open, TokenKind::LBrace, TokenKind::RBrace);
-    if (close >= buffer.size())
+    uint32_t Open = I + 1;
+    uint32_t Close =
+        FindMatchingInBuffer(Open, TokenKind::LBrace, TokenKind::RBrace);
+    if (Close >= Buffer.size())
       continue;
 
-    auto quoteTemplate = std::make_shared<QuoteTemplate>();
-    quoteTemplate->Id = NextQuoteTemplateId.fetch_add(1);
-    quoteTemplate->Open = open;
-    quoteTemplate->Close = close;
-    SyntaxFragment moduleTemplate;
-    SyntaxFragment bodyTemplate;
-    bool valid = true;
+    auto NewQuoteTemplate = std::make_shared<QuoteTemplate>();
+    NewQuoteTemplate->Id = NextQuoteTemplateId.fetch_add(1);
+    NewQuoteTemplate->Open = Open;
+    NewQuoteTemplate->Close = Close;
+    SyntaxFragment ModuleTemplate;
+    SyntaxFragment BodyTemplate;
+    bool Valid = true;
     // Track whether a splice is inside a function body in the module template.
-    unsigned functionDepth = 0;
-    bool expectingFunctionBody = false;
-    bool insideFunctionBody = false;
+    unsigned FunctionDepth = 0;
+    bool ExpectingFunctionBody = false;
+    bool InsideFunctionBody = false;
 
-    auto appendToken = [](SyntaxFragment &fragment, TokenKind kind,
-                          llvm::StringRef spelling, uint32_t line) {
-      Token token{kind, 0, static_cast<uint32_t>(spelling.size())};
-      uint32_t position = static_cast<uint32_t>(fragment.Tokens.size());
-      fragment.Tokens.push_back(token);
-      fragment.Spellings.push_back(spelling.str());
-      fragment.Lines[position] = line;
+    auto AppendToken = [](SyntaxFragment &Fragment, TokenKind Kind,
+                          llvm::StringRef Spelling, uint32_t Line) {
+      Token Token{Kind, 0, static_cast<uint32_t>(Spelling.size())};
+      uint32_t Position = static_cast<uint32_t>(Fragment.Tokens.size());
+      Fragment.Tokens.push_back(Token);
+      Fragment.Spellings.push_back(Spelling.str());
+      Fragment.Lines[Position] = Line;
     };
-    auto appendPlaceholder = [&](SyntaxFragment &fragment,
-                                 llvm::SmallVectorImpl<uint32_t> &tokenSlots,
-                                 uint32_t slotIndex, TokenKind kind,
-                                 llvm::StringRef spelling, uint32_t line) {
-      appendToken(fragment, kind, spelling, line);
-      tokenSlots.push_back(slotIndex);
+    auto AppendPlaceholder = [&](SyntaxFragment &Fragment,
+                                 llvm::SmallVectorImpl<uint32_t> &TokenSlots,
+                                 uint32_t SlotIndex, TokenKind Kind,
+                                 llvm::StringRef Spelling, uint32_t Line) {
+      AppendToken(Fragment, Kind, Spelling, Line);
+      TokenSlots.push_back(SlotIndex);
     };
 
-    for (uint32_t j = open + 1; j < close; ++j) {
-      TokenIndex token(j);
-      TokenKind kind = buffer.getToken(token).Kind;
-      std::string spelling = buffer.getSpelling(token).str();
-      uint32_t line = buffer.getLine(token);
-      const bool moduleBodyContext = insideFunctionBody;
-      if (kind == TokenKind::Identifier && spelling == "define" &&
-          functionDepth == 0) {
-        expectingFunctionBody = true;
-      } else if (kind == TokenKind::LBrace) {
-        if (expectingFunctionBody) {
-          insideFunctionBody = true;
-          expectingFunctionBody = false;
+    for (uint32_t J = Open + 1; J < Close; ++J) {
+      TokenIndex Token(J);
+      TokenKind Kind = Buffer.getToken(Token).Kind;
+      std::string Spelling = Buffer.getSpelling(Token).str();
+      uint32_t Line = Buffer.getLine(Token);
+      const bool ModuleBodyContext = InsideFunctionBody;
+      if (Kind == TokenKind::Identifier && Spelling == "define" &&
+          FunctionDepth == 0) {
+        ExpectingFunctionBody = true;
+      } else if (Kind == TokenKind::LBrace) {
+        if (ExpectingFunctionBody) {
+          InsideFunctionBody = true;
+          ExpectingFunctionBody = false;
         }
-        ++functionDepth;
-      } else if (kind == TokenKind::RBrace) {
-        if (functionDepth != 0)
-          --functionDepth;
-        if (functionDepth == 0)
-          insideFunctionBody = false;
+        ++FunctionDepth;
+      } else if (Kind == TokenKind::RBrace) {
+        if (FunctionDepth != 0)
+          --FunctionDepth;
+        if (FunctionDepth == 0)
+          InsideFunctionBody = false;
       }
-      uint32_t slotIndex =
-          static_cast<uint32_t>(quoteTemplate->ModuleSlots.size());
-      if (kind != TokenKind::MetaName) {
-        appendToken(moduleTemplate, kind, spelling, line);
-        appendToken(bodyTemplate, kind, spelling, line);
-        QuoteTemplate::Slot slot;
-        slot.IsSplice = false;
-        slot.TemplateBegin =
-            static_cast<uint32_t>(moduleTemplate.Tokens.size() - 1);
-        slot.TemplateEnd = slot.TemplateBegin;
-        quoteTemplate->ModuleSlots.push_back(slot);
-        quoteTemplate->BodySlots.push_back(slot);
-        quoteTemplate->ModuleTokenSlot.push_back(slotIndex);
-        quoteTemplate->BodyTokenSlot.push_back(slotIndex);
+      uint32_t SlotIndex =
+          static_cast<uint32_t>(NewQuoteTemplate->ModuleSlots.size());
+      if (Kind != TokenKind::MetaName) {
+        AppendToken(ModuleTemplate, Kind, Spelling, Line);
+        AppendToken(BodyTemplate, Kind, Spelling, Line);
+        QuoteTemplate::Slot Slot;
+        Slot.IsSplice = false;
+        Slot.TemplateBegin =
+            static_cast<uint32_t>(ModuleTemplate.Tokens.size() - 1);
+        Slot.TemplateEnd = Slot.TemplateBegin;
+        NewQuoteTemplate->ModuleSlots.push_back(Slot);
+        NewQuoteTemplate->BodySlots.push_back(Slot);
+        NewQuoteTemplate->ModuleTokenSlot.push_back(SlotIndex);
+        NewQuoteTemplate->BodyTokenSlot.push_back(SlotIndex);
         continue;
       }
 
-      llvm::StringRef name = llvm::StringRef(spelling).drop_front();
-      const meta::Parameter *parameter = nullptr;
-      uint32_t parameterIndex = 0;
-      for (uint32_t p = 0; p != parameters.size(); ++p) {
-        if (parameters[p].Name == name) {
-          parameter = &parameters[p];
-          parameterIndex = p;
+      llvm::StringRef Name = llvm::StringRef(Spelling).drop_front();
+      const meta::Parameter *Parameter = nullptr;
+      uint32_t ParameterIndex = 0;
+      for (uint32_t P = 0; P != Parameters.size(); ++P) {
+        if (Parameters[P].Name == Name) {
+          Parameter = &Parameters[P];
+          ParameterIndex = P;
           break;
         }
       }
-      TemplateSpliceKind spliceKind;
-      if (parameter) {
-        spliceKind = toSpliceKind(parameter->ParamKind);
+      TemplateSpliceKind SpliceKind;
+      if (Parameter) {
+        SpliceKind = ToSpliceKind(Parameter->ParamKind);
       } else {
-        auto local = locals.find(name);
-        if (local == locals.end()) {
-          valid = false;
+        auto Local = Locals.find(Name);
+        if (Local == Locals.end()) {
+          Valid = false;
           break;
         }
-        spliceKind = local->second;
+        SpliceKind = Local->second;
       }
-      QuoteTemplate::Slot moduleSlot;
-      QuoteTemplate::Slot bodySlot;
-      moduleSlot.IsSplice = true;
-      bodySlot.IsSplice = true;
-      moduleSlot.SpliceKind = spliceKind;
-      bodySlot.SpliceKind = spliceKind;
-      moduleSlot.FunctionBodyContext =
-          spliceKind == TemplateSpliceKind::Code && moduleBodyContext;
-      bodySlot.FunctionBodyContext = spliceKind == TemplateSpliceKind::Code;
-      moduleSlot.Parameter = parameterIndex;
-      bodySlot.Parameter = parameterIndex;
-      moduleSlot.TemplateBegin =
-          static_cast<uint32_t>(moduleTemplate.Tokens.size());
-      bodySlot.TemplateBegin =
-          static_cast<uint32_t>(bodyTemplate.Tokens.size());
-      std::string placeholder = "__pllvm_splice_" + std::to_string(slotIndex);
-      auto appendBoth = [&](TokenKind placeholderKind, llvm::StringRef text,
-                            uint32_t placeholderLine) {
-        appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
-                          slotIndex, placeholderKind, text, placeholderLine);
-        appendPlaceholder(bodyTemplate, quoteTemplate->BodyTokenSlot, slotIndex,
-                          placeholderKind, text, placeholderLine);
+      QuoteTemplate::Slot ModuleSlot;
+      QuoteTemplate::Slot BodySlot;
+      ModuleSlot.IsSplice = true;
+      BodySlot.IsSplice = true;
+      ModuleSlot.SpliceKind = SpliceKind;
+      BodySlot.SpliceKind = SpliceKind;
+      ModuleSlot.FunctionBodyContext =
+          SpliceKind == TemplateSpliceKind::Code && ModuleBodyContext;
+      BodySlot.FunctionBodyContext = SpliceKind == TemplateSpliceKind::Code;
+      ModuleSlot.Parameter = ParameterIndex;
+      BodySlot.Parameter = ParameterIndex;
+      ModuleSlot.TemplateBegin =
+          static_cast<uint32_t>(ModuleTemplate.Tokens.size());
+      BodySlot.TemplateBegin =
+          static_cast<uint32_t>(BodyTemplate.Tokens.size());
+      std::string Placeholder = "__pllvm_splice_" + std::to_string(SlotIndex);
+      auto AppendBoth = [&](TokenKind PlaceholderKind, llvm::StringRef Text,
+                            uint32_t PlaceholderLine) {
+        AppendPlaceholder(ModuleTemplate, NewQuoteTemplate->ModuleTokenSlot,
+                          SlotIndex, PlaceholderKind, Text, PlaceholderLine);
+        AppendPlaceholder(BodyTemplate, NewQuoteTemplate->BodyTokenSlot,
+                          SlotIndex, PlaceholderKind, Text, PlaceholderLine);
       };
-      switch (spliceKind) {
+      switch (SpliceKind) {
       case TemplateSpliceKind::Type:
-        appendBoth(TokenKind::Identifier, "i32", line);
+        AppendBoth(TokenKind::Identifier, "i32", Line);
         break;
       case TemplateSpliceKind::Symbol: {
-        bool blockLabel =
-            j + 1 < close &&
-            buffer.getToken(TokenIndex(j + 1)).Kind == TokenKind::Colon;
-        appendBoth(blockLabel ? TokenKind::LocalName : TokenKind::GlobalName,
-                   (blockLabel ? "%" : "@") + placeholder, line);
+        bool BlockLabel =
+            J + 1 < Close &&
+            Buffer.getToken(TokenIndex(J + 1)).Kind == TokenKind::Colon;
+        AppendBoth(BlockLabel ? TokenKind::LocalName : TokenKind::GlobalName,
+                   (BlockLabel ? "%" : "@") + Placeholder, Line);
         break;
       }
       case TemplateSpliceKind::Value:
-        appendBoth(TokenKind::LocalName, "%" + placeholder, line);
+        AppendBoth(TokenKind::LocalName, "%" + Placeholder, Line);
         break;
       case TemplateSpliceKind::Integer:
-        appendBoth(TokenKind::Integer, "0", line);
+        AppendBoth(TokenKind::Integer, "0", Line);
         break;
       case TemplateSpliceKind::Float:
-        appendBoth(TokenKind::Float, "0.0", line);
+        AppendBoth(TokenKind::Float, "0.0", Line);
         break;
       case TemplateSpliceKind::String:
-        appendBoth(TokenKind::String, "\"\"", line);
+        AppendBoth(TokenKind::String, "\"\"", Line);
         break;
       case TemplateSpliceKind::Code: {
-        uint32_t placeholderLine = line + slotIndex + 1000;
-        if (moduleBodyContext) {
-          appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
-                            slotIndex, TokenKind::Identifier, "call",
-                            placeholderLine);
-          appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
-                            slotIndex, TokenKind::Identifier, "void",
-                            placeholderLine);
-          appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
-                            slotIndex, TokenKind::GlobalName, "@" + placeholder,
-                            placeholderLine);
-          appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
-                            slotIndex, TokenKind::LParen, "(", placeholderLine);
-          appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
-                            slotIndex, TokenKind::RParen, ")", placeholderLine);
+        uint32_t PlaceholderLine = Line + SlotIndex + 1000;
+        if (ModuleBodyContext) {
+          AppendPlaceholder(ModuleTemplate, NewQuoteTemplate->ModuleTokenSlot,
+                            SlotIndex, TokenKind::Identifier, "call",
+                            PlaceholderLine);
+          AppendPlaceholder(ModuleTemplate, NewQuoteTemplate->ModuleTokenSlot,
+                            SlotIndex, TokenKind::Identifier, "void",
+                            PlaceholderLine);
+          AppendPlaceholder(ModuleTemplate, NewQuoteTemplate->ModuleTokenSlot,
+                            SlotIndex, TokenKind::GlobalName, "@" + Placeholder,
+                            PlaceholderLine);
+          AppendPlaceholder(ModuleTemplate, NewQuoteTemplate->ModuleTokenSlot,
+                            SlotIndex, TokenKind::LParen, "(", PlaceholderLine);
+          AppendPlaceholder(ModuleTemplate, NewQuoteTemplate->ModuleTokenSlot,
+                            SlotIndex, TokenKind::RParen, ")", PlaceholderLine);
         } else {
-          appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
-                            slotIndex, TokenKind::GlobalName, "@" + placeholder,
-                            placeholderLine);
-          appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
-                            slotIndex, TokenKind::Equal, "=", placeholderLine);
-          appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
-                            slotIndex, TokenKind::Identifier, "global",
-                            placeholderLine);
-          appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
-                            slotIndex, TokenKind::Identifier, "i32",
-                            placeholderLine);
-          appendPlaceholder(moduleTemplate, quoteTemplate->ModuleTokenSlot,
-                            slotIndex, TokenKind::Integer, "0",
-                            placeholderLine);
+          AppendPlaceholder(ModuleTemplate, NewQuoteTemplate->ModuleTokenSlot,
+                            SlotIndex, TokenKind::GlobalName, "@" + Placeholder,
+                            PlaceholderLine);
+          AppendPlaceholder(ModuleTemplate, NewQuoteTemplate->ModuleTokenSlot,
+                            SlotIndex, TokenKind::Equal, "=", PlaceholderLine);
+          AppendPlaceholder(ModuleTemplate, NewQuoteTemplate->ModuleTokenSlot,
+                            SlotIndex, TokenKind::Identifier, "global",
+                            PlaceholderLine);
+          AppendPlaceholder(ModuleTemplate, NewQuoteTemplate->ModuleTokenSlot,
+                            SlotIndex, TokenKind::Identifier, "i32",
+                            PlaceholderLine);
+          AppendPlaceholder(ModuleTemplate, NewQuoteTemplate->ModuleTokenSlot,
+                            SlotIndex, TokenKind::Integer, "0",
+                            PlaceholderLine);
         }
-        appendPlaceholder(bodyTemplate, quoteTemplate->BodyTokenSlot, slotIndex,
-                          TokenKind::Identifier, "call", placeholderLine);
-        appendPlaceholder(bodyTemplate, quoteTemplate->BodyTokenSlot, slotIndex,
-                          TokenKind::Identifier, "void", placeholderLine);
-        appendPlaceholder(bodyTemplate, quoteTemplate->BodyTokenSlot, slotIndex,
-                          TokenKind::GlobalName, "@" + placeholder,
-                          placeholderLine);
-        appendPlaceholder(bodyTemplate, quoteTemplate->BodyTokenSlot, slotIndex,
-                          TokenKind::LParen, "(", placeholderLine);
-        appendPlaceholder(bodyTemplate, quoteTemplate->BodyTokenSlot, slotIndex,
-                          TokenKind::RParen, ")", placeholderLine);
+        AppendPlaceholder(BodyTemplate, NewQuoteTemplate->BodyTokenSlot,
+                          SlotIndex, TokenKind::Identifier, "call",
+                          PlaceholderLine);
+        AppendPlaceholder(BodyTemplate, NewQuoteTemplate->BodyTokenSlot,
+                          SlotIndex, TokenKind::Identifier, "void",
+                          PlaceholderLine);
+        AppendPlaceholder(BodyTemplate, NewQuoteTemplate->BodyTokenSlot,
+                          SlotIndex, TokenKind::GlobalName, "@" + Placeholder,
+                          PlaceholderLine);
+        AppendPlaceholder(BodyTemplate, NewQuoteTemplate->BodyTokenSlot,
+                          SlotIndex, TokenKind::LParen, "(", PlaceholderLine);
+        AppendPlaceholder(BodyTemplate, NewQuoteTemplate->BodyTokenSlot,
+                          SlotIndex, TokenKind::RParen, ")", PlaceholderLine);
         break;
       }
       }
-      moduleSlot.TemplateEnd =
-          static_cast<uint32_t>(moduleTemplate.Tokens.size() - 1);
-      bodySlot.TemplateEnd =
-          static_cast<uint32_t>(bodyTemplate.Tokens.size() - 1);
-      quoteTemplate->ModuleSlots.push_back(moduleSlot);
-      quoteTemplate->BodySlots.push_back(bodySlot);
+      ModuleSlot.TemplateEnd =
+          static_cast<uint32_t>(ModuleTemplate.Tokens.size() - 1);
+      BodySlot.TemplateEnd =
+          static_cast<uint32_t>(BodyTemplate.Tokens.size() - 1);
+      NewQuoteTemplate->ModuleSlots.push_back(ModuleSlot);
+      NewQuoteTemplate->BodySlots.push_back(BodySlot);
     }
-    if (!valid)
+    if (!Valid)
       continue;
 
-    SyntaxBuilder builder;
-    DiagnosticEngine moduleProbe(sourceManager);
-    if (builder.buildParsedFragment(moduleTemplate, sourceManager,
-                                    buffer.getFileID(), moduleProbe,
+    SyntaxBuilder Builder;
+    DiagnosticEngine ModuleProbe(SourceManagerRef);
+    if (Builder.buildParsedFragment(ModuleTemplate, SourceManagerRef,
+                                    Buffer.getFileID(), ModuleProbe,
                                     SyntaxBuilder::FragmentContext::Module)) {
-      quoteTemplate->Module = moduleTemplate.Parsed;
-      quoteTemplate->ModuleToTemplate = moduleTemplate.ParsedToRaw;
-      quoteTemplate->ModuleValid = true;
+      NewQuoteTemplate->Module = ModuleTemplate.Parsed;
+      NewQuoteTemplate->ModuleToTemplate = ModuleTemplate.ParsedToRaw;
+      NewQuoteTemplate->ModuleValid = true;
     }
-    DiagnosticEngine bodyProbe(sourceManager);
-    if (builder.buildParsedFragment(
-            bodyTemplate, sourceManager, buffer.getFileID(), bodyProbe,
+    DiagnosticEngine BodyProbe(SourceManagerRef);
+    if (Builder.buildParsedFragment(
+            BodyTemplate, SourceManagerRef, Buffer.getFileID(), BodyProbe,
             SyntaxBuilder::FragmentContext::FunctionBody)) {
-      quoteTemplate->Body = bodyTemplate.Parsed;
-      quoteTemplate->BodyToTemplate = bodyTemplate.ParsedToRaw;
-      quoteTemplate->BodyValid = true;
+      NewQuoteTemplate->Body = BodyTemplate.Parsed;
+      NewQuoteTemplate->BodyToTemplate = BodyTemplate.ParsedToRaw;
+      NewQuoteTemplate->BodyValid = true;
     }
-    if (!quoteTemplate->ModuleValid && !quoteTemplate->BodyValid)
+    if (!NewQuoteTemplate->ModuleValid && !NewQuoteTemplate->BodyValid)
       continue;
-    quoteIds[open] = quoteTemplate->Id;
-    quotes.push_back(quoteTemplate);
-    Templates[quoteTemplate->Id] = quoteTemplate;
+    QuoteIds[Open] = NewQuoteTemplate->Id;
+    Quotes.push_back(NewQuoteTemplate);
+    Templates[NewQuoteTemplate->Id] = NewQuoteTemplate;
   }
 }
 
 void Expander::collectMacroDefinitions() {
-  for (uint32_t i = 0; i + 1 < Tokens.size(); ++i) {
-    if (!keyword(i, "macro"))
+  for (uint32_t I = 0; I + 1 < Tokens.size(); ++I) {
+    if (!keyword(I, "macro"))
       continue;
-    uint32_t nameIndex = i + 1;
-    if (!at(nameIndex, TokenKind::GlobalName)) {
+    uint32_t NameIndex = I + 1;
+    if (!at(NameIndex, TokenKind::GlobalName)) {
       Diagnostics.report(DiagnosticID::err_macro_invalid,
-                         Tokens.getLocation(TokenIndex(nameIndex)),
+                         Tokens.getLocation(TokenIndex(NameIndex)),
                          {"expected a macro name after 'macro'"});
       continue;
     }
-    uint32_t cursor = nameIndex + 1;
-    if (at(cursor, TokenKind::LParen)) {
-      cursor = findMatching(cursor, TokenKind::LParen, TokenKind::RParen) + 1;
+    uint32_t Cursor = NameIndex + 1;
+    if (at(Cursor, TokenKind::LParen)) {
+      Cursor = findMatching(Cursor, TokenKind::LParen, TokenKind::RParen) + 1;
     }
-    bool invalidReturn = false;
-    if (at(cursor, TokenKind::Arrow)) {
-      ++cursor;
-      if (!at(cursor, TokenKind::Identifier) || spelling(cursor) != "code") {
+    bool InvalidReturn = false;
+    if (at(Cursor, TokenKind::Arrow)) {
+      ++Cursor;
+      if (!at(Cursor, TokenKind::Identifier) || spelling(Cursor) != "code") {
         Diagnostics.report(DiagnosticID::err_macro_invalid,
-                           Tokens.getLocation(TokenIndex(cursor)),
+                           Tokens.getLocation(TokenIndex(Cursor)),
                            {"a hygienic macro must return 'code'"});
-        invalidReturn = true;
+        InvalidReturn = true;
       }
-      ++cursor;
+      ++Cursor;
     }
-    while (cursor < Tokens.size() && !at(cursor, TokenKind::LBrace))
-      ++cursor;
-    if (cursor >= Tokens.size())
+    while (Cursor < Tokens.size() && !at(Cursor, TokenKind::LBrace))
+      ++Cursor;
+    if (Cursor >= Tokens.size())
       continue;
-    uint32_t close = findMatching(cursor, TokenKind::LBrace, TokenKind::RBrace);
+    uint32_t Close = findMatching(Cursor, TokenKind::LBrace, TokenKind::RBrace);
 
-    std::shared_ptr<TokenizedBuffer> buffer = copyRange(i, close);
-    uint32_t localName = 1;
-    uint32_t localCursor = localName + 1;
-    TokenIndex paramsBegin;
-    TokenIndex paramsEnd;
-    if (localCursor < buffer->size() &&
-        buffer->getToken(TokenIndex(localCursor)).Kind == TokenKind::LParen) {
-      uint32_t depth = 0;
-      uint32_t open = localCursor;
-      paramsBegin = TokenIndex(open + 1);
-      for (; localCursor < buffer->size(); ++localCursor) {
-        TokenKind kind = buffer->getToken(TokenIndex(localCursor)).Kind;
-        if (kind == TokenKind::LParen)
-          ++depth;
-        else if (kind == TokenKind::RParen) {
-          --depth;
-          if (depth == 0)
+    std::shared_ptr<TokenizedBuffer> Buffer = copyRange(I, Close);
+    uint32_t LocalName = 1;
+    uint32_t LocalCursor = LocalName + 1;
+    TokenIndex ParamsBegin;
+    TokenIndex ParamsEnd;
+    if (LocalCursor < Buffer->size() &&
+        Buffer->getToken(TokenIndex(LocalCursor)).Kind == TokenKind::LParen) {
+      uint32_t Depth = 0;
+      uint32_t Open = LocalCursor;
+      ParamsBegin = TokenIndex(Open + 1);
+      for (; LocalCursor < Buffer->size(); ++LocalCursor) {
+        TokenKind Kind = Buffer->getToken(TokenIndex(LocalCursor)).Kind;
+        if (Kind == TokenKind::LParen)
+          ++Depth;
+        else if (Kind == TokenKind::RParen) {
+          --Depth;
+          if (Depth == 0)
             break;
         }
       }
-      paramsEnd = TokenIndex(localCursor - 1);
-      paramsBegin = TokenIndex(open + 1);
-      ++localCursor;
+      ParamsEnd = TokenIndex(LocalCursor - 1);
+      ParamsBegin = TokenIndex(Open + 1);
+      ++LocalCursor;
     }
-    while (localCursor < buffer->size() &&
-           buffer->getToken(TokenIndex(localCursor)).Kind != TokenKind::LBrace)
-      ++localCursor;
-    if (localCursor >= buffer->size())
+    while (LocalCursor < Buffer->size() &&
+           Buffer->getToken(TokenIndex(LocalCursor)).Kind != TokenKind::LBrace)
+      ++LocalCursor;
+    if (LocalCursor >= Buffer->size())
       continue;
 
-    MacroDefinition macro;
-    macro.Name = spelling(nameIndex).substr(1);
-    uint32_t tokenOffset = Tokens.getToken(TokenIndex(nameIndex)).Offset;
-    for (const MacroOrigin &origin : Origins)
-      if (tokenOffset >= origin.BeginOffset &&
-          tokenOffset <= origin.EndOffset) {
-        macro.Origin = origin.Display;
-        std::string display = origin.Display;
-        size_t colon = display.rfind(':');
-        if (colon != std::string::npos) {
-          uint64_t line = 0;
-          if (!llvm::StringRef(display).drop_front(colon + 1).getAsInteger(
-                  10, line)) {
-            macro.OriginFile = display.substr(0, colon);
-            macro.OriginLine = static_cast<uint32_t>(line);
+    MacroDefinition Macro;
+    Macro.Name = spelling(NameIndex).substr(1);
+    uint32_t TokenOffset = Tokens.getToken(TokenIndex(NameIndex)).Offset;
+    for (const MacroOrigin &Origin : Origins)
+      if (TokenOffset >= Origin.BeginOffset &&
+          TokenOffset <= Origin.EndOffset) {
+        Macro.Origin = Origin.Display;
+        std::string Display = Origin.Display;
+        size_t Colon = Display.rfind(':');
+        if (Colon != std::string::npos) {
+          uint64_t Line = 0;
+          if (!llvm::StringRef(Display).drop_front(Colon + 1).getAsInteger(
+                  10, Line)) {
+            Macro.OriginFile = Display.substr(0, Colon);
+            Macro.OriginLine = static_cast<uint32_t>(Line);
           } else {
-            macro.OriginFile = display;
+            Macro.OriginFile = Display;
           }
         } else {
-          macro.OriginFile = display;
+          Macro.OriginFile = Display;
         }
         break;
       }
-    macro.DefinitionLine = Tokens.getLine(TokenIndex(i));
-    macro.Buffer = std::move(buffer);
-    macro.BodyOpen = TokenIndex(localCursor);
-    macro.BodyClose = TokenIndex(macro.Buffer->size() - 2);
-    macro.Location = Tokens.getLocation(TokenIndex(nameIndex));
-    auto parameters =
-        meta::parseParameters(*macro.Buffer, paramsBegin, paramsEnd, true);
-    if (!parameters) {
-      Diagnostics.report(DiagnosticID::err_macro_invalid, macro.Location,
-                         {llvm::toString(parameters.takeError())});
+    Macro.DefinitionLine = Tokens.getLine(TokenIndex(I));
+    Macro.Buffer = std::move(Buffer);
+    Macro.BodyOpen = TokenIndex(LocalCursor);
+    Macro.BodyClose = TokenIndex(Macro.Buffer->size() - 2);
+    Macro.Location = Tokens.getLocation(TokenIndex(NameIndex));
+    auto Parameters =
+        meta::parseParameters(*Macro.Buffer, ParamsBegin, ParamsEnd, true);
+    if (!Parameters) {
+      Diagnostics.report(DiagnosticID::err_macro_invalid, Macro.Location,
+                         {llvm::toString(Parameters.takeError())});
       continue;
     }
-    macro.Parameters = std::move(*parameters);
-    llvm::StringSet<> parameterNames;
-    for (const meta::Parameter &parameter : macro.Parameters) {
-      if (parameter.Name.empty())
+    Macro.Parameters = std::move(*Parameters);
+    llvm::StringSet<> ParameterNames;
+    for (const meta::Parameter &Parameter : Macro.Parameters) {
+      if (Parameter.Name.empty())
         continue;
-      if (!parameterNames.insert(parameter.Name).second)
+      if (!ParameterNames.insert(Parameter.Name).second)
         Diagnostics.report(DiagnosticID::err_duplicate_definition,
-                           macro.Location, {parameter.Name});
+                           Macro.Location, {Parameter.Name});
     }
-    buildQuoteTemplates(*macro.Buffer, macro.BodyOpen, macro.BodyClose,
-                        macro.Parameters, macro.Quotes, macro.QuoteIds);
-    for (uint32_t j = i; j <= close; ++j)
-      Removed[j] = true;
-    if (invalidReturn)
+    buildQuoteTemplates(*Macro.Buffer, Macro.BodyOpen, Macro.BodyClose,
+                        Macro.Parameters, Macro.Quotes, Macro.QuoteIds);
+    for (uint32_t J = I; J <= Close; ++J)
+      Removed[J] = true;
+    if (InvalidReturn)
       continue;
-    if (Macros.count(macro.Name)) {
+    if (Macros.count(Macro.Name)) {
       Diagnostics.report(DiagnosticID::err_duplicate_definition,
-                         Tokens.getLocation(TokenIndex(nameIndex)),
-                         {macro.Name});
+                         Tokens.getLocation(TokenIndex(NameIndex)),
+                         {Macro.Name});
       continue;
     }
-    Macros[macro.Name] = std::move(macro);
-    i = close;
+    Macros[Macro.Name] = std::move(Macro);
+    I = Close;
   }
 }
 
 void Expander::collectMetaDefinitions() {
-  for (uint32_t i = 0; i + 2 < Tokens.size(); ++i) {
-    if (!keyword(i, "meta") || !keyword(i + 1, "define"))
+  for (uint32_t I = 0; I + 2 < Tokens.size(); ++I) {
+    if (!keyword(I, "meta") || !keyword(I + 1, "define"))
       continue;
-    uint32_t nameIndex = i + 2;
-    while (nameIndex < Tokens.size() && !at(nameIndex, TokenKind::GlobalName))
-      ++nameIndex;
-    if (nameIndex >= Tokens.size())
+    uint32_t NameIndex = I + 2;
+    while (NameIndex < Tokens.size() && !at(NameIndex, TokenKind::GlobalName))
+      ++NameIndex;
+    if (NameIndex >= Tokens.size())
       continue;
-    uint32_t bodyCursor = nameIndex + 1;
-    TokenIndex paramsBegin;
-    TokenIndex paramsEnd;
-    if (at(bodyCursor, TokenKind::LParen)) {
-      uint32_t open = bodyCursor;
-      unsigned depth = 0;
-      for (; bodyCursor < Tokens.size(); ++bodyCursor) {
-        TokenKind kind = Tokens.getToken(TokenIndex(bodyCursor)).Kind;
-        if (kind == TokenKind::LParen)
-          ++depth;
-        else if (kind == TokenKind::RParen) {
-          --depth;
-          if (depth == 0)
+    uint32_t BodyCursor = NameIndex + 1;
+    TokenIndex ParamsBegin;
+    TokenIndex ParamsEnd;
+    if (at(BodyCursor, TokenKind::LParen)) {
+      uint32_t Open = BodyCursor;
+      unsigned Depth = 0;
+      for (; BodyCursor < Tokens.size(); ++BodyCursor) {
+        TokenKind Kind = Tokens.getToken(TokenIndex(BodyCursor)).Kind;
+        if (Kind == TokenKind::LParen)
+          ++Depth;
+        else if (Kind == TokenKind::RParen) {
+          --Depth;
+          if (Depth == 0)
             break;
         }
       }
-      paramsBegin = TokenIndex(open + 1);
-      paramsEnd = TokenIndex(bodyCursor - 1);
-      ++bodyCursor;
+      ParamsBegin = TokenIndex(Open + 1);
+      ParamsEnd = TokenIndex(BodyCursor - 1);
+      ++BodyCursor;
     }
-    while (bodyCursor < Tokens.size() && !at(bodyCursor, TokenKind::LBrace))
-      ++bodyCursor;
-    if (bodyCursor >= Tokens.size())
+    while (BodyCursor < Tokens.size() && !at(BodyCursor, TokenKind::LBrace))
+      ++BodyCursor;
+    if (BodyCursor >= Tokens.size())
       continue;
-    uint32_t close =
-        findMatching(bodyCursor, TokenKind::LBrace, TokenKind::RBrace);
-    std::shared_ptr<TokenizedBuffer> buffer = copyRange(i, close);
+    uint32_t Close =
+        findMatching(BodyCursor, TokenKind::LBrace, TokenKind::RBrace);
+    std::shared_ptr<TokenizedBuffer> Buffer = copyRange(I, Close);
 
     // Find the name and body in the copied buffer.
-    uint32_t localName = 2;
-    while (localName < buffer->size() &&
-           buffer->getToken(TokenIndex(localName)).Kind !=
+    uint32_t LocalName = 2;
+    while (LocalName < Buffer->size() &&
+           Buffer->getToken(TokenIndex(LocalName)).Kind !=
                TokenKind::GlobalName)
-      ++localName;
-    if (localName >= buffer->size())
+      ++LocalName;
+    if (LocalName >= Buffer->size())
       continue;
-    uint32_t localCursor = localName + 1;
-    TokenIndex localParamsBegin;
-    TokenIndex localParamsEnd;
-    if (localCursor < buffer->size() &&
-        buffer->getToken(TokenIndex(localCursor)).Kind == TokenKind::LParen) {
-      uint32_t open = localCursor;
-      unsigned depth = 0;
-      for (; localCursor < buffer->size(); ++localCursor) {
-        TokenKind kind = buffer->getToken(TokenIndex(localCursor)).Kind;
-        if (kind == TokenKind::LParen)
-          ++depth;
-        else if (kind == TokenKind::RParen) {
-          --depth;
-          if (depth == 0)
+    uint32_t LocalCursor = LocalName + 1;
+    TokenIndex LocalParamsBegin;
+    TokenIndex LocalParamsEnd;
+    if (LocalCursor < Buffer->size() &&
+        Buffer->getToken(TokenIndex(LocalCursor)).Kind == TokenKind::LParen) {
+      uint32_t Open = LocalCursor;
+      unsigned Depth = 0;
+      for (; LocalCursor < Buffer->size(); ++LocalCursor) {
+        TokenKind Kind = Buffer->getToken(TokenIndex(LocalCursor)).Kind;
+        if (Kind == TokenKind::LParen)
+          ++Depth;
+        else if (Kind == TokenKind::RParen) {
+          --Depth;
+          if (Depth == 0)
             break;
         }
       }
-      localParamsBegin = TokenIndex(open + 1);
-      localParamsEnd = TokenIndex(localCursor - 1);
-      ++localCursor;
+      LocalParamsBegin = TokenIndex(Open + 1);
+      LocalParamsEnd = TokenIndex(LocalCursor - 1);
+      ++LocalCursor;
     }
-    while (localCursor < buffer->size() &&
-           buffer->getToken(TokenIndex(localCursor)).Kind != TokenKind::LBrace)
-      ++localCursor;
-    if (localCursor >= buffer->size())
+    while (LocalCursor < Buffer->size() &&
+           Buffer->getToken(TokenIndex(LocalCursor)).Kind != TokenKind::LBrace)
+      ++LocalCursor;
+    if (LocalCursor >= Buffer->size())
       continue;
 
-    MetaDefinition definition;
-    definition.Name = spelling(nameIndex).substr(1);
-    definition.Buffer = std::move(buffer);
-    definition.ParamsBegin = localParamsBegin;
-    definition.ParamsEnd = localParamsEnd;
-    definition.BodyOpen = TokenIndex(localCursor);
-    definition.BodyClose = TokenIndex(definition.Buffer->size() - 2);
-    auto parameters =
-        meta::parseParameters(*definition.Buffer, definition.ParamsBegin,
-                              definition.ParamsEnd, false);
-    if (!parameters)
+    MetaDefinition Definition;
+    Definition.Name = spelling(NameIndex).substr(1);
+    Definition.Buffer = std::move(Buffer);
+    Definition.ParamsBegin = LocalParamsBegin;
+    Definition.ParamsEnd = LocalParamsEnd;
+    Definition.BodyOpen = TokenIndex(LocalCursor);
+    Definition.BodyClose = TokenIndex(Definition.Buffer->size() - 2);
+    auto Parameters =
+        meta::parseParameters(*Definition.Buffer, Definition.ParamsBegin,
+                              Definition.ParamsEnd, false);
+    if (!Parameters)
       continue;
-    definition.Parameters = std::move(*parameters);
+    Definition.Parameters = std::move(*Parameters);
     // Return type: the tokens between `define` and the name.
-    uint32_t returnBegin = 2;
-    uint32_t returnEnd = localName;
-    if (returnBegin < returnEnd &&
-        definition.Buffer->getToken(TokenIndex(returnBegin)).Kind ==
+    uint32_t ReturnBegin = 2;
+    uint32_t ReturnEnd = LocalName;
+    if (ReturnBegin < ReturnEnd &&
+        Definition.Buffer->getToken(TokenIndex(ReturnBegin)).Kind ==
             TokenKind::Identifier) {
-      llvm::StringRef returnName =
-          definition.Buffer->getSpelling(TokenIndex(returnBegin));
-      unsigned bits = 0;
-      if (returnName == "code") {
-        definition.ReturnKind = ValueKind::Code;
-        definition.ReturnBits = 0;
-      } else if (returnName == "void") {
-        definition.ReturnKind = ValueKind::Void;
-        definition.ReturnBits = 0;
-      } else if (returnName.starts_with("i")) {
-        returnName.drop_front().getAsInteger(10, bits);
-        definition.ReturnKind = ValueKind::Integer;
-        definition.ReturnBits = static_cast<unsigned>(bits);
-      } else if (returnName == "float" || returnName == "double" ||
-                 returnName == "half" || returnName == "bfloat" ||
-                 returnName == "fp128" || returnName == "x86_fp80" ||
-                 returnName == "ppc_fp128") {
-        definition.ReturnKind = ValueKind::Float;
-        definition.ReturnBits = 0;
-      } else if (returnName == "str") {
-        definition.ReturnKind = ValueKind::String;
-        definition.ReturnBits = 0;
+      llvm::StringRef ReturnName =
+          Definition.Buffer->getSpelling(TokenIndex(ReturnBegin));
+      unsigned Bits = 0;
+      if (ReturnName == "code") {
+        Definition.ReturnKind = ValueKind::Code;
+        Definition.ReturnBits = 0;
+      } else if (ReturnName == "void") {
+        Definition.ReturnKind = ValueKind::Void;
+        Definition.ReturnBits = 0;
+      } else if (ReturnName.starts_with("i")) {
+        ReturnName.drop_front().getAsInteger(10, Bits);
+        Definition.ReturnKind = ValueKind::Integer;
+        Definition.ReturnBits = static_cast<unsigned>(Bits);
+      } else if (ReturnName == "float" || ReturnName == "double" ||
+                 ReturnName == "half" || ReturnName == "bfloat" ||
+                 ReturnName == "fp128" || ReturnName == "x86_fp80" ||
+                 ReturnName == "ppc_fp128") {
+        Definition.ReturnKind = ValueKind::Float;
+        Definition.ReturnBits = 0;
+      } else if (ReturnName == "str") {
+        Definition.ReturnKind = ValueKind::String;
+        Definition.ReturnBits = 0;
       }
     }
-    if (MetaFunctions.count(definition.Name)) {
-      const MetaDefinition &existing =
-          MetaFunctions.find(definition.Name)->second;
-      if (existing.Buffer->size() != definition.Buffer->size() ||
-          joinSpellings(*existing.Buffer, 0,
-                        static_cast<uint32_t>(existing.Buffer->size()) - 1) !=
-              joinSpellings(*definition.Buffer, 0,
-                            static_cast<uint32_t>(definition.Buffer->size()) -
+    if (MetaFunctions.count(Definition.Name)) {
+      const MetaDefinition &Existing =
+          MetaFunctions.find(Definition.Name)->second;
+      if (Existing.Buffer->size() != Definition.Buffer->size() ||
+          joinSpellings(*Existing.Buffer, 0,
+                        static_cast<uint32_t>(Existing.Buffer->size()) - 1) !=
+              joinSpellings(*Definition.Buffer, 0,
+                            static_cast<uint32_t>(Definition.Buffer->size()) -
                                 1)) {
         Diagnostics.report(DiagnosticID::err_duplicate_definition,
-                           Tokens.getLocation(TokenIndex(nameIndex)),
-                           {definition.Name});
+                           Tokens.getLocation(TokenIndex(NameIndex)),
+                           {Definition.Name});
       }
-      i = close;
+      I = Close;
       continue;
     }
-    buildQuoteTemplates(*definition.Buffer, definition.BodyOpen,
-                        definition.BodyClose, definition.Parameters,
-                        definition.Quotes, definition.QuoteIds);
-    MetaFunctions[definition.Name] = std::move(definition);
-    i = close;
+    buildQuoteTemplates(*Definition.Buffer, Definition.BodyOpen,
+                        Definition.BodyClose, Definition.Parameters,
+                        Definition.Quotes, Definition.QuoteIds);
+    MetaFunctions[Definition.Name] = std::move(Definition);
+    I = Close;
   }
 }
 
 void Expander::collectNamedTypes() {
-  for (uint32_t i = 0; i + 2 < Tokens.size(); ++i) {
-    if (at(i, TokenKind::LocalName) && at(i + 1, TokenKind::Equal) &&
-        keyword(i + 2, "type")) {
-      llvm::StringRef name = Tokens.getSpelling(TokenIndex(i));
-      if (name.starts_with("%"))
-        name = name.drop_front();
-      NamedTypeNames.insert(name);
+  for (uint32_t I = 0; I + 2 < Tokens.size(); ++I) {
+    if (at(I, TokenKind::LocalName) && at(I + 1, TokenKind::Equal) &&
+        keyword(I + 2, "type")) {
+      llvm::StringRef Name = Tokens.getSpelling(TokenIndex(I));
+      if (Name.starts_with("%"))
+        Name = Name.drop_front();
+      NamedTypeNames.insert(Name);
     }
   }
 }
 
-bool Expander::isInsideFunction(uint32_t index) const {
-  unsigned depth = 0;
-  for (uint32_t i = index; i-- > 0;) {
-    if (at(i, TokenKind::RBrace)) {
-      ++depth;
-    } else if (at(i, TokenKind::LBrace)) {
-      if (depth != 0) {
-        --depth;
+bool Expander::isInsideFunction(uint32_t Index) const {
+  unsigned Depth = 0;
+  for (uint32_t I = Index; I-- > 0;) {
+    if (at(I, TokenKind::RBrace)) {
+      ++Depth;
+    } else if (at(I, TokenKind::LBrace)) {
+      if (Depth != 0) {
+        --Depth;
         continue;
       }
-      for (uint32_t j = i; j-- > 0;) {
-        if (keyword(j, "define") || keyword(j, "declare"))
-          return keyword(j, "define");
-        if (at(j, TokenKind::LBrace) || at(j, TokenKind::RBrace))
+      for (uint32_t J = I; J-- > 0;) {
+        if (keyword(J, "define") || keyword(J, "declare"))
+          return keyword(J, "define");
+        if (at(J, TokenKind::LBrace) || at(J, TokenKind::RBrace))
           break;
       }
       return false;
@@ -887,313 +898,314 @@ bool Expander::isInsideFunction(uint32_t index) const {
 }
 
 bool Expander::parseInvocation(
-    uint32_t start, uint32_t &end, llvm::ArrayRef<meta::Parameter> parameters,
-    llvm::SmallVector<Argument, 0> &arguments) const {
-  uint32_t open = start + 1; // after @name
-  if (!at(open, TokenKind::Exclaim))
+    uint32_t Start, uint32_t &End, llvm::ArrayRef<meta::Parameter> Parameters,
+    llvm::SmallVector<Argument, 0> &Arguments) const {
+  uint32_t Open = Start + 1; // after @name
+  if (!at(Open, TokenKind::Exclaim))
     return false;
-  ++open;
-  if (!at(open, TokenKind::LParen))
+  ++Open;
+  if (!at(Open, TokenKind::LParen))
     return false;
-  uint32_t close = findMatching(open, TokenKind::LParen, TokenKind::RParen);
-  end = close;
-  uint32_t argumentStart = open + 1;
-  unsigned depth = 0;
-  for (uint32_t i = argumentStart; i <= close; ++i) {
-    TokenKind kind = Tokens.getToken(TokenIndex(i)).Kind;
-    if (kind == TokenKind::LParen || kind == TokenKind::LBracket ||
-        kind == TokenKind::Less || kind == TokenKind::LBrace)
-      ++depth;
-    else if (kind == TokenKind::RParen || kind == TokenKind::RBracket ||
-             kind == TokenKind::Greater || kind == TokenKind::RBrace) {
-      if (depth != 0)
-        --depth;
+  uint32_t Close = findMatching(Open, TokenKind::LParen, TokenKind::RParen);
+  End = Close;
+  uint32_t ArgumentStart = Open + 1;
+  unsigned Depth = 0;
+  for (uint32_t I = ArgumentStart; I <= Close; ++I) {
+    TokenKind Kind = Tokens.getToken(TokenIndex(I)).Kind;
+    if (Kind == TokenKind::LParen || Kind == TokenKind::LBracket ||
+        Kind == TokenKind::Less || Kind == TokenKind::LBrace)
+      ++Depth;
+    else if (Kind == TokenKind::RParen || Kind == TokenKind::RBracket ||
+             Kind == TokenKind::Greater || Kind == TokenKind::RBrace) {
+      if (Depth != 0)
+        --Depth;
     }
-    bool isEnd = i == close || (kind == TokenKind::Comma && depth == 0);
-    if (!isEnd)
+    bool IsEnd = I == Close || (Kind == TokenKind::Comma && Depth == 0);
+    if (!IsEnd)
       continue;
-    uint32_t argumentEnd = i;
-    Argument argument;
-    uint32_t begin = argumentStart;
-    bool explicitKind = false;
-    if (begin + 1 < argumentEnd && at(begin, TokenKind::Identifier)) {
-      std::string kind = spelling(begin);
-      if (kind == "type") {
-        argument.Kind = meta::Parameter::Kind::Type;
-        explicitKind = true;
-      } else if (kind == "symbol") {
-        argument.Kind = meta::Parameter::Kind::Symbol;
-        explicitKind = true;
-      } else if (kind == "value") {
-        argument.Kind = meta::Parameter::Kind::Value;
-        explicitKind = true;
-      } else if (kind == "code") {
-        argument.Kind = meta::Parameter::Kind::Code;
-        explicitKind = true;
+    uint32_t ArgumentEnd = I;
+    Argument Argument;
+    uint32_t Begin = ArgumentStart;
+    bool ExplicitKind = false;
+    if (Begin + 1 < ArgumentEnd && at(Begin, TokenKind::Identifier)) {
+      std::string Kind = spelling(Begin);
+      if (Kind == "type") {
+        Argument.Kind = meta::Parameter::Kind::Type;
+        ExplicitKind = true;
+      } else if (Kind == "symbol") {
+        Argument.Kind = meta::Parameter::Kind::Symbol;
+        ExplicitKind = true;
+      } else if (Kind == "value") {
+        Argument.Kind = meta::Parameter::Kind::Value;
+        ExplicitKind = true;
+      } else if (Kind == "code") {
+        Argument.Kind = meta::Parameter::Kind::Code;
+        ExplicitKind = true;
       }
-      if (explicitKind)
-        ++begin;
+      if (ExplicitKind)
+        ++Begin;
     }
-    bool hadBraces = false;
-    if (argument.Kind == meta::Parameter::Kind::Code && begin < argumentEnd &&
-        at(begin, TokenKind::LBrace) &&
-        at(argumentEnd - 1, TokenKind::RBrace)) {
-      uint32_t braceClose =
-          findMatching(begin, TokenKind::LBrace, TokenKind::RBrace);
-      if (braceClose == argumentEnd - 1) {
-        ++begin;
-        --argumentEnd;
-        hadBraces = true;
+    bool HadBraces = false;
+    if (Argument.Kind == meta::Parameter::Kind::Code && Begin < ArgumentEnd &&
+        at(Begin, TokenKind::LBrace) &&
+        at(ArgumentEnd - 1, TokenKind::RBrace)) {
+      uint32_t BraceClose =
+          findMatching(Begin, TokenKind::LBrace, TokenKind::RBrace);
+      if (BraceClose == ArgumentEnd - 1) {
+        ++Begin;
+        --ArgumentEnd;
+        HadBraces = true;
       }
     }
-    if (begin == argumentEnd && arguments.empty() && i == close && !hadBraces)
+    if (Begin == ArgumentEnd && Arguments.empty() && I == Close && !HadBraces)
       continue;
-    if (explicitKind && begin == argumentEnd) {
+    if (ExplicitKind && Begin == ArgumentEnd) {
       Diagnostics.report(DiagnosticID::err_macro_invalid,
-                         Tokens.getLocation(TokenIndex(argumentStart)),
+                         Tokens.getLocation(TokenIndex(ArgumentStart)),
                          {"empty macro argument"});
       continue;
     }
-    bool negative = false;
-    uint32_t literalBegin = begin;
-    if (literalBegin < argumentEnd && at(literalBegin, TokenKind::Minus)) {
-      negative = true;
-      ++literalBegin;
+    bool Negative = false;
+    uint32_t LiteralBegin = Begin;
+    if (LiteralBegin < ArgumentEnd && at(LiteralBegin, TokenKind::Minus)) {
+      Negative = true;
+      ++LiteralBegin;
     }
-    bool singleLiteral = literalBegin + 1 == argumentEnd;
-    if (!explicitKind && arguments.size() < parameters.size() &&
-        singleLiteral) {
-      meta::Parameter::Kind expected = parameters[arguments.size()].ParamKind;
-      TokenKind literalKind = Tokens.getToken(TokenIndex(literalBegin)).Kind;
-      bool integer = literalKind == TokenKind::Integer;
-      bool floating =
-          literalKind == TokenKind::Float || literalKind == TokenKind::Integer;
-      bool string =
-          literalKind == TokenKind::String || literalKind == TokenKind::CString;
-      if (expected == meta::Parameter::Kind::Integer && integer)
-        argument.Kind = meta::Parameter::Kind::Integer;
-      else if (expected == meta::Parameter::Kind::Float && floating)
-        argument.Kind = meta::Parameter::Kind::Float;
-      else if (expected == meta::Parameter::Kind::String && string)
-        argument.Kind = meta::Parameter::Kind::String;
-      else if (expected == meta::Parameter::Kind::Value &&
-               (integer || floating || string))
-        argument.Kind = meta::Parameter::Kind::Value;
+    bool SingleLiteral = LiteralBegin + 1 == ArgumentEnd;
+    if (!ExplicitKind && Arguments.size() < Parameters.size() &&
+        SingleLiteral) {
+      meta::Parameter::Kind Expected = Parameters[Arguments.size()].ParamKind;
+      TokenKind LiteralKind = Tokens.getToken(TokenIndex(LiteralBegin)).Kind;
+      bool Integer = LiteralKind == TokenKind::Integer;
+      bool Floating =
+          LiteralKind == TokenKind::Float || LiteralKind == TokenKind::Integer;
+      bool String =
+          LiteralKind == TokenKind::String || LiteralKind == TokenKind::CString;
+      if (Expected == meta::Parameter::Kind::Integer && Integer)
+        Argument.Kind = meta::Parameter::Kind::Integer;
+      else if (Expected == meta::Parameter::Kind::Float && Floating)
+        Argument.Kind = meta::Parameter::Kind::Float;
+      else if (Expected == meta::Parameter::Kind::String && String)
+        Argument.Kind = meta::Parameter::Kind::String;
+      else if (Expected == meta::Parameter::Kind::Value &&
+               (Integer || Floating || String))
+        Argument.Kind = meta::Parameter::Kind::Value;
     }
-    (void)negative;
-    for (uint32_t j = begin; j < argumentEnd; ++j) {
-      argument.Tokens.push_back(Tokens.getToken(TokenIndex(j)));
-      argument.Lines.push_back(Tokens.getLine(TokenIndex(j)));
-      argument.Synthetic.push_back(
-          {static_cast<uint32_t>(argument.Tokens.size() - 1), spelling(j)});
+    (void)Negative;
+    for (uint32_t J = Begin; J < ArgumentEnd; ++J) {
+      Argument.Tokens.push_back(Tokens.getToken(TokenIndex(J)));
+      Argument.Lines.push_back(Tokens.getLine(TokenIndex(J)));
+      Argument.Synthetic.push_back(
+          {static_cast<uint32_t>(Argument.Tokens.size() - 1), spelling(J)});
     }
-    arguments.push_back(std::move(argument));
-    argumentStart = i + 1;
+    Arguments.push_back(std::move(Argument));
+    ArgumentStart = I + 1;
   }
   return true;
 }
 
 std::shared_ptr<const CodeFragment>
-Expander::argumentFragment(const Argument &argument) const {
-  auto fragment = std::make_shared<CodeFragment>();
-  for (size_t i = 0; i != argument.Tokens.size(); ++i) {
-    CodeFragment::Piece piece;
-    piece.Tok = argument.Tokens[i];
-    for (const auto &entry : argument.Synthetic)
-      if (entry.first == i)
-        piece.Spelling = entry.second;
-    if (piece.Spelling.empty())
-      piece.Spelling = llvm::StringRef(Tokens.getSourceManager()
+Expander::argumentFragment(const Argument &Argument) const {
+  auto Fragment = std::make_shared<CodeFragment>();
+  for (size_t I = 0; I != Argument.Tokens.size(); ++I) {
+    CodeFragment::Piece Piece;
+    Piece.Tok = Argument.Tokens[I];
+    for (const auto &Entry : Argument.Synthetic)
+      if (Entry.first == I)
+        Piece.Spelling = Entry.second;
+    if (Piece.Spelling.empty())
+      Piece.Spelling = llvm::StringRef(Tokens.getSourceManager()
                                            .getBuffer(Tokens.getFileID())
-                                           .substr(argument.Tokens[i].Offset,
-                                                   argument.Tokens[i].Length))
+                                           .substr(Argument.Tokens[I].Offset,
+                                                   Argument.Tokens[I].Length))
                            .str();
-    piece.Line = i < argument.Lines.size() ? argument.Lines[i] : 0;
-    fragment->Pieces.push_back(std::move(piece));
+    Piece.Line = I < Argument.Lines.size() ? Argument.Lines[I] : 0;
+    Fragment->Pieces.push_back(std::move(Piece));
   }
-  return fragment;
+  return Fragment;
 }
 
-CodeFragment Expander::buildFragment(const Argument &argument) const {
-  CodeFragment fragment;
-  for (const CodeFragment::Piece &piece : argumentFragment(argument)->Pieces)
-    fragment.Pieces.push_back(piece);
-  return fragment;
+CodeFragment Expander::buildFragment(const Argument &Argument) const {
+  CodeFragment Fragment;
+  for (const CodeFragment::Piece &Piece : argumentFragment(Argument)->Pieces)
+    Fragment.Pieces.push_back(Piece);
+  return Fragment;
 }
 
-Argument Expander::fragmentArgument(const CodeFragment &fragment) const {
-  Argument argument;
-  argument.Kind = meta::Parameter::Kind::Code;
-  for (const CodeFragment::Piece &piece : fragment.Pieces) {
-    if (!piece.Splice) {
-      uint32_t index = static_cast<uint32_t>(argument.Tokens.size());
-      argument.Tokens.push_back(piece.Tok);
-      argument.Lines.push_back(piece.Line);
-      argument.Synthetic.push_back({index, piece.Spelling});
+Argument Expander::fragmentArgument(const CodeFragment &Fragment) const {
+  Argument Result;
+  Result.Kind = meta::Parameter::Kind::Code;
+  for (const CodeFragment::Piece &Piece : Fragment.Pieces) {
+    if (!Piece.Splice) {
+      uint32_t Index = static_cast<uint32_t>(Result.Tokens.size());
+      Result.Tokens.push_back(Piece.Tok);
+      Result.Lines.push_back(Piece.Line);
+      Result.Synthetic.push_back({Index, Piece.Spelling});
       continue;
     }
-    Argument nested = fragmentArgument(*piece.Splice);
-    for (size_t i = 0; i != nested.Tokens.size(); ++i) {
-      uint32_t index = static_cast<uint32_t>(argument.Tokens.size());
-      argument.Tokens.push_back(nested.Tokens[i]);
-      argument.Lines.push_back(nested.Lines[i]);
-      std::string spelling = nested.Synthetic[i].second;
-      argument.Synthetic.push_back({index, std::move(spelling)});
+    Argument Nested = fragmentArgument(*Piece.Splice);
+    for (size_t I = 0; I != Nested.Tokens.size(); ++I) {
+      uint32_t Index = static_cast<uint32_t>(Result.Tokens.size());
+      Result.Tokens.push_back(Nested.Tokens[I]);
+      Result.Lines.push_back(Nested.Lines[I]);
+      std::string Spelling = Nested.Synthetic[I].second;
+      Result.Synthetic.push_back({Index, std::move(Spelling)});
     }
   }
-  return argument;
+  return Result;
 }
 
-Value Expander::argumentValue(const Argument &argument,
-                              const meta::Parameter &parameter,
-                              TokenIndex location) {
-  std::string text;
-  for (size_t i = 0; i != argument.Tokens.size(); ++i) {
-    if (!text.empty())
-      text += " ";
-    for (const auto &entry : argument.Synthetic)
-      if (entry.first == i)
-        text += entry.second;
+Value Expander::argumentValue(const Argument &Argument,
+                              const meta::Parameter &Parameter,
+                              TokenIndex Location) {
+  std::string Text;
+  for (size_t I = 0; I != Argument.Tokens.size(); ++I) {
+    if (!Text.empty())
+      Text += " ";
+    for (const auto &Entry : Argument.Synthetic)
+      if (Entry.first == I)
+        Text += Entry.second;
   }
-  auto spellingAt = [&](size_t index) -> llvm::StringRef {
-    for (const auto &entry : argument.Synthetic)
-      if (entry.first == index)
-        return entry.second;
+  auto SpellingAt = [&](size_t Index) -> llvm::StringRef {
+    for (const auto &Entry : Argument.Synthetic)
+      if (Entry.first == Index)
+        return Entry.second;
     return llvm::StringRef();
   };
-  if (parameter.ParamKind == meta::Parameter::Kind::Integer) {
-    bool negative = false;
-    size_t begin = 0;
-    if (begin < argument.Tokens.size() &&
-        argument.Tokens[begin].Kind == TokenKind::Minus) {
-      negative = true;
-      ++begin;
+  if (Parameter.ParamKind == meta::Parameter::Kind::Integer) {
+    bool Negative = false;
+    size_t Begin = 0;
+    if (Begin < Argument.Tokens.size() &&
+        Argument.Tokens[Begin].Kind == TokenKind::Minus) {
+      Negative = true;
+      ++Begin;
     }
-    if (begin >= argument.Tokens.size() ||
-        argument.Tokens[begin].Kind != TokenKind::Integer) {
+    if (Begin >= Argument.Tokens.size() ||
+        Argument.Tokens[Begin].Kind != TokenKind::Integer) {
       Diagnostics.report(DiagnosticID::err_macro_invalid,
-                         Tokens.getLocation(location),
+                         Tokens.getLocation(Location),
                          {"macro argument expects an integer"});
       return Value();
     }
-    llvm::StringRef digits = spellingAt(begin);
-    unsigned radix = 10;
-    if (digits.starts_with("0x") || digits.starts_with("0X")) {
-      digits = digits.drop_front(2);
-      radix = 16;
+    llvm::StringRef Digits = SpellingAt(Begin);
+    unsigned Radix = 10;
+    if (Digits.starts_with("0x") || Digits.starts_with("0X")) {
+      Digits = Digits.drop_front(2);
+      Radix = 16;
     }
-    unsigned bits = parameter.Bits ? parameter.Bits : 64;
-    llvm::APInt value(bits, digits, radix);
-    if (negative)
-      value = -value;
-    return Value::integer(std::move(value));
+    unsigned Bits = Parameter.Bits ? Parameter.Bits : 64;
+    llvm::APInt IntValue(Bits, Digits, Radix);
+    if (Negative)
+      IntValue = -IntValue;
+    return Value::integer(std::move(IntValue));
   }
-  if (parameter.ParamKind == meta::Parameter::Kind::Float) {
-    bool negative = false;
-    size_t begin = 0;
-    if (begin < argument.Tokens.size() &&
-        argument.Tokens[begin].Kind == TokenKind::Minus) {
-      negative = true;
-      ++begin;
+  if (Parameter.ParamKind == meta::Parameter::Kind::Float) {
+    bool Negative = false;
+    size_t Begin = 0;
+    if (Begin < Argument.Tokens.size() &&
+        Argument.Tokens[Begin].Kind == TokenKind::Minus) {
+      Negative = true;
+      ++Begin;
     }
-    if (begin >= argument.Tokens.size() ||
-        (argument.Tokens[begin].Kind != TokenKind::Float &&
-         argument.Tokens[begin].Kind != TokenKind::Integer)) {
+    if (Begin >= Argument.Tokens.size() ||
+        (Argument.Tokens[Begin].Kind != TokenKind::Float &&
+         Argument.Tokens[Begin].Kind != TokenKind::Integer)) {
       Diagnostics.report(DiagnosticID::err_macro_invalid,
-                         Tokens.getLocation(location),
+                         Tokens.getLocation(Location),
                          {"macro argument expects a floating-point value"});
       return Value();
     }
-    const llvm::fltSemantics *semantics = &llvm::APFloat::IEEEdouble();
-    if (parameter.Bits == 16)
-      semantics = &llvm::APFloat::IEEEhalf();
-    else if (parameter.Bits == 32)
-      semantics = &llvm::APFloat::IEEEsingle();
-    else if (parameter.Bits == 80)
-      semantics = &llvm::APFloat::x87DoubleExtended();
-    else if (parameter.Bits == 128)
-      semantics = &llvm::APFloat::IEEEquad();
-    llvm::APFloat value(*semantics);
-    auto status = value.convertFromString(spellingAt(begin),
-                                          llvm::APFloat::rmNearestTiesToEven);
-    if (!status) {
-      llvm::consumeError(status.takeError());
+    const llvm::fltSemantics *Semantics = &llvm::APFloat::IEEEdouble();
+    if (Parameter.Bits == 16)
+      Semantics = &llvm::APFloat::IEEEhalf();
+    else if (Parameter.Bits == 32)
+      Semantics = &llvm::APFloat::IEEEsingle();
+    else if (Parameter.Bits == 80)
+      Semantics = &llvm::APFloat::x87DoubleExtended();
+    else if (Parameter.Bits == 128)
+      Semantics = &llvm::APFloat::IEEEquad();
+    llvm::APFloat FloatValue(*Semantics);
+    auto Status = FloatValue.convertFromString(
+        SpellingAt(Begin), llvm::APFloat::rmNearestTiesToEven);
+    if (!Status) {
+      llvm::consumeError(Status.takeError());
       Diagnostics.report(DiagnosticID::err_macro_invalid,
-                         Tokens.getLocation(location),
+                         Tokens.getLocation(Location),
                          {"invalid floating-point macro argument"});
       return Value();
     }
-    if (negative)
-      value.changeSign();
-    return Value::floating(std::move(value));
+    if (Negative)
+      FloatValue.changeSign();
+    return Value::floating(std::move(FloatValue));
   }
-  if (parameter.ParamKind == meta::Parameter::Kind::String) {
-    if (argument.Tokens.empty()) {
+  if (Parameter.ParamKind == meta::Parameter::Kind::String) {
+    if (Argument.Tokens.empty()) {
       Diagnostics.report(DiagnosticID::err_macro_invalid,
-                         Tokens.getLocation(location),
+                         Tokens.getLocation(Location),
                          {"macro argument expects a string"});
       return Value();
     }
-    llvm::StringRef value = spellingAt(0);
-    if (value.starts_with("c\""))
-      value = value.drop_front(1);
-    if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
-      value = value.drop_front().drop_back();
-    return Value::text(ValueKind::String, value.str());
+    llvm::StringRef StringValue = SpellingAt(0);
+    if (StringValue.starts_with("c\""))
+      StringValue = StringValue.drop_front(1);
+    if (StringValue.size() >= 2 && StringValue.front() == '"' &&
+        StringValue.back() == '"')
+      StringValue = StringValue.drop_front().drop_back();
+    return Value::text(ValueKind::String, StringValue.str());
   }
-  switch (argument.Kind) {
+  switch (Argument.Kind) {
   case meta::Parameter::Kind::Type: {
-    Value value = Value::text(ValueKind::Type, text);
-    value.Fragment = argumentFragment(argument);
-    return value;
+    Value TypeValue = Value::text(ValueKind::Type, Text);
+    TypeValue.Fragment = argumentFragment(Argument);
+    return TypeValue;
   }
   case meta::Parameter::Kind::Symbol: {
-    Value value = Value::text(ValueKind::Symbol, text);
-    value.Fragment = argumentFragment(argument);
-    return value;
+    Value SymbolValue = Value::text(ValueKind::Symbol, Text);
+    SymbolValue.Fragment = argumentFragment(Argument);
+    return SymbolValue;
   }
   case meta::Parameter::Kind::Value: {
-    if (argument.Tokens.empty())
+    if (Argument.Tokens.empty())
       return Value::integer(llvm::APInt(64, 0));
-    bool negative = false;
-    size_t begin = 0;
-    if (argument.Tokens[0].Kind == TokenKind::Minus) {
-      negative = true;
-      begin = 1;
+    bool Negative = false;
+    size_t Begin = 0;
+    if (Argument.Tokens[0].Kind == TokenKind::Minus) {
+      Negative = true;
+      Begin = 1;
     }
-    if (begin < argument.Tokens.size() &&
-        argument.Tokens[begin].Kind == TokenKind::Integer) {
-      llvm::APInt value(64, argument.Synthetic[begin].second, 10);
-      if (negative)
-        value = -value;
-      return Value::integer(std::move(value));
+    if (Begin < Argument.Tokens.size() &&
+        Argument.Tokens[Begin].Kind == TokenKind::Integer) {
+      llvm::APInt IntValue(64, Argument.Synthetic[Begin].second, 10);
+      if (Negative)
+        IntValue = -IntValue;
+      return Value::integer(std::move(IntValue));
     }
-    if (begin < argument.Tokens.size() &&
-        argument.Tokens[begin].Kind == TokenKind::Float) {
-      llvm::APFloat value(llvm::APFloat::IEEEdouble());
-      auto status = value.convertFromString(argument.Synthetic[begin].second,
-                                            llvm::APFloat::rmNearestTiesToEven);
-      if (!status) {
-        llvm::consumeError(status.takeError());
+    if (Begin < Argument.Tokens.size() &&
+        Argument.Tokens[Begin].Kind == TokenKind::Float) {
+      llvm::APFloat FloatValue(llvm::APFloat::IEEEdouble());
+      auto Status = FloatValue.convertFromString(
+          Argument.Synthetic[Begin].second, llvm::APFloat::rmNearestTiesToEven);
+      if (!Status) {
+        llvm::consumeError(Status.takeError());
         Diagnostics.report(DiagnosticID::err_macro_invalid,
-                           Tokens.getLocation(location),
+                           Tokens.getLocation(Location),
                            {"invalid floating-point macro argument"});
         return Value();
       }
-      if (negative)
-        value.changeSign();
-      return Value::floating(std::move(value));
+      if (Negative)
+        FloatValue.changeSign();
+      return Value::floating(std::move(FloatValue));
     }
-    if (begin < argument.Tokens.size() &&
-        (argument.Tokens[begin].Kind == TokenKind::String ||
-         argument.Tokens[begin].Kind == TokenKind::CString)) {
-      Value value = Value::text(ValueKind::String, text);
-      value.Fragment = argumentFragment(argument);
-      return value;
+    if (Begin < Argument.Tokens.size() &&
+        (Argument.Tokens[Begin].Kind == TokenKind::String ||
+         Argument.Tokens[Begin].Kind == TokenKind::CString)) {
+      Value StringValue = Value::text(ValueKind::String, Text);
+      StringValue.Fragment = argumentFragment(Argument);
+      return StringValue;
     }
-    Value value = Value::text(ValueKind::Value, text);
-    value.Fragment = argumentFragment(argument);
-    return value;
+    Value DefaultValue = Value::text(ValueKind::Value, Text);
+    DefaultValue.Fragment = argumentFragment(Argument);
+    return DefaultValue;
   }
   case meta::Parameter::Kind::Code:
   case meta::Parameter::Kind::String:
@@ -1204,570 +1216,571 @@ Value Expander::argumentValue(const Argument &argument,
   case meta::Parameter::Kind::SSAContainer:
     break;
   }
-  return Value::code(argumentFragment(argument));
+  return Value::code(argumentFragment(Argument));
 }
 
-llvm::Expected<Value> Expander::findConstant(llvm::StringRef name) {
-  auto cached = ConstantCache.find(name);
-  if (cached != ConstantCache.end())
-    return cached->second;
-  for (uint32_t i = 0; i + 4 < Tokens.size(); ++i) {
-    if (!keyword(i, "const") || !at(i + 1, TokenKind::MetaName) ||
-        !at(i + 2, TokenKind::Equal))
+llvm::Expected<Value> Expander::findConstant(llvm::StringRef Name) {
+  auto Cached = ConstantCache.find(Name);
+  if (Cached != ConstantCache.end())
+    return Cached->second;
+  for (uint32_t I = 0; I + 4 < Tokens.size(); ++I) {
+    if (!keyword(I, "const") || !at(I + 1, TokenKind::MetaName) ||
+        !at(I + 2, TokenKind::Equal))
       continue;
-    if (Tokens.getSpelling(TokenIndex(i + 1)).drop_front() != name)
+    if (Tokens.getSpelling(TokenIndex(I + 1)).drop_front() != Name)
       continue;
-    uint32_t valueIndex = i + 3;
-    bool negative = false;
-    if (at(valueIndex, TokenKind::Minus)) {
-      negative = true;
-      ++valueIndex;
+    uint32_t ValueIndex = I + 3;
+    bool Negative = false;
+    if (at(ValueIndex, TokenKind::Minus)) {
+      Negative = true;
+      ++ValueIndex;
     }
     // Skip a leading type spelling.
-    if (at(valueIndex, TokenKind::Identifier) &&
-        (keyword(valueIndex, "i8") || keyword(valueIndex, "i16") ||
-         keyword(valueIndex, "i32") || keyword(valueIndex, "i64") ||
-         keyword(valueIndex, "i128") || keyword(valueIndex, "float") ||
-         keyword(valueIndex, "double") || keyword(valueIndex, "half") ||
-         keyword(valueIndex, "bfloat") || keyword(valueIndex, "str")))
-      ++valueIndex;
-    if (valueIndex >= Tokens.size())
+    if (at(ValueIndex, TokenKind::Identifier) &&
+        (keyword(ValueIndex, "i8") || keyword(ValueIndex, "i16") ||
+         keyword(ValueIndex, "i32") || keyword(ValueIndex, "i64") ||
+         keyword(ValueIndex, "i128") || keyword(ValueIndex, "float") ||
+         keyword(ValueIndex, "double") || keyword(ValueIndex, "half") ||
+         keyword(ValueIndex, "bfloat") || keyword(ValueIndex, "str")))
+      ++ValueIndex;
+    if (ValueIndex >= Tokens.size())
       break;
-    if (at(valueIndex, TokenKind::Integer)) {
-      llvm::APInt value(64, spelling(valueIndex), 10);
-      if (negative)
-        value = -value;
-      Value converted = Value::integer(std::move(value));
-      ConstantCache[name] = converted;
-      return converted;
+    if (at(ValueIndex, TokenKind::Integer)) {
+      llvm::APInt IntValue(64, spelling(ValueIndex), 10);
+      if (Negative)
+        IntValue = -IntValue;
+      Value Converted = Value::integer(std::move(IntValue));
+      ConstantCache[Name] = Converted;
+      return Converted;
     }
-    if (at(valueIndex, TokenKind::Float)) {
-      llvm::APFloat value(llvm::APFloat::IEEEdouble());
-      auto status = value.convertFromString(spelling(valueIndex),
-                                            llvm::APFloat::rmNearestTiesToEven);
-      if (!status) {
-        llvm::consumeError(status.takeError());
+    if (at(ValueIndex, TokenKind::Float)) {
+      llvm::APFloat FloatValue(llvm::APFloat::IEEEdouble());
+      auto Status = FloatValue.convertFromString(
+          spelling(ValueIndex), llvm::APFloat::rmNearestTiesToEven);
+      if (!Status) {
+        llvm::consumeError(Status.takeError());
         break;
       }
-      if (negative)
-        value.changeSign();
-      Value converted = Value::floating(std::move(value));
-      ConstantCache[name] = converted;
-      return converted;
+      if (Negative)
+        FloatValue.changeSign();
+      Value Converted = Value::floating(std::move(FloatValue));
+      ConstantCache[Name] = Converted;
+      return Converted;
     }
-    if (at(valueIndex, TokenKind::String) ||
-        at(valueIndex, TokenKind::CString)) {
-      Value converted = Value::text(ValueKind::String, spelling(valueIndex));
-      ConstantCache[name] = converted;
-      return converted;
+    if (at(ValueIndex, TokenKind::String) ||
+        at(ValueIndex, TokenKind::CString)) {
+      Value Converted = Value::text(ValueKind::String, spelling(ValueIndex));
+      ConstantCache[Name] = Converted;
+      return Converted;
     }
-    if (at(valueIndex, TokenKind::GlobalName) &&
-        valueIndex + 1 < Tokens.size() &&
-        at(valueIndex + 1, TokenKind::LParen)) {
-      uint32_t close =
-          findMatching(valueIndex + 1, TokenKind::LParen, TokenKind::RParen);
-      std::string callee = spelling(valueIndex);
-      llvm::SmallVector<Value, 2> arguments;
-      uint32_t argumentIndex = valueIndex + 2;
-      while (argumentIndex < close) {
-        uint32_t argumentEnd = argumentIndex;
-        while (argumentEnd < close && !at(argumentEnd, TokenKind::Comma))
-          ++argumentEnd;
-        std::string text;
-        for (uint32_t j = argumentIndex; j < argumentEnd; ++j) {
-          if (!text.empty())
-            text += " ";
-          text += spelling(j);
+    if (at(ValueIndex, TokenKind::GlobalName) &&
+        ValueIndex + 1 < Tokens.size() &&
+        at(ValueIndex + 1, TokenKind::LParen)) {
+      uint32_t Close =
+          findMatching(ValueIndex + 1, TokenKind::LParen, TokenKind::RParen);
+      std::string Callee = spelling(ValueIndex);
+      llvm::SmallVector<Value, 2> Arguments;
+      uint32_t ArgumentIndex = ValueIndex + 2;
+      while (ArgumentIndex < Close) {
+        uint32_t ArgumentEnd = ArgumentIndex;
+        while (ArgumentEnd < Close && !at(ArgumentEnd, TokenKind::Comma))
+          ++ArgumentEnd;
+        std::string Text;
+        for (uint32_t J = ArgumentIndex; J < ArgumentEnd; ++J) {
+          if (!Text.empty())
+            Text += " ";
+          Text += spelling(J);
         }
-        if (!text.empty()) {
-          if (at(argumentIndex, TokenKind::Integer))
-            arguments.push_back(
-                Value::integer(llvm::APInt(64, spelling(argumentIndex), 10)));
+        if (!Text.empty()) {
+          if (at(ArgumentIndex, TokenKind::Integer))
+            Arguments.push_back(
+                Value::integer(llvm::APInt(64, spelling(ArgumentIndex), 10)));
           else
-            arguments.push_back(Value::text(ValueKind::Value, text));
+            Arguments.push_back(Value::text(ValueKind::Value, Text));
         }
-        argumentIndex = argumentEnd + 1;
+        ArgumentIndex = ArgumentEnd + 1;
       }
-      auto result = callFunction(callee, arguments, TokenIndex(valueIndex));
-      if (!result)
-        return result.takeError();
-      ConstantCache[name] = *result;
-      return *result;
+      auto Result = callFunction(Callee, Arguments, TokenIndex(ValueIndex));
+      if (!Result)
+        return Result.takeError();
+      ConstantCache[Name] = *Result;
+      return *Result;
     }
     break;
   }
   return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                 "unknown meta constant '$" + name.str() + "'");
+                                 "unknown meta constant '$" + Name.str() + "'");
 }
 
-llvm::Expected<Value> Expander::callFunction(llvm::StringRef callee,
-                                             llvm::ArrayRef<Value> arguments,
-                                             TokenIndex location) {
-  (void)location;
-  std::string name = callee.str();
-  if (llvm::StringRef(name).starts_with("@"))
-    name.erase(0, 1);
-  if (llvm::StringRef(name).starts_with("pllvm."))
+llvm::Expected<Value> Expander::callFunction(llvm::StringRef Callee,
+                                             llvm::ArrayRef<Value> Arguments,
+                                             TokenIndex Location) {
+  (void)Location;
+  std::string Name = Callee.str();
+  if (llvm::StringRef(Name).starts_with("@"))
+    Name.erase(0, 1);
+  if (llvm::StringRef(Name).starts_with("pllvm."))
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(),
-        "builder intrinsic '@" + name +
+        "builder intrinsic '@" + Name +
             "' is not available during hygienic expansion");
-  auto definition = MetaFunctions.find(name);
-  if (definition == MetaFunctions.end())
+  auto Definition = MetaFunctions.find(Name);
+  if (Definition == MetaFunctions.end())
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "unknown meta function '@" + name + "'");
-  std::string key = name;
-  for (const Value &argument : arguments)
-    key += ":" + valueKey(argument);
-  auto cached = CallCache.find(key);
-  if (cached != CallCache.end())
-    return cached->second;
-  if (!ActiveCalls.insert(key).second)
+                                   "unknown meta function '@" + Name + "'");
+  std::string Key = Name;
+  for (const Value &Argument : Arguments)
+    Key += ":" + valueKey(Argument);
+  auto Cached = CallCache.find(Key);
+  if (Cached != CallCache.end())
+    return Cached->second;
+  if (!ActiveCalls.insert(Key).second)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "recursive meta function '" + name + "'");
-  meta::FunctionDefinition function;
-  function.Name = name;
-  function.Tokens = definition->second.Buffer.get();
-  function.Parameters = definition->second.Parameters;
-  function.BodyOpen = definition->second.BodyOpen;
-  function.BodyClose = definition->second.BodyClose;
-  function.ReturnKind = definition->second.ReturnKind;
-  function.ReturnBits = definition->second.ReturnBits;
-  function.QuoteTemplates = definition->second.QuoteIds;
-  auto result = Engine.execute(function, arguments);
-  ActiveCalls.erase(key);
-  if (!result)
-    return result.takeError();
-  CallCache[key] = *result;
-  return *result;
+                                   "recursive meta function '" + Name + "'");
+  meta::FunctionDefinition Function;
+  Function.Name = Name;
+  Function.Tokens = Definition->second.Buffer.get();
+  Function.Parameters = Definition->second.Parameters;
+  Function.BodyOpen = Definition->second.BodyOpen;
+  Function.BodyClose = Definition->second.BodyClose;
+  Function.ReturnKind = Definition->second.ReturnKind;
+  Function.ReturnBits = Definition->second.ReturnBits;
+  Function.QuoteTemplates = Definition->second.QuoteIds;
+  auto Result = Engine.execute(Function, Arguments);
+  ActiveCalls.erase(Key);
+  if (!Result)
+    return Result.takeError();
+  CallCache[Key] = *Result;
+  return *Result;
 }
 
-void Expander::appendSplice(const Argument &argument,
-                            llvm::StringRef expansionId, unsigned spliceIndex,
-                            TokenIndex invocation,
-                            llvm::SmallVectorImpl<Token> &output,
-                            llvm::DenseMap<uint32_t, std::string> &synthetic,
-                            llvm::DenseMap<uint32_t, uint32_t> &lines,
-                            uint32_t lineBase) {
-  std::string suffix = expansionId.str() + "_" + std::to_string(spliceIndex);
-  uint32_t argumentLineBase =
-      argument.Lines.empty() ? 0 : argument.Lines.front();
-  llvm::StringMap<std::string> renames;
-  auto spellingOf = [&](size_t index) -> llvm::StringRef {
-    for (const auto &entry : argument.Synthetic)
-      if (entry.first == index)
-        return entry.second;
+void Expander::appendSplice(const Argument &Argument,
+                            llvm::StringRef ExpansionId, unsigned SpliceIndex,
+                            TokenIndex Invocation,
+                            llvm::SmallVectorImpl<Token> &Output,
+                            llvm::DenseMap<uint32_t, std::string> &Synthetic,
+                            llvm::DenseMap<uint32_t, uint32_t> &Lines,
+                            uint32_t LineBase) {
+  std::string Suffix = ExpansionId.str() + "_" + std::to_string(SpliceIndex);
+  uint32_t ArgumentLineBase =
+      Argument.Lines.empty() ? 0 : Argument.Lines.front();
+  llvm::StringMap<std::string> Renames;
+  auto SpellingOf = [&](size_t Index) -> llvm::StringRef {
+    for (const auto &Entry : Argument.Synthetic)
+      if (Entry.first == Index)
+        return Entry.second;
     return llvm::StringRef();
   };
-  llvm::StringSet<> definedLocals;
-  llvm::StringSet<> definedLabels;
-  bool inFunctionHeader = false;
-  unsigned parameterDepth = 0;
-  for (size_t i = 0; i < argument.Tokens.size(); ++i) {
-    Token token = argument.Tokens[i];
-    if (token.Kind == TokenKind::LocalName && i + 1 < argument.Tokens.size() &&
-        argument.Tokens[i + 1].Kind == TokenKind::Equal)
-      definedLocals.insert(spellingOf(i));
-    if ((token.Kind == TokenKind::Identifier ||
-         token.Kind == TokenKind::Integer) &&
-        i + 1 < argument.Tokens.size() &&
-        argument.Tokens[i + 1].Kind == TokenKind::Colon)
-      definedLabels.insert(spellingOf(i));
-    if (token.Kind == TokenKind::Identifier &&
-        (spellingOf(i) == "define" || spellingOf(i) == "declare")) {
-      inFunctionHeader = true;
-      parameterDepth = 0;
+  llvm::StringSet<> DefinedLocals;
+  llvm::StringSet<> DefinedLabels;
+  bool InFunctionHeader = false;
+  unsigned ParameterDepth = 0;
+  for (size_t I = 0; I < Argument.Tokens.size(); ++I) {
+    Token Token = Argument.Tokens[I];
+    if (Token.Kind == TokenKind::LocalName && I + 1 < Argument.Tokens.size() &&
+        Argument.Tokens[I + 1].Kind == TokenKind::Equal)
+      DefinedLocals.insert(SpellingOf(I));
+    if ((Token.Kind == TokenKind::Identifier ||
+         Token.Kind == TokenKind::Integer) &&
+        I + 1 < Argument.Tokens.size() &&
+        Argument.Tokens[I + 1].Kind == TokenKind::Colon)
+      DefinedLabels.insert(SpellingOf(I));
+    if (Token.Kind == TokenKind::Identifier &&
+        (SpellingOf(I) == "define" || SpellingOf(I) == "declare")) {
+      InFunctionHeader = true;
+      ParameterDepth = 0;
       continue;
     }
-    if (!inFunctionHeader)
+    if (!InFunctionHeader)
       continue;
-    if (token.Kind == TokenKind::LParen) {
-      ++parameterDepth;
-    } else if (token.Kind == TokenKind::RParen) {
-      if (parameterDepth != 0)
-        --parameterDepth;
-    } else if (token.Kind == TokenKind::LBrace) {
-      inFunctionHeader = false;
-    } else if (token.Kind == TokenKind::LocalName && parameterDepth != 0) {
-      definedLocals.insert(spellingOf(i));
+    if (Token.Kind == TokenKind::LParen) {
+      ++ParameterDepth;
+    } else if (Token.Kind == TokenKind::RParen) {
+      if (ParameterDepth != 0)
+        --ParameterDepth;
+    } else if (Token.Kind == TokenKind::LBrace) {
+      InFunctionHeader = false;
+    } else if (Token.Kind == TokenKind::LocalName && ParameterDepth != 0) {
+      DefinedLocals.insert(SpellingOf(I));
     }
   }
-  for (size_t i = 0; i < argument.Tokens.size(); ++i) {
-    Token token = argument.Tokens[i];
-    if (argument.Kind != meta::Parameter::Kind::Code) {
-      output.push_back(token);
-      lines[static_cast<uint32_t>(output.size() - 1)] = lineBase;
-      synthetic[static_cast<uint32_t>(output.size() - 1)] = spellingOf(i).str();
+  for (size_t I = 0; I < Argument.Tokens.size(); ++I) {
+    Token Token = Argument.Tokens[I];
+    if (Argument.Kind != meta::Parameter::Kind::Code) {
+      Output.push_back(Token);
+      Lines[static_cast<uint32_t>(Output.size() - 1)] = LineBase;
+      Synthetic[static_cast<uint32_t>(Output.size() - 1)] = SpellingOf(I).str();
       continue;
     }
-    bool isLabel = (token.Kind == TokenKind::Identifier ||
-                    token.Kind == TokenKind::Integer) &&
-                   i + 1 < argument.Tokens.size() &&
-                   argument.Tokens[i + 1].Kind == TokenKind::Colon;
-    llvm::StringRef original = spellingOf(i);
-    bool isNamedType = token.Kind == TokenKind::LocalName &&
-                       original.size() > 1 &&
-                       NamedTypeNames.contains(original.drop_front());
-    bool renameLocal = token.Kind == TokenKind::LocalName && !isNamedType &&
-                       (definedLocals.contains(original) ||
-                        (original.size() > 1 &&
-                         definedLabels.contains(original.drop_front())));
-    if (token.Kind == TokenKind::LocalName && !renameLocal && !isNamedType &&
-        !(original.size() > 1 &&
-          definedLabels.contains(original.drop_front()))) {
+    bool IsLabel = (Token.Kind == TokenKind::Identifier ||
+                    Token.Kind == TokenKind::Integer) &&
+                   I + 1 < Argument.Tokens.size() &&
+                   Argument.Tokens[I + 1].Kind == TokenKind::Colon;
+    llvm::StringRef Original = SpellingOf(I);
+    bool IsNamedType = Token.Kind == TokenKind::LocalName &&
+                       Original.size() > 1 &&
+                       NamedTypeNames.contains(Original.drop_front());
+    bool RenameLocal = Token.Kind == TokenKind::LocalName && !IsNamedType &&
+                       (DefinedLocals.contains(Original) ||
+                        (Original.size() > 1 &&
+                         DefinedLabels.contains(Original.drop_front())));
+    if (Token.Kind == TokenKind::LocalName && !RenameLocal && !IsNamedType &&
+        !(Original.size() > 1 &&
+          DefinedLabels.contains(Original.drop_front()))) {
       Diagnostics.report(
-          DiagnosticID::err_macro_invalid, Tokens.getLocation(invocation),
-          {"macro code fragment captures local '" + original.str() + "'"});
+          DiagnosticID::err_macro_invalid, Tokens.getLocation(Invocation),
+          {"macro code fragment captures local '" + Original.str() + "'"});
     }
-    if (renameLocal || isLabel) {
-      auto inserted = renames.try_emplace(original);
-      if (inserted.second) {
-        llvm::StringRef base = original;
-        if (token.Kind == TokenKind::LocalName && base.starts_with("%"))
-          base = base.drop_front();
-        inserted.first->second = "__pllvm_macro_" + suffix + "_" + base.str();
+    if (RenameLocal || IsLabel) {
+      auto Inserted = Renames.try_emplace(Original);
+      if (Inserted.second) {
+        llvm::StringRef Base = Original;
+        if (Token.Kind == TokenKind::LocalName && Base.starts_with("%"))
+          Base = Base.drop_front();
+        Inserted.first->second = "__pllvm_macro_" + Suffix + "_" + Base.str();
       }
-      std::string fresh = inserted.first->second;
-      if (token.Kind == TokenKind::LocalName)
-        fresh = "%" + fresh;
-      uint32_t line = lineBase + (i < argument.Lines.size()
-                                      ? argument.Lines[i] - argumentLineBase
-                                      : static_cast<uint32_t>(i));
-      output.push_back(token);
-      synthetic[static_cast<uint32_t>(output.size() - 1)] = fresh;
-      lines[static_cast<uint32_t>(output.size() - 1)] = line;
+      std::string Fresh = Inserted.first->second;
+      if (Token.Kind == TokenKind::LocalName)
+        Fresh = "%" + Fresh;
+      uint32_t Line = LineBase + (I < Argument.Lines.size()
+                                      ? Argument.Lines[I] - ArgumentLineBase
+                                      : static_cast<uint32_t>(I));
+      Output.push_back(Token);
+      Synthetic[static_cast<uint32_t>(Output.size() - 1)] = Fresh;
+      Lines[static_cast<uint32_t>(Output.size() - 1)] = Line;
       continue;
     }
-    output.push_back(token);
-    uint32_t line = lineBase + (i < argument.Lines.size()
-                                    ? argument.Lines[i] - argumentLineBase
-                                    : static_cast<uint32_t>(i));
-    lines[static_cast<uint32_t>(output.size() - 1)] = line;
-    synthetic[static_cast<uint32_t>(output.size() - 1)] = original.str();
+    Output.push_back(Token);
+    uint32_t Line = LineBase + (I < Argument.Lines.size()
+                                    ? Argument.Lines[I] - ArgumentLineBase
+                                    : static_cast<uint32_t>(I));
+    Lines[static_cast<uint32_t>(Output.size() - 1)] = Line;
+    Synthetic[static_cast<uint32_t>(Output.size() - 1)] = Original.str();
   }
 }
 
 void Expander::materializeLiteral(
-    const CodeFragment &fragment, llvm::StringRef expansionId,
-    bool renameLocals, TokenIndex invocation, unsigned &spliceCounter,
-    llvm::StringMap<std::string> &renames,
-    llvm::StringMap<std::string> &labelRenames,
-    const llvm::StringMap<std::string> &typeRenames,
-    llvm::SmallVectorImpl<Token> &output,
-    llvm::DenseMap<uint32_t, std::string> &synthetic,
-    llvm::DenseMap<uint32_t, uint32_t> &lines, uint32_t lineBase) {
-  for (size_t i = 0; i != fragment.Pieces.size(); ++i) {
-    const CodeFragment::Piece &piece = fragment.Pieces[i];
-    if (piece.Splice) {
-      if (piece.SpliceIsCode) {
-        Argument argument = fragmentArgument(*piece.Splice);
-        uint32_t spliceBase =
-            lineBase + piece.Line + (spliceCounter + 1) * 1000;
-        appendSplice(argument, expansionId, spliceCounter++, invocation, output,
-                     synthetic, lines, spliceBase);
+    const CodeFragment &Fragment, llvm::StringRef ExpansionId,
+    bool RenameLocals, TokenIndex Invocation, unsigned &SpliceCounter,
+    llvm::StringMap<std::string> &Renames,
+    llvm::StringMap<std::string> &LabelRenames,
+    const llvm::StringMap<std::string> &TypeRenames,
+    llvm::SmallVectorImpl<Token> &Output,
+    llvm::DenseMap<uint32_t, std::string> &Synthetic,
+    llvm::DenseMap<uint32_t, uint32_t> &Lines, uint32_t LineBase) {
+  for (size_t I = 0; I != Fragment.Pieces.size(); ++I) {
+    const CodeFragment::Piece &Piece = Fragment.Pieces[I];
+    if (Piece.Splice) {
+      if (Piece.SpliceIsCode) {
+        Argument Argument = fragmentArgument(*Piece.Splice);
+        uint32_t SpliceBase =
+            LineBase + Piece.Line + (SpliceCounter + 1) * 1000;
+        appendSplice(Argument, ExpansionId, SpliceCounter++, Invocation, Output,
+                     Synthetic, Lines, SpliceBase);
       } else {
-        Argument argument = fragmentArgument(*piece.Splice);
-        for (size_t tokenIndex = 0; tokenIndex != argument.Tokens.size();
-             ++tokenIndex) {
-          output.push_back(argument.Tokens[tokenIndex]);
-          uint32_t position = static_cast<uint32_t>(output.size() - 1);
-          lines[position] = lineBase + piece.Line;
-          synthetic[position] = argument.Synthetic[tokenIndex].second;
+        Argument Argument = fragmentArgument(*Piece.Splice);
+        for (size_t TokenIndex = 0; TokenIndex != Argument.Tokens.size();
+             ++TokenIndex) {
+          Output.push_back(Argument.Tokens[TokenIndex]);
+          uint32_t Position = static_cast<uint32_t>(Output.size() - 1);
+          Lines[Position] = LineBase + Piece.Line;
+          Synthetic[Position] = Argument.Synthetic[TokenIndex].second;
         }
       }
       continue;
     }
-    Token token = piece.Tok;
-    if (renameLocals &&
-        (token.Kind == TokenKind::Integer || token.Kind == TokenKind::String)) {
-      auto label = labelRenames.find(piece.Spelling);
-      if (label != labelRenames.end()) {
-        token.Kind = TokenKind::Identifier;
-        output.push_back(token);
-        synthetic[static_cast<uint32_t>(output.size() - 1)] = label->second;
-        lines[static_cast<uint32_t>(output.size() - 1)] = lineBase + piece.Line;
+    Token Token = Piece.Tok;
+    if (RenameLocals &&
+        (Token.Kind == TokenKind::Integer || Token.Kind == TokenKind::String)) {
+      auto Label = LabelRenames.find(Piece.Spelling);
+      if (Label != LabelRenames.end()) {
+        Token.Kind = TokenKind::Identifier;
+        Output.push_back(Token);
+        Synthetic[static_cast<uint32_t>(Output.size() - 1)] = Label->second;
+        Lines[static_cast<uint32_t>(Output.size() - 1)] = LineBase + Piece.Line;
         continue;
       }
     }
-    if (renameLocals && token.Kind == TokenKind::LocalName) {
-      auto label = labelRenames.find(piece.Spelling);
-      if (label != labelRenames.end()) {
-        output.push_back(token);
-        synthetic[static_cast<uint32_t>(output.size() - 1)] = label->second;
-        lines[static_cast<uint32_t>(output.size() - 1)] = lineBase + piece.Line;
+    if (RenameLocals && Token.Kind == TokenKind::LocalName) {
+      auto Label = LabelRenames.find(Piece.Spelling);
+      if (Label != LabelRenames.end()) {
+        Output.push_back(Token);
+        Synthetic[static_cast<uint32_t>(Output.size() - 1)] = Label->second;
+        Lines[static_cast<uint32_t>(Output.size() - 1)] = LineBase + Piece.Line;
         continue;
       }
     }
-    if (renameLocals && token.Kind == TokenKind::LocalName) {
-      auto typeRename = typeRenames.find(piece.Spelling);
-      if (typeRename != typeRenames.end()) {
-        output.push_back(token);
-        synthetic[static_cast<uint32_t>(output.size() - 1)] =
-            typeRename->second;
-        lines[static_cast<uint32_t>(output.size() - 1)] = lineBase + piece.Line;
+    if (RenameLocals && Token.Kind == TokenKind::LocalName) {
+      auto TypeRename = TypeRenames.find(Piece.Spelling);
+      if (TypeRename != TypeRenames.end()) {
+        Output.push_back(Token);
+        Synthetic[static_cast<uint32_t>(Output.size() - 1)] =
+            TypeRename->second;
+        Lines[static_cast<uint32_t>(Output.size() - 1)] = LineBase + Piece.Line;
         continue;
       }
     }
-    bool isLabel = token.Kind == TokenKind::Identifier &&
-                   i + 1 < fragment.Pieces.size() &&
-                   !fragment.Pieces[i + 1].Splice &&
-                   fragment.Pieces[i + 1].Tok.Kind == TokenKind::Colon;
-    bool isNamedType =
-        token.Kind == TokenKind::LocalName && piece.Spelling.size() > 1 &&
-        NamedTypeNames.contains(llvm::StringRef(piece.Spelling).drop_front());
-    if (renameLocals && (token.Kind == TokenKind::LocalName || isLabel) &&
-        !isNamedType) {
-      llvm::StringRef original = piece.Spelling;
-      auto inserted = renames.try_emplace(original);
-      if (inserted.second) {
-        llvm::StringRef base = original;
-        if (token.Kind == TokenKind::LocalName && base.starts_with("%"))
-          base = base.drop_front();
-        inserted.first->second =
-            "__pllvm_macro_" + expansionId.str() + "_" + base.str();
+    bool IsLabel = Token.Kind == TokenKind::Identifier &&
+                   I + 1 < Fragment.Pieces.size() &&
+                   !Fragment.Pieces[I + 1].Splice &&
+                   Fragment.Pieces[I + 1].Tok.Kind == TokenKind::Colon;
+    bool IsNamedType =
+        Token.Kind == TokenKind::LocalName && Piece.Spelling.size() > 1 &&
+        NamedTypeNames.contains(llvm::StringRef(Piece.Spelling).drop_front());
+    if (RenameLocals && (Token.Kind == TokenKind::LocalName || IsLabel) &&
+        !IsNamedType) {
+      llvm::StringRef Original = Piece.Spelling;
+      auto Inserted = Renames.try_emplace(Original);
+      if (Inserted.second) {
+        llvm::StringRef Base = Original;
+        if (Token.Kind == TokenKind::LocalName && Base.starts_with("%"))
+          Base = Base.drop_front();
+        Inserted.first->second =
+            "__pllvm_macro_" + ExpansionId.str() + "_" + Base.str();
       }
-      std::string fresh = inserted.first->second;
-      if (token.Kind == TokenKind::LocalName)
-        fresh = "%" + fresh;
-      output.push_back(token);
-      synthetic[static_cast<uint32_t>(output.size() - 1)] = fresh;
-      lines[static_cast<uint32_t>(output.size() - 1)] = lineBase + piece.Line;
+      std::string Fresh = Inserted.first->second;
+      if (Token.Kind == TokenKind::LocalName)
+        Fresh = "%" + Fresh;
+      Output.push_back(Token);
+      Synthetic[static_cast<uint32_t>(Output.size() - 1)] = Fresh;
+      Lines[static_cast<uint32_t>(Output.size() - 1)] = LineBase + Piece.Line;
       continue;
     }
-    output.push_back(token);
-    synthetic[static_cast<uint32_t>(output.size() - 1)] = piece.Spelling;
-    lines[static_cast<uint32_t>(output.size() - 1)] = lineBase + piece.Line;
+    Output.push_back(Token);
+    Synthetic[static_cast<uint32_t>(Output.size() - 1)] = Piece.Spelling;
+    Lines[static_cast<uint32_t>(Output.size() - 1)] = LineBase + Piece.Line;
   }
 }
 
-void Expander::materialize(const CodeFragment &fragment,
-                           llvm::StringRef expansionId, TokenIndex invocation,
-                           llvm::SmallVectorImpl<Token> &output,
-                           llvm::DenseMap<uint32_t, std::string> &synthetic,
-                           llvm::DenseMap<uint32_t, uint32_t> &lines,
-                           uint32_t lineBase) {
-  unsigned spliceCounter = 0;
-  llvm::StringMap<std::string> renames;
-  llvm::StringMap<std::string> labelRenames;
-  llvm::StringMap<std::string> typeRenames;
-  for (size_t i = 0; i + 2 < fragment.Pieces.size(); ++i) {
-    const CodeFragment::Piece &piece = fragment.Pieces[i];
-    if (piece.Splice || piece.Tok.Kind != TokenKind::LocalName ||
-        fragment.Pieces[i + 1].Tok.Kind != TokenKind::Equal ||
-        fragment.Pieces[i + 2].Spelling != "type")
+void Expander::materialize(const CodeFragment &Fragment,
+                           llvm::StringRef ExpansionId, TokenIndex Invocation,
+                           llvm::SmallVectorImpl<Token> &Output,
+                           llvm::DenseMap<uint32_t, std::string> &Synthetic,
+                           llvm::DenseMap<uint32_t, uint32_t> &Lines,
+                           uint32_t LineBase) {
+  unsigned SpliceCounter = 0;
+  llvm::StringMap<std::string> Renames;
+  llvm::StringMap<std::string> LabelRenames;
+  llvm::StringMap<std::string> TypeRenames;
+  for (size_t I = 0; I + 2 < Fragment.Pieces.size(); ++I) {
+    const CodeFragment::Piece &Piece = Fragment.Pieces[I];
+    if (Piece.Splice || Piece.Tok.Kind != TokenKind::LocalName ||
+        Fragment.Pieces[I + 1].Tok.Kind != TokenKind::Equal ||
+        Fragment.Pieces[I + 2].Spelling != "type")
       continue;
-    llvm::StringRef spelling = piece.Spelling;
-    llvm::StringRef base = spelling;
-    if (base.starts_with("%"))
-      base = base.drop_front();
-    typeRenames[spelling] =
-        ("%__pllvm_macro_" + expansionId + "_type_" + base).str();
+    llvm::StringRef Spelling = Piece.Spelling;
+    llvm::StringRef Base = Spelling;
+    if (Base.starts_with("%"))
+      Base = Base.drop_front();
+    TypeRenames[Spelling] =
+        ("%__pllvm_macro_" + ExpansionId + "_type_" + Base).str();
   }
-  for (size_t i = 0; i + 1 < fragment.Pieces.size(); ++i) {
-    const CodeFragment::Piece &piece = fragment.Pieces[i];
-    if (piece.Splice)
+  for (size_t I = 0; I + 1 < Fragment.Pieces.size(); ++I) {
+    const CodeFragment::Piece &Piece = Fragment.Pieces[I];
+    if (Piece.Splice)
       continue;
-    if ((piece.Tok.Kind == TokenKind::Integer ||
-         piece.Tok.Kind == TokenKind::String) &&
-        fragment.Pieces[i + 1].Tok.Kind == TokenKind::Colon) {
-      std::string fresh =
-          "__pllvm_macro_" + expansionId.str() + "_label" + std::to_string(i);
-      labelRenames[piece.Spelling] = fresh;
-      labelRenames["%" + piece.Spelling] = "%" + fresh;
+    if ((Piece.Tok.Kind == TokenKind::Integer ||
+         Piece.Tok.Kind == TokenKind::String) &&
+        Fragment.Pieces[I + 1].Tok.Kind == TokenKind::Colon) {
+      std::string Fresh =
+          "__pllvm_macro_" + ExpansionId.str() + "_label" + std::to_string(I);
+      LabelRenames[Piece.Spelling] = Fresh;
+      LabelRenames["%" + Piece.Spelling] = "%" + Fresh;
     }
   }
-  materializeLiteral(fragment, expansionId, true, invocation, spliceCounter,
-                     renames, labelRenames, typeRenames, output, synthetic,
-                     lines, lineBase);
+  materializeLiteral(Fragment, ExpansionId, true, Invocation, SpliceCounter,
+                     Renames, LabelRenames, TypeRenames, Output, Synthetic,
+                     Lines, LineBase);
 }
 
-bool Expander::codePieceContext(const CodeFragment::Piece &piece,
-                                bool fallback) const {
-  if (piece.TemplateId == 0)
-    return fallback;
-  auto found = Templates.find(piece.TemplateId);
-  if (found == Templates.end())
-    return fallback;
-  const auto &slots =
-      fallback ? found->second->BodySlots : found->second->ModuleSlots;
-  if (piece.TemplateSlot >= slots.size())
-    return fallback;
-  return slots[piece.TemplateSlot].FunctionBodyContext;
+bool Expander::codePieceContext(const CodeFragment::Piece &Piece,
+                                bool Fallback) const {
+  if (Piece.TemplateId == 0)
+    return Fallback;
+  auto Found = Templates.find(Piece.TemplateId);
+  if (Found == Templates.end())
+    return Fallback;
+  const auto &Slots =
+      Fallback ? Found->second->BodySlots : Found->second->ModuleSlots;
+  if (Piece.TemplateSlot >= Slots.size())
+    return Fallback;
+  return Slots[Piece.TemplateSlot].FunctionBodyContext;
 }
 
 SyntaxBuilder::ParsedCodeArgument Expander::buildParsedCodeArgument(
-    const CodeFragment &argument, llvm::ArrayRef<Token> tokens,
-    const llvm::DenseMap<uint32_t, std::string> &synthetics,
-    const llvm::DenseMap<uint32_t, uint32_t> &lines, bool inFunction) {
-  SyntaxBuilder builder;
-  SyntaxFragment fragment;
-  for (uint32_t i = 0; i != tokens.size(); ++i)
-    builder.append(fragment, tokens[i], synthetics.lookup(i), lines.lookup(i));
+    const CodeFragment &Argument, llvm::ArrayRef<Token> ArgumentTokens,
+    const llvm::DenseMap<uint32_t, std::string> &Synthetics,
+    const llvm::DenseMap<uint32_t, uint32_t> &Lines, bool InFunction) {
+  SyntaxBuilder Builder;
+  SyntaxFragment Fragment;
+  for (uint32_t I = 0; I != ArgumentTokens.size(); ++I)
+    Builder.append(Fragment, ArgumentTokens[I], Synthetics.lookup(I),
+                   Lines.lookup(I));
 
-  llvm::SmallVector<SyntaxBuilder::TemplateSlot, 0> slots;
-  uint32_t cursor = 0;
-  for (const CodeFragment::Piece &piece : argument.Pieces) {
-    uint32_t count = 1;
-    if (piece.Splice)
-      count =
-          static_cast<uint32_t>(fragmentArgument(*piece.Splice).Tokens.size());
-    SyntaxBuilder::TemplateSlot slot;
-    slot.Code = piece.SpliceIsCode && piece.Splice;
-    slot.FunctionBodyContext = codePieceContext(piece, inFunction);
-    slot.RawBegin = cursor;
-    slot.RawEnd = cursor + count;
-    slots.push_back(slot);
-    cursor += count;
+  llvm::SmallVector<SyntaxBuilder::TemplateSlot, 0> Slots;
+  uint32_t Cursor = 0;
+  for (const CodeFragment::Piece &Piece : Argument.Pieces) {
+    uint32_t Count = 1;
+    if (Piece.Splice)
+      Count =
+          static_cast<uint32_t>(fragmentArgument(*Piece.Splice).Tokens.size());
+    SyntaxBuilder::TemplateSlot Slot;
+    Slot.Code = Piece.SpliceIsCode && Piece.Splice;
+    Slot.FunctionBodyContext = codePieceContext(Piece, InFunction);
+    Slot.RawBegin = Cursor;
+    Slot.RawEnd = Cursor + Count;
+    Slots.push_back(Slot);
+    Cursor += Count;
   }
-  if (cursor != tokens.size())
+  if (Cursor != ArgumentTokens.size())
     return {};
 
-  uint64_t templateId =
-      argument.Pieces.empty() ? 0 : argument.Pieces.front().TemplateId;
-  bool mixedTemplates = false;
-  for (const CodeFragment::Piece &piece : argument.Pieces)
-    if (piece.TemplateId != templateId)
-      mixedTemplates = true;
-  SourceManager &sourceManager =
+  uint64_t TemplateId =
+      Argument.Pieces.empty() ? 0 : Argument.Pieces.front().TemplateId;
+  bool MixedTemplates = false;
+  for (const CodeFragment::Piece &Piece : Argument.Pieces)
+    if (Piece.TemplateId != TemplateId)
+      MixedTemplates = true;
+  SourceManager &SourceManagerRef =
       const_cast<SourceManager &>(Tokens.getSourceManager());
-  SyntaxBuilder::FragmentContext context =
-      inFunction ? SyntaxBuilder::FragmentContext::FunctionBody
+  SyntaxBuilder::FragmentContext Context =
+      InFunction ? SyntaxBuilder::FragmentContext::FunctionBody
                  : SyntaxBuilder::FragmentContext::Module;
 
-  if (mixedTemplates) {
-    llvm::SmallVector<SyntaxFragment, 0> sections;
-    size_t pieceBegin = 0;
-    while (pieceBegin != argument.Pieces.size()) {
-      size_t pieceEnd = pieceBegin + 1;
-      while (pieceEnd != argument.Pieces.size() &&
-             argument.Pieces[pieceEnd].TemplateId ==
-                 argument.Pieces[pieceBegin].TemplateId)
-        ++pieceEnd;
-      llvm::SmallVector<SyntaxBuilder::TemplateSlot, 0> sectionSlots;
-      for (size_t i = pieceBegin; i != pieceEnd; ++i)
-        sectionSlots.push_back(slots[i]);
-      llvm::SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> sectionArgs(
-          sectionSlots.size());
-      for (size_t slotIndex = 0; slotIndex != sectionSlots.size();
-           ++slotIndex) {
-        const SyntaxBuilder::TemplateSlot &slot = sectionSlots[slotIndex];
-        if (!slot.Code || slot.RawBegin == slot.RawEnd)
+  if (MixedTemplates) {
+    llvm::SmallVector<SyntaxFragment, 0> Sections;
+    size_t PieceBegin = 0;
+    while (PieceBegin != Argument.Pieces.size()) {
+      size_t PieceEnd = PieceBegin + 1;
+      while (PieceEnd != Argument.Pieces.size() &&
+             Argument.Pieces[PieceEnd].TemplateId ==
+                 Argument.Pieces[PieceBegin].TemplateId)
+        ++PieceEnd;
+      llvm::SmallVector<SyntaxBuilder::TemplateSlot, 0> SectionSlots;
+      for (size_t I = PieceBegin; I != PieceEnd; ++I)
+        SectionSlots.push_back(Slots[I]);
+      llvm::SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> SectionArgs(
+          SectionSlots.size());
+      for (size_t SlotIndex = 0; SlotIndex != SectionSlots.size();
+           ++SlotIndex) {
+        const SyntaxBuilder::TemplateSlot &Slot = SectionSlots[SlotIndex];
+        if (!Slot.Code || Slot.RawBegin == Slot.RawEnd)
           continue;
-        const CodeFragment::Piece &piece =
-            argument.Pieces[pieceBegin + slotIndex];
-        if (!piece.Splice)
+        const CodeFragment::Piece &Piece =
+            Argument.Pieces[PieceBegin + SlotIndex];
+        if (!Piece.Splice)
           continue;
-        llvm::SmallVector<Token, 0> argumentTokens;
-        llvm::DenseMap<uint32_t, std::string> argumentSynthetics;
-        llvm::DenseMap<uint32_t, uint32_t> argumentLines;
-        for (uint32_t raw = slot.RawBegin; raw != slot.RawEnd; ++raw) {
-          uint32_t index = static_cast<uint32_t>(argumentTokens.size());
-          argumentTokens.push_back(fragment.Tokens[raw]);
-          argumentSynthetics[index] = synthetics.lookup(raw);
-          argumentLines[index] = lines.lookup(raw);
+        llvm::SmallVector<Token, 0> ArgumentTokens;
+        llvm::DenseMap<uint32_t, std::string> ArgumentSynthetics;
+        llvm::DenseMap<uint32_t, uint32_t> ArgumentLines;
+        for (uint32_t Raw = Slot.RawBegin; Raw != Slot.RawEnd; ++Raw) {
+          uint32_t Index = static_cast<uint32_t>(ArgumentTokens.size());
+          ArgumentTokens.push_back(Fragment.Tokens[Raw]);
+          ArgumentSynthetics[Index] = Synthetics.lookup(Raw);
+          ArgumentLines[Index] = Lines.lookup(Raw);
         }
-        sectionArgs[slotIndex] = buildParsedCodeArgument(
-            *piece.Splice, argumentTokens, argumentSynthetics, argumentLines,
-            slot.FunctionBodyContext);
+        SectionArgs[SlotIndex] = buildParsedCodeArgument(
+            *Piece.Splice, ArgumentTokens, ArgumentSynthetics, ArgumentLines,
+            Slot.FunctionBodyContext);
       }
-      uint32_t rawBegin = sectionSlots.front().RawBegin;
-      uint32_t rawEnd = sectionSlots.back().RawEnd;
-      if (rawBegin == rawEnd) {
-        pieceBegin = pieceEnd;
+      uint32_t RawBegin = SectionSlots.front().RawBegin;
+      uint32_t RawEnd = SectionSlots.back().RawEnd;
+      if (RawBegin == RawEnd) {
+        PieceBegin = PieceEnd;
         continue;
       }
-      SyntaxFragment section;
-      uint32_t sectionTemplateId = argument.Pieces[pieceBegin].TemplateId;
-      if (sectionTemplateId == 0) {
-        for (uint32_t raw = rawBegin; raw != rawEnd; ++raw)
-          builder.append(section, fragment.Tokens[raw], synthetics.lookup(raw),
-                         lines.lookup(raw));
-        SyntaxBuilder::FragmentContext sectionContext =
-            sectionSlots.front().FunctionBodyContext
+      SyntaxFragment Section;
+      uint32_t SectionTemplateId = Argument.Pieces[PieceBegin].TemplateId;
+      if (SectionTemplateId == 0) {
+        for (uint32_t Raw = RawBegin; Raw != RawEnd; ++Raw)
+          Builder.append(Section, Fragment.Tokens[Raw], Synthetics.lookup(Raw),
+                         Lines.lookup(Raw));
+        SyntaxBuilder::FragmentContext SectionContext =
+            SectionSlots.front().FunctionBodyContext
                 ? SyntaxBuilder::FragmentContext::FunctionBody
                 : SyntaxBuilder::FragmentContext::Module;
-        if (!builder.buildParsedFragment(section, sourceManager,
+        if (!Builder.buildParsedFragment(Section, SourceManagerRef,
                                          Tokens.getFileID(), Diagnostics,
-                                         sectionContext))
+                                         SectionContext))
           return {};
-        for (uint32_t &raw : section.ParsedToRaw)
-          if (raw != TokenIndex::InvalidIndex)
-            raw += rawBegin;
+        for (uint32_t &Raw : Section.ParsedToRaw)
+          if (Raw != TokenIndex::InvalidIndex)
+            Raw += RawBegin;
       } else {
-        auto found = Templates.find(sectionTemplateId);
-        bool valid = found != Templates.end() &&
-                     (inFunction ? found->second->BodyValid
-                                 : found->second->ModuleValid);
-        if (valid)
-          valid = builder.buildTemplateFragment(
-              section, *found->second, sectionSlots, sectionArgs,
-              fragment.Tokens, synthetics, lines, sourceManager,
-              Tokens.getFileID(), Diagnostics, context);
-        if (!valid)
+        auto Found = Templates.find(SectionTemplateId);
+        bool Valid = Found != Templates.end() &&
+                     (InFunction ? Found->second->BodyValid
+                                 : Found->second->ModuleValid);
+        if (Valid)
+          Valid = Builder.buildTemplateFragment(
+              Section, *Found->second, SectionSlots, SectionArgs,
+              Fragment.Tokens, Synthetics, Lines, SourceManagerRef,
+              Tokens.getFileID(), Diagnostics, Context);
+        if (!Valid)
           return {};
       }
-      sections.push_back(std::move(section));
-      pieceBegin = pieceEnd;
+      Sections.push_back(std::move(Section));
+      PieceBegin = PieceEnd;
     }
-    std::shared_ptr<ParsedFile> parsed;
-    llvm::SmallVector<uint32_t, 0> parsedToRaw;
+    std::shared_ptr<ParsedFile> Parsed;
+    llvm::SmallVector<uint32_t, 0> ParsedToRaw;
     if (!SyntaxBuilder::concatenateParsedFragments(
-            sections, inFunction, sourceManager, Tokens.getFileID(), parsed,
-            parsedToRaw))
+            Sections, InFunction, SourceManagerRef, Tokens.getFileID(), Parsed,
+            ParsedToRaw))
       return {};
-    return {parsed, parsedToRaw};
+    return {Parsed, ParsedToRaw};
   }
 
-  llvm::SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> nested(slots.size());
-  for (size_t slotIndex = 0; slotIndex != slots.size(); ++slotIndex) {
-    if (!slots[slotIndex].Code ||
-        slots[slotIndex].RawBegin == slots[slotIndex].RawEnd)
+  llvm::SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> Nested(Slots.size());
+  for (size_t SlotIndex = 0; SlotIndex != Slots.size(); ++SlotIndex) {
+    if (!Slots[SlotIndex].Code ||
+        Slots[SlotIndex].RawBegin == Slots[SlotIndex].RawEnd)
       continue;
-    const CodeFragment::Piece &piece = argument.Pieces[slotIndex];
-    if (!piece.Splice)
+    const CodeFragment::Piece &Piece = Argument.Pieces[SlotIndex];
+    if (!Piece.Splice)
       continue;
-    llvm::SmallVector<Token, 0> argumentTokens;
-    llvm::DenseMap<uint32_t, std::string> argumentSynthetics;
-    llvm::DenseMap<uint32_t, uint32_t> argumentLines;
-    for (uint32_t raw = slots[slotIndex].RawBegin;
-         raw != slots[slotIndex].RawEnd; ++raw) {
-      uint32_t index = static_cast<uint32_t>(argumentTokens.size());
-      argumentTokens.push_back(fragment.Tokens[raw]);
-      argumentSynthetics[index] = synthetics.lookup(raw);
-      argumentLines[index] = lines.lookup(raw);
+    llvm::SmallVector<Token, 0> ArgumentTokens;
+    llvm::DenseMap<uint32_t, std::string> ArgumentSynthetics;
+    llvm::DenseMap<uint32_t, uint32_t> ArgumentLines;
+    for (uint32_t Raw = Slots[SlotIndex].RawBegin;
+         Raw != Slots[SlotIndex].RawEnd; ++Raw) {
+      uint32_t Index = static_cast<uint32_t>(ArgumentTokens.size());
+      ArgumentTokens.push_back(Fragment.Tokens[Raw]);
+      ArgumentSynthetics[Index] = Synthetics.lookup(Raw);
+      ArgumentLines[Index] = Lines.lookup(Raw);
     }
-    nested[slotIndex] = buildParsedCodeArgument(
-        *piece.Splice, argumentTokens, argumentSynthetics, argumentLines,
-        slots[slotIndex].FunctionBodyContext);
+    Nested[SlotIndex] = buildParsedCodeArgument(
+        *Piece.Splice, ArgumentTokens, ArgumentSynthetics, ArgumentLines,
+        Slots[SlotIndex].FunctionBodyContext);
   }
 
-  if (templateId != 0) {
-    auto found = Templates.find(templateId);
-    bool valid =
-        found != Templates.end() &&
-        (inFunction ? found->second->BodyValid : found->second->ModuleValid);
-    if (!valid || !builder.buildTemplateFragment(
-                      fragment, *found->second, slots, nested, fragment.Tokens,
-                      synthetics, lines, sourceManager, Tokens.getFileID(),
-                      Diagnostics, context))
+  if (TemplateId != 0) {
+    auto Found = Templates.find(TemplateId);
+    bool Valid =
+        Found != Templates.end() &&
+        (InFunction ? Found->second->BodyValid : Found->second->ModuleValid);
+    if (!Valid || !Builder.buildTemplateFragment(
+                      Fragment, *Found->second, Slots, Nested, Fragment.Tokens,
+                      Synthetics, Lines, SourceManagerRef, Tokens.getFileID(),
+                      Diagnostics, Context))
       return {};
   } else {
-    if (!builder.buildParsedFragment(fragment, sourceManager,
-                                     Tokens.getFileID(), Diagnostics, context))
+    if (!Builder.buildParsedFragment(Fragment, SourceManagerRef,
+                                     Tokens.getFileID(), Diagnostics, Context))
       return {};
   }
-  return {fragment.Parsed, fragment.ParsedToRaw};
+  return {Fragment.Parsed, Fragment.ParsedToRaw};
 }
 
 void Expander::appendExpansion(
-    const CodeFragment &fragment, const MacroDefinition &macro,
-    TokenIndex invocation, bool inFunction, llvm::StringRef expansionId,
-    llvm::SmallVectorImpl<Token> &output,
-    llvm::DenseMap<uint32_t, std::string> &synthetic,
-    llvm::DenseMap<uint32_t, uint32_t> &lines,
-    llvm::DenseMap<uint32_t, SourceLocation> &locations,
-    llvm::SmallVectorImpl<MacroInsertion> &insertions,
-    unsigned expansionLineBase) {
+    const CodeFragment &Fragment, const MacroDefinition &Macro,
+    TokenIndex Invocation, bool InFunction, llvm::StringRef ExpansionId,
+    llvm::SmallVectorImpl<Token> &Output,
+    llvm::DenseMap<uint32_t, std::string> &Synthetic,
+    llvm::DenseMap<uint32_t, uint32_t> &Lines,
+    llvm::DenseMap<uint32_t, SourceLocation> &Locations,
+    llvm::SmallVectorImpl<MacroInsertion> &Insertions,
+    unsigned ExpansionLineBase) {
   // A quote may define symbols only through symbol splices. A literal global
   // or function definition would be an implicit capture of the invocation
   // module's symbol namespace.
@@ -1776,643 +1789,641 @@ void Expander::appendExpansion(
     std::string Spelling;
     bool Spliced = false;
   };
-  llvm::SmallVector<FlatPiece, 0> flat;
-  std::function<void(const CodeFragment &, bool)> flatten =
-      [&](const CodeFragment &source, bool spliced) {
-        for (const CodeFragment::Piece &piece : source.Pieces) {
-          if (piece.Splice) {
-            flatten(*piece.Splice, true);
+  llvm::SmallVector<FlatPiece, 0> Flat;
+  std::function<void(const CodeFragment &, bool)> Flatten =
+      [&](const CodeFragment &Source, bool Spliced) {
+        for (const CodeFragment::Piece &Piece : Source.Pieces) {
+          if (Piece.Splice) {
+            Flatten(*Piece.Splice, true);
             continue;
           }
-          flat.push_back({piece.Tok, piece.Spelling, spliced});
+          Flat.push_back({Piece.Tok, Piece.Spelling, Spliced});
         }
       };
-  flatten(fragment, false);
-  llvm::StringSet<> reported;
-  bool expectFunctionName = false;
-  for (size_t i = 0; i != flat.size(); ++i) {
-    if (flat[i].Tok.Kind == TokenKind::Identifier &&
-        (flat[i].Spelling == "define" || flat[i].Spelling == "declare")) {
-      expectFunctionName = true;
+  Flatten(Fragment, false);
+  llvm::StringSet<> Reported;
+  bool ExpectFunctionName = false;
+  for (size_t I = 0; I != Flat.size(); ++I) {
+    if (Flat[I].Tok.Kind == TokenKind::Identifier &&
+        (Flat[I].Spelling == "define" || Flat[I].Spelling == "declare")) {
+      ExpectFunctionName = true;
       continue;
     }
-    if (flat[i].Tok.Kind == TokenKind::LBrace)
-      expectFunctionName = false;
-    if (flat[i].Tok.Kind != TokenKind::GlobalName)
+    if (Flat[I].Tok.Kind == TokenKind::LBrace)
+      ExpectFunctionName = false;
+    if (Flat[I].Tok.Kind != TokenKind::GlobalName)
       continue;
-    bool isDefinition = expectFunctionName;
-    expectFunctionName = false;
-    if (!isDefinition && i + 1 < flat.size() && flat[i + 1].Spelling == "=")
-      isDefinition = true;
-    if (!isDefinition || flat[i].Spliced ||
-        llvm::StringRef(flat[i].Spelling).starts_with("@pllvm.") ||
-        !reported.insert(flat[i].Spelling).second)
+    bool IsDefinition = ExpectFunctionName;
+    ExpectFunctionName = false;
+    if (!IsDefinition && I + 1 < Flat.size() && Flat[I + 1].Spelling == "=")
+      IsDefinition = true;
+    if (!IsDefinition || Flat[I].Spliced ||
+        llvm::StringRef(Flat[I].Spelling).starts_with("@pllvm.") ||
+        !Reported.insert(Flat[I].Spelling).second)
       continue;
     Diagnostics.report(DiagnosticID::err_macro_invalid,
-                       Tokens.getLocation(invocation),
-                       {"macro quote defines '" + flat[i].Spelling +
+                       Tokens.getLocation(Invocation),
+                       {"macro quote defines '" + Flat[I].Spelling +
                         "' without a symbol splice"});
   }
 
-  uint32_t lineBase = 100000000 + expansionLineBase * 10000000;
-  llvm::SmallVector<Token, 0> fragmentTokens;
-  llvm::DenseMap<uint32_t, std::string> fragmentSynthetic;
-  llvm::DenseMap<uint32_t, uint32_t> fragmentLines;
-  materialize(fragment, expansionId, invocation, fragmentTokens,
-              fragmentSynthetic, fragmentLines, lineBase);
+  uint32_t LineBase = 100000000 + ExpansionLineBase * 10000000;
+  llvm::SmallVector<Token, 0> FragmentTokens;
+  llvm::DenseMap<uint32_t, std::string> FragmentSynthetic;
+  llvm::DenseMap<uint32_t, uint32_t> FragmentLines;
+  materialize(Fragment, ExpansionId, Invocation, FragmentTokens,
+              FragmentSynthetic, FragmentLines, LineBase);
 
   // Make line numbers monotonic across splice boundaries so the fragment
   // parser splits instructions using the same rule as ordinary source.
-  uint32_t previousLogical = ~0u;
-  uint32_t nextFragmentLine = 1;
-  for (uint32_t i = 0; i != fragmentTokens.size(); ++i) {
-    uint32_t logical = fragmentLines.lookup(i);
-    if (i == 0 || logical != previousLogical) {
-      previousLogical = logical;
-      ++nextFragmentLine;
+  uint32_t PreviousLogical = ~0u;
+  uint32_t NextFragmentLine = 1;
+  for (uint32_t I = 0; I != FragmentTokens.size(); ++I) {
+    uint32_t Logical = FragmentLines.lookup(I);
+    if (I == 0 || Logical != PreviousLogical) {
+      PreviousLogical = Logical;
+      ++NextFragmentLine;
     }
-    fragmentLines[i] = nextFragmentLine;
+    FragmentLines[I] = NextFragmentLine;
   }
-  SyntaxFragment syntaxFragment;
-  SourceManager &sourceManager =
+  SyntaxFragment MergedFragment;
+  SourceManager &SourceManagerRef =
       const_cast<SourceManager &>(Tokens.getSourceManager());
-  FileID diagnosticFile = Tokens.getFileID();
-  bool remapDiagnostics = !macro.OriginFile.empty() && !fragmentTokens.empty();
-  std::string diagnosticText;
-  if (remapDiagnostics) {
-    uint32_t firstLiteralLine = 0;
-    std::function<void(const CodeFragment &)> findFirstLiteral =
-        [&](const CodeFragment &source) {
-          for (const CodeFragment::Piece &piece : source.Pieces) {
-            if (piece.Splice) {
-              if (firstLiteralLine == 0)
-                findFirstLiteral(*piece.Splice);
+  FileID DiagnosticFile = Tokens.getFileID();
+  bool RemapDiagnostics = !Macro.OriginFile.empty() && !FragmentTokens.empty();
+  std::string DiagnosticText;
+  if (RemapDiagnostics) {
+    uint32_t FirstLiteralLine = 0;
+    std::function<void(const CodeFragment &)> FindFirstLiteral =
+        [&](const CodeFragment &Source) {
+          for (const CodeFragment::Piece &Piece : Source.Pieces) {
+            if (Piece.Splice) {
+              if (FirstLiteralLine == 0)
+                FindFirstLiteral(*Piece.Splice);
               continue;
             }
-            if (piece.Line >= macro.DefinitionLine) {
-              firstLiteralLine =
-                  macro.OriginLine + (piece.Line - macro.DefinitionLine);
+            if (Piece.Line >= Macro.DefinitionLine) {
+              FirstLiteralLine =
+                  Macro.OriginLine + (Piece.Line - Macro.DefinitionLine);
               return;
             }
           }
         };
-    findFirstLiteral(fragment);
-    uint32_t baseLine =
-        firstLiteralLine == 0 ? macro.OriginLine + 1 : firstLiteralLine;
-    diagnosticText.assign(baseLine > 0 ? baseLine - 1 : 0, '\n');
+    FindFirstLiteral(Fragment);
+    uint32_t BaseLine =
+        FirstLiteralLine == 0 ? Macro.OriginLine + 1 : FirstLiteralLine;
+    DiagnosticText.assign(BaseLine > 0 ? BaseLine - 1 : 0, '\n');
   }
-  SyntaxBuilder builder;
-  for (uint32_t i = 0; i != fragmentTokens.size(); ++i) {
-    std::string spelling = fragmentSynthetic.lookup(i);
-    if (remapDiagnostics) {
-      if (i != 0 && fragmentLines.lookup(i) != fragmentLines.lookup(i - 1))
-        diagnosticText += '\n';
-      else if (i != 0)
-        diagnosticText += ' ';
-      fragmentTokens[i].Offset = static_cast<uint32_t>(diagnosticText.size());
-      fragmentTokens[i].Length = static_cast<uint32_t>(spelling.size());
-      diagnosticText += spelling;
+  SyntaxBuilder Builder;
+  for (uint32_t I = 0; I != FragmentTokens.size(); ++I) {
+    std::string Spelling = FragmentSynthetic.lookup(I);
+    if (RemapDiagnostics) {
+      if (I != 0 && FragmentLines.lookup(I) != FragmentLines.lookup(I - 1))
+        DiagnosticText += '\n';
+      else if (I != 0)
+        DiagnosticText += ' ';
+      FragmentTokens[I].Offset = static_cast<uint32_t>(DiagnosticText.size());
+      FragmentTokens[I].Length = static_cast<uint32_t>(Spelling.size());
+      DiagnosticText += Spelling;
     }
-    builder.append(syntaxFragment, fragmentTokens[i], spelling,
-                   fragmentLines.lookup(i));
+    Builder.append(MergedFragment, FragmentTokens[I], Spelling,
+                   FragmentLines.lookup(I));
   }
-  if (remapDiagnostics)
-    diagnosticFile = sourceManager.addBuffer(macro.OriginFile, diagnosticText);
-  llvm::SmallVector<SyntaxBuilder::TemplateSlot, 0> templateSlots;
-  uint32_t rawCursor = 0;
-  for (const CodeFragment::Piece &piece : fragment.Pieces) {
-    uint32_t count = 1;
-    if (piece.Splice)
-      count =
-          static_cast<uint32_t>(fragmentArgument(*piece.Splice).Tokens.size());
-    SyntaxBuilder::TemplateSlot slot;
-    slot.Code = piece.SpliceIsCode && piece.Splice;
-    slot.FunctionBodyContext = codePieceContext(piece, inFunction);
-    slot.RawBegin = rawCursor;
-    slot.RawEnd = rawCursor + count;
-    templateSlots.push_back(slot);
-    rawCursor += count;
+  if (RemapDiagnostics)
+    DiagnosticFile =
+        SourceManagerRef.addBuffer(Macro.OriginFile, DiagnosticText);
+  llvm::SmallVector<SyntaxBuilder::TemplateSlot, 0> TemplateSlots;
+  uint32_t RawCursor = 0;
+  for (const CodeFragment::Piece &Piece : Fragment.Pieces) {
+    uint32_t Count = 1;
+    if (Piece.Splice)
+      Count =
+          static_cast<uint32_t>(fragmentArgument(*Piece.Splice).Tokens.size());
+    SyntaxBuilder::TemplateSlot Slot;
+    Slot.Code = Piece.SpliceIsCode && Piece.Splice;
+    Slot.FunctionBodyContext = codePieceContext(Piece, InFunction);
+    Slot.RawBegin = RawCursor;
+    Slot.RawEnd = RawCursor + Count;
+    TemplateSlots.push_back(Slot);
+    RawCursor += Count;
   }
-  SyntaxBuilder::FragmentContext context =
-      inFunction ? SyntaxBuilder::FragmentContext::FunctionBody
+  SyntaxBuilder::FragmentContext Context =
+      InFunction ? SyntaxBuilder::FragmentContext::FunctionBody
                  : SyntaxBuilder::FragmentContext::Module;
-  uint64_t templateId = 0;
-  bool mixedTemplates = false;
-  for (const CodeFragment::Piece &piece : fragment.Pieces) {
-    if (piece.TemplateId == 0)
+  uint64_t TemplateId = 0;
+  bool MixedTemplates = false;
+  for (const CodeFragment::Piece &Piece : Fragment.Pieces) {
+    if (Piece.TemplateId == 0)
       continue;
-    if (templateId == 0)
-      templateId = piece.TemplateId;
-    else if (templateId != piece.TemplateId)
-      mixedTemplates = true;
+    if (TemplateId == 0)
+      TemplateId = Piece.TemplateId;
+    else if (TemplateId != Piece.TemplateId)
+      MixedTemplates = true;
   }
-  bool splitTemplates = mixedTemplates;
-  for (size_t i = 1; i < fragment.Pieces.size(); ++i)
-    if (fragment.Pieces[i].TemplateId != fragment.Pieces[i - 1].TemplateId)
-      splitTemplates = true;
-  if (splitTemplates) {
+  bool SplitTemplates = MixedTemplates;
+  for (size_t I = 1; I < Fragment.Pieces.size(); ++I)
+    if (Fragment.Pieces[I].TemplateId != Fragment.Pieces[I - 1].TemplateId)
+      SplitTemplates = true;
+  if (SplitTemplates) {
     // Instantiate each contiguous template section separately and concatenate
     // them through the parser. This preserves a parsed fragment for every
     // section instead of falling back to raw token emission.
-    size_t pieceBegin = 0;
-    while (pieceBegin < fragment.Pieces.size()) {
-      size_t pieceEnd = pieceBegin + 1;
-      while (pieceEnd < fragment.Pieces.size() &&
-             fragment.Pieces[pieceEnd].TemplateId ==
-                 fragment.Pieces[pieceBegin].TemplateId)
-        ++pieceEnd;
-      uint32_t sectionRawBegin = templateSlots[pieceBegin].RawBegin;
-      uint32_t sectionRawEnd = templateSlots[pieceEnd - 1].RawEnd;
-      SyntaxFragment section;
-      llvm::DenseMap<uint32_t, std::string> sectionSynthetics;
-      llvm::DenseMap<uint32_t, uint32_t> sectionLines;
-      for (uint32_t raw = sectionRawBegin; raw != sectionRawEnd; ++raw) {
-        uint32_t index = static_cast<uint32_t>(section.Tokens.size());
-        builder.append(section, fragmentTokens[raw],
-                       fragmentSynthetic.lookup(raw),
-                       fragmentLines.lookup(raw));
-        sectionSynthetics[index] = fragmentSynthetic.lookup(raw);
-        sectionLines[index] = fragmentLines.lookup(raw);
+    size_t PieceBegin = 0;
+    while (PieceBegin < Fragment.Pieces.size()) {
+      size_t PieceEnd = PieceBegin + 1;
+      while (PieceEnd < Fragment.Pieces.size() &&
+             Fragment.Pieces[PieceEnd].TemplateId ==
+                 Fragment.Pieces[PieceBegin].TemplateId)
+        ++PieceEnd;
+      uint32_t SectionRawBegin = TemplateSlots[PieceBegin].RawBegin;
+      uint32_t SectionRawEnd = TemplateSlots[PieceEnd - 1].RawEnd;
+      SyntaxFragment Section;
+      llvm::DenseMap<uint32_t, std::string> SectionSynthetics;
+      llvm::DenseMap<uint32_t, uint32_t> SectionLines;
+      for (uint32_t Raw = SectionRawBegin; Raw != SectionRawEnd; ++Raw) {
+        uint32_t Index = static_cast<uint32_t>(Section.Tokens.size());
+        Builder.append(Section, FragmentTokens[Raw],
+                       FragmentSynthetic.lookup(Raw),
+                       FragmentLines.lookup(Raw));
+        SectionSynthetics[Index] = FragmentSynthetic.lookup(Raw);
+        SectionLines[Index] = FragmentLines.lookup(Raw);
       }
-      llvm::SmallVector<SyntaxBuilder::TemplateSlot, 0> sectionSlots;
-      for (size_t pieceIndex = pieceBegin; pieceIndex != pieceEnd;
-           ++pieceIndex) {
-        SyntaxBuilder::TemplateSlot slot = templateSlots[pieceIndex];
-        slot.RawBegin -= sectionRawBegin;
-        slot.RawEnd -= sectionRawBegin;
-        sectionSlots.push_back(slot);
+      llvm::SmallVector<SyntaxBuilder::TemplateSlot, 0> SectionSlots;
+      for (size_t PieceIndex = PieceBegin; PieceIndex != PieceEnd;
+           ++PieceIndex) {
+        SyntaxBuilder::TemplateSlot Slot = TemplateSlots[PieceIndex];
+        Slot.RawBegin -= SectionRawBegin;
+        Slot.RawEnd -= SectionRawBegin;
+        SectionSlots.push_back(Slot);
       }
-      llvm::SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> sectionArgs(
-          sectionSlots.size());
-      for (size_t slotIndex = 0; slotIndex != sectionSlots.size();
-           ++slotIndex) {
-        const SyntaxBuilder::TemplateSlot &slot = sectionSlots[slotIndex];
-        if (!slot.Code || slot.RawBegin == slot.RawEnd)
+      llvm::SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> SectionArgs(
+          SectionSlots.size());
+      for (size_t SlotIndex = 0; SlotIndex != SectionSlots.size();
+           ++SlotIndex) {
+        const SyntaxBuilder::TemplateSlot &Slot = SectionSlots[SlotIndex];
+        if (!Slot.Code || Slot.RawBegin == Slot.RawEnd)
           continue;
-        const CodeFragment::Piece &piece =
-            fragment.Pieces[pieceBegin + slotIndex];
-        if (!piece.Splice)
+        const CodeFragment::Piece &Piece =
+            Fragment.Pieces[PieceBegin + SlotIndex];
+        if (!Piece.Splice)
           continue;
-        llvm::SmallVector<Token, 0> argumentTokens;
-        llvm::DenseMap<uint32_t, std::string> argumentSynthetics;
-        llvm::DenseMap<uint32_t, uint32_t> argumentLines;
-        for (uint32_t raw = slot.RawBegin; raw != slot.RawEnd; ++raw) {
-          uint32_t index = static_cast<uint32_t>(argumentTokens.size());
-          argumentTokens.push_back(section.Tokens[raw]);
-          argumentSynthetics[index] = sectionSynthetics.lookup(raw);
-          argumentLines[index] = sectionLines.lookup(raw);
+        llvm::SmallVector<Token, 0> ArgumentTokens;
+        llvm::DenseMap<uint32_t, std::string> ArgumentSynthetics;
+        llvm::DenseMap<uint32_t, uint32_t> ArgumentLines;
+        for (uint32_t Raw = Slot.RawBegin; Raw != Slot.RawEnd; ++Raw) {
+          uint32_t Index = static_cast<uint32_t>(ArgumentTokens.size());
+          ArgumentTokens.push_back(Section.Tokens[Raw]);
+          ArgumentSynthetics[Index] = SectionSynthetics.lookup(Raw);
+          ArgumentLines[Index] = SectionLines.lookup(Raw);
         }
-        sectionArgs[slotIndex] = buildParsedCodeArgument(
-            *piece.Splice, argumentTokens, argumentSynthetics, argumentLines,
-            slot.FunctionBodyContext);
+        SectionArgs[SlotIndex] = buildParsedCodeArgument(
+            *Piece.Splice, ArgumentTokens, ArgumentSynthetics, ArgumentLines,
+            Slot.FunctionBodyContext);
       }
-      uint32_t sectionTemplateId = fragment.Pieces[pieceBegin].TemplateId;
-      bool sectionValid = false;
-      if (sectionTemplateId == 0) {
-        if (!section.Tokens.empty()) {
-          SyntaxBuilder::FragmentContext sectionContext =
-              sectionSlots.front().FunctionBodyContext
+      uint32_t SectionTemplateId = Fragment.Pieces[PieceBegin].TemplateId;
+      bool SectionValid = false;
+      if (SectionTemplateId == 0) {
+        if (!Section.Tokens.empty()) {
+          SyntaxBuilder::FragmentContext SectionContext =
+              SectionSlots.front().FunctionBodyContext
                   ? SyntaxBuilder::FragmentContext::FunctionBody
                   : SyntaxBuilder::FragmentContext::Module;
-          sectionValid = builder.buildParsedFragment(
-              section, sourceManager, diagnosticFile, Diagnostics,
-              sectionContext);
+          SectionValid = Builder.buildParsedFragment(
+              Section, SourceManagerRef, DiagnosticFile, Diagnostics,
+              SectionContext);
         }
       } else {
-        auto found = Templates.find(sectionTemplateId);
-        sectionValid = found != Templates.end() &&
-                       (inFunction ? found->second->BodyValid
-                                   : found->second->ModuleValid);
-        if (sectionValid)
-          sectionValid = builder.buildTemplateFragment(
-              section, *found->second, sectionSlots, sectionArgs,
-              section.Tokens, sectionSynthetics, sectionLines, sourceManager,
-              diagnosticFile, Diagnostics, context);
-        if (!sectionValid)
+        auto Found = Templates.find(SectionTemplateId);
+        SectionValid = Found != Templates.end() &&
+                       (InFunction ? Found->second->BodyValid
+                                   : Found->second->ModuleValid);
+        if (SectionValid)
+          SectionValid = Builder.buildTemplateFragment(
+              Section, *Found->second, SectionSlots, SectionArgs,
+              Section.Tokens, SectionSynthetics, SectionLines, SourceManagerRef,
+              DiagnosticFile, Diagnostics, Context);
+        if (!SectionValid)
           Diagnostics.report(DiagnosticID::err_macro_invalid,
-                             Tokens.getLocation(invocation),
+                             Tokens.getLocation(Invocation),
                              {"cannot instantiate quote template"});
       }
-      uint32_t outputStart = static_cast<uint32_t>(output.size());
-      for (uint32_t i = 0; i != section.Tokens.size(); ++i) {
-        output.push_back(section.Tokens[i]);
-        uint32_t position = static_cast<uint32_t>(output.size() - 1);
-        lines[position] = section.Lines.lookup(i);
-        synthetic[position] = section.Spellings[i];
-        if (diagnosticFile != Tokens.getFileID())
-          locations[position] = sourceManager.getLocation(
-              diagnosticFile, section.Tokens[i].Offset);
+      uint32_t OutputStart = static_cast<uint32_t>(Output.size());
+      for (uint32_t I = 0; I != Section.Tokens.size(); ++I) {
+        Output.push_back(Section.Tokens[I]);
+        uint32_t Position = static_cast<uint32_t>(Output.size() - 1);
+        Lines[Position] = Section.Lines.lookup(I);
+        Synthetic[Position] = Section.Spellings[I];
+        if (DiagnosticFile != Tokens.getFileID())
+          Locations[Position] = SourceManagerRef.getLocation(
+              DiagnosticFile, Section.Tokens[I].Offset);
       }
-      if (sectionValid && section.Parsed) {
-        MacroInsertion insertion;
-        insertion.TokenStart = outputStart;
-        insertion.TokenEnd = static_cast<uint32_t>(output.size() - 1);
-        insertion.FunctionBody = inFunction;
-        insertion.Parsed = section.Parsed;
-        insertion.ParsedToFinal.assign(section.Parsed->Tokens.size(),
+      if (SectionValid && Section.Parsed) {
+        MacroInsertion Insertion;
+        Insertion.TokenStart = OutputStart;
+        Insertion.TokenEnd = static_cast<uint32_t>(Output.size() - 1);
+        Insertion.FunctionBody = InFunction;
+        Insertion.Parsed = Section.Parsed;
+        Insertion.ParsedToFinal.assign(Section.Parsed->Tokens.size(),
                                        TokenIndex::InvalidIndex);
-        for (uint32_t index = 0; index != section.Parsed->Tokens.size();
-             ++index) {
-          if (index >= section.ParsedToRaw.size())
+        for (uint32_t Index = 0; Index != Section.Parsed->Tokens.size();
+             ++Index) {
+          if (Index >= Section.ParsedToRaw.size())
             break;
-          uint32_t raw = section.ParsedToRaw[index];
-          if (raw == TokenIndex::InvalidIndex || raw >= section.Tokens.size())
+          uint32_t Raw = Section.ParsedToRaw[Index];
+          if (Raw == TokenIndex::InvalidIndex || Raw >= Section.Tokens.size())
             continue;
-          insertion.ParsedToFinal[index] = outputStart + raw;
+          Insertion.ParsedToFinal[Index] = OutputStart + Raw;
         }
-        insertions.push_back(std::move(insertion));
+        Insertions.push_back(std::move(Insertion));
       }
-      pieceBegin = pieceEnd;
+      PieceBegin = PieceEnd;
     }
     return;
   }
-  auto templateIt = Templates.find(templateId);
-  bool templateValid = rawCursor == fragmentTokens.size() && templateId != 0 &&
-                       !mixedTemplates && templateIt != Templates.end() &&
-                       (inFunction ? templateIt->second->BodyValid
-                                   : templateIt->second->ModuleValid);
-  llvm::SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> codeArguments(
-      templateSlots.size());
-  for (size_t slotIndex = 0; slotIndex != templateSlots.size(); ++slotIndex) {
-    const SyntaxBuilder::TemplateSlot &slot = templateSlots[slotIndex];
-    if (!slot.Code || slot.RawBegin == slot.RawEnd)
+  auto TemplateIt = Templates.find(TemplateId);
+  bool TemplateValid = RawCursor == FragmentTokens.size() && TemplateId != 0 &&
+                       !MixedTemplates && TemplateIt != Templates.end() &&
+                       (InFunction ? TemplateIt->second->BodyValid
+                                   : TemplateIt->second->ModuleValid);
+  llvm::SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> CodeArguments(
+      TemplateSlots.size());
+  for (size_t SlotIndex = 0; SlotIndex != TemplateSlots.size(); ++SlotIndex) {
+    const SyntaxBuilder::TemplateSlot &Slot = TemplateSlots[SlotIndex];
+    if (!Slot.Code || Slot.RawBegin == Slot.RawEnd)
       continue;
-    const CodeFragment::Piece &piece = fragment.Pieces[slotIndex];
-    if (!piece.Splice)
+    const CodeFragment::Piece &Piece = Fragment.Pieces[SlotIndex];
+    if (!Piece.Splice)
       continue;
-    llvm::SmallVector<Token, 0> argumentTokens;
-    llvm::DenseMap<uint32_t, std::string> argumentSynthetics;
-    llvm::DenseMap<uint32_t, uint32_t> argumentLines;
-    for (uint32_t raw = slot.RawBegin; raw != slot.RawEnd; ++raw) {
-      uint32_t index = static_cast<uint32_t>(argumentTokens.size());
-      argumentTokens.push_back(fragmentTokens[raw]);
-      argumentSynthetics[index] = fragmentSynthetic.lookup(raw);
-      argumentLines[index] = fragmentLines.lookup(raw);
+    llvm::SmallVector<Token, 0> ArgumentTokens;
+    llvm::DenseMap<uint32_t, std::string> ArgumentSynthetics;
+    llvm::DenseMap<uint32_t, uint32_t> ArgumentLines;
+    for (uint32_t Raw = Slot.RawBegin; Raw != Slot.RawEnd; ++Raw) {
+      uint32_t Index = static_cast<uint32_t>(ArgumentTokens.size());
+      ArgumentTokens.push_back(FragmentTokens[Raw]);
+      ArgumentSynthetics[Index] = FragmentSynthetic.lookup(Raw);
+      ArgumentLines[Index] = FragmentLines.lookup(Raw);
     }
-    codeArguments[slotIndex] = buildParsedCodeArgument(
-        *piece.Splice, argumentTokens, argumentSynthetics, argumentLines,
-        slot.FunctionBodyContext);
+    CodeArguments[SlotIndex] = buildParsedCodeArgument(
+        *Piece.Splice, ArgumentTokens, ArgumentSynthetics, ArgumentLines,
+        Slot.FunctionBodyContext);
   }
-  if (templateId != 0) {
-    if (templateValid)
-      templateValid = builder.buildTemplateFragment(
-          syntaxFragment, *templateIt->second, templateSlots, codeArguments,
-          fragmentTokens, fragmentSynthetic, fragmentLines, sourceManager,
-          diagnosticFile, Diagnostics, context);
-    if (!templateValid || !syntaxFragment.Parsed) {
+  if (TemplateId != 0) {
+    if (TemplateValid)
+      TemplateValid = Builder.buildTemplateFragment(
+          MergedFragment, *TemplateIt->second, TemplateSlots, CodeArguments,
+          FragmentTokens, FragmentSynthetic, FragmentLines, SourceManagerRef,
+          DiagnosticFile, Diagnostics, Context);
+    if (!TemplateValid || !MergedFragment.Parsed) {
       Diagnostics.report(DiagnosticID::err_macro_invalid,
-                         Tokens.getLocation(invocation),
+                         Tokens.getLocation(Invocation),
                          {"cannot instantiate quote template"});
-      for (uint32_t i = 0; i != syntaxFragment.Tokens.size(); ++i) {
-        output.push_back(syntaxFragment.Tokens[i]);
-        uint32_t position = static_cast<uint32_t>(output.size() - 1);
-        lines[position] = syntaxFragment.Lines.lookup(i);
-        synthetic[position] = syntaxFragment.Spellings[i];
-        if (diagnosticFile != Tokens.getFileID())
-          locations[position] = sourceManager.getLocation(
-              diagnosticFile, syntaxFragment.Tokens[i].Offset);
+      for (uint32_t I = 0; I != MergedFragment.Tokens.size(); ++I) {
+        Output.push_back(MergedFragment.Tokens[I]);
+        uint32_t Position = static_cast<uint32_t>(Output.size() - 1);
+        Lines[Position] = MergedFragment.Lines.lookup(I);
+        Synthetic[Position] = MergedFragment.Spellings[I];
+        if (DiagnosticFile != Tokens.getFileID())
+          Locations[Position] = SourceManagerRef.getLocation(
+              DiagnosticFile, MergedFragment.Tokens[I].Offset);
       }
       return;
     }
   } else {
     // A macro may return a source-level code argument directly rather than a
     // quote. Such fragments have no template; parse the source argument once.
-    if (fragmentTokens.empty())
+    if (FragmentTokens.empty())
       return;
-    if (!builder.buildParsedFragment(syntaxFragment, sourceManager,
-                                     diagnosticFile, Diagnostics, context)) {
-      for (uint32_t i = 0; i != syntaxFragment.Tokens.size(); ++i) {
-        output.push_back(syntaxFragment.Tokens[i]);
-        uint32_t position = static_cast<uint32_t>(output.size() - 1);
-        lines[position] = syntaxFragment.Lines.lookup(i);
-        synthetic[position] = syntaxFragment.Spellings[i];
-        if (diagnosticFile != Tokens.getFileID())
-          locations[position] = sourceManager.getLocation(
-              diagnosticFile, syntaxFragment.Tokens[i].Offset);
+    if (!Builder.buildParsedFragment(MergedFragment, SourceManagerRef,
+                                     DiagnosticFile, Diagnostics, Context)) {
+      for (uint32_t I = 0; I != MergedFragment.Tokens.size(); ++I) {
+        Output.push_back(MergedFragment.Tokens[I]);
+        uint32_t Position = static_cast<uint32_t>(Output.size() - 1);
+        Lines[Position] = MergedFragment.Lines.lookup(I);
+        Synthetic[Position] = MergedFragment.Spellings[I];
+        if (DiagnosticFile != Tokens.getFileID())
+          Locations[Position] = SourceManagerRef.getLocation(
+              DiagnosticFile, MergedFragment.Tokens[I].Offset);
       }
       return;
     }
   }
-  if (syntaxFragment.Parsed && syntaxFragment.ParsedToRaw.size() ==
-                                   syntaxFragment.Parsed->Tokens.size()) {
-    const TokenizedBuffer &parsedTokens = syntaxFragment.Parsed->Tokens;
-    MacroInsertion insertion;
-    insertion.Parsed = syntaxFragment.Parsed;
-    insertion.FunctionBody = syntaxFragment.ParsedAsFunctionBody;
-    insertion.ParsedToFinal.assign(parsedTokens.size(),
+  if (MergedFragment.Parsed && MergedFragment.ParsedToRaw.size() ==
+                                   MergedFragment.Parsed->Tokens.size()) {
+    const TokenizedBuffer &ParsedTokens = MergedFragment.Parsed->Tokens;
+    MacroInsertion Insertion;
+    Insertion.Parsed = MergedFragment.Parsed;
+    Insertion.FunctionBody = MergedFragment.ParsedAsFunctionBody;
+    Insertion.ParsedToFinal.assign(ParsedTokens.size(),
                                    TokenIndex::InvalidIndex);
-    uint32_t begin = 0;
-    uint32_t end = static_cast<uint32_t>(parsedTokens.size());
-    if (syntaxFragment.ParsedAsFunctionBody) {
-      begin = end;
-      uint32_t last = 0;
-      for (uint32_t index = 0; index != parsedTokens.size(); ++index) {
-        if (index >= syntaxFragment.ParsedToRaw.size() ||
-            syntaxFragment.ParsedToRaw[index] == TokenIndex::InvalidIndex)
+    uint32_t Begin = 0;
+    uint32_t End = static_cast<uint32_t>(ParsedTokens.size());
+    if (MergedFragment.ParsedAsFunctionBody) {
+      Begin = End;
+      uint32_t Last = 0;
+      for (uint32_t Index = 0; Index != ParsedTokens.size(); ++Index) {
+        if (Index >= MergedFragment.ParsedToRaw.size() ||
+            MergedFragment.ParsedToRaw[Index] == TokenIndex::InvalidIndex)
           continue;
-        if (begin == end)
-          begin = index;
-        last = index;
+        if (Begin == End)
+          Begin = Index;
+        Last = Index;
       }
-      end = begin == parsedTokens.size() ? begin : last + 1;
+      End = Begin == ParsedTokens.size() ? Begin : Last + 1;
     }
-    insertion.TokenStart = static_cast<uint32_t>(output.size());
-    for (uint32_t index = begin; index < end; ++index) {
-      if (index >= syntaxFragment.ParsedToRaw.size())
+    Insertion.TokenStart = static_cast<uint32_t>(Output.size());
+    for (uint32_t Index = Begin; Index < End; ++Index) {
+      if (Index >= MergedFragment.ParsedToRaw.size())
         continue;
-      uint32_t rawIndex = syntaxFragment.ParsedToRaw[index];
-      if (rawIndex == TokenIndex::InvalidIndex ||
-          rawIndex >= syntaxFragment.Tokens.size())
+      uint32_t RawIndex = MergedFragment.ParsedToRaw[Index];
+      if (RawIndex == TokenIndex::InvalidIndex ||
+          RawIndex >= MergedFragment.Tokens.size())
         continue;
-      Token token = syntaxFragment.Tokens[rawIndex];
-      token.Kind = parsedTokens.getToken(TokenIndex(index)).Kind;
-      output.push_back(token);
-      uint32_t position = static_cast<uint32_t>(output.size() - 1);
-      lines[position] = syntaxFragment.Lines.lookup(rawIndex);
-      synthetic[position] = parsedTokens.getSpelling(TokenIndex(index)).str();
-      if (diagnosticFile != Tokens.getFileID())
-        locations[position] =
-            sourceManager.getLocation(diagnosticFile, token.Offset);
-      insertion.ParsedToFinal[index] = position;
+      Token Token = MergedFragment.Tokens[RawIndex];
+      Token.Kind = ParsedTokens.getToken(TokenIndex(Index)).Kind;
+      Output.push_back(Token);
+      uint32_t Position = static_cast<uint32_t>(Output.size() - 1);
+      Lines[Position] = MergedFragment.Lines.lookup(RawIndex);
+      Synthetic[Position] = ParsedTokens.getSpelling(TokenIndex(Index)).str();
+      if (DiagnosticFile != Tokens.getFileID())
+        Locations[Position] =
+            SourceManagerRef.getLocation(DiagnosticFile, Token.Offset);
+      Insertion.ParsedToFinal[Index] = Position;
     }
-    if (output.size() > insertion.TokenStart) {
-      insertion.TokenEnd = static_cast<uint32_t>(output.size() - 1);
-      insertions.push_back(std::move(insertion));
+    if (Output.size() > Insertion.TokenStart) {
+      Insertion.TokenEnd = static_cast<uint32_t>(Output.size() - 1);
+      Insertions.push_back(std::move(Insertion));
     }
     return;
   }
-  for (uint32_t i = 0; i != syntaxFragment.Tokens.size(); ++i) {
-    output.push_back(syntaxFragment.Tokens[i]);
-    uint32_t position = static_cast<uint32_t>(output.size() - 1);
-    lines[position] = syntaxFragment.Lines.lookup(i);
-    synthetic[position] = i < syntaxFragment.Spellings.size()
-                              ? syntaxFragment.Spellings[i]
+  for (uint32_t I = 0; I != MergedFragment.Tokens.size(); ++I) {
+    Output.push_back(MergedFragment.Tokens[I]);
+    uint32_t Position = static_cast<uint32_t>(Output.size() - 1);
+    Lines[Position] = MergedFragment.Lines.lookup(I);
+    Synthetic[Position] = I < MergedFragment.Spellings.size()
+                              ? MergedFragment.Spellings[I]
                               : std::string();
-    if (diagnosticFile != Tokens.getFileID())
-      locations[position] = sourceManager.getLocation(
-          diagnosticFile, syntaxFragment.Tokens[i].Offset);
+    if (DiagnosticFile != Tokens.getFileID())
+      Locations[Position] = SourceManagerRef.getLocation(
+          DiagnosticFile, MergedFragment.Tokens[I].Offset);
   }
 }
 
-std::string Expander::remapMacroError(const MacroDefinition &macro,
-                                      llvm::StringRef message) const {
-  if (macro.OriginFile.empty())
-    return message.str();
-  size_t marker = message.find(" at line ");
-  if (marker == llvm::StringRef::npos)
-    return message.str();
-  llvm::StringRef suffix = message.drop_front(marker + 9);
-  size_t colon = suffix.find(':');
-  if (colon == llvm::StringRef::npos)
-    return message.str();
-  uint64_t line = 0;
-  if (suffix.take_front(colon).getAsInteger(10, line))
-    return message.str();
-  uint64_t mapped =
-      macro.OriginLine +
-      (line >= macro.DefinitionLine ? line - macro.DefinitionLine : 0);
-  return (message.take_front(marker) + " at " + macro.OriginFile + ":" +
-          llvm::Twine(mapped) + suffix.drop_front(colon))
+std::string Expander::remapMacroError(const MacroDefinition &Macro,
+                                      llvm::StringRef Message) const {
+  if (Macro.OriginFile.empty())
+    return Message.str();
+  size_t Marker = Message.find(" at line ");
+  if (Marker == llvm::StringRef::npos)
+    return Message.str();
+  llvm::StringRef Suffix = Message.drop_front(Marker + 9);
+  size_t Colon = Suffix.find(':');
+  if (Colon == llvm::StringRef::npos)
+    return Message.str();
+  uint64_t Line = 0;
+  if (Suffix.take_front(Colon).getAsInteger(10, Line))
+    return Message.str();
+  uint64_t Mapped =
+      Macro.OriginLine +
+      (Line >= Macro.DefinitionLine ? Line - Macro.DefinitionLine : 0);
+  return (Message.take_front(Marker) + " at " + Macro.OriginFile + ":" +
+          llvm::Twine(Mapped) + Suffix.drop_front(Colon))
       .str();
 }
 
 ExpandedTokens Expander::run() {
   collectDefinitions();
-  for (uint32_t i = 0; i < Tokens.size(); ++i) {
-    if (Removed[i] || at(i, TokenKind::Eof) ||
-        Tokens.hasSyntheticSpelling(TokenIndex(i)))
+  for (uint32_t I = 0; I < Tokens.size(); ++I) {
+    if (Removed[I] || at(I, TokenKind::Eof) ||
+        Tokens.hasSyntheticSpelling(TokenIndex(I)))
       continue;
-    if (!at(i, TokenKind::LocalName))
+    if (!at(I, TokenKind::LocalName))
       continue;
-    llvm::StringRef name = Tokens.getSpelling(TokenIndex(i));
-    if (name.starts_with("%__pllvm_"))
+    llvm::StringRef Name = Tokens.getSpelling(TokenIndex(I));
+    if (Name.starts_with("%__pllvm_"))
       Diagnostics.report(DiagnosticID::err_reserved_symbol,
-                         Tokens.getLocation(TokenIndex(i)), {name.str()});
+                         Tokens.getLocation(TokenIndex(I)), {Name.str()});
   }
-  llvm::SmallVector<Token, 0> output;
-  llvm::DenseMap<uint32_t, std::string> synthetic;
-  llvm::DenseMap<uint32_t, uint32_t> lines;
-  llvm::DenseMap<uint32_t, SourceLocation> locations;
-  llvm::SmallVector<MacroInsertion, 0> insertions;
-  llvm::SmallVector<uint32_t, 0> oldToNew(Tokens.size(),
+  llvm::SmallVector<Token, 0> Output;
+  llvm::DenseMap<uint32_t, std::string> Synthetic;
+  llvm::DenseMap<uint32_t, uint32_t> Lines;
+  llvm::DenseMap<uint32_t, SourceLocation> Locations;
+  llvm::SmallVector<MacroInsertion, 0> Insertions;
+  llvm::SmallVector<uint32_t, 0> OldToNew(Tokens.size(),
                                           TokenIndex::InvalidIndex);
-  llvm::SmallVector<uint32_t, 0> oldToNewEnd(Tokens.size(),
+  llvm::SmallVector<uint32_t, 0> OldToNewEnd(Tokens.size(),
                                              TokenIndex::InvalidIndex);
-  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 0> emptyExpansions;
-  unsigned expansionLineBase = 0;
-  for (uint32_t i = 0; i < Tokens.size(); ++i) {
-    if (Removed[i] || at(i, TokenKind::Eof))
+  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 0> EmptyExpansions;
+  unsigned ExpansionLineBase = 0;
+  for (uint32_t I = 0; I < Tokens.size(); ++I) {
+    if (Removed[I] || at(I, TokenKind::Eof))
       continue;
-    if (at(i, TokenKind::GlobalName) && i + 1 < Tokens.size() &&
-        at(i + 1, TokenKind::Exclaim)) {
-      std::string name = spelling(i).substr(1);
-      auto macro = Macros.find(name);
-      if (macro != Macros.end()) {
-        uint32_t end = i;
-        llvm::SmallVector<Argument, 0> arguments;
-        if (!parseInvocation(i, end, macro->second.Parameters, arguments)) {
+    if (at(I, TokenKind::GlobalName) && I + 1 < Tokens.size() &&
+        at(I + 1, TokenKind::Exclaim)) {
+      std::string Name = spelling(I).substr(1);
+      auto Macro = Macros.find(Name);
+      if (Macro != Macros.end()) {
+        uint32_t End = I;
+        llvm::SmallVector<Argument, 0> Arguments;
+        if (!parseInvocation(I, End, Macro->second.Parameters, Arguments)) {
           Diagnostics.report(DiagnosticID::err_macro_invalid,
-                             Tokens.getLocation(TokenIndex(i)),
+                             Tokens.getLocation(TokenIndex(I)),
                              {"expected '(' after '!'"});
           continue;
         }
-        if (arguments.size() != macro->second.Parameters.size()) {
+        if (Arguments.size() != Macro->second.Parameters.size()) {
           Diagnostics.report(DiagnosticID::err_macro_invalid,
-                             Tokens.getLocation(TokenIndex(i)),
-                             {"macro '" + name + "' expects " +
-                              std::to_string(macro->second.Parameters.size()) +
+                             Tokens.getLocation(TokenIndex(I)),
+                             {"macro '" + Name + "' expects " +
+                              std::to_string(Macro->second.Parameters.size()) +
                               " arguments, got " +
-                              std::to_string(arguments.size())});
-          i = end;
+                              std::to_string(Arguments.size())});
+          I = End;
           continue;
         }
-        bool kindMismatch = false;
-        for (size_t p = 0; p != arguments.size(); ++p) {
-          if (arguments[p].Kind != macro->second.Parameters[p].ParamKind) {
+        bool KindMismatch = false;
+        for (size_t P = 0; P != Arguments.size(); ++P) {
+          if (Arguments[P].Kind != Macro->second.Parameters[P].ParamKind) {
             Diagnostics.report(DiagnosticID::err_macro_invalid,
-                               Tokens.getLocation(TokenIndex(i)),
+                               Tokens.getLocation(TokenIndex(I)),
                                {"macro splice kind mismatch for '$" +
-                                macro->second.Parameters[p].Name + "'"});
-            kindMismatch = true;
+                                Macro->second.Parameters[P].Name + "'"});
+            KindMismatch = true;
             break;
           }
         }
-        if (kindMismatch) {
-          i = end;
+        if (KindMismatch) {
+          I = End;
           continue;
         }
-        llvm::SmallVector<Value, 4> values;
-        for (size_t p = 0; p != arguments.size(); ++p)
-          values.push_back(argumentValue(
-              arguments[p], macro->second.Parameters[p], TokenIndex(i)));
+        llvm::SmallVector<Value, 4> Values;
+        for (size_t P = 0; P != Arguments.size(); ++P)
+          Values.push_back(argumentValue(
+              Arguments[P], Macro->second.Parameters[P], TokenIndex(I)));
         if (Diagnostics.hasErrors()) {
-          i = end;
+          I = End;
           continue;
         }
-        meta::FunctionDefinition function;
-        function.Name = name;
-        function.Tokens = macro->second.Buffer.get();
-        function.Parameters = macro->second.Parameters;
-        function.BodyOpen = macro->second.BodyOpen;
-        function.BodyClose = macro->second.BodyClose;
-        function.ReturnKind = ValueKind::Code;
-        function.QuoteTemplates = macro->second.QuoteIds;
-        function.AccumulateQuoteStatements = true;
+        meta::FunctionDefinition Function;
+        Function.Name = Name;
+        Function.Tokens = Macro->second.Buffer.get();
+        Function.Parameters = Macro->second.Parameters;
+        Function.BodyOpen = Macro->second.BodyOpen;
+        Function.BodyClose = Macro->second.BodyClose;
+        Function.ReturnKind = ValueKind::Code;
+        Function.QuoteTemplates = Macro->second.QuoteIds;
+        Function.AccumulateQuoteStatements = true;
         MacroExecutionCount.fetch_add(1);
-        auto result = Engine.execute(function, values);
-        if (!result) {
-          std::string errorMessage = remapMacroError(
-              macro->second, llvm::toString(result.takeError()));
-          DiagnosticBuilder builder = Diagnostics.report(
+        auto Result = Engine.execute(Function, Values);
+        if (!Result) {
+          std::string ErrorMessage = remapMacroError(
+              Macro->second, llvm::toString(Result.takeError()));
+          DiagnosticBuilder Builder = Diagnostics.report(
               DiagnosticID::err_macro_invalid,
-              Tokens.getLocation(TokenIndex(i)), {errorMessage});
-          if (!macro->second.Origin.empty())
-            builder.addNote(Tokens.getLocation(TokenIndex(i)),
-                            "macro defined in " + macro->second.Origin);
-          i = end;
+              Tokens.getLocation(TokenIndex(I)), {ErrorMessage});
+          if (!Macro->second.Origin.empty())
+            Builder.addNote(Tokens.getLocation(TokenIndex(I)),
+                            "macro defined in " + Macro->second.Origin);
+          I = End;
           continue;
         }
-        if (result->Kind != ValueKind::Code || !result->Fragment) {
+        if (Result->Kind != ValueKind::Code || !Result->Fragment) {
           Diagnostics.report(DiagnosticID::err_macro_invalid,
-                             Tokens.getLocation(TokenIndex(i)),
-                             {"macro '" + name + "' did not produce code"});
-          i = end;
+                             Tokens.getLocation(TokenIndex(I)),
+                             {"macro '" + Name + "' did not produce code"});
+          I = End;
           continue;
         }
         DidExpand = true;
-        uint32_t expansionStart = static_cast<uint32_t>(output.size());
-        appendExpansion(*result->Fragment, macro->second, TokenIndex(i),
-                        isInsideFunction(i), std::to_string(++ExpansionCounter),
-                        output, synthetic, lines, locations, insertions,
-                        expansionLineBase++);
-        uint32_t expansionEnd = output.empty()
-                                    ? expansionStart
-                                    : static_cast<uint32_t>(output.size() - 1);
-        if (output.size() == expansionStart)
-          emptyExpansions.push_back({i, end});
-        for (uint32_t old = i; old <= end && old < oldToNew.size(); ++old) {
-          oldToNew[old] = expansionStart;
-          oldToNewEnd[old] = expansionEnd;
+        uint32_t ExpansionStart = static_cast<uint32_t>(Output.size());
+        appendExpansion(*Result->Fragment, Macro->second, TokenIndex(I),
+                        isInsideFunction(I), std::to_string(++ExpansionCounter),
+                        Output, Synthetic, Lines, Locations, Insertions,
+                        ExpansionLineBase++);
+        uint32_t ExpansionEnd = Output.empty()
+                                    ? ExpansionStart
+                                    : static_cast<uint32_t>(Output.size() - 1);
+        if (Output.size() == ExpansionStart)
+          EmptyExpansions.push_back({I, End});
+        for (uint32_t Old = I; Old <= End && Old < OldToNew.size(); ++Old) {
+          OldToNew[Old] = ExpansionStart;
+          OldToNewEnd[Old] = ExpansionEnd;
         }
-        i = end;
+        I = End;
         continue;
       }
     }
-    output.push_back(Tokens.getToken(TokenIndex(i)));
-    uint32_t position = static_cast<uint32_t>(output.size() - 1);
-    oldToNew[i] = position;
-    oldToNewEnd[i] = position;
-    lines[position] = Tokens.getLine(TokenIndex(i));
-    synthetic[position] = spelling(i);
-    if (Tokens.hasSyntheticLocation(TokenIndex(i)))
-      locations[position] = Tokens.getLocation(TokenIndex(i));
+    Output.push_back(Tokens.getToken(TokenIndex(I)));
+    uint32_t Position = static_cast<uint32_t>(Output.size() - 1);
+    OldToNew[I] = Position;
+    OldToNewEnd[I] = Position;
+    Lines[Position] = Tokens.getLine(TokenIndex(I));
+    Synthetic[Position] = spelling(I);
+    if (Tokens.hasSyntheticLocation(TokenIndex(I)))
+      Locations[Position] = Tokens.getLocation(TokenIndex(I));
   }
-  if (expansionLineBase != 0) {
-    uint32_t previousLogical = ~0u;
-    uint32_t nextLine = 1;
-    for (uint32_t i = 0; i < output.size(); ++i) {
-      auto it = lines.find(i);
-      uint32_t logical =
-          it != lines.end() ? it->second : Tokens.getLine(TokenIndex(i));
-      if (i == 0 || logical != previousLogical) {
-        previousLogical = logical;
-        ++nextLine;
+  if (ExpansionLineBase != 0) {
+    uint32_t PreviousLogical = ~0u;
+    uint32_t NextLine = 1;
+    for (uint32_t I = 0; I < Output.size(); ++I) {
+      auto It = Lines.find(I);
+      uint32_t Logical =
+          It != Lines.end() ? It->second : Tokens.getLine(TokenIndex(I));
+      if (I == 0 || Logical != PreviousLogical) {
+        PreviousLogical = Logical;
+        ++NextLine;
       }
-      lines[i] = nextLine;
+      Lines[I] = NextLine;
     }
   }
-  for (const MacroInsertion &inherited : Inherited) {
-    if (inherited.TokenStart >= oldToNew.size() ||
-        inherited.TokenEnd >= oldToNew.size())
+  for (const MacroInsertion &Entry : Inherited) {
+    if (Entry.TokenStart >= OldToNew.size() ||
+        Entry.TokenEnd >= OldToNew.size())
       continue;
     // An empty nested expansion removes the placeholder that the enclosing
     // parsed fragment referred to. Fall back to token parsing for that
     // fragment instead of producing an invalid tree span.
-    bool containsEmptyExpansion = false;
-    for (const auto &empty : emptyExpansions)
-      if (empty.first >= inherited.TokenStart &&
-          empty.second <= inherited.TokenEnd) {
-        containsEmptyExpansion = true;
+    bool ContainsEmptyExpansion = false;
+    for (const auto &Empty : EmptyExpansions)
+      if (Empty.first >= Entry.TokenStart && Empty.second <= Entry.TokenEnd) {
+        ContainsEmptyExpansion = true;
         break;
       }
-    if (containsEmptyExpansion)
+    if (ContainsEmptyExpansion)
       continue;
-    uint32_t remappedStart = oldToNew[inherited.TokenStart];
-    uint32_t remappedEnd = oldToNewEnd[inherited.TokenEnd];
-    if (remappedStart == TokenIndex::InvalidIndex ||
-        remappedEnd == TokenIndex::InvalidIndex)
+    uint32_t RemappedStart = OldToNew[Entry.TokenStart];
+    uint32_t RemappedEnd = OldToNewEnd[Entry.TokenEnd];
+    if (RemappedStart == TokenIndex::InvalidIndex ||
+        RemappedEnd == TokenIndex::InvalidIndex)
       continue;
-    MacroInsertion copy = inherited;
-    copy.TokenStart = remappedStart;
-    copy.TokenEnd = remappedEnd;
-    for (uint32_t &final : copy.ParsedToFinal) {
-      if (final == TokenIndex::InvalidIndex || final >= oldToNew.size())
+    MacroInsertion Copy = Entry;
+    Copy.TokenStart = RemappedStart;
+    Copy.TokenEnd = RemappedEnd;
+    for (uint32_t &Final : Copy.ParsedToFinal) {
+      if (Final == TokenIndex::InvalidIndex || Final >= OldToNew.size())
         continue;
-      uint32_t mapped = oldToNew[final];
-      if (mapped != TokenIndex::InvalidIndex)
-        final = mapped;
+      uint32_t Mapped = OldToNew[Final];
+      if (Mapped != TokenIndex::InvalidIndex)
+        Final = Mapped;
     }
-    insertions.push_back(std::move(copy));
+    Insertions.push_back(std::move(Copy));
   }
-  output.push_back(
+  Output.push_back(
       Token{TokenKind::Eof,
             static_cast<uint32_t>(
                 Tokens.getSourceManager().getBuffer(Tokens.getFileID()).size()),
             0});
   return ExpandedTokens{
       TokenizedBuffer(const_cast<SourceManager &>(Tokens.getSourceManager()),
-                      Tokens.getFileID(), std::move(output),
-                      std::move(synthetic), std::move(lines),
-                      std::move(locations)),
-      std::move(insertions)};
+                      Tokens.getFileID(), std::move(Output),
+                      std::move(Synthetic), std::move(Lines),
+                      std::move(Locations)),
+      std::move(Insertions)};
 }
 
-llvm::Expected<Value> ExpansionRuntime::findConstant(llvm::StringRef name) {
-  return ExpanderRef.findConstant(name);
+llvm::Expected<Value> ExpansionRuntime::findConstant(llvm::StringRef Name) {
+  return ExpanderRef.findConstant(Name);
 }
 
-llvm::Expected<Value> ExpansionRuntime::call(llvm::StringRef callee,
-                                             llvm::ArrayRef<Value> arguments,
-                                             TokenIndex location) {
-  return ExpanderRef.callFunction(callee, arguments, location);
+llvm::Expected<Value> ExpansionRuntime::call(llvm::StringRef Callee,
+                                             llvm::ArrayRef<Value> Arguments,
+                                             TokenIndex Location) {
+  return ExpanderRef.callFunction(Callee, Arguments, Location);
 }
 
-llvm::Expected<Value> ExpansionRuntime::resolveType(llvm::StringRef spelling,
-                                                    TokenIndex location) {
-  (void)location;
-  return Value::text(ValueKind::Type, spelling.str());
+llvm::Expected<Value> ExpansionRuntime::resolveType(llvm::StringRef Spelling,
+                                                    TokenIndex Location) {
+  (void)Location;
+  return Value::text(ValueKind::Type, Spelling.str());
 }
-
-} // namespace
 
 uint64_t macroJITCallCount() { return MacroExecutionCount.load(); }
 void resetMacroJITCallCount() { MacroExecutionCount.store(0); }
 
-ExpandedTokens expandHygienicMacros(const TokenizedBuffer &tokens,
-                                    DiagnosticEngine &diagnostics,
-                                    llvm::ArrayRef<MacroOrigin> origins) {
-  llvm::StringMap<MacroDefinition> macros;
-  llvm::StringMap<MetaDefinition> metaFunctions;
-  TokenizedBuffer current = tokens;
-  std::optional<ExpandedTokens> last;
-  llvm::SmallVector<MacroInsertion, 0> inherited;
-  for (unsigned pass = 0; pass != 256; ++pass) {
-    Expander expander(current, diagnostics, macros, metaFunctions, origins,
-                      inherited);
-    ExpandedTokens next = expander.run();
-    if (!expander.didExpand()) {
-      if (last && last->Tokens.size() == next.Tokens.size())
-        return std::move(*last);
-      return next;
+ExpandedTokens expandHygienicMacros(const TokenizedBuffer &Tokens,
+                                    DiagnosticEngine &Diagnostics,
+                                    llvm::ArrayRef<MacroOrigin> Origins) {
+  llvm::StringMap<MacroDefinition> Macros;
+  llvm::StringMap<MetaDefinition> MetaFunctions;
+  TokenizedBuffer Current = Tokens;
+  std::optional<ExpandedTokens> Last;
+  llvm::SmallVector<MacroInsertion, 0> Inherited;
+  for (unsigned Pass = 0; Pass != 256; ++Pass) {
+    Expander Expander(Current, Diagnostics, Macros, MetaFunctions, Origins,
+                      Inherited);
+    ExpandedTokens Next = Expander.run();
+    if (!Expander.didExpand()) {
+      if (Last && Last->Tokens.size() == Next.Tokens.size())
+        return std::move(*Last);
+      return Next;
     }
-    inherited = next.Insertions;
-    last = std::move(next);
-    current = last->Tokens;
+    Inherited = Next.Insertions;
+    Last = std::move(Next);
+    Current = Last->Tokens;
   }
-  diagnostics.report(DiagnosticID::err_macro_invalid,
-                     tokens.getLocation(TokenIndex(0)),
+  Diagnostics.report(DiagnosticID::err_macro_invalid,
+                     Tokens.getLocation(TokenIndex(0)),
                      {"macro expansion exceeds 256 passes"});
-  return ExpandedTokens{std::move(current), {}};
+  return ExpandedTokens{std::move(Current), {}};
 }
 
 } // namespace pllvm

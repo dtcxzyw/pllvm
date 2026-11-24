@@ -9,8 +9,8 @@
 namespace pllvm {
 
 /// Writes a deterministic C header for functions marked #[c_export].
-llvm::Error writeCHeader(const semir::Module &module, llvm::raw_ostream &os,
-                         llvm::StringRef headerName);
+llvm::Error writeCHeader(const semir::Module &Module, llvm::raw_ostream &Os,
+                         llvm::StringRef HeaderName);
 
 } // namespace pllvm
 

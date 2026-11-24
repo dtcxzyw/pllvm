@@ -6,10 +6,10 @@
 
 namespace pllvm {
 
-bool isKnownAttributeName(llvm::StringRef spelling) {
-  if (llvm::Attribute::getAttrKindFromName(spelling) != llvm::Attribute::None)
+bool isKnownAttributeName(llvm::StringRef Spelling) {
+  if (llvm::Attribute::getAttrKindFromName(Spelling) != llvm::Attribute::None)
     return true;
-  return llvm::StringSwitch<bool>(spelling)
+  return llvm::StringSwitch<bool>(Spelling)
       .Cases({"alwaysinline",
               "builtin",
               "cold",

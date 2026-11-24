@@ -27,46 +27,52 @@ namespace pllvm::builder {
 namespace {
 thread_local std::string PendingJITError;
 
-constexpr uint32_t kindOf(Handle handle) {
-  return static_cast<uint32_t>(handle >> 32);
-}
-constexpr uint32_t slotOf(Handle handle) {
-  return static_cast<uint32_t>(handle & 0xffffffffu) - 1;
+} // namespace
+
+static constexpr uint32_t kindOf(Handle Handle) {
+  return static_cast<uint32_t>(Handle >> 32);
 }
 
-Handle makeHandle(ObjectKind kind, uint32_t index) {
-  return (static_cast<uint64_t>(kind) << 32) | (index + 1);
+static constexpr uint32_t slotOf(Handle Handle) {
+  return static_cast<uint32_t>(Handle & 0xffffffffu) - 1;
+}
+
+static Handle makeHandle(ObjectKind Kind, uint32_t Index) {
+  return (static_cast<uint64_t>(Kind) << 32) | (Index + 1);
 }
 
 template <typename T>
-T *lookup(llvm::SmallVectorImpl<T *> &objects, Handle handle, ObjectKind kind) {
-  if (handle == InvalidHandle || kindOf(handle) != static_cast<uint32_t>(kind))
+static T *lookup(llvm::SmallVectorImpl<T *> &Objects, Handle Handle,
+                 ObjectKind Kind) {
+  if (Handle == InvalidHandle || kindOf(Handle) != static_cast<uint32_t>(Kind))
     return nullptr;
-  uint32_t index = slotOf(handle);
-  if (index >= objects.size())
+  uint32_t Index = slotOf(Handle);
+  if (Index >= Objects.size())
     return nullptr;
-  return objects[index];
+  return Objects[Index];
 }
+
+namespace {
 
 thread_local Builder *CurrentBuilder = nullptr;
 
-bool validLinkage(unsigned linkage) {
-  return linkage <= llvm::GlobalValue::CommonLinkage;
-}
-
-bool validVisibility(unsigned visibility) {
-  return visibility <= llvm::GlobalValue::ProtectedVisibility;
-}
-
-bool validDLLStorage(unsigned storage) {
-  return storage <= llvm::GlobalValue::DLLExportStorageClass;
-}
-
-bool validUnnamedAddr(unsigned kind) { return kind <= 2; }
-
-uint64_t copyString(llvm::StringRef text, char *buffer, size_t capacity);
-
 } // namespace
+
+static bool validLinkage(unsigned Linkage) {
+  return Linkage <= llvm::GlobalValue::CommonLinkage;
+}
+
+static bool validVisibility(unsigned Visibility) {
+  return Visibility <= llvm::GlobalValue::ProtectedVisibility;
+}
+
+static bool validDLLStorage(unsigned Storage) {
+  return Storage <= llvm::GlobalValue::DLLExportStorageClass;
+}
+
+static bool validUnnamedAddr(unsigned Kind) { return Kind <= 2; }
+
+static uint64_t copyString(llvm::StringRef Text, char *Buffer, size_t Capacity);
 
 struct Builder::Impl {
   llvm::SmallVector<llvm::Type *, 0> Types;
@@ -82,156 +88,154 @@ struct Builder::Impl {
   llvm::DenseMap<const llvm::Function *, unsigned> ParameterCounts;
 
   template <typename T>
-  T *get(llvm::SmallVectorImpl<T *> &objects, Handle handle, ObjectKind kind) {
-    return lookup(objects, handle, kind);
+  T *get(llvm::SmallVectorImpl<T *> &Objects, Handle Handle, ObjectKind Kind) {
+    return lookup(Objects, Handle, Kind);
   }
 
-  void setError(llvm::StringRef message) { Error = message.str(); }
+  void setError(llvm::StringRef Message) { Error = Message.str(); }
 
-  llvm::Value *value(Handle handle) {
-    llvm::Value *value = get(Values, handle, ObjectKind::Value);
-    if (!value && kindOf(handle) == static_cast<uint32_t>(ObjectKind::Function))
-      value = get(Functions, handle, ObjectKind::Function);
-    if (!value && kindOf(handle) == static_cast<uint32_t>(ObjectKind::Block))
-      value = get(Blocks, handle, ObjectKind::Block);
-    if (!value && kindOf(handle) == static_cast<uint32_t>(ObjectKind::Global))
-      value = get(Globals, handle, ObjectKind::Global);
-    return value;
+  llvm::Value *value(Handle Handle) {
+    llvm::Value *Value = get(Values, Handle, ObjectKind::Value);
+    if (!Value && kindOf(Handle) == static_cast<uint32_t>(ObjectKind::Function))
+      Value = get(Functions, Handle, ObjectKind::Function);
+    if (!Value && kindOf(Handle) == static_cast<uint32_t>(ObjectKind::Block))
+      Value = get(Blocks, Handle, ObjectKind::Block);
+    if (!Value && kindOf(Handle) == static_cast<uint32_t>(ObjectKind::Global))
+      Value = get(Globals, Handle, ObjectKind::Global);
+    return Value;
   }
 
-  llvm::BasicBlock *block(Handle handle) {
-    return get(Blocks, handle, ObjectKind::Block);
+  llvm::BasicBlock *block(Handle Handle) {
+    return get(Blocks, Handle, ObjectKind::Block);
   }
 
-  Handle addValue(llvm::Value *value) {
-    if (!value)
+  Handle addValue(llvm::Value *Value) {
+    if (!Value)
       return InvalidHandle;
-    Values.push_back(value);
+    Values.push_back(Value);
     return makeHandle(ObjectKind::Value,
                       static_cast<uint32_t>(Values.size() - 1));
   }
 
-  Handle addMetadata(llvm::Metadata *metadata) {
-    if (!metadata)
+  Handle addMetadata(llvm::Metadata *MetadataPtr) {
+    if (!MetadataPtr)
       return InvalidHandle;
-    for (size_t i = 0; i != Metadata.size(); ++i)
-      if (Metadata[i] == metadata)
-        return makeHandle(ObjectKind::Metadata, static_cast<uint32_t>(i));
-    Metadata.push_back(metadata);
+    for (size_t I = 0; I != Metadata.size(); ++I)
+      if (Metadata[I] == MetadataPtr)
+        return makeHandle(ObjectKind::Metadata, static_cast<uint32_t>(I));
+    Metadata.push_back(MetadataPtr);
     return makeHandle(ObjectKind::Metadata,
                       static_cast<uint32_t>(Metadata.size() - 1));
   }
 };
 
-namespace {
-
-void applyInstructionFacts(llvm::Module &module, llvm::Instruction *inst,
-                           const InstructionFacts &facts) {
-  if (auto *binary = llvm::dyn_cast<llvm::BinaryOperator>(inst)) {
-    if (facts.Flags & 1)
-      binary->setHasNoUnsignedWrap(true);
-    if (facts.Flags & 2)
-      binary->setHasNoSignedWrap(true);
-    if (facts.Flags & 4)
-      binary->setIsExact(true);
+static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
+                                  const InstructionFacts &Facts) {
+  if (auto *Binary = llvm::dyn_cast<llvm::BinaryOperator>(Inst)) {
+    if (Facts.Flags & 1)
+      Binary->setHasNoUnsignedWrap(true);
+    if (Facts.Flags & 2)
+      Binary->setHasNoSignedWrap(true);
+    if (Facts.Flags & 4)
+      Binary->setIsExact(true);
   }
-  if (auto *disjoint = llvm::dyn_cast<llvm::PossiblyDisjointInst>(inst)) {
-    if (facts.Flags & (1u << 11))
-      disjoint->setIsDisjoint(true);
+  if (auto *Disjoint = llvm::dyn_cast<llvm::PossiblyDisjointInst>(Inst)) {
+    if (Facts.Flags & (1u << 11))
+      Disjoint->setIsDisjoint(true);
   }
-  if (facts.Flags & (1u << 10))
-    inst->setNonNeg(true);
-  if (auto *compare = llvm::dyn_cast<llvm::ICmpInst>(inst)) {
-    compare->setPredicate(
-        static_cast<llvm::CmpInst::Predicate>(facts.Predicate));
-    if (facts.Flags & (1u << 12))
-      compare->setSameSign(true);
-  } else if (auto *compare = llvm::dyn_cast<llvm::FCmpInst>(inst)) {
-    compare->setPredicate(
-        static_cast<llvm::CmpInst::Predicate>(facts.Predicate));
+  if (Facts.Flags & (1u << 10))
+    Inst->setNonNeg(true);
+  if (auto *Compare = llvm::dyn_cast<llvm::ICmpInst>(Inst)) {
+    Compare->setPredicate(
+        static_cast<llvm::CmpInst::Predicate>(Facts.Predicate));
+    if (Facts.Flags & (1u << 12))
+      Compare->setSameSign(true);
+  } else if (auto *Compare = llvm::dyn_cast<llvm::FCmpInst>(Inst)) {
+    Compare->setPredicate(
+        static_cast<llvm::CmpInst::Predicate>(Facts.Predicate));
   }
-  llvm::FastMathFlags fastMath;
-  if (facts.FastMathFlags & 1)
-    fastMath.setAllowReassoc(true);
-  if (facts.FastMathFlags & (1 << 1))
-    fastMath.setNoNaNs(true);
-  if (facts.FastMathFlags & (1 << 2))
-    fastMath.setNoInfs(true);
-  if (facts.FastMathFlags & (1 << 3))
-    fastMath.setNoSignedZeros(true);
-  if (facts.FastMathFlags & (1 << 4))
-    fastMath.setAllowReciprocal(true);
-  if (facts.FastMathFlags & (1 << 5))
-    fastMath.setAllowContract(true);
-  if (facts.FastMathFlags & (1 << 6))
-    fastMath.setApproxFunc(true);
-  if (llvm::isa<llvm::FPMathOperator>(inst))
-    inst->setFastMathFlags(fastMath);
-  if (auto *gep = llvm::dyn_cast<llvm::GetElementPtrInst>(inst)) {
-    unsigned raw = 0;
-    if (facts.Flags & 8)
-      raw |= 1 | 2;
-    if (facts.Flags & (1 << 9))
-      raw |= 2;
-    if (facts.Flags & 1)
-      raw |= 4;
-    if (raw)
-      gep->setNoWrapFlags(llvm::GEPNoWrapFlags::fromRaw(raw));
+  llvm::FastMathFlags FastMath;
+  if (Facts.FastMathFlags & 1)
+    FastMath.setAllowReassoc(true);
+  if (Facts.FastMathFlags & (1 << 1))
+    FastMath.setNoNaNs(true);
+  if (Facts.FastMathFlags & (1 << 2))
+    FastMath.setNoInfs(true);
+  if (Facts.FastMathFlags & (1 << 3))
+    FastMath.setNoSignedZeros(true);
+  if (Facts.FastMathFlags & (1 << 4))
+    FastMath.setAllowReciprocal(true);
+  if (Facts.FastMathFlags & (1 << 5))
+    FastMath.setAllowContract(true);
+  if (Facts.FastMathFlags & (1 << 6))
+    FastMath.setApproxFunc(true);
+  if (llvm::isa<llvm::FPMathOperator>(Inst))
+    Inst->setFastMathFlags(FastMath);
+  if (auto *Gep = llvm::dyn_cast<llvm::GetElementPtrInst>(Inst)) {
+    unsigned Raw = 0;
+    if (Facts.Flags & 8)
+      Raw |= 1 | 2;
+    if (Facts.Flags & (1 << 9))
+      Raw |= 2;
+    if (Facts.Flags & 1)
+      Raw |= 4;
+    if (Raw)
+      Gep->setNoWrapFlags(llvm::GEPNoWrapFlags::fromRaw(Raw));
   }
-  if (auto *load = llvm::dyn_cast<llvm::LoadInst>(inst)) {
-    if (facts.Alignment)
-      load->setAlignment(llvm::Align(facts.Alignment));
-    load->setVolatile((facts.Flags & 16) != 0);
-    if (facts.Flags & 32)
-      load->setAtomic(static_cast<llvm::AtomicOrdering>(facts.Predicate),
-                      facts.SyncScope == ~0u ? llvm::SyncScope::System
-                                             : facts.SyncScope);
+  if (auto *Load = llvm::dyn_cast<llvm::LoadInst>(Inst)) {
+    if (Facts.Alignment)
+      Load->setAlignment(llvm::Align(Facts.Alignment));
+    Load->setVolatile((Facts.Flags & 16) != 0);
+    if (Facts.Flags & 32)
+      Load->setAtomic(static_cast<llvm::AtomicOrdering>(Facts.Predicate),
+                      Facts.SyncScope == ~0u ? llvm::SyncScope::System
+                                             : Facts.SyncScope);
   }
-  if (auto *store = llvm::dyn_cast<llvm::StoreInst>(inst)) {
-    if (facts.Alignment)
-      store->setAlignment(llvm::Align(facts.Alignment));
-    store->setVolatile((facts.Flags & 16) != 0);
-    if (facts.Flags & 32)
-      store->setAtomic(static_cast<llvm::AtomicOrdering>(facts.Predicate),
-                       facts.SyncScope == ~0u ? llvm::SyncScope::System
-                                              : facts.SyncScope);
+  if (auto *Store = llvm::dyn_cast<llvm::StoreInst>(Inst)) {
+    if (Facts.Alignment)
+      Store->setAlignment(llvm::Align(Facts.Alignment));
+    Store->setVolatile((Facts.Flags & 16) != 0);
+    if (Facts.Flags & 32)
+      Store->setAtomic(static_cast<llvm::AtomicOrdering>(Facts.Predicate),
+                       Facts.SyncScope == ~0u ? llvm::SyncScope::System
+                                              : Facts.SyncScope);
   }
-  if (auto *call = llvm::dyn_cast<llvm::CallBase>(inst)) {
-    call->setCallingConv(static_cast<llvm::CallingConv::ID>(facts.CallingConv));
-    if (auto *callInst = llvm::dyn_cast<llvm::CallInst>(inst))
-      callInst->setTailCallKind(
-          static_cast<llvm::CallInst::TailCallKind>(facts.TailCallKind));
-    if (facts.AddressSpace != ~0u) {
-      auto *callee = call->getCalledOperand();
-      llvm::Type *target =
-          llvm::PointerType::get(module.getContext(), facts.AddressSpace);
-      if (callee->getType() != target) {
-        llvm::IRBuilder<> builder(call);
-        call->setCalledOperand(builder.CreateAddrSpaceCast(callee, target));
+  if (auto *Call = llvm::dyn_cast<llvm::CallBase>(Inst)) {
+    Call->setCallingConv(static_cast<llvm::CallingConv::ID>(Facts.CallingConv));
+    if (auto *CallInst = llvm::dyn_cast<llvm::CallInst>(Inst))
+      CallInst->setTailCallKind(
+          static_cast<llvm::CallInst::TailCallKind>(Facts.TailCallKind));
+    if (Facts.AddressSpace != ~0u) {
+      auto *Callee = Call->getCalledOperand();
+      llvm::Type *Target =
+          llvm::PointerType::get(Module.getContext(), Facts.AddressSpace);
+      if (Callee->getType() != Target) {
+        llvm::IRBuilder<> Builder(Call);
+        Call->setCalledOperand(Builder.CreateAddrSpaceCast(Callee, Target));
       }
     }
   }
-  if (auto *atomic = llvm::dyn_cast<llvm::AtomicRMWInst>(inst)) {
-    if (facts.Alignment)
-      atomic->setAlignment(llvm::Align(facts.Alignment));
-    atomic->setOrdering(static_cast<llvm::AtomicOrdering>(facts.Predicate));
-    if (facts.SyncScope != ~0u)
-      atomic->setSyncScopeID(facts.SyncScope);
+  if (auto *Atomic = llvm::dyn_cast<llvm::AtomicRMWInst>(Inst)) {
+    if (Facts.Alignment)
+      Atomic->setAlignment(llvm::Align(Facts.Alignment));
+    Atomic->setOrdering(static_cast<llvm::AtomicOrdering>(Facts.Predicate));
+    if (Facts.SyncScope != ~0u)
+      Atomic->setSyncScopeID(Facts.SyncScope);
   }
-  if (auto *cmpxchg = llvm::dyn_cast<llvm::AtomicCmpXchgInst>(inst)) {
-    if (facts.Alignment)
-      cmpxchg->setAlignment(llvm::Align(facts.Alignment));
-    cmpxchg->setSuccessOrdering(
-        static_cast<llvm::AtomicOrdering>(facts.Predicate));
-    cmpxchg->setFailureOrdering(
-        static_cast<llvm::AtomicOrdering>(facts.Extra0));
-    if (facts.SyncScope != ~0u)
-      cmpxchg->setSyncScopeID(facts.SyncScope);
+  if (auto *Cmpxchg = llvm::dyn_cast<llvm::AtomicCmpXchgInst>(Inst)) {
+    if (Facts.Alignment)
+      Cmpxchg->setAlignment(llvm::Align(Facts.Alignment));
+    Cmpxchg->setSuccessOrdering(
+        static_cast<llvm::AtomicOrdering>(Facts.Predicate));
+    Cmpxchg->setFailureOrdering(
+        static_cast<llvm::AtomicOrdering>(Facts.Extra0));
+    if (Facts.SyncScope != ~0u)
+      Cmpxchg->setSyncScopeID(Facts.SyncScope);
   }
 }
 
-llvm::CmpInst::Predicate decodeICmpPredicate(unsigned predicate) {
-  switch (predicate) {
+static llvm::CmpInst::Predicate decodeICmpPredicate(unsigned Predicate) {
+  switch (Predicate) {
   case 0:
     return llvm::CmpInst::ICMP_EQ;
   case 1:
@@ -257,8 +261,8 @@ llvm::CmpInst::Predicate decodeICmpPredicate(unsigned predicate) {
   }
 }
 
-llvm::CmpInst::Predicate decodeFCmpPredicate(unsigned predicate) {
-  switch (predicate) {
+static llvm::CmpInst::Predicate decodeFCmpPredicate(unsigned Predicate) {
+  switch (Predicate) {
   case 10:
     return llvm::CmpInst::FCMP_FALSE;
   case 11:
@@ -296,45 +300,45 @@ llvm::CmpInst::Predicate decodeFCmpPredicate(unsigned predicate) {
   }
 }
 
-bool isIntegerLike(llvm::Type *type) {
-  return type && (type->isIntegerTy() ||
-                  (type->isVectorTy() && llvm::cast<llvm::VectorType>(type)
+static bool isIntegerLike(llvm::Type *Type) {
+  return Type && (Type->isIntegerTy() ||
+                  (Type->isVectorTy() && llvm::cast<llvm::VectorType>(Type)
                                              ->getElementType()
                                              ->isIntegerTy()));
 }
 
-bool isFloatLike(llvm::Type *type) {
-  return type && (type->isFloatingPointTy() ||
-                  (type->isVectorTy() && llvm::cast<llvm::VectorType>(type)
+static bool isFloatLike(llvm::Type *Type) {
+  return Type && (Type->isFloatingPointTy() ||
+                  (Type->isVectorTy() && llvm::cast<llvm::VectorType>(Type)
                                              ->getElementType()
                                              ->isFloatingPointTy()));
 }
 
-bool isConditionType(llvm::Type *type) {
-  if (!type)
+static bool isConditionType(llvm::Type *Type) {
+  if (!Type)
     return false;
-  if (type->isIntegerTy(1))
+  if (Type->isIntegerTy(1))
     return true;
-  return type->isVectorTy() &&
-         llvm::cast<llvm::VectorType>(type)->getElementType()->isIntegerTy(1);
+  return Type->isVectorTy() &&
+         llvm::cast<llvm::VectorType>(Type)->getElementType()->isIntegerTy(1);
 }
 
-bool validateCallArguments(llvm::FunctionType *functionType,
-                           llvm::ArrayRef<llvm::Value *> arguments,
-                           std::string &error) {
-  if (!functionType) {
-    error = "callee does not have a function type";
+static bool validateCallArguments(llvm::FunctionType *FunctionType,
+                                  llvm::ArrayRef<llvm::Value *> Arguments,
+                                  std::string &Error) {
+  if (!FunctionType) {
+    Error = "callee does not have a function type";
     return false;
   }
-  if (!functionType->isVarArg() &&
-      arguments.size() != functionType->getNumParams()) {
-    error = "call argument count does not match the function type";
+  if (!FunctionType->isVarArg() &&
+      Arguments.size() != FunctionType->getNumParams()) {
+    Error = "call argument count does not match the function type";
     return false;
   }
-  size_t fixed = functionType->getNumParams();
-  for (size_t i = 0; i != arguments.size() && i < fixed; ++i) {
-    if (arguments[i]->getType() != functionType->getParamType(i)) {
-      error = "call argument " + std::to_string(i) +
+  size_t Fixed = FunctionType->getNumParams();
+  for (size_t I = 0; I != Arguments.size() && I < Fixed; ++I) {
+    if (Arguments[I]->getType() != FunctionType->getParamType(I)) {
+      Error = "call argument " + std::to_string(I) +
               " does not match the function type";
       return false;
     }
@@ -342,24 +346,25 @@ bool validateCallArguments(llvm::FunctionType *functionType,
   return true;
 }
 
-bool validateInstructionOperands(unsigned opcode,
-                                 llvm::ArrayRef<llvm::Value *> values,
-                                 llvm::Type *resultType,
-                                 llvm::BasicBlock *block, std::string &error) {
-  auto fail = [&](const llvm::Twine &message) {
-    error = ("invalid operand for '" +
-             llvm::StringRef(llvm::Instruction::getOpcodeName(opcode)) +
-             "': " + message)
+static bool validateInstructionOperands(unsigned Opcode,
+                                        llvm::ArrayRef<llvm::Value *> Values,
+                                        llvm::Type *ResultType,
+                                        llvm::BasicBlock *Block,
+                                        std::string &Error) {
+  auto Fail = [&](const llvm::Twine &Message) {
+    Error = ("invalid operand for '" +
+             llvm::StringRef(llvm::Instruction::getOpcodeName(Opcode)) +
+             "': " + Message)
                 .str();
     return false;
   };
-  auto require = [&](size_t count) {
-    if (values.size() != count)
-      return fail("expected " + llvm::Twine(count) + " operands, got " +
-                  llvm::Twine(values.size()));
+  auto Require = [&](size_t Count) {
+    if (Values.size() != Count)
+      return Fail("expected " + llvm::Twine(Count) + " operands, got " +
+                  llvm::Twine(Values.size()));
     return true;
   };
-  switch (opcode) {
+  switch (Opcode) {
   case llvm::Instruction::Add:
   case llvm::Instruction::Sub:
   case llvm::Instruction::Mul:
@@ -373,87 +378,87 @@ bool validateInstructionOperands(unsigned opcode,
   case llvm::Instruction::Shl:
   case llvm::Instruction::LShr:
   case llvm::Instruction::AShr:
-    if (!require(2))
+    if (!Require(2))
       return false;
-    if (values[0]->getType() != values[1]->getType())
-      return fail("both operands must have the same type");
-    if (!isIntegerLike(values[0]->getType()))
-      return fail("operands must be integers or integer vectors");
-    if (resultType && resultType != values[0]->getType())
-      return fail("result type does not match the operand type");
+    if (Values[0]->getType() != Values[1]->getType())
+      return Fail("both operands must have the same type");
+    if (!isIntegerLike(Values[0]->getType()))
+      return Fail("operands must be integers or integer vectors");
+    if (ResultType && ResultType != Values[0]->getType())
+      return Fail("result type does not match the operand type");
     return true;
   case llvm::Instruction::FAdd:
   case llvm::Instruction::FSub:
   case llvm::Instruction::FMul:
   case llvm::Instruction::FDiv:
   case llvm::Instruction::FRem:
-    if (!require(2))
+    if (!Require(2))
       return false;
-    if (values[0]->getType() != values[1]->getType())
-      return fail("both operands must have the same type");
-    if (!isFloatLike(values[0]->getType()))
-      return fail("operands must be floating-point values");
-    if (resultType && resultType != values[0]->getType())
-      return fail("result type does not match the operand type");
+    if (Values[0]->getType() != Values[1]->getType())
+      return Fail("both operands must have the same type");
+    if (!isFloatLike(Values[0]->getType()))
+      return Fail("operands must be floating-point values");
+    if (ResultType && ResultType != Values[0]->getType())
+      return Fail("result type does not match the operand type");
     return true;
   case llvm::Instruction::Store:
-    if (!require(2))
+    if (!Require(2))
       return false;
-    if (!values[1]->getType()->isPointerTy())
-      return fail("the destination must be a pointer");
+    if (!Values[1]->getType()->isPointerTy())
+      return Fail("the destination must be a pointer");
     return true;
   case llvm::Instruction::Load:
-    if (!require(1))
+    if (!Require(1))
       return false;
-    if (!values[0]->getType()->isPointerTy())
-      return fail("the address must be a pointer");
-    if (!resultType || resultType->isVoidTy() || resultType->isFunctionTy() ||
-        resultType->isLabelTy() || resultType->isMetadataTy() ||
-        resultType->isTokenTy())
-      return fail("load requires a first-class result type");
+    if (!Values[0]->getType()->isPointerTy())
+      return Fail("the address must be a pointer");
+    if (!ResultType || ResultType->isVoidTy() || ResultType->isFunctionTy() ||
+        ResultType->isLabelTy() || ResultType->isMetadataTy() ||
+        ResultType->isTokenTy())
+      return Fail("load requires a first-class result type");
     return true;
   case llvm::Instruction::Select:
-    if (!require(3))
+    if (!Require(3))
       return false;
-    if (!isConditionType(values[0]->getType()))
-      return fail("the condition must be i1 or a vector of i1");
-    if (values[1]->getType() != values[2]->getType())
-      return fail("both selected values must have the same type");
-    if (resultType && resultType != values[1]->getType())
-      return fail("result type does not match the selected values");
+    if (!isConditionType(Values[0]->getType()))
+      return Fail("the condition must be i1 or a vector of i1");
+    if (Values[1]->getType() != Values[2]->getType())
+      return Fail("both selected values must have the same type");
+    if (ResultType && ResultType != Values[1]->getType())
+      return Fail("result type does not match the selected values");
     return true;
   case llvm::Instruction::Freeze:
-    if (!require(1))
+    if (!Require(1))
       return false;
-    if (resultType && resultType != values[0]->getType())
-      return fail("result type does not match the frozen value");
+    if (ResultType && ResultType != Values[0]->getType())
+      return Fail("result type does not match the frozen value");
     return true;
   case llvm::Instruction::UncondBr:
-    if (!require(1))
+    if (!Require(1))
       return false;
-    if (!llvm::isa<llvm::BasicBlock>(values[0]))
-      return fail("the target must be a basic block");
+    if (!llvm::isa<llvm::BasicBlock>(Values[0]))
+      return Fail("the target must be a basic block");
     return true;
   case llvm::Instruction::CondBr:
-    if (!require(3))
+    if (!Require(3))
       return false;
-    if (!isConditionType(values[0]->getType()))
-      return fail("the condition must be i1 or a vector of i1");
-    if (!llvm::isa<llvm::BasicBlock>(values[1]) ||
-        !llvm::isa<llvm::BasicBlock>(values[2]))
-      return fail("branch targets must be basic blocks");
+    if (!isConditionType(Values[0]->getType()))
+      return Fail("the condition must be i1 or a vector of i1");
+    if (!llvm::isa<llvm::BasicBlock>(Values[1]) ||
+        !llvm::isa<llvm::BasicBlock>(Values[2]))
+      return Fail("branch targets must be basic blocks");
     return true;
   case llvm::Instruction::Ret: {
-    llvm::Function *function = block ? block->getParent() : nullptr;
-    if (!function)
-      return fail("the block has no parent function");
-    if (function->getReturnType()->isVoidTy())
-      return values.empty() ? true
-                            : fail("a void function must return no value");
-    if (values.size() != 1)
-      return fail("a non-void function must return exactly one value");
-    if (values[0]->getType() != function->getReturnType())
-      return fail("returned value does not match the function return type");
+    llvm::Function *Function = Block ? Block->getParent() : nullptr;
+    if (!Function)
+      return Fail("the block has no parent function");
+    if (Function->getReturnType()->isVoidTy())
+      return Values.empty() ? true
+                            : Fail("a void function must return no value");
+    if (Values.size() != 1)
+      return Fail("a non-void function must return exactly one value");
+    if (Values[0]->getType() != Function->getReturnType())
+      return Fail("returned value does not match the function return type");
     return true;
   }
   case llvm::Instruction::ZExt:
@@ -462,25 +467,25 @@ bool validateInstructionOperands(unsigned opcode,
   case llvm::Instruction::PtrToInt:
   case llvm::Instruction::IntToPtr:
   case llvm::Instruction::BitCast:
-    if (!require(1))
+    if (!Require(1))
       return false;
-    if (!resultType)
-      return fail("a cast requires a result type");
+    if (!ResultType)
+      return Fail("a cast requires a result type");
     if (!llvm::CastInst::castIsValid(
-            static_cast<llvm::Instruction::CastOps>(opcode), values[0],
-            resultType))
-      return fail("the source and destination types are not cast-compatible");
+            static_cast<llvm::Instruction::CastOps>(Opcode), Values[0],
+            ResultType))
+      return Fail("the source and destination types are not cast-compatible");
     return true;
   case llvm::Instruction::Call: {
-    if (values.empty())
-      return fail("a call requires a callee");
-    auto *function = llvm::dyn_cast<llvm::Function>(values[0]);
-    if (!function)
-      return fail("the generic call instruction requires a direct function");
-    llvm::ArrayRef<llvm::Value *> arguments(values.begin() + 1, values.end());
-    std::string message;
-    if (!validateCallArguments(function->getFunctionType(), arguments, message))
-      return fail(message);
+    if (Values.empty())
+      return Fail("a call requires a callee");
+    auto *Function = llvm::dyn_cast<llvm::Function>(Values[0]);
+    if (!Function)
+      return Fail("the generic call instruction requires a direct function");
+    llvm::ArrayRef<llvm::Value *> Arguments(Values.begin() + 1, Values.end());
+    std::string Message;
+    if (!validateCallArguments(Function->getFunctionType(), Arguments, Message))
+      return Fail(Message);
     return true;
   }
   default:
@@ -488,14 +493,12 @@ bool validateInstructionOperands(unsigned opcode,
   }
 }
 
-} // namespace
-
-Builder::Builder(llvm::LLVMContext &context, llvm::StringRef moduleName,
-                 llvm::StringRef triple)
+Builder::Builder(llvm::LLVMContext &Context, llvm::StringRef ModuleName,
+                 llvm::StringRef Triple)
     : P(std::make_unique<Impl>()),
-      Module(std::make_unique<llvm::Module>(moduleName, context)) {
-  if (!triple.empty())
-    Module->setTargetTriple(llvm::Triple(triple));
+      Module(std::make_unique<llvm::Module>(ModuleName, Context)) {
+  if (!Triple.empty())
+    Module->setTargetTriple(llvm::Triple(Triple));
 }
 
 Builder::~Builder() {
@@ -503,131 +506,132 @@ Builder::~Builder() {
     CurrentBuilder = nullptr;
 }
 
-Builder *Builder::createWithOwnedContext(llvm::StringRef moduleName,
-                                         llvm::StringRef triple) {
-  auto *builder = new Builder(*new llvm::LLVMContext(), moduleName, triple);
-  builder->OwnedContext =
-      std::unique_ptr<llvm::LLVMContext>(&builder->Module->getContext());
-  return builder;
+Builder *Builder::createWithOwnedContext(llvm::StringRef ModuleName,
+                                         llvm::StringRef Triple) {
+  auto *Builder =
+      new class Builder(*new llvm::LLVMContext(), ModuleName, Triple);
+  Builder->OwnedContext =
+      std::unique_ptr<llvm::LLVMContext>(&Builder->Module->getContext());
+  return Builder;
 }
 
 Handle Builder::module() const { return makeHandle(ObjectKind::Module, 0); }
 
-Handle Builder::integerType(unsigned bits) {
-  if (bits == 0 || bits > (1u << 23)) {
+Handle Builder::integerType(unsigned Bits) {
+  if (Bits == 0 || Bits > (1u << 23)) {
     P->setError("invalid integer bit width");
     return InvalidHandle;
   }
-  P->Types.push_back(llvm::IntegerType::get(Module->getContext(), bits));
+  P->Types.push_back(llvm::IntegerType::get(Module->getContext(), Bits));
   return makeHandle(ObjectKind::Type,
                     static_cast<uint32_t>(P->Types.size() - 1));
 }
 
-Handle Builder::floatType(unsigned kind) {
-  llvm::Type *type = nullptr;
-  switch (kind) {
+Handle Builder::floatType(unsigned Kind) {
+  llvm::Type *Type = nullptr;
+  switch (Kind) {
   case 0:
-    type = llvm::Type::getHalfTy(Module->getContext());
+    Type = llvm::Type::getHalfTy(Module->getContext());
     break;
   case 1:
-    type = llvm::Type::getBFloatTy(Module->getContext());
+    Type = llvm::Type::getBFloatTy(Module->getContext());
     break;
   case 2:
-    type = llvm::Type::getFloatTy(Module->getContext());
+    Type = llvm::Type::getFloatTy(Module->getContext());
     break;
   case 3:
-    type = llvm::Type::getDoubleTy(Module->getContext());
+    Type = llvm::Type::getDoubleTy(Module->getContext());
     break;
   case 4:
-    type = llvm::Type::getX86_FP80Ty(Module->getContext());
+    Type = llvm::Type::getX86_FP80Ty(Module->getContext());
     break;
   case 5:
-    type = llvm::Type::getFP128Ty(Module->getContext());
+    Type = llvm::Type::getFP128Ty(Module->getContext());
     break;
   case 6:
-    type = llvm::Type::getPPC_FP128Ty(Module->getContext());
+    Type = llvm::Type::getPPC_FP128Ty(Module->getContext());
     break;
   default:
     P->setError("unknown floating-point kind");
     return InvalidHandle;
   }
-  P->Types.push_back(type);
+  P->Types.push_back(Type);
   return makeHandle(ObjectKind::Type,
                     static_cast<uint32_t>(P->Types.size() - 1));
 }
 
-Handle Builder::pointerType(unsigned addressSpace) {
+Handle Builder::pointerType(unsigned AddressSpace) {
   P->Types.push_back(
-      llvm::PointerType::get(Module->getContext(), addressSpace));
+      llvm::PointerType::get(Module->getContext(), AddressSpace));
   return makeHandle(ObjectKind::Type,
                     static_cast<uint32_t>(P->Types.size() - 1));
 }
 
-Handle Builder::arrayType(Handle element, uint64_t count) {
-  llvm::Type *type = P->get(P->Types, element, ObjectKind::Type);
-  if (!type) {
+Handle Builder::arrayType(Handle Element, uint64_t Count) {
+  llvm::Type *Type = P->get(P->Types, Element, ObjectKind::Type);
+  if (!Type) {
     P->setError("invalid array element type handle");
     return InvalidHandle;
   }
-  P->Types.push_back(llvm::ArrayType::get(type, count));
+  P->Types.push_back(llvm::ArrayType::get(Type, Count));
   return makeHandle(ObjectKind::Type,
                     static_cast<uint32_t>(P->Types.size() - 1));
 }
 
-Handle Builder::vectorType(Handle element, uint64_t count, bool scalable) {
-  llvm::Type *type = P->get(P->Types, element, ObjectKind::Type);
-  if (!type) {
+Handle Builder::vectorType(Handle Element, uint64_t Count, bool Scalable) {
+  llvm::Type *Type = P->get(P->Types, Element, ObjectKind::Type);
+  if (!Type) {
     P->setError("invalid vector element type handle");
     return InvalidHandle;
   }
-  P->Types.push_back(scalable ? static_cast<llvm::Type *>(
-                                    llvm::ScalableVectorType::get(type, count))
+  P->Types.push_back(Scalable ? static_cast<llvm::Type *>(
+                                    llvm::ScalableVectorType::get(Type, Count))
                               : static_cast<llvm::Type *>(
-                                    llvm::FixedVectorType::get(type, count)));
+                                    llvm::FixedVectorType::get(Type, Count)));
   return makeHandle(ObjectKind::Type,
                     static_cast<uint32_t>(P->Types.size() - 1));
 }
 
-Handle Builder::structType(llvm::ArrayRef<Handle> fields, bool packed,
-                           llvm::StringRef name) {
-  llvm::SmallVector<llvm::Type *, 8> fieldTypes;
-  for (Handle field : fields) {
-    llvm::Type *type = P->get(P->Types, field, ObjectKind::Type);
-    if (!type) {
+Handle Builder::structType(llvm::ArrayRef<Handle> Fields, bool Packed,
+                           llvm::StringRef Name) {
+  llvm::SmallVector<llvm::Type *, 8> FieldTypes;
+  for (Handle Field : Fields) {
+    llvm::Type *Type = P->get(P->Types, Field, ObjectKind::Type);
+    if (!Type) {
       P->setError("invalid struct field type handle");
       return InvalidHandle;
     }
-    fieldTypes.push_back(type);
+    FieldTypes.push_back(Type);
   }
-  llvm::StructType *type =
-      name.empty()
-          ? llvm::StructType::get(Module->getContext(), fieldTypes, packed)
-          : llvm::StructType::create(Module->getContext(), name);
-  if (!name.empty())
-    type->setBody(fieldTypes, packed);
-  P->Types.push_back(type);
+  llvm::StructType *Type =
+      Name.empty()
+          ? llvm::StructType::get(Module->getContext(), FieldTypes, Packed)
+          : llvm::StructType::create(Module->getContext(), Name);
+  if (!Name.empty())
+    Type->setBody(FieldTypes, Packed);
+  P->Types.push_back(Type);
   return makeHandle(ObjectKind::Type,
                     static_cast<uint32_t>(P->Types.size() - 1));
 }
 
-Handle Builder::functionType(Handle result, llvm::ArrayRef<Handle> params,
-                             bool varArg) {
-  llvm::Type *returnType = P->get(P->Types, result, ObjectKind::Type);
-  if (!returnType) {
+Handle Builder::functionType(Handle Result, llvm::ArrayRef<Handle> Params,
+                             bool VarArg) {
+  llvm::Type *ReturnType = P->get(P->Types, Result, ObjectKind::Type);
+  if (!ReturnType) {
     P->setError("invalid function result type handle");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Type *, 8> parameterTypes;
-  for (Handle parameter : params) {
-    llvm::Type *type = P->get(P->Types, parameter, ObjectKind::Type);
-    if (!type) {
+  llvm::SmallVector<llvm::Type *, 8> ParameterTypes;
+  for (Handle Parameter : Params) {
+    llvm::Type *Type = P->get(P->Types, Parameter, ObjectKind::Type);
+    if (!Type) {
       P->setError("invalid function parameter type handle");
       return InvalidHandle;
     }
-    parameterTypes.push_back(type);
+    ParameterTypes.push_back(Type);
   }
   P->Types.push_back(
-      llvm::FunctionType::get(returnType, parameterTypes, varArg));
+      llvm::FunctionType::get(ReturnType, ParameterTypes, VarArg));
   return makeHandle(ObjectKind::Type,
                     static_cast<uint32_t>(P->Types.size() - 1));
 }
@@ -662,888 +666,888 @@ Handle Builder::x86AmxType() {
                     static_cast<uint32_t>(P->Types.size() - 1));
 }
 
-Handle Builder::byteType(unsigned bits) {
-  if (bits == 0 || bits > (1u << 23)) {
+Handle Builder::byteType(unsigned Bits) {
+  if (Bits == 0 || Bits > (1u << 23)) {
     P->setError("invalid byte bit width");
     return InvalidHandle;
   }
-  P->Types.push_back(llvm::Type::getByteNTy(Module->getContext(), bits));
+  P->Types.push_back(llvm::Type::getByteNTy(Module->getContext(), Bits));
   return makeHandle(ObjectKind::Type,
                     static_cast<uint32_t>(P->Types.size() - 1));
 }
 
-Handle Builder::targetExtType(llvm::StringRef name,
-                              llvm::ArrayRef<Handle> params,
-                              llvm::ArrayRef<uint32_t> integers) {
-  llvm::SmallVector<llvm::Type *, 4> parameterTypes;
-  for (Handle parameter : params) {
-    llvm::Type *type = P->get(P->Types, parameter, ObjectKind::Type);
-    if (!type) {
+Handle Builder::targetExtType(llvm::StringRef Name,
+                              llvm::ArrayRef<Handle> Params,
+                              llvm::ArrayRef<uint32_t> Integers) {
+  llvm::SmallVector<llvm::Type *, 4> ParameterTypes;
+  for (Handle Parameter : Params) {
+    llvm::Type *Type = P->get(P->Types, Parameter, ObjectKind::Type);
+    if (!Type) {
       P->setError("invalid target extension parameter type");
       return InvalidHandle;
     }
-    parameterTypes.push_back(type);
+    ParameterTypes.push_back(Type);
   }
-  auto targetExt = llvm::TargetExtType::getOrError(Module->getContext(), name,
-                                                   parameterTypes, integers);
-  if (!targetExt) {
-    P->setError(llvm::toString(targetExt.takeError()).c_str());
+  auto TargetExt = llvm::TargetExtType::getOrError(Module->getContext(), Name,
+                                                   ParameterTypes, Integers);
+  if (!TargetExt) {
+    P->setError(llvm::toString(TargetExt.takeError()).c_str());
     return InvalidHandle;
   }
-  P->Types.push_back(*targetExt);
+  P->Types.push_back(*TargetExt);
   return makeHandle(ObjectKind::Type,
                     static_cast<uint32_t>(P->Types.size() - 1));
 }
 
-Handle Builder::function(Handle type, llvm::StringRef name, unsigned linkage) {
-  auto *functionType = llvm::dyn_cast_or_null<llvm::FunctionType>(
-      P->get(P->Types, type, ObjectKind::Type));
-  if (!functionType) {
+Handle Builder::function(Handle Type, llvm::StringRef Name, unsigned Linkage) {
+  auto *FunctionType = llvm::dyn_cast_or_null<llvm::FunctionType>(
+      P->get(P->Types, Type, ObjectKind::Type));
+  if (!FunctionType) {
     P->setError("function handle requires a function type");
     return InvalidHandle;
   }
-  if (!validLinkage(linkage)) {
+  if (!validLinkage(Linkage)) {
     P->setError("invalid linkage");
     return InvalidHandle;
   }
-  auto *function = llvm::Function::Create(
-      functionType, static_cast<llvm::GlobalValue::LinkageTypes>(linkage), name,
+  auto *Function = llvm::Function::Create(
+      FunctionType, static_cast<llvm::GlobalValue::LinkageTypes>(Linkage), Name,
       Module.get());
-  P->Functions.push_back(function);
+  P->Functions.push_back(Function);
   return makeHandle(ObjectKind::Function,
                     static_cast<uint32_t>(P->Functions.size() - 1));
 }
 
-Handle Builder::functionInAddressSpace(Handle type, llvm::StringRef name,
-                                       unsigned linkage,
-                                       unsigned addressSpace) {
-  auto *functionType = llvm::dyn_cast_or_null<llvm::FunctionType>(
-      P->get(P->Types, type, ObjectKind::Type));
-  if (!functionType) {
+Handle Builder::functionInAddressSpace(Handle Type, llvm::StringRef Name,
+                                       unsigned Linkage,
+                                       unsigned AddressSpace) {
+  auto *FunctionType = llvm::dyn_cast_or_null<llvm::FunctionType>(
+      P->get(P->Types, Type, ObjectKind::Type));
+  if (!FunctionType) {
     P->setError("function handle requires a function type");
     return InvalidHandle;
   }
-  auto *function = llvm::Function::Create(
-      functionType, static_cast<llvm::GlobalValue::LinkageTypes>(linkage),
-      addressSpace, name, Module.get());
-  P->Functions.push_back(function);
+  auto *Function = llvm::Function::Create(
+      FunctionType, static_cast<llvm::GlobalValue::LinkageTypes>(Linkage),
+      AddressSpace, Name, Module.get());
+  P->Functions.push_back(Function);
   return makeHandle(ObjectKind::Function,
                     static_cast<uint32_t>(P->Functions.size() - 1));
 }
 
-Handle Builder::global(Handle type, llvm::StringRef name, bool isConstant) {
-  llvm::Type *valueType = P->get(P->Types, type, ObjectKind::Type);
-  if (!valueType) {
+Handle Builder::global(Handle Type, llvm::StringRef Name, bool IsConstant) {
+  llvm::Type *ValueType = P->get(P->Types, Type, ObjectKind::Type);
+  if (!ValueType) {
     P->setError("invalid global type handle");
     return InvalidHandle;
   }
-  auto *global = new llvm::GlobalVariable(*Module, valueType, isConstant,
+  auto *Global = new llvm::GlobalVariable(*Module, ValueType, IsConstant,
                                           llvm::GlobalValue::ExternalLinkage,
-                                          nullptr, name);
-  P->Globals.push_back(global);
+                                          nullptr, Name);
+  P->Globals.push_back(Global);
   return makeHandle(ObjectKind::Global,
                     static_cast<uint32_t>(P->Globals.size() - 1));
 }
 
-Handle Builder::globalInAddressSpace(Handle type, llvm::StringRef name,
-                                     bool isConstant, unsigned addressSpace) {
-  llvm::Type *valueType = P->get(P->Types, type, ObjectKind::Type);
-  if (!valueType) {
+Handle Builder::globalInAddressSpace(Handle Type, llvm::StringRef Name,
+                                     bool IsConstant, unsigned AddressSpace) {
+  llvm::Type *ValueType = P->get(P->Types, Type, ObjectKind::Type);
+  if (!ValueType) {
     P->setError("invalid global type handle");
     return InvalidHandle;
   }
-  auto *global = new llvm::GlobalVariable(
-      *Module, valueType, isConstant, llvm::GlobalValue::ExternalLinkage,
-      nullptr, name, nullptr, llvm::GlobalValue::NotThreadLocal, addressSpace);
-  P->Globals.push_back(global);
+  auto *Global = new llvm::GlobalVariable(
+      *Module, ValueType, IsConstant, llvm::GlobalValue::ExternalLinkage,
+      nullptr, Name, nullptr, llvm::GlobalValue::NotThreadLocal, AddressSpace);
+  P->Globals.push_back(Global);
   return makeHandle(ObjectKind::Global,
                     static_cast<uint32_t>(P->Globals.size() - 1));
 }
 
-Handle Builder::alias(Handle type, llvm::StringRef name, Handle aliasee,
-                      unsigned linkage) {
-  llvm::Type *aliasType = P->get(P->Types, type, ObjectKind::Type);
-  llvm::Constant *target =
-      llvm::dyn_cast_or_null<llvm::Constant>(P->value(aliasee));
-  if (!aliasType || !target) {
+Handle Builder::alias(Handle Type, llvm::StringRef Name, Handle Aliasee,
+                      unsigned Linkage) {
+  llvm::Type *AliasType = P->get(P->Types, Type, ObjectKind::Type);
+  llvm::Constant *Target =
+      llvm::dyn_cast_or_null<llvm::Constant>(P->value(Aliasee));
+  if (!AliasType || !Target) {
     P->setError("alias requires a type and a constant aliasee");
     return InvalidHandle;
   }
-  llvm::GlobalAlias *alias = llvm::GlobalAlias::create(
-      aliasType, 0, static_cast<llvm::GlobalValue::LinkageTypes>(linkage), name,
-      target, Module.get());
-  return P->addValue(alias);
+  llvm::GlobalAlias *Alias = llvm::GlobalAlias::create(
+      AliasType, 0, static_cast<llvm::GlobalValue::LinkageTypes>(Linkage), Name,
+      Target, Module.get());
+  return P->addValue(Alias);
 }
 
-Handle Builder::ifunc(Handle type, llvm::StringRef name, Handle resolver,
-                      unsigned linkage) {
-  llvm::Type *ifuncType = P->get(P->Types, type, ObjectKind::Type);
-  llvm::Constant *target =
-      llvm::dyn_cast_or_null<llvm::Constant>(P->value(resolver));
-  if (!ifuncType || !target) {
+Handle Builder::ifunc(Handle Type, llvm::StringRef Name, Handle Resolver,
+                      unsigned Linkage) {
+  llvm::Type *IfuncType = P->get(P->Types, Type, ObjectKind::Type);
+  llvm::Constant *Target =
+      llvm::dyn_cast_or_null<llvm::Constant>(P->value(Resolver));
+  if (!IfuncType || !Target) {
     P->setError("ifunc requires a type and a constant resolver");
     return InvalidHandle;
   }
-  llvm::GlobalIFunc *ifunc = llvm::GlobalIFunc::create(
-      ifuncType, 0, static_cast<llvm::GlobalValue::LinkageTypes>(linkage), name,
-      target, Module.get());
-  return P->addValue(ifunc);
+  llvm::GlobalIFunc *Ifunc = llvm::GlobalIFunc::create(
+      IfuncType, 0, static_cast<llvm::GlobalValue::LinkageTypes>(Linkage), Name,
+      Target, Module.get());
+  return P->addValue(Ifunc);
 }
 
-bool Builder::setFunctionLinkage(Handle functionHandle, unsigned linkage) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::setFunctionLinkage(Handle FunctionHandle, unsigned Linkage) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  if (!validLinkage(linkage)) {
+  if (!validLinkage(Linkage)) {
     P->setError("invalid linkage");
     return false;
   }
-  function->setLinkage(static_cast<llvm::GlobalValue::LinkageTypes>(linkage));
+  Function->setLinkage(static_cast<llvm::GlobalValue::LinkageTypes>(Linkage));
   return true;
 }
 
-bool Builder::setFunctionVisibility(Handle functionHandle,
-                                    unsigned visibility) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::setFunctionVisibility(Handle FunctionHandle,
+                                    unsigned Visibility) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  if (!validVisibility(visibility)) {
+  if (!validVisibility(Visibility)) {
     P->setError("invalid visibility");
     return false;
   }
-  function->setVisibility(
-      static_cast<llvm::GlobalValue::VisibilityTypes>(visibility));
+  Function->setVisibility(
+      static_cast<llvm::GlobalValue::VisibilityTypes>(Visibility));
   return true;
 }
 
-bool Builder::setFunctionCallingConv(Handle functionHandle,
-                                     unsigned convention) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::setFunctionCallingConv(Handle FunctionHandle,
+                                     unsigned Convention) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  function->setCallingConv(static_cast<llvm::CallingConv::ID>(convention));
+  Function->setCallingConv(static_cast<llvm::CallingConv::ID>(Convention));
   return true;
 }
 
-bool Builder::setFunctionDSOLocal(Handle functionHandle, bool dsoLocal) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::setFunctionDSOLocal(Handle FunctionHandle, bool DsoLocal) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  function->setDSOLocal(dsoLocal);
+  Function->setDSOLocal(DsoLocal);
   return true;
 }
 
-bool Builder::setFunctionUnnamedAddr(Handle functionHandle, unsigned kind) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::setFunctionUnnamedAddr(Handle FunctionHandle, unsigned Kind) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  if (!validUnnamedAddr(kind)) {
+  if (!validUnnamedAddr(Kind)) {
     P->setError("invalid unnamed address kind");
     return false;
   }
-  function->setUnnamedAddr(static_cast<llvm::GlobalValue::UnnamedAddr>(kind));
+  Function->setUnnamedAddr(static_cast<llvm::GlobalValue::UnnamedAddr>(Kind));
   return true;
 }
 
-bool Builder::setFunctionSection(Handle functionHandle,
-                                 llvm::StringRef section) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::setFunctionSection(Handle FunctionHandle,
+                                 llvm::StringRef Section) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  function->setSection(section);
+  Function->setSection(Section);
   return true;
 }
 
-bool Builder::setFunctionComdat(Handle functionHandle, llvm::StringRef name) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::setFunctionComdat(Handle FunctionHandle, llvm::StringRef Name) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  if (name.empty()) {
-    function->setComdat(nullptr);
+  if (Name.empty()) {
+    Function->setComdat(nullptr);
     return true;
   }
-  function->setComdat(Module->getOrInsertComdat(name));
+  Function->setComdat(Module->getOrInsertComdat(Name));
   return true;
 }
 
-bool Builder::setFunctionPartition(Handle functionHandle,
-                                   llvm::StringRef partition) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::setFunctionPartition(Handle FunctionHandle,
+                                   llvm::StringRef Partition) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  function->setPartition(partition);
+  Function->setPartition(Partition);
   return true;
 }
 
-bool Builder::setFunctionDLLStorage(Handle functionHandle, unsigned storage) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::setFunctionDLLStorage(Handle FunctionHandle, unsigned Storage) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  if (!validDLLStorage(storage)) {
+  if (!validDLLStorage(Storage)) {
     P->setError("invalid DLL storage class");
     return false;
   }
-  function->setDLLStorageClass(
-      static_cast<llvm::GlobalValue::DLLStorageClassTypes>(storage));
+  Function->setDLLStorageClass(
+      static_cast<llvm::GlobalValue::DLLStorageClassTypes>(Storage));
   return true;
 }
 
-bool Builder::setFunctionPersonality(Handle functionHandle,
-                                     Handle personality) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  auto *value = llvm::dyn_cast_or_null<llvm::Constant>(P->value(personality));
-  if (!function || !value) {
+bool Builder::setFunctionPersonality(Handle FunctionHandle,
+                                     Handle Personality) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  auto *Value = llvm::dyn_cast_or_null<llvm::Constant>(P->value(Personality));
+  if (!Function || !Value) {
     P->setError("personality requires a function and a constant");
     return false;
   }
-  function->setPersonalityFn(value);
+  Function->setPersonalityFn(Value);
   return true;
 }
 
-bool Builder::setFunctionGC(Handle functionHandle, llvm::StringRef gc) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::setFunctionGC(Handle FunctionHandle, llvm::StringRef Gc) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  function->setGC(gc.str());
+  Function->setGC(Gc.str());
   return true;
 }
 
-bool Builder::setFunctionPrefixData(Handle functionHandle, Handle data) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  auto *value = llvm::dyn_cast_or_null<llvm::Constant>(P->value(data));
-  if (!function || !value) {
+bool Builder::setFunctionPrefixData(Handle FunctionHandle, Handle Data) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  auto *Value = llvm::dyn_cast_or_null<llvm::Constant>(P->value(Data));
+  if (!Function || !Value) {
     P->setError("prefix data requires a function and a constant");
     return false;
   }
-  function->setPrefixData(value);
+  Function->setPrefixData(Value);
   return true;
 }
 
-bool Builder::setFunctionPrologueData(Handle functionHandle, Handle data) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  auto *value = llvm::dyn_cast_or_null<llvm::Constant>(P->value(data));
-  if (!function || !value) {
+bool Builder::setFunctionPrologueData(Handle FunctionHandle, Handle Data) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  auto *Value = llvm::dyn_cast_or_null<llvm::Constant>(P->value(Data));
+  if (!Function || !Value) {
     P->setError("prologue data requires a function and a constant");
     return false;
   }
-  function->setPrologueData(value);
+  Function->setPrologueData(Value);
   return true;
 }
 
-bool Builder::setFunctionAlignment(Handle functionHandle, uint64_t alignment) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::setFunctionAlignment(Handle FunctionHandle, uint64_t Alignment) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  function->setAlignment(llvm::Align(alignment ? alignment : 1));
+  Function->setAlignment(llvm::Align(Alignment ? Alignment : 1));
   return true;
 }
 
-bool Builder::setFunctionPreferredAlignment(Handle functionHandle,
-                                            uint64_t alignment) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::setFunctionPreferredAlignment(Handle FunctionHandle,
+                                            uint64_t Alignment) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  function->setPreferredAlignment(llvm::MaybeAlign(alignment));
+  Function->setPreferredAlignment(llvm::MaybeAlign(Alignment));
   return true;
 }
 
-bool Builder::setFunctionTargetCPU(Handle functionHandle, llvm::StringRef cpu) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::setFunctionTargetCPU(Handle FunctionHandle, llvm::StringRef Cpu) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  function->addFnAttr("target-cpu", cpu);
+  Function->addFnAttr("target-cpu", Cpu);
   return true;
 }
 
-bool Builder::setFunctionTargetFeatures(Handle functionHandle,
-                                        llvm::StringRef features) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::setFunctionTargetFeatures(Handle FunctionHandle,
+                                        llvm::StringRef Features) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  function->addFnAttr("target-features", features);
+  Function->addFnAttr("target-features", Features);
   return true;
 }
 
-bool Builder::setFunctionTuneCPU(Handle functionHandle, llvm::StringRef cpu) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::setFunctionTuneCPU(Handle FunctionHandle, llvm::StringRef Cpu) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  function->addFnAttr("tune-cpu", cpu);
+  Function->addFnAttr("tune-cpu", Cpu);
   return true;
 }
 
-bool Builder::setGlobalPartition(Handle globalHandle,
-                                 llvm::StringRef partition) {
-  llvm::GlobalVariable *global =
-      P->get(P->Globals, globalHandle, ObjectKind::Global);
-  if (!global) {
+bool Builder::setGlobalPartition(Handle GlobalHandle,
+                                 llvm::StringRef Partition) {
+  llvm::GlobalVariable *Global =
+      P->get(P->Globals, GlobalHandle, ObjectKind::Global);
+  if (!Global) {
     P->setError("invalid global handle");
     return false;
   }
-  global->setPartition(partition);
+  Global->setPartition(Partition);
   return true;
 }
 
-bool Builder::setGlobalDLLStorage(Handle globalHandle, unsigned storage) {
-  llvm::GlobalVariable *global =
-      P->get(P->Globals, globalHandle, ObjectKind::Global);
-  if (!global) {
+bool Builder::setGlobalDLLStorage(Handle GlobalHandle, unsigned Storage) {
+  llvm::GlobalVariable *Global =
+      P->get(P->Globals, GlobalHandle, ObjectKind::Global);
+  if (!Global) {
     P->setError("invalid global handle");
     return false;
   }
-  if (!validDLLStorage(storage)) {
+  if (!validDLLStorage(Storage)) {
     P->setError("invalid DLL storage class");
     return false;
   }
-  global->setDLLStorageClass(
-      static_cast<llvm::GlobalValue::DLLStorageClassTypes>(storage));
+  Global->setDLLStorageClass(
+      static_cast<llvm::GlobalValue::DLLStorageClassTypes>(Storage));
   return true;
 }
 
-static llvm::GlobalValue *aliasValue(llvm::Value *value) {
-  if (llvm::isa_and_nonnull<llvm::GlobalAlias>(value) ||
-      llvm::isa_and_nonnull<llvm::GlobalIFunc>(value))
-    return llvm::cast<llvm::GlobalValue>(value);
+static llvm::GlobalValue *aliasValue(llvm::Value *Value) {
+  if (llvm::isa_and_nonnull<llvm::GlobalAlias>(Value) ||
+      llvm::isa_and_nonnull<llvm::GlobalIFunc>(Value))
+    return llvm::cast<llvm::GlobalValue>(Value);
   return nullptr;
 }
 
-bool Builder::setAliasLinkage(Handle aliasHandle, unsigned linkage) {
-  llvm::GlobalValue *alias = aliasValue(P->value(aliasHandle));
-  if (!alias) {
+bool Builder::setAliasLinkage(Handle AliasHandle, unsigned Linkage) {
+  llvm::GlobalValue *Alias = aliasValue(P->value(AliasHandle));
+  if (!Alias) {
     P->setError("invalid alias handle");
     return false;
   }
-  alias->setLinkage(static_cast<llvm::GlobalValue::LinkageTypes>(linkage));
+  Alias->setLinkage(static_cast<llvm::GlobalValue::LinkageTypes>(Linkage));
   return true;
 }
 
-bool Builder::setAliasVisibility(Handle aliasHandle, unsigned visibility) {
-  llvm::GlobalValue *alias = aliasValue(P->value(aliasHandle));
-  if (!alias) {
+bool Builder::setAliasVisibility(Handle AliasHandle, unsigned Visibility) {
+  llvm::GlobalValue *Alias = aliasValue(P->value(AliasHandle));
+  if (!Alias) {
     P->setError("invalid alias handle");
     return false;
   }
-  alias->setVisibility(
-      static_cast<llvm::GlobalValue::VisibilityTypes>(visibility));
+  Alias->setVisibility(
+      static_cast<llvm::GlobalValue::VisibilityTypes>(Visibility));
   return true;
 }
 
-bool Builder::setAliasDSOLocal(Handle aliasHandle, bool dsoLocal) {
-  llvm::GlobalValue *alias = aliasValue(P->value(aliasHandle));
-  if (!alias) {
+bool Builder::setAliasDSOLocal(Handle AliasHandle, bool DsoLocal) {
+  llvm::GlobalValue *Alias = aliasValue(P->value(AliasHandle));
+  if (!Alias) {
     P->setError("invalid alias handle");
     return false;
   }
-  alias->setDSOLocal(dsoLocal);
+  Alias->setDSOLocal(DsoLocal);
   return true;
 }
 
-bool Builder::setAliasUnnamedAddr(Handle aliasHandle, unsigned kind) {
-  llvm::GlobalValue *alias = aliasValue(P->value(aliasHandle));
-  if (!alias) {
+bool Builder::setAliasUnnamedAddr(Handle AliasHandle, unsigned Kind) {
+  llvm::GlobalValue *Alias = aliasValue(P->value(AliasHandle));
+  if (!Alias) {
     P->setError("invalid alias handle");
     return false;
   }
-  if (!validUnnamedAddr(kind)) {
+  if (!validUnnamedAddr(Kind)) {
     P->setError("invalid unnamed address kind");
     return false;
   }
-  alias->setUnnamedAddr(static_cast<llvm::GlobalValue::UnnamedAddr>(kind));
+  Alias->setUnnamedAddr(static_cast<llvm::GlobalValue::UnnamedAddr>(Kind));
   return true;
 }
 
-bool Builder::setAliasPartition(Handle aliasHandle, llvm::StringRef partition) {
-  llvm::GlobalValue *alias = aliasValue(P->value(aliasHandle));
-  if (!alias) {
+bool Builder::setAliasPartition(Handle AliasHandle, llvm::StringRef Partition) {
+  llvm::GlobalValue *Alias = aliasValue(P->value(AliasHandle));
+  if (!Alias) {
     P->setError("invalid alias handle");
     return false;
   }
-  alias->setPartition(partition);
+  Alias->setPartition(Partition);
   return true;
 }
 
-bool Builder::setAliasThreadLocal(Handle aliasHandle, bool threadLocal,
-                                  unsigned model) {
-  llvm::GlobalValue *alias = aliasValue(P->value(aliasHandle));
-  if (!alias) {
+bool Builder::setAliasThreadLocal(Handle AliasHandle, bool ThreadLocal,
+                                  unsigned Model) {
+  llvm::GlobalValue *Alias = aliasValue(P->value(AliasHandle));
+  if (!Alias) {
     P->setError("invalid alias handle");
     return false;
   }
-  alias->setThreadLocal(threadLocal);
-  if (threadLocal)
-    alias->setThreadLocalMode(
-        static_cast<llvm::GlobalValue::ThreadLocalMode>(model));
+  Alias->setThreadLocal(ThreadLocal);
+  if (ThreadLocal)
+    Alias->setThreadLocalMode(
+        static_cast<llvm::GlobalValue::ThreadLocalMode>(Model));
   return true;
 }
 
-bool Builder::setGlobalLinkage(Handle globalHandle, unsigned linkage) {
-  llvm::GlobalVariable *global =
-      P->get(P->Globals, globalHandle, ObjectKind::Global);
-  if (!global) {
+bool Builder::setGlobalLinkage(Handle GlobalHandle, unsigned Linkage) {
+  llvm::GlobalVariable *Global =
+      P->get(P->Globals, GlobalHandle, ObjectKind::Global);
+  if (!Global) {
     P->setError("invalid global handle");
     return false;
   }
-  if (!validLinkage(linkage)) {
+  if (!validLinkage(Linkage)) {
     P->setError("invalid linkage");
     return false;
   }
-  global->setLinkage(static_cast<llvm::GlobalValue::LinkageTypes>(linkage));
+  Global->setLinkage(static_cast<llvm::GlobalValue::LinkageTypes>(Linkage));
   return true;
 }
 
-bool Builder::setGlobalVisibility(Handle globalHandle, unsigned visibility) {
-  llvm::GlobalVariable *global =
-      P->get(P->Globals, globalHandle, ObjectKind::Global);
-  if (!global) {
+bool Builder::setGlobalVisibility(Handle GlobalHandle, unsigned Visibility) {
+  llvm::GlobalVariable *Global =
+      P->get(P->Globals, GlobalHandle, ObjectKind::Global);
+  if (!Global) {
     P->setError("invalid global handle");
     return false;
   }
-  if (!validVisibility(visibility)) {
+  if (!validVisibility(Visibility)) {
     P->setError("invalid visibility");
     return false;
   }
-  global->setVisibility(
-      static_cast<llvm::GlobalValue::VisibilityTypes>(visibility));
+  Global->setVisibility(
+      static_cast<llvm::GlobalValue::VisibilityTypes>(Visibility));
   return true;
 }
 
-bool Builder::setGlobalThreadLocal(Handle globalHandle, bool threadLocal,
-                                   unsigned model) {
-  llvm::GlobalVariable *global =
-      P->get(P->Globals, globalHandle, ObjectKind::Global);
-  if (!global) {
+bool Builder::setGlobalThreadLocal(Handle GlobalHandle, bool ThreadLocal,
+                                   unsigned Model) {
+  llvm::GlobalVariable *Global =
+      P->get(P->Globals, GlobalHandle, ObjectKind::Global);
+  if (!Global) {
     P->setError("invalid global handle");
     return false;
   }
-  global->setThreadLocalMode(
-      threadLocal ? static_cast<llvm::GlobalValue::ThreadLocalMode>(model + 1)
+  Global->setThreadLocalMode(
+      ThreadLocal ? static_cast<llvm::GlobalValue::ThreadLocalMode>(Model + 1)
                   : llvm::GlobalValue::NotThreadLocal);
   return true;
 }
 
-bool Builder::setGlobalDSOLocal(Handle globalHandle, bool dsoLocal) {
-  llvm::GlobalVariable *global =
-      P->get(P->Globals, globalHandle, ObjectKind::Global);
-  if (!global) {
+bool Builder::setGlobalDSOLocal(Handle GlobalHandle, bool DsoLocal) {
+  llvm::GlobalVariable *Global =
+      P->get(P->Globals, GlobalHandle, ObjectKind::Global);
+  if (!Global) {
     P->setError("invalid global handle");
     return false;
   }
-  global->setDSOLocal(dsoLocal);
+  Global->setDSOLocal(DsoLocal);
   return true;
 }
 
-bool Builder::setGlobalUnnamedAddr(Handle globalHandle, unsigned kind) {
-  llvm::GlobalVariable *global =
-      P->get(P->Globals, globalHandle, ObjectKind::Global);
-  if (!global) {
+bool Builder::setGlobalUnnamedAddr(Handle GlobalHandle, unsigned Kind) {
+  llvm::GlobalVariable *Global =
+      P->get(P->Globals, GlobalHandle, ObjectKind::Global);
+  if (!Global) {
     P->setError("invalid global handle");
     return false;
   }
-  if (!validUnnamedAddr(kind)) {
+  if (!validUnnamedAddr(Kind)) {
     P->setError("invalid unnamed address kind");
     return false;
   }
-  global->setUnnamedAddr(static_cast<llvm::GlobalValue::UnnamedAddr>(kind));
+  Global->setUnnamedAddr(static_cast<llvm::GlobalValue::UnnamedAddr>(Kind));
   return true;
 }
 
-bool Builder::setGlobalSection(Handle globalHandle, llvm::StringRef section) {
-  llvm::GlobalVariable *global =
-      P->get(P->Globals, globalHandle, ObjectKind::Global);
-  if (!global) {
+bool Builder::setGlobalSection(Handle GlobalHandle, llvm::StringRef Section) {
+  llvm::GlobalVariable *Global =
+      P->get(P->Globals, GlobalHandle, ObjectKind::Global);
+  if (!Global) {
     P->setError("invalid global handle");
     return false;
   }
-  global->setSection(section);
+  Global->setSection(Section);
   return true;
 }
 
-bool Builder::setGlobalComdat(Handle globalHandle, llvm::StringRef name) {
-  llvm::GlobalVariable *global =
-      P->get(P->Globals, globalHandle, ObjectKind::Global);
-  if (!global) {
+bool Builder::setGlobalComdat(Handle GlobalHandle, llvm::StringRef Name) {
+  llvm::GlobalVariable *Global =
+      P->get(P->Globals, GlobalHandle, ObjectKind::Global);
+  if (!Global) {
     P->setError("invalid global handle");
     return false;
   }
-  if (name.empty()) {
-    global->setComdat(nullptr);
+  if (Name.empty()) {
+    Global->setComdat(nullptr);
     return true;
   }
-  global->setComdat(Module->getOrInsertComdat(name));
+  Global->setComdat(Module->getOrInsertComdat(Name));
   return true;
 }
 
-bool Builder::setGlobalAlignment(Handle globalHandle, uint64_t alignment) {
-  llvm::GlobalVariable *global =
-      P->get(P->Globals, globalHandle, ObjectKind::Global);
-  if (!global) {
+bool Builder::setGlobalAlignment(Handle GlobalHandle, uint64_t Alignment) {
+  llvm::GlobalVariable *Global =
+      P->get(P->Globals, GlobalHandle, ObjectKind::Global);
+  if (!Global) {
     P->setError("invalid global handle");
     return false;
   }
-  if (alignment != 0 && !llvm::isPowerOf2_64(alignment)) {
+  if (Alignment != 0 && !llvm::isPowerOf2_64(Alignment)) {
     P->setError("global alignment must be a power of two");
     return false;
   }
-  global->setAlignment(alignment ? llvm::Align(alignment) : llvm::Align());
+  Global->setAlignment(Alignment ? llvm::Align(Alignment) : llvm::Align());
   return true;
 }
 
-bool Builder::setGlobalExternallyInitialized(Handle globalHandle, bool value) {
-  llvm::GlobalVariable *global =
-      P->get(P->Globals, globalHandle, ObjectKind::Global);
-  if (!global) {
+bool Builder::setGlobalExternallyInitialized(Handle GlobalHandle, bool Value) {
+  llvm::GlobalVariable *Global =
+      P->get(P->Globals, GlobalHandle, ObjectKind::Global);
+  if (!Global) {
     P->setError("invalid global handle");
     return false;
   }
-  global->setExternallyInitialized(value);
+  Global->setExternallyInitialized(Value);
   return true;
 }
 
-bool Builder::setGlobalInitializer(Handle globalHandle, Handle valueHandle) {
-  llvm::GlobalVariable *global =
-      P->get(P->Globals, globalHandle, ObjectKind::Global);
-  llvm::Constant *value =
-      llvm::dyn_cast_or_null<llvm::Constant>(P->value(valueHandle));
-  if (!global || !value) {
+bool Builder::setGlobalInitializer(Handle GlobalHandle, Handle ValueHandle) {
+  llvm::GlobalVariable *Global =
+      P->get(P->Globals, GlobalHandle, ObjectKind::Global);
+  llvm::Constant *Value =
+      llvm::dyn_cast_or_null<llvm::Constant>(P->value(ValueHandle));
+  if (!Global || !Value) {
     P->setError("setGlobalInitializer requires a constant value");
     return false;
   }
-  if (value->getType() != global->getValueType()) {
+  if (Value->getType() != Global->getValueType()) {
     P->setError("global initializer type mismatch");
     return false;
   }
-  global->setInitializer(value);
+  Global->setInitializer(Value);
   return true;
 }
 
-Handle Builder::block(Handle functionHandle, llvm::StringRef name) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+Handle Builder::block(Handle FunctionHandle, llvm::StringRef Name) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return InvalidHandle;
   }
-  llvm::BasicBlock *block =
-      llvm::BasicBlock::Create(Module->getContext(), name, function);
-  P->Blocks.push_back(block);
+  llvm::BasicBlock *Block =
+      llvm::BasicBlock::Create(Module->getContext(), Name, Function);
+  P->Blocks.push_back(Block);
   return makeHandle(ObjectKind::Block,
                     static_cast<uint32_t>(P->Blocks.size() - 1));
 }
 
-Handle Builder::parameter(Handle blockHandle, Handle type,
-                          llvm::StringRef name) {
-  llvm::BasicBlock *block = P->get(P->Blocks, blockHandle, ObjectKind::Block);
-  if (!block) {
+Handle Builder::parameter(Handle BlockHandle, Handle Type,
+                          llvm::StringRef Name) {
+  llvm::BasicBlock *Block = P->get(P->Blocks, BlockHandle, ObjectKind::Block);
+  if (!Block) {
     P->setError("invalid block handle");
     return InvalidHandle;
   }
-  if (!P->get(P->Types, type, ObjectKind::Type)) {
+  if (!P->get(P->Types, Type, ObjectKind::Type)) {
     P->setError("invalid parameter type handle");
     return InvalidHandle;
   }
-  llvm::Function *function = block->getParent();
-  unsigned &index = P->ParameterCounts[function];
-  if (index >= function->arg_size()) {
+  llvm::Function *Function = Block->getParent();
+  unsigned &Index = P->ParameterCounts[Function];
+  if (Index >= Function->arg_size()) {
     P->setError("function has no remaining parameter slots");
     return InvalidHandle;
   }
-  llvm::Argument *argument = function->getArg(index++);
-  if (!name.empty())
-    argument->setName(name);
-  return P->addValue(argument);
+  llvm::Argument *Argument = Function->getArg(Index++);
+  if (!Name.empty())
+    Argument->setName(Name);
+  return P->addValue(Argument);
 }
 
-Handle Builder::attributeEnum(llvm::StringRef name) {
-  llvm::Attribute attribute = llvm::Attribute::get(Module->getContext(), name);
-  P->Attributes.push_back(attribute);
+Handle Builder::attributeEnum(llvm::StringRef Name) {
+  llvm::Attribute Attribute = llvm::Attribute::get(Module->getContext(), Name);
+  P->Attributes.push_back(Attribute);
   return makeHandle(ObjectKind::Attribute,
                     static_cast<uint32_t>(P->Attributes.size() - 1));
 }
 
-bool Builder::addFunctionAttribute(Handle functionHandle, Handle attribute) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function ||
-      kindOf(attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
-      slotOf(attribute) >= P->Attributes.size()) {
+bool Builder::addFunctionAttribute(Handle FunctionHandle, Handle Attribute) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function ||
+      kindOf(Attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
+      slotOf(Attribute) >= P->Attributes.size()) {
     P->setError("invalid function attribute handle");
     return false;
   }
-  function->addFnAttr(P->Attributes[slotOf(attribute)]);
+  Function->addFnAttr(P->Attributes[slotOf(Attribute)]);
   return true;
 }
 
-bool Builder::addReturnAttribute(Handle functionHandle, Handle attribute) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function ||
-      kindOf(attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
-      slotOf(attribute) >= P->Attributes.size()) {
+bool Builder::addReturnAttribute(Handle FunctionHandle, Handle Attribute) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function ||
+      kindOf(Attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
+      slotOf(Attribute) >= P->Attributes.size()) {
     P->setError("invalid return attribute handle");
     return false;
   }
-  function->addRetAttr(P->Attributes[slotOf(attribute)]);
+  Function->addRetAttr(P->Attributes[slotOf(Attribute)]);
   return true;
 }
 
-bool Builder::addParameterAttribute(Handle functionHandle, unsigned index,
-                                    Handle attribute) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function || index >= function->arg_size() ||
-      kindOf(attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
-      slotOf(attribute) >= P->Attributes.size()) {
+bool Builder::addParameterAttribute(Handle FunctionHandle, unsigned Index,
+                                    Handle Attribute) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function || Index >= Function->arg_size() ||
+      kindOf(Attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
+      slotOf(Attribute) >= P->Attributes.size()) {
     P->setError("invalid parameter attribute handle");
     return false;
   }
-  function->addParamAttr(index, P->Attributes[slotOf(attribute)]);
+  Function->addParamAttr(Index, P->Attributes[slotOf(Attribute)]);
   return true;
 }
 
-bool Builder::addGlobalAttribute(Handle globalHandle, Handle attribute) {
-  llvm::GlobalVariable *global =
-      P->get(P->Globals, globalHandle, ObjectKind::Global);
-  if (!global ||
-      kindOf(attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
-      slotOf(attribute) >= P->Attributes.size()) {
+bool Builder::addGlobalAttribute(Handle GlobalHandle, Handle Attribute) {
+  llvm::GlobalVariable *Global =
+      P->get(P->Globals, GlobalHandle, ObjectKind::Global);
+  if (!Global ||
+      kindOf(Attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
+      slotOf(Attribute) >= P->Attributes.size()) {
     P->setError("invalid global attribute handle");
     return false;
   }
-  llvm::AttrBuilder builder(Module->getContext());
-  builder.addAttribute(P->Attributes[slotOf(attribute)]);
-  global->addAttributes(builder);
+  llvm::AttrBuilder Builder(Module->getContext());
+  Builder.addAttribute(P->Attributes[slotOf(Attribute)]);
+  Global->addAttributes(Builder);
   return true;
 }
 
-Handle Builder::constantString(Handle type, llvm::StringRef value) {
-  llvm::Type *constantType = P->get(P->Types, type, ObjectKind::Type);
-  if (!constantType) {
+Handle Builder::constantString(Handle Type, llvm::StringRef Value) {
+  llvm::Type *ConstantType = P->get(P->Types, Type, ObjectKind::Type);
+  if (!ConstantType) {
     P->setError("invalid constant type handle");
     return InvalidHandle;
   }
-  llvm::Constant *constant = nullptr;
-  if (auto *arrayType = llvm::dyn_cast<llvm::ArrayType>(constantType)) {
-    if (arrayType->getElementType()->isIntegerTy(8)) {
-      constant = llvm::ConstantDataArray::getString(
-          Module->getContext(), value,
-          arrayType->getNumElements() != value.size());
-      if (constant->getType() != arrayType) {
-        llvm::SmallVector<llvm::Constant *, 16> elements;
-        for (char c : value)
-          elements.push_back(llvm::ConstantInt::get(
+  llvm::Constant *Constant = nullptr;
+  if (auto *ArrayType = llvm::dyn_cast<llvm::ArrayType>(ConstantType)) {
+    if (ArrayType->getElementType()->isIntegerTy(8)) {
+      Constant = llvm::ConstantDataArray::getString(
+          Module->getContext(), Value,
+          ArrayType->getNumElements() != Value.size());
+      if (Constant->getType() != ArrayType) {
+        llvm::SmallVector<llvm::Constant *, 16> Elements;
+        for (char C : Value)
+          Elements.push_back(llvm::ConstantInt::get(
               llvm::Type::getInt8Ty(Module->getContext()),
-              static_cast<unsigned char>(c)));
-        while (elements.size() < arrayType->getNumElements())
-          elements.push_back(llvm::ConstantInt::get(
+              static_cast<unsigned char>(C)));
+        while (Elements.size() < ArrayType->getNumElements())
+          Elements.push_back(llvm::ConstantInt::get(
               llvm::Type::getInt8Ty(Module->getContext()), 0));
-        constant = llvm::ConstantArray::get(arrayType, elements);
+        Constant = llvm::ConstantArray::get(ArrayType, Elements);
       }
     }
   }
-  if (!constant) {
+  if (!Constant) {
     P->setError("constantString requires an array of i8");
     return InvalidHandle;
   }
-  return P->addValue(constant);
+  return P->addValue(Constant);
 }
 
-Handle Builder::constantArray(Handle type, llvm::ArrayRef<Handle> elements) {
-  auto *arrayType = llvm::dyn_cast_or_null<llvm::ArrayType>(
-      P->get(P->Types, type, ObjectKind::Type));
-  if (!arrayType) {
+Handle Builder::constantArray(Handle Type, llvm::ArrayRef<Handle> Elements) {
+  auto *ArrayType = llvm::dyn_cast_or_null<llvm::ArrayType>(
+      P->get(P->Types, Type, ObjectKind::Type));
+  if (!ArrayType) {
     P->setError("constantArray requires an array type");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Constant *, 8> values;
-  for (Handle element : elements) {
-    auto *constant = llvm::dyn_cast_or_null<llvm::Constant>(P->value(element));
-    if (!constant) {
+  llvm::SmallVector<llvm::Constant *, 8> Values;
+  for (Handle Element : Elements) {
+    auto *Constant = llvm::dyn_cast_or_null<llvm::Constant>(P->value(Element));
+    if (!Constant) {
       P->setError("array elements must be constants");
       return InvalidHandle;
     }
-    values.push_back(constant);
+    Values.push_back(Constant);
   }
-  return P->addValue(llvm::ConstantArray::get(arrayType, values));
+  return P->addValue(llvm::ConstantArray::get(ArrayType, Values));
 }
 
-Handle Builder::constantStruct(Handle type, llvm::ArrayRef<Handle> elements) {
-  auto *structType = llvm::dyn_cast_or_null<llvm::StructType>(
-      P->get(P->Types, type, ObjectKind::Type));
-  if (!structType) {
+Handle Builder::constantStruct(Handle Type, llvm::ArrayRef<Handle> Elements) {
+  auto *StructType = llvm::dyn_cast_or_null<llvm::StructType>(
+      P->get(P->Types, Type, ObjectKind::Type));
+  if (!StructType) {
     P->setError("constantStruct requires a struct type");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Constant *, 8> values;
-  for (Handle element : elements) {
-    auto *constant = llvm::dyn_cast_or_null<llvm::Constant>(P->value(element));
-    if (!constant) {
+  llvm::SmallVector<llvm::Constant *, 8> Values;
+  for (Handle Element : Elements) {
+    auto *Constant = llvm::dyn_cast_or_null<llvm::Constant>(P->value(Element));
+    if (!Constant) {
       P->setError("struct elements must be constants");
       return InvalidHandle;
     }
-    values.push_back(constant);
+    Values.push_back(Constant);
   }
-  return P->addValue(llvm::ConstantStruct::get(structType, values));
+  return P->addValue(llvm::ConstantStruct::get(StructType, Values));
 }
 
-Handle Builder::constantVector(Handle type, llvm::ArrayRef<Handle> elements) {
-  auto *vectorType = llvm::dyn_cast_or_null<llvm::VectorType>(
-      P->get(P->Types, type, ObjectKind::Type));
-  if (!vectorType) {
+Handle Builder::constantVector(Handle Type, llvm::ArrayRef<Handle> Elements) {
+  auto *VectorType = llvm::dyn_cast_or_null<llvm::VectorType>(
+      P->get(P->Types, Type, ObjectKind::Type));
+  if (!VectorType) {
     P->setError("constantVector requires a vector type");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Constant *, 8> values;
-  for (Handle element : elements) {
-    auto *constant = llvm::dyn_cast_or_null<llvm::Constant>(P->value(element));
-    if (!constant) {
+  llvm::SmallVector<llvm::Constant *, 8> Values;
+  for (Handle Element : Elements) {
+    auto *Constant = llvm::dyn_cast_or_null<llvm::Constant>(P->value(Element));
+    if (!Constant) {
       P->setError("vector elements must be constants");
       return InvalidHandle;
     }
-    values.push_back(constant);
+    Values.push_back(Constant);
   }
-  return P->addValue(llvm::ConstantVector::get(values));
+  return P->addValue(llvm::ConstantVector::get(Values));
 }
 
-Handle Builder::constantInlineAsm(Handle functionType,
-                                  llvm::StringRef asmString,
-                                  llvm::StringRef constraints,
-                                  bool sideEffects) {
-  auto *type = llvm::dyn_cast_or_null<llvm::FunctionType>(
-      P->get(P->Types, functionType, ObjectKind::Type));
-  if (!type) {
+Handle Builder::constantInlineAsm(Handle FunctionType,
+                                  llvm::StringRef AsmString,
+                                  llvm::StringRef Constraints,
+                                  bool SideEffects) {
+  auto *Type = llvm::dyn_cast_or_null<llvm::FunctionType>(
+      P->get(P->Types, FunctionType, ObjectKind::Type));
+  if (!Type) {
     P->setError("inline asm requires a function type");
     return InvalidHandle;
   }
   return P->addValue(
-      llvm::InlineAsm::get(type, asmString, constraints, sideEffects));
+      llvm::InlineAsm::get(Type, AsmString, Constraints, SideEffects));
 }
 
-Handle Builder::constantBlockAddress(Handle functionHandle,
-                                     Handle blockHandle) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  llvm::BasicBlock *block = P->get(P->Blocks, blockHandle, ObjectKind::Block);
-  if (!function || !block || block->getParent() != function) {
+Handle Builder::constantBlockAddress(Handle FunctionHandle,
+                                     Handle BlockHandle) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  llvm::BasicBlock *Block = P->get(P->Blocks, BlockHandle, ObjectKind::Block);
+  if (!Function || !Block || Block->getParent() != Function) {
     P->setError("block address requires a block owned by the function");
     return InvalidHandle;
   }
-  return P->addValue(llvm::BlockAddress::get(function, block));
+  return P->addValue(llvm::BlockAddress::get(Function, Block));
 }
 
-bool Builder::addCallSiteAttribute(Handle callHandle, Handle attributeHandle) {
-  auto *call = llvm::dyn_cast_or_null<llvm::CallBase>(P->value(callHandle));
-  if (!call ||
-      kindOf(attributeHandle) != static_cast<uint32_t>(ObjectKind::Attribute) ||
-      slotOf(attributeHandle) >= P->Attributes.size()) {
+bool Builder::addCallSiteAttribute(Handle CallHandle, Handle AttributeHandle) {
+  auto *Call = llvm::dyn_cast_or_null<llvm::CallBase>(P->value(CallHandle));
+  if (!Call ||
+      kindOf(AttributeHandle) != static_cast<uint32_t>(ObjectKind::Attribute) ||
+      slotOf(AttributeHandle) >= P->Attributes.size()) {
     P->setError("call-site attribute requires a call and an attribute");
     return false;
   }
-  call->addFnAttr(P->Attributes[slotOf(attributeHandle)]);
+  Call->addFnAttr(P->Attributes[slotOf(AttributeHandle)]);
   return true;
 }
 
-bool Builder::addOperandBundle(Handle callHandle, llvm::StringRef tag,
-                               llvm::ArrayRef<Handle> inputs) {
-  auto *call = llvm::dyn_cast_or_null<llvm::CallBase>(P->value(callHandle));
-  if (!call) {
+bool Builder::addOperandBundle(Handle CallHandle, llvm::StringRef Tag,
+                               llvm::ArrayRef<Handle> Inputs) {
+  auto *Call = llvm::dyn_cast_or_null<llvm::CallBase>(P->value(CallHandle));
+  if (!Call) {
     P->setError("operand bundle requires a call");
     return false;
   }
-  llvm::SmallVector<llvm::Value *, 4> values;
-  for (Handle input : inputs) {
-    llvm::Value *value = P->value(input);
-    if (!value) {
+  llvm::SmallVector<llvm::Value *, 4> Values;
+  for (Handle Input : Inputs) {
+    llvm::Value *Value = P->value(Input);
+    if (!Value) {
       P->setError("invalid operand bundle input");
       return false;
     }
-    values.push_back(value);
+    Values.push_back(Value);
   }
-  unsigned id = 0;
-  if (tag == "deopt")
-    id = llvm::LLVMContext::OB_deopt;
-  else if (tag == "funclet")
-    id = llvm::LLVMContext::OB_funclet;
-  else if (tag == "clang.arc.attachedcall")
-    id = llvm::LLVMContext::OB_clang_arc_attachedcall;
-  else if (tag == "ptrauth")
-    id = llvm::LLVMContext::OB_ptrauth;
-  else if (tag == "kcfi")
-    id = llvm::LLVMContext::OB_kcfi;
+  unsigned Id = 0;
+  if (Tag == "deopt")
+    Id = llvm::LLVMContext::OB_deopt;
+  else if (Tag == "funclet")
+    Id = llvm::LLVMContext::OB_funclet;
+  else if (Tag == "clang.arc.attachedcall")
+    Id = llvm::LLVMContext::OB_clang_arc_attachedcall;
+  else if (Tag == "ptrauth")
+    Id = llvm::LLVMContext::OB_ptrauth;
+  else if (Tag == "kcfi")
+    Id = llvm::LLVMContext::OB_kcfi;
   else {
     P->setError("unknown operand bundle tag");
     return false;
   }
-  llvm::OperandBundleDef bundle(tag.str(), values);
-  llvm::CallBase *replacement =
-      llvm::CallBase::addOperandBundle(call, id, bundle, call->getIterator());
-  call->replaceAllUsesWith(replacement);
-  for (size_t i = 0; i != P->Values.size(); ++i)
-    if (P->Values[i] == call)
-      P->Values[i] = replacement;
-  call->eraseFromParent();
+  llvm::OperandBundleDef Bundle(Tag.str(), Values);
+  llvm::CallBase *Replacement =
+      llvm::CallBase::addOperandBundle(Call, Id, Bundle, Call->getIterator());
+  Call->replaceAllUsesWith(Replacement);
+  for (size_t I = 0; I != P->Values.size(); ++I)
+    if (P->Values[I] == Call)
+      P->Values[I] = Replacement;
+  Call->eraseFromParent();
   return true;
 }
 
-Handle Builder::metadataString(llvm::StringRef text) {
-  llvm::MDString *metadata = llvm::MDString::get(Module->getContext(), text);
-  P->Metadata.push_back(metadata);
+Handle Builder::metadataString(llvm::StringRef Text) {
+  llvm::MDString *Metadata = llvm::MDString::get(Module->getContext(), Text);
+  P->Metadata.push_back(Metadata);
   return makeHandle(ObjectKind::Metadata,
                     static_cast<uint32_t>(P->Metadata.size() - 1));
 }
 
-Handle Builder::metadataInteger(uint32_t value) {
-  llvm::Metadata *metadata =
+Handle Builder::metadataInteger(uint32_t Value) {
+  llvm::Metadata *Metadata =
       llvm::ConstantAsMetadata::get(llvm::ConstantInt::get(
-          llvm::Type::getInt32Ty(Module->getContext()), value));
-  P->Metadata.push_back(metadata);
+          llvm::Type::getInt32Ty(Module->getContext()), Value));
+  P->Metadata.push_back(Metadata);
   return makeHandle(ObjectKind::Metadata,
                     static_cast<uint32_t>(P->Metadata.size() - 1));
 }
@@ -1554,32 +1558,32 @@ llvm::DIBuilder &Builder::debugBuilder() {
   return *DebugBuilder;
 }
 
-Handle Builder::diFile(llvm::StringRef filename, llvm::StringRef directory) {
-  return P->addMetadata(debugBuilder().createFile(filename, directory));
+Handle Builder::diFile(llvm::StringRef Filename, llvm::StringRef Directory) {
+  return P->addMetadata(debugBuilder().createFile(Filename, Directory));
 }
 
-Handle Builder::diCompileUnit(Handle fileHandle, llvm::StringRef producer,
-                              unsigned language, bool isOptimized,
-                              llvm::StringRef flags, unsigned runtimeVersion,
-                              unsigned emissionKind) {
-  auto *file = P->get(P->Metadata, fileHandle, ObjectKind::Metadata);
-  auto *diFile = llvm::dyn_cast_or_null<llvm::DIFile>(file);
-  if (!diFile) {
+Handle Builder::diCompileUnit(Handle FileHandle, llvm::StringRef Producer,
+                              unsigned Language, bool IsOptimized,
+                              llvm::StringRef Flags, unsigned RuntimeVersion,
+                              unsigned EmissionKind) {
+  auto *File = P->get(P->Metadata, FileHandle, ObjectKind::Metadata);
+  auto *DiFile = llvm::dyn_cast_or_null<llvm::DIFile>(File);
+  if (!DiFile) {
     P->setError("compile unit requires a DIFile");
     return InvalidHandle;
   }
-  if (language == 0)
-    language = llvm::dwarf::DW_LANG_C11;
-  auto kind = static_cast<llvm::DICompileUnit::DebugEmissionKind>(emissionKind);
-  if (kind > llvm::DICompileUnit::LastEmissionKind)
-    kind = llvm::DICompileUnit::FullDebug;
+  if (Language == 0)
+    Language = llvm::dwarf::DW_LANG_C11;
+  auto Kind = static_cast<llvm::DICompileUnit::DebugEmissionKind>(EmissionKind);
+  if (Kind > llvm::DICompileUnit::LastEmissionKind)
+    Kind = llvm::DICompileUnit::FullDebug;
   return P->addMetadata(debugBuilder().createCompileUnit(
-      llvm::DISourceLanguageName(static_cast<uint16_t>(language)), diFile,
-      producer, isOptimized, flags, runtimeVersion, "", kind));
+      llvm::DISourceLanguageName(static_cast<uint16_t>(Language)), DiFile,
+      Producer, IsOptimized, Flags, RuntimeVersion, "", Kind));
 }
 
-static unsigned toDwarfEncoding(DIBasicTypeEncoding encoding) {
-  switch (encoding) {
+static unsigned toDwarfEncoding(DIBasicTypeEncoding Encoding) {
+  switch (Encoding) {
   case DIBasicTypeEncoding::Signed:
     return llvm::dwarf::DW_ATE_signed;
   case DIBasicTypeEncoding::Unsigned:
@@ -1596,210 +1600,210 @@ static unsigned toDwarfEncoding(DIBasicTypeEncoding encoding) {
   return llvm::dwarf::DW_ATE_signed;
 }
 
-Handle Builder::diBasicType(llvm::StringRef name, uint64_t sizeInBits,
-                            DIBasicTypeEncoding encoding, unsigned flags) {
-  return diBasicType(name, sizeInBits, toDwarfEncoding(encoding), flags);
+Handle Builder::diBasicType(llvm::StringRef Name, uint64_t SizeInBits,
+                            DIBasicTypeEncoding Encoding, unsigned Flags) {
+  return diBasicType(Name, SizeInBits, toDwarfEncoding(Encoding), Flags);
 }
 
-Handle Builder::diBasicType(llvm::StringRef name, uint64_t sizeInBits,
-                            unsigned encoding, unsigned flags) {
+Handle Builder::diBasicType(llvm::StringRef Name, uint64_t SizeInBits,
+                            unsigned Encoding, unsigned Flags) {
   return P->addMetadata(debugBuilder().createBasicType(
-      name, sizeInBits, encoding, static_cast<llvm::DINode::DIFlags>(flags)));
+      Name, SizeInBits, Encoding, static_cast<llvm::DINode::DIFlags>(Flags)));
 }
 
-Handle Builder::diSubroutineType(llvm::ArrayRef<Handle> types, unsigned flags) {
-  llvm::SmallVector<llvm::Metadata *, 8> entries;
-  for (Handle handle : types) {
-    auto *metadata = P->get(P->Metadata, handle, ObjectKind::Metadata);
-    if (!metadata || !llvm::isa<llvm::DIType>(metadata)) {
+Handle Builder::diSubroutineType(llvm::ArrayRef<Handle> Types, unsigned Flags) {
+  llvm::SmallVector<llvm::Metadata *, 8> Entries;
+  for (Handle Handle : Types) {
+    auto *Metadata = P->get(P->Metadata, Handle, ObjectKind::Metadata);
+    if (!Metadata || !llvm::isa<llvm::DIType>(Metadata)) {
       P->setError("subroutine type requires DI type handles");
       return InvalidHandle;
     }
-    entries.push_back(metadata);
+    Entries.push_back(Metadata);
   }
   return P->addMetadata(debugBuilder().createSubroutineType(
-      debugBuilder().getOrCreateTypeArray(entries),
-      static_cast<llvm::DINode::DIFlags>(flags)));
+      debugBuilder().getOrCreateTypeArray(Entries),
+      static_cast<llvm::DINode::DIFlags>(Flags)));
 }
 
-Handle Builder::diCompositeType(DICompositeTypeKind kind, Handle scopeHandle,
-                                llvm::StringRef name, Handle fileHandle,
-                                unsigned line, uint64_t sizeInBits,
-                                uint32_t alignInBits, unsigned flags,
-                                llvm::ArrayRef<Handle> elements) {
-  auto *scope = scopeHandle == InvalidHandle
+Handle Builder::diCompositeType(DICompositeTypeKind Kind, Handle ScopeHandle,
+                                llvm::StringRef Name, Handle FileHandle,
+                                unsigned Line, uint64_t SizeInBits,
+                                uint32_t AlignInBits, unsigned Flags,
+                                llvm::ArrayRef<Handle> Elements) {
+  auto *Scope = ScopeHandle == InvalidHandle
                     ? nullptr
                     : llvm::dyn_cast_or_null<llvm::DIScope>(P->get(
-                          P->Metadata, scopeHandle, ObjectKind::Metadata));
-  auto *file = llvm::dyn_cast_or_null<llvm::DIFile>(
-      P->get(P->Metadata, fileHandle, ObjectKind::Metadata));
-  llvm::SmallVector<llvm::Metadata *, 8> entries;
-  for (Handle handle : elements) {
-    auto *metadata = P->get(P->Metadata, handle, ObjectKind::Metadata);
-    if (!metadata || !llvm::isa<llvm::DINode>(metadata)) {
+                          P->Metadata, ScopeHandle, ObjectKind::Metadata));
+  auto *File = llvm::dyn_cast_or_null<llvm::DIFile>(
+      P->get(P->Metadata, FileHandle, ObjectKind::Metadata));
+  llvm::SmallVector<llvm::Metadata *, 8> Entries;
+  for (Handle Handle : Elements) {
+    auto *Metadata = P->get(P->Metadata, Handle, ObjectKind::Metadata);
+    if (!Metadata || !llvm::isa<llvm::DINode>(Metadata)) {
       P->setError("composite type requires DI node elements");
       return InvalidHandle;
     }
-    entries.push_back(metadata);
+    Entries.push_back(Metadata);
   }
-  llvm::DINodeArray array = debugBuilder().getOrCreateArray(entries);
-  auto diflags = static_cast<llvm::DINode::DIFlags>(flags);
-  if (kind == DICompositeTypeKind::Union)
+  llvm::DINodeArray Array = debugBuilder().getOrCreateArray(Entries);
+  auto Diflags = static_cast<llvm::DINode::DIFlags>(Flags);
+  if (Kind == DICompositeTypeKind::Union)
     return P->addMetadata(debugBuilder().createUnionType(
-        scope, name, file, line, sizeInBits, alignInBits, diflags, array));
+        Scope, Name, File, Line, SizeInBits, AlignInBits, Diflags, Array));
   return P->addMetadata(
-      debugBuilder().createStructType(scope, name, file, line, sizeInBits,
-                                      alignInBits, diflags, nullptr, array));
+      debugBuilder().createStructType(Scope, Name, File, Line, SizeInBits,
+                                      AlignInBits, Diflags, nullptr, Array));
 }
 
-Handle Builder::diMemberType(Handle scopeHandle, llvm::StringRef name,
-                             Handle fileHandle, unsigned line,
-                             uint64_t sizeInBits, uint32_t alignInBits,
-                             uint64_t offsetInBits, unsigned flags,
-                             Handle typeHandle) {
-  auto *scope = llvm::dyn_cast_or_null<llvm::DIScope>(
-      P->get(P->Metadata, scopeHandle, ObjectKind::Metadata));
-  auto *file = llvm::dyn_cast_or_null<llvm::DIFile>(
-      P->get(P->Metadata, fileHandle, ObjectKind::Metadata));
-  auto *type = llvm::dyn_cast_or_null<llvm::DIType>(
-      P->get(P->Metadata, typeHandle, ObjectKind::Metadata));
-  if (!scope || !file || !type) {
+Handle Builder::diMemberType(Handle ScopeHandle, llvm::StringRef Name,
+                             Handle FileHandle, unsigned Line,
+                             uint64_t SizeInBits, uint32_t AlignInBits,
+                             uint64_t OffsetInBits, unsigned Flags,
+                             Handle TypeHandle) {
+  auto *Scope = llvm::dyn_cast_or_null<llvm::DIScope>(
+      P->get(P->Metadata, ScopeHandle, ObjectKind::Metadata));
+  auto *File = llvm::dyn_cast_or_null<llvm::DIFile>(
+      P->get(P->Metadata, FileHandle, ObjectKind::Metadata));
+  auto *Type = llvm::dyn_cast_or_null<llvm::DIType>(
+      P->get(P->Metadata, TypeHandle, ObjectKind::Metadata));
+  if (!Scope || !File || !Type) {
     P->setError("member type requires a scope, file, and DI type");
     return InvalidHandle;
   }
   return P->addMetadata(debugBuilder().createMemberType(
-      scope, name, file, line, sizeInBits, alignInBits, offsetInBits,
-      static_cast<llvm::DINode::DIFlags>(flags), type));
+      Scope, Name, File, Line, SizeInBits, AlignInBits, OffsetInBits,
+      static_cast<llvm::DINode::DIFlags>(Flags), Type));
 }
 
-Handle Builder::diDerivedType(DIDerivedTypeKind kind, Handle baseHandle,
-                              llvm::StringRef name, Handle fileHandle,
-                              unsigned line, uint64_t sizeInBits,
-                              uint32_t alignInBits, unsigned flags,
-                              Handle scopeHandle) {
-  auto *base = llvm::dyn_cast_or_null<llvm::DIType>(
-      P->get(P->Metadata, baseHandle, ObjectKind::Metadata));
-  auto *file = llvm::dyn_cast_or_null<llvm::DIFile>(
-      P->get(P->Metadata, fileHandle, ObjectKind::Metadata));
-  auto *scope = scopeHandle == InvalidHandle
+Handle Builder::diDerivedType(DIDerivedTypeKind Kind, Handle BaseHandle,
+                              llvm::StringRef Name, Handle FileHandle,
+                              unsigned Line, uint64_t SizeInBits,
+                              uint32_t AlignInBits, unsigned Flags,
+                              Handle ScopeHandle) {
+  auto *Base = llvm::dyn_cast_or_null<llvm::DIType>(
+      P->get(P->Metadata, BaseHandle, ObjectKind::Metadata));
+  auto *File = llvm::dyn_cast_or_null<llvm::DIFile>(
+      P->get(P->Metadata, FileHandle, ObjectKind::Metadata));
+  auto *Scope = ScopeHandle == InvalidHandle
                     ? nullptr
                     : llvm::dyn_cast_or_null<llvm::DIScope>(P->get(
-                          P->Metadata, scopeHandle, ObjectKind::Metadata));
-  if (!base) {
+                          P->Metadata, ScopeHandle, ObjectKind::Metadata));
+  if (!Base) {
     P->setError("derived type requires a DI base type");
     return InvalidHandle;
   }
-  if (kind == DIDerivedTypeKind::Pointer)
+  if (Kind == DIDerivedTypeKind::Pointer)
     return P->addMetadata(debugBuilder().createPointerType(
-        base, sizeInBits, alignInBits, std::nullopt, name));
-  if (!file) {
+        Base, SizeInBits, AlignInBits, std::nullopt, Name));
+  if (!File) {
     P->setError("typedef requires a DIFile");
     return InvalidHandle;
   }
   return P->addMetadata(
-      debugBuilder().createTypedef(base, name, file, line, scope, alignInBits,
-                                   static_cast<llvm::DINode::DIFlags>(flags)));
+      debugBuilder().createTypedef(Base, Name, File, Line, Scope, AlignInBits,
+                                   static_cast<llvm::DINode::DIFlags>(Flags)));
 }
 
-Handle Builder::diSubprogram(Handle scopeHandle, llvm::StringRef name,
-                             llvm::StringRef linkageName, Handle fileHandle,
-                             unsigned line, Handle typeHandle,
-                             unsigned scopeLine, unsigned flags,
-                             unsigned spFlags) {
-  auto *scope = llvm::dyn_cast_or_null<llvm::DIScope>(
-      P->get(P->Metadata, scopeHandle, ObjectKind::Metadata));
-  auto *file = llvm::dyn_cast_or_null<llvm::DIFile>(
-      P->get(P->Metadata, fileHandle, ObjectKind::Metadata));
-  auto *type = llvm::dyn_cast_or_null<llvm::DISubroutineType>(
-      P->get(P->Metadata, typeHandle, ObjectKind::Metadata));
-  if (!scope || !file || !type) {
+Handle Builder::diSubprogram(Handle ScopeHandle, llvm::StringRef Name,
+                             llvm::StringRef LinkageName, Handle FileHandle,
+                             unsigned Line, Handle TypeHandle,
+                             unsigned ScopeLine, unsigned Flags,
+                             unsigned SpFlags) {
+  auto *Scope = llvm::dyn_cast_or_null<llvm::DIScope>(
+      P->get(P->Metadata, ScopeHandle, ObjectKind::Metadata));
+  auto *File = llvm::dyn_cast_or_null<llvm::DIFile>(
+      P->get(P->Metadata, FileHandle, ObjectKind::Metadata));
+  auto *Type = llvm::dyn_cast_or_null<llvm::DISubroutineType>(
+      P->get(P->Metadata, TypeHandle, ObjectKind::Metadata));
+  if (!Scope || !File || !Type) {
     P->setError("subprogram requires a scope, file, and subroutine type");
     return InvalidHandle;
   }
   return P->addMetadata(debugBuilder().createFunction(
-      scope, name, linkageName, file, line, type, scopeLine,
-      static_cast<llvm::DINode::DIFlags>(flags),
-      static_cast<llvm::DISubprogram::DISPFlags>(spFlags)));
+      Scope, Name, LinkageName, File, Line, Type, ScopeLine,
+      static_cast<llvm::DINode::DIFlags>(Flags),
+      static_cast<llvm::DISubprogram::DISPFlags>(SpFlags)));
 }
 
-Handle Builder::diLocation(unsigned line, unsigned column, Handle scopeHandle,
-                           Handle inlinedAtHandle) {
-  auto *scope = llvm::dyn_cast_or_null<llvm::DILocalScope>(
-      P->get(P->Metadata, scopeHandle, ObjectKind::Metadata));
-  auto *inlinedAt =
-      inlinedAtHandle == InvalidHandle
+Handle Builder::diLocation(unsigned Line, unsigned Column, Handle ScopeHandle,
+                           Handle InlinedAtHandle) {
+  auto *Scope = llvm::dyn_cast_or_null<llvm::DILocalScope>(
+      P->get(P->Metadata, ScopeHandle, ObjectKind::Metadata));
+  auto *InlinedAt =
+      InlinedAtHandle == InvalidHandle
           ? nullptr
           : llvm::dyn_cast_or_null<llvm::DILocation>(
-                P->get(P->Metadata, inlinedAtHandle, ObjectKind::Metadata));
-  if (!scope || (inlinedAtHandle != InvalidHandle && !inlinedAt)) {
+                P->get(P->Metadata, InlinedAtHandle, ObjectKind::Metadata));
+  if (!Scope || (InlinedAtHandle != InvalidHandle && !InlinedAt)) {
     P->setError("location requires a local scope");
     return InvalidHandle;
   }
-  return P->addMetadata(llvm::DILocation::get(Module->getContext(), line,
-                                              column, scope, inlinedAt));
+  return P->addMetadata(llvm::DILocation::get(Module->getContext(), Line,
+                                              Column, Scope, InlinedAt));
 }
 
-Handle Builder::diLexicalBlock(Handle scopeHandle, Handle fileHandle,
-                               unsigned line, unsigned column) {
-  auto *scope = llvm::dyn_cast_or_null<llvm::DIScope>(
-      P->get(P->Metadata, scopeHandle, ObjectKind::Metadata));
-  auto *file = llvm::dyn_cast_or_null<llvm::DIFile>(
-      P->get(P->Metadata, fileHandle, ObjectKind::Metadata));
-  if (!scope || !file) {
+Handle Builder::diLexicalBlock(Handle ScopeHandle, Handle FileHandle,
+                               unsigned Line, unsigned Column) {
+  auto *Scope = llvm::dyn_cast_or_null<llvm::DIScope>(
+      P->get(P->Metadata, ScopeHandle, ObjectKind::Metadata));
+  auto *File = llvm::dyn_cast_or_null<llvm::DIFile>(
+      P->get(P->Metadata, FileHandle, ObjectKind::Metadata));
+  if (!Scope || !File) {
     P->setError("lexical block requires a scope and file");
     return InvalidHandle;
   }
   return P->addMetadata(
-      debugBuilder().createLexicalBlock(scope, file, line, column));
+      debugBuilder().createLexicalBlock(Scope, File, Line, Column));
 }
 
-Handle Builder::diLocalVariable(Handle scopeHandle, llvm::StringRef name,
-                                Handle fileHandle, unsigned line,
-                                Handle typeHandle, unsigned argNumber,
-                                unsigned flags) {
-  auto *scope = llvm::dyn_cast_or_null<llvm::DIScope>(
-      P->get(P->Metadata, scopeHandle, ObjectKind::Metadata));
-  auto *file = llvm::dyn_cast_or_null<llvm::DIFile>(
-      P->get(P->Metadata, fileHandle, ObjectKind::Metadata));
-  auto *type = llvm::dyn_cast_or_null<llvm::DIType>(
-      P->get(P->Metadata, typeHandle, ObjectKind::Metadata));
-  if (!scope || !file || !type) {
+Handle Builder::diLocalVariable(Handle ScopeHandle, llvm::StringRef Name,
+                                Handle FileHandle, unsigned Line,
+                                Handle TypeHandle, unsigned ArgNumber,
+                                unsigned Flags) {
+  auto *Scope = llvm::dyn_cast_or_null<llvm::DIScope>(
+      P->get(P->Metadata, ScopeHandle, ObjectKind::Metadata));
+  auto *File = llvm::dyn_cast_or_null<llvm::DIFile>(
+      P->get(P->Metadata, FileHandle, ObjectKind::Metadata));
+  auto *Type = llvm::dyn_cast_or_null<llvm::DIType>(
+      P->get(P->Metadata, TypeHandle, ObjectKind::Metadata));
+  if (!Scope || !File || !Type) {
     P->setError("local variable requires a scope, file, and DI type");
     return InvalidHandle;
   }
-  auto diflags = static_cast<llvm::DINode::DIFlags>(flags);
-  if (argNumber != 0)
+  auto Diflags = static_cast<llvm::DINode::DIFlags>(Flags);
+  if (ArgNumber != 0)
     return P->addMetadata(debugBuilder().createParameterVariable(
-        scope, name, argNumber, file, line, type, true, diflags));
+        Scope, Name, ArgNumber, File, Line, Type, true, Diflags));
   return P->addMetadata(debugBuilder().createAutoVariable(
-      scope, name, file, line, type, true, diflags));
+      Scope, Name, File, Line, Type, true, Diflags));
 }
 
-bool Builder::attachDebugLocation(Handle instructionHandle,
-                                  Handle locationHandle) {
-  auto *instruction =
-      llvm::dyn_cast_or_null<llvm::Instruction>(P->value(instructionHandle));
-  auto *location = llvm::dyn_cast_or_null<llvm::DILocation>(
-      P->get(P->Metadata, locationHandle, ObjectKind::Metadata));
-  if (!instruction || !location) {
+bool Builder::attachDebugLocation(Handle InstructionHandle,
+                                  Handle LocationHandle) {
+  auto *Instruction =
+      llvm::dyn_cast_or_null<llvm::Instruction>(P->value(InstructionHandle));
+  auto *Location = llvm::dyn_cast_or_null<llvm::DILocation>(
+      P->get(P->Metadata, LocationHandle, ObjectKind::Metadata));
+  if (!Instruction || !Location) {
     P->setError("debug location attachment requires an instruction and a "
                 "DILocation");
     return false;
   }
-  instruction->setDebugLoc(llvm::DebugLoc(location));
+  Instruction->setDebugLoc(llvm::DebugLoc(Location));
   return true;
 }
 
-bool Builder::attachSubprogram(Handle functionHandle, Handle subprogramHandle) {
-  auto *function = P->get(P->Functions, functionHandle, ObjectKind::Function);
-  auto *subprogram = llvm::dyn_cast_or_null<llvm::DISubprogram>(
-      P->get(P->Metadata, subprogramHandle, ObjectKind::Metadata));
-  if (!function || !subprogram) {
+bool Builder::attachSubprogram(Handle FunctionHandle, Handle SubprogramHandle) {
+  auto *Function = P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  auto *Subprogram = llvm::dyn_cast_or_null<llvm::DISubprogram>(
+      P->get(P->Metadata, SubprogramHandle, ObjectKind::Metadata));
+  if (!Function || !Subprogram) {
     P->setError("subprogram attachment requires a function and a "
                 "DISubprogram");
     return false;
   }
-  function->setSubprogram(subprogram);
+  Function->setSubprogram(Subprogram);
   return true;
 }
 
@@ -1817,104 +1821,104 @@ bool Builder::finalizeDebugInfoImpl() {
 
 bool Builder::finalizeDebugInfo() { return finalizeDebugInfoImpl(); }
 
-llvm::StringRef Builder::metadataKind(Handle metadataHandle) const {
-  auto *metadata = P->get(P->Metadata, metadataHandle, ObjectKind::Metadata);
-  if (!metadata)
+llvm::StringRef Builder::metadataKind(Handle MetadataHandle) const {
+  auto *Metadata = P->get(P->Metadata, MetadataHandle, ObjectKind::Metadata);
+  if (!Metadata)
     return {};
-  if (llvm::isa<llvm::DIFile>(metadata))
+  if (llvm::isa<llvm::DIFile>(Metadata))
     return "di_file";
-  if (llvm::isa<llvm::DICompileUnit>(metadata))
+  if (llvm::isa<llvm::DICompileUnit>(Metadata))
     return "di_compile_unit";
-  if (llvm::isa<llvm::DISubroutineType>(metadata))
+  if (llvm::isa<llvm::DISubroutineType>(Metadata))
     return "di_subroutine_type";
-  if (llvm::isa<llvm::DISubprogram>(metadata))
+  if (llvm::isa<llvm::DISubprogram>(Metadata))
     return "di_subprogram";
-  if (llvm::isa<llvm::DICompositeType>(metadata))
+  if (llvm::isa<llvm::DICompositeType>(Metadata))
     return "di_composite_type";
-  if (llvm::isa<llvm::DIBasicType>(metadata))
+  if (llvm::isa<llvm::DIBasicType>(Metadata))
     return "di_basic_type";
-  if (llvm::isa<llvm::DIDerivedType>(metadata))
+  if (llvm::isa<llvm::DIDerivedType>(Metadata))
     return "di_derived_type";
-  if (llvm::isa<llvm::DILocalVariable>(metadata))
+  if (llvm::isa<llvm::DILocalVariable>(Metadata))
     return "di_local_variable";
-  if (llvm::isa<llvm::DILexicalBlock>(metadata))
+  if (llvm::isa<llvm::DILexicalBlock>(Metadata))
     return "di_lexical_block";
-  if (llvm::isa<llvm::DILocation>(metadata))
+  if (llvm::isa<llvm::DILocation>(Metadata))
     return "di_location";
-  if (llvm::isa<llvm::DIType>(metadata))
+  if (llvm::isa<llvm::DIType>(Metadata))
     return "di_type";
-  if (llvm::isa<llvm::DINode>(metadata))
+  if (llvm::isa<llvm::DINode>(Metadata))
     return "di_node";
-  if (llvm::isa<llvm::MDString>(metadata))
+  if (llvm::isa<llvm::MDString>(Metadata))
     return "md_string";
-  if (llvm::isa<llvm::ValueAsMetadata>(metadata))
+  if (llvm::isa<llvm::ValueAsMetadata>(Metadata))
     return "value";
-  if (llvm::isa<llvm::MDNode>(metadata))
+  if (llvm::isa<llvm::MDNode>(Metadata))
     return "md_node";
   return "metadata";
 }
 
-unsigned Builder::metadataOperandCount(Handle metadataHandle) const {
-  auto *node = llvm::dyn_cast_or_null<llvm::MDNode>(
-      P->get(P->Metadata, metadataHandle, ObjectKind::Metadata));
-  return node ? node->getNumOperands() : 0;
+unsigned Builder::metadataOperandCount(Handle MetadataHandle) const {
+  auto *Node = llvm::dyn_cast_or_null<llvm::MDNode>(
+      P->get(P->Metadata, MetadataHandle, ObjectKind::Metadata));
+  return Node ? Node->getNumOperands() : 0;
 }
 
-Handle Builder::metadataOperand(Handle metadataHandle, unsigned index) const {
-  auto *node = llvm::dyn_cast_or_null<llvm::MDNode>(
-      P->get(P->Metadata, metadataHandle, ObjectKind::Metadata));
-  if (!node || index >= node->getNumOperands())
+Handle Builder::metadataOperand(Handle MetadataHandle, unsigned Index) const {
+  auto *Node = llvm::dyn_cast_or_null<llvm::MDNode>(
+      P->get(P->Metadata, MetadataHandle, ObjectKind::Metadata));
+  if (!Node || Index >= Node->getNumOperands())
     return InvalidHandle;
-  return P->addMetadata(node->getOperand(index).get());
+  return P->addMetadata(Node->getOperand(Index).get());
 }
 
-llvm::StringRef Builder::metadataStringValue(Handle metadataHandle) const {
-  auto *string = llvm::dyn_cast_or_null<llvm::MDString>(
-      P->get(P->Metadata, metadataHandle, ObjectKind::Metadata));
-  return string ? string->getString() : llvm::StringRef();
+llvm::StringRef Builder::metadataStringValue(Handle MetadataHandle) const {
+  auto *String = llvm::dyn_cast_or_null<llvm::MDString>(
+      P->get(P->Metadata, MetadataHandle, ObjectKind::Metadata));
+  return String ? String->getString() : llvm::StringRef();
 }
 
-uint64_t Builder::metadataIntegerValue(Handle metadataHandle) const {
-  auto *value = llvm::dyn_cast_or_null<llvm::ValueAsMetadata>(
-      P->get(P->Metadata, metadataHandle, ObjectKind::Metadata));
-  auto *integer =
-      value ? llvm::dyn_cast<llvm::ConstantInt>(value->getValue()) : nullptr;
-  return integer ? integer->getZExtValue() : 0;
+uint64_t Builder::metadataIntegerValue(Handle MetadataHandle) const {
+  auto *Value = llvm::dyn_cast_or_null<llvm::ValueAsMetadata>(
+      P->get(P->Metadata, MetadataHandle, ObjectKind::Metadata));
+  auto *Integer =
+      Value ? llvm::dyn_cast<llvm::ConstantInt>(Value->getValue()) : nullptr;
+  return Integer ? Integer->getZExtValue() : 0;
 }
 
-Handle Builder::instructionMetadata(Handle instructionHandle,
-                                    llvm::StringRef kind) const {
-  auto *instruction =
-      llvm::dyn_cast_or_null<llvm::Instruction>(P->value(instructionHandle));
-  if (!instruction)
+Handle Builder::instructionMetadata(Handle InstructionHandle,
+                                    llvm::StringRef Kind) const {
+  auto *Instruction =
+      llvm::dyn_cast_or_null<llvm::Instruction>(P->value(InstructionHandle));
+  if (!Instruction)
     return InvalidHandle;
-  return P->addMetadata(instruction->getMetadata(kind));
+  return P->addMetadata(Instruction->getMetadata(Kind));
 }
 
-bool Builder::addModuleFlag(Handle metadata, llvm::StringRef name,
-                            unsigned behavior) {
-  if (kindOf(metadata) != static_cast<uint32_t>(ObjectKind::Metadata) ||
-      slotOf(metadata) >= P->Metadata.size()) {
+bool Builder::addModuleFlag(Handle Metadata, llvm::StringRef Name,
+                            unsigned Behavior) {
+  if (kindOf(Metadata) != static_cast<uint32_t>(ObjectKind::Metadata) ||
+      slotOf(Metadata) >= P->Metadata.size()) {
     P->setError("invalid metadata handle");
     return false;
   }
-  Module->addModuleFlag(static_cast<llvm::Module::ModFlagBehavior>(behavior),
-                        name, P->Metadata[slotOf(metadata)]);
+  Module->addModuleFlag(static_cast<llvm::Module::ModFlagBehavior>(Behavior),
+                        Name, P->Metadata[slotOf(Metadata)]);
   return true;
 }
 
-llvm::StringRef Builder::functionName(Handle functionHandle) const {
-  auto *function = lookup(const_cast<Impl *>(P.get())->Functions,
-                          functionHandle, ObjectKind::Function);
-  return function ? function->getName() : llvm::StringRef();
+llvm::StringRef Builder::functionName(Handle FunctionHandle) const {
+  auto *Function = lookup(const_cast<Impl *>(P.get())->Functions,
+                          FunctionHandle, ObjectKind::Function);
+  return Function ? Function->getName() : llvm::StringRef();
 }
 
-TypeKind Builder::typeKind(Handle typeHandle) const {
-  llvm::Type *type =
-      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type);
-  if (!type)
+TypeKind Builder::typeKind(Handle TypeHandle) const {
+  llvm::Type *Type =
+      lookup(const_cast<Impl *>(P.get())->Types, TypeHandle, ObjectKind::Type);
+  if (!Type)
     return TypeKind::Other;
-  switch (type->getTypeID()) {
+  switch (Type->getTypeID()) {
   case llvm::Type::VoidTyID:
     return TypeKind::Void;
   case llvm::Type::IntegerTyID:
@@ -1956,424 +1960,424 @@ TypeKind Builder::typeKind(Handle typeHandle) const {
   }
 }
 
-uint64_t Builder::typeSize(Handle typeHandle) const {
-  llvm::Type *type =
-      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type);
-  if (!type || !type->isSized() || !Module)
+uint64_t Builder::typeSize(Handle TypeHandle) const {
+  llvm::Type *Type =
+      lookup(const_cast<Impl *>(P.get())->Types, TypeHandle, ObjectKind::Type);
+  if (!Type || !Type->isSized() || !Module)
     return 0;
-  return Module->getDataLayout().getTypeAllocSize(type);
+  return Module->getDataLayout().getTypeAllocSize(Type);
 }
 
-uint32_t Builder::typeAlign(Handle typeHandle) const {
-  llvm::Type *type =
-      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type);
-  if (!type || !type->isSized() || !Module)
+uint32_t Builder::typeAlign(Handle TypeHandle) const {
+  llvm::Type *Type =
+      lookup(const_cast<Impl *>(P.get())->Types, TypeHandle, ObjectKind::Type);
+  if (!Type || !Type->isSized() || !Module)
     return 1;
-  return Module->getDataLayout().getABITypeAlign(type).value();
+  return Module->getDataLayout().getABITypeAlign(Type).value();
 }
 
-unsigned Builder::structFieldCount(Handle typeHandle) const {
-  auto *type = llvm::dyn_cast_or_null<llvm::StructType>(
-      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
-  return type ? type->getNumElements() : 0;
+unsigned Builder::structFieldCount(Handle TypeHandle) const {
+  auto *Type = llvm::dyn_cast_or_null<llvm::StructType>(
+      lookup(const_cast<Impl *>(P.get())->Types, TypeHandle, ObjectKind::Type));
+  return Type ? Type->getNumElements() : 0;
 }
 
-Handle Builder::structField(Handle typeHandle, unsigned index) const {
-  auto *type = llvm::dyn_cast_or_null<llvm::StructType>(
-      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
-  if (!type || index >= type->getNumElements())
+Handle Builder::structField(Handle TypeHandle, unsigned Index) const {
+  auto *Type = llvm::dyn_cast_or_null<llvm::StructType>(
+      lookup(const_cast<Impl *>(P.get())->Types, TypeHandle, ObjectKind::Type));
+  if (!Type || Index >= Type->getNumElements())
     return InvalidHandle;
-  P->Types.push_back(type->getElementType(index));
+  P->Types.push_back(Type->getElementType(Index));
   return makeHandle(ObjectKind::Type,
                     static_cast<uint32_t>(P->Types.size() - 1));
 }
 
-uint64_t Builder::arrayLength(Handle typeHandle) const {
-  auto *type = llvm::dyn_cast_or_null<llvm::ArrayType>(
-      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
-  return type ? type->getNumElements() : 0;
+uint64_t Builder::arrayLength(Handle TypeHandle) const {
+  auto *Type = llvm::dyn_cast_or_null<llvm::ArrayType>(
+      lookup(const_cast<Impl *>(P.get())->Types, TypeHandle, ObjectKind::Type));
+  return Type ? Type->getNumElements() : 0;
 }
 
-Handle Builder::arrayElement(Handle typeHandle) const {
-  auto *type = llvm::dyn_cast_or_null<llvm::ArrayType>(
-      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
-  if (!type)
+Handle Builder::arrayElement(Handle TypeHandle) const {
+  auto *Type = llvm::dyn_cast_or_null<llvm::ArrayType>(
+      lookup(const_cast<Impl *>(P.get())->Types, TypeHandle, ObjectKind::Type));
+  if (!Type)
     return InvalidHandle;
-  P->Types.push_back(type->getElementType());
+  P->Types.push_back(Type->getElementType());
   return makeHandle(ObjectKind::Type,
                     static_cast<uint32_t>(P->Types.size() - 1));
 }
 
-Handle Builder::functionReturn(Handle typeHandle) const {
-  auto *type = llvm::dyn_cast_or_null<llvm::FunctionType>(
-      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
-  if (!type)
+Handle Builder::functionReturn(Handle TypeHandle) const {
+  auto *Type = llvm::dyn_cast_or_null<llvm::FunctionType>(
+      lookup(const_cast<Impl *>(P.get())->Types, TypeHandle, ObjectKind::Type));
+  if (!Type)
     return InvalidHandle;
-  P->Types.push_back(type->getReturnType());
+  P->Types.push_back(Type->getReturnType());
   return makeHandle(ObjectKind::Type,
                     static_cast<uint32_t>(P->Types.size() - 1));
 }
 
-unsigned Builder::functionParameterCount(Handle typeHandle) const {
-  auto *type = llvm::dyn_cast_or_null<llvm::FunctionType>(
-      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
-  return type ? type->getNumParams() : 0;
+unsigned Builder::functionParameterCount(Handle TypeHandle) const {
+  auto *Type = llvm::dyn_cast_or_null<llvm::FunctionType>(
+      lookup(const_cast<Impl *>(P.get())->Types, TypeHandle, ObjectKind::Type));
+  return Type ? Type->getNumParams() : 0;
 }
 
-Handle Builder::functionParameter(Handle typeHandle, unsigned index) const {
-  auto *type = llvm::dyn_cast_or_null<llvm::FunctionType>(
-      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
-  if (!type || index >= type->getNumParams())
+Handle Builder::functionParameter(Handle TypeHandle, unsigned Index) const {
+  auto *Type = llvm::dyn_cast_or_null<llvm::FunctionType>(
+      lookup(const_cast<Impl *>(P.get())->Types, TypeHandle, ObjectKind::Type));
+  if (!Type || Index >= Type->getNumParams())
     return InvalidHandle;
-  P->Types.push_back(type->getParamType(index));
+  P->Types.push_back(Type->getParamType(Index));
   return makeHandle(ObjectKind::Type,
                     static_cast<uint32_t>(P->Types.size() - 1));
 }
 
-bool Builder::isFunctionVarArg(Handle typeHandle) const {
-  auto *type = llvm::dyn_cast_or_null<llvm::FunctionType>(
-      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
-  return type && type->isVarArg();
+bool Builder::isFunctionVarArg(Handle TypeHandle) const {
+  auto *Type = llvm::dyn_cast_or_null<llvm::FunctionType>(
+      lookup(const_cast<Impl *>(P.get())->Types, TypeHandle, ObjectKind::Type));
+  return Type && Type->isVarArg();
 }
 
-llvm::StringRef Builder::typeName(Handle typeHandle) const {
-  auto *type = llvm::dyn_cast_or_null<llvm::StructType>(
-      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
-  return type && type->hasName() ? type->getName() : llvm::StringRef();
+llvm::StringRef Builder::typeName(Handle TypeHandle) const {
+  auto *Type = llvm::dyn_cast_or_null<llvm::StructType>(
+      lookup(const_cast<Impl *>(P.get())->Types, TypeHandle, ObjectKind::Type));
+  return Type && Type->hasName() ? Type->getName() : llvm::StringRef();
 }
 
-bool Builder::eraseFunction(Handle functionHandle) {
-  llvm::Function *function =
-      P->get(P->Functions, functionHandle, ObjectKind::Function);
-  if (!function) {
+bool Builder::eraseFunction(Handle FunctionHandle) {
+  llvm::Function *Function =
+      P->get(P->Functions, FunctionHandle, ObjectKind::Function);
+  if (!Function) {
     P->setError("invalid function handle");
     return false;
   }
-  for (llvm::BasicBlock &block : *function)
-    for (size_t i = 0; i != P->Blocks.size(); ++i)
-      if (P->Blocks[i] == &block)
-        P->Blocks[i] = nullptr;
-  for (llvm::BasicBlock &block : *function)
-    for (llvm::Instruction &instruction : block)
-      for (size_t i = 0; i != P->Values.size(); ++i)
-        if (P->Values[i] == &instruction)
-          P->Values[i] = nullptr;
-  for (llvm::Argument &argument : function->args())
-    for (size_t i = 0; i != P->Values.size(); ++i)
-      if (P->Values[i] == &argument)
-        P->Values[i] = nullptr;
-  P->Functions[slotOf(functionHandle)] = nullptr;
-  function->eraseFromParent();
+  for (llvm::BasicBlock &Block : *Function)
+    for (size_t I = 0; I != P->Blocks.size(); ++I)
+      if (P->Blocks[I] == &Block)
+        P->Blocks[I] = nullptr;
+  for (llvm::BasicBlock &Block : *Function)
+    for (llvm::Instruction &Instruction : Block)
+      for (size_t I = 0; I != P->Values.size(); ++I)
+        if (P->Values[I] == &Instruction)
+          P->Values[I] = nullptr;
+  for (llvm::Argument &Argument : Function->args())
+    for (size_t I = 0; I != P->Values.size(); ++I)
+      if (P->Values[I] == &Argument)
+        P->Values[I] = nullptr;
+  P->Functions[slotOf(FunctionHandle)] = nullptr;
+  Function->eraseFromParent();
   return true;
 }
 
-bool Builder::eraseInstruction(Handle instructionHandle) {
-  auto *instruction =
-      llvm::dyn_cast_or_null<llvm::Instruction>(P->value(instructionHandle));
-  if (!instruction) {
+bool Builder::eraseInstruction(Handle InstructionHandle) {
+  auto *Instruction =
+      llvm::dyn_cast_or_null<llvm::Instruction>(P->value(InstructionHandle));
+  if (!Instruction) {
     P->setError("invalid instruction handle");
     return false;
   }
-  if (kindOf(instructionHandle) == static_cast<uint32_t>(ObjectKind::Value))
-    P->Values[slotOf(instructionHandle)] = nullptr;
-  instruction->eraseFromParent();
+  if (kindOf(InstructionHandle) == static_cast<uint32_t>(ObjectKind::Value))
+    P->Values[slotOf(InstructionHandle)] = nullptr;
+  Instruction->eraseFromParent();
   return true;
 }
 
-bool Builder::eraseBlock(Handle blockHandle) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  if (!block) {
+bool Builder::eraseBlock(Handle BlockHandle) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  if (!Block) {
     P->setError("invalid block handle");
     return false;
   }
-  for (llvm::Instruction &instruction : *block)
-    for (size_t i = 0; i != P->Values.size(); ++i)
-      if (P->Values[i] == &instruction)
-        P->Values[i] = nullptr;
-  P->Blocks[slotOf(blockHandle)] = nullptr;
-  block->eraseFromParent();
+  for (llvm::Instruction &Instruction : *Block)
+    for (size_t I = 0; I != P->Values.size(); ++I)
+      if (P->Values[I] == &Instruction)
+        P->Values[I] = nullptr;
+  P->Blocks[slotOf(BlockHandle)] = nullptr;
+  Block->eraseFromParent();
   return true;
 }
 
-bool Builder::eraseGlobal(Handle globalHandle) {
-  llvm::GlobalVariable *global =
-      P->get(P->Globals, globalHandle, ObjectKind::Global);
-  if (!global) {
+bool Builder::eraseGlobal(Handle GlobalHandle) {
+  llvm::GlobalVariable *Global =
+      P->get(P->Globals, GlobalHandle, ObjectKind::Global);
+  if (!Global) {
     P->setError("invalid global handle");
     return false;
   }
-  P->Globals[slotOf(globalHandle)] = nullptr;
-  global->eraseFromParent();
+  P->Globals[slotOf(GlobalHandle)] = nullptr;
+  Global->eraseFromParent();
   return true;
 }
 
-bool Builder::eraseMetadata(Handle metadataHandle) {
-  llvm::Metadata *metadata =
-      P->get(P->Metadata, metadataHandle, ObjectKind::Metadata);
-  if (!metadata) {
+bool Builder::eraseMetadata(Handle MetadataHandle) {
+  llvm::Metadata *Metadata =
+      P->get(P->Metadata, MetadataHandle, ObjectKind::Metadata);
+  if (!Metadata) {
     P->setError("invalid metadata handle");
     return false;
   }
-  P->Metadata[slotOf(metadataHandle)] = nullptr;
+  P->Metadata[slotOf(MetadataHandle)] = nullptr;
   return true;
 }
 
-bool Builder::eraseNamedMetadata(Handle metadataHandle) {
-  llvm::NamedMDNode *node =
-      P->get(P->NamedMetadata, metadataHandle, ObjectKind::NamedMetadata);
-  if (!node) {
+bool Builder::eraseNamedMetadata(Handle MetadataHandle) {
+  llvm::NamedMDNode *Node =
+      P->get(P->NamedMetadata, MetadataHandle, ObjectKind::NamedMetadata);
+  if (!Node) {
     P->setError("invalid named metadata handle");
     return false;
   }
-  P->NamedMetadata[slotOf(metadataHandle)] = nullptr;
-  node->eraseFromParent();
+  P->NamedMetadata[slotOf(MetadataHandle)] = nullptr;
+  Node->eraseFromParent();
   return true;
 }
 
-bool Builder::replaceAllUsesWith(Handle valueHandle, Handle replacementHandle) {
-  llvm::Value *value = P->value(valueHandle);
-  llvm::Value *replacement = P->value(replacementHandle);
-  if (!value || !replacement) {
+bool Builder::replaceAllUsesWith(Handle ValueHandle, Handle ReplacementHandle) {
+  llvm::Value *Value = P->value(ValueHandle);
+  llvm::Value *Replacement = P->value(ReplacementHandle);
+  if (!Value || !Replacement) {
     P->setError("replaceAllUsesWith requires two values");
     return false;
   }
-  if (value->getType() != replacement->getType()) {
+  if (Value->getType() != Replacement->getType()) {
     P->setError("replacement value has a different type");
     return false;
   }
-  value->replaceAllUsesWith(replacement);
+  Value->replaceAllUsesWith(Replacement);
   return true;
 }
 
-bool Builder::addCallFunctionAttribute(Handle callHandle, Handle attribute) {
-  auto *call = llvm::dyn_cast_or_null<llvm::CallBase>(P->value(callHandle));
-  if (!call ||
-      kindOf(attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
-      slotOf(attribute) >= P->Attributes.size()) {
+bool Builder::addCallFunctionAttribute(Handle CallHandle, Handle Attribute) {
+  auto *Call = llvm::dyn_cast_or_null<llvm::CallBase>(P->value(CallHandle));
+  if (!Call ||
+      kindOf(Attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
+      slotOf(Attribute) >= P->Attributes.size()) {
     P->setError("call-site function attribute requires a call and attribute");
     return false;
   }
-  call->addFnAttr(P->Attributes[slotOf(attribute)]);
+  Call->addFnAttr(P->Attributes[slotOf(Attribute)]);
   return true;
 }
 
-bool Builder::addCallReturnAttribute(Handle callHandle, Handle attribute) {
-  auto *call = llvm::dyn_cast_or_null<llvm::CallBase>(P->value(callHandle));
-  if (!call ||
-      kindOf(attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
-      slotOf(attribute) >= P->Attributes.size()) {
+bool Builder::addCallReturnAttribute(Handle CallHandle, Handle Attribute) {
+  auto *Call = llvm::dyn_cast_or_null<llvm::CallBase>(P->value(CallHandle));
+  if (!Call ||
+      kindOf(Attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
+      slotOf(Attribute) >= P->Attributes.size()) {
     P->setError("call-site return attribute requires a call and attribute");
     return false;
   }
-  call->addRetAttr(P->Attributes[slotOf(attribute)]);
+  Call->addRetAttr(P->Attributes[slotOf(Attribute)]);
   return true;
 }
 
-bool Builder::addCallParameterAttribute(Handle callHandle, unsigned index,
-                                        Handle attribute) {
-  auto *call = llvm::dyn_cast_or_null<llvm::CallBase>(P->value(callHandle));
-  if (!call ||
-      kindOf(attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
-      slotOf(attribute) >= P->Attributes.size() || index >= call->arg_size()) {
+bool Builder::addCallParameterAttribute(Handle CallHandle, unsigned Index,
+                                        Handle Attribute) {
+  auto *Call = llvm::dyn_cast_or_null<llvm::CallBase>(P->value(CallHandle));
+  if (!Call ||
+      kindOf(Attribute) != static_cast<uint32_t>(ObjectKind::Attribute) ||
+      slotOf(Attribute) >= P->Attributes.size() || Index >= Call->arg_size()) {
     P->setError("call-site parameter attribute requires a valid call, index, "
                 "and attribute");
     return false;
   }
-  call->addParamAttr(index, P->Attributes[slotOf(attribute)]);
+  Call->addParamAttr(Index, P->Attributes[slotOf(Attribute)]);
   return true;
 }
 
-unsigned Builder::functionArgumentCount(Handle functionHandle) const {
-  auto *function = lookup(const_cast<Impl *>(P.get())->Functions,
-                          functionHandle, ObjectKind::Function);
-  return function ? function->arg_size() : 0;
+unsigned Builder::functionArgumentCount(Handle FunctionHandle) const {
+  auto *Function = lookup(const_cast<Impl *>(P.get())->Functions,
+                          FunctionHandle, ObjectKind::Function);
+  return Function ? Function->arg_size() : 0;
 }
 
-Handle Builder::functionArgument(Handle functionHandle, unsigned index) const {
-  auto *function = lookup(const_cast<Impl *>(P.get())->Functions,
-                          functionHandle, ObjectKind::Function);
-  if (!function || index >= function->arg_size())
+Handle Builder::functionArgument(Handle FunctionHandle, unsigned Index) const {
+  auto *Function = lookup(const_cast<Impl *>(P.get())->Functions,
+                          FunctionHandle, ObjectKind::Function);
+  if (!Function || Index >= Function->arg_size())
     return InvalidHandle;
-  return const_cast<Impl *>(P.get())->addValue(function->getArg(index));
+  return const_cast<Impl *>(P.get())->addValue(Function->getArg(Index));
 }
 
-unsigned Builder::functionBlockCount(Handle functionHandle) const {
-  auto *function = lookup(const_cast<Impl *>(P.get())->Functions,
-                          functionHandle, ObjectKind::Function);
-  return function ? function->size() : 0;
+unsigned Builder::functionBlockCount(Handle FunctionHandle) const {
+  auto *Function = lookup(const_cast<Impl *>(P.get())->Functions,
+                          FunctionHandle, ObjectKind::Function);
+  return Function ? Function->size() : 0;
 }
 
-Handle Builder::functionBlock(Handle functionHandle, unsigned index) const {
-  auto *function = lookup(const_cast<Impl *>(P.get())->Functions,
-                          functionHandle, ObjectKind::Function);
-  if (!function || index >= function->size())
+Handle Builder::functionBlock(Handle FunctionHandle, unsigned Index) const {
+  auto *Function = lookup(const_cast<Impl *>(P.get())->Functions,
+                          FunctionHandle, ObjectKind::Function);
+  if (!Function || Index >= Function->size())
     return InvalidHandle;
-  llvm::BasicBlock *block = &*std::next(function->begin(), index);
-  const_cast<Impl *>(P.get())->Blocks.push_back(block);
+  llvm::BasicBlock *Block = &*std::next(Function->begin(), Index);
+  const_cast<Impl *>(P.get())->Blocks.push_back(Block);
   return makeHandle(ObjectKind::Block,
                     static_cast<uint32_t>(P->Blocks.size() - 1));
 }
 
-unsigned Builder::blockInstructionCount(Handle blockHandle) const {
-  auto *block = lookup(const_cast<Impl *>(P.get())->Blocks, blockHandle,
+unsigned Builder::blockInstructionCount(Handle BlockHandle) const {
+  auto *Block = lookup(const_cast<Impl *>(P.get())->Blocks, BlockHandle,
                        ObjectKind::Block);
-  return block ? block->size() : 0;
+  return Block ? Block->size() : 0;
 }
 
-Handle Builder::blockInstruction(Handle blockHandle, unsigned index) const {
-  auto *block = lookup(const_cast<Impl *>(P.get())->Blocks, blockHandle,
+Handle Builder::blockInstruction(Handle BlockHandle, unsigned Index) const {
+  auto *Block = lookup(const_cast<Impl *>(P.get())->Blocks, BlockHandle,
                        ObjectKind::Block);
-  if (!block || index >= block->size())
+  if (!Block || Index >= Block->size())
     return InvalidHandle;
-  auto it = block->begin();
-  std::advance(it, index);
-  return const_cast<Impl *>(P.get())->addValue(&*it);
+  auto It = Block->begin();
+  std::advance(It, Index);
+  return const_cast<Impl *>(P.get())->addValue(&*It);
 }
 
-unsigned Builder::instructionOperandCount(Handle instructionHandle) const {
-  auto *instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
-      const_cast<Impl *>(P.get())->value(instructionHandle));
-  return instruction ? instruction->getNumOperands() : 0;
+unsigned Builder::instructionOperandCount(Handle InstructionHandle) const {
+  auto *Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
+      const_cast<Impl *>(P.get())->value(InstructionHandle));
+  return Instruction ? Instruction->getNumOperands() : 0;
 }
 
-Handle Builder::instructionOperand(Handle instructionHandle,
-                                   unsigned index) const {
-  auto *instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
-      const_cast<Impl *>(P.get())->value(instructionHandle));
-  if (!instruction || index >= instruction->getNumOperands())
+Handle Builder::instructionOperand(Handle InstructionHandle,
+                                   unsigned Index) const {
+  auto *Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
+      const_cast<Impl *>(P.get())->value(InstructionHandle));
+  if (!Instruction || Index >= Instruction->getNumOperands())
     return InvalidHandle;
-  return const_cast<Impl *>(P.get())->addValue(instruction->getOperand(index));
+  return const_cast<Impl *>(P.get())->addValue(Instruction->getOperand(Index));
 }
 
-unsigned Builder::instructionOpcode(Handle instructionHandle) const {
-  auto *instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
-      const_cast<Impl *>(P.get())->value(instructionHandle));
-  return instruction ? instruction->getOpcode() : ~0u;
+unsigned Builder::instructionOpcode(Handle InstructionHandle) const {
+  auto *Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
+      const_cast<Impl *>(P.get())->value(InstructionHandle));
+  return Instruction ? Instruction->getOpcode() : ~0u;
 }
 
-uint16_t Builder::instructionFlags(Handle instructionHandle) const {
-  auto *instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
-      const_cast<Impl *>(P.get())->value(instructionHandle));
-  if (!instruction)
+uint16_t Builder::instructionFlags(Handle InstructionHandle) const {
+  auto *Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
+      const_cast<Impl *>(P.get())->value(InstructionHandle));
+  if (!Instruction)
     return 0;
-  uint16_t flags = 0;
-  if (auto *binary = llvm::dyn_cast<llvm::BinaryOperator>(instruction)) {
-    if (binary->hasNoUnsignedWrap())
-      flags |= 1;
-    if (binary->hasNoSignedWrap())
-      flags |= 2;
-    if (binary->isExact())
-      flags |= 4;
+  uint16_t Flags = 0;
+  if (auto *Binary = llvm::dyn_cast<llvm::BinaryOperator>(Instruction)) {
+    if (Binary->hasNoUnsignedWrap())
+      Flags |= 1;
+    if (Binary->hasNoSignedWrap())
+      Flags |= 2;
+    if (Binary->isExact())
+      Flags |= 4;
   }
-  if (auto *gep = llvm::dyn_cast<llvm::GetElementPtrInst>(instruction)) {
-    if (gep->isInBounds())
-      flags |= 8;
+  if (auto *Gep = llvm::dyn_cast<llvm::GetElementPtrInst>(Instruction)) {
+    if (Gep->isInBounds())
+      Flags |= 8;
   }
-  if (auto *load = llvm::dyn_cast<llvm::LoadInst>(instruction)) {
-    if (load->isVolatile())
-      flags |= 16;
-    if (load->isAtomic())
-      flags |= 32;
+  if (auto *Load = llvm::dyn_cast<llvm::LoadInst>(Instruction)) {
+    if (Load->isVolatile())
+      Flags |= 16;
+    if (Load->isAtomic())
+      Flags |= 32;
   }
-  if (auto *store = llvm::dyn_cast<llvm::StoreInst>(instruction)) {
-    if (store->isVolatile())
-      flags |= 16;
-    if (store->isAtomic())
-      flags |= 32;
+  if (auto *Store = llvm::dyn_cast<llvm::StoreInst>(Instruction)) {
+    if (Store->isVolatile())
+      Flags |= 16;
+    if (Store->isAtomic())
+      Flags |= 32;
   }
-  return flags;
+  return Flags;
 }
 
-Handle Builder::instructionResultType(Handle instructionHandle) const {
-  auto *instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
-      const_cast<Impl *>(P.get())->value(instructionHandle));
-  if (!instruction || instruction->getType()->isVoidTy())
+Handle Builder::instructionResultType(Handle InstructionHandle) const {
+  auto *Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
+      const_cast<Impl *>(P.get())->value(InstructionHandle));
+  if (!Instruction || Instruction->getType()->isVoidTy())
     return InvalidHandle;
-  const_cast<Impl *>(P.get())->Types.push_back(instruction->getType());
+  const_cast<Impl *>(P.get())->Types.push_back(Instruction->getType());
   return makeHandle(ObjectKind::Type,
                     static_cast<uint32_t>(P->Types.size() - 1));
 }
 
-unsigned Builder::valueUseCount(Handle valueHandle) const {
-  llvm::Value *value = const_cast<Impl *>(P.get())->value(valueHandle);
-  return value ? static_cast<unsigned>(value->getNumUses()) : 0;
+unsigned Builder::valueUseCount(Handle ValueHandle) const {
+  llvm::Value *Value = const_cast<Impl *>(P.get())->value(ValueHandle);
+  return Value ? static_cast<unsigned>(Value->getNumUses()) : 0;
 }
 
-Handle Builder::valueUse(Handle valueHandle, unsigned index) const {
-  llvm::Value *value = const_cast<Impl *>(P.get())->value(valueHandle);
-  if (!value || index >= value->getNumUses())
+Handle Builder::valueUse(Handle ValueHandle, unsigned Index) const {
+  llvm::Value *Value = const_cast<Impl *>(P.get())->value(ValueHandle);
+  if (!Value || Index >= Value->getNumUses())
     return InvalidHandle;
-  auto it = value->user_begin();
-  std::advance(it, index);
-  llvm::User *user = *it;
-  return const_cast<Impl *>(P.get())->addValue(user);
+  auto It = Value->user_begin();
+  std::advance(It, Index);
+  llvm::User *User = *It;
+  return const_cast<Impl *>(P.get())->addValue(User);
 }
 
-unsigned Builder::functionAttributeCount(Handle functionHandle) const {
-  auto *function = lookup(const_cast<Impl *>(P.get())->Functions,
-                          functionHandle, ObjectKind::Function);
-  return function ? function->getAttributes().getFnAttrs().getNumAttributes()
+unsigned Builder::functionAttributeCount(Handle FunctionHandle) const {
+  auto *Function = lookup(const_cast<Impl *>(P.get())->Functions,
+                          FunctionHandle, ObjectKind::Function);
+  return Function ? Function->getAttributes().getFnAttrs().getNumAttributes()
                   : 0;
 }
 
-Handle Builder::functionAttribute(Handle functionHandle, unsigned index) const {
-  auto *function = lookup(const_cast<Impl *>(P.get())->Functions,
-                          functionHandle, ObjectKind::Function);
-  if (!function ||
-      index >= function->getAttributes().getFnAttrs().getNumAttributes())
+Handle Builder::functionAttribute(Handle FunctionHandle, unsigned Index) const {
+  auto *Function = lookup(const_cast<Impl *>(P.get())->Functions,
+                          FunctionHandle, ObjectKind::Function);
+  if (!Function ||
+      Index >= Function->getAttributes().getFnAttrs().getNumAttributes())
     return InvalidHandle;
-  const llvm::Attribute &attribute =
-      function->getAttributes().getFnAttrs().begin()[index];
-  auto *impl = const_cast<Impl *>(P.get());
-  impl->Attributes.push_back(attribute);
+  const llvm::Attribute &Attribute =
+      Function->getAttributes().getFnAttrs().begin()[Index];
+  auto *Impl = const_cast<struct Impl *>(P.get());
+  Impl->Attributes.push_back(Attribute);
   return makeHandle(ObjectKind::Attribute,
-                    static_cast<uint32_t>(impl->Attributes.size() - 1));
+                    static_cast<uint32_t>(Impl->Attributes.size() - 1));
 }
 
-unsigned Builder::returnAttributeCount(Handle functionHandle) const {
-  auto *function = lookup(const_cast<Impl *>(P.get())->Functions,
-                          functionHandle, ObjectKind::Function);
-  return function ? function->getAttributes().getRetAttrs().getNumAttributes()
+unsigned Builder::returnAttributeCount(Handle FunctionHandle) const {
+  auto *Function = lookup(const_cast<Impl *>(P.get())->Functions,
+                          FunctionHandle, ObjectKind::Function);
+  return Function ? Function->getAttributes().getRetAttrs().getNumAttributes()
                   : 0;
 }
 
-Handle Builder::returnAttribute(Handle functionHandle, unsigned index) const {
-  auto *function = lookup(const_cast<Impl *>(P.get())->Functions,
-                          functionHandle, ObjectKind::Function);
-  if (!function ||
-      index >= function->getAttributes().getRetAttrs().getNumAttributes())
+Handle Builder::returnAttribute(Handle FunctionHandle, unsigned Index) const {
+  auto *Function = lookup(const_cast<Impl *>(P.get())->Functions,
+                          FunctionHandle, ObjectKind::Function);
+  if (!Function ||
+      Index >= Function->getAttributes().getRetAttrs().getNumAttributes())
     return InvalidHandle;
-  const llvm::Attribute &attribute =
-      function->getAttributes().getRetAttrs().begin()[index];
-  auto *impl = const_cast<Impl *>(P.get());
-  impl->Attributes.push_back(attribute);
+  const llvm::Attribute &Attribute =
+      Function->getAttributes().getRetAttrs().begin()[Index];
+  auto *Impl = const_cast<struct Impl *>(P.get());
+  Impl->Attributes.push_back(Attribute);
   return makeHandle(ObjectKind::Attribute,
-                    static_cast<uint32_t>(impl->Attributes.size() - 1));
+                    static_cast<uint32_t>(Impl->Attributes.size() - 1));
 }
 
-unsigned Builder::parameterAttributeCount(Handle functionHandle,
-                                          unsigned parameter) const {
-  auto *function = lookup(const_cast<Impl *>(P.get())->Functions,
-                          functionHandle, ObjectKind::Function);
-  if (!function || parameter >= function->arg_size())
+unsigned Builder::parameterAttributeCount(Handle FunctionHandle,
+                                          unsigned Parameter) const {
+  auto *Function = lookup(const_cast<Impl *>(P.get())->Functions,
+                          FunctionHandle, ObjectKind::Function);
+  if (!Function || Parameter >= Function->arg_size())
     return 0;
-  return function->getAttributes().getParamAttrs(parameter).getNumAttributes();
+  return Function->getAttributes().getParamAttrs(Parameter).getNumAttributes();
 }
 
-Handle Builder::parameterAttribute(Handle functionHandle, unsigned parameter,
-                                   unsigned index) const {
-  auto *function = lookup(const_cast<Impl *>(P.get())->Functions,
-                          functionHandle, ObjectKind::Function);
-  if (!function || parameter >= function->arg_size())
+Handle Builder::parameterAttribute(Handle FunctionHandle, unsigned Parameter,
+                                   unsigned Index) const {
+  auto *Function = lookup(const_cast<Impl *>(P.get())->Functions,
+                          FunctionHandle, ObjectKind::Function);
+  if (!Function || Parameter >= Function->arg_size())
     return InvalidHandle;
-  llvm::AttributeSet attributes =
-      function->getAttributes().getParamAttrs(parameter);
-  if (index >= attributes.getNumAttributes())
+  llvm::AttributeSet Attributes =
+      Function->getAttributes().getParamAttrs(Parameter);
+  if (Index >= Attributes.getNumAttributes())
     return InvalidHandle;
-  auto *impl = const_cast<Impl *>(P.get());
-  impl->Attributes.push_back(attributes.begin()[index]);
+  auto *Impl = const_cast<struct Impl *>(P.get());
+  Impl->Attributes.push_back(Attributes.begin()[Index]);
   return makeHandle(ObjectKind::Attribute,
-                    static_cast<uint32_t>(impl->Attributes.size() - 1));
+                    static_cast<uint32_t>(Impl->Attributes.size() - 1));
 }
 
 unsigned Builder::globalAttributeCount(Handle) const { return 0; }
@@ -2382,275 +2386,275 @@ Handle Builder::globalAttribute(Handle, unsigned) const {
   return InvalidHandle;
 }
 
-unsigned Builder::instructionAttributeCount(Handle instructionHandle) const {
-  auto *call = llvm::dyn_cast_or_null<llvm::CallBase>(
-      const_cast<Impl *>(P.get())->value(instructionHandle));
-  return call ? call->getAttributes().getFnAttrs().getNumAttributes() : 0;
+unsigned Builder::instructionAttributeCount(Handle InstructionHandle) const {
+  auto *Call = llvm::dyn_cast_or_null<llvm::CallBase>(
+      const_cast<Impl *>(P.get())->value(InstructionHandle));
+  return Call ? Call->getAttributes().getFnAttrs().getNumAttributes() : 0;
 }
 
-Handle Builder::instructionAttribute(Handle instructionHandle,
-                                     unsigned index) const {
-  auto *call = llvm::dyn_cast_or_null<llvm::CallBase>(
-      const_cast<Impl *>(P.get())->value(instructionHandle));
-  if (!call || index >= call->getAttributes().getFnAttrs().getNumAttributes())
+Handle Builder::instructionAttribute(Handle InstructionHandle,
+                                     unsigned Index) const {
+  auto *Call = llvm::dyn_cast_or_null<llvm::CallBase>(
+      const_cast<Impl *>(P.get())->value(InstructionHandle));
+  if (!Call || Index >= Call->getAttributes().getFnAttrs().getNumAttributes())
     return InvalidHandle;
-  auto *impl = const_cast<Impl *>(P.get());
-  impl->Attributes.push_back(call->getAttributes().getFnAttrs().begin()[index]);
+  auto *Impl = const_cast<struct Impl *>(P.get());
+  Impl->Attributes.push_back(Call->getAttributes().getFnAttrs().begin()[Index]);
   return makeHandle(ObjectKind::Attribute,
-                    static_cast<uint32_t>(impl->Attributes.size() - 1));
+                    static_cast<uint32_t>(Impl->Attributes.size() - 1));
 }
 
-Handle Builder::lookupFunction(llvm::StringRef name) const {
-  llvm::Function *function = Module->getFunction(name);
-  if (!function)
+Handle Builder::lookupFunction(llvm::StringRef Name) const {
+  llvm::Function *Function = Module->getFunction(Name);
+  if (!Function)
     return InvalidHandle;
-  for (size_t i = 0; i != P->Functions.size(); ++i)
-    if (P->Functions[i] == function)
-      return makeHandle(ObjectKind::Function, static_cast<uint32_t>(i));
-  return const_cast<Impl *>(P.get())->addValue(function);
+  for (size_t I = 0; I != P->Functions.size(); ++I)
+    if (P->Functions[I] == Function)
+      return makeHandle(ObjectKind::Function, static_cast<uint32_t>(I));
+  return const_cast<Impl *>(P.get())->addValue(Function);
 }
 
-Handle Builder::lookupGlobal(llvm::StringRef name) const {
-  llvm::GlobalVariable *global = Module->getNamedGlobal(name);
-  if (!global)
+Handle Builder::lookupGlobal(llvm::StringRef Name) const {
+  llvm::GlobalVariable *Global = Module->getNamedGlobal(Name);
+  if (!Global)
     return InvalidHandle;
-  for (size_t i = 0; i != P->Globals.size(); ++i)
-    if (P->Globals[i] == global)
-      return makeHandle(ObjectKind::Global, static_cast<uint32_t>(i));
-  return const_cast<Impl *>(P.get())->addValue(global);
+  for (size_t I = 0; I != P->Globals.size(); ++I)
+    if (P->Globals[I] == Global)
+      return makeHandle(ObjectKind::Global, static_cast<uint32_t>(I));
+  return const_cast<Impl *>(P.get())->addValue(Global);
 }
 
-bool Builder::structIsPacked(Handle typeHandle) const {
-  auto *type = llvm::dyn_cast_or_null<llvm::StructType>(
-      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
-  return type && type->isPacked();
+bool Builder::structIsPacked(Handle TypeHandle) const {
+  auto *Type = llvm::dyn_cast_or_null<llvm::StructType>(
+      lookup(const_cast<Impl *>(P.get())->Types, TypeHandle, ObjectKind::Type));
+  return Type && Type->isPacked();
 }
 
-bool Builder::structIsOpaque(Handle typeHandle) const {
-  auto *type = llvm::dyn_cast_or_null<llvm::StructType>(
-      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
-  return type && type->isOpaque();
+bool Builder::structIsOpaque(Handle TypeHandle) const {
+  auto *Type = llvm::dyn_cast_or_null<llvm::StructType>(
+      lookup(const_cast<Impl *>(P.get())->Types, TypeHandle, ObjectKind::Type));
+  return Type && Type->isOpaque();
 }
 
-bool Builder::vectorIsScalable(Handle typeHandle) const {
-  auto *type = llvm::dyn_cast_or_null<llvm::VectorType>(
-      lookup(const_cast<Impl *>(P.get())->Types, typeHandle, ObjectKind::Type));
-  return type && type->getElementCount().isScalable();
+bool Builder::vectorIsScalable(Handle TypeHandle) const {
+  auto *Type = llvm::dyn_cast_or_null<llvm::VectorType>(
+      lookup(const_cast<Impl *>(P.get())->Types, TypeHandle, ObjectKind::Type));
+  return Type && Type->getElementCount().isScalable();
 }
 
-Handle Builder::attributeString(llvm::StringRef name, llvm::StringRef value) {
+Handle Builder::attributeString(llvm::StringRef Name, llvm::StringRef Value) {
   P->Attributes.push_back(
-      llvm::Attribute::get(Module->getContext(), name, value));
+      llvm::Attribute::get(Module->getContext(), Name, Value));
   return makeHandle(ObjectKind::Attribute,
                     static_cast<uint32_t>(P->Attributes.size() - 1));
 }
 
-Handle Builder::attributeInteger(llvm::StringRef name, uint64_t value) {
-  llvm::Attribute attribute;
-  if (name == "align")
-    attribute = llvm::Attribute::getWithAlignment(
-        Module->getContext(), llvm::Align(value ? value : 1));
-  else if (name == "stackalign")
-    attribute = llvm::Attribute::getWithStackAlignment(
-        Module->getContext(), llvm::Align(value ? value : 1));
-  else if (name == "dereferenceable")
-    attribute = llvm::Attribute::getWithDereferenceableBytes(
-        Module->getContext(), value);
-  else if (name == "dereferenceable_or_null")
-    attribute = llvm::Attribute::getWithDereferenceableOrNullBytes(
-        Module->getContext(), value);
-  else if (name == "allocsize")
-    attribute = llvm::Attribute::getWithAllocSizeArgs(
-        Module->getContext(), static_cast<unsigned>(value), std::nullopt);
-  else if (name == "nofpclass")
-    attribute = llvm::Attribute::getWithNoFPClass(
-        Module->getContext(), static_cast<llvm::FPClassTest>(value));
-  else if (name == "uwtable")
-    attribute = llvm::Attribute::getWithUWTableKind(
-        Module->getContext(), static_cast<llvm::UWTableKind>(value));
-  else if (name == "allockind")
-    attribute = llvm::Attribute::getWithAllocKind(
-        Module->getContext(), static_cast<llvm::AllocFnKind>(value));
-  else if (name == "memory")
-    attribute = llvm::Attribute::getWithMemoryEffects(
+Handle Builder::attributeInteger(llvm::StringRef Name, uint64_t Value) {
+  llvm::Attribute Attribute;
+  if (Name == "align")
+    Attribute = llvm::Attribute::getWithAlignment(
+        Module->getContext(), llvm::Align(Value ? Value : 1));
+  else if (Name == "stackalign")
+    Attribute = llvm::Attribute::getWithStackAlignment(
+        Module->getContext(), llvm::Align(Value ? Value : 1));
+  else if (Name == "dereferenceable")
+    Attribute = llvm::Attribute::getWithDereferenceableBytes(
+        Module->getContext(), Value);
+  else if (Name == "dereferenceable_or_null")
+    Attribute = llvm::Attribute::getWithDereferenceableOrNullBytes(
+        Module->getContext(), Value);
+  else if (Name == "allocsize")
+    Attribute = llvm::Attribute::getWithAllocSizeArgs(
+        Module->getContext(), static_cast<unsigned>(Value), std::nullopt);
+  else if (Name == "nofpclass")
+    Attribute = llvm::Attribute::getWithNoFPClass(
+        Module->getContext(), static_cast<llvm::FPClassTest>(Value));
+  else if (Name == "uwtable")
+    Attribute = llvm::Attribute::getWithUWTableKind(
+        Module->getContext(), static_cast<llvm::UWTableKind>(Value));
+  else if (Name == "allockind")
+    Attribute = llvm::Attribute::getWithAllocKind(
+        Module->getContext(), static_cast<llvm::AllocFnKind>(Value));
+  else if (Name == "memory")
+    Attribute = llvm::Attribute::getWithMemoryEffects(
         Module->getContext(),
-        llvm::MemoryEffects::createFromIntValue(static_cast<uint32_t>(value)));
+        llvm::MemoryEffects::createFromIntValue(static_cast<uint32_t>(Value)));
   else {
-    llvm::Attribute::AttrKind kind = llvm::Attribute::getAttrKindFromName(name);
-    if (kind != llvm::Attribute::None)
-      attribute = llvm::Attribute::get(Module->getContext(), kind, value);
+    llvm::Attribute::AttrKind Kind = llvm::Attribute::getAttrKindFromName(Name);
+    if (Kind != llvm::Attribute::None)
+      Attribute = llvm::Attribute::get(Module->getContext(), Kind, Value);
     else
-      attribute = llvm::Attribute::get(Module->getContext(), name);
+      Attribute = llvm::Attribute::get(Module->getContext(), Name);
   }
-  P->Attributes.push_back(attribute);
+  P->Attributes.push_back(Attribute);
   return makeHandle(ObjectKind::Attribute,
                     static_cast<uint32_t>(P->Attributes.size() - 1));
 }
 
-Handle Builder::attributeType(llvm::StringRef name, Handle type) {
-  llvm::Type *valueType = P->get(P->Types, type, ObjectKind::Type);
-  if (!valueType) {
+Handle Builder::attributeType(llvm::StringRef Name, Handle Type) {
+  llvm::Type *ValueType = P->get(P->Types, Type, ObjectKind::Type);
+  if (!ValueType) {
     P->setError("invalid attribute type handle");
     return InvalidHandle;
   }
-  llvm::Attribute attribute = llvm::Attribute::get(Module->getContext(), name);
-  if (name == "byval")
-    attribute =
-        llvm::Attribute::getWithByValType(Module->getContext(), valueType);
-  else if (name == "byref")
-    attribute =
-        llvm::Attribute::getWithByRefType(Module->getContext(), valueType);
-  else if (name == "sret")
-    attribute =
-        llvm::Attribute::getWithStructRetType(Module->getContext(), valueType);
-  else if (name == "preallocated")
-    attribute = llvm::Attribute::getWithPreallocatedType(Module->getContext(),
-                                                         valueType);
-  else if (name == "elementtype")
-    attribute = llvm::Attribute::get(Module->getContext(),
-                                     llvm::Attribute::ElementType, valueType);
-  P->Attributes.push_back(attribute);
+  llvm::Attribute Attribute = llvm::Attribute::get(Module->getContext(), Name);
+  if (Name == "byval")
+    Attribute =
+        llvm::Attribute::getWithByValType(Module->getContext(), ValueType);
+  else if (Name == "byref")
+    Attribute =
+        llvm::Attribute::getWithByRefType(Module->getContext(), ValueType);
+  else if (Name == "sret")
+    Attribute =
+        llvm::Attribute::getWithStructRetType(Module->getContext(), ValueType);
+  else if (Name == "preallocated")
+    Attribute = llvm::Attribute::getWithPreallocatedType(Module->getContext(),
+                                                         ValueType);
+  else if (Name == "elementtype")
+    Attribute = llvm::Attribute::get(Module->getContext(),
+                                     llvm::Attribute::ElementType, ValueType);
+  P->Attributes.push_back(Attribute);
   return makeHandle(ObjectKind::Attribute,
                     static_cast<uint32_t>(P->Attributes.size() - 1));
 }
 
-Handle Builder::attributeAlignment(uint64_t alignment) {
-  return attributeInteger("align", alignment);
+Handle Builder::attributeAlignment(uint64_t Alignment) {
+  return attributeInteger("align", Alignment);
 }
 
-Handle Builder::attributeMemory(unsigned kind) {
-  llvm::MemoryEffects effects = llvm::MemoryEffects::none();
-  switch (kind) {
+Handle Builder::attributeMemory(unsigned Kind) {
+  llvm::MemoryEffects Effects = llvm::MemoryEffects::none();
+  switch (Kind) {
   case 1:
-    effects = llvm::MemoryEffects::readOnly();
+    Effects = llvm::MemoryEffects::readOnly();
     break;
   case 2:
-    effects = llvm::MemoryEffects::writeOnly();
+    Effects = llvm::MemoryEffects::writeOnly();
     break;
   case 3:
-    effects = llvm::MemoryEffects::argMemOnly();
+    Effects = llvm::MemoryEffects::argMemOnly();
     break;
   case 4:
-    effects = llvm::MemoryEffects::inaccessibleMemOnly();
+    Effects = llvm::MemoryEffects::inaccessibleMemOnly();
     break;
   case 5:
-    effects = llvm::MemoryEffects::otherMemOnly();
+    Effects = llvm::MemoryEffects::otherMemOnly();
     break;
   default:
-    effects = llvm::MemoryEffects::none();
+    Effects = llvm::MemoryEffects::none();
     break;
   }
   P->Attributes.push_back(
-      llvm::Attribute::getWithMemoryEffects(Module->getContext(), effects));
+      llvm::Attribute::getWithMemoryEffects(Module->getContext(), Effects));
   return makeHandle(ObjectKind::Attribute,
                     static_cast<uint32_t>(P->Attributes.size() - 1));
 }
 
-Handle Builder::attributeCaptures(unsigned captures) {
-  llvm::CaptureInfo info =
-      captures ? llvm::CaptureInfo::all() : llvm::CaptureInfo::none();
+Handle Builder::attributeCaptures(unsigned Captures) {
+  llvm::CaptureInfo Info =
+      Captures ? llvm::CaptureInfo::all() : llvm::CaptureInfo::none();
   P->Attributes.push_back(
-      llvm::Attribute::getWithCaptureInfo(Module->getContext(), info));
+      llvm::Attribute::getWithCaptureInfo(Module->getContext(), Info));
   return makeHandle(ObjectKind::Attribute,
                     static_cast<uint32_t>(P->Attributes.size() - 1));
 }
 
-Handle Builder::attributeAllocSize(llvm::ArrayRef<uint32_t> sizes) {
-  if (sizes.empty() || sizes.size() > 2) {
+Handle Builder::attributeAllocSize(llvm::ArrayRef<uint32_t> Sizes) {
+  if (Sizes.empty() || Sizes.size() > 2) {
     P->setError("allocsize expects one or two indices");
     return InvalidHandle;
   }
   P->Attributes.push_back(llvm::Attribute::getWithAllocSizeArgs(
-      Module->getContext(), sizes[0],
-      sizes.size() == 2 ? std::optional<unsigned>(sizes[1]) : std::nullopt));
+      Module->getContext(), Sizes[0],
+      Sizes.size() == 2 ? std::optional<unsigned>(Sizes[1]) : std::nullopt));
   return makeHandle(ObjectKind::Attribute,
                     static_cast<uint32_t>(P->Attributes.size() - 1));
 }
 
-Handle Builder::attributeAllocFamily(llvm::StringRef family) {
-  return attributeString("alloc-family", family);
+Handle Builder::attributeAllocFamily(llvm::StringRef Family) {
+  return attributeString("alloc-family", Family);
 }
 
-Handle Builder::attributeRange(uint64_t start, uint64_t end) {
-  llvm::ConstantRange range(llvm::APInt(64, start), llvm::APInt(64, end));
+Handle Builder::attributeRange(uint64_t Start, uint64_t End) {
+  llvm::ConstantRange Range(llvm::APInt(64, Start), llvm::APInt(64, End));
   P->Attributes.push_back(llvm::Attribute::get(Module->getContext(),
-                                               llvm::Attribute::Range, range));
+                                               llvm::Attribute::Range, Range));
   return makeHandle(ObjectKind::Attribute,
                     static_cast<uint32_t>(P->Attributes.size() - 1));
 }
 
-Handle Builder::attributeVScaleRange(uint32_t min, uint32_t max) {
+Handle Builder::attributeVScaleRange(uint32_t Min, uint32_t Max) {
   P->Attributes.push_back(
-      llvm::Attribute::getWithVScaleRangeArgs(Module->getContext(), min, max));
+      llvm::Attribute::getWithVScaleRangeArgs(Module->getContext(), Min, Max));
   return makeHandle(ObjectKind::Attribute,
                     static_cast<uint32_t>(P->Attributes.size() - 1));
 }
 
-Handle Builder::attributeUWTable(unsigned kind) {
+Handle Builder::attributeUWTable(unsigned Kind) {
   P->Attributes.push_back(llvm::Attribute::getWithUWTableKind(
-      Module->getContext(), static_cast<llvm::UWTableKind>(kind)));
+      Module->getContext(), static_cast<llvm::UWTableKind>(Kind)));
   return makeHandle(ObjectKind::Attribute,
                     static_cast<uint32_t>(P->Attributes.size() - 1));
 }
 
-Handle Builder::attributeNoFPClass(uint64_t mask) {
+Handle Builder::attributeNoFPClass(uint64_t Mask) {
   P->Attributes.push_back(llvm::Attribute::getWithNoFPClass(
-      Module->getContext(), static_cast<llvm::FPClassTest>(mask)));
+      Module->getContext(), static_cast<llvm::FPClassTest>(Mask)));
   return makeHandle(ObjectKind::Attribute,
                     static_cast<uint32_t>(P->Attributes.size() - 1));
 }
 
-Handle Builder::attributeDenormal(llvm::StringRef mode) {
-  return attributeString("denormal-fp-math", mode);
+Handle Builder::attributeDenormal(llvm::StringRef Mode) {
+  return attributeString("denormal-fp-math", Mode);
 }
 
-Handle Builder::attributeAllocKind(uint64_t mask) {
+Handle Builder::attributeAllocKind(uint64_t Mask) {
   P->Attributes.push_back(llvm::Attribute::getWithAllocKind(
-      Module->getContext(), static_cast<llvm::AllocFnKind>(mask)));
+      Module->getContext(), static_cast<llvm::AllocFnKind>(Mask)));
   return makeHandle(ObjectKind::Attribute,
                     static_cast<uint32_t>(P->Attributes.size() - 1));
 }
 
-Handle Builder::metadataIntegerWidth(unsigned bits, uint64_t value) {
+Handle Builder::metadataIntegerWidth(unsigned Bits, uint64_t Value) {
   P->Metadata.push_back(llvm::ConstantAsMetadata::get(llvm::ConstantInt::get(
-      llvm::IntegerType::get(Module->getContext(), bits ? bits : 1), value)));
+      llvm::IntegerType::get(Module->getContext(), Bits ? Bits : 1), Value)));
   return makeHandle(ObjectKind::Metadata,
                     static_cast<uint32_t>(P->Metadata.size() - 1));
 }
 
-Handle Builder::metadataNode(llvm::ArrayRef<Handle> operands) {
-  llvm::SmallVector<llvm::Metadata *, 8> metadata;
-  for (Handle operand : operands) {
-    if (kindOf(operand) != static_cast<uint32_t>(ObjectKind::Metadata) ||
-        slotOf(operand) >= P->Metadata.size()) {
+Handle Builder::metadataNode(llvm::ArrayRef<Handle> Operands) {
+  llvm::SmallVector<llvm::Metadata *, 8> Metadata;
+  for (Handle Operand : Operands) {
+    if (kindOf(Operand) != static_cast<uint32_t>(ObjectKind::Metadata) ||
+        slotOf(Operand) >= P->Metadata.size()) {
       P->setError("invalid metadata operand handle");
       return InvalidHandle;
     }
-    metadata.push_back(P->Metadata[slotOf(operand)]);
+    Metadata.push_back(P->Metadata[slotOf(Operand)]);
   }
-  P->Metadata.push_back(llvm::MDNode::get(Module->getContext(), metadata));
+  P->Metadata.push_back(llvm::MDNode::get(Module->getContext(), Metadata));
   return makeHandle(ObjectKind::Metadata,
                     static_cast<uint32_t>(P->Metadata.size() - 1));
 }
 
-Handle Builder::metadataDistinctNode(llvm::ArrayRef<Handle> operands) {
-  llvm::SmallVector<llvm::Metadata *, 8> values;
-  for (Handle operand : operands) {
-    llvm::Metadata *metadata =
-        P->get(P->Metadata, operand, ObjectKind::Metadata);
-    if (!metadata) {
+Handle Builder::metadataDistinctNode(llvm::ArrayRef<Handle> Operands) {
+  llvm::SmallVector<llvm::Metadata *, 8> Values;
+  for (Handle Operand : Operands) {
+    llvm::Metadata *Metadata =
+        P->get(P->Metadata, Operand, ObjectKind::Metadata);
+    if (!Metadata) {
       P->setError("invalid metadata operand");
       return InvalidHandle;
     }
-    values.push_back(metadata);
+    Values.push_back(Metadata);
   }
   return P->addMetadata(
-      llvm::MDNode::getDistinct(Module->getContext(), values));
+      llvm::MDNode::getDistinct(Module->getContext(), Values));
 }
 
-Handle Builder::metadataFloat(double value) {
+Handle Builder::metadataFloat(double Value) {
   return P->addMetadata(llvm::ConstantAsMetadata::get(
-      llvm::ConstantFP::get(Module->getContext(), llvm::APFloat(value))));
+      llvm::ConstantFP::get(Module->getContext(), llvm::APFloat(Value))));
 }
 
 Handle Builder::metadataNull() {
@@ -2659,28 +2663,28 @@ Handle Builder::metadataNull() {
           llvm::PointerType::get(Module->getContext(), 0))));
 }
 
-Handle Builder::metadataGlobal(Handle valueHandle) {
-  llvm::Value *value = P->value(valueHandle);
-  if (!value || !llvm::isa<llvm::GlobalValue>(value)) {
+Handle Builder::metadataGlobal(Handle ValueHandle) {
+  llvm::Value *Value = P->value(ValueHandle);
+  if (!Value || !llvm::isa<llvm::GlobalValue>(Value)) {
     P->setError("metadataGlobal requires a global value");
     return InvalidHandle;
   }
-  return P->addMetadata(llvm::ValueAsMetadata::get(value));
+  return P->addMetadata(llvm::ValueAsMetadata::get(Value));
 }
 
-bool Builder::attachValueMetadata(Handle valueHandle, llvm::StringRef kind,
-                                  Handle metadataHandle) {
-  llvm::Value *value = P->value(valueHandle);
-  auto *metadata = P->get(P->Metadata, metadataHandle, ObjectKind::Metadata);
-  auto *node = llvm::dyn_cast_or_null<llvm::MDNode>(metadata);
-  if (!value || !node) {
+bool Builder::attachValueMetadata(Handle ValueHandle, llvm::StringRef Kind,
+                                  Handle MetadataHandle) {
+  llvm::Value *Value = P->value(ValueHandle);
+  auto *Metadata = P->get(P->Metadata, MetadataHandle, ObjectKind::Metadata);
+  auto *Node = llvm::dyn_cast_or_null<llvm::MDNode>(Metadata);
+  if (!Value || !Node) {
     P->setError("attachValueMetadata requires a value and an MDNode");
     return false;
   }
-  if (auto *instruction = llvm::dyn_cast<llvm::Instruction>(value))
-    instruction->setMetadata(kind, node);
-  else if (auto *global = llvm::dyn_cast<llvm::GlobalObject>(value))
-    global->setMetadata(kind, node);
+  if (auto *Instruction = llvm::dyn_cast<llvm::Instruction>(Value))
+    Instruction->setMetadata(Kind, Node);
+  else if (auto *Global = llvm::dyn_cast<llvm::GlobalObject>(Value))
+    Global->setMetadata(Kind, Node);
   else {
     P->setError("attachValueMetadata requires an instruction or global value");
     return false;
@@ -2688,238 +2692,238 @@ bool Builder::attachValueMetadata(Handle valueHandle, llvm::StringRef kind,
   return true;
 }
 
-bool Builder::attachMetadata(Handle instruction, llvm::StringRef kind,
-                             Handle metadata) {
-  llvm::Value *value = P->get(P->Values, instruction, ObjectKind::Value);
-  auto *inst = llvm::dyn_cast_or_null<llvm::Instruction>(value);
-  if (!inst ||
-      kindOf(metadata) != static_cast<uint32_t>(ObjectKind::Metadata) ||
-      slotOf(metadata) >= P->Metadata.size()) {
+bool Builder::attachMetadata(Handle Instruction, llvm::StringRef Kind,
+                             Handle Metadata) {
+  llvm::Value *Value = P->get(P->Values, Instruction, ObjectKind::Value);
+  auto *Inst = llvm::dyn_cast_or_null<llvm::Instruction>(Value);
+  if (!Inst ||
+      kindOf(Metadata) != static_cast<uint32_t>(ObjectKind::Metadata) ||
+      slotOf(Metadata) >= P->Metadata.size()) {
     P->setError("invalid metadata attachment");
     return false;
   }
-  auto *node = llvm::dyn_cast<llvm::MDNode>(P->Metadata[slotOf(metadata)]);
-  if (!node) {
+  auto *Node = llvm::dyn_cast<llvm::MDNode>(P->Metadata[slotOf(Metadata)]);
+  if (!Node) {
     P->setError("metadata attachment requires an MDNode");
     return false;
   }
-  inst->setMetadata(kind, node);
+  Inst->setMetadata(Kind, Node);
   return true;
 }
 
-Handle Builder::namedMetadata(llvm::StringRef name,
-                              llvm::ArrayRef<Handle> operands) {
-  llvm::NamedMDNode *named = Module->getOrInsertNamedMetadata(name);
-  for (Handle operand : operands) {
-    if (kindOf(operand) != static_cast<uint32_t>(ObjectKind::Metadata) ||
-        slotOf(operand) >= P->Metadata.size()) {
+Handle Builder::namedMetadata(llvm::StringRef Name,
+                              llvm::ArrayRef<Handle> Operands) {
+  llvm::NamedMDNode *Named = Module->getOrInsertNamedMetadata(Name);
+  for (Handle Operand : Operands) {
+    if (kindOf(Operand) != static_cast<uint32_t>(ObjectKind::Metadata) ||
+        slotOf(Operand) >= P->Metadata.size()) {
       P->setError("invalid named metadata operand");
       return InvalidHandle;
     }
-    auto *node = llvm::dyn_cast<llvm::MDNode>(P->Metadata[slotOf(operand)]);
-    if (!node) {
+    auto *Node = llvm::dyn_cast<llvm::MDNode>(P->Metadata[slotOf(Operand)]);
+    if (!Node) {
       P->setError("named metadata requires MDNode operands");
       return InvalidHandle;
     }
-    named->addOperand(node);
+    Named->addOperand(Node);
   }
-  if (P->NamedMetadata.empty() || P->NamedMetadata.back() != named) {
-    P->NamedMetadata.push_back(named);
+  if (P->NamedMetadata.empty() || P->NamedMetadata.back() != Named) {
+    P->NamedMetadata.push_back(Named);
   }
-  for (size_t i = 0; i < P->NamedMetadata.size(); ++i)
-    if (P->NamedMetadata[i] == named)
-      return makeHandle(ObjectKind::NamedMetadata, static_cast<uint32_t>(i));
+  for (size_t I = 0; I < P->NamedMetadata.size(); ++I)
+    if (P->NamedMetadata[I] == Named)
+      return makeHandle(ObjectKind::NamedMetadata, static_cast<uint32_t>(I));
   return InvalidHandle;
 }
 
-bool Builder::isValidHandle(Handle handle) const {
-  switch (static_cast<ObjectKind>(kindOf(handle))) {
+bool Builder::isValidHandle(Handle Handle) const {
+  switch (static_cast<ObjectKind>(kindOf(Handle))) {
   case ObjectKind::Module:
-    return slotOf(handle) == 0;
+    return slotOf(Handle) == 0;
   case ObjectKind::Type:
-    return slotOf(handle) < P->Types.size();
+    return slotOf(Handle) < P->Types.size();
   case ObjectKind::Function:
-    return slotOf(handle) < P->Functions.size() &&
-           P->Functions[slotOf(handle)] != nullptr;
+    return slotOf(Handle) < P->Functions.size() &&
+           P->Functions[slotOf(Handle)] != nullptr;
   case ObjectKind::Global:
-    return slotOf(handle) < P->Globals.size() &&
-           P->Globals[slotOf(handle)] != nullptr;
+    return slotOf(Handle) < P->Globals.size() &&
+           P->Globals[slotOf(Handle)] != nullptr;
   case ObjectKind::Block:
-    return slotOf(handle) < P->Blocks.size() &&
-           P->Blocks[slotOf(handle)] != nullptr;
+    return slotOf(Handle) < P->Blocks.size() &&
+           P->Blocks[slotOf(Handle)] != nullptr;
   case ObjectKind::Value:
-    return slotOf(handle) < P->Values.size() &&
-           P->Values[slotOf(handle)] != nullptr;
+    return slotOf(Handle) < P->Values.size() &&
+           P->Values[slotOf(Handle)] != nullptr;
   case ObjectKind::Attribute:
-    return slotOf(handle) < P->Attributes.size();
+    return slotOf(Handle) < P->Attributes.size();
   case ObjectKind::Metadata:
-    return slotOf(handle) < P->Metadata.size() &&
-           P->Metadata[slotOf(handle)] != nullptr;
+    return slotOf(Handle) < P->Metadata.size() &&
+           P->Metadata[slotOf(Handle)] != nullptr;
   case ObjectKind::NamedMetadata:
-    return slotOf(handle) < P->NamedMetadata.size() &&
-           P->NamedMetadata[slotOf(handle)] != nullptr;
+    return slotOf(Handle) < P->NamedMetadata.size() &&
+           P->NamedMetadata[slotOf(Handle)] != nullptr;
   }
   return false;
 }
 
-Handle Builder::constantInteger(Handle type, uint64_t value) {
-  auto *integerType = llvm::dyn_cast_or_null<llvm::IntegerType>(
-      P->get(P->Types, type, ObjectKind::Type));
-  if (!integerType) {
+Handle Builder::constantInteger(Handle Type, uint64_t Value) {
+  auto *IntegerType = llvm::dyn_cast_or_null<llvm::IntegerType>(
+      P->get(P->Types, Type, ObjectKind::Type));
+  if (!IntegerType) {
     P->setError("constantInteger requires an integer type");
     return InvalidHandle;
   }
   return P->addValue(llvm::ConstantInt::get(
-      integerType, llvm::APInt(integerType->getBitWidth(), value, true)));
+      IntegerType, llvm::APInt(IntegerType->getBitWidth(), Value, true)));
 }
-Handle Builder::constantInteger(Handle type, const llvm::APInt &value) {
-  auto *integerType = llvm::dyn_cast_or_null<llvm::IntegerType>(
-      P->get(P->Types, type, ObjectKind::Type));
-  if (!integerType) {
+Handle Builder::constantInteger(Handle Type, const llvm::APInt &Value) {
+  auto *IntegerType = llvm::dyn_cast_or_null<llvm::IntegerType>(
+      P->get(P->Types, Type, ObjectKind::Type));
+  if (!IntegerType) {
     P->setError("constantInteger requires an integer type");
     return InvalidHandle;
   }
   return P->addValue(llvm::ConstantInt::get(
-      integerType, value.sextOrTrunc(integerType->getBitWidth())));
+      IntegerType, Value.sextOrTrunc(IntegerType->getBitWidth())));
 }
 
-Handle Builder::constantByte(Handle typeHandle, const llvm::APInt &value) {
-  llvm::Type *type = P->get(P->Types, typeHandle, ObjectKind::Type);
-  auto *byteType = llvm::dyn_cast_or_null<llvm::ByteType>(type);
-  if (!byteType) {
+Handle Builder::constantByte(Handle TypeHandle, const llvm::APInt &Value) {
+  llvm::Type *Type = P->get(P->Types, TypeHandle, ObjectKind::Type);
+  auto *ByteType = llvm::dyn_cast_or_null<llvm::ByteType>(Type);
+  if (!ByteType) {
     P->setError("constantByte requires a byte type");
     return InvalidHandle;
   }
-  return P->addValue(llvm::ConstantByte::get(byteType, value));
+  return P->addValue(llvm::ConstantByte::get(ByteType, Value));
 }
 
-Handle Builder::constantFloat(Handle type, double value) {
-  llvm::Type *constantType = P->get(P->Types, type, ObjectKind::Type);
-  if (!constantType || !constantType->isFloatingPointTy()) {
+Handle Builder::constantFloat(Handle Type, double Value) {
+  llvm::Type *ConstantType = P->get(P->Types, Type, ObjectKind::Type);
+  if (!ConstantType || !ConstantType->isFloatingPointTy()) {
     P->setError("constantFloat requires a floating-point type");
     return InvalidHandle;
   }
-  return P->addValue(llvm::ConstantFP::get(constantType, value));
+  return P->addValue(llvm::ConstantFP::get(ConstantType, Value));
 }
 
-Handle Builder::constantFloatBits(Handle type, const llvm::APInt &bits) {
-  llvm::Type *constantType = P->get(P->Types, type, ObjectKind::Type);
-  if (!constantType || !constantType->isFloatingPointTy()) {
+Handle Builder::constantFloatBits(Handle Type, const llvm::APInt &Bits) {
+  llvm::Type *ConstantType = P->get(P->Types, Type, ObjectKind::Type);
+  if (!ConstantType || !ConstantType->isFloatingPointTy()) {
     P->setError("constantFloatBits requires a floating-point type");
     return InvalidHandle;
   }
-  const llvm::fltSemantics &semantics = constantType->getFltSemantics();
-  unsigned width = llvm::APFloat::semanticsSizeInBits(semantics);
+  const llvm::fltSemantics &Semantics = ConstantType->getFltSemantics();
+  unsigned Width = llvm::APFloat::semanticsSizeInBits(Semantics);
   return P->addValue(llvm::ConstantFP::get(
-      Module->getContext(), llvm::APFloat(semantics, bits.sextOrTrunc(width))));
+      Module->getContext(), llvm::APFloat(Semantics, Bits.sextOrTrunc(Width))));
 }
 
-Handle Builder::constantGEP(Handle sourceType, Handle pointer,
-                            llvm::ArrayRef<Handle> indices, bool inbounds) {
-  llvm::Type *type = P->get(P->Types, sourceType, ObjectKind::Type);
-  auto *base = llvm::dyn_cast_or_null<llvm::Constant>(P->value(pointer));
-  if (!type || !base) {
+Handle Builder::constantGEP(Handle SourceType, Handle Pointer,
+                            llvm::ArrayRef<Handle> Indices, bool Inbounds) {
+  llvm::Type *Type = P->get(P->Types, SourceType, ObjectKind::Type);
+  auto *Base = llvm::dyn_cast_or_null<llvm::Constant>(P->value(Pointer));
+  if (!Type || !Base) {
     P->setError("constant gep requires a source type and pointer");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Constant *, 4> values;
-  for (Handle index : indices) {
-    auto *constant = llvm::dyn_cast_or_null<llvm::Constant>(P->value(index));
-    if (!constant) {
+  llvm::SmallVector<llvm::Constant *, 4> Values;
+  for (Handle Index : Indices) {
+    auto *Constant = llvm::dyn_cast_or_null<llvm::Constant>(P->value(Index));
+    if (!Constant) {
       P->setError("constant gep indices must be constants");
       return InvalidHandle;
     }
-    values.push_back(constant);
+    Values.push_back(Constant);
   }
   return P->addValue(llvm::ConstantExpr::getGetElementPtr(
-      Module->getDataLayout(), type, base, values,
-      inbounds ? llvm::GEPNoWrapFlags::inBounds()
+      Module->getDataLayout(), Type, Base, Values,
+      Inbounds ? llvm::GEPNoWrapFlags::inBounds()
                : llvm::GEPNoWrapFlags::none()));
 }
 
-Handle Builder::constantICmp(unsigned predicate, Handle lhs, Handle rhs) {
-  auto *left = llvm::dyn_cast_or_null<llvm::Constant>(P->value(lhs));
-  auto *right = llvm::dyn_cast_or_null<llvm::Constant>(P->value(rhs));
-  if (!left || !right) {
+Handle Builder::constantICmp(unsigned Predicate, Handle Lhs, Handle Rhs) {
+  auto *Left = llvm::dyn_cast_or_null<llvm::Constant>(P->value(Lhs));
+  auto *Right = llvm::dyn_cast_or_null<llvm::Constant>(P->value(Rhs));
+  if (!Left || !Right) {
     P->setError("constant icmp requires constants");
     return InvalidHandle;
   }
   return P->addValue(llvm::ConstantFoldCompareInstruction(
-      static_cast<llvm::CmpInst::Predicate>(predicate), left, right));
+      static_cast<llvm::CmpInst::Predicate>(Predicate), Left, Right));
 }
 
-Handle Builder::constantSelect(Handle condition, Handle trueValue,
-                               Handle falseValue) {
-  auto *cond = llvm::dyn_cast_or_null<llvm::Constant>(P->value(condition));
-  auto *ifTrue = llvm::dyn_cast_or_null<llvm::Constant>(P->value(trueValue));
-  auto *ifFalse = llvm::dyn_cast_or_null<llvm::Constant>(P->value(falseValue));
-  if (!cond || !ifTrue || !ifFalse) {
+Handle Builder::constantSelect(Handle Condition, Handle TrueValue,
+                               Handle FalseValue) {
+  auto *Cond = llvm::dyn_cast_or_null<llvm::Constant>(P->value(Condition));
+  auto *IfTrue = llvm::dyn_cast_or_null<llvm::Constant>(P->value(TrueValue));
+  auto *IfFalse = llvm::dyn_cast_or_null<llvm::Constant>(P->value(FalseValue));
+  if (!Cond || !IfTrue || !IfFalse) {
     P->setError("constant select requires constants");
     return InvalidHandle;
   }
   return P->addValue(
-      llvm::ConstantFoldSelectInstruction(cond, ifTrue, ifFalse));
+      llvm::ConstantFoldSelectInstruction(Cond, IfTrue, IfFalse));
 }
 
-Handle Builder::constantZero(Handle type) {
-  llvm::Type *valueType = P->get(P->Types, type, ObjectKind::Type);
-  if (!valueType) {
+Handle Builder::constantZero(Handle Type) {
+  llvm::Type *ValueType = P->get(P->Types, Type, ObjectKind::Type);
+  if (!ValueType) {
     P->setError("invalid constant type handle");
     return InvalidHandle;
   }
-  return P->addValue(llvm::Constant::getNullValue(valueType));
+  return P->addValue(llvm::Constant::getNullValue(ValueType));
 }
 
-Handle Builder::constantNull(Handle type) { return constantZero(type); }
+Handle Builder::constantNull(Handle Type) { return constantZero(Type); }
 
-Handle Builder::undef(Handle type) {
-  llvm::Type *valueType = P->get(P->Types, type, ObjectKind::Type);
-  if (!valueType) {
+Handle Builder::undef(Handle Type) {
+  llvm::Type *ValueType = P->get(P->Types, Type, ObjectKind::Type);
+  if (!ValueType) {
     P->setError("invalid undef type handle");
     return InvalidHandle;
   }
-  return P->addValue(llvm::UndefValue::get(valueType));
+  return P->addValue(llvm::UndefValue::get(ValueType));
 }
 
-Handle Builder::poison(Handle type) {
-  llvm::Type *valueType = P->get(P->Types, type, ObjectKind::Type);
-  if (!valueType) {
+Handle Builder::poison(Handle Type) {
+  llvm::Type *ValueType = P->get(P->Types, Type, ObjectKind::Type);
+  if (!ValueType) {
     P->setError("invalid poison type handle");
     return InvalidHandle;
   }
-  return P->addValue(llvm::PoisonValue::get(valueType));
+  return P->addValue(llvm::PoisonValue::get(ValueType));
 }
 
-Handle Builder::constantExpr(unsigned opcode, Handle typeHandle,
-                             llvm::ArrayRef<Handle> operands,
-                             unsigned predicate) {
-  llvm::Type *type = P->get(P->Types, typeHandle, ObjectKind::Type);
-  if (!type) {
+Handle Builder::constantExpr(unsigned Opcode, Handle TypeHandle,
+                             llvm::ArrayRef<Handle> Operands,
+                             unsigned Predicate) {
+  llvm::Type *Type = P->get(P->Types, TypeHandle, ObjectKind::Type);
+  if (!Type) {
     P->setError("constant expression requires a result type");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Constant *, 4> values;
-  for (Handle operand : operands) {
-    auto *constant = llvm::dyn_cast_or_null<llvm::Constant>(P->value(operand));
-    if (!constant) {
+  llvm::SmallVector<llvm::Constant *, 4> Values;
+  for (Handle Operand : Operands) {
+    auto *Constant = llvm::dyn_cast_or_null<llvm::Constant>(P->value(Operand));
+    if (!Constant) {
       P->setError("constant expression operands must be constants");
       return InvalidHandle;
     }
-    values.push_back(constant);
+    Values.push_back(Constant);
   }
-  llvm::Constant *result = nullptr;
-  switch (opcode) {
+  llvm::Constant *Result = nullptr;
+  switch (Opcode) {
   case llvm::Instruction::Add:
-    if (values.size() == 2)
-      result = llvm::ConstantExpr::getAdd(values[0], values[1]);
+    if (Values.size() == 2)
+      Result = llvm::ConstantExpr::getAdd(Values[0], Values[1]);
     break;
   case llvm::Instruction::Sub:
-    if (values.size() == 2)
-      result = llvm::ConstantExpr::getSub(values[0], values[1]);
+    if (Values.size() == 2)
+      Result = llvm::ConstantExpr::getSub(Values[0], Values[1]);
     break;
   case llvm::Instruction::Xor:
-    if (values.size() == 2)
-      result = llvm::ConstantExpr::getXor(values[0], values[1]);
+    if (Values.size() == 2)
+      Result = llvm::ConstantExpr::getXor(Values[0], Values[1]);
     break;
   case llvm::Instruction::Trunc:
   case llvm::Instruction::ZExt:
@@ -2934,91 +2938,91 @@ Handle Builder::constantExpr(unsigned opcode, Handle typeHandle,
   case llvm::Instruction::IntToPtr:
   case llvm::Instruction::BitCast:
   case llvm::Instruction::AddrSpaceCast:
-    if (values.size() == 1)
-      result = llvm::ConstantExpr::getCast(
-          static_cast<llvm::Instruction::CastOps>(opcode), values[0], type);
+    if (Values.size() == 1)
+      Result = llvm::ConstantExpr::getCast(
+          static_cast<llvm::Instruction::CastOps>(Opcode), Values[0], Type);
     break;
   case llvm::Instruction::GetElementPtr:
-    if (!values.empty())
-      result = llvm::ConstantExpr::getGetElementPtr(
-          Module->getDataLayout(), type, values[0],
-          llvm::ArrayRef<llvm::Constant *>(values).drop_front(),
+    if (!Values.empty())
+      Result = llvm::ConstantExpr::getGetElementPtr(
+          Module->getDataLayout(), Type, Values[0],
+          llvm::ArrayRef<llvm::Constant *>(Values).drop_front(),
           llvm::GEPNoWrapFlags::none());
     break;
   case llvm::Instruction::ICmp:
-    if (values.size() == 2 &&
+    if (Values.size() == 2 &&
         llvm::CmpInst::isIntPredicate(
-            static_cast<llvm::CmpInst::Predicate>(predicate)))
-      result = llvm::ConstantFoldCompareInstruction(
-          static_cast<llvm::CmpInst::Predicate>(predicate), values[0],
-          values[1]);
+            static_cast<llvm::CmpInst::Predicate>(Predicate)))
+      Result = llvm::ConstantFoldCompareInstruction(
+          static_cast<llvm::CmpInst::Predicate>(Predicate), Values[0],
+          Values[1]);
     break;
   case llvm::Instruction::FCmp:
-    if (values.size() == 2 &&
+    if (Values.size() == 2 &&
         llvm::CmpInst::isFPPredicate(
-            static_cast<llvm::CmpInst::Predicate>(predicate)))
-      result = llvm::ConstantFoldCompareInstruction(
-          static_cast<llvm::CmpInst::Predicate>(predicate), values[0],
-          values[1]);
+            static_cast<llvm::CmpInst::Predicate>(Predicate)))
+      Result = llvm::ConstantFoldCompareInstruction(
+          static_cast<llvm::CmpInst::Predicate>(Predicate), Values[0],
+          Values[1]);
     break;
   case llvm::Instruction::Select:
-    if (values.size() == 3)
-      result =
-          llvm::ConstantFoldSelectInstruction(values[0], values[1], values[2]);
+    if (Values.size() == 3)
+      Result =
+          llvm::ConstantFoldSelectInstruction(Values[0], Values[1], Values[2]);
     break;
   case llvm::Instruction::ShuffleVector:
-    if (values.size() == 3) {
-      auto *mask = llvm::dyn_cast<llvm::ConstantDataVector>(values[2]);
-      if (mask) {
-        llvm::SmallVector<int, 8> maskValues;
-        for (unsigned i = 0; i != mask->getNumElements(); ++i)
-          maskValues.push_back(
-              static_cast<int>(mask->getElementAsAPInt(i).getSExtValue()));
-        result = llvm::ConstantExpr::getShuffleVector(values[0], values[1],
-                                                      maskValues);
+    if (Values.size() == 3) {
+      auto *Mask = llvm::dyn_cast<llvm::ConstantDataVector>(Values[2]);
+      if (Mask) {
+        llvm::SmallVector<int, 8> MaskValues;
+        for (unsigned I = 0; I != Mask->getNumElements(); ++I)
+          MaskValues.push_back(
+              static_cast<int>(Mask->getElementAsAPInt(I).getSExtValue()));
+        Result = llvm::ConstantExpr::getShuffleVector(Values[0], Values[1],
+                                                      MaskValues);
       }
     }
     break;
   default:
     break;
   }
-  if (!result) {
+  if (!Result) {
     P->setError("unsupported constant expression opcode or operands");
     return InvalidHandle;
   }
-  if (opcode != llvm::Instruction::GetElementPtr && result->getType() != type) {
+  if (Opcode != llvm::Instruction::GetElementPtr && Result->getType() != Type) {
     P->setError("constant expression result type does not match");
     return InvalidHandle;
   }
-  return P->addValue(result);
+  return P->addValue(Result);
 }
 
-Handle Builder::instruction(unsigned opcode, Handle blockHandle,
-                            llvm::ArrayRef<Handle> operands, Handle resultType,
-                            llvm::StringRef name) {
-  llvm::BasicBlock *block = P->get(P->Blocks, blockHandle, ObjectKind::Block);
-  if (!block) {
+Handle Builder::instruction(unsigned Opcode, Handle BlockHandle,
+                            llvm::ArrayRef<Handle> Operands, Handle ResultType,
+                            llvm::StringRef Name) {
+  llvm::BasicBlock *Block = P->get(P->Blocks, BlockHandle, ObjectKind::Block);
+  if (!Block) {
     P->setError("invalid block handle");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Value *, 8> values;
-  for (Handle operand : operands) {
-    llvm::Value *value = P->get(P->Values, operand, ObjectKind::Value);
-    if (!value &&
-        kindOf(operand) == static_cast<uint32_t>(ObjectKind::Function))
-      value = P->get(P->Functions, operand, ObjectKind::Function);
-    if (!value && kindOf(operand) == static_cast<uint32_t>(ObjectKind::Global))
-      value = P->get(P->Globals, operand, ObjectKind::Global);
-    if (!value && kindOf(operand) == static_cast<uint32_t>(ObjectKind::Block))
-      value = P->get(P->Blocks, operand, ObjectKind::Block);
-    if (!value) {
+  llvm::SmallVector<llvm::Value *, 8> Values;
+  for (Handle Operand : Operands) {
+    llvm::Value *Value = P->get(P->Values, Operand, ObjectKind::Value);
+    if (!Value &&
+        kindOf(Operand) == static_cast<uint32_t>(ObjectKind::Function))
+      Value = P->get(P->Functions, Operand, ObjectKind::Function);
+    if (!Value && kindOf(Operand) == static_cast<uint32_t>(ObjectKind::Global))
+      Value = P->get(P->Globals, Operand, ObjectKind::Global);
+    if (!Value && kindOf(Operand) == static_cast<uint32_t>(ObjectKind::Block))
+      Value = P->get(P->Blocks, Operand, ObjectKind::Block);
+    if (!Value) {
       P->setError("invalid operand handle");
       return InvalidHandle;
     }
-    values.push_back(value);
+    Values.push_back(Value);
   }
-  unsigned requiredOperands = 0;
-  switch (opcode) {
+  unsigned RequiredOperands = 0;
+  switch (Opcode) {
   case llvm::Instruction::Add:
   case llvm::Instruction::Sub:
   case llvm::Instruction::Mul:
@@ -3038,11 +3042,11 @@ Handle Builder::instruction(unsigned opcode, Handle blockHandle,
   case llvm::Instruction::FDiv:
   case llvm::Instruction::FRem:
   case llvm::Instruction::Store:
-    requiredOperands = 2;
+    RequiredOperands = 2;
     break;
   case llvm::Instruction::Select:
   case llvm::Instruction::CondBr:
-    requiredOperands = 3;
+    RequiredOperands = 3;
     break;
   case llvm::Instruction::ZExt:
   case llvm::Instruction::SExt:
@@ -3054,1059 +3058,1059 @@ Handle Builder::instruction(unsigned opcode, Handle blockHandle,
   case llvm::Instruction::Freeze:
   case llvm::Instruction::UncondBr:
   case llvm::Instruction::Call:
-    requiredOperands = 1;
+    RequiredOperands = 1;
     break;
   default:
     break;
   }
-  if (values.size() < requiredOperands) {
+  if (Values.size() < RequiredOperands) {
     P->setError("not enough operands for the instruction");
     return InvalidHandle;
   }
-  llvm::Type *type = P->get(P->Types, resultType, ObjectKind::Type);
-  if (resultType != InvalidHandle && !type) {
+  llvm::Type *Type = P->get(P->Types, ResultType, ObjectKind::Type);
+  if (ResultType != InvalidHandle && !Type) {
     P->setError("invalid result type handle");
     return InvalidHandle;
   }
-  std::string operandError;
-  if (!validateInstructionOperands(opcode, values, type, block, operandError)) {
-    P->setError(operandError);
+  std::string OperandError;
+  if (!validateInstructionOperands(Opcode, Values, Type, Block, OperandError)) {
+    P->setError(OperandError);
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  llvm::Value *result = nullptr;
-  switch (opcode) {
+  llvm::IRBuilder<> Builder(Block);
+  llvm::Value *Result = nullptr;
+  switch (Opcode) {
   case llvm::Instruction::Add:
-    result = builder.CreateAdd(values[0], values[1], name);
+    Result = Builder.CreateAdd(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::Sub:
-    result = builder.CreateSub(values[0], values[1], name);
+    Result = Builder.CreateSub(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::Mul:
-    result = builder.CreateMul(values[0], values[1], name);
+    Result = Builder.CreateMul(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::UDiv:
-    result = builder.CreateUDiv(values[0], values[1], name);
+    Result = Builder.CreateUDiv(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::SDiv:
-    result = builder.CreateSDiv(values[0], values[1], name);
+    Result = Builder.CreateSDiv(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::URem:
-    result = builder.CreateURem(values[0], values[1], name);
+    Result = Builder.CreateURem(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::SRem:
-    result = builder.CreateSRem(values[0], values[1], name);
+    Result = Builder.CreateSRem(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::And:
-    result = builder.CreateAnd(values[0], values[1], name);
+    Result = Builder.CreateAnd(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::Or:
-    result = builder.CreateOr(values[0], values[1], name);
+    Result = Builder.CreateOr(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::Xor:
-    result = builder.CreateXor(values[0], values[1], name);
+    Result = Builder.CreateXor(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::Shl:
-    result = builder.CreateShl(values[0], values[1], name);
+    Result = Builder.CreateShl(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::LShr:
-    result = builder.CreateLShr(values[0], values[1], name);
+    Result = Builder.CreateLShr(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::AShr:
-    result = builder.CreateAShr(values[0], values[1], name);
+    Result = Builder.CreateAShr(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::FAdd:
-    result = builder.CreateFAdd(values[0], values[1], name);
+    Result = Builder.CreateFAdd(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::FSub:
-    result = builder.CreateFSub(values[0], values[1], name);
+    Result = Builder.CreateFSub(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::FMul:
-    result = builder.CreateFMul(values[0], values[1], name);
+    Result = Builder.CreateFMul(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::FDiv:
-    result = builder.CreateFDiv(values[0], values[1], name);
+    Result = Builder.CreateFDiv(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::FRem:
-    result = builder.CreateFRem(values[0], values[1], name);
+    Result = Builder.CreateFRem(Values[0], Values[1], Name);
     break;
   case llvm::Instruction::ZExt:
-    result = builder.CreateZExt(values[0], type, name);
+    Result = Builder.CreateZExt(Values[0], Type, Name);
     break;
   case llvm::Instruction::SExt:
-    result = builder.CreateSExt(values[0], type, name);
+    Result = Builder.CreateSExt(Values[0], Type, Name);
     break;
   case llvm::Instruction::Trunc:
-    result = builder.CreateTrunc(values[0], type, name);
+    Result = Builder.CreateTrunc(Values[0], Type, Name);
     break;
   case llvm::Instruction::PtrToInt:
-    result = builder.CreatePtrToInt(values[0], type, name);
+    Result = Builder.CreatePtrToInt(Values[0], Type, Name);
     break;
   case llvm::Instruction::IntToPtr:
-    result = builder.CreateIntToPtr(values[0], type, name);
+    Result = Builder.CreateIntToPtr(Values[0], Type, Name);
     break;
   case llvm::Instruction::BitCast:
-    result = builder.CreateBitCast(values[0], type, name);
+    Result = Builder.CreateBitCast(Values[0], Type, Name);
     break;
   case llvm::Instruction::Load:
-    result = builder.CreateLoad(type, values[0], name);
+    Result = Builder.CreateLoad(Type, Values[0], Name);
     break;
   case llvm::Instruction::Store:
-    result = builder.CreateStore(values[0], values[1]);
+    Result = Builder.CreateStore(Values[0], Values[1]);
     break;
   case llvm::Instruction::Select:
-    result = builder.CreateSelect(values[0], values[1], values[2], name);
+    Result = Builder.CreateSelect(Values[0], Values[1], Values[2], Name);
     break;
   case llvm::Instruction::Freeze:
-    result = builder.CreateFreeze(values[0], name);
+    Result = Builder.CreateFreeze(Values[0], Name);
     break;
   case llvm::Instruction::Ret:
-    result =
-        values.empty() ? builder.CreateRetVoid() : builder.CreateRet(values[0]);
+    Result =
+        Values.empty() ? Builder.CreateRetVoid() : Builder.CreateRet(Values[0]);
     break;
   case llvm::Instruction::UncondBr:
-    result = builder.CreateBr(llvm::cast<llvm::BasicBlock>(values[0]));
+    Result = Builder.CreateBr(llvm::cast<llvm::BasicBlock>(Values[0]));
     break;
   case llvm::Instruction::CondBr:
-    result =
-        builder.CreateCondBr(values[0], llvm::cast<llvm::BasicBlock>(values[1]),
-                             llvm::cast<llvm::BasicBlock>(values[2]));
+    Result =
+        Builder.CreateCondBr(Values[0], llvm::cast<llvm::BasicBlock>(Values[1]),
+                             llvm::cast<llvm::BasicBlock>(Values[2]));
     break;
   case llvm::Instruction::Call: {
-    if (values.empty()) {
+    if (Values.empty()) {
       P->setError("call requires a callee");
       return InvalidHandle;
     }
-    llvm::Value *callee = values[0];
-    llvm::FunctionType *functionType = nullptr;
-    if (auto *function = llvm::dyn_cast<llvm::Function>(callee))
-      functionType = function->getFunctionType();
-    else if (auto *function = llvm::dyn_cast<llvm::Function>(values[0]))
-      functionType = function->getFunctionType();
-    if (!functionType) {
+    llvm::Value *Callee = Values[0];
+    llvm::FunctionType *FunctionType = nullptr;
+    if (auto *Function = llvm::dyn_cast<llvm::Function>(Callee))
+      FunctionType = Function->getFunctionType();
+    else if (auto *Function = llvm::dyn_cast<llvm::Function>(Values[0]))
+      FunctionType = Function->getFunctionType();
+    if (!FunctionType) {
       P->setError("call callee has no function type");
       return InvalidHandle;
     }
-    llvm::SmallVector<llvm::Value *, 8> arguments(values.begin() + 1,
-                                                  values.end());
-    result = builder.CreateCall(functionType, callee, arguments, name);
+    llvm::SmallVector<llvm::Value *, 8> Arguments(Values.begin() + 1,
+                                                  Values.end());
+    Result = Builder.CreateCall(FunctionType, Callee, Arguments, Name);
     break;
   }
   default:
     P->setError("unsupported builder opcode");
     return InvalidHandle;
   }
-  if (!result)
+  if (!Result)
     return InvalidHandle;
-  P->LastInstruction = llvm::dyn_cast<llvm::Instruction>(result);
-  if (llvm::isa<llvm::Instruction>(result) && result->getType()->isVoidTy())
+  P->LastInstruction = llvm::dyn_cast<llvm::Instruction>(Result);
+  if (llvm::isa<llvm::Instruction>(Result) && Result->getType()->isVoidTy())
     return InvalidHandle;
-  return P->addValue(result);
+  return P->addValue(Result);
 }
 
-Handle Builder::instruction(unsigned opcode, Handle block,
-                            llvm::ArrayRef<Handle> operands, Handle resultType,
-                            llvm::StringRef name,
-                            const InstructionFacts &facts) {
-  Handle handle = instruction(opcode, block, operands, resultType, name);
-  llvm::Instruction *instruction = P->LastInstruction;
-  if (!instruction) {
-    llvm::Value *value = P->value(handle);
-    instruction = llvm::dyn_cast_or_null<llvm::Instruction>(value);
+Handle Builder::instruction(unsigned Opcode, Handle Block,
+                            llvm::ArrayRef<Handle> Operands, Handle ResultType,
+                            llvm::StringRef Name,
+                            const InstructionFacts &Facts) {
+  Handle Handle = instruction(Opcode, Block, Operands, ResultType, Name);
+  llvm::Instruction *Instruction = P->LastInstruction;
+  if (!Instruction) {
+    llvm::Value *Value = P->value(Handle);
+    Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(Value);
   }
-  if (instruction)
-    applyInstructionFacts(*Module, instruction, facts);
-  return handle;
+  if (Instruction)
+    applyInstructionFacts(*Module, Instruction, Facts);
+  return Handle;
 }
 
-Handle Builder::ret(Handle blockHandle, Handle value) {
-  return instruction(llvm::Instruction::Ret, blockHandle,
-                     value == InvalidHandle ? llvm::ArrayRef<Handle>()
-                                            : llvm::ArrayRef<Handle>(&value, 1),
+Handle Builder::ret(Handle BlockHandle, Handle Value) {
+  return instruction(llvm::Instruction::Ret, BlockHandle,
+                     Value == InvalidHandle ? llvm::ArrayRef<Handle>()
+                                            : llvm::ArrayRef<Handle>(&Value, 1),
                      InvalidHandle);
 }
 
-Handle Builder::br(Handle blockHandle, Handle target) {
-  return instruction(llvm::Instruction::UncondBr, blockHandle,
-                     llvm::ArrayRef<Handle>(&target, 1), InvalidHandle);
+Handle Builder::br(Handle BlockHandle, Handle Target) {
+  return instruction(llvm::Instruction::UncondBr, BlockHandle,
+                     llvm::ArrayRef<Handle>(&Target, 1), InvalidHandle);
 }
 
-Handle Builder::condBr(Handle blockHandle, Handle condition, Handle trueTarget,
-                       Handle falseTarget) {
-  Handle operands[] = {condition, trueTarget, falseTarget};
-  return instruction(llvm::Instruction::CondBr, blockHandle, operands,
+Handle Builder::condBr(Handle BlockHandle, Handle Condition, Handle TrueTarget,
+                       Handle FalseTarget) {
+  Handle Operands[] = {Condition, TrueTarget, FalseTarget};
+  return instruction(llvm::Instruction::CondBr, BlockHandle, Operands,
                      InvalidHandle);
 }
 
-Handle Builder::add(Handle block, Handle lhs, Handle rhs, llvm::StringRef name,
-                    uint16_t flags) {
-  Handle operands[] = {lhs, rhs};
-  InstructionFacts facts;
-  facts.Flags = flags;
-  return instruction(llvm::Instruction::Add, block, operands, InvalidHandle,
-                     name, facts);
+Handle Builder::add(Handle Block, Handle Lhs, Handle Rhs, llvm::StringRef Name,
+                    uint16_t Flags) {
+  Handle Operands[] = {Lhs, Rhs};
+  InstructionFacts Facts;
+  Facts.Flags = Flags;
+  return instruction(llvm::Instruction::Add, Block, Operands, InvalidHandle,
+                     Name, Facts);
 }
 
-Handle Builder::sub(Handle block, Handle lhs, Handle rhs, llvm::StringRef name,
-                    uint16_t flags) {
-  Handle operands[] = {lhs, rhs};
-  InstructionFacts facts;
-  facts.Flags = flags;
-  return instruction(llvm::Instruction::Sub, block, operands, InvalidHandle,
-                     name, facts);
+Handle Builder::sub(Handle Block, Handle Lhs, Handle Rhs, llvm::StringRef Name,
+                    uint16_t Flags) {
+  Handle Operands[] = {Lhs, Rhs};
+  InstructionFacts Facts;
+  Facts.Flags = Flags;
+  return instruction(llvm::Instruction::Sub, Block, Operands, InvalidHandle,
+                     Name, Facts);
 }
 
-Handle Builder::mul(Handle block, Handle lhs, Handle rhs, llvm::StringRef name,
-                    uint16_t flags) {
-  Handle operands[] = {lhs, rhs};
-  InstructionFacts facts;
-  facts.Flags = flags;
-  return instruction(llvm::Instruction::Mul, block, operands, InvalidHandle,
-                     name, facts);
+Handle Builder::mul(Handle Block, Handle Lhs, Handle Rhs, llvm::StringRef Name,
+                    uint16_t Flags) {
+  Handle Operands[] = {Lhs, Rhs};
+  InstructionFacts Facts;
+  Facts.Flags = Flags;
+  return instruction(llvm::Instruction::Mul, Block, Operands, InvalidHandle,
+                     Name, Facts);
 }
 
-Handle Builder::icmp(unsigned predicate, Handle blockHandle, Handle lhs,
-                     Handle rhs) {
-  llvm::BasicBlock *block = P->get(P->Blocks, blockHandle, ObjectKind::Block);
-  llvm::Value *left = P->get(P->Values, lhs, ObjectKind::Value);
-  llvm::Value *right = P->get(P->Values, rhs, ObjectKind::Value);
-  if (!block || !left || !right) {
+Handle Builder::icmp(unsigned Predicate, Handle BlockHandle, Handle Lhs,
+                     Handle Rhs) {
+  llvm::BasicBlock *Block = P->get(P->Blocks, BlockHandle, ObjectKind::Block);
+  llvm::Value *Left = P->get(P->Values, Lhs, ObjectKind::Value);
+  llvm::Value *Right = P->get(P->Values, Rhs, ObjectKind::Value);
+  if (!Block || !Left || !Right) {
     P->setError("invalid icmp operand");
     return InvalidHandle;
   }
-  auto predicateValue = static_cast<llvm::CmpInst::Predicate>(predicate);
-  if (!llvm::CmpInst::isIntPredicate(predicateValue)) {
+  auto PredicateValue = static_cast<llvm::CmpInst::Predicate>(Predicate);
+  if (!llvm::CmpInst::isIntPredicate(PredicateValue)) {
     P->setError("invalid integer comparison predicate");
     return InvalidHandle;
   }
-  if (left->getType() != right->getType() ||
-      !(left->getType()->isIntegerTy() || left->getType()->isPointerTy() ||
-        (left->getType()->isVectorTy() &&
-         (llvm::cast<llvm::VectorType>(left->getType())
+  if (Left->getType() != Right->getType() ||
+      !(Left->getType()->isIntegerTy() || Left->getType()->isPointerTy() ||
+        (Left->getType()->isVectorTy() &&
+         (llvm::cast<llvm::VectorType>(Left->getType())
               ->getElementType()
               ->isIntegerTy() ||
-          llvm::cast<llvm::VectorType>(left->getType())
+          llvm::cast<llvm::VectorType>(Left->getType())
               ->getElementType()
               ->isPointerTy())))) {
     P->setError("icmp operands must have the same integer or pointer type");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateICmp(predicateValue, left, right));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateICmp(PredicateValue, Left, Right));
 }
 
-Handle Builder::call(Handle block, Handle callee,
-                     llvm::ArrayRef<Handle> arguments, llvm::StringRef name) {
-  llvm::SmallVector<Handle, 8> operands;
-  operands.push_back(callee);
-  operands.append(arguments.begin(), arguments.end());
-  return instruction(llvm::Instruction::Call, block, operands, InvalidHandle,
-                     name);
+Handle Builder::call(Handle Block, Handle Callee,
+                     llvm::ArrayRef<Handle> Arguments, llvm::StringRef Name) {
+  llvm::SmallVector<Handle, 8> Operands;
+  Operands.push_back(Callee);
+  Operands.append(Arguments.begin(), Arguments.end());
+  return instruction(llvm::Instruction::Call, Block, Operands, InvalidHandle,
+                     Name);
 }
 
-Handle Builder::callWithFacts(Handle blockHandle, Handle callee,
-                              llvm::ArrayRef<Handle> arguments,
-                              const InstructionFacts &facts,
-                              llvm::StringRef name) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *calleeValue = P->value(callee);
-  if (!block || !calleeValue) {
+Handle Builder::callWithFacts(Handle BlockHandle, Handle Callee,
+                              llvm::ArrayRef<Handle> Arguments,
+                              const InstructionFacts &Facts,
+                              llvm::StringRef Name) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *CalleeValue = P->value(Callee);
+  if (!Block || !CalleeValue) {
     P->setError("invalid call operand");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Value *, 8> values;
-  for (Handle argument : arguments) {
-    llvm::Value *value = P->value(argument);
-    if (!value) {
+  llvm::SmallVector<llvm::Value *, 8> Values;
+  for (Handle Argument : Arguments) {
+    llvm::Value *Value = P->value(Argument);
+    if (!Value) {
       P->setError("invalid call argument");
       return InvalidHandle;
     }
-    values.push_back(value);
+    Values.push_back(Value);
   }
-  llvm::FunctionType *functionType = nullptr;
-  if (auto *function = llvm::dyn_cast<llvm::Function>(calleeValue))
-    functionType = function->getFunctionType();
-  else if (facts.Extra0 != 0)
-    functionType = llvm::dyn_cast_or_null<llvm::FunctionType>(
-        P->get(P->Types, facts.Extra0, ObjectKind::Type));
-  if (!functionType) {
+  llvm::FunctionType *FunctionType = nullptr;
+  if (auto *Function = llvm::dyn_cast<llvm::Function>(CalleeValue))
+    FunctionType = Function->getFunctionType();
+  else if (Facts.Extra0 != 0)
+    FunctionType = llvm::dyn_cast_or_null<llvm::FunctionType>(
+        P->get(P->Types, Facts.Extra0, ObjectKind::Type));
+  if (!FunctionType) {
     P->setError("call needs a direct function or a function type");
     return InvalidHandle;
   }
-  std::string argumentError;
-  if (!validateCallArguments(functionType, values, argumentError)) {
-    P->setError(argumentError);
+  std::string ArgumentError;
+  if (!validateCallArguments(FunctionType, Values, ArgumentError)) {
+    P->setError(ArgumentError);
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  llvm::CallInst *call =
-      builder.CreateCall(functionType, calleeValue, values, name);
-  applyInstructionFacts(*Module, call, facts);
-  P->LastInstruction = call;
-  return P->addValue(call);
+  llvm::IRBuilder<> Builder(Block);
+  llvm::CallInst *Call =
+      Builder.CreateCall(FunctionType, CalleeValue, Values, Name);
+  applyInstructionFacts(*Module, Call, Facts);
+  P->LastInstruction = Call;
+  return P->addValue(Call);
 }
 
-Handle Builder::fneg(Handle blockHandle, Handle valueHandle,
-                     llvm::StringRef name) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *value = P->value(valueHandle);
-  if (!block || !value) {
+Handle Builder::fneg(Handle BlockHandle, Handle ValueHandle,
+                     llvm::StringRef Name) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Value = P->value(ValueHandle);
+  if (!Block || !Value) {
     P->setError("invalid fneg operand");
     return InvalidHandle;
   }
-  if (!isFloatLike(value->getType())) {
+  if (!isFloatLike(Value->getType())) {
     P->setError("fneg requires a floating-point operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateFNeg(value, name));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateFNeg(Value, Name));
 }
 
-Handle Builder::fcmp(unsigned predicate, Handle blockHandle, Handle lhs,
-                     Handle rhs) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *left = P->value(lhs);
-  llvm::Value *right = P->value(rhs);
-  if (!block || !left || !right) {
+Handle Builder::fcmp(unsigned Predicate, Handle BlockHandle, Handle Lhs,
+                     Handle Rhs) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Left = P->value(Lhs);
+  llvm::Value *Right = P->value(Rhs);
+  if (!Block || !Left || !Right) {
     P->setError("invalid fcmp operand");
     return InvalidHandle;
   }
-  auto predicateValue = static_cast<llvm::CmpInst::Predicate>(predicate);
-  if (!llvm::CmpInst::isFPPredicate(predicateValue)) {
+  auto PredicateValue = static_cast<llvm::CmpInst::Predicate>(Predicate);
+  if (!llvm::CmpInst::isFPPredicate(PredicateValue)) {
     P->setError("invalid floating-point comparison predicate");
     return InvalidHandle;
   }
-  if (left->getType() != right->getType() || !isFloatLike(left->getType())) {
+  if (Left->getType() != Right->getType() || !isFloatLike(Left->getType())) {
     P->setError("fcmp operands must have the same floating-point type");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateFCmp(predicateValue, left, right));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateFCmp(PredicateValue, Left, Right));
 }
 
-Handle Builder::createAlloca(Handle blockHandle, Handle allocatedType,
-                             Handle count, uint32_t alignment,
-                             uint32_t addressSpace, uint16_t flags) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Type *type = P->get(P->Types, allocatedType, ObjectKind::Type);
-  llvm::Value *countValue = count == InvalidHandle ? nullptr : P->value(count);
-  if (!block || !type || (count != InvalidHandle && !countValue)) {
+Handle Builder::createAlloca(Handle BlockHandle, Handle AllocatedType,
+                             Handle Count, uint32_t Alignment,
+                             uint32_t AddressSpace, uint16_t Flags) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Type *Type = P->get(P->Types, AllocatedType, ObjectKind::Type);
+  llvm::Value *CountValue = Count == InvalidHandle ? nullptr : P->value(Count);
+  if (!Block || !Type || (Count != InvalidHandle && !CountValue)) {
     P->setError("invalid alloca operand");
     return InvalidHandle;
   }
-  if (!type->isSized() || type->isVoidTy() || type->isFunctionTy()) {
+  if (!Type->isSized() || Type->isVoidTy() || Type->isFunctionTy()) {
     P->setError("alloca requires a sized first-class allocated type");
     return InvalidHandle;
   }
-  if (countValue && (!countValue->getType()->isIntegerTy() ||
-                     countValue->getType()->getIntegerBitWidth() < 32)) {
+  if (CountValue && (!CountValue->getType()->isIntegerTy() ||
+                     CountValue->getType()->getIntegerBitWidth() < 32)) {
     P->setError("alloca count must be an integer of at least 32 bits");
     return InvalidHandle;
   }
-  if (alignment != 0 && !llvm::isPowerOf2_32(alignment)) {
+  if (Alignment != 0 && !llvm::isPowerOf2_32(Alignment)) {
     P->setError("alloca alignment must be a power of two");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  llvm::AllocaInst *result =
-      builder.CreateAlloca(type, addressSpace, countValue);
-  if (alignment)
-    result->setAlignment(llvm::Align(alignment));
-  result->setUsedWithInAlloca((flags & (1 << 6)) != 0);
-  result->setSwiftError((flags & (1 << 8)) != 0);
-  P->LastInstruction = result;
-  return P->addValue(result);
+  llvm::IRBuilder<> Builder(Block);
+  llvm::AllocaInst *Result =
+      Builder.CreateAlloca(Type, AddressSpace, CountValue);
+  if (Alignment)
+    Result->setAlignment(llvm::Align(Alignment));
+  Result->setUsedWithInAlloca((Flags & (1 << 6)) != 0);
+  Result->setSwiftError((Flags & (1 << 8)) != 0);
+  P->LastInstruction = Result;
+  return P->addValue(Result);
 }
 
-Handle Builder::load(Handle block, Handle type, Handle pointer,
-                     uint32_t alignment, bool isVolatile) {
-  InstructionFacts facts;
-  facts.Alignment = alignment;
-  if (isVolatile)
-    facts.Flags |= 16;
-  return loadWithFacts(block, type, pointer, facts);
+Handle Builder::load(Handle Block, Handle Type, Handle Pointer,
+                     uint32_t Alignment, bool IsVolatile) {
+  InstructionFacts Facts;
+  Facts.Alignment = Alignment;
+  if (IsVolatile)
+    Facts.Flags |= 16;
+  return loadWithFacts(Block, Type, Pointer, Facts);
 }
 
-Handle Builder::loadWithFacts(Handle block, Handle type, Handle pointer,
-                              const InstructionFacts &facts) {
-  return instruction(llvm::Instruction::Load, block, {pointer}, type, "",
-                     facts);
+Handle Builder::loadWithFacts(Handle Block, Handle Type, Handle Pointer,
+                              const InstructionFacts &Facts) {
+  return instruction(llvm::Instruction::Load, Block, {Pointer}, Type, "",
+                     Facts);
 }
 
-Handle Builder::store(Handle block, Handle value, Handle pointer,
-                      uint32_t alignment, bool isVolatile) {
-  InstructionFacts facts;
-  facts.Alignment = alignment;
-  if (isVolatile)
-    facts.Flags |= 16;
-  return storeWithFacts(block, value, pointer, facts);
+Handle Builder::store(Handle Block, Handle Value, Handle Pointer,
+                      uint32_t Alignment, bool IsVolatile) {
+  InstructionFacts Facts;
+  Facts.Alignment = Alignment;
+  if (IsVolatile)
+    Facts.Flags |= 16;
+  return storeWithFacts(Block, Value, Pointer, Facts);
 }
 
-Handle Builder::storeWithFacts(Handle block, Handle value, Handle pointer,
-                               const InstructionFacts &facts) {
-  instruction(llvm::Instruction::Store, block, {value, pointer}, InvalidHandle,
-              "", facts);
+Handle Builder::storeWithFacts(Handle Block, Handle Value, Handle Pointer,
+                               const InstructionFacts &Facts) {
+  instruction(llvm::Instruction::Store, Block, {Value, Pointer}, InvalidHandle,
+              "", Facts);
   return InvalidHandle;
 }
 
-Handle Builder::gep(Handle block, Handle sourceType, Handle pointer,
-                    llvm::ArrayRef<Handle> indices, bool inbounds) {
-  InstructionFacts facts;
-  if (inbounds)
-    facts.Flags |= 8;
-  return gepWithFacts(block, sourceType, pointer, indices, facts);
+Handle Builder::gep(Handle Block, Handle SourceType, Handle Pointer,
+                    llvm::ArrayRef<Handle> Indices, bool Inbounds) {
+  InstructionFacts Facts;
+  if (Inbounds)
+    Facts.Flags |= 8;
+  return gepWithFacts(Block, SourceType, Pointer, Indices, Facts);
 }
 
-Handle Builder::gepWithFacts(Handle blockHandle, Handle sourceType,
-                             Handle pointer, llvm::ArrayRef<Handle> indices,
-                             const InstructionFacts &facts) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Type *type = P->get(P->Types, sourceType, ObjectKind::Type);
-  llvm::Value *address = P->value(pointer);
-  if (!block || !type || !address) {
+Handle Builder::gepWithFacts(Handle BlockHandle, Handle SourceType,
+                             Handle Pointer, llvm::ArrayRef<Handle> Indices,
+                             const InstructionFacts &Facts) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Type *Type = P->get(P->Types, SourceType, ObjectKind::Type);
+  llvm::Value *Address = P->value(Pointer);
+  if (!Block || !Type || !Address) {
     P->setError("invalid getelementptr operand");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Value *, 8> values;
-  for (Handle index : indices) {
-    llvm::Value *value = P->value(index);
-    if (!value) {
+  llvm::SmallVector<llvm::Value *, 8> Values;
+  for (Handle Index : Indices) {
+    llvm::Value *Value = P->value(Index);
+    if (!Value) {
       P->setError("invalid getelementptr index");
       return InvalidHandle;
     }
-    values.push_back(value);
+    Values.push_back(Value);
   }
-  llvm::IRBuilder<> builder(block);
-  llvm::Value *result = builder.CreateGEP(type, address, values);
-  auto *instruction = llvm::dyn_cast<llvm::Instruction>(result);
-  if (instruction)
-    applyInstructionFacts(*Module, instruction, facts);
-  P->LastInstruction = instruction;
-  return P->addValue(result);
+  llvm::IRBuilder<> Builder(Block);
+  llvm::Value *Result = Builder.CreateGEP(Type, Address, Values);
+  auto *Instruction = llvm::dyn_cast<llvm::Instruction>(Result);
+  if (Instruction)
+    applyInstructionFacts(*Module, Instruction, Facts);
+  P->LastInstruction = Instruction;
+  return P->addValue(Result);
 }
 
-Handle Builder::cast(unsigned opcode, Handle blockHandle, Handle valueHandle,
-                     Handle targetType) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *value = P->value(valueHandle);
-  llvm::Type *type = P->get(P->Types, targetType, ObjectKind::Type);
-  if (!block || !value || !type) {
+Handle Builder::cast(unsigned Opcode, Handle BlockHandle, Handle ValueHandle,
+                     Handle TargetType) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Value = P->value(ValueHandle);
+  llvm::Type *Type = P->get(P->Types, TargetType, ObjectKind::Type);
+  if (!Block || !Value || !Type) {
     P->setError("invalid cast operand");
     return InvalidHandle;
   }
-  if (opcode != llvm::Instruction::PtrToAddr &&
+  if (Opcode != llvm::Instruction::PtrToAddr &&
       !llvm::CastInst::castIsValid(
-          static_cast<llvm::Instruction::CastOps>(opcode), value, type)) {
+          static_cast<llvm::Instruction::CastOps>(Opcode), Value, Type)) {
     P->setError("cast source and destination types are not compatible");
     return InvalidHandle;
   }
-  if (opcode == llvm::Instruction::PtrToAddr &&
-      !value->getType()->isPointerTy()) {
+  if (Opcode == llvm::Instruction::PtrToAddr &&
+      !Value->getType()->isPointerTy()) {
     P->setError("ptrtoaddr requires a pointer operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  llvm::Value *result = nullptr;
-  switch (opcode) {
+  llvm::IRBuilder<> Builder(Block);
+  llvm::Value *Result = nullptr;
+  switch (Opcode) {
   case llvm::Instruction::Trunc:
-    result = builder.CreateTrunc(value, type);
+    Result = Builder.CreateTrunc(Value, Type);
     break;
   case llvm::Instruction::ZExt:
-    result = builder.CreateZExt(value, type);
+    Result = Builder.CreateZExt(Value, Type);
     break;
   case llvm::Instruction::SExt:
-    result = builder.CreateSExt(value, type);
+    Result = Builder.CreateSExt(Value, Type);
     break;
   case llvm::Instruction::FPTrunc:
-    result = builder.CreateFPTrunc(value, type);
+    Result = Builder.CreateFPTrunc(Value, Type);
     break;
   case llvm::Instruction::FPExt:
-    result = builder.CreateFPExt(value, type);
+    Result = Builder.CreateFPExt(Value, Type);
     break;
   case llvm::Instruction::FPToUI:
-    result = builder.CreateFPToUI(value, type);
+    Result = Builder.CreateFPToUI(Value, Type);
     break;
   case llvm::Instruction::FPToSI:
-    result = builder.CreateFPToSI(value, type);
+    Result = Builder.CreateFPToSI(Value, Type);
     break;
   case llvm::Instruction::UIToFP:
-    result = builder.CreateUIToFP(value, type);
+    Result = Builder.CreateUIToFP(Value, Type);
     break;
   case llvm::Instruction::SIToFP:
-    result = builder.CreateSIToFP(value, type);
+    Result = Builder.CreateSIToFP(Value, Type);
     break;
   case llvm::Instruction::PtrToInt:
-    result = builder.CreatePtrToInt(value, type);
+    Result = Builder.CreatePtrToInt(Value, Type);
     break;
   case llvm::Instruction::PtrToAddr:
-    result = builder.CreatePtrToAddr(value);
+    Result = Builder.CreatePtrToAddr(Value);
     break;
   case llvm::Instruction::IntToPtr:
-    result = builder.CreateIntToPtr(value, type);
+    Result = Builder.CreateIntToPtr(Value, Type);
     break;
   case llvm::Instruction::BitCast:
-    result = builder.CreateBitCast(value, type);
+    Result = Builder.CreateBitCast(Value, Type);
     break;
   case llvm::Instruction::AddrSpaceCast:
-    result = builder.CreateAddrSpaceCast(value, type);
+    Result = Builder.CreateAddrSpaceCast(Value, Type);
     break;
   default:
     P->setError("unsupported cast opcode");
     return InvalidHandle;
   }
-  return P->addValue(result);
+  return P->addValue(Result);
 }
 
-Handle Builder::select(Handle blockHandle, Handle condition, Handle trueValue,
-                       Handle falseValue) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *cond = P->value(condition);
-  llvm::Value *trueV = P->value(trueValue);
-  llvm::Value *falseV = P->value(falseValue);
-  if (!block || !cond || !trueV || !falseV) {
+Handle Builder::select(Handle BlockHandle, Handle Condition, Handle TrueValue,
+                       Handle FalseValue) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Cond = P->value(Condition);
+  llvm::Value *TrueV = P->value(TrueValue);
+  llvm::Value *FalseV = P->value(FalseValue);
+  if (!Block || !Cond || !TrueV || !FalseV) {
     P->setError("invalid select operand");
     return InvalidHandle;
   }
-  if (!isConditionType(cond->getType()) ||
-      trueV->getType() != falseV->getType()) {
+  if (!isConditionType(Cond->getType()) ||
+      TrueV->getType() != FalseV->getType()) {
     P->setError("select requires an i1 condition and matching value types");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateSelect(cond, trueV, falseV));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateSelect(Cond, TrueV, FalseV));
 }
 
-Handle Builder::phi(Handle blockHandle, Handle typeHandle,
-                    llvm::ArrayRef<Handle> incomingValues,
-                    llvm::ArrayRef<Handle> incomingBlocks) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Type *type = P->get(P->Types, typeHandle, ObjectKind::Type);
-  if (!block || !type || incomingValues.size() != incomingBlocks.size()) {
+Handle Builder::phi(Handle BlockHandle, Handle TypeHandle,
+                    llvm::ArrayRef<Handle> IncomingValues,
+                    llvm::ArrayRef<Handle> IncomingBlocks) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Type *Type = P->get(P->Types, TypeHandle, ObjectKind::Type);
+  if (!Block || !Type || IncomingValues.size() != IncomingBlocks.size()) {
     P->setError("invalid phi operand");
     return InvalidHandle;
   }
-  if (!type->isFirstClassType() || type->isVoidTy()) {
+  if (!Type->isFirstClassType() || Type->isVoidTy()) {
     P->setError("phi requires a first-class value type");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  llvm::PHINode *phi = builder.CreatePHI(type, incomingValues.size());
-  for (size_t i = 0; i != incomingValues.size(); ++i) {
-    llvm::Value *value = P->value(incomingValues[i]);
-    llvm::BasicBlock *incoming = P->block(incomingBlocks[i]);
-    if (!value || !incoming) {
+  llvm::IRBuilder<> Builder(Block);
+  llvm::PHINode *Phi = Builder.CreatePHI(Type, IncomingValues.size());
+  for (size_t I = 0; I != IncomingValues.size(); ++I) {
+    llvm::Value *Value = P->value(IncomingValues[I]);
+    llvm::BasicBlock *Incoming = P->block(IncomingBlocks[I]);
+    if (!Value || !Incoming) {
       P->setError("invalid phi incoming edge");
       return InvalidHandle;
     }
-    if (value->getType() != type) {
+    if (Value->getType() != Type) {
       P->setError("phi incoming value does not match the result type");
       return InvalidHandle;
     }
-    phi->addIncoming(value, incoming);
+    Phi->addIncoming(Value, Incoming);
   }
-  return P->addValue(phi);
+  return P->addValue(Phi);
 }
 
-Handle Builder::switchInst(Handle blockHandle, Handle condition,
-                           Handle defaultBlock,
-                           llvm::ArrayRef<Handle> caseValues,
-                           llvm::ArrayRef<Handle> caseBlocks) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *cond = P->value(condition);
-  llvm::BasicBlock *defaultDest = P->block(defaultBlock);
-  if (!block || !cond || !defaultDest ||
-      caseValues.size() != caseBlocks.size()) {
+Handle Builder::switchInst(Handle BlockHandle, Handle Condition,
+                           Handle DefaultBlock,
+                           llvm::ArrayRef<Handle> CaseValues,
+                           llvm::ArrayRef<Handle> CaseBlocks) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Cond = P->value(Condition);
+  llvm::BasicBlock *DefaultDest = P->block(DefaultBlock);
+  if (!Block || !Cond || !DefaultDest ||
+      CaseValues.size() != CaseBlocks.size()) {
     P->setError("invalid switch operand");
     return InvalidHandle;
   }
-  if (!cond->getType()->isIntegerTy()) {
+  if (!Cond->getType()->isIntegerTy()) {
     P->setError("switch condition must be an integer");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  llvm::SwitchInst *result = builder.CreateSwitch(cond, defaultDest);
-  for (size_t i = 0; i != caseValues.size(); ++i) {
-    auto *value = llvm::dyn_cast<llvm::ConstantInt>(P->value(caseValues[i]));
-    llvm::BasicBlock *dest = P->block(caseBlocks[i]);
-    if (!value || !dest) {
+  llvm::IRBuilder<> Builder(Block);
+  llvm::SwitchInst *Result = Builder.CreateSwitch(Cond, DefaultDest);
+  for (size_t I = 0; I != CaseValues.size(); ++I) {
+    auto *Value = llvm::dyn_cast<llvm::ConstantInt>(P->value(CaseValues[I]));
+    llvm::BasicBlock *Dest = P->block(CaseBlocks[I]);
+    if (!Value || !Dest) {
       P->setError("invalid switch case");
       return InvalidHandle;
     }
-    if (value->getType() != cond->getType()) {
+    if (Value->getType() != Cond->getType()) {
       P->setError("switch case value type does not match the condition");
       return InvalidHandle;
     }
-    result->addCase(value, dest);
+    Result->addCase(Value, Dest);
   }
-  return P->addValue(result);
+  return P->addValue(Result);
 }
 
-Handle Builder::indirectBr(Handle blockHandle, Handle address,
-                           llvm::ArrayRef<Handle> destinations) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *value = P->value(address);
-  if (!block || !value) {
+Handle Builder::indirectBr(Handle BlockHandle, Handle Address,
+                           llvm::ArrayRef<Handle> Destinations) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Value = P->value(Address);
+  if (!Block || !Value) {
     P->setError("invalid indirectbr operand");
     return InvalidHandle;
   }
-  if (!value->getType()->isPointerTy()) {
+  if (!Value->getType()->isPointerTy()) {
     P->setError("indirectbr address must be a pointer");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  llvm::IndirectBrInst *result =
-      builder.CreateIndirectBr(value, destinations.size());
-  for (Handle destination : destinations) {
-    llvm::BasicBlock *dest = P->block(destination);
-    if (!dest) {
+  llvm::IRBuilder<> Builder(Block);
+  llvm::IndirectBrInst *Result =
+      Builder.CreateIndirectBr(Value, Destinations.size());
+  for (Handle Destination : Destinations) {
+    llvm::BasicBlock *Dest = P->block(Destination);
+    if (!Dest) {
       P->setError("invalid indirectbr destination");
       return InvalidHandle;
     }
-    result->addDestination(dest);
+    Result->addDestination(Dest);
   }
-  return P->addValue(result);
+  return P->addValue(Result);
 }
 
-Handle Builder::invoke(Handle blockHandle, Handle callee,
-                       llvm::ArrayRef<Handle> arguments, Handle normalBlock,
-                       Handle unwindBlock, llvm::StringRef name,
-                       Handle functionTypeHandle) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *calleeValue = P->value(callee);
-  llvm::BasicBlock *normal = P->block(normalBlock);
-  llvm::BasicBlock *unwind = P->block(unwindBlock);
-  auto *function = llvm::dyn_cast_or_null<llvm::Function>(calleeValue);
-  llvm::FunctionType *functionType =
-      function ? function->getFunctionType()
+Handle Builder::invoke(Handle BlockHandle, Handle Callee,
+                       llvm::ArrayRef<Handle> Arguments, Handle NormalBlock,
+                       Handle UnwindBlock, llvm::StringRef Name,
+                       Handle FunctionTypeHandle) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *CalleeValue = P->value(Callee);
+  llvm::BasicBlock *Normal = P->block(NormalBlock);
+  llvm::BasicBlock *Unwind = P->block(UnwindBlock);
+  auto *Function = llvm::dyn_cast_or_null<llvm::Function>(CalleeValue);
+  llvm::FunctionType *FunctionType =
+      Function ? Function->getFunctionType()
                : llvm::dyn_cast_or_null<llvm::FunctionType>(
-                     P->get(P->Types, functionTypeHandle, ObjectKind::Type));
-  if (!block || !calleeValue || !functionType || !normal || !unwind) {
+                     P->get(P->Types, FunctionTypeHandle, ObjectKind::Type));
+  if (!Block || !CalleeValue || !FunctionType || !Normal || !Unwind) {
     P->setError("invalid invoke operand");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Value *, 8> values;
-  for (Handle argument : arguments) {
-    llvm::Value *value = P->value(argument);
-    if (!value) {
+  llvm::SmallVector<llvm::Value *, 8> Values;
+  for (Handle Argument : Arguments) {
+    llvm::Value *Value = P->value(Argument);
+    if (!Value) {
       P->setError("invalid invoke argument");
       return InvalidHandle;
     }
-    values.push_back(value);
+    Values.push_back(Value);
   }
-  std::string argumentError;
-  if (!validateCallArguments(functionType, values, argumentError)) {
-    P->setError(argumentError);
+  std::string ArgumentError;
+  if (!validateCallArguments(FunctionType, Values, ArgumentError)) {
+    P->setError(ArgumentError);
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  llvm::InvokeInst *result = builder.CreateInvoke(functionType, calleeValue,
-                                                  normal, unwind, values, name);
-  if (function)
-    result->setAttributes(function->getAttributes());
-  return P->addValue(result);
+  llvm::IRBuilder<> Builder(Block);
+  llvm::InvokeInst *Result = Builder.CreateInvoke(FunctionType, CalleeValue,
+                                                  Normal, Unwind, Values, Name);
+  if (Function)
+    Result->setAttributes(Function->getAttributes());
+  return P->addValue(Result);
 }
 
-Handle Builder::callBr(Handle blockHandle, Handle callee,
-                       llvm::ArrayRef<Handle> arguments,
-                       Handle fallthroughBlock,
-                       llvm::ArrayRef<Handle> indirectBlocks,
-                       llvm::StringRef name, Handle functionTypeHandle) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *calleeValue = P->value(callee);
-  llvm::BasicBlock *fallthroughDest = P->block(fallthroughBlock);
-  auto *function = llvm::dyn_cast_or_null<llvm::Function>(calleeValue);
-  llvm::FunctionType *functionType =
-      function ? function->getFunctionType()
+Handle Builder::callBr(Handle BlockHandle, Handle Callee,
+                       llvm::ArrayRef<Handle> Arguments,
+                       Handle FallthroughBlock,
+                       llvm::ArrayRef<Handle> IndirectBlocks,
+                       llvm::StringRef Name, Handle FunctionTypeHandle) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *CalleeValue = P->value(Callee);
+  llvm::BasicBlock *FallthroughDest = P->block(FallthroughBlock);
+  auto *Function = llvm::dyn_cast_or_null<llvm::Function>(CalleeValue);
+  llvm::FunctionType *FunctionType =
+      Function ? Function->getFunctionType()
                : llvm::dyn_cast_or_null<llvm::FunctionType>(
-                     P->get(P->Types, functionTypeHandle, ObjectKind::Type));
-  if (!block || !calleeValue || !functionType || !fallthroughDest) {
+                     P->get(P->Types, FunctionTypeHandle, ObjectKind::Type));
+  if (!Block || !CalleeValue || !FunctionType || !FallthroughDest) {
     P->setError("invalid callbr operand");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Value *, 8> values;
-  for (Handle argument : arguments) {
-    llvm::Value *value = P->value(argument);
-    if (!value) {
+  llvm::SmallVector<llvm::Value *, 8> Values;
+  for (Handle Argument : Arguments) {
+    llvm::Value *Value = P->value(Argument);
+    if (!Value) {
       P->setError("invalid callbr argument");
       return InvalidHandle;
     }
-    values.push_back(value);
+    Values.push_back(Value);
   }
-  std::string argumentError;
-  if (!validateCallArguments(functionType, values, argumentError)) {
-    P->setError(argumentError);
+  std::string ArgumentError;
+  if (!validateCallArguments(FunctionType, Values, ArgumentError)) {
+    P->setError(ArgumentError);
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::BasicBlock *, 8> destinations;
-  for (Handle destination : indirectBlocks) {
-    llvm::BasicBlock *dest = P->block(destination);
-    if (!dest) {
+  llvm::SmallVector<llvm::BasicBlock *, 8> Destinations;
+  for (Handle Destination : IndirectBlocks) {
+    llvm::BasicBlock *Dest = P->block(Destination);
+    if (!Dest) {
       P->setError("invalid callbr destination");
       return InvalidHandle;
     }
-    destinations.push_back(dest);
+    Destinations.push_back(Dest);
   }
-  llvm::IRBuilder<> builder(block);
-  llvm::CallBrInst *result = builder.CreateCallBr(
-      functionType, calleeValue, fallthroughDest, destinations, values, name);
-  if (function)
-    result->setAttributes(function->getAttributes());
-  return P->addValue(result);
+  llvm::IRBuilder<> Builder(Block);
+  llvm::CallBrInst *Result = Builder.CreateCallBr(
+      FunctionType, CalleeValue, FallthroughDest, Destinations, Values, Name);
+  if (Function)
+    Result->setAttributes(Function->getAttributes());
+  return P->addValue(Result);
 }
 
-Handle Builder::resume(Handle blockHandle, Handle valueHandle) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *value = P->value(valueHandle);
-  if (!block || !value) {
+Handle Builder::resume(Handle BlockHandle, Handle ValueHandle) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Value = P->value(ValueHandle);
+  if (!Block || !Value) {
     P->setError("invalid resume operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateResume(value));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateResume(Value));
 }
 
-Handle Builder::unreachable(Handle blockHandle) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  if (!block) {
+Handle Builder::unreachable(Handle BlockHandle) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  if (!Block) {
     P->setError("invalid unreachable block");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateUnreachable());
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateUnreachable());
 }
 
-Handle Builder::fence(Handle blockHandle, unsigned ordering,
-                      llvm::StringRef syncScope) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  if (!block) {
+Handle Builder::fence(Handle BlockHandle, unsigned Ordering,
+                      llvm::StringRef SyncScope) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  if (!Block) {
     P->setError("invalid fence block");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  llvm::SyncScope::ID scope =
-      Module->getContext().getOrInsertSyncScopeID(syncScope);
+  llvm::IRBuilder<> Builder(Block);
+  llvm::SyncScope::ID Scope =
+      Module->getContext().getOrInsertSyncScopeID(SyncScope);
   return P->addValue(
-      builder.CreateFence(static_cast<llvm::AtomicOrdering>(ordering), scope));
+      Builder.CreateFence(static_cast<llvm::AtomicOrdering>(Ordering), Scope));
 }
 
-Handle Builder::cmpxchg(Handle block, Handle pointer, Handle compare,
-                        Handle newValue, unsigned successOrdering,
-                        unsigned failureOrdering, bool weak) {
-  InstructionFacts facts;
-  facts.Predicate = static_cast<uint16_t>(successOrdering);
-  facts.Extra0 = failureOrdering;
-  if (weak)
-    facts.Extra1 = 1;
-  return cmpxchgWithFacts(block, pointer, compare, newValue, successOrdering,
-                          failureOrdering, weak, facts);
+Handle Builder::cmpxchg(Handle Block, Handle Pointer, Handle Compare,
+                        Handle NewValue, unsigned SuccessOrdering,
+                        unsigned FailureOrdering, bool Weak) {
+  InstructionFacts Facts;
+  Facts.Predicate = static_cast<uint16_t>(SuccessOrdering);
+  Facts.Extra0 = FailureOrdering;
+  if (Weak)
+    Facts.Extra1 = 1;
+  return cmpxchgWithFacts(Block, Pointer, Compare, NewValue, SuccessOrdering,
+                          FailureOrdering, Weak, Facts);
 }
 
-Handle Builder::cmpxchgWithFacts(Handle blockHandle, Handle pointer,
-                                 Handle compare, Handle newValue,
-                                 unsigned successOrdering,
-                                 unsigned failureOrdering, bool weak,
-                                 const InstructionFacts &facts) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *ptr = P->value(pointer);
-  llvm::Value *cmp = P->value(compare);
-  llvm::Value *newV = P->value(newValue);
-  if (!block || !ptr || !cmp || !newV) {
+Handle Builder::cmpxchgWithFacts(Handle BlockHandle, Handle Pointer,
+                                 Handle Compare, Handle NewValue,
+                                 unsigned SuccessOrdering,
+                                 unsigned FailureOrdering, bool Weak,
+                                 const InstructionFacts &Facts) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Ptr = P->value(Pointer);
+  llvm::Value *Cmp = P->value(Compare);
+  llvm::Value *NewV = P->value(NewValue);
+  if (!Block || !Ptr || !Cmp || !NewV) {
     P->setError("invalid cmpxchg operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  llvm::AtomicCmpXchgInst *result = builder.CreateAtomicCmpXchg(
-      ptr, cmp, newV,
-      facts.Alignment ? llvm::MaybeAlign(facts.Alignment) : llvm::MaybeAlign(),
-      static_cast<llvm::AtomicOrdering>(successOrdering),
-      static_cast<llvm::AtomicOrdering>(failureOrdering));
-  result->setWeak(weak);
-  applyInstructionFacts(*Module, result, facts);
-  P->LastInstruction = result;
-  return P->addValue(result);
+  llvm::IRBuilder<> Builder(Block);
+  llvm::AtomicCmpXchgInst *Result = Builder.CreateAtomicCmpXchg(
+      Ptr, Cmp, NewV,
+      Facts.Alignment ? llvm::MaybeAlign(Facts.Alignment) : llvm::MaybeAlign(),
+      static_cast<llvm::AtomicOrdering>(SuccessOrdering),
+      static_cast<llvm::AtomicOrdering>(FailureOrdering));
+  Result->setWeak(Weak);
+  applyInstructionFacts(*Module, Result, Facts);
+  P->LastInstruction = Result;
+  return P->addValue(Result);
 }
 
-Handle Builder::atomicrmw(Handle block, unsigned operation, Handle pointer,
-                          Handle value, unsigned ordering, bool volatileFlag) {
-  InstructionFacts facts;
-  facts.Predicate = static_cast<uint16_t>(ordering);
-  if (volatileFlag)
-    facts.Flags |= 16;
-  return atomicrmwWithFacts(block, operation, pointer, value, facts);
+Handle Builder::atomicrmw(Handle Block, unsigned Operation, Handle Pointer,
+                          Handle Value, unsigned Ordering, bool VolatileFlag) {
+  InstructionFacts Facts;
+  Facts.Predicate = static_cast<uint16_t>(Ordering);
+  if (VolatileFlag)
+    Facts.Flags |= 16;
+  return atomicrmwWithFacts(Block, Operation, Pointer, Value, Facts);
 }
 
-Handle Builder::atomicrmwWithFacts(Handle blockHandle, unsigned operation,
-                                   Handle pointer, Handle value,
-                                   const InstructionFacts &facts) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *ptr = P->value(pointer);
-  llvm::Value *operand = P->value(value);
-  if (!block || !ptr || !operand) {
+Handle Builder::atomicrmwWithFacts(Handle BlockHandle, unsigned Operation,
+                                   Handle Pointer, Handle Value,
+                                   const InstructionFacts &Facts) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Ptr = P->value(Pointer);
+  llvm::Value *Operand = P->value(Value);
+  if (!Block || !Ptr || !Operand) {
     P->setError("invalid atomicrmw operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  llvm::AtomicRMWInst *result = builder.CreateAtomicRMW(
-      static_cast<llvm::AtomicRMWInst::BinOp>(operation), ptr, operand,
-      facts.Alignment ? llvm::MaybeAlign(facts.Alignment) : llvm::MaybeAlign(),
-      static_cast<llvm::AtomicOrdering>(facts.Predicate));
-  result->setVolatile((facts.Flags & 16) != 0);
-  applyInstructionFacts(*Module, result, facts);
-  P->LastInstruction = result;
-  return P->addValue(result);
+  llvm::IRBuilder<> Builder(Block);
+  llvm::AtomicRMWInst *Result = Builder.CreateAtomicRMW(
+      static_cast<llvm::AtomicRMWInst::BinOp>(Operation), Ptr, Operand,
+      Facts.Alignment ? llvm::MaybeAlign(Facts.Alignment) : llvm::MaybeAlign(),
+      static_cast<llvm::AtomicOrdering>(Facts.Predicate));
+  Result->setVolatile((Facts.Flags & 16) != 0);
+  applyInstructionFacts(*Module, Result, Facts);
+  P->LastInstruction = Result;
+  return P->addValue(Result);
 }
 
-Handle Builder::extractElement(Handle blockHandle, Handle vector,
-                               Handle index) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *vec = P->value(vector);
-  llvm::Value *idx = P->value(index);
-  if (!block || !vec || !idx) {
+Handle Builder::extractElement(Handle BlockHandle, Handle Vector,
+                               Handle Index) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Vec = P->value(Vector);
+  llvm::Value *Idx = P->value(Index);
+  if (!Block || !Vec || !Idx) {
     P->setError("invalid extractelement operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateExtractElement(vec, idx));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateExtractElement(Vec, Idx));
 }
 
-Handle Builder::insertElement(Handle blockHandle, Handle vector, Handle value,
-                              Handle index) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *vec = P->value(vector);
-  llvm::Value *val = P->value(value);
-  llvm::Value *idx = P->value(index);
-  if (!block || !vec || !val || !idx) {
+Handle Builder::insertElement(Handle BlockHandle, Handle Vector, Handle Value,
+                              Handle Index) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Vec = P->value(Vector);
+  llvm::Value *Val = P->value(Value);
+  llvm::Value *Idx = P->value(Index);
+  if (!Block || !Vec || !Val || !Idx) {
     P->setError("invalid insertelement operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateInsertElement(vec, val, idx));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateInsertElement(Vec, Val, Idx));
 }
 
-Handle Builder::bitExtract(Handle blockHandle, Handle typeHandle, Handle source,
-                           Handle offset) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Type *type = P->get(P->Types, typeHandle, ObjectKind::Type);
-  llvm::Value *value = P->value(source);
-  llvm::Value *offsetValue = P->value(offset);
-  if (!block || !type || !value || !offsetValue) {
+Handle Builder::bitExtract(Handle BlockHandle, Handle TypeHandle, Handle Source,
+                           Handle Offset) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Type *Type = P->get(P->Types, TypeHandle, ObjectKind::Type);
+  llvm::Value *Value = P->value(Source);
+  llvm::Value *OffsetValue = P->value(Offset);
+  if (!Block || !Type || !Value || !OffsetValue) {
     P->setError("invalid bit extract operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateBitExtract(type, value, offsetValue));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateBitExtract(Type, Value, OffsetValue));
 }
 
-Handle Builder::bitInsert(Handle blockHandle, Handle base, Handle value,
-                          Handle offset) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *baseValue = P->value(base);
-  llvm::Value *inserted = P->value(value);
-  llvm::Value *offsetValue = P->value(offset);
-  if (!block || !baseValue || !inserted || !offsetValue) {
+Handle Builder::bitInsert(Handle BlockHandle, Handle Base, Handle Value,
+                          Handle Offset) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *BaseValue = P->value(Base);
+  llvm::Value *Inserted = P->value(Value);
+  llvm::Value *OffsetValue = P->value(Offset);
+  if (!Block || !BaseValue || !Inserted || !OffsetValue) {
     P->setError("invalid bit insert operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateBitInsert(baseValue, inserted, offsetValue));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateBitInsert(BaseValue, Inserted, OffsetValue));
 }
 
-Handle Builder::shuffleVector(Handle blockHandle, Handle first, Handle second,
-                              Handle mask) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *a = P->value(first);
-  llvm::Value *b = P->value(second);
-  llvm::Value *m = P->value(mask);
-  if (!block || !a || !b || !m) {
+Handle Builder::shuffleVector(Handle BlockHandle, Handle First, Handle Second,
+                              Handle Mask) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *A = P->value(First);
+  llvm::Value *B = P->value(Second);
+  llvm::Value *M = P->value(Mask);
+  if (!Block || !A || !B || !M) {
     P->setError("invalid shufflevector operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateShuffleVector(a, b, m));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateShuffleVector(A, B, M));
 }
 
-Handle Builder::extractValue(Handle blockHandle, Handle aggregate,
-                             unsigned index) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *value = P->value(aggregate);
-  if (!block || !value) {
+Handle Builder::extractValue(Handle BlockHandle, Handle Aggregate,
+                             unsigned Index) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Value = P->value(Aggregate);
+  if (!Block || !Value) {
     P->setError("invalid extractvalue operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateExtractValue(value, {index}));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateExtractValue(Value, {Index}));
 }
 
-Handle Builder::insertValue(Handle blockHandle, Handle aggregate, Handle value,
-                            unsigned index) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *agg = P->value(aggregate);
-  llvm::Value *val = P->value(value);
-  if (!block || !agg || !val) {
+Handle Builder::insertValue(Handle BlockHandle, Handle Aggregate, Handle Value,
+                            unsigned Index) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Agg = P->value(Aggregate);
+  llvm::Value *Val = P->value(Value);
+  if (!Block || !Agg || !Val) {
     P->setError("invalid insertvalue operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateInsertValue(agg, val, {index}));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateInsertValue(Agg, Val, {Index}));
 }
 
-Handle Builder::vaArg(Handle blockHandle, Handle list, Handle typeHandle) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *value = P->value(list);
-  llvm::Type *type = P->get(P->Types, typeHandle, ObjectKind::Type);
-  if (!block || !value || !type) {
+Handle Builder::vaArg(Handle BlockHandle, Handle List, Handle TypeHandle) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Value = P->value(List);
+  llvm::Type *Type = P->get(P->Types, TypeHandle, ObjectKind::Type);
+  if (!Block || !Value || !Type) {
     P->setError("invalid va_arg operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateVAArg(value, type));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateVAArg(Value, Type));
 }
 
-Handle Builder::landingPad(Handle blockHandle, Handle typeHandle,
-                           Handle personality, Handle clause) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Type *type = P->get(P->Types, typeHandle, ObjectKind::Type);
-  llvm::Value *personalityValue = P->value(personality);
-  llvm::Value *clauseValue = P->value(clause);
-  if (!block || !type || !personalityValue || !clauseValue) {
+Handle Builder::landingPad(Handle BlockHandle, Handle TypeHandle,
+                           Handle Personality, Handle Clause) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Type *Type = P->get(P->Types, TypeHandle, ObjectKind::Type);
+  llvm::Value *PersonalityValue = P->value(Personality);
+  llvm::Value *ClauseValue = P->value(Clause);
+  if (!Block || !Type || !PersonalityValue || !ClauseValue) {
     P->setError("invalid landingpad operand");
     return InvalidHandle;
   }
-  if (auto *constant = llvm::dyn_cast<llvm::Constant>(personalityValue))
-    block->getParent()->setPersonalityFn(constant);
-  llvm::IRBuilder<> builder(block);
-  llvm::LandingPadInst *result = builder.CreateLandingPad(type, 1);
-  if (auto *constant = llvm::dyn_cast<llvm::Constant>(clauseValue))
-    result->addClause(constant);
-  return P->addValue(result);
+  if (auto *Constant = llvm::dyn_cast<llvm::Constant>(PersonalityValue))
+    Block->getParent()->setPersonalityFn(Constant);
+  llvm::IRBuilder<> Builder(Block);
+  llvm::LandingPadInst *Result = Builder.CreateLandingPad(Type, 1);
+  if (auto *Constant = llvm::dyn_cast<llvm::Constant>(ClauseValue))
+    Result->addClause(Constant);
+  return P->addValue(Result);
 }
 
-Handle Builder::catchPad(Handle blockHandle, Handle parentHandle,
-                         llvm::ArrayRef<Handle> arguments) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *parent = P->value(parentHandle);
-  if (!block || !parent || !parent->getType()->isTokenTy()) {
+Handle Builder::catchPad(Handle BlockHandle, Handle ParentHandle,
+                         llvm::ArrayRef<Handle> Arguments) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Parent = P->value(ParentHandle);
+  if (!Block || !Parent || !Parent->getType()->isTokenTy()) {
     P->setError("catchpad requires a token parent");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Value *, 8> values;
-  for (Handle argument : arguments) {
-    llvm::Value *value = P->value(argument);
-    if (!value) {
+  llvm::SmallVector<llvm::Value *, 8> Values;
+  for (Handle Argument : Arguments) {
+    llvm::Value *Value = P->value(Argument);
+    if (!Value) {
       P->setError("invalid catchpad argument");
       return InvalidHandle;
     }
-    values.push_back(value);
+    Values.push_back(Value);
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateCatchPad(parent, values));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateCatchPad(Parent, Values));
 }
 
-Handle Builder::cleanupPad(Handle blockHandle, Handle parentHandle,
-                           llvm::ArrayRef<Handle> arguments) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *parent = P->value(parentHandle);
-  if (!block || !parent || !parent->getType()->isTokenTy()) {
+Handle Builder::cleanupPad(Handle BlockHandle, Handle ParentHandle,
+                           llvm::ArrayRef<Handle> Arguments) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Parent = P->value(ParentHandle);
+  if (!Block || !Parent || !Parent->getType()->isTokenTy()) {
     P->setError("cleanuppad requires a token parent");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Value *, 8> values;
-  for (Handle argument : arguments) {
-    llvm::Value *value = P->value(argument);
-    if (!value) {
+  llvm::SmallVector<llvm::Value *, 8> Values;
+  for (Handle Argument : Arguments) {
+    llvm::Value *Value = P->value(Argument);
+    if (!Value) {
       P->setError("invalid cleanuppad argument");
       return InvalidHandle;
     }
-    values.push_back(value);
+    Values.push_back(Value);
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateCleanupPad(parent, values));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateCleanupPad(Parent, Values));
 }
 
-Handle Builder::catchSwitch(Handle blockHandle, Handle parentPad,
-                            Handle defaultPad,
-                            llvm::ArrayRef<Handle> handlers) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *parent = P->value(parentPad);
-  llvm::BasicBlock *defaultDest = P->block(defaultPad);
-  if (!block || !parent || !defaultDest) {
+Handle Builder::catchSwitch(Handle BlockHandle, Handle ParentPad,
+                            Handle DefaultPad,
+                            llvm::ArrayRef<Handle> Handlers) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Parent = P->value(ParentPad);
+  llvm::BasicBlock *DefaultDest = P->block(DefaultPad);
+  if (!Block || !Parent || !DefaultDest) {
     P->setError("invalid catchswitch operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  llvm::CatchSwitchInst *result =
-      builder.CreateCatchSwitch(parent, defaultDest, handlers.size());
-  for (Handle handler : handlers) {
-    llvm::BasicBlock *dest = P->block(handler);
-    if (!dest) {
+  llvm::IRBuilder<> Builder(Block);
+  llvm::CatchSwitchInst *Result =
+      Builder.CreateCatchSwitch(Parent, DefaultDest, Handlers.size());
+  for (Handle Handler : Handlers) {
+    llvm::BasicBlock *Dest = P->block(Handler);
+    if (!Dest) {
       P->setError("invalid catchswitch handler");
       return InvalidHandle;
     }
-    result->addHandler(dest);
+    Result->addHandler(Dest);
   }
-  return P->addValue(result);
+  return P->addValue(Result);
 }
 
-Handle Builder::catchRet(Handle blockHandle, Handle catchPadHandle,
-                         Handle target) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *pad = P->value(catchPadHandle);
-  llvm::BasicBlock *dest = P->block(target);
-  auto *catchPadInst = llvm::dyn_cast_or_null<llvm::CatchPadInst>(pad);
-  if (!block || !catchPadInst || !dest) {
+Handle Builder::catchRet(Handle BlockHandle, Handle CatchPadHandle,
+                         Handle Target) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Pad = P->value(CatchPadHandle);
+  llvm::BasicBlock *Dest = P->block(Target);
+  auto *CatchPadInst = llvm::dyn_cast_or_null<llvm::CatchPadInst>(Pad);
+  if (!Block || !CatchPadInst || !Dest) {
     P->setError("invalid catchret operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateCatchRet(catchPadInst, dest));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateCatchRet(CatchPadInst, Dest));
 }
 
-Handle Builder::cleanupRet(Handle blockHandle, Handle cleanupPadHandle,
-                           Handle unwindTarget) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *pad = P->value(cleanupPadHandle);
-  llvm::BasicBlock *dest =
-      unwindTarget == InvalidHandle ? nullptr : P->block(unwindTarget);
-  auto *cleanupPadInst = llvm::dyn_cast_or_null<llvm::CleanupPadInst>(pad);
-  if (!block || !cleanupPadInst) {
+Handle Builder::cleanupRet(Handle BlockHandle, Handle CleanupPadHandle,
+                           Handle UnwindTarget) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Pad = P->value(CleanupPadHandle);
+  llvm::BasicBlock *Dest =
+      UnwindTarget == InvalidHandle ? nullptr : P->block(UnwindTarget);
+  auto *CleanupPadInst = llvm::dyn_cast_or_null<llvm::CleanupPadInst>(Pad);
+  if (!Block || !CleanupPadInst) {
     P->setError("invalid cleanupret operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateCleanupRet(cleanupPadInst, dest));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateCleanupRet(CleanupPadInst, Dest));
 }
 
-Handle Builder::freeze(Handle blockHandle, Handle valueHandle,
-                       llvm::StringRef name) {
-  llvm::BasicBlock *block = P->block(blockHandle);
-  llvm::Value *value = P->value(valueHandle);
-  if (!block || !value) {
+Handle Builder::freeze(Handle BlockHandle, Handle ValueHandle,
+                       llvm::StringRef Name) {
+  llvm::BasicBlock *Block = P->block(BlockHandle);
+  llvm::Value *Value = P->value(ValueHandle);
+  if (!Block || !Value) {
     P->setError("invalid freeze operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> builder(block);
-  return P->addValue(builder.CreateFreeze(value, name));
+  llvm::IRBuilder<> Builder(Block);
+  return P->addValue(Builder.CreateFreeze(Value, Name));
 }
 
-bool Builder::verify(std::string &error) {
+bool Builder::verify(std::string &Error) {
   finalizeDebugInfoImpl();
-  llvm::raw_string_ostream stream(error);
-  bool broken = llvm::verifyModule(*Module, &stream);
-  stream.flush();
-  return !broken;
+  llvm::raw_string_ostream Stream(Error);
+  bool Broken = llvm::verifyModule(*Module, &Stream);
+  Stream.flush();
+  return !Broken;
 }
 
 std::string Builder::print() {
   finalizeDebugInfoImpl();
-  std::string text;
-  llvm::raw_string_ostream stream(text);
-  Module->print(stream, nullptr);
-  return text;
+  std::string Text;
+  llvm::raw_string_ostream Stream(Text);
+  Module->print(Stream, nullptr);
+  return Text;
 }
 
 llvm::StringRef Builder::lastError() const { return P->Error; }
 
-void Builder::setError(llvm::StringRef message) { P->setError(message); }
+void Builder::setError(llvm::StringRef Message) { P->setError(Message); }
 
 void Builder::clearError() { P->Error.clear(); }
 
@@ -4117,9 +4121,9 @@ std::unique_ptr<llvm::Module> Builder::takeModule() {
 }
 
 Builder *Builder::setCurrent() {
-  Builder *previous = CurrentBuilder;
+  Builder *Previous = CurrentBuilder;
   CurrentBuilder = this;
-  return previous;
+  return Previous;
 }
 
 Builder *Builder::getCurrent() { return CurrentBuilder; }
@@ -4130,1929 +4134,1906 @@ Builder *Builder::getCurrent() { return CurrentBuilder; }
 
 extern "C" {
 
-void *pllvm_builder_create(const char *name, size_t nameLength,
-                           const char *triple, size_t tripleLength) {
-  Builder *builder = Builder::createWithOwnedContext(
-      llvm::StringRef(name ? name : "", nameLength),
-      llvm::StringRef(triple ? triple : "", tripleLength));
-  if (builder)
-    builder->setCurrent();
-  return builder;
+void *pllvmBuilderCreate(const char *Name, size_t NameLength,
+                         const char *Triple, size_t TripleLength) {
+  Builder *Builder = Builder::createWithOwnedContext(
+      llvm::StringRef(Name ? Name : "", NameLength),
+      llvm::StringRef(Triple ? Triple : "", TripleLength));
+  if (Builder)
+    Builder->setCurrent();
+  return Builder;
 }
 
-void pllvm_builder_destroy(void *opaque) {
-  delete static_cast<Builder *>(opaque);
+void pllvmBuilderDestroy(void *Opaque) {
+  delete static_cast<Builder *>(Opaque);
 }
 
-void pllvm_builder_set_current(void *opaque) {
-  if (opaque)
-    static_cast<Builder *>(opaque)->setCurrent();
+void pllvmBuilderSetCurrent(void *Opaque) {
+  if (Opaque)
+    static_cast<Builder *>(Opaque)->setCurrent();
 }
 
-uint64_t pllvm_builder_module(void *opaque) {
-  return opaque ? static_cast<Builder *>(opaque)->module() : InvalidHandle;
+uint64_t pllvmBuilderModule(void *Opaque) {
+  return Opaque ? static_cast<Builder *>(Opaque)->module() : InvalidHandle;
 }
 
-uint64_t pllvm_builder_integer_type(void *opaque, unsigned bits) {
-  return opaque ? static_cast<Builder *>(opaque)->integerType(bits)
+uint64_t pllvmBuilderIntegerType(void *Opaque, unsigned Bits) {
+  return Opaque ? static_cast<Builder *>(Opaque)->integerType(Bits)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_float_type(void *opaque, unsigned kind) {
-  return opaque ? static_cast<Builder *>(opaque)->floatType(kind)
+uint64_t pllvmBuilderFloatType(void *Opaque, unsigned Kind) {
+  return Opaque ? static_cast<Builder *>(Opaque)->floatType(Kind)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_pointer_type(void *opaque, unsigned addressSpace) {
-  return opaque ? static_cast<Builder *>(opaque)->pointerType(addressSpace)
+uint64_t pllvmBuilderPointerType(void *Opaque, unsigned AddressSpace) {
+  return Opaque ? static_cast<Builder *>(Opaque)->pointerType(AddressSpace)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_array_type(void *opaque, uint64_t element,
-                                  uint64_t count) {
-  return opaque ? static_cast<Builder *>(opaque)->arrayType(element, count)
+uint64_t pllvmBuilderArrayType(void *Opaque, uint64_t Element, uint64_t Count) {
+  return Opaque ? static_cast<Builder *>(Opaque)->arrayType(Element, Count)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_vector_type(void *opaque, uint64_t element,
-                                   uint64_t count, int scalable) {
-  return opaque ? static_cast<Builder *>(opaque)->vectorType(element, count,
-                                                             scalable != 0)
+uint64_t pllvmBuilderVectorType(void *Opaque, uint64_t Element, uint64_t Count,
+                                int Scalable) {
+  return Opaque ? static_cast<Builder *>(Opaque)->vectorType(Element, Count,
+                                                             Scalable != 0)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_struct_type(void *opaque, const uint64_t *fields,
-                                   size_t count, int packed) {
-  if (!opaque)
+uint64_t pllvmBuilderStructType(void *Opaque, const uint64_t *Fields,
+                                size_t Count, int Packed) {
+  if (!Opaque)
     return InvalidHandle;
-  return static_cast<Builder *>(opaque)->structType(
-      llvm::ArrayRef<uint64_t>(fields, count), packed != 0);
+  return static_cast<Builder *>(Opaque)->structType(
+      llvm::ArrayRef<uint64_t>(Fields, Count), Packed != 0);
 }
 
-uint64_t pllvm_builder_struct_type_named(void *opaque, const uint64_t *fields,
-                                         size_t count, int packed,
-                                         const char *name, size_t nameLength) {
-  if (!opaque)
+uint64_t pllvmBuilderStructTypeNamed(void *Opaque, const uint64_t *Fields,
+                                     size_t Count, int Packed, const char *Name,
+                                     size_t NameLength) {
+  if (!Opaque)
     return InvalidHandle;
-  return static_cast<Builder *>(opaque)->structType(
-      llvm::ArrayRef<uint64_t>(fields, count), packed != 0,
-      llvm::StringRef(name ? name : "", nameLength));
+  return static_cast<Builder *>(Opaque)->structType(
+      llvm::ArrayRef<uint64_t>(Fields, Count), Packed != 0,
+      llvm::StringRef(Name ? Name : "", NameLength));
 }
 
-uint64_t pllvm_builder_function_type(void *opaque, uint64_t result,
-                                     const uint64_t *params, size_t count,
-                                     int varArg) {
-  if (!opaque)
+uint64_t pllvmBuilderFunctionType(void *Opaque, uint64_t Result,
+                                  const uint64_t *Params, size_t Count,
+                                  int VarArg) {
+  if (!Opaque)
     return InvalidHandle;
-  return static_cast<Builder *>(opaque)->functionType(
-      result, llvm::ArrayRef<uint64_t>(params, count), varArg != 0);
+  return static_cast<Builder *>(Opaque)->functionType(
+      Result, llvm::ArrayRef<uint64_t>(Params, Count), VarArg != 0);
 }
 
-uint64_t pllvm_builder_function(void *opaque, uint64_t type, const char *name,
-                                size_t nameLength, unsigned linkage) {
-  if (!opaque)
+uint64_t pllvmBuilderFunction(void *Opaque, uint64_t Type, const char *Name,
+                              size_t NameLength, unsigned Linkage) {
+  if (!Opaque)
     return InvalidHandle;
-  return static_cast<Builder *>(opaque)->function(
-      type, llvm::StringRef(name ? name : "", nameLength), linkage);
+  return static_cast<Builder *>(Opaque)->function(
+      Type, llvm::StringRef(Name ? Name : "", NameLength), Linkage);
 }
 
-uint64_t pllvm_builder_global(void *opaque, uint64_t type, const char *name,
-                              size_t nameLength, int isConstant) {
-  if (!opaque)
+uint64_t pllvmBuilderGlobal(void *Opaque, uint64_t Type, const char *Name,
+                            size_t NameLength, int IsConstant) {
+  if (!Opaque)
     return InvalidHandle;
-  return static_cast<Builder *>(opaque)->global(
-      type, llvm::StringRef(name ? name : "", nameLength), isConstant != 0);
+  return static_cast<Builder *>(Opaque)->global(
+      Type, llvm::StringRef(Name ? Name : "", NameLength), IsConstant != 0);
 }
 
-uint64_t pllvm_builder_block(void *opaque, uint64_t function, const char *name,
-                             size_t nameLength) {
-  if (!opaque)
+uint64_t pllvmBuilderBlock(void *Opaque, uint64_t Function, const char *Name,
+                           size_t NameLength) {
+  if (!Opaque)
     return InvalidHandle;
-  return static_cast<Builder *>(opaque)->block(
-      function, llvm::StringRef(name ? name : "", nameLength));
+  return static_cast<Builder *>(Opaque)->block(
+      Function, llvm::StringRef(Name ? Name : "", NameLength));
 }
 
-uint64_t pllvm_builder_param(void *opaque, uint64_t block, uint64_t type,
-                             const char *name, size_t nameLength) {
-  if (!opaque)
+uint64_t pllvmBuilderParam(void *Opaque, uint64_t Block, uint64_t Type,
+                           const char *Name, size_t NameLength) {
+  if (!Opaque)
     return InvalidHandle;
-  return static_cast<Builder *>(opaque)->parameter(
-      block, type, llvm::StringRef(name ? name : "", nameLength));
+  return static_cast<Builder *>(Opaque)->parameter(
+      Block, Type, llvm::StringRef(Name ? Name : "", NameLength));
 }
 
-uint64_t pllvm_builder_alias(void *opaque, uint64_t type, const char *name,
-                             size_t nameLength, uint64_t aliasee,
-                             unsigned linkage) {
-  return opaque ? static_cast<Builder *>(opaque)->alias(
-                      type, llvm::StringRef(name ? name : "", nameLength),
-                      aliasee, linkage)
+uint64_t pllvmBuilderAlias(void *Opaque, uint64_t Type, const char *Name,
+                           size_t NameLength, uint64_t Aliasee,
+                           unsigned Linkage) {
+  return Opaque ? static_cast<Builder *>(Opaque)->alias(
+                      Type, llvm::StringRef(Name ? Name : "", NameLength),
+                      Aliasee, Linkage)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_ifunc(void *opaque, uint64_t type, const char *name,
-                             size_t nameLength, uint64_t resolver,
-                             unsigned linkage) {
-  return opaque ? static_cast<Builder *>(opaque)->ifunc(
-                      type, llvm::StringRef(name ? name : "", nameLength),
-                      resolver, linkage)
+uint64_t pllvmBuilderIfunc(void *Opaque, uint64_t Type, const char *Name,
+                           size_t NameLength, uint64_t Resolver,
+                           unsigned Linkage) {
+  return Opaque ? static_cast<Builder *>(Opaque)->ifunc(
+                      Type, llvm::StringRef(Name ? Name : "", NameLength),
+                      Resolver, Linkage)
                 : InvalidHandle;
 }
 
-int pllvm_builder_set_function_linkage(void *opaque, uint64_t function,
-                                       unsigned linkage) {
-  return opaque && static_cast<Builder *>(opaque)->setFunctionLinkage(function,
-                                                                      linkage)
+int pllvmBuilderSetFunctionLinkage(void *Opaque, uint64_t Function,
+                                   unsigned Linkage) {
+  return Opaque && static_cast<Builder *>(Opaque)->setFunctionLinkage(Function,
+                                                                      Linkage)
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_function_visibility(void *opaque, uint64_t function,
-                                          unsigned visibility) {
-  return opaque && static_cast<Builder *>(opaque)->setFunctionVisibility(
-                       function, visibility)
+int pllvmBuilderSetFunctionVisibility(void *Opaque, uint64_t Function,
+                                      unsigned Visibility) {
+  return Opaque && static_cast<Builder *>(Opaque)->setFunctionVisibility(
+                       Function, Visibility)
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_function_calling_conv(void *opaque, uint64_t function,
-                                            unsigned convention) {
-  return opaque && static_cast<Builder *>(opaque)->setFunctionCallingConv(
-                       function, convention)
+int pllvmBuilderSetFunctionCallingConv(void *Opaque, uint64_t Function,
+                                       unsigned Convention) {
+  return Opaque && static_cast<Builder *>(Opaque)->setFunctionCallingConv(
+                       Function, Convention)
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_function_dso_local(void *opaque, uint64_t function,
-                                         int dsoLocal) {
-  return opaque && static_cast<Builder *>(opaque)->setFunctionDSOLocal(
-                       function, dsoLocal != 0)
+int pllvmBuilderSetFunctionDsoLocal(void *Opaque, uint64_t Function,
+                                    int DsoLocal) {
+  return Opaque && static_cast<Builder *>(Opaque)->setFunctionDSOLocal(
+                       Function, DsoLocal != 0)
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_function_unnamed_addr(void *opaque, uint64_t function,
-                                            unsigned kind) {
-  return opaque && static_cast<Builder *>(opaque)->setFunctionUnnamedAddr(
-                       function, kind)
+int pllvmBuilderSetFunctionUnnamedAddr(void *Opaque, uint64_t Function,
+                                       unsigned Kind) {
+  return Opaque && static_cast<Builder *>(Opaque)->setFunctionUnnamedAddr(
+                       Function, Kind)
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_function_section(void *opaque, uint64_t function,
-                                       const char *section,
-                                       size_t sectionLength) {
-  return opaque && static_cast<Builder *>(opaque)->setFunctionSection(
-                       function,
-                       llvm::StringRef(section ? section : "", sectionLength))
+int pllvmBuilderSetFunctionSection(void *Opaque, uint64_t Function,
+                                   const char *Section, size_t SectionLength) {
+  return Opaque && static_cast<Builder *>(Opaque)->setFunctionSection(
+                       Function,
+                       llvm::StringRef(Section ? Section : "", SectionLength))
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_function_comdat(void *opaque, uint64_t function,
-                                      const char *name, size_t nameLength) {
-  return opaque && static_cast<Builder *>(opaque)->setFunctionComdat(
-                       function, llvm::StringRef(name ? name : "", nameLength))
+int pllvmBuilderSetFunctionComdat(void *Opaque, uint64_t Function,
+                                  const char *Name, size_t NameLength) {
+  return Opaque && static_cast<Builder *>(Opaque)->setFunctionComdat(
+                       Function, llvm::StringRef(Name ? Name : "", NameLength))
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_global_linkage(void *opaque, uint64_t global,
-                                     unsigned linkage) {
-  return opaque && static_cast<Builder *>(opaque)->setGlobalLinkage(global,
-                                                                    linkage)
+int pllvmBuilderSetGlobalLinkage(void *Opaque, uint64_t Global,
+                                 unsigned Linkage) {
+  return Opaque && static_cast<Builder *>(Opaque)->setGlobalLinkage(Global,
+                                                                    Linkage)
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_global_visibility(void *opaque, uint64_t global,
-                                        unsigned visibility) {
-  return opaque && static_cast<Builder *>(opaque)->setGlobalVisibility(
-                       global, visibility)
+int pllvmBuilderSetGlobalVisibility(void *Opaque, uint64_t Global,
+                                    unsigned Visibility) {
+  return Opaque && static_cast<Builder *>(Opaque)->setGlobalVisibility(
+                       Global, Visibility)
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_global_thread_local(void *opaque, uint64_t global,
-                                          int threadLocal, unsigned model) {
-  return opaque && static_cast<Builder *>(opaque)->setGlobalThreadLocal(
-                       global, threadLocal != 0, model)
+int pllvmBuilderSetGlobalThreadLocal(void *Opaque, uint64_t Global,
+                                     int ThreadLocal, unsigned Model) {
+  return Opaque && static_cast<Builder *>(Opaque)->setGlobalThreadLocal(
+                       Global, ThreadLocal != 0, Model)
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_global_dso_local(void *opaque, uint64_t global,
-                                       int dsoLocal) {
-  return opaque && static_cast<Builder *>(opaque)->setGlobalDSOLocal(
-                       global, dsoLocal != 0)
+int pllvmBuilderSetGlobalDsoLocal(void *Opaque, uint64_t Global, int DsoLocal) {
+  return Opaque && static_cast<Builder *>(Opaque)->setGlobalDSOLocal(
+                       Global, DsoLocal != 0)
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_global_unnamed_addr(void *opaque, uint64_t global,
-                                          unsigned kind) {
-  return opaque && static_cast<Builder *>(opaque)->setGlobalUnnamedAddr(global,
-                                                                        kind)
+int pllvmBuilderSetGlobalUnnamedAddr(void *Opaque, uint64_t Global,
+                                     unsigned Kind) {
+  return Opaque && static_cast<Builder *>(Opaque)->setGlobalUnnamedAddr(Global,
+                                                                        Kind)
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_global_section(void *opaque, uint64_t global,
-                                     const char *section,
-                                     size_t sectionLength) {
-  return opaque && static_cast<Builder *>(opaque)->setGlobalSection(
-                       global,
-                       llvm::StringRef(section ? section : "", sectionLength))
+int pllvmBuilderSetGlobalSection(void *Opaque, uint64_t Global,
+                                 const char *Section, size_t SectionLength) {
+  return Opaque && static_cast<Builder *>(Opaque)->setGlobalSection(
+                       Global,
+                       llvm::StringRef(Section ? Section : "", SectionLength))
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_global_comdat(void *opaque, uint64_t global,
-                                    const char *name, size_t nameLength) {
-  return opaque && static_cast<Builder *>(opaque)->setGlobalComdat(
-                       global, llvm::StringRef(name ? name : "", nameLength))
+int pllvmBuilderSetGlobalComdat(void *Opaque, uint64_t Global, const char *Name,
+                                size_t NameLength) {
+  return Opaque && static_cast<Builder *>(Opaque)->setGlobalComdat(
+                       Global, llvm::StringRef(Name ? Name : "", NameLength))
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_global_alignment(void *opaque, uint64_t global,
-                                       uint64_t alignment) {
-  return opaque && static_cast<Builder *>(opaque)->setGlobalAlignment(global,
-                                                                      alignment)
+int pllvmBuilderSetGlobalAlignment(void *Opaque, uint64_t Global,
+                                   uint64_t Alignment) {
+  return Opaque && static_cast<Builder *>(Opaque)->setGlobalAlignment(Global,
+                                                                      Alignment)
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_global_externally_initialized(void *opaque,
-                                                    uint64_t global,
-                                                    int value) {
-  return opaque &&
-                 static_cast<Builder *>(opaque)->setGlobalExternallyInitialized(
-                     global, value != 0)
+int pllvmBuilderSetGlobalExternallyInitialized(void *Opaque, uint64_t Global,
+                                               int Value) {
+  return Opaque &&
+                 static_cast<Builder *>(Opaque)->setGlobalExternallyInitialized(
+                     Global, Value != 0)
              ? 1
              : 0;
 }
 
-int pllvm_builder_set_global_initializer(void *opaque, uint64_t global,
-                                         uint64_t value) {
-  return opaque && static_cast<Builder *>(opaque)->setGlobalInitializer(global,
-                                                                        value)
+int pllvmBuilderSetGlobalInitializer(void *Opaque, uint64_t Global,
+                                     uint64_t Value) {
+  return Opaque && static_cast<Builder *>(Opaque)->setGlobalInitializer(Global,
+                                                                        Value)
              ? 1
              : 0;
 }
 
-int pllvm_builder_add_return_attr(void *opaque, uint64_t function,
-                                  uint64_t attribute) {
-  return opaque && static_cast<Builder *>(opaque)->addReturnAttribute(function,
-                                                                      attribute)
+int pllvmBuilderAddReturnAttr(void *Opaque, uint64_t Function,
+                              uint64_t Attribute) {
+  return Opaque && static_cast<Builder *>(Opaque)->addReturnAttribute(Function,
+                                                                      Attribute)
              ? 1
              : 0;
 }
 
-int pllvm_builder_add_param_attr(void *opaque, uint64_t function,
-                                 unsigned index, uint64_t attribute) {
-  return opaque && static_cast<Builder *>(opaque)->addParameterAttribute(
-                       function, index, attribute)
+int pllvmBuilderAddParamAttr(void *Opaque, uint64_t Function, unsigned Index,
+                             uint64_t Attribute) {
+  return Opaque && static_cast<Builder *>(Opaque)->addParameterAttribute(
+                       Function, Index, Attribute)
              ? 1
              : 0;
 }
 
-int pllvm_builder_add_global_attr(void *opaque, uint64_t global,
-                                  uint64_t attribute) {
-  return opaque && static_cast<Builder *>(opaque)->addGlobalAttribute(global,
-                                                                      attribute)
+int pllvmBuilderAddGlobalAttr(void *Opaque, uint64_t Global,
+                              uint64_t Attribute) {
+  return Opaque && static_cast<Builder *>(Opaque)->addGlobalAttribute(Global,
+                                                                      Attribute)
              ? 1
              : 0;
 }
 
-uint64_t pllvm_builder_constant_float_bits(void *opaque, uint64_t type,
-                                           uint64_t bits, unsigned width) {
-  if (!opaque)
+uint64_t pllvmBuilderConstantFloatBits(void *Opaque, uint64_t Type,
+                                       uint64_t Bits, unsigned Width) {
+  if (!Opaque)
     return InvalidHandle;
-  return static_cast<Builder *>(opaque)->constantFloatBits(
-      type, llvm::APInt(width ? width : 64, bits));
+  return static_cast<Builder *>(Opaque)->constantFloatBits(
+      Type, llvm::APInt(Width ? Width : 64, Bits));
 }
 
-uint64_t pllvm_builder_constant_string(void *opaque, uint64_t type,
-                                       const char *value, size_t valueLength) {
-  return opaque ? static_cast<Builder *>(opaque)->constantString(
-                      type, llvm::StringRef(value ? value : "", valueLength))
+uint64_t pllvmBuilderConstantString(void *Opaque, uint64_t Type,
+                                    const char *Value, size_t ValueLength) {
+  return Opaque ? static_cast<Builder *>(Opaque)->constantString(
+                      Type, llvm::StringRef(Value ? Value : "", ValueLength))
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_constant_array(void *opaque, uint64_t type,
-                                      const uint64_t *elements, size_t count) {
-  return opaque ? static_cast<Builder *>(opaque)->constantArray(
-                      type, llvm::ArrayRef<uint64_t>(elements, count))
+uint64_t pllvmBuilderConstantArray(void *Opaque, uint64_t Type,
+                                   const uint64_t *Elements, size_t Count) {
+  return Opaque ? static_cast<Builder *>(Opaque)->constantArray(
+                      Type, llvm::ArrayRef<uint64_t>(Elements, Count))
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_constant_struct(void *opaque, uint64_t type,
-                                       const uint64_t *elements, size_t count) {
-  return opaque ? static_cast<Builder *>(opaque)->constantStruct(
-                      type, llvm::ArrayRef<uint64_t>(elements, count))
+uint64_t pllvmBuilderConstantStruct(void *Opaque, uint64_t Type,
+                                    const uint64_t *Elements, size_t Count) {
+  return Opaque ? static_cast<Builder *>(Opaque)->constantStruct(
+                      Type, llvm::ArrayRef<uint64_t>(Elements, Count))
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_constant_vector(void *opaque, uint64_t type,
-                                       const uint64_t *elements, size_t count) {
-  return opaque ? static_cast<Builder *>(opaque)->constantVector(
-                      type, llvm::ArrayRef<uint64_t>(elements, count))
+uint64_t pllvmBuilderConstantVector(void *Opaque, uint64_t Type,
+                                    const uint64_t *Elements, size_t Count) {
+  return Opaque ? static_cast<Builder *>(Opaque)->constantVector(
+                      Type, llvm::ArrayRef<uint64_t>(Elements, Count))
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_constant_inline_asm(void *opaque, uint64_t functionType,
-                                           const char *asmString,
-                                           size_t asmLength,
-                                           const char *constraints,
-                                           size_t constraintsLength,
-                                           int sideEffects) {
-  return opaque ? static_cast<Builder *>(opaque)->constantInlineAsm(
-                      functionType,
-                      llvm::StringRef(asmString ? asmString : "", asmLength),
-                      llvm::StringRef(constraints ? constraints : "",
-                                      constraintsLength),
-                      sideEffects != 0)
+uint64_t pllvmBuilderConstantInlineAsm(void *Opaque, uint64_t FunctionType,
+                                       const char *AsmString, size_t AsmLength,
+                                       const char *Constraints,
+                                       size_t ConstraintsLength,
+                                       int SideEffects) {
+  return Opaque ? static_cast<Builder *>(Opaque)->constantInlineAsm(
+                      FunctionType,
+                      llvm::StringRef(AsmString ? AsmString : "", AsmLength),
+                      llvm::StringRef(Constraints ? Constraints : "",
+                                      ConstraintsLength),
+                      SideEffects != 0)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_constant_block_address(void *opaque, uint64_t function,
-                                              uint64_t block) {
-  return opaque ? static_cast<Builder *>(opaque)->constantBlockAddress(function,
-                                                                       block)
+uint64_t pllvmBuilderConstantBlockAddress(void *Opaque, uint64_t Function,
+                                          uint64_t Block) {
+  return Opaque ? static_cast<Builder *>(Opaque)->constantBlockAddress(Function,
+                                                                       Block)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_constant_expr(void *opaque, unsigned opcode,
-                                     uint64_t type, const uint64_t *operands,
-                                     size_t count, unsigned predicate) {
-  return opaque ? static_cast<Builder *>(opaque)->constantExpr(
-                      opcode, type, llvm::ArrayRef<uint64_t>(operands, count),
-                      predicate)
+uint64_t pllvmBuilderConstantExpr(void *Opaque, unsigned Opcode, uint64_t Type,
+                                  const uint64_t *Operands, size_t Count,
+                                  unsigned Predicate) {
+  return Opaque ? static_cast<Builder *>(Opaque)->constantExpr(
+                      Opcode, Type, llvm::ArrayRef<uint64_t>(Operands, Count),
+                      Predicate)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_metadata_distinct_node(void *opaque,
-                                              const uint64_t *operands,
-                                              size_t count) {
-  return opaque ? static_cast<Builder *>(opaque)->metadataDistinctNode(
-                      llvm::ArrayRef<uint64_t>(operands, count))
+uint64_t pllvmBuilderMetadataDistinctNode(void *Opaque,
+                                          const uint64_t *Operands,
+                                          size_t Count) {
+  return Opaque ? static_cast<Builder *>(Opaque)->metadataDistinctNode(
+                      llvm::ArrayRef<uint64_t>(Operands, Count))
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_metadata_float(void *opaque, double value) {
-  return opaque ? static_cast<Builder *>(opaque)->metadataFloat(value)
+uint64_t pllvmBuilderMetadataFloat(void *Opaque, double Value) {
+  return Opaque ? static_cast<Builder *>(Opaque)->metadataFloat(Value)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_metadata_null(void *opaque) {
-  return opaque ? static_cast<Builder *>(opaque)->metadataNull()
+uint64_t pllvmBuilderMetadataNull(void *Opaque) {
+  return Opaque ? static_cast<Builder *>(Opaque)->metadataNull()
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_metadata_global(void *opaque, uint64_t value) {
-  return opaque ? static_cast<Builder *>(opaque)->metadataGlobal(value)
+uint64_t pllvmBuilderMetadataGlobal(void *Opaque, uint64_t Value) {
+  return Opaque ? static_cast<Builder *>(Opaque)->metadataGlobal(Value)
                 : InvalidHandle;
 }
 
-int pllvm_builder_attach_value_metadata(void *opaque, uint64_t value,
-                                        const char *kind, size_t kindLength,
-                                        uint64_t metadata) {
-  return opaque && static_cast<Builder *>(opaque)->attachValueMetadata(
-                       value, llvm::StringRef(kind ? kind : "", kindLength),
-                       metadata)
+int pllvmBuilderAttachValueMetadata(void *Opaque, uint64_t Value,
+                                    const char *Kind, size_t KindLength,
+                                    uint64_t Metadata) {
+  return Opaque && static_cast<Builder *>(Opaque)->attachValueMetadata(
+                       Value, llvm::StringRef(Kind ? Kind : "", KindLength),
+                       Metadata)
              ? 1
              : 0;
 }
 
-uint64_t pllvm_builder_global_in_address_space(void *opaque, uint64_t type,
-                                               const char *name,
-                                               size_t nameLength,
-                                               int isConstant,
-                                               unsigned addressSpace) {
-  return opaque ? static_cast<Builder *>(opaque)->globalInAddressSpace(
-                      type, llvm::StringRef(name ? name : "", nameLength),
-                      isConstant != 0, addressSpace)
+uint64_t pllvmBuilderGlobalInAddressSpace(void *Opaque, uint64_t Type,
+                                          const char *Name, size_t NameLength,
+                                          int IsConstant,
+                                          unsigned AddressSpace) {
+  return Opaque ? static_cast<Builder *>(Opaque)->globalInAddressSpace(
+                      Type, llvm::StringRef(Name ? Name : "", NameLength),
+                      IsConstant != 0, AddressSpace)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_constant_float(void *opaque, uint64_t type,
-                                      double value) {
-  return opaque ? static_cast<Builder *>(opaque)->constantFloat(type, value)
+uint64_t pllvmBuilderConstantFloat(void *Opaque, uint64_t Type, double Value) {
+  return Opaque ? static_cast<Builder *>(Opaque)->constantFloat(Type, Value)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_constant_int(void *opaque, uint64_t type,
-                                    uint64_t value) {
-  return opaque ? static_cast<Builder *>(opaque)->constantInteger(type, value)
+uint64_t pllvmBuilderConstantInt(void *Opaque, uint64_t Type, uint64_t Value) {
+  return Opaque ? static_cast<Builder *>(Opaque)->constantInteger(Type, Value)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_instruction(void *opaque, unsigned opcode,
-                                   uint64_t block, const uint64_t *operands,
-                                   size_t count, uint64_t type) {
-  if (!opaque)
+uint64_t pllvmBuilderInstruction(void *Opaque, unsigned Opcode, uint64_t Block,
+                                 const uint64_t *Operands, size_t Count,
+                                 uint64_t Type) {
+  if (!Opaque)
     return InvalidHandle;
-  return static_cast<Builder *>(opaque)->instruction(
-      opcode, block, llvm::ArrayRef<uint64_t>(operands, count), type);
+  return static_cast<Builder *>(Opaque)->instruction(
+      Opcode, Block, llvm::ArrayRef<uint64_t>(Operands, Count), Type);
 }
 
-uint64_t pllvm_builder_attribute_string(void *opaque, const char *name,
-                                        size_t nameLength, const char *value,
-                                        size_t valueLength) {
-  return opaque ? static_cast<Builder *>(opaque)->attributeString(
-                      llvm::StringRef(name ? name : "", nameLength),
-                      llvm::StringRef(value ? value : "", valueLength))
+uint64_t pllvmBuilderAttributeString(void *Opaque, const char *Name,
+                                     size_t NameLength, const char *Value,
+                                     size_t ValueLength) {
+  return Opaque ? static_cast<Builder *>(Opaque)->attributeString(
+                      llvm::StringRef(Name ? Name : "", NameLength),
+                      llvm::StringRef(Value ? Value : "", ValueLength))
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_attribute_int(void *opaque, const char *name,
-                                     size_t nameLength, uint64_t value) {
-  return opaque ? static_cast<Builder *>(opaque)->attributeInteger(
-                      llvm::StringRef(name ? name : "", nameLength), value)
+uint64_t pllvmBuilderAttributeInt(void *Opaque, const char *Name,
+                                  size_t NameLength, uint64_t Value) {
+  return Opaque ? static_cast<Builder *>(Opaque)->attributeInteger(
+                      llvm::StringRef(Name ? Name : "", NameLength), Value)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_attribute_type(void *opaque, const char *name,
-                                      size_t nameLength, uint64_t type) {
-  return opaque ? static_cast<Builder *>(opaque)->attributeType(
-                      llvm::StringRef(name ? name : "", nameLength), type)
+uint64_t pllvmBuilderAttributeType(void *Opaque, const char *Name,
+                                   size_t NameLength, uint64_t Type) {
+  return Opaque ? static_cast<Builder *>(Opaque)->attributeType(
+                      llvm::StringRef(Name ? Name : "", NameLength), Type)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_metadata_node(void *opaque, const uint64_t *operands,
-                                     size_t count) {
-  return opaque ? static_cast<Builder *>(opaque)->metadataNode(
-                      llvm::ArrayRef<uint64_t>(operands, count))
+uint64_t pllvmBuilderMetadataNode(void *Opaque, const uint64_t *Operands,
+                                  size_t Count) {
+  return Opaque ? static_cast<Builder *>(Opaque)->metadataNode(
+                      llvm::ArrayRef<uint64_t>(Operands, Count))
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_attach_metadata(void *opaque, uint64_t instruction,
-                                       const char *kind, size_t kindLength,
-                                       uint64_t metadata) {
-  return opaque && static_cast<Builder *>(opaque)->attachMetadata(
-                       instruction,
-                       llvm::StringRef(kind ? kind : "", kindLength), metadata)
+uint64_t pllvmBuilderAttachMetadata(void *Opaque, uint64_t Instruction,
+                                    const char *Kind, size_t KindLength,
+                                    uint64_t Metadata) {
+  return Opaque && static_cast<Builder *>(Opaque)->attachMetadata(
+                       Instruction,
+                       llvm::StringRef(Kind ? Kind : "", KindLength), Metadata)
              ? 1
              : 0;
 }
 
-uint64_t pllvm_builder_named_metadata(void *opaque, const char *name,
-                                      size_t nameLength,
-                                      const uint64_t *operands, size_t count) {
-  return opaque ? static_cast<Builder *>(opaque)->namedMetadata(
-                      llvm::StringRef(name ? name : "", nameLength),
-                      llvm::ArrayRef<uint64_t>(operands, count))
+uint64_t pllvmBuilderNamedMetadata(void *Opaque, const char *Name,
+                                   size_t NameLength, const uint64_t *Operands,
+                                   size_t Count) {
+  return Opaque ? static_cast<Builder *>(Opaque)->namedMetadata(
+                      llvm::StringRef(Name ? Name : "", NameLength),
+                      llvm::ArrayRef<uint64_t>(Operands, Count))
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_di_file(void *opaque, const char *filename,
-                               size_t filenameLength, const char *directory,
-                               size_t directoryLength) {
-  return opaque
-             ? static_cast<Builder *>(opaque)->diFile(
-                   llvm::StringRef(filename ? filename : "", filenameLength),
-                   llvm::StringRef(directory ? directory : "", directoryLength))
+uint64_t pllvmBuilderDiFile(void *Opaque, const char *Filename,
+                            size_t FilenameLength, const char *Directory,
+                            size_t DirectoryLength) {
+  return Opaque
+             ? static_cast<Builder *>(Opaque)->diFile(
+                   llvm::StringRef(Filename ? Filename : "", FilenameLength),
+                   llvm::StringRef(Directory ? Directory : "", DirectoryLength))
              : InvalidHandle;
 }
 
-uint64_t pllvm_builder_di_compile_unit(
-    void *opaque, uint64_t file, const char *producer, size_t producerLength,
-    unsigned language, int isOptimized, const char *flags, size_t flagsLength,
-    unsigned runtimeVersion, unsigned emissionKind) {
-  return opaque ? static_cast<Builder *>(opaque)->diCompileUnit(
-                      file,
-                      llvm::StringRef(producer ? producer : "", producerLength),
-                      language, isOptimized != 0,
-                      llvm::StringRef(flags ? flags : "", flagsLength),
-                      runtimeVersion, emissionKind)
+uint64_t pllvmBuilderDiCompileUnit(void *Opaque, uint64_t File,
+                                   const char *Producer, size_t ProducerLength,
+                                   unsigned Language, int IsOptimized,
+                                   const char *Flags, size_t FlagsLength,
+                                   unsigned RuntimeVersion,
+                                   unsigned EmissionKind) {
+  return Opaque ? static_cast<Builder *>(Opaque)->diCompileUnit(
+                      File,
+                      llvm::StringRef(Producer ? Producer : "", ProducerLength),
+                      Language, IsOptimized != 0,
+                      llvm::StringRef(Flags ? Flags : "", FlagsLength),
+                      RuntimeVersion, EmissionKind)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_di_basic_type(void *opaque, const char *name,
-                                     size_t nameLength, uint64_t sizeInBits,
-                                     unsigned encoding, unsigned flags) {
-  return opaque ? static_cast<Builder *>(opaque)->diBasicType(
-                      llvm::StringRef(name ? name : "", nameLength), sizeInBits,
-                      encoding, flags)
+uint64_t pllvmBuilderDiBasicType(void *Opaque, const char *Name,
+                                 size_t NameLength, uint64_t SizeInBits,
+                                 unsigned Encoding, unsigned Flags) {
+  return Opaque ? static_cast<Builder *>(Opaque)->diBasicType(
+                      llvm::StringRef(Name ? Name : "", NameLength), SizeInBits,
+                      Encoding, Flags)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_di_subroutine_type(void *opaque, const uint64_t *types,
-                                          size_t count, unsigned flags) {
-  return opaque ? static_cast<Builder *>(opaque)->diSubroutineType(
-                      llvm::ArrayRef<uint64_t>(types, count), flags)
+uint64_t pllvmBuilderDiSubroutineType(void *Opaque, const uint64_t *Types,
+                                      size_t Count, unsigned Flags) {
+  return Opaque ? static_cast<Builder *>(Opaque)->diSubroutineType(
+                      llvm::ArrayRef<uint64_t>(Types, Count), Flags)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_di_composite_type(void *opaque, unsigned kind,
-                                         uint64_t scope, const char *name,
-                                         size_t nameLength, uint64_t file,
-                                         unsigned line, uint64_t sizeInBits,
-                                         unsigned alignInBits, unsigned flags,
-                                         const uint64_t *elements,
-                                         size_t count) {
-  return opaque ? static_cast<Builder *>(opaque)->diCompositeType(
-                      static_cast<DICompositeTypeKind>(kind), scope,
-                      llvm::StringRef(name ? name : "", nameLength), file, line,
-                      sizeInBits, alignInBits, flags,
-                      llvm::ArrayRef<uint64_t>(elements, count))
+uint64_t pllvmBuilderDiCompositeType(void *Opaque, unsigned Kind,
+                                     uint64_t Scope, const char *Name,
+                                     size_t NameLength, uint64_t File,
+                                     unsigned Line, uint64_t SizeInBits,
+                                     unsigned AlignInBits, unsigned Flags,
+                                     const uint64_t *Elements, size_t Count) {
+  return Opaque ? static_cast<Builder *>(Opaque)->diCompositeType(
+                      static_cast<DICompositeTypeKind>(Kind), Scope,
+                      llvm::StringRef(Name ? Name : "", NameLength), File, Line,
+                      SizeInBits, AlignInBits, Flags,
+                      llvm::ArrayRef<uint64_t>(Elements, Count))
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_di_member_type(void *opaque, uint64_t scope,
-                                      const char *name, size_t nameLength,
-                                      uint64_t file, unsigned line,
-                                      uint64_t sizeInBits, unsigned alignInBits,
-                                      uint64_t offsetInBits, unsigned flags,
-                                      uint64_t type) {
-  return opaque
-             ? static_cast<Builder *>(opaque)->diMemberType(
-                   scope, llvm::StringRef(name ? name : "", nameLength), file,
-                   line, sizeInBits, alignInBits, offsetInBits, flags, type)
+uint64_t pllvmBuilderDiMemberType(void *Opaque, uint64_t Scope,
+                                  const char *Name, size_t NameLength,
+                                  uint64_t File, unsigned Line,
+                                  uint64_t SizeInBits, unsigned AlignInBits,
+                                  uint64_t OffsetInBits, unsigned Flags,
+                                  uint64_t Type) {
+  return Opaque
+             ? static_cast<Builder *>(Opaque)->diMemberType(
+                   Scope, llvm::StringRef(Name ? Name : "", NameLength), File,
+                   Line, SizeInBits, AlignInBits, OffsetInBits, Flags, Type)
              : InvalidHandle;
 }
 
-uint64_t pllvm_builder_di_derived_type(void *opaque, unsigned kind,
-                                       uint64_t base, const char *name,
-                                       size_t nameLength, uint64_t file,
-                                       unsigned line, uint64_t sizeInBits,
-                                       unsigned alignInBits, unsigned flags,
-                                       uint64_t scope) {
-  return opaque ? static_cast<Builder *>(opaque)->diDerivedType(
-                      static_cast<DIDerivedTypeKind>(kind), base,
-                      llvm::StringRef(name ? name : "", nameLength), file, line,
-                      sizeInBits, alignInBits, flags, scope)
+uint64_t pllvmBuilderDiDerivedType(void *Opaque, unsigned Kind, uint64_t Base,
+                                   const char *Name, size_t NameLength,
+                                   uint64_t File, unsigned Line,
+                                   uint64_t SizeInBits, unsigned AlignInBits,
+                                   unsigned Flags, uint64_t Scope) {
+  return Opaque ? static_cast<Builder *>(Opaque)->diDerivedType(
+                      static_cast<DIDerivedTypeKind>(Kind), Base,
+                      llvm::StringRef(Name ? Name : "", NameLength), File, Line,
+                      SizeInBits, AlignInBits, Flags, Scope)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_di_subprogram(
-    void *opaque, uint64_t scope, const char *name, size_t nameLength,
-    const char *linkageName, size_t linkageLength, uint64_t file, unsigned line,
-    uint64_t type, unsigned scopeLine, unsigned flags, unsigned spFlags) {
-  return opaque ? static_cast<Builder *>(opaque)->diSubprogram(
-                      scope, llvm::StringRef(name ? name : "", nameLength),
-                      llvm::StringRef(linkageName ? linkageName : "",
-                                      linkageLength),
-                      file, line, type, scopeLine, flags, spFlags)
+uint64_t pllvmBuilderDiSubprogram(void *Opaque, uint64_t Scope,
+                                  const char *Name, size_t NameLength,
+                                  const char *LinkageName, size_t LinkageLength,
+                                  uint64_t File, unsigned Line, uint64_t Type,
+                                  unsigned ScopeLine, unsigned Flags,
+                                  unsigned SpFlags) {
+  return Opaque ? static_cast<Builder *>(Opaque)->diSubprogram(
+                      Scope, llvm::StringRef(Name ? Name : "", NameLength),
+                      llvm::StringRef(LinkageName ? LinkageName : "",
+                                      LinkageLength),
+                      File, Line, Type, ScopeLine, Flags, SpFlags)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_di_location(void *opaque, unsigned line, unsigned column,
-                                   uint64_t scope, uint64_t inlinedAt) {
-  return opaque ? static_cast<Builder *>(opaque)->diLocation(line, column,
-                                                             scope, inlinedAt)
+uint64_t pllvmBuilderDiLocation(void *Opaque, unsigned Line, unsigned Column,
+                                uint64_t Scope, uint64_t InlinedAt) {
+  return Opaque ? static_cast<Builder *>(Opaque)->diLocation(Line, Column,
+                                                             Scope, InlinedAt)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_di_lexical_block(void *opaque, uint64_t scope,
-                                        uint64_t file, unsigned line,
-                                        unsigned column) {
-  return opaque ? static_cast<Builder *>(opaque)->diLexicalBlock(scope, file,
-                                                                 line, column)
+uint64_t pllvmBuilderDiLexicalBlock(void *Opaque, uint64_t Scope, uint64_t File,
+                                    unsigned Line, unsigned Column) {
+  return Opaque ? static_cast<Builder *>(Opaque)->diLexicalBlock(Scope, File,
+                                                                 Line, Column)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_di_local_variable(void *opaque, uint64_t scope,
-                                         const char *name, size_t nameLength,
-                                         uint64_t file, unsigned line,
-                                         uint64_t type, unsigned argNumber,
-                                         unsigned flags) {
-  return opaque ? static_cast<Builder *>(opaque)->diLocalVariable(
-                      scope, llvm::StringRef(name ? name : "", nameLength),
-                      file, line, type, argNumber, flags)
+uint64_t pllvmBuilderDiLocalVariable(void *Opaque, uint64_t Scope,
+                                     const char *Name, size_t NameLength,
+                                     uint64_t File, unsigned Line,
+                                     uint64_t Type, unsigned ArgNumber,
+                                     unsigned Flags) {
+  return Opaque ? static_cast<Builder *>(Opaque)->diLocalVariable(
+                      Scope, llvm::StringRef(Name ? Name : "", NameLength),
+                      File, Line, Type, ArgNumber, Flags)
                 : InvalidHandle;
 }
 
-int pllvm_builder_attach_debug_location(void *opaque, uint64_t instruction,
-                                        uint64_t location) {
-  return opaque && static_cast<Builder *>(opaque)->attachDebugLocation(
-                       instruction, location)
+int pllvmBuilderAttachDebugLocation(void *Opaque, uint64_t Instruction,
+                                    uint64_t Location) {
+  return Opaque && static_cast<Builder *>(Opaque)->attachDebugLocation(
+                       Instruction, Location)
              ? 1
              : 0;
 }
 
-int pllvm_builder_attach_subprogram(void *opaque, uint64_t function,
-                                    uint64_t subprogram) {
-  return opaque && static_cast<Builder *>(opaque)->attachSubprogram(function,
-                                                                    subprogram)
+int pllvmBuilderAttachSubprogram(void *Opaque, uint64_t Function,
+                                 uint64_t Subprogram) {
+  return Opaque && static_cast<Builder *>(Opaque)->attachSubprogram(Function,
+                                                                    Subprogram)
              ? 1
              : 0;
 }
 
-int pllvm_builder_finalize_debug_info(void *opaque) {
-  return opaque && static_cast<Builder *>(opaque)->finalizeDebugInfo() ? 1 : 0;
+int pllvmBuilderFinalizeDebugInfo(void *Opaque) {
+  return Opaque && static_cast<Builder *>(Opaque)->finalizeDebugInfo() ? 1 : 0;
 }
 
-uint64_t pllvm_builder_metadata_kind(void *opaque, uint64_t metadata,
-                                     char *buffer, size_t capacity) {
-  if (!opaque)
+uint64_t pllvmBuilderMetadataKind(void *Opaque, uint64_t Metadata, char *Buffer,
+                                  size_t Capacity) {
+  if (!Opaque)
     return 0;
-  llvm::StringRef kind = static_cast<Builder *>(opaque)->metadataKind(metadata);
-  if (buffer && capacity)
-    std::memcpy(buffer, kind.data(), std::min(kind.size(), capacity - 1));
-  if (buffer && capacity)
-    buffer[std::min(kind.size(), capacity - 1)] = '\0';
-  return kind.size();
+  llvm::StringRef Kind = static_cast<Builder *>(Opaque)->metadataKind(Metadata);
+  if (Buffer && Capacity)
+    std::memcpy(Buffer, Kind.data(), std::min(Kind.size(), Capacity - 1));
+  if (Buffer && Capacity)
+    Buffer[std::min(Kind.size(), Capacity - 1)] = '\0';
+  return Kind.size();
 }
 
-uint64_t pllvm_builder_metadata_operand_count(void *opaque, uint64_t metadata) {
-  return opaque ? static_cast<Builder *>(opaque)->metadataOperandCount(metadata)
+uint64_t pllvmBuilderMetadataOperandCount(void *Opaque, uint64_t Metadata) {
+  return Opaque ? static_cast<Builder *>(Opaque)->metadataOperandCount(Metadata)
                 : 0;
 }
 
-uint64_t pllvm_builder_metadata_operand(void *opaque, uint64_t metadata,
-                                        unsigned index) {
-  return opaque
-             ? static_cast<Builder *>(opaque)->metadataOperand(metadata, index)
+uint64_t pllvmBuilderMetadataOperand(void *Opaque, uint64_t Metadata,
+                                     unsigned Index) {
+  return Opaque
+             ? static_cast<Builder *>(Opaque)->metadataOperand(Metadata, Index)
              : InvalidHandle;
 }
 
-uint64_t pllvm_builder_metadata_string_value(void *opaque, uint64_t metadata,
-                                             char *buffer, size_t capacity) {
-  if (!opaque)
+uint64_t pllvmBuilderMetadataStringValue(void *Opaque, uint64_t Metadata,
+                                         char *Buffer, size_t Capacity) {
+  if (!Opaque)
     return 0;
-  llvm::StringRef value =
-      static_cast<Builder *>(opaque)->metadataStringValue(metadata);
-  if (buffer && capacity)
-    std::memcpy(buffer, value.data(), std::min(value.size(), capacity - 1));
-  if (buffer && capacity)
-    buffer[std::min(value.size(), capacity - 1)] = '\0';
-  return value.size();
+  llvm::StringRef Value =
+      static_cast<Builder *>(Opaque)->metadataStringValue(Metadata);
+  if (Buffer && Capacity)
+    std::memcpy(Buffer, Value.data(), std::min(Value.size(), Capacity - 1));
+  if (Buffer && Capacity)
+    Buffer[std::min(Value.size(), Capacity - 1)] = '\0';
+  return Value.size();
 }
 
-uint64_t pllvm_builder_metadata_int_value(void *opaque, uint64_t metadata) {
-  return opaque ? static_cast<Builder *>(opaque)->metadataIntegerValue(metadata)
+uint64_t pllvmBuilderMetadataIntValue(void *Opaque, uint64_t Metadata) {
+  return Opaque ? static_cast<Builder *>(Opaque)->metadataIntegerValue(Metadata)
                 : 0;
 }
 
-uint64_t pllvm_builder_instruction_metadata(void *opaque, uint64_t instruction,
-                                            const char *kind,
-                                            size_t kindLength) {
-  return opaque
-             ? static_cast<Builder *>(opaque)->instructionMetadata(
-                   instruction, llvm::StringRef(kind ? kind : "", kindLength))
+uint64_t pllvmBuilderInstructionMetadata(void *Opaque, uint64_t Instruction,
+                                         const char *Kind, size_t KindLength) {
+  return Opaque
+             ? static_cast<Builder *>(Opaque)->instructionMetadata(
+                   Instruction, llvm::StringRef(Kind ? Kind : "", KindLength))
              : InvalidHandle;
 }
 
-uint64_t pllvm_builder_ret(void *opaque, uint64_t block, uint64_t value) {
-  return opaque ? static_cast<Builder *>(opaque)->ret(block, value)
+uint64_t pllvmBuilderRet(void *Opaque, uint64_t Block, uint64_t Value) {
+  return Opaque ? static_cast<Builder *>(Opaque)->ret(Block, Value)
                 : InvalidHandle;
 }
 
-int pllvm_builder_verify(void *opaque) {
-  if (!opaque)
+int pllvmBuilderVerify(void *Opaque) {
+  if (!Opaque)
     return 0;
-  std::string error;
-  bool valid = static_cast<Builder *>(opaque)->verify(error);
-  if (!valid)
-    static_cast<Builder *>(opaque)->setError(error);
-  return valid ? 1 : 0;
+  std::string Error;
+  bool Valid = static_cast<Builder *>(Opaque)->verify(Error);
+  if (!Valid)
+    static_cast<Builder *>(Opaque)->setError(Error);
+  return Valid ? 1 : 0;
 }
 
-uint64_t pllvm_builder_attribute_enum(void *opaque, const char *name,
-                                      size_t nameLength) {
-  return opaque ? static_cast<Builder *>(opaque)->attributeEnum(
-                      llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmBuilderAttributeEnum(void *Opaque, const char *Name,
+                                   size_t NameLength) {
+  return Opaque ? static_cast<Builder *>(Opaque)->attributeEnum(
+                      llvm::StringRef(Name ? Name : "", NameLength))
                 : InvalidHandle;
 }
 
-int pllvm_builder_add_function_attr(void *opaque, uint64_t function,
-                                    uint64_t attribute) {
-  return opaque && static_cast<Builder *>(opaque)->addFunctionAttribute(
-                       function, attribute)
+int pllvmBuilderAddFunctionAttr(void *Opaque, uint64_t Function,
+                                uint64_t Attribute) {
+  return Opaque && static_cast<Builder *>(Opaque)->addFunctionAttribute(
+                       Function, Attribute)
              ? 1
              : 0;
 }
 
-uint64_t pllvm_builder_metadata_int(void *opaque, uint32_t value) {
-  return opaque ? static_cast<Builder *>(opaque)->metadataInteger(value)
+uint64_t pllvmBuilderMetadataInt(void *Opaque, uint32_t Value) {
+  return Opaque ? static_cast<Builder *>(Opaque)->metadataInteger(Value)
                 : InvalidHandle;
 }
 
-uint64_t pllvm_builder_metadata_string(void *opaque, const char *text,
-                                       size_t textLength) {
-  return opaque ? static_cast<Builder *>(opaque)->metadataString(
-                      llvm::StringRef(text ? text : "", textLength))
+uint64_t pllvmBuilderMetadataString(void *Opaque, const char *Text,
+                                    size_t TextLength) {
+  return Opaque ? static_cast<Builder *>(Opaque)->metadataString(
+                      llvm::StringRef(Text ? Text : "", TextLength))
                 : InvalidHandle;
 }
 
-int pllvm_builder_add_module_flag(void *opaque, uint64_t metadata,
-                                  const char *name, size_t nameLength,
-                                  unsigned behavior) {
-  return opaque && static_cast<Builder *>(opaque)->addModuleFlag(
-                       metadata, llvm::StringRef(name ? name : "", nameLength),
-                       behavior)
+int pllvmBuilderAddModuleFlag(void *Opaque, uint64_t Metadata, const char *Name,
+                              size_t NameLength, unsigned Behavior) {
+  return Opaque && static_cast<Builder *>(Opaque)->addModuleFlag(
+                       Metadata, llvm::StringRef(Name ? Name : "", NameLength),
+                       Behavior)
              ? 1
              : 0;
 }
 
-uint64_t pllvm_builder_function_name(void *opaque, uint64_t function,
-                                     char *buffer, size_t capacity) {
-  if (!opaque)
+uint64_t pllvmBuilderFunctionName(void *Opaque, uint64_t Function, char *Buffer,
+                                  size_t Capacity) {
+  if (!Opaque)
     return 0;
-  llvm::StringRef name = static_cast<Builder *>(opaque)->functionName(function);
-  if (buffer && capacity)
-    std::memcpy(buffer, name.data(), std::min(name.size(), capacity - 1));
-  if (buffer && capacity)
-    buffer[std::min(name.size(), capacity - 1)] = '\0';
-  return name.size();
+  llvm::StringRef Name = static_cast<Builder *>(Opaque)->functionName(Function);
+  if (Buffer && Capacity)
+    std::memcpy(Buffer, Name.data(), std::min(Name.size(), Capacity - 1));
+  if (Buffer && Capacity)
+    Buffer[std::min(Name.size(), Capacity - 1)] = '\0';
+  return Name.size();
 }
 
 // JIT-facing functions use the current builder. The JIT registers aliases with
 // dots as well, matching the documented @pllvm.* spelling.
-uint64_t pllvm_current_module() {
-  Builder *builder = Builder::getCurrent();
-  return builder ? builder->module() : InvalidHandle;
+uint64_t pllvmCurrentModule() {
+  Builder *Builder = Builder::getCurrent();
+  return Builder ? Builder->module() : InvalidHandle;
 }
 
-uint64_t pllvm_integer_type(unsigned bits) {
-  Builder *builder = Builder::getCurrent();
-  return builder ? builder->integerType(bits) : InvalidHandle;
+uint64_t pllvmIntegerType(unsigned Bits) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder ? Builder->integerType(Bits) : InvalidHandle;
 }
 
-uint64_t pllvm_function_type(uint64_t result, const uint64_t *params,
-                             size_t count, int varArg) {
-  Builder *builder = Builder::getCurrent();
-  return builder
-             ? builder->functionType(
-                   result, llvm::ArrayRef<uint64_t>(params, count), varArg != 0)
+uint64_t pllvmFunctionType(uint64_t Result, const uint64_t *Params,
+                           size_t Count, int VarArg) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder
+             ? Builder->functionType(
+                   Result, llvm::ArrayRef<uint64_t>(Params, Count), VarArg != 0)
              : InvalidHandle;
 }
 
-uint64_t pllvm_function(uint64_t type, const char *name, size_t nameLength) {
-  Builder *builder = Builder::getCurrent();
-  return builder ? builder->function(
-                       type, llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmFunction(uint64_t Type, const char *Name, size_t NameLength) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder ? Builder->function(
+                       Type, llvm::StringRef(Name ? Name : "", NameLength))
                  : InvalidHandle;
 }
 
-uint64_t pllvm_global(uint64_t type, const char *name, size_t nameLength,
-                      int isConstant) {
-  Builder *builder = Builder::getCurrent();
-  return builder
-             ? builder->global(type,
-                               llvm::StringRef(name ? name : "", nameLength),
-                               isConstant != 0)
+uint64_t pllvmGlobal(uint64_t Type, const char *Name, size_t NameLength,
+                     int IsConstant) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder
+             ? Builder->global(Type,
+                               llvm::StringRef(Name ? Name : "", NameLength),
+                               IsConstant != 0)
              : InvalidHandle;
 }
 
-uint64_t pllvm_block(uint64_t function, const char *name, size_t nameLength) {
-  Builder *builder = Builder::getCurrent();
-  return builder ? builder->block(function,
-                                  llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmBlock(uint64_t Function, const char *Name, size_t NameLength) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder ? Builder->block(Function,
+                                  llvm::StringRef(Name ? Name : "", NameLength))
                  : InvalidHandle;
 }
 
-uint64_t pllvm_param(uint64_t block, uint64_t type, const char *name,
-                     size_t nameLength) {
-  Builder *builder = Builder::getCurrent();
-  return builder
-             ? builder->parameter(block, type,
-                                  llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmParam(uint64_t Block, uint64_t Type, const char *Name,
+                    size_t NameLength) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder
+             ? Builder->parameter(Block, Type,
+                                  llvm::StringRef(Name ? Name : "", NameLength))
              : InvalidHandle;
 }
 
-uint64_t pllvm_add(uint64_t block, uint64_t lhs, uint64_t rhs, const char *name,
-                   size_t nameLength) {
-  Builder *builder = Builder::getCurrent();
-  return builder ? builder->add(block, lhs, rhs,
-                                llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmAdd(uint64_t Block, uint64_t Lhs, uint64_t Rhs, const char *Name,
+                  size_t NameLength) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder ? Builder->add(Block, Lhs, Rhs,
+                                llvm::StringRef(Name ? Name : "", NameLength))
                  : InvalidHandle;
 }
 
-uint64_t pllvm_sub(uint64_t block, uint64_t lhs, uint64_t rhs, const char *name,
-                   size_t nameLength) {
-  Builder *builder = Builder::getCurrent();
-  return builder ? builder->sub(block, lhs, rhs,
-                                llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmSub(uint64_t Block, uint64_t Lhs, uint64_t Rhs, const char *Name,
+                  size_t NameLength) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder ? Builder->sub(Block, Lhs, Rhs,
+                                llvm::StringRef(Name ? Name : "", NameLength))
                  : InvalidHandle;
 }
 
-uint64_t pllvm_mul(uint64_t block, uint64_t lhs, uint64_t rhs, const char *name,
-                   size_t nameLength) {
-  Builder *builder = Builder::getCurrent();
-  return builder ? builder->mul(block, lhs, rhs,
-                                llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmMul(uint64_t Block, uint64_t Lhs, uint64_t Rhs, const char *Name,
+                  size_t NameLength) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder ? Builder->mul(Block, Lhs, Rhs,
+                                llvm::StringRef(Name ? Name : "", NameLength))
                  : InvalidHandle;
 }
 
-uint64_t pllvm_attribute(const char *name, size_t nameLength) {
-  Builder *builder = Builder::getCurrent();
-  return builder ? builder->attributeEnum(
-                       llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmAttribute(const char *Name, size_t NameLength) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder ? Builder->attributeEnum(
+                       llvm::StringRef(Name ? Name : "", NameLength))
                  : InvalidHandle;
 }
 
-uint64_t pllvm_metadata_int(uint32_t value) {
-  Builder *builder = Builder::getCurrent();
-  return builder ? builder->metadataInteger(value) : InvalidHandle;
+uint64_t pllvmMetadataInt(uint32_t Value) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder ? Builder->metadataInteger(Value) : InvalidHandle;
 }
 
-uint64_t pllvm_metadata_string(const char *text, size_t textLength) {
-  Builder *builder = Builder::getCurrent();
-  return builder ? builder->metadataString(
-                       llvm::StringRef(text ? text : "", textLength))
+uint64_t pllvmMetadataString(const char *Text, size_t TextLength) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder ? Builder->metadataString(
+                       llvm::StringRef(Text ? Text : "", TextLength))
                  : InvalidHandle;
 }
 
-uint64_t pllvm_instruction(unsigned opcode, uint64_t block,
-                           const uint64_t *operands, size_t count,
-                           uint64_t type) {
-  Builder *builder = Builder::getCurrent();
-  return builder
-             ? builder->instruction(opcode, block,
-                                    llvm::ArrayRef<uint64_t>(operands, count),
-                                    type)
+uint64_t pllvmInstruction(unsigned Opcode, uint64_t Block,
+                          const uint64_t *Operands, size_t Count,
+                          uint64_t Type) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder
+             ? Builder->instruction(Opcode, Block,
+                                    llvm::ArrayRef<uint64_t>(Operands, Count),
+                                    Type)
              : InvalidHandle;
 }
 
-uint64_t pllvm_attribute_string(const char *name, size_t nameLength,
-                                const char *value, size_t valueLength) {
-  Builder *builder = Builder::getCurrent();
-  return builder ? builder->attributeString(
-                       llvm::StringRef(name ? name : "", nameLength),
-                       llvm::StringRef(value ? value : "", valueLength))
+uint64_t pllvmAttributeString(const char *Name, size_t NameLength,
+                              const char *Value, size_t ValueLength) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder ? Builder->attributeString(
+                       llvm::StringRef(Name ? Name : "", NameLength),
+                       llvm::StringRef(Value ? Value : "", ValueLength))
                  : InvalidHandle;
 }
 
-uint64_t pllvm_attribute_int(const char *name, size_t nameLength,
-                             uint64_t value) {
-  Builder *builder = Builder::getCurrent();
-  return builder ? builder->attributeInteger(
-                       llvm::StringRef(name ? name : "", nameLength), value)
+uint64_t pllvmAttributeInt(const char *Name, size_t NameLength,
+                           uint64_t Value) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder ? Builder->attributeInteger(
+                       llvm::StringRef(Name ? Name : "", NameLength), Value)
                  : InvalidHandle;
 }
 
-uint64_t pllvm_attribute_type(const char *name, size_t nameLength,
-                              uint64_t type) {
-  Builder *builder = Builder::getCurrent();
-  return builder ? builder->attributeType(
-                       llvm::StringRef(name ? name : "", nameLength), type)
+uint64_t pllvmAttributeType(const char *Name, size_t NameLength,
+                            uint64_t Type) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder ? Builder->attributeType(
+                       llvm::StringRef(Name ? Name : "", NameLength), Type)
                  : InvalidHandle;
 }
 
-uint64_t pllvm_metadata_node(const uint64_t *operands, size_t count) {
-  Builder *builder = Builder::getCurrent();
-  return builder
-             ? builder->metadataNode(llvm::ArrayRef<uint64_t>(operands, count))
+uint64_t pllvmMetadataNode(const uint64_t *Operands, size_t Count) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder
+             ? Builder->metadataNode(llvm::ArrayRef<uint64_t>(Operands, Count))
              : InvalidHandle;
 }
 
-uint64_t pllvm_attach_metadata(uint64_t instruction, const char *kind,
-                               size_t kindLength, uint64_t metadata) {
-  Builder *builder = Builder::getCurrent();
-  return builder && builder->attachMetadata(
-                        instruction,
-                        llvm::StringRef(kind ? kind : "", kindLength), metadata)
+uint64_t pllvmAttachMetadata(uint64_t Instruction, const char *Kind,
+                             size_t KindLength, uint64_t Metadata) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder && Builder->attachMetadata(
+                        Instruction,
+                        llvm::StringRef(Kind ? Kind : "", KindLength), Metadata)
              ? 1
              : 0;
 }
 
-uint64_t pllvm_named_metadata(const char *name, size_t nameLength,
-                              const uint64_t *operands, size_t count) {
-  Builder *builder = Builder::getCurrent();
-  return builder ? builder->namedMetadata(
-                       llvm::StringRef(name ? name : "", nameLength),
-                       llvm::ArrayRef<uint64_t>(operands, count))
+uint64_t pllvmNamedMetadata(const char *Name, size_t NameLength,
+                            const uint64_t *Operands, size_t Count) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder ? Builder->namedMetadata(
+                       llvm::StringRef(Name ? Name : "", NameLength),
+                       llvm::ArrayRef<uint64_t>(Operands, Count))
                  : InvalidHandle;
 }
 
-uint64_t pllvm_di_file(const char *filename, size_t filenameLength,
-                       const char *directory, size_t directoryLength) {
-  return pllvm_builder_di_file(Builder::getCurrent(), filename, filenameLength,
-                               directory, directoryLength);
+uint64_t pllvmDiFile(const char *Filename, size_t FilenameLength,
+                     const char *Directory, size_t DirectoryLength) {
+  return pllvmBuilderDiFile(Builder::getCurrent(), Filename, FilenameLength,
+                            Directory, DirectoryLength);
 }
 
-uint64_t pllvm_di_compile_unit(uint64_t file, const char *producer,
-                               size_t producerLength, unsigned language,
-                               int isOptimized, const char *flags,
-                               size_t flagsLength, unsigned runtimeVersion,
-                               unsigned emissionKind) {
-  return pllvm_builder_di_compile_unit(
-      Builder::getCurrent(), file, producer, producerLength, language,
-      isOptimized, flags, flagsLength, runtimeVersion, emissionKind);
+uint64_t pllvmDiCompileUnit(uint64_t File, const char *Producer,
+                            size_t ProducerLength, unsigned Language,
+                            int IsOptimized, const char *Flags,
+                            size_t FlagsLength, unsigned RuntimeVersion,
+                            unsigned EmissionKind) {
+  return pllvmBuilderDiCompileUnit(Builder::getCurrent(), File, Producer,
+                                   ProducerLength, Language, IsOptimized, Flags,
+                                   FlagsLength, RuntimeVersion, EmissionKind);
 }
 
-uint64_t pllvm_di_basic_type(const char *name, size_t nameLength,
-                             uint64_t sizeInBits, unsigned encoding,
-                             unsigned flags) {
-  return pllvm_builder_di_basic_type(Builder::getCurrent(), name, nameLength,
-                                     sizeInBits, encoding, flags);
+uint64_t pllvmDiBasicType(const char *Name, size_t NameLength,
+                          uint64_t SizeInBits, unsigned Encoding,
+                          unsigned Flags) {
+  return pllvmBuilderDiBasicType(Builder::getCurrent(), Name, NameLength,
+                                 SizeInBits, Encoding, Flags);
 }
 
-uint64_t pllvm_di_subroutine_type(const uint64_t *types, size_t count,
-                                  unsigned flags) {
-  return pllvm_builder_di_subroutine_type(Builder::getCurrent(), types, count,
-                                          flags);
+uint64_t pllvmDiSubroutineType(const uint64_t *Types, size_t Count,
+                               unsigned Flags) {
+  return pllvmBuilderDiSubroutineType(Builder::getCurrent(), Types, Count,
+                                      Flags);
 }
 
-uint64_t pllvm_di_composite_type(unsigned kind, uint64_t scope,
-                                 const char *name, size_t nameLength,
-                                 uint64_t file, unsigned line,
-                                 uint64_t sizeInBits, unsigned alignInBits,
-                                 unsigned flags, const uint64_t *elements,
-                                 size_t count) {
-  return pllvm_builder_di_composite_type(
-      Builder::getCurrent(), kind, scope, name, nameLength, file, line,
-      sizeInBits, alignInBits, flags, elements, count);
+uint64_t pllvmDiCompositeType(unsigned Kind, uint64_t Scope, const char *Name,
+                              size_t NameLength, uint64_t File, unsigned Line,
+                              uint64_t SizeInBits, unsigned AlignInBits,
+                              unsigned Flags, const uint64_t *Elements,
+                              size_t Count) {
+  return pllvmBuilderDiCompositeType(Builder::getCurrent(), Kind, Scope, Name,
+                                     NameLength, File, Line, SizeInBits,
+                                     AlignInBits, Flags, Elements, Count);
 }
 
-uint64_t pllvm_di_member_type(uint64_t scope, const char *name,
-                              size_t nameLength, uint64_t file, unsigned line,
-                              uint64_t sizeInBits, unsigned alignInBits,
-                              uint64_t offsetInBits, unsigned flags,
-                              uint64_t type) {
-  return pllvm_builder_di_member_type(Builder::getCurrent(), scope, name,
-                                      nameLength, file, line, sizeInBits,
-                                      alignInBits, offsetInBits, flags, type);
+uint64_t pllvmDiMemberType(uint64_t Scope, const char *Name, size_t NameLength,
+                           uint64_t File, unsigned Line, uint64_t SizeInBits,
+                           unsigned AlignInBits, uint64_t OffsetInBits,
+                           unsigned Flags, uint64_t Type) {
+  return pllvmBuilderDiMemberType(Builder::getCurrent(), Scope, Name,
+                                  NameLength, File, Line, SizeInBits,
+                                  AlignInBits, OffsetInBits, Flags, Type);
 }
 
-uint64_t pllvm_di_derived_type(unsigned kind, uint64_t base, const char *name,
-                               size_t nameLength, uint64_t file, unsigned line,
-                               uint64_t sizeInBits, unsigned alignInBits,
-                               unsigned flags, uint64_t scope) {
-  return pllvm_builder_di_derived_type(Builder::getCurrent(), kind, base, name,
-                                       nameLength, file, line, sizeInBits,
-                                       alignInBits, flags, scope);
+uint64_t pllvmDiDerivedType(unsigned Kind, uint64_t Base, const char *Name,
+                            size_t NameLength, uint64_t File, unsigned Line,
+                            uint64_t SizeInBits, unsigned AlignInBits,
+                            unsigned Flags, uint64_t Scope) {
+  return pllvmBuilderDiDerivedType(Builder::getCurrent(), Kind, Base, Name,
+                                   NameLength, File, Line, SizeInBits,
+                                   AlignInBits, Flags, Scope);
 }
 
-uint64_t pllvm_di_subprogram(uint64_t scope, const char *name,
-                             size_t nameLength, const char *linkageName,
-                             size_t linkageLength, uint64_t file, unsigned line,
-                             uint64_t type, unsigned scopeLine, unsigned flags,
-                             unsigned spFlags) {
-  return pllvm_builder_di_subprogram(
-      Builder::getCurrent(), scope, name, nameLength, linkageName,
-      linkageLength, file, line, type, scopeLine, flags, spFlags);
+uint64_t pllvmDiSubprogram(uint64_t Scope, const char *Name, size_t NameLength,
+                           const char *LinkageName, size_t LinkageLength,
+                           uint64_t File, unsigned Line, uint64_t Type,
+                           unsigned ScopeLine, unsigned Flags,
+                           unsigned SpFlags) {
+  return pllvmBuilderDiSubprogram(Builder::getCurrent(), Scope, Name,
+                                  NameLength, LinkageName, LinkageLength, File,
+                                  Line, Type, ScopeLine, Flags, SpFlags);
 }
 
-uint64_t pllvm_di_location(unsigned line, unsigned column, uint64_t scope,
-                           uint64_t inlinedAt) {
-  return pllvm_builder_di_location(Builder::getCurrent(), line, column, scope,
-                                   inlinedAt);
+uint64_t pllvmDiLocation(unsigned Line, unsigned Column, uint64_t Scope,
+                         uint64_t InlinedAt) {
+  return pllvmBuilderDiLocation(Builder::getCurrent(), Line, Column, Scope,
+                                InlinedAt);
 }
 
-uint64_t pllvm_di_lexical_block(uint64_t scope, uint64_t file, unsigned line,
-                                unsigned column) {
-  return pllvm_builder_di_lexical_block(Builder::getCurrent(), scope, file,
-                                        line, column);
+uint64_t pllvmDiLexicalBlock(uint64_t Scope, uint64_t File, unsigned Line,
+                             unsigned Column) {
+  return pllvmBuilderDiLexicalBlock(Builder::getCurrent(), Scope, File, Line,
+                                    Column);
 }
 
-uint64_t pllvm_di_local_variable(uint64_t scope, const char *name,
-                                 size_t nameLength, uint64_t file,
-                                 unsigned line, uint64_t type,
-                                 unsigned argNumber, unsigned flags) {
-  return pllvm_builder_di_local_variable(Builder::getCurrent(), scope, name,
-                                         nameLength, file, line, type,
-                                         argNumber, flags);
+uint64_t pllvmDiLocalVariable(uint64_t Scope, const char *Name,
+                              size_t NameLength, uint64_t File, unsigned Line,
+                              uint64_t Type, unsigned ArgNumber,
+                              unsigned Flags) {
+  return pllvmBuilderDiLocalVariable(Builder::getCurrent(), Scope, Name,
+                                     NameLength, File, Line, Type, ArgNumber,
+                                     Flags);
 }
 
-int pllvm_attach_debug_location(uint64_t instruction, uint64_t location) {
-  return pllvm_builder_attach_debug_location(Builder::getCurrent(), instruction,
-                                             location);
+int pllvmAttachDebugLocation(uint64_t Instruction, uint64_t Location) {
+  return pllvmBuilderAttachDebugLocation(Builder::getCurrent(), Instruction,
+                                         Location);
 }
 
-int pllvm_attach_subprogram(uint64_t function, uint64_t subprogram) {
-  return pllvm_builder_attach_subprogram(Builder::getCurrent(), function,
-                                         subprogram);
+int pllvmAttachSubprogram(uint64_t Function, uint64_t Subprogram) {
+  return pllvmBuilderAttachSubprogram(Builder::getCurrent(), Function,
+                                      Subprogram);
 }
 
-int pllvm_finalize_debug_info() {
-  return pllvm_builder_finalize_debug_info(Builder::getCurrent());
+int pllvmFinalizeDebugInfo() {
+  return pllvmBuilderFinalizeDebugInfo(Builder::getCurrent());
 }
 
-uint64_t pllvm_metadata_kind(uint64_t metadata, char *buffer, size_t capacity) {
-  return pllvm_builder_metadata_kind(Builder::getCurrent(), metadata, buffer,
-                                     capacity);
+uint64_t pllvmMetadataKind(uint64_t Metadata, char *Buffer, size_t Capacity) {
+  return pllvmBuilderMetadataKind(Builder::getCurrent(), Metadata, Buffer,
+                                  Capacity);
 }
 
-uint64_t pllvm_metadata_operand_count(uint64_t metadata) {
-  return pllvm_builder_metadata_operand_count(Builder::getCurrent(), metadata);
+uint64_t pllvmMetadataOperandCount(uint64_t Metadata) {
+  return pllvmBuilderMetadataOperandCount(Builder::getCurrent(), Metadata);
 }
 
-uint64_t pllvm_metadata_operand(uint64_t metadata, unsigned index) {
-  return pllvm_builder_metadata_operand(Builder::getCurrent(), metadata, index);
+uint64_t pllvmMetadataOperand(uint64_t Metadata, unsigned Index) {
+  return pllvmBuilderMetadataOperand(Builder::getCurrent(), Metadata, Index);
 }
 
-uint64_t pllvm_metadata_string_value(uint64_t metadata, char *buffer,
-                                     size_t capacity) {
-  return pllvm_builder_metadata_string_value(Builder::getCurrent(), metadata,
-                                             buffer, capacity);
+uint64_t pllvmMetadataStringValue(uint64_t Metadata, char *Buffer,
+                                  size_t Capacity) {
+  return pllvmBuilderMetadataStringValue(Builder::getCurrent(), Metadata,
+                                         Buffer, Capacity);
 }
 
-uint64_t pllvm_metadata_int_value(uint64_t metadata) {
-  return pllvm_builder_metadata_int_value(Builder::getCurrent(), metadata);
+uint64_t pllvmMetadataIntValue(uint64_t Metadata) {
+  return pllvmBuilderMetadataIntValue(Builder::getCurrent(), Metadata);
 }
 
-uint64_t pllvm_instruction_metadata(uint64_t instruction, const char *kind,
-                                    size_t kindLength) {
-  return pllvm_builder_instruction_metadata(Builder::getCurrent(), instruction,
-                                            kind, kindLength);
+uint64_t pllvmInstructionMetadata(uint64_t Instruction, const char *Kind,
+                                  size_t KindLength) {
+  return pllvmBuilderInstructionMetadata(Builder::getCurrent(), Instruction,
+                                         Kind, KindLength);
 }
 
-uint64_t pllvm_ret(uint64_t block, uint64_t value) {
-  Builder *builder = Builder::getCurrent();
-  return builder ? builder->ret(block, value) : InvalidHandle;
+uint64_t pllvmRet(uint64_t Block, uint64_t Value) {
+  Builder *Builder = Builder::getCurrent();
+  return Builder ? Builder->ret(Block, Value) : InvalidHandle;
 }
 
-uint64_t pllvm_error(const char *message, size_t length) {
-  Builder *builder = Builder::getCurrent();
-  if (message && length != 0) {
-    PendingJITError.assign(message, length);
-    if (builder)
-      builder->setError(PendingJITError);
+uint64_t pllvmError(const char *Message, size_t Length) {
+  Builder *Builder = Builder::getCurrent();
+  if (Message && Length != 0) {
+    PendingJITError.assign(Message, Length);
+    if (Builder)
+      Builder->setError(PendingJITError);
   } else {
     PendingJITError.clear();
-    if (builder)
-      builder->clearError();
+    if (Builder)
+      Builder->clearError();
   }
   return 0;
 }
 
-void pllvm_reset_pending_error(void) { PendingJITError.clear(); }
+void pllvmResetPendingError(void) { PendingJITError.clear(); }
 
-uint64_t pllvm_pending_error(char *buffer, size_t capacity) {
-  return copyString(PendingJITError, buffer, capacity);
+uint64_t pllvmPendingError(char *Buffer, size_t Capacity) {
+  return copyString(PendingJITError, Buffer, Capacity);
 }
 
-uint64_t pllvm_verify_module() {
-  Builder *builder = Builder::getCurrent();
-  if (!builder)
+uint64_t pllvmVerifyModule() {
+  Builder *Builder = Builder::getCurrent();
+  if (!Builder)
     return 0;
-  std::string error;
-  return builder->verify(error) ? 1 : 0;
+  std::string Error;
+  return Builder->verify(Error) ? 1 : 0;
 }
 
-int pllvm_builder_erase_function(void *opaque, uint64_t function) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b && b->eraseFunction(function) ? 1 : 0;
+int pllvmBuilderEraseFunction(void *Opaque, uint64_t Function) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B && B->eraseFunction(Function) ? 1 : 0;
 }
 
-int pllvm_builder_erase_instruction(void *opaque, uint64_t instruction) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b && b->eraseInstruction(instruction) ? 1 : 0;
+int pllvmBuilderEraseInstruction(void *Opaque, uint64_t Instruction) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B && B->eraseInstruction(Instruction) ? 1 : 0;
 }
 
-int pllvm_builder_erase_block(void *opaque, uint64_t block) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b && b->eraseBlock(block) ? 1 : 0;
+int pllvmBuilderEraseBlock(void *Opaque, uint64_t Block) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B && B->eraseBlock(Block) ? 1 : 0;
 }
 
-int pllvm_builder_erase_global(void *opaque, uint64_t global) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b && b->eraseGlobal(global) ? 1 : 0;
+int pllvmBuilderEraseGlobal(void *Opaque, uint64_t Global) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B && B->eraseGlobal(Global) ? 1 : 0;
 }
 
-int pllvm_builder_erase_metadata(void *opaque, uint64_t metadata) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b && b->eraseMetadata(metadata) ? 1 : 0;
+int pllvmBuilderEraseMetadata(void *Opaque, uint64_t Metadata) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B && B->eraseMetadata(Metadata) ? 1 : 0;
 }
 
-int pllvm_builder_erase_named_metadata(void *opaque, uint64_t metadata) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b && b->eraseNamedMetadata(metadata) ? 1 : 0;
+int pllvmBuilderEraseNamedMetadata(void *Opaque, uint64_t Metadata) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B && B->eraseNamedMetadata(Metadata) ? 1 : 0;
 }
 
-int pllvm_builder_replace_all_uses(void *opaque, uint64_t value,
-                                   uint64_t replacement) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b && b->replaceAllUsesWith(value, replacement) ? 1 : 0;
+int pllvmBuilderReplaceAllUses(void *Opaque, uint64_t Value,
+                               uint64_t Replacement) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B && B->replaceAllUsesWith(Value, Replacement) ? 1 : 0;
 }
 
-uint64_t pllvm_builder_module_triple(void *opaque, char *buffer,
-                                     size_t capacity) {
-  auto *b = static_cast<Builder *>(opaque);
-  if (!b)
+uint64_t pllvmBuilderModuleTriple(void *Opaque, char *Buffer, size_t Capacity) {
+  auto *B = static_cast<Builder *>(Opaque);
+  if (!B)
     return 0;
-  return copyString(b->getModule()->getTargetTriple().str(), buffer, capacity);
+  return copyString(B->getModule()->getTargetTriple().str(), Buffer, Capacity);
 }
 
-uint64_t pllvm_builder_module_data_layout(void *opaque, char *buffer,
-                                          size_t capacity) {
-  auto *b = static_cast<Builder *>(opaque);
-  if (!b)
+uint64_t pllvmBuilderModuleDataLayout(void *Opaque, char *Buffer,
+                                      size_t Capacity) {
+  auto *B = static_cast<Builder *>(Opaque);
+  if (!B)
     return 0;
-  return copyString(b->getModule()->getDataLayoutStr(), buffer, capacity);
+  return copyString(B->getModule()->getDataLayoutStr(), Buffer, Capacity);
 }
 
-void pllvm_builder_set_module_data_layout(void *opaque, const char *layout,
-                                          size_t length) {
-  auto *b = static_cast<Builder *>(opaque);
-  if (b)
-    b->getModule()->setDataLayout(
-        llvm::StringRef(layout ? layout : "", length));
+void pllvmBuilderSetModuleDataLayout(void *Opaque, const char *Layout,
+                                     size_t Length) {
+  auto *B = static_cast<Builder *>(Opaque);
+  if (B)
+    B->getModule()->setDataLayout(
+        llvm::StringRef(Layout ? Layout : "", Length));
 }
 
-int pllvm_builder_add_call_function_attr(void *opaque, uint64_t call,
-                                         uint64_t attribute) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b && b->addCallFunctionAttribute(call, attribute) ? 1 : 0;
+int pllvmBuilderAddCallFunctionAttr(void *Opaque, uint64_t Call,
+                                    uint64_t Attribute) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B && B->addCallFunctionAttribute(Call, Attribute) ? 1 : 0;
 }
 
-int pllvm_builder_add_call_return_attr(void *opaque, uint64_t call,
-                                       uint64_t attribute) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b && b->addCallReturnAttribute(call, attribute) ? 1 : 0;
+int pllvmBuilderAddCallReturnAttr(void *Opaque, uint64_t Call,
+                                  uint64_t Attribute) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B && B->addCallReturnAttribute(Call, Attribute) ? 1 : 0;
 }
 
-int pllvm_builder_add_call_param_attr(void *opaque, uint64_t call,
-                                      unsigned index, uint64_t attribute) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b && b->addCallParameterAttribute(call, index, attribute) ? 1 : 0;
+int pllvmBuilderAddCallParamAttr(void *Opaque, uint64_t Call, unsigned Index,
+                                 uint64_t Attribute) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B && B->addCallParameterAttribute(Call, Index, Attribute) ? 1 : 0;
 }
 
-uint64_t pllvm_builder_add_operand_bundle(void *opaque, uint64_t call,
-                                          const char *tag, size_t tagLength,
-                                          const uint64_t *inputs,
-                                          size_t count) {
-  auto *b = static_cast<Builder *>(opaque);
-  if (!b)
+uint64_t pllvmBuilderAddOperandBundle(void *Opaque, uint64_t Call,
+                                      const char *Tag, size_t TagLength,
+                                      const uint64_t *Inputs, size_t Count) {
+  auto *B = static_cast<Builder *>(Opaque);
+  if (!B)
     return InvalidHandle;
-  llvm::ArrayRef<uint64_t> inputHandles(
-      inputs ? llvm::ArrayRef<uint64_t>(inputs, count)
+  llvm::ArrayRef<uint64_t> InputHandles(
+      Inputs ? llvm::ArrayRef<uint64_t>(Inputs, Count)
              : llvm::ArrayRef<uint64_t>());
-  return b->addOperandBundle(call, llvm::StringRef(tag ? tag : "", tagLength),
-                             inputHandles)
-             ? call
+  return B->addOperandBundle(Call, llvm::StringRef(Tag ? Tag : "", TagLength),
+                             InputHandles)
+             ? Call
              : InvalidHandle;
 }
 
-int pllvm_builder_is_valid(void *opaque, uint64_t handle) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b && b->isValidHandle(handle) ? 1 : 0;
+int pllvmBuilderIsValid(void *Opaque, uint64_t Handle) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B && B->isValidHandle(Handle) ? 1 : 0;
 }
 
-namespace {
-uint64_t copyString(llvm::StringRef text, char *buffer, size_t capacity) {
-  if (buffer && capacity) {
-    size_t copy = text.size() < capacity - 1 ? text.size() : capacity - 1;
-    std::memcpy(buffer, text.data(), copy);
-    buffer[copy] = '\0';
+static uint64_t copyString(llvm::StringRef Text, char *Buffer,
+                           size_t Capacity) {
+  if (Buffer && Capacity) {
+    size_t Copy = Text.size() < Capacity - 1 ? Text.size() : Capacity - 1;
+    std::memcpy(Buffer, Text.data(), Copy);
+    Buffer[Copy] = '\0';
   }
-  return text.size();
+  return Text.size();
 }
-} // namespace
 
-uint64_t pllvm_builder_print(void *opaque, char *buffer, size_t capacity) {
-  if (!opaque)
+uint64_t pllvmBuilderPrint(void *Opaque, char *Buffer, size_t Capacity) {
+  if (!Opaque)
     return 0;
-  std::string text = static_cast<Builder *>(opaque)->print();
-  return copyString(text, buffer, capacity);
+  std::string Text = static_cast<Builder *>(Opaque)->print();
+  return copyString(Text, Buffer, Capacity);
 }
 
-uint64_t pllvm_builder_last_error(void *opaque, char *buffer, size_t capacity) {
-  if (!opaque)
+uint64_t pllvmBuilderLastError(void *Opaque, char *Buffer, size_t Capacity) {
+  if (!Opaque)
     return 0;
-  return copyString(static_cast<Builder *>(opaque)->lastError(), buffer,
-                    capacity);
+  return copyString(static_cast<Builder *>(Opaque)->lastError(), Buffer,
+                    Capacity);
 }
 
-void pllvm_builder_clear_error(void *opaque) {
-  if (opaque)
-    static_cast<Builder *>(opaque)->clearError();
+void pllvmBuilderClearError(void *Opaque) {
+  if (Opaque)
+    static_cast<Builder *>(Opaque)->clearError();
 }
 
-uint64_t pllvm_builder_type_kind(void *opaque, uint64_t type) {
-  auto *b = static_cast<Builder *>(opaque);
-  if (!b)
+uint64_t pllvmBuilderTypeKind(void *Opaque, uint64_t Type) {
+  auto *B = static_cast<Builder *>(Opaque);
+  if (!B)
     return 0;
-  return static_cast<uint64_t>(b->typeKind(type));
+  return static_cast<uint64_t>(B->typeKind(Type));
 }
 
-uint64_t pllvm_type_kind(uint64_t type) {
-  Builder *b = Builder::getCurrent();
-  if (!b)
+uint64_t pllvmTypeKind(uint64_t Type) {
+  Builder *B = Builder::getCurrent();
+  if (!B)
     return 0;
-  return static_cast<uint64_t>(b->typeKind(type));
+  return static_cast<uint64_t>(B->typeKind(Type));
 }
 
-uint64_t pllvm_builder_type_size(void *opaque, uint64_t type) {
-  auto *b = static_cast<Builder *>(opaque);
-  if (!b)
+uint64_t pllvmBuilderTypeSize(void *Opaque, uint64_t Type) {
+  auto *B = static_cast<Builder *>(Opaque);
+  if (!B)
     return 0;
-  return b->typeSize(type);
+  return B->typeSize(Type);
 }
 
-uint64_t pllvm_type_size(uint64_t type) {
-  Builder *b = Builder::getCurrent();
-  if (!b)
+uint64_t pllvmTypeSize(uint64_t Type) {
+  Builder *B = Builder::getCurrent();
+  if (!B)
     return 0;
-  return b->typeSize(type);
+  return B->typeSize(Type);
 }
 
-uint64_t pllvm_builder_type_align(void *opaque, uint64_t type) {
-  auto *b = static_cast<Builder *>(opaque);
-  if (!b)
+uint64_t pllvmBuilderTypeAlign(void *Opaque, uint64_t Type) {
+  auto *B = static_cast<Builder *>(Opaque);
+  if (!B)
     return 0;
-  return b->typeAlign(type);
+  return B->typeAlign(Type);
 }
 
-uint64_t pllvm_type_align(uint64_t type) {
-  Builder *b = Builder::getCurrent();
-  if (!b)
+uint64_t pllvmTypeAlign(uint64_t Type) {
+  Builder *B = Builder::getCurrent();
+  if (!B)
     return 0;
-  return b->typeAlign(type);
+  return B->typeAlign(Type);
 }
 
-uint64_t pllvm_builder_struct_field_count(void *opaque, uint64_t type) {
-  auto *b = static_cast<Builder *>(opaque);
-  if (!b)
+uint64_t pllvmBuilderStructFieldCount(void *Opaque, uint64_t Type) {
+  auto *B = static_cast<Builder *>(Opaque);
+  if (!B)
     return 0;
-  return b->structFieldCount(type);
+  return B->structFieldCount(Type);
 }
 
-uint64_t pllvm_struct_field_count(uint64_t type) {
-  Builder *b = Builder::getCurrent();
-  if (!b)
+uint64_t pllvmStructFieldCount(uint64_t Type) {
+  Builder *B = Builder::getCurrent();
+  if (!B)
     return 0;
-  return b->structFieldCount(type);
+  return B->structFieldCount(Type);
 }
 
-uint64_t pllvm_builder_struct_field(void *opaque, uint64_t type,
-                                    unsigned index) {
-  auto *b = static_cast<Builder *>(opaque);
-  if (!b)
+uint64_t pllvmBuilderStructField(void *Opaque, uint64_t Type, unsigned Index) {
+  auto *B = static_cast<Builder *>(Opaque);
+  if (!B)
     return InvalidHandle;
-  return b->structField(type, index);
+  return B->structField(Type, Index);
 }
 
-uint64_t pllvm_struct_field(uint64_t type, unsigned index) {
-  Builder *b = Builder::getCurrent();
-  if (!b)
+uint64_t pllvmStructField(uint64_t Type, unsigned Index) {
+  Builder *B = Builder::getCurrent();
+  if (!B)
     return InvalidHandle;
-  return b->structField(type, index);
+  return B->structField(Type, Index);
 }
 
-uint64_t pllvm_builder_array_length(void *opaque, uint64_t type) {
-  auto *b = static_cast<Builder *>(opaque);
-  if (!b)
+uint64_t pllvmBuilderArrayLength(void *Opaque, uint64_t Type) {
+  auto *B = static_cast<Builder *>(Opaque);
+  if (!B)
     return 0;
-  return b->arrayLength(type);
+  return B->arrayLength(Type);
 }
 
-uint64_t pllvm_array_length(uint64_t type) {
-  Builder *b = Builder::getCurrent();
-  if (!b)
+uint64_t pllvmArrayLength(uint64_t Type) {
+  Builder *B = Builder::getCurrent();
+  if (!B)
     return 0;
-  return b->arrayLength(type);
+  return B->arrayLength(Type);
 }
 
-uint64_t pllvm_builder_array_element(void *opaque, uint64_t type) {
-  auto *b = static_cast<Builder *>(opaque);
-  if (!b)
+uint64_t pllvmBuilderArrayElement(void *Opaque, uint64_t Type) {
+  auto *B = static_cast<Builder *>(Opaque);
+  if (!B)
     return InvalidHandle;
-  return b->arrayElement(type);
+  return B->arrayElement(Type);
 }
 
-uint64_t pllvm_array_element(uint64_t type) {
-  Builder *b = Builder::getCurrent();
-  if (!b)
+uint64_t pllvmArrayElement(uint64_t Type) {
+  Builder *B = Builder::getCurrent();
+  if (!B)
     return InvalidHandle;
-  return b->arrayElement(type);
+  return B->arrayElement(Type);
 }
 
-uint64_t pllvm_builder_function_return(void *opaque, uint64_t type) {
-  auto *b = static_cast<Builder *>(opaque);
-  if (!b)
+uint64_t pllvmBuilderFunctionReturn(void *Opaque, uint64_t Type) {
+  auto *B = static_cast<Builder *>(Opaque);
+  if (!B)
     return InvalidHandle;
-  return b->functionReturn(type);
+  return B->functionReturn(Type);
 }
 
-uint64_t pllvm_function_return(uint64_t type) {
-  Builder *b = Builder::getCurrent();
-  if (!b)
+uint64_t pllvmFunctionReturn(uint64_t Type) {
+  Builder *B = Builder::getCurrent();
+  if (!B)
     return InvalidHandle;
-  return b->functionReturn(type);
+  return B->functionReturn(Type);
 }
 
-uint64_t pllvm_builder_function_param_count(void *opaque, uint64_t type) {
-  auto *b = static_cast<Builder *>(opaque);
-  if (!b)
+uint64_t pllvmBuilderFunctionParamCount(void *Opaque, uint64_t Type) {
+  auto *B = static_cast<Builder *>(Opaque);
+  if (!B)
     return 0;
-  return b->functionParameterCount(type);
+  return B->functionParameterCount(Type);
 }
 
-uint64_t pllvm_function_param_count(uint64_t type) {
-  Builder *b = Builder::getCurrent();
-  if (!b)
+uint64_t pllvmFunctionParamCount(uint64_t Type) {
+  Builder *B = Builder::getCurrent();
+  if (!B)
     return 0;
-  return b->functionParameterCount(type);
+  return B->functionParameterCount(Type);
 }
 
-uint64_t pllvm_builder_function_param(void *opaque, uint64_t type,
-                                      unsigned index) {
-  auto *b = static_cast<Builder *>(opaque);
-  if (!b)
+uint64_t pllvmBuilderFunctionParam(void *Opaque, uint64_t Type,
+                                   unsigned Index) {
+  auto *B = static_cast<Builder *>(Opaque);
+  if (!B)
     return InvalidHandle;
-  return b->functionParameter(type, index);
+  return B->functionParameter(Type, Index);
 }
 
-uint64_t pllvm_function_param(uint64_t type, unsigned index) {
-  Builder *b = Builder::getCurrent();
-  if (!b)
+uint64_t pllvmFunctionParam(uint64_t Type, unsigned Index) {
+  Builder *B = Builder::getCurrent();
+  if (!B)
     return InvalidHandle;
-  return b->functionParameter(type, index);
+  return B->functionParameter(Type, Index);
 }
 
-uint64_t pllvm_builder_function_vararg(void *opaque, uint64_t type) {
-  auto *b = static_cast<Builder *>(opaque);
-  if (!b)
+uint64_t pllvmBuilderFunctionVararg(void *Opaque, uint64_t Type) {
+  auto *B = static_cast<Builder *>(Opaque);
+  if (!B)
     return 0;
-  return b->isFunctionVarArg(type) ? 1 : 0;
+  return B->isFunctionVarArg(Type) ? 1 : 0;
 }
 
-uint64_t pllvm_function_vararg(uint64_t type) {
-  Builder *b = Builder::getCurrent();
-  if (!b)
+uint64_t pllvmFunctionVararg(uint64_t Type) {
+  Builder *B = Builder::getCurrent();
+  if (!B)
     return 0;
-  return b->isFunctionVarArg(type) ? 1 : 0;
+  return B->isFunctionVarArg(Type) ? 1 : 0;
 }
 
-uint64_t pllvm_builder_type_name(void *opaque, uint64_t type, char *buffer,
-                                 size_t capacity) {
-  if (!opaque)
+uint64_t pllvmBuilderTypeName(void *Opaque, uint64_t Type, char *Buffer,
+                              size_t Capacity) {
+  if (!Opaque)
     return 0;
-  llvm::StringRef name = static_cast<Builder *>(opaque)->typeName(type);
-  if (buffer && capacity) {
-    size_t copy = name.size() < capacity - 1 ? name.size() : capacity - 1;
-    std::memcpy(buffer, name.data(), copy);
-    buffer[copy] = '\0';
+  llvm::StringRef Name = static_cast<Builder *>(Opaque)->typeName(Type);
+  if (Buffer && Capacity) {
+    size_t Copy = Name.size() < Capacity - 1 ? Name.size() : Capacity - 1;
+    std::memcpy(Buffer, Name.data(), Copy);
+    Buffer[Copy] = '\0';
   }
-  return name.size();
+  return Name.size();
 }
 
-uint64_t pllvm_type_name(uint64_t type, char *buffer, size_t capacity) {
-  Builder *builder = Builder::getCurrent();
-  if (!builder)
+uint64_t pllvmTypeName(uint64_t Type, char *Buffer, size_t Capacity) {
+  Builder *Builder = Builder::getCurrent();
+  if (!Builder)
     return 0;
-  llvm::StringRef name = builder->typeName(type);
-  if (buffer && capacity) {
-    size_t copy = name.size() < capacity - 1 ? name.size() : capacity - 1;
-    std::memcpy(buffer, name.data(), copy);
-    buffer[copy] = '\0';
+  llvm::StringRef Name = Builder->typeName(Type);
+  if (Buffer && Capacity) {
+    size_t Copy = Name.size() < Capacity - 1 ? Name.size() : Capacity - 1;
+    std::memcpy(Buffer, Name.data(), Copy);
+    Buffer[Copy] = '\0';
   }
-  return name.size();
+  return Name.size();
 }
 
-uint64_t pllvm_builder_br(void *opaque, uint64_t block, uint64_t target) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->br(block, target) : InvalidHandle;
+uint64_t pllvmBuilderBr(void *Opaque, uint64_t Block, uint64_t Target) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->br(Block, Target) : InvalidHandle;
 }
 
-uint64_t pllvm_br(uint64_t block, uint64_t target) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->br(block, target) : InvalidHandle;
+uint64_t pllvmBr(uint64_t Block, uint64_t Target) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->br(Block, Target) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_cond_br(void *opaque, uint64_t block, uint64_t condition,
-                               uint64_t trueBlock, uint64_t falseBlock) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->condBr(block, condition, trueBlock, falseBlock) : InvalidHandle;
+uint64_t pllvmBuilderCondBr(void *Opaque, uint64_t Block, uint64_t Condition,
+                            uint64_t TrueBlock, uint64_t FalseBlock) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->condBr(Block, Condition, TrueBlock, FalseBlock) : InvalidHandle;
 }
 
-uint64_t pllvm_cond_br(uint64_t block, uint64_t condition, uint64_t trueBlock,
-                       uint64_t falseBlock) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->condBr(block, condition, trueBlock, falseBlock) : InvalidHandle;
+uint64_t pllvmCondBr(uint64_t Block, uint64_t Condition, uint64_t TrueBlock,
+                     uint64_t FalseBlock) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->condBr(Block, Condition, TrueBlock, FalseBlock) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_icmp(void *opaque, unsigned predicate, uint64_t block,
-                            uint64_t lhs, uint64_t rhs) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->icmp(decodeICmpPredicate(predicate), block, lhs, rhs)
+uint64_t pllvmBuilderIcmp(void *Opaque, unsigned Predicate, uint64_t Block,
+                          uint64_t Lhs, uint64_t Rhs) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->icmp(decodeICmpPredicate(Predicate), Block, Lhs, Rhs)
            : InvalidHandle;
 }
 
-uint64_t pllvm_icmp(unsigned predicate, uint64_t block, uint64_t lhs,
-                    uint64_t rhs) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->icmp(decodeICmpPredicate(predicate), block, lhs, rhs)
+uint64_t pllvmIcmp(unsigned Predicate, uint64_t Block, uint64_t Lhs,
+                   uint64_t Rhs) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->icmp(decodeICmpPredicate(Predicate), Block, Lhs, Rhs)
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_fcmp(void *opaque, unsigned predicate, uint64_t block,
-                            uint64_t lhs, uint64_t rhs) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->fcmp(decodeFCmpPredicate(predicate), block, lhs, rhs)
+uint64_t pllvmBuilderFcmp(void *Opaque, unsigned Predicate, uint64_t Block,
+                          uint64_t Lhs, uint64_t Rhs) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->fcmp(decodeFCmpPredicate(Predicate), Block, Lhs, Rhs)
            : InvalidHandle;
 }
 
-uint64_t pllvm_fcmp(unsigned predicate, uint64_t block, uint64_t lhs,
-                    uint64_t rhs) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->fcmp(decodeFCmpPredicate(predicate), block, lhs, rhs)
+uint64_t pllvmFcmp(unsigned Predicate, uint64_t Block, uint64_t Lhs,
+                   uint64_t Rhs) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->fcmp(decodeFCmpPredicate(Predicate), Block, Lhs, Rhs)
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_fneg(void *opaque, uint64_t block, uint64_t value,
-                            const char *name, size_t nameLength) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->fneg(block, value,
-                     llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmBuilderFneg(void *Opaque, uint64_t Block, uint64_t Value,
+                          const char *Name, size_t NameLength) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->fneg(Block, Value,
+                     llvm::StringRef(Name ? Name : "", NameLength))
            : InvalidHandle;
 }
 
-uint64_t pllvm_fneg(uint64_t block, uint64_t value, const char *name,
-                    size_t nameLength) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->fneg(block, value,
-                     llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmFneg(uint64_t Block, uint64_t Value, const char *Name,
+                   size_t NameLength) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->fneg(Block, Value,
+                     llvm::StringRef(Name ? Name : "", NameLength))
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_call(void *opaque, uint64_t block, uint64_t callee,
-                            const uint64_t *arguments, size_t count,
-                            const char *name, size_t nameLength) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->call(block, callee, llvm::ArrayRef<uint64_t>(arguments, count),
-                     llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmBuilderCall(void *Opaque, uint64_t Block, uint64_t Callee,
+                          const uint64_t *Arguments, size_t Count,
+                          const char *Name, size_t NameLength) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->call(Block, Callee, llvm::ArrayRef<uint64_t>(Arguments, Count),
+                     llvm::StringRef(Name ? Name : "", NameLength))
            : InvalidHandle;
 }
 
-uint64_t pllvm_call(uint64_t block, uint64_t callee, const uint64_t *arguments,
-                    size_t count, const char *name, size_t nameLength) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->call(block, callee, llvm::ArrayRef<uint64_t>(arguments, count),
-                     llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmCall(uint64_t Block, uint64_t Callee, const uint64_t *Arguments,
+                   size_t Count, const char *Name, size_t NameLength) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->call(Block, Callee, llvm::ArrayRef<uint64_t>(Arguments, Count),
+                     llvm::StringRef(Name ? Name : "", NameLength))
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_alloca(void *opaque, uint64_t block, uint64_t type,
-                              uint64_t count, uint32_t alignment) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->createAlloca(block, type, count, alignment) : InvalidHandle;
+uint64_t pllvmBuilderAlloca(void *Opaque, uint64_t Block, uint64_t Type,
+                            uint64_t Count, uint32_t Alignment) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->createAlloca(Block, Type, Count, Alignment) : InvalidHandle;
 }
 
-uint64_t pllvm_alloca(uint64_t block, uint64_t type, uint64_t count,
-                      uint32_t alignment) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->createAlloca(block, type, count, alignment) : InvalidHandle;
+uint64_t pllvmAlloca(uint64_t Block, uint64_t Type, uint64_t Count,
+                     uint32_t Alignment) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->createAlloca(Block, Type, Count, Alignment) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_load(void *opaque, uint64_t block, uint64_t type,
-                            uint64_t pointer, uint32_t alignment,
-                            int isVolatile) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->load(block, type, pointer, alignment, isVolatile != 0)
+uint64_t pllvmBuilderLoad(void *Opaque, uint64_t Block, uint64_t Type,
+                          uint64_t Pointer, uint32_t Alignment,
+                          int IsVolatile) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->load(Block, Type, Pointer, Alignment, IsVolatile != 0)
            : InvalidHandle;
 }
 
-uint64_t pllvm_load(uint64_t block, uint64_t type, uint64_t pointer,
-                    uint32_t alignment, int isVolatile) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->load(block, type, pointer, alignment, isVolatile != 0)
+uint64_t pllvmLoad(uint64_t Block, uint64_t Type, uint64_t Pointer,
+                   uint32_t Alignment, int IsVolatile) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->load(Block, Type, Pointer, Alignment, IsVolatile != 0)
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_store(void *opaque, uint64_t block, uint64_t value,
-                             uint64_t pointer, uint32_t alignment,
-                             int isVolatile) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->store(block, value, pointer, alignment, isVolatile != 0)
+uint64_t pllvmBuilderStore(void *Opaque, uint64_t Block, uint64_t Value,
+                           uint64_t Pointer, uint32_t Alignment,
+                           int IsVolatile) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->store(Block, Value, Pointer, Alignment, IsVolatile != 0)
            : InvalidHandle;
 }
 
-uint64_t pllvm_store(uint64_t block, uint64_t value, uint64_t pointer,
-                     uint32_t alignment, int isVolatile) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->store(block, value, pointer, alignment, isVolatile != 0)
+uint64_t pllvmStore(uint64_t Block, uint64_t Value, uint64_t Pointer,
+                    uint32_t Alignment, int IsVolatile) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->store(Block, Value, Pointer, Alignment, IsVolatile != 0)
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_gep(void *opaque, uint64_t block, uint64_t sourceType,
-                           uint64_t pointer, const uint64_t *indices,
-                           size_t count, int inbounds) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->gep(block, sourceType, pointer,
-                    llvm::ArrayRef<uint64_t>(indices, count), inbounds != 0)
+uint64_t pllvmBuilderGep(void *Opaque, uint64_t Block, uint64_t SourceType,
+                         uint64_t Pointer, const uint64_t *Indices,
+                         size_t Count, int Inbounds) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->gep(Block, SourceType, Pointer,
+                    llvm::ArrayRef<uint64_t>(Indices, Count), Inbounds != 0)
            : InvalidHandle;
 }
 
-uint64_t pllvm_gep(uint64_t block, uint64_t sourceType, uint64_t pointer,
-                   const uint64_t *indices, size_t count, int inbounds) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->gep(block, sourceType, pointer,
-                    llvm::ArrayRef<uint64_t>(indices, count), inbounds != 0)
+uint64_t pllvmGep(uint64_t Block, uint64_t SourceType, uint64_t Pointer,
+                  const uint64_t *Indices, size_t Count, int Inbounds) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->gep(Block, SourceType, Pointer,
+                    llvm::ArrayRef<uint64_t>(Indices, Count), Inbounds != 0)
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_cast(void *opaque, unsigned opcode, uint64_t block,
-                            uint64_t value, uint64_t targetType) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->cast(opcode, block, value, targetType) : InvalidHandle;
+uint64_t pllvmBuilderCast(void *Opaque, unsigned Opcode, uint64_t Block,
+                          uint64_t Value, uint64_t TargetType) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->cast(Opcode, Block, Value, TargetType) : InvalidHandle;
 }
 
-uint64_t pllvm_cast(unsigned opcode, uint64_t block, uint64_t value,
-                    uint64_t targetType) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->cast(opcode, block, value, targetType) : InvalidHandle;
+uint64_t pllvmCast(unsigned Opcode, uint64_t Block, uint64_t Value,
+                   uint64_t TargetType) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->cast(Opcode, Block, Value, TargetType) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_select(void *opaque, uint64_t block, uint64_t condition,
-                              uint64_t trueValue, uint64_t falseValue) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->select(block, condition, trueValue, falseValue) : InvalidHandle;
+uint64_t pllvmBuilderSelect(void *Opaque, uint64_t Block, uint64_t Condition,
+                            uint64_t TrueValue, uint64_t FalseValue) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->select(Block, Condition, TrueValue, FalseValue) : InvalidHandle;
 }
 
-uint64_t pllvm_select(uint64_t block, uint64_t condition, uint64_t trueValue,
-                      uint64_t falseValue) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->select(block, condition, trueValue, falseValue) : InvalidHandle;
+uint64_t pllvmSelect(uint64_t Block, uint64_t Condition, uint64_t TrueValue,
+                     uint64_t FalseValue) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->select(Block, Condition, TrueValue, FalseValue) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_phi(void *opaque, uint64_t block, uint64_t type,
-                           const uint64_t *values, const uint64_t *blocks,
-                           size_t count) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->phi(block, type, llvm::ArrayRef<uint64_t>(values, count),
-                    llvm::ArrayRef<uint64_t>(blocks, count))
+uint64_t pllvmBuilderPhi(void *Opaque, uint64_t Block, uint64_t Type,
+                         const uint64_t *Values, const uint64_t *Blocks,
+                         size_t Count) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->phi(Block, Type, llvm::ArrayRef<uint64_t>(Values, Count),
+                    llvm::ArrayRef<uint64_t>(Blocks, Count))
            : InvalidHandle;
 }
 
-uint64_t pllvm_phi(uint64_t block, uint64_t type, const uint64_t *values,
-                   const uint64_t *blocks, size_t count) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->phi(block, type, llvm::ArrayRef<uint64_t>(values, count),
-                    llvm::ArrayRef<uint64_t>(blocks, count))
+uint64_t pllvmPhi(uint64_t Block, uint64_t Type, const uint64_t *Values,
+                  const uint64_t *Blocks, size_t Count) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->phi(Block, Type, llvm::ArrayRef<uint64_t>(Values, Count),
+                    llvm::ArrayRef<uint64_t>(Blocks, Count))
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_switch(void *opaque, uint64_t block, uint64_t condition,
-                              uint64_t defaultBlock, const uint64_t *caseValues,
-                              const uint64_t *caseBlocks, size_t count) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->switchInst(block, condition, defaultBlock,
-                           llvm::ArrayRef<uint64_t>(caseValues, count),
-                           llvm::ArrayRef<uint64_t>(caseBlocks, count))
+uint64_t pllvmBuilderSwitch(void *Opaque, uint64_t Block, uint64_t Condition,
+                            uint64_t DefaultBlock, const uint64_t *CaseValues,
+                            const uint64_t *CaseBlocks, size_t Count) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->switchInst(Block, Condition, DefaultBlock,
+                           llvm::ArrayRef<uint64_t>(CaseValues, Count),
+                           llvm::ArrayRef<uint64_t>(CaseBlocks, Count))
            : InvalidHandle;
 }
 
-uint64_t pllvm_switch(uint64_t block, uint64_t condition, uint64_t defaultBlock,
-                      const uint64_t *caseValues, const uint64_t *caseBlocks,
-                      size_t count) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->switchInst(block, condition, defaultBlock,
-                           llvm::ArrayRef<uint64_t>(caseValues, count),
-                           llvm::ArrayRef<uint64_t>(caseBlocks, count))
+uint64_t pllvmSwitch(uint64_t Block, uint64_t Condition, uint64_t DefaultBlock,
+                     const uint64_t *CaseValues, const uint64_t *CaseBlocks,
+                     size_t Count) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->switchInst(Block, Condition, DefaultBlock,
+                           llvm::ArrayRef<uint64_t>(CaseValues, Count),
+                           llvm::ArrayRef<uint64_t>(CaseBlocks, Count))
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_indirect_br(void *opaque, uint64_t block,
-                                   uint64_t address,
-                                   const uint64_t *destinations, size_t count) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->indirectBr(block, address,
-                           llvm::ArrayRef<uint64_t>(destinations, count))
+uint64_t pllvmBuilderIndirectBr(void *Opaque, uint64_t Block, uint64_t Address,
+                                const uint64_t *Destinations, size_t Count) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->indirectBr(Block, Address,
+                           llvm::ArrayRef<uint64_t>(Destinations, Count))
            : InvalidHandle;
 }
 
-uint64_t pllvm_indirect_br(uint64_t block, uint64_t address,
-                           const uint64_t *destinations, size_t count) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->indirectBr(block, address,
-                           llvm::ArrayRef<uint64_t>(destinations, count))
+uint64_t pllvmIndirectBr(uint64_t Block, uint64_t Address,
+                         const uint64_t *Destinations, size_t Count) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->indirectBr(Block, Address,
+                           llvm::ArrayRef<uint64_t>(Destinations, Count))
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_invoke(void *opaque, uint64_t block, uint64_t callee,
-                              const uint64_t *arguments, size_t count,
-                              uint64_t normalBlock, uint64_t unwindBlock,
-                              const char *name, size_t nameLength) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->invoke(block, callee,
-                       llvm::ArrayRef<uint64_t>(arguments, count), normalBlock,
-                       unwindBlock,
-                       llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmBuilderInvoke(void *Opaque, uint64_t Block, uint64_t Callee,
+                            const uint64_t *Arguments, size_t Count,
+                            uint64_t NormalBlock, uint64_t UnwindBlock,
+                            const char *Name, size_t NameLength) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->invoke(Block, Callee,
+                       llvm::ArrayRef<uint64_t>(Arguments, Count), NormalBlock,
+                       UnwindBlock,
+                       llvm::StringRef(Name ? Name : "", NameLength))
            : InvalidHandle;
 }
 
-uint64_t pllvm_invoke(uint64_t block, uint64_t callee,
-                      const uint64_t *arguments, size_t count,
-                      uint64_t normalBlock, uint64_t unwindBlock,
-                      const char *name, size_t nameLength) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->invoke(block, callee,
-                       llvm::ArrayRef<uint64_t>(arguments, count), normalBlock,
-                       unwindBlock,
-                       llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmInvoke(uint64_t Block, uint64_t Callee, const uint64_t *Arguments,
+                     size_t Count, uint64_t NormalBlock, uint64_t UnwindBlock,
+                     const char *Name, size_t NameLength) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->invoke(Block, Callee,
+                       llvm::ArrayRef<uint64_t>(Arguments, Count), NormalBlock,
+                       UnwindBlock,
+                       llvm::StringRef(Name ? Name : "", NameLength))
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_callbr(void *opaque, uint64_t block, uint64_t callee,
-                              const uint64_t *arguments, size_t count,
-                              uint64_t fallthroughBlock,
-                              const uint64_t *indirectBlocks,
-                              size_t indirectCount, const char *name,
-                              size_t nameLength) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->callBr(block, callee,
-                       llvm::ArrayRef<uint64_t>(arguments, count),
-                       fallthroughBlock,
-                       llvm::ArrayRef<uint64_t>(indirectBlocks, indirectCount),
-                       llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmBuilderCallbr(void *Opaque, uint64_t Block, uint64_t Callee,
+                            const uint64_t *Arguments, size_t Count,
+                            uint64_t FallthroughBlock,
+                            const uint64_t *IndirectBlocks,
+                            size_t IndirectCount, const char *Name,
+                            size_t NameLength) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->callBr(Block, Callee,
+                       llvm::ArrayRef<uint64_t>(Arguments, Count),
+                       FallthroughBlock,
+                       llvm::ArrayRef<uint64_t>(IndirectBlocks, IndirectCount),
+                       llvm::StringRef(Name ? Name : "", NameLength))
            : InvalidHandle;
 }
 
-uint64_t pllvm_callbr(uint64_t block, uint64_t callee,
-                      const uint64_t *arguments, size_t count,
-                      uint64_t fallthroughBlock, const uint64_t *indirectBlocks,
-                      size_t indirectCount, const char *name,
-                      size_t nameLength) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->callBr(block, callee,
-                       llvm::ArrayRef<uint64_t>(arguments, count),
-                       fallthroughBlock,
-                       llvm::ArrayRef<uint64_t>(indirectBlocks, indirectCount),
-                       llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmCallbr(uint64_t Block, uint64_t Callee, const uint64_t *Arguments,
+                     size_t Count, uint64_t FallthroughBlock,
+                     const uint64_t *IndirectBlocks, size_t IndirectCount,
+                     const char *Name, size_t NameLength) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->callBr(Block, Callee,
+                       llvm::ArrayRef<uint64_t>(Arguments, Count),
+                       FallthroughBlock,
+                       llvm::ArrayRef<uint64_t>(IndirectBlocks, IndirectCount),
+                       llvm::StringRef(Name ? Name : "", NameLength))
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_resume(void *opaque, uint64_t block, uint64_t value) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->resume(block, value) : InvalidHandle;
+uint64_t pllvmBuilderResume(void *Opaque, uint64_t Block, uint64_t Value) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->resume(Block, Value) : InvalidHandle;
 }
 
-uint64_t pllvm_resume(uint64_t block, uint64_t value) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->resume(block, value) : InvalidHandle;
+uint64_t pllvmResume(uint64_t Block, uint64_t Value) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->resume(Block, Value) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_unreachable(void *opaque, uint64_t block) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->unreachable(block) : InvalidHandle;
+uint64_t pllvmBuilderUnreachable(void *Opaque, uint64_t Block) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->unreachable(Block) : InvalidHandle;
 }
 
-uint64_t pllvm_unreachable(uint64_t block) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->unreachable(block) : InvalidHandle;
+uint64_t pllvmUnreachable(uint64_t Block) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->unreachable(Block) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_fence(void *opaque, uint64_t block, unsigned ordering,
-                             const char *syncScope, size_t scopeLength) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->fence(block, ordering,
-                      llvm::StringRef(syncScope ? syncScope : "", scopeLength))
+uint64_t pllvmBuilderFence(void *Opaque, uint64_t Block, unsigned Ordering,
+                           const char *SyncScope, size_t ScopeLength) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->fence(Block, Ordering,
+                      llvm::StringRef(SyncScope ? SyncScope : "", ScopeLength))
            : InvalidHandle;
 }
 
-uint64_t pllvm_fence(uint64_t block, unsigned ordering, const char *syncScope,
-                     size_t scopeLength) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->fence(block, ordering,
-                      llvm::StringRef(syncScope ? syncScope : "", scopeLength))
+uint64_t pllvmFence(uint64_t Block, unsigned Ordering, const char *SyncScope,
+                    size_t ScopeLength) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->fence(Block, Ordering,
+                      llvm::StringRef(SyncScope ? SyncScope : "", ScopeLength))
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_cmpxchg(void *opaque, uint64_t block, uint64_t pointer,
-                               uint64_t compare, uint64_t newValue,
-                               unsigned successOrdering,
-                               unsigned failureOrdering, int weak) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->cmpxchg(block, pointer, compare, newValue, successOrdering,
-                        failureOrdering, weak != 0)
+uint64_t pllvmBuilderCmpxchg(void *Opaque, uint64_t Block, uint64_t Pointer,
+                             uint64_t Compare, uint64_t NewValue,
+                             unsigned SuccessOrdering, unsigned FailureOrdering,
+                             int Weak) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->cmpxchg(Block, Pointer, Compare, NewValue, SuccessOrdering,
+                        FailureOrdering, Weak != 0)
            : InvalidHandle;
 }
 
-uint64_t pllvm_cmpxchg(uint64_t block, uint64_t pointer, uint64_t compare,
-                       uint64_t newValue, unsigned successOrdering,
-                       unsigned failureOrdering, int weak) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->cmpxchg(block, pointer, compare, newValue, successOrdering,
-                        failureOrdering, weak != 0)
+uint64_t pllvmCmpxchg(uint64_t Block, uint64_t Pointer, uint64_t Compare,
+                      uint64_t NewValue, unsigned SuccessOrdering,
+                      unsigned FailureOrdering, int Weak) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->cmpxchg(Block, Pointer, Compare, NewValue, SuccessOrdering,
+                        FailureOrdering, Weak != 0)
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_atomicrmw(void *opaque, uint64_t block,
-                                 unsigned operation, uint64_t pointer,
-                                 uint64_t value, unsigned ordering,
-                                 int isVolatile) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->atomicrmw(block, operation, pointer, value, ordering,
-                          isVolatile != 0)
+uint64_t pllvmBuilderAtomicrmw(void *Opaque, uint64_t Block, unsigned Operation,
+                               uint64_t Pointer, uint64_t Value,
+                               unsigned Ordering, int IsVolatile) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->atomicrmw(Block, Operation, Pointer, Value, Ordering,
+                          IsVolatile != 0)
            : InvalidHandle;
 }
 
-uint64_t pllvm_atomicrmw(uint64_t block, unsigned operation, uint64_t pointer,
-                         uint64_t value, unsigned ordering, int isVolatile) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->atomicrmw(block, operation, pointer, value, ordering,
-                          isVolatile != 0)
+uint64_t pllvmAtomicrmw(uint64_t Block, unsigned Operation, uint64_t Pointer,
+                        uint64_t Value, unsigned Ordering, int IsVolatile) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->atomicrmw(Block, Operation, Pointer, Value, Ordering,
+                          IsVolatile != 0)
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_extract_element(void *opaque, uint64_t block,
-                                       uint64_t vector, uint64_t index) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->extractElement(block, vector, index) : InvalidHandle;
+uint64_t pllvmBuilderExtractElement(void *Opaque, uint64_t Block,
+                                    uint64_t Vector, uint64_t Index) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->extractElement(Block, Vector, Index) : InvalidHandle;
 }
 
-uint64_t pllvm_extract_element(uint64_t block, uint64_t vector,
-                               uint64_t index) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->extractElement(block, vector, index) : InvalidHandle;
+uint64_t pllvmExtractElement(uint64_t Block, uint64_t Vector, uint64_t Index) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->extractElement(Block, Vector, Index) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_insert_element(void *opaque, uint64_t block,
-                                      uint64_t vector, uint64_t value,
-                                      uint64_t index) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->insertElement(block, vector, value, index) : InvalidHandle;
+uint64_t pllvmBuilderInsertElement(void *Opaque, uint64_t Block,
+                                   uint64_t Vector, uint64_t Value,
+                                   uint64_t Index) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->insertElement(Block, Vector, Value, Index) : InvalidHandle;
 }
 
-uint64_t pllvm_insert_element(uint64_t block, uint64_t vector, uint64_t value,
-                              uint64_t index) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->insertElement(block, vector, value, index) : InvalidHandle;
+uint64_t pllvmInsertElement(uint64_t Block, uint64_t Vector, uint64_t Value,
+                            uint64_t Index) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->insertElement(Block, Vector, Value, Index) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_shuffle_vector(void *opaque, uint64_t block,
-                                      uint64_t first, uint64_t second,
-                                      uint64_t mask) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->shuffleVector(block, first, second, mask) : InvalidHandle;
+uint64_t pllvmBuilderShuffleVector(void *Opaque, uint64_t Block, uint64_t First,
+                                   uint64_t Second, uint64_t Mask) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->shuffleVector(Block, First, Second, Mask) : InvalidHandle;
 }
 
-uint64_t pllvm_shuffle_vector(uint64_t block, uint64_t first, uint64_t second,
-                              uint64_t mask) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->shuffleVector(block, first, second, mask) : InvalidHandle;
+uint64_t pllvmShuffleVector(uint64_t Block, uint64_t First, uint64_t Second,
+                            uint64_t Mask) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->shuffleVector(Block, First, Second, Mask) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_extract_value(void *opaque, uint64_t block,
-                                     uint64_t aggregate, unsigned index) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->extractValue(block, aggregate, index) : InvalidHandle;
+uint64_t pllvmBuilderExtractValue(void *Opaque, uint64_t Block,
+                                  uint64_t Aggregate, unsigned Index) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->extractValue(Block, Aggregate, Index) : InvalidHandle;
 }
 
-uint64_t pllvm_extract_value(uint64_t block, uint64_t aggregate,
-                             unsigned index) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->extractValue(block, aggregate, index) : InvalidHandle;
+uint64_t pllvmExtractValue(uint64_t Block, uint64_t Aggregate, unsigned Index) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->extractValue(Block, Aggregate, Index) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_insert_value(void *opaque, uint64_t block,
-                                    uint64_t aggregate, uint64_t value,
-                                    unsigned index) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->insertValue(block, aggregate, value, index) : InvalidHandle;
+uint64_t pllvmBuilderInsertValue(void *Opaque, uint64_t Block,
+                                 uint64_t Aggregate, uint64_t Value,
+                                 unsigned Index) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->insertValue(Block, Aggregate, Value, Index) : InvalidHandle;
 }
 
-uint64_t pllvm_insert_value(uint64_t block, uint64_t aggregate, uint64_t value,
-                            unsigned index) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->insertValue(block, aggregate, value, index) : InvalidHandle;
+uint64_t pllvmInsertValue(uint64_t Block, uint64_t Aggregate, uint64_t Value,
+                          unsigned Index) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->insertValue(Block, Aggregate, Value, Index) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_va_arg(void *opaque, uint64_t block, uint64_t list,
-                              uint64_t type) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->vaArg(block, list, type) : InvalidHandle;
+uint64_t pllvmBuilderVaArg(void *Opaque, uint64_t Block, uint64_t List,
+                           uint64_t Type) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->vaArg(Block, List, Type) : InvalidHandle;
 }
 
-uint64_t pllvm_va_arg(uint64_t block, uint64_t list, uint64_t type) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->vaArg(block, list, type) : InvalidHandle;
+uint64_t pllvmVaArg(uint64_t Block, uint64_t List, uint64_t Type) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->vaArg(Block, List, Type) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_landing_pad(void *opaque, uint64_t block, uint64_t type,
-                                   uint64_t personality, uint64_t clause) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->landingPad(block, type, personality, clause) : InvalidHandle;
+uint64_t pllvmBuilderLandingPad(void *Opaque, uint64_t Block, uint64_t Type,
+                                uint64_t Personality, uint64_t Clause) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->landingPad(Block, Type, Personality, Clause) : InvalidHandle;
 }
 
-uint64_t pllvm_landing_pad(uint64_t block, uint64_t type, uint64_t personality,
-                           uint64_t clause) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->landingPad(block, type, personality, clause) : InvalidHandle;
+uint64_t pllvmLandingPad(uint64_t Block, uint64_t Type, uint64_t Personality,
+                         uint64_t Clause) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->landingPad(Block, Type, Personality, Clause) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_catch_pad(void *opaque, uint64_t block, uint64_t type,
-                                 const uint64_t *arguments, size_t count) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->catchPad(block, type,
-                         llvm::ArrayRef<uint64_t>(arguments, count))
+uint64_t pllvmBuilderCatchPad(void *Opaque, uint64_t Block, uint64_t Type,
+                              const uint64_t *Arguments, size_t Count) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->catchPad(Block, Type,
+                         llvm::ArrayRef<uint64_t>(Arguments, Count))
            : InvalidHandle;
 }
 
-uint64_t pllvm_catch_pad(uint64_t block, uint64_t type,
-                         const uint64_t *arguments, size_t count) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->catchPad(block, type,
-                         llvm::ArrayRef<uint64_t>(arguments, count))
+uint64_t pllvmCatchPad(uint64_t Block, uint64_t Type, const uint64_t *Arguments,
+                       size_t Count) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->catchPad(Block, Type,
+                         llvm::ArrayRef<uint64_t>(Arguments, Count))
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_cleanup_pad(void *opaque, uint64_t block, uint64_t type,
-                                   const uint64_t *arguments, size_t count) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->cleanupPad(block, type,
-                           llvm::ArrayRef<uint64_t>(arguments, count))
+uint64_t pllvmBuilderCleanupPad(void *Opaque, uint64_t Block, uint64_t Type,
+                                const uint64_t *Arguments, size_t Count) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->cleanupPad(Block, Type,
+                           llvm::ArrayRef<uint64_t>(Arguments, Count))
            : InvalidHandle;
 }
 
-uint64_t pllvm_cleanup_pad(uint64_t block, uint64_t type,
-                           const uint64_t *arguments, size_t count) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->cleanupPad(block, type,
-                           llvm::ArrayRef<uint64_t>(arguments, count))
+uint64_t pllvmCleanupPad(uint64_t Block, uint64_t Type,
+                         const uint64_t *Arguments, size_t Count) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->cleanupPad(Block, Type,
+                           llvm::ArrayRef<uint64_t>(Arguments, Count))
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_catch_switch(void *opaque, uint64_t block,
-                                    uint64_t parentPad, uint64_t defaultPad,
-                                    const uint64_t *handlers, size_t count) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->catchSwitch(block, parentPad, defaultPad,
-                            llvm::ArrayRef<uint64_t>(handlers, count))
+uint64_t pllvmBuilderCatchSwitch(void *Opaque, uint64_t Block,
+                                 uint64_t ParentPad, uint64_t DefaultPad,
+                                 const uint64_t *Handlers, size_t Count) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->catchSwitch(Block, ParentPad, DefaultPad,
+                            llvm::ArrayRef<uint64_t>(Handlers, Count))
            : InvalidHandle;
 }
 
-uint64_t pllvm_catch_switch(uint64_t block, uint64_t parentPad,
-                            uint64_t defaultPad, const uint64_t *handlers,
-                            size_t count) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->catchSwitch(block, parentPad, defaultPad,
-                            llvm::ArrayRef<uint64_t>(handlers, count))
+uint64_t pllvmCatchSwitch(uint64_t Block, uint64_t ParentPad,
+                          uint64_t DefaultPad, const uint64_t *Handlers,
+                          size_t Count) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->catchSwitch(Block, ParentPad, DefaultPad,
+                            llvm::ArrayRef<uint64_t>(Handlers, Count))
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_catch_ret(void *opaque, uint64_t block,
-                                 uint64_t catchPad, uint64_t target) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->catchRet(block, catchPad, target) : InvalidHandle;
+uint64_t pllvmBuilderCatchRet(void *Opaque, uint64_t Block, uint64_t CatchPad,
+                              uint64_t Target) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->catchRet(Block, CatchPad, Target) : InvalidHandle;
 }
 
-uint64_t pllvm_catch_ret(uint64_t block, uint64_t catchPad, uint64_t target) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->catchRet(block, catchPad, target) : InvalidHandle;
+uint64_t pllvmCatchRet(uint64_t Block, uint64_t CatchPad, uint64_t Target) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->catchRet(Block, CatchPad, Target) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_cleanup_ret(void *opaque, uint64_t block,
-                                   uint64_t cleanupPad, uint64_t unwindTarget) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->cleanupRet(block, cleanupPad, unwindTarget) : InvalidHandle;
+uint64_t pllvmBuilderCleanupRet(void *Opaque, uint64_t Block,
+                                uint64_t CleanupPad, uint64_t UnwindTarget) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->cleanupRet(Block, CleanupPad, UnwindTarget) : InvalidHandle;
 }
 
-uint64_t pllvm_cleanup_ret(uint64_t block, uint64_t cleanupPad,
-                           uint64_t unwindTarget) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->cleanupRet(block, cleanupPad, unwindTarget) : InvalidHandle;
+uint64_t pllvmCleanupRet(uint64_t Block, uint64_t CleanupPad,
+                         uint64_t UnwindTarget) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->cleanupRet(Block, CleanupPad, UnwindTarget) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_freeze(void *opaque, uint64_t block, uint64_t value,
-                              const char *name, size_t nameLength) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->freeze(block, value,
-                       llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmBuilderFreeze(void *Opaque, uint64_t Block, uint64_t Value,
+                            const char *Name, size_t NameLength) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->freeze(Block, Value,
+                       llvm::StringRef(Name ? Name : "", NameLength))
            : InvalidHandle;
 }
 
-uint64_t pllvm_freeze(uint64_t block, uint64_t value, const char *name,
-                      size_t nameLength) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->freeze(block, value,
-                       llvm::StringRef(name ? name : "", nameLength))
+uint64_t pllvmFreeze(uint64_t Block, uint64_t Value, const char *Name,
+                     size_t NameLength) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->freeze(Block, Value,
+                       llvm::StringRef(Name ? Name : "", NameLength))
            : InvalidHandle;
 }
 
-uint64_t pllvm_builder_constant_zero(void *opaque, uint64_t type) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->constantZero(type) : InvalidHandle;
+uint64_t pllvmBuilderConstantZero(void *Opaque, uint64_t Type) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->constantZero(Type) : InvalidHandle;
 }
 
-uint64_t pllvm_constant_zero(uint64_t type) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->constantZero(type) : InvalidHandle;
+uint64_t pllvmConstantZero(uint64_t Type) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->constantZero(Type) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_constant_null(void *opaque, uint64_t type) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->constantNull(type) : InvalidHandle;
+uint64_t pllvmBuilderConstantNull(void *Opaque, uint64_t Type) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->constantNull(Type) : InvalidHandle;
 }
 
-uint64_t pllvm_constant_null(uint64_t type) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->constantNull(type) : InvalidHandle;
+uint64_t pllvmConstantNull(uint64_t Type) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->constantNull(Type) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_undef(void *opaque, uint64_t type) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->undef(type) : InvalidHandle;
+uint64_t pllvmBuilderUndef(void *Opaque, uint64_t Type) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->undef(Type) : InvalidHandle;
 }
 
-uint64_t pllvm_undef(uint64_t type) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->undef(type) : InvalidHandle;
+uint64_t pllvmUndef(uint64_t Type) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->undef(Type) : InvalidHandle;
 }
 
-uint64_t pllvm_builder_poison(void *opaque, uint64_t type) {
-  auto *b = static_cast<Builder *>(opaque);
-  return b ? b->poison(type) : InvalidHandle;
+uint64_t pllvmBuilderPoison(void *Opaque, uint64_t Type) {
+  auto *B = static_cast<Builder *>(Opaque);
+  return B ? B->poison(Type) : InvalidHandle;
 }
 
-uint64_t pllvm_poison(uint64_t type) {
-  Builder *b = Builder::getCurrent();
-  return b ? b->poison(type) : InvalidHandle;
+uint64_t pllvmPoison(uint64_t Type) {
+  Builder *B = Builder::getCurrent();
+  return B ? B->poison(Type) : InvalidHandle;
 }
 
 } // extern "C"

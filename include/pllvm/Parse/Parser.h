@@ -24,12 +24,12 @@ struct ParsedFile {
 
 class Parser {
 public:
-  static ParsedFile parse(SourceManager &sourceManager, FileID file,
-                          DiagnosticEngine &diagnostics);
-  static ParsedFile parseTokens(SourceManager &sourceManager,
-                                TokenizedBuffer tokens,
-                                DiagnosticEngine &diagnostics,
-                                llvm::ArrayRef<MacroInsertion> insertions = {});
+  static ParsedFile parse(SourceManager &SourceManager, FileID File,
+                          DiagnosticEngine &Diagnostics);
+  static ParsedFile parseTokens(SourceManager &SourceManager,
+                                TokenizedBuffer Tokens,
+                                DiagnosticEngine &Diagnostics,
+                                llvm::ArrayRef<MacroInsertion> Insertions = {});
 };
 
 } // namespace pllvm

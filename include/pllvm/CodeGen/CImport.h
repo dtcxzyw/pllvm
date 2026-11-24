@@ -33,15 +33,15 @@ class CImportHooks {
 public:
   virtual ~CImportHooks() = default;
 
-  virtual bool hasFunction(llvm::StringRef name) const = 0;
-  virtual void addFunction(llvm::StringRef name, semir::FunctionId id) = 0;
-  virtual bool hasGlobal(llvm::StringRef name) const = 0;
-  virtual void addGlobal(llvm::StringRef name, semir::GlobalId id) = 0;
-  virtual bool hasConstant(llvm::StringRef name) const = 0;
-  virtual void addConstant(llvm::StringRef name, semir::TypeId type,
-                           semir::ConstantId value) = 0;
-  virtual void addNamedType(llvm::StringRef name, semir::TypeId type) = 0;
-  virtual void applyFunctionDefaults(semir::Function &function) = 0;
+  virtual bool hasFunction(llvm::StringRef Name) const = 0;
+  virtual void addFunction(llvm::StringRef Name, semir::FunctionId Id) = 0;
+  virtual bool hasGlobal(llvm::StringRef Name) const = 0;
+  virtual void addGlobal(llvm::StringRef Name, semir::GlobalId Id) = 0;
+  virtual bool hasConstant(llvm::StringRef Name) const = 0;
+  virtual void addConstant(llvm::StringRef Name, semir::TypeId Type,
+                           semir::ConstantId Value) = 0;
+  virtual void addNamedType(llvm::StringRef Name, semir::TypeId Type) = 0;
+  virtual void applyFunctionDefaults(semir::Function &Function) = 0;
 };
 
 enum class CAbiTarget {
@@ -80,50 +80,50 @@ struct CAbiInfo {
 /// classifies C aggregate ABIs for the configured target.
 class CImporter {
 public:
-  CImporter(semir::Module &module, CImportOptions options, CImportHooks &hooks,
-            DiagnosticEngine &diagnostics);
+  CImporter(semir::Module &Module, CImportOptions Options, CImportHooks &Hooks,
+            DiagnosticEngine &Diagnostics);
   ~CImporter();
 
   CImporter(const CImporter &) = delete;
   CImporter &operator=(const CImporter &) = delete;
 
   /// Imports one header under nameSpace. Reports diagnostics on failure.
-  void importHeader(llvm::StringRef header, llvm::StringRef nameSpace);
+  void importHeader(llvm::StringRef Header, llvm::StringRef NameSpace);
 
   /// Imports a header set as one translation unit under nameSpace. Later
   /// headers see declarations from earlier ones, and the cache is keyed by the
   /// whole set.
-  void importHeaders(llvm::ArrayRef<std::string> headers,
-                     llvm::StringRef nameSpace);
+  void importHeaders(llvm::ArrayRef<std::string> Headers,
+                     llvm::StringRef NameSpace);
 
   /// Computes a fingerprint of a header set and its transitive includes under
   /// the import options. Returns zero when the headers cannot be parsed.
-  static uint64_t headerSetFingerprint(const CImportOptions &options,
-                                       llvm::ArrayRef<std::string> headers);
+  static uint64_t headerSetFingerprint(const CImportOptions &Options,
+                                       llvm::ArrayRef<std::string> Headers);
 
   /// Returns whether a function-like or unevaluable C macro was skipped.
-  bool isSkippedMacro(llvm::StringRef qualifiedName) const;
+  bool isSkippedMacro(llvm::StringRef QualifiedName) const;
 
   /// Returns whether type uses the aggregate C ABI.
-  bool isCAbiAggregate(semir::TypeId type) const;
+  bool isCAbiAggregate(semir::TypeId Type) const;
 
   /// Classifies an exported function signature for aggregate ABI lowering.
-  bool classifyCAbiSignature(semir::TypeId returnType,
-                             llvm::ArrayRef<semir::TypeId> params,
-                             CAbiInfo &returnAbi,
-                             llvm::SmallVectorImpl<CAbiInfo> &parameterAbi);
+  bool classifyCAbiSignature(semir::TypeId ReturnType,
+                             llvm::ArrayRef<semir::TypeId> Params,
+                             CAbiInfo &ReturnAbi,
+                             llvm::SmallVectorImpl<CAbiInfo> &ParameterAbi);
 
   /// Emits the internal aggregate wrapper used by a #[c_export] function.
-  void createCExportWrapper(semir::FunctionId sourceFunction,
-                            llvm::ArrayRef<CAbiInfo> parameterAbi,
-                            CAbiInfo returnAbi);
+  void createCExportWrapper(semir::FunctionId SourceFunction,
+                            llvm::ArrayRef<CAbiInfo> ParameterAbi,
+                            CAbiInfo ReturnAbi);
 
   /// Creates a zeroext/signext attribute for an exported type, if required by
   /// the target ABI.
-  semir::AttributeId makeCAbiExtensionAttribute(semir::TypeId type);
+  semir::AttributeId makeCAbiExtensionAttribute(semir::TypeId Type);
 
   /// Adds target ABI extension attributes to a parsed function.
-  void addTargetExtensionAttributes(semir::Function &function);
+  void addTargetExtensionAttributes(semir::Function &Function);
 
 private:
   struct Impl;

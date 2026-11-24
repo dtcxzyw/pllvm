@@ -5,8 +5,8 @@
 
 namespace pllvm {
 
-llvm::StringRef getTokenKindName(TokenKind kind) {
-  switch (kind) {
+llvm::StringRef getTokenKindName(TokenKind Kind) {
+  switch (Kind) {
 #define PLLVM_TOKEN(NAME, SPELLING)                                            \
   case TokenKind::NAME:                                                        \
     return SPELLING;
@@ -65,19 +65,19 @@ llvm::StringRef getTokenKindName(TokenKind kind) {
   llvm_unreachable("unknown token kind");
 }
 
-bool isNameToken(TokenKind kind) {
-  return kind == TokenKind::Identifier || kind == TokenKind::LocalName ||
-         kind == TokenKind::GlobalName || kind == TokenKind::MetadataName ||
-         kind == TokenKind::MetaName || kind == TokenKind::AttrGroup;
+bool isNameToken(TokenKind Kind) {
+  return Kind == TokenKind::Identifier || Kind == TokenKind::LocalName ||
+         Kind == TokenKind::GlobalName || Kind == TokenKind::MetadataName ||
+         Kind == TokenKind::MetaName || Kind == TokenKind::AttrGroup;
 }
 
-bool isLiteralToken(TokenKind kind) {
-  return kind == TokenKind::Integer || kind == TokenKind::Float ||
-         kind == TokenKind::String || kind == TokenKind::CString;
+bool isLiteralToken(TokenKind Kind) {
+  return Kind == TokenKind::Integer || Kind == TokenKind::Float ||
+         Kind == TokenKind::String || Kind == TokenKind::CString;
 }
 
-bool isPunctuationToken(TokenKind kind) {
-  return !isNameToken(kind) && !isLiteralToken(kind) && kind != TokenKind::Eof;
+bool isPunctuationToken(TokenKind Kind) {
+  return !isNameToken(Kind) && !isLiteralToken(Kind) && Kind != TokenKind::Eof;
 }
 
 } // namespace pllvm

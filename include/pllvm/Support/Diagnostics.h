@@ -23,9 +23,9 @@ enum class DiagnosticID : uint16_t {
   Last
 };
 
-llvm::StringRef getDiagnosticName(DiagnosticID id);
-llvm::StringRef getDiagnosticMessage(DiagnosticID id);
-Severity getDiagnosticSeverity(DiagnosticID id);
+llvm::StringRef getDiagnosticName(DiagnosticID Id);
+llvm::StringRef getDiagnosticMessage(DiagnosticID Id);
+Severity getDiagnosticSeverity(DiagnosticID Id);
 
 struct Note {
   SourceLocation Location;
@@ -52,16 +52,16 @@ class DiagnosticEngine;
 class DiagnosticBuilder {
 public:
   DiagnosticBuilder() = default;
-  DiagnosticBuilder(DiagnosticEngine &engine, uint32_t index)
-      : Engine(&engine), Index(index) {}
+  DiagnosticBuilder(DiagnosticEngine &Engine, uint32_t Index)
+      : Engine(&Engine), Index(Index) {}
   DiagnosticBuilder(const DiagnosticBuilder &) = delete;
   DiagnosticBuilder &operator=(const DiagnosticBuilder &) = delete;
-  DiagnosticBuilder(DiagnosticBuilder &&other) noexcept;
-  DiagnosticBuilder &operator=(DiagnosticBuilder &&other) noexcept;
+  DiagnosticBuilder(DiagnosticBuilder &&Other) noexcept;
+  DiagnosticBuilder &operator=(DiagnosticBuilder &&Other) noexcept;
   ~DiagnosticBuilder() = default;
 
-  DiagnosticBuilder &addNote(SourceLocation location, llvm::Twine message);
-  DiagnosticBuilder &addFixIt(SourceRange range, llvm::StringRef replacement);
+  DiagnosticBuilder &addNote(SourceLocation Location, llvm::Twine Message);
+  DiagnosticBuilder &addFixIt(SourceRange Range, llvm::StringRef Replacement);
 
 private:
   DiagnosticEngine *Engine = nullptr;
@@ -70,22 +70,22 @@ private:
 
 class DiagnosticEngine {
 public:
-  explicit DiagnosticEngine(SourceManager &sourceManager)
-      : SourceManagerRef(&sourceManager) {}
+  explicit DiagnosticEngine(SourceManager &SourceManager)
+      : SourceManagerRef(&SourceManager) {}
 
-  DiagnosticBuilder report(DiagnosticID id, SourceLocation location);
-  DiagnosticBuilder report(DiagnosticID id, SourceRange range) {
-    return report(id, range.getBegin());
+  DiagnosticBuilder report(DiagnosticID Id, SourceLocation Location);
+  DiagnosticBuilder report(DiagnosticID Id, SourceRange Range) {
+    return report(Id, Range.getBegin());
   }
-  DiagnosticBuilder report(DiagnosticID id, SourceLocation location,
-                           llvm::ArrayRef<std::string> args);
+  DiagnosticBuilder report(DiagnosticID Id, SourceLocation Location,
+                           llvm::ArrayRef<std::string> Args);
 
   bool hasErrors() const { return ErrorCount != 0; }
   unsigned getErrorCount() const { return ErrorCount; }
   unsigned getWarningCount() const { return WarningCount; }
   unsigned getSuppressedCount() const { return SuppressedCount; }
 
-  void setErrorLimit(unsigned limit) { ErrorLimit = limit; }
+  void setErrorLimit(unsigned Limit) { ErrorLimit = Limit; }
   unsigned getErrorLimit() const { return ErrorLimit; }
 
   llvm::ArrayRef<Diagnostic> getDiagnostics() const { return Diagnostics; }
@@ -95,16 +95,16 @@ public:
   void finalize();
 
   /// Prints diagnostics in a stable order.
-  void print(llvm::raw_ostream &os);
+  void print(llvm::raw_ostream &Os);
 
   void clear();
 
-  Diagnostic &getDiagnostic(uint32_t index) { return Diagnostics[index]; }
+  Diagnostic &getDiagnostic(uint32_t Index) { return Diagnostics[Index]; }
 
 private:
   friend class DiagnosticBuilder;
 
-  bool shouldEmit(Severity level);
+  bool shouldEmit(Severity Level);
 
   SourceManager *SourceManagerRef;
   llvm::SmallVector<Diagnostic, 16> Diagnostics;
@@ -117,8 +117,8 @@ private:
 };
 
 /// Renders a source line with a caret and prints one diagnostic.
-void printDiagnostic(llvm::raw_ostream &os, const SourceManager &sourceManager,
-                     const Diagnostic &diagnostic);
+void printDiagnostic(llvm::raw_ostream &Os, const SourceManager &SourceManager,
+                     const Diagnostic &Diagnostic);
 
 } // namespace pllvm
 

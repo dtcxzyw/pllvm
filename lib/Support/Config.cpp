@@ -17,50 +17,50 @@ Config::Config() {
   LLVMVersionFull = llvmVersionFull();
 }
 
-void Config::setTarget(llvm::StringRef triple) {
-  TargetTriple = triple.str();
-  llvm::Triple parsed(triple);
-  Arch = parsed.getArchName().str();
-  OS = parsed.getOSName().str();
-  Environment = parsed.getEnvironmentName().str();
-  PointerWidth = parsed.getArchPointerBitWidth();
+void Config::setTarget(llvm::StringRef Triple) {
+  TargetTriple = Triple.str();
+  llvm::Triple Parsed(Triple);
+  Arch = Parsed.getArchName().str();
+  OS = Parsed.getOSName().str();
+  Environment = Parsed.getEnvironmentName().str();
+  PointerWidth = Parsed.getArchPointerBitWidth();
   if (PointerWidth == 0)
     PointerWidth = 32;
 }
 
-void Config::setTargetFeatures(llvm::StringRef features) {
+void Config::setTargetFeatures(llvm::StringRef FeatureList) {
   Features.clear();
-  llvm::SmallVector<llvm::StringRef, 8> parts;
-  features.split(parts, ',');
-  for (llvm::StringRef part : parts) {
-    part = part.trim();
-    if (!part.empty())
-      Features.push_back(part.str());
+  llvm::SmallVector<llvm::StringRef, 8> Parts;
+  FeatureList.split(Parts, ',');
+  for (llvm::StringRef Part : Parts) {
+    Part = Part.trim();
+    if (!Part.empty())
+      Features.push_back(Part.str());
   }
 }
 
-void Config::define(llvm::StringRef name, llvm::StringRef value) {
-  Values[name] = value.str();
+void Config::define(llvm::StringRef Name, llvm::StringRef Value) {
+  Values[Name] = Value.str();
 }
 
-bool Config::has(llvm::StringRef name) const { return Values.contains(name); }
+bool Config::has(llvm::StringRef Name) const { return Values.contains(Name); }
 
-std::optional<llvm::StringRef> Config::get(llvm::StringRef name) const {
-  auto it = Values.find(name);
-  if (it == Values.end())
+std::optional<llvm::StringRef> Config::get(llvm::StringRef Name) const {
+  auto It = Values.find(Name);
+  if (It == Values.end())
     return std::nullopt;
-  return llvm::StringRef(it->second);
+  return llvm::StringRef(It->second);
 }
 
-bool Config::hasFeature(llvm::StringRef feature) const {
-  for (const std::string &candidate : Features) {
-    if (candidate == feature || candidate == ("+" + feature).str())
+bool Config::hasFeature(llvm::StringRef Feature) const {
+  for (const std::string &Candidate : Features) {
+    if (Candidate == Feature || Candidate == ("+" + Feature).str())
       return true;
   }
   return false;
 }
 
-bool Config::evaluate(llvm::StringRef expression) const {
+bool Config::evaluate(llvm::StringRef Expression) const {
   struct Parser {
     const Config &Self;
     llvm::StringRef Text;
@@ -72,10 +72,10 @@ bool Config::evaluate(llvm::StringRef expression) const {
               Text[Position] == '\n'))
         ++Position;
     }
-    bool consume(llvm::StringRef text) {
+    bool consume(llvm::StringRef Expected) {
       skip();
-      if (Text.substr(Position).starts_with(text)) {
-        Position += text.size();
+      if (Text.substr(Position).starts_with(Expected)) {
+        Position += Expected.size();
         return true;
       }
       return false;
@@ -90,104 +90,104 @@ bool Config::evaluate(llvm::StringRef expression) const {
         return std::nullopt;
       if (Text[Position] == '"') {
         ++Position;
-        size_t start = Position;
+        size_t Start = Position;
         while (Position < Text.size() && Text[Position] != '"')
           ++Position;
-        std::string value = Text.slice(start, Position).str();
+        std::string Value = Text.slice(Start, Position).str();
         if (Position < Text.size())
           ++Position;
-        return value;
+        return Value;
       }
-      size_t start = Position;
+      size_t Start = Position;
       while (Position < Text.size() &&
              (llvm::isAlnum(Text[Position]) || Text[Position] == '_' ||
               Text[Position] == '.' || Text[Position] == '-'))
         ++Position;
-      if (start == Position)
+      if (Start == Position)
         return std::nullopt;
-      return Text.slice(start, Position).str();
+      return Text.slice(Start, Position).str();
     }
     std::optional<std::string> parseIdentifier() {
       skip();
-      size_t start = Position;
+      size_t Start = Position;
       while (Position < Text.size() &&
              (llvm::isAlnum(Text[Position]) || Text[Position] == '_' ||
               Text[Position] == '.'))
         ++Position;
-      if (start == Position)
+      if (Start == Position)
         return std::nullopt;
-      return Text.slice(start, Position).str();
+      return Text.slice(Start, Position).str();
     }
     std::optional<llvm::SmallVector<std::string, 2>> parseCallArgs() {
-      llvm::SmallVector<std::string, 2> args;
+      llvm::SmallVector<std::string, 2> Args;
       if (consume(")"))
-        return args;
+        return Args;
       while (true) {
-        auto value = parseString();
-        if (!value)
+        auto Value = parseString();
+        if (!Value)
           return std::nullopt;
-        args.push_back(*value);
+        Args.push_back(*Value);
         if (consume(")"))
           break;
         if (!consume(","))
           return std::nullopt;
       }
-      return args;
+      return Args;
     }
     bool evaluateOr() {
-      bool value = evaluateAnd();
+      bool Value = evaluateAnd();
       while (consume("||"))
-        value = evaluateAnd() || value;
-      return value;
+        Value = evaluateAnd() || Value;
+      return Value;
     }
     bool evaluateAnd() {
-      bool value = evaluateUnary();
+      bool Value = evaluateUnary();
       while (consume("&&"))
-        value = evaluateUnary() && value;
-      return value;
+        Value = evaluateUnary() && Value;
+      return Value;
     }
     bool evaluateUnary() {
       if (consume("!"))
         return !evaluateUnary();
       if (consume("(")) {
-        bool value = evaluateOr();
+        bool Value = evaluateOr();
         (void)consume(")");
-        return value;
+        return Value;
       }
       return evaluateComparison();
     }
     bool evaluateComparison() {
-      auto left = parseValue();
-      if (!left)
+      auto Left = parseValue();
+      if (!Left)
         return false;
-      for (llvm::StringRef op : {"==", "!=", "<=", ">=", "<", ">", "="}) {
-        if (!consume(op))
+      for (llvm::StringRef Op : {"==", "!=", "<=", ">=", "<", ">", "="}) {
+        if (!consume(Op))
           continue;
-        auto right = parseValue();
-        if (!right)
+        auto Right = parseValue();
+        if (!Right)
           return false;
-        if (*left == "target_feature" || *left == "feature") {
-          bool enabled = Self.hasFeature(*right);
-          return op == "==" || op == "=" ? enabled : !enabled;
+        if (*Left == "target_feature" || *Left == "feature") {
+          bool Enabled = Self.hasFeature(*Right);
+          return Op == "==" || Op == "=" ? Enabled : !Enabled;
         }
-        if (op == "==" || op == "=")
-          return *left == *right;
-        if (op == "!=")
-          return *left != *right;
-        unsigned lhs = 0;
-        unsigned rhs = 0;
-        if (llvm::StringRef(*left).getAsInteger(10, lhs) ||
-            llvm::StringRef(*right).getAsInteger(10, rhs))
+        if (Op == "==" || Op == "=")
+          return *Left == *Right;
+        if (Op == "!=")
+          return *Left != *Right;
+        unsigned Lhs = 0;
+        unsigned Rhs = 0;
+        if (llvm::StringRef(*Left).getAsInteger(10, Lhs) ||
+            llvm::StringRef(*Right).getAsInteger(10, Rhs))
           return false;
-        if (op == "<")
-          return lhs < rhs;
-        if (op == "<=")
-          return lhs <= rhs;
-        if (op == ">")
-          return lhs > rhs;
-        return lhs >= rhs;
+        if (Op == "<")
+          return Lhs < Rhs;
+        if (Op == "<=")
+          return Lhs <= Rhs;
+        if (Op == ">")
+          return Lhs > Rhs;
+        return Lhs >= Rhs;
       }
-      return *left == "true" || *left == "1";
+      return *Left == "true" || *Left == "1";
     }
     std::optional<std::string> parseValue() {
       skip();
@@ -197,144 +197,144 @@ bool Config::evaluate(llvm::StringRef expression) const {
         return parseString();
       if (Text[Position] == '@')
         ++Position;
-      std::string name = parseIdentifier().value_or("");
-      if (name.empty())
+      std::string Name = parseIdentifier().value_or("");
+      if (Name.empty())
         return std::nullopt;
-      if (llvm::StringRef(name).starts_with("pllvm."))
-        name = name.substr(6);
-      std::string lower = name;
+      if (llvm::StringRef(Name).starts_with("pllvm."))
+        Name = Name.substr(6);
+      std::string Lower = Name;
       if (consume("(")) {
-        auto args = parseCallArgs();
-        if (!args)
+        auto Args = parseCallArgs();
+        if (!Args)
           return std::nullopt;
-        auto first = args->empty() ? std::string() : args->front();
-        if (name == "cfg" || name == "has")
-          return Self.has(first) ? "true" : "false";
-        if (name == "cfg_value") {
-          auto value = Self.get(first);
-          return value ? value->str() : std::string();
+        auto First = Args->empty() ? std::string() : Args->front();
+        if (Name == "cfg" || Name == "has")
+          return Self.has(First) ? "true" : "false";
+        if (Name == "cfg_value") {
+          auto Value = Self.get(First);
+          return Value ? Value->str() : std::string();
         }
-        if (name == "llvm_version")
+        if (Name == "llvm_version")
           return std::to_string(Self.getLLVMVersion());
-        if (name == "llvm_version_full")
+        if (Name == "llvm_version_full")
           return Self.getLLVMVersionFull().str();
-        if (name == "llvm_version_at_least") {
-          unsigned version = 0;
-          if (llvm::StringRef(first).getAsInteger(10, version) ||
-              Self.getLLVMVersion() < version)
+        if (Name == "llvm_version_at_least") {
+          unsigned Version = 0;
+          if (llvm::StringRef(First).getAsInteger(10, Version) ||
+              Self.getLLVMVersion() < Version)
             return "false";
           return "true";
         }
-        if (name == "target_triple")
+        if (Name == "target_triple")
           return Self.getTargetTriple().str();
-        if (name == "target_arch")
+        if (Name == "target_arch")
           return Self.getArch().str();
-        if (name == "target_os")
+        if (Name == "target_os")
           return Self.getOS().str();
-        if (name == "target_env")
+        if (Name == "target_env")
           return Self.getEnvironment().str();
-        if (name == "target_pointer_width")
+        if (Name == "target_pointer_width")
           return std::to_string(Self.getPointerWidth());
-        if (name == "target_cpu")
+        if (Name == "target_cpu")
           return Self.getTargetCPU().str();
-        if (name == "target_feature" || name == "feature")
-          return Self.hasFeature(first) ? "true" : "false";
-        if (name == "str_eq" && args->size() == 2)
-          return (*args)[0] == (*args)[1] ? "true" : "false";
+        if (Name == "target_feature" || Name == "feature")
+          return Self.hasFeature(First) ? "true" : "false";
+        if (Name == "str_eq" && Args->size() == 2)
+          return (*Args)[0] == (*Args)[1] ? "true" : "false";
         return std::nullopt;
       }
-      bool numeric = !name.empty() && llvm::all_of(name, [](char c) {
-        return llvm::isDigit(c);
+      bool Numeric = !Name.empty() && llvm::all_of(Name, [](char C) {
+        return llvm::isDigit(C);
       });
-      if (numeric)
-        return name;
-      if (name == "true")
+      if (Numeric)
+        return Name;
+      if (Name == "true")
         return "true";
-      if (name == "false")
+      if (Name == "false")
         return "false";
-      if (name == "llvm_version")
+      if (Name == "llvm_version")
         return std::to_string(Self.getLLVMVersion());
-      if (name == "llvm_version_full")
+      if (Name == "llvm_version_full")
         return Self.getLLVMVersionFull().str();
-      if (name == "target_triple")
+      if (Name == "target_triple")
         return Self.getTargetTriple().str();
-      if (name == "target_arch")
+      if (Name == "target_arch")
         return Self.getArch().str();
-      if (name == "target_os")
+      if (Name == "target_os")
         return Self.getOS().str();
-      if (name == "target_env")
+      if (Name == "target_env")
         return Self.getEnvironment().str();
-      if (name == "target_pointer_width")
+      if (Name == "target_pointer_width")
         return std::to_string(Self.getPointerWidth());
-      if (name == "target_cpu")
+      if (Name == "target_cpu")
         return Self.getTargetCPU().str();
-      if (name == "target_feature" || name == "feature")
-        return name;
-      return Self.has(lower) ? "true" : "false";
+      if (Name == "target_feature" || Name == "feature")
+        return Name;
+      return Self.has(Lower) ? "true" : "false";
     }
   };
-  Parser parser{*this, expression};
-  return parser.evaluateOr();
+  Parser Parser{*this, Expression};
+  return Parser.evaluateOr();
 }
 
-bool Config::evaluateAtom(llvm::StringRef expression) const {
-  expression = expression.trim();
-  if (expression.starts_with("cfg")) {
-    expression = expression.drop_front(3).trim();
-    if (expression.starts_with("(") && expression.ends_with(")"))
-      expression = expression.drop_front().drop_back().trim();
+bool Config::evaluateAtom(llvm::StringRef Expression) const {
+  Expression = Expression.trim();
+  if (Expression.starts_with("cfg")) {
+    Expression = Expression.drop_front(3).trim();
+    if (Expression.starts_with("(") && Expression.ends_with(")"))
+      Expression = Expression.drop_front().drop_back().trim();
   }
 
-  for (llvm::StringRef op : {"==", "!=", "<=", ">=", "<", ">", "="}) {
-    size_t position = expression.find(op);
-    if (position == llvm::StringRef::npos)
+  for (llvm::StringRef Op : {"==", "!=", "<=", ">=", "<", ">", "="}) {
+    size_t Position = Expression.find(Op);
+    if (Position == llvm::StringRef::npos)
       continue;
-    llvm::StringRef lhs = expression.take_front(position).trim();
-    llvm::StringRef rhs = expression.drop_front(position + op.size()).trim();
-    if (rhs.size() >= 2 && rhs.front() == '"' && rhs.back() == '"')
-      rhs = rhs.slice(1, rhs.size() - 1);
-    if (lhs == "llvm_version" || lhs == "llvm-version") {
-      unsigned version = 0;
-      if (rhs.getAsInteger(10, version))
+    llvm::StringRef Lhs = Expression.take_front(Position).trim();
+    llvm::StringRef Rhs = Expression.drop_front(Position + Op.size()).trim();
+    if (Rhs.size() >= 2 && Rhs.front() == '"' && Rhs.back() == '"')
+      Rhs = Rhs.slice(1, Rhs.size() - 1);
+    if (Lhs == "llvm_version" || Lhs == "llvm-version") {
+      unsigned Version = 0;
+      if (Rhs.getAsInteger(10, Version))
         return false;
-      if (op == "==")
-        return LLVMVersion == version;
-      if (op == "!=")
-        return LLVMVersion != version;
-      if (op == "<")
-        return LLVMVersion < version;
-      if (op == "<=")
-        return LLVMVersion <= version;
-      if (op == ">")
-        return LLVMVersion > version;
-      return LLVMVersion >= version;
+      if (Op == "==")
+        return LLVMVersion == Version;
+      if (Op == "!=")
+        return LLVMVersion != Version;
+      if (Op == "<")
+        return LLVMVersion < Version;
+      if (Op == "<=")
+        return LLVMVersion <= Version;
+      if (Op == ">")
+        return LLVMVersion > Version;
+      return LLVMVersion >= Version;
     }
-    llvm::StringRef actual;
-    if (lhs == "target_arch")
-      actual = Arch;
-    else if (lhs == "target_os")
-      actual = OS;
-    else if (lhs == "target_env")
-      actual = Environment;
-    else if (lhs == "target_pointer_width")
-      actual = PointerWidth == 64 ? "64" : "32";
-    else if (lhs == "target_feature" || lhs == "feature") {
-      bool enabled = hasFeature(rhs);
-      return op == "==" || op == "=" ? enabled : !enabled;
+    llvm::StringRef Actual;
+    if (Lhs == "target_arch")
+      Actual = Arch;
+    else if (Lhs == "target_os")
+      Actual = OS;
+    else if (Lhs == "target_env")
+      Actual = Environment;
+    else if (Lhs == "target_pointer_width")
+      Actual = PointerWidth == 64 ? "64" : "32";
+    else if (Lhs == "target_feature" || Lhs == "feature") {
+      bool Enabled = hasFeature(Rhs);
+      return Op == "==" || Op == "=" ? Enabled : !Enabled;
     } else {
-      auto value = get(lhs);
-      if (!value)
+      auto Value = get(Lhs);
+      if (!Value)
         return false;
-      actual = *value;
+      Actual = *Value;
     }
-    if (op == "==" || op == "=")
-      return actual == rhs;
-    if (op == "!=")
-      return actual != rhs;
+    if (Op == "==" || Op == "=")
+      return Actual == Rhs;
+    if (Op == "!=")
+      return Actual != Rhs;
     return false;
   }
 
-  return has(expression);
+  return has(Expression);
 }
 
 } // namespace pllvm

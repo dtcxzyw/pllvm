@@ -12,11 +12,15 @@ namespace pllvm::meta {
 namespace {
 
 constexpr MetaParamKind Type = MetaParamKind::Type;
+
 constexpr MetaParamKind Integer = MetaParamKind::Integer;
+
 constexpr MetaReturnKind Bool = MetaReturnKind::Bool;
+
 constexpr MetaReturnKind Int = MetaReturnKind::Integer;
 
 const MetaParamKind TypeParam[] = {Type};
+
 const MetaParamKind TypeIntegerParams[] = {Type, Integer};
 
 const MetaFunction Functions[] = {
@@ -38,46 +42,47 @@ const MetaFunction Functions[] = {
     {"pllvm.meta.type_align", Int, TypeParam},
 };
 
-llvm::StringRef paramKindName(MetaParamKind kind) {
-  return kind == MetaParamKind::Type ? "type" : "integer";
-}
-
-llvm::StringRef returnKindName(MetaReturnKind kind) {
-  return kind == MetaReturnKind::Bool ? "bool" : "integer";
-}
-
-void appendHelper(llvm::raw_string_ostream &os, const MetaFunction &function) {
-  os << "helper " << function.Name << ' ' << returnKindName(function.Return);
-  for (MetaParamKind kind : function.Params)
-    os << ' ' << paramKindName(kind);
-  os << '\n';
-}
-
-bool parseMetaParamKind(llvm::StringRef text, MetaParamKind &kind) {
-  if (text == "type") {
-    kind = MetaParamKind::Type;
-    return true;
-  }
-  if (text == "integer") {
-    kind = MetaParamKind::Integer;
-    return true;
-  }
-  return false;
-}
-
-bool parseMetaReturnKind(llvm::StringRef text, MetaReturnKind &kind) {
-  if (text == "bool") {
-    kind = MetaReturnKind::Bool;
-    return true;
-  }
-  if (text == "integer") {
-    kind = MetaReturnKind::Integer;
-    return true;
-  }
-  return false;
-}
-
 } // namespace
+
+static llvm::StringRef paramKindName(MetaParamKind Kind) {
+  return Kind == MetaParamKind::Type ? "type" : "integer";
+}
+
+static llvm::StringRef returnKindName(MetaReturnKind Kind) {
+  return Kind == MetaReturnKind::Bool ? "bool" : "integer";
+}
+
+static void appendHelper(llvm::raw_string_ostream &Os,
+                         const MetaFunction &Function) {
+  Os << "helper " << Function.Name << ' ' << returnKindName(Function.Return);
+  for (MetaParamKind Kind : Function.Params)
+    Os << ' ' << paramKindName(Kind);
+  Os << '\n';
+}
+
+static bool parseMetaParamKind(llvm::StringRef Text, MetaParamKind &Kind) {
+  if (Text == "type") {
+    Kind = MetaParamKind::Type;
+    return true;
+  }
+  if (Text == "integer") {
+    Kind = MetaParamKind::Integer;
+    return true;
+  }
+  return false;
+}
+
+static bool parseMetaReturnKind(llvm::StringRef Text, MetaReturnKind &Kind) {
+  if (Text == "bool") {
+    Kind = MetaReturnKind::Bool;
+    return true;
+  }
+  if (Text == "integer") {
+    Kind = MetaReturnKind::Integer;
+    return true;
+  }
+  return false;
+}
 
 llvm::StringRef getMetaPackageSource() {
   return llvm::StringRef(reinterpret_cast<const char *>(PlvmMetaSourceData),
@@ -86,98 +91,98 @@ llvm::StringRef getMetaPackageSource() {
 
 llvm::ArrayRef<MetaFunction> getMetaFunctions() { return Functions; }
 
-const MetaFunction *findMetaFunction(llvm::StringRef name) {
-  for (const MetaFunction &function : Functions)
-    if (function.Name == name)
-      return &function;
+const MetaFunction *findMetaFunction(llvm::StringRef Name) {
+  for (const MetaFunction &Function : Functions)
+    if (Function.Name == Name)
+      return &Function;
   return nullptr;
 }
 
-std::string generateMetaInterface(llvm::StringRef version,
-                                  llvm::StringRef target,
-                                  llvm::StringRef configuration) {
-  std::string text;
-  llvm::raw_string_ostream os(text);
-  os << "pllvm-meta 1\n";
-  os << "version " << version << '\n';
-  os << "target " << target << '\n';
-  os << "config " << configuration << '\n';
-  uint64_t hash = 1469598103934665603ull;
-  for (char c : getMetaPackageSource()) {
-    hash ^= static_cast<unsigned char>(c);
-    hash *= 1099511628211ull;
+std::string generateMetaInterface(llvm::StringRef Version,
+                                  llvm::StringRef Target,
+                                  llvm::StringRef Configuration) {
+  std::string Text;
+  llvm::raw_string_ostream Os(Text);
+  Os << "pllvm-meta 1\n";
+  Os << "version " << Version << '\n';
+  Os << "target " << Target << '\n';
+  Os << "config " << Configuration << '\n';
+  uint64_t Hash = 1469598103934665603ull;
+  for (char C : getMetaPackageSource()) {
+    Hash ^= static_cast<unsigned char>(C);
+    Hash *= 1099511628211ull;
   }
-  os << "source " << llvm::Twine::utohexstr(hash) << '\n';
-  for (const MetaFunction &function : Functions)
-    appendHelper(os, function);
-  os.flush();
-  return text;
+  Os << "source " << llvm::Twine::utohexstr(Hash) << '\n';
+  for (const MetaFunction &Function : Functions)
+    appendHelper(Os, Function);
+  Os.flush();
+  return Text;
 }
 
-bool validateMetaInterface(llvm::StringRef text, llvm::StringRef version,
-                           llvm::StringRef target,
-                           llvm::StringRef configuration, std::string &error) {
-  llvm::SmallVector<llvm::StringRef, 32> lines;
-  text.split(lines, '\n', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
-  if (lines.empty() || lines[0] != "pllvm-meta 1") {
-    error = "unsupported meta interface header";
+bool validateMetaInterface(llvm::StringRef Text, llvm::StringRef Version,
+                           llvm::StringRef Target,
+                           llvm::StringRef Configuration, std::string &Error) {
+  llvm::SmallVector<llvm::StringRef, 32> Lines;
+  Text.split(Lines, '\n', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
+  if (Lines.empty() || Lines[0] != "pllvm-meta 1") {
+    Error = "unsupported meta interface header";
     return false;
   }
-  if (lines.size() < 5) {
-    error = "truncated meta interface";
+  if (Lines.size() < 5) {
+    Error = "truncated meta interface";
     return false;
   }
-  if (lines[1] != ("version " + version).str() ||
-      lines[2] != ("target " + target).str() ||
-      lines[3] != ("config " + configuration).str()) {
-    error = "meta interface does not match the current toolchain or target";
+  if (Lines[1] != ("version " + Version).str() ||
+      Lines[2] != ("target " + Target).str() ||
+      Lines[3] != ("config " + Configuration).str()) {
+    Error = "meta interface does not match the current toolchain or target";
     return false;
   }
-  uint64_t hash = 1469598103934665603ull;
-  for (char c : getMetaPackageSource()) {
-    hash ^= static_cast<unsigned char>(c);
-    hash *= 1099511628211ull;
+  uint64_t Hash = 1469598103934665603ull;
+  for (char C : getMetaPackageSource()) {
+    Hash ^= static_cast<unsigned char>(C);
+    Hash *= 1099511628211ull;
   }
-  if (lines[4] != ("source " + llvm::Twine::utohexstr(hash)).str()) {
-    error = "meta interface does not match the current package source";
+  if (Lines[4] != ("source " + llvm::Twine::utohexstr(Hash)).str()) {
+    Error = "meta interface does not match the current package source";
     return false;
   }
 
-  size_t helperIndex = 0;
-  for (size_t i = 5; i != lines.size(); ++i) {
-    llvm::SmallVector<llvm::StringRef, 4> fields;
-    lines[i].split(fields, ' ', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
-    if (fields.size() < 3 || fields[0] != "helper") {
-      error = "malformed meta interface helper";
+  size_t HelperIndex = 0;
+  for (size_t I = 5; I != Lines.size(); ++I) {
+    llvm::SmallVector<llvm::StringRef, 4> Fields;
+    Lines[I].split(Fields, ' ', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
+    if (Fields.size() < 3 || Fields[0] != "helper") {
+      Error = "malformed meta interface helper";
       return false;
     }
-    if (helperIndex >= getMetaFunctions().size()) {
-      error = "meta interface has extra helpers";
+    if (HelperIndex >= getMetaFunctions().size()) {
+      Error = "meta interface has extra helpers";
       return false;
     }
-    const MetaFunction &expected = getMetaFunctions()[helperIndex++];
-    MetaReturnKind returnKind;
-    if (fields[1] != expected.Name ||
-        !parseMetaReturnKind(fields[2], returnKind) ||
-        returnKind != expected.Return) {
-      error = "meta interface helper does not match this compiler";
+    const MetaFunction &Expected = getMetaFunctions()[HelperIndex++];
+    MetaReturnKind ReturnKind;
+    if (Fields[1] != Expected.Name ||
+        !parseMetaReturnKind(Fields[2], ReturnKind) ||
+        ReturnKind != Expected.Return) {
+      Error = "meta interface helper does not match this compiler";
       return false;
     }
-    if (fields.size() != expected.Params.size() + 3) {
-      error = "meta interface helper arity does not match this compiler";
+    if (Fields.size() != Expected.Params.size() + 3) {
+      Error = "meta interface helper arity does not match this compiler";
       return false;
     }
-    for (size_t param = 0; param != expected.Params.size(); ++param) {
-      MetaParamKind kind;
-      if (!parseMetaParamKind(fields[3 + param], kind) ||
-          kind != expected.Params[param]) {
-        error = "meta interface parameter does not match this compiler";
+    for (size_t Param = 0; Param != Expected.Params.size(); ++Param) {
+      MetaParamKind Kind;
+      if (!parseMetaParamKind(Fields[3 + Param], Kind) ||
+          Kind != Expected.Params[Param]) {
+        Error = "meta interface parameter does not match this compiler";
         return false;
       }
     }
   }
-  if (helperIndex != getMetaFunctions().size()) {
-    error = "meta interface is missing helpers";
+  if (HelperIndex != getMetaFunctions().size()) {
+    Error = "meta interface is missing helpers";
     return false;
   }
   return true;

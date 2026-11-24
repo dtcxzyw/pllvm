@@ -13,16 +13,16 @@
 
 using namespace pllvm;
 
-extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-  llvm::MemoryBufferRef buffer(
-      llvm::StringRef(reinterpret_cast<const char *>(data), size), "fuzz.bc");
-  llvm::LLVMContext context;
-  auto module = llvm::parseBitcodeFile(buffer, context);
-  if (!module) {
-    llvm::consumeError(module.takeError());
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
+  llvm::MemoryBufferRef Buffer(
+      llvm::StringRef(reinterpret_cast<const char *>(Data), Size), "fuzz.bc");
+  llvm::LLVMContext Context;
+  auto Module = llvm::parseBitcodeFile(Buffer, Context);
+  if (!Module) {
+    llvm::consumeError(Module.takeError());
     return 0;
   }
-  if (llvm::Error error = codegen::verifyModule(**module))
-    llvm::consumeError(std::move(error));
+  if (llvm::Error Error = codegen::verifyModule(**Module))
+    llvm::consumeError(std::move(Error));
   return 0;
 }

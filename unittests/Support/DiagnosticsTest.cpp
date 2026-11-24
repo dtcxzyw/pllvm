@@ -8,33 +8,33 @@
 using namespace pllvm;
 
 TEST(Diagnostics, FormatsArgumentsAndNotes) {
-  SourceManager source;
-  FileID file = source.addBuffer("test.pll", "define void @f() {}\n");
-  DiagnosticEngine diagnostics(source);
+  SourceManager Source;
+  FileID File = Source.addBuffer("test.pll", "define void @f() {}\n");
+  DiagnosticEngine Diagnostics(Source);
 
-  auto builder =
-      diagnostics.report(DiagnosticID::err_expected_token,
-                         source.getLocation(file, 0), {"type", "identifier"});
-  builder.addNote(source.getLocation(file, 7), "declared here");
-  builder.addFixIt(source.getRange(file, 0, 6), "declare");
+  auto Builder =
+      Diagnostics.report(DiagnosticID::err_expected_token,
+                         Source.getLocation(File, 0), {"type", "identifier"});
+  Builder.addNote(Source.getLocation(File, 7), "declared here");
+  Builder.addFixIt(Source.getRange(File, 0, 6), "declare");
 
-  ASSERT_EQ(diagnostics.getDiagnostics().size(), 1u);
-  const Diagnostic &diagnostic = diagnostics.getDiagnostics()[0];
-  EXPECT_EQ(diagnostic.Level, Severity::Error);
-  EXPECT_EQ(diagnostic.Message, "expected 'type', found 'identifier'");
-  ASSERT_EQ(diagnostic.Notes.size(), 1u);
-  EXPECT_EQ(diagnostic.Notes[0].Message, "declared here");
-  ASSERT_EQ(diagnostic.FixIts.size(), 1u);
-  EXPECT_EQ(diagnostic.FixIts[0].Replacement, "declare");
-  EXPECT_TRUE(diagnostics.hasErrors());
+  ASSERT_EQ(Diagnostics.getDiagnostics().size(), 1u);
+  const Diagnostic &Diagnostic = Diagnostics.getDiagnostics()[0];
+  EXPECT_EQ(Diagnostic.Level, Severity::Error);
+  EXPECT_EQ(Diagnostic.Message, "expected 'type', found 'identifier'");
+  ASSERT_EQ(Diagnostic.Notes.size(), 1u);
+  EXPECT_EQ(Diagnostic.Notes[0].Message, "declared here");
+  ASSERT_EQ(Diagnostic.FixIts.size(), 1u);
+  EXPECT_EQ(Diagnostic.FixIts[0].Replacement, "declare");
+  EXPECT_TRUE(Diagnostics.hasErrors());
 
-  std::string text;
-  llvm::raw_string_ostream stream(text);
-  diagnostics.print(stream);
-  EXPECT_NE(text.find("test.pll:1:1: error: expected 'type'"),
+  std::string Text;
+  llvm::raw_string_ostream Stream(Text);
+  Diagnostics.print(Stream);
+  EXPECT_NE(Text.find("test.pll:1:1: error: expected 'type'"),
             std::string::npos);
-  EXPECT_NE(text.find("note: declared here"), std::string::npos);
-  EXPECT_NE(text.find("fix-it:test.pll:1:1: \"declare\""), std::string::npos);
+  EXPECT_NE(Text.find("note: declared here"), std::string::npos);
+  EXPECT_NE(Text.find("fix-it:test.pll:1:1: \"declare\""), std::string::npos);
 }
 
 TEST(Diagnostics, StableIDsAndSeverities) {
@@ -48,36 +48,36 @@ TEST(Diagnostics, StableIDsAndSeverities) {
 }
 
 TEST(Diagnostics, ErrorLimitAndDeterministicOrdering) {
-  SourceManager source;
-  FileID file = source.addBuffer("test.pll", "abcdef\n");
-  DiagnosticEngine diagnostics(source);
-  diagnostics.setErrorLimit(2);
+  SourceManager Source;
+  FileID File = Source.addBuffer("test.pll", "abcdef\n");
+  DiagnosticEngine Diagnostics(Source);
+  Diagnostics.setErrorLimit(2);
 
-  diagnostics.report(DiagnosticID::err_invalid_character,
-                     source.getLocation(file, 5), {"f"});
-  diagnostics.report(DiagnosticID::err_unterminated_string,
-                     source.getLocation(file, 0));
-  diagnostics.report(DiagnosticID::err_invalid_character,
-                     source.getLocation(file, 3), {"d"});
-  EXPECT_EQ(diagnostics.getErrorCount(), 2u);
-  EXPECT_EQ(diagnostics.getSuppressedCount(), 1u);
+  Diagnostics.report(DiagnosticID::err_invalid_character,
+                     Source.getLocation(File, 5), {"f"});
+  Diagnostics.report(DiagnosticID::err_unterminated_string,
+                     Source.getLocation(File, 0));
+  Diagnostics.report(DiagnosticID::err_invalid_character,
+                     Source.getLocation(File, 3), {"d"});
+  EXPECT_EQ(Diagnostics.getErrorCount(), 2u);
+  EXPECT_EQ(Diagnostics.getSuppressedCount(), 1u);
 
-  diagnostics.print(llvm::errs());
-  const auto &diags = diagnostics.getDiagnostics();
-  ASSERT_GE(diags.size(), 2u);
-  EXPECT_LE(diags[0].Location.getOffset(), diags[1].Location.getOffset());
+  Diagnostics.print(llvm::errs());
+  const auto &Diags = Diagnostics.getDiagnostics();
+  ASSERT_GE(Diags.size(), 2u);
+  EXPECT_LE(Diags[0].Location.getOffset(), Diags[1].Location.getOffset());
 }
 
 TEST(Diagnostics, ClearResetsState) {
-  SourceManager source;
-  FileID file = source.addBuffer("test.pll", "x");
-  DiagnosticEngine diagnostics(source);
-  diagnostics.report(DiagnosticID::err_invalid_character,
-                     source.getLocation(file, 0), {"x"});
-  ASSERT_TRUE(diagnostics.hasErrors());
-  diagnostics.clear();
-  EXPECT_FALSE(diagnostics.hasErrors());
-  EXPECT_TRUE(diagnostics.getDiagnostics().empty());
+  SourceManager Source;
+  FileID File = Source.addBuffer("test.pll", "x");
+  DiagnosticEngine Diagnostics(Source);
+  Diagnostics.report(DiagnosticID::err_invalid_character,
+                     Source.getLocation(File, 0), {"x"});
+  ASSERT_TRUE(Diagnostics.hasErrors());
+  Diagnostics.clear();
+  EXPECT_FALSE(Diagnostics.hasErrors());
+  EXPECT_TRUE(Diagnostics.getDiagnostics().empty());
 }
 
 #include "pllvm/Support/Demangle.h"

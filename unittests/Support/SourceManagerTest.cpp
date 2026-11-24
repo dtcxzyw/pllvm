@@ -9,69 +9,69 @@
 using namespace pllvm;
 
 TEST(SourceManager, BufferAndLocations) {
-  SourceManager manager;
-  FileID file = manager.addBuffer("test.pll", "abc\ndef\r\nghi");
-  ASSERT_TRUE(file.isValid());
+  SourceManager Manager;
+  FileID File = Manager.addBuffer("test.pll", "abc\ndef\r\nghi");
+  ASSERT_TRUE(File.isValid());
 
-  EXPECT_EQ(manager.getBuffer(file), "abc\ndef\r\nghi");
-  EXPECT_EQ(manager.getLineCol(manager.getLocation(file, 0)).line, 1u);
-  EXPECT_EQ(manager.getLineCol(manager.getLocation(file, 0)).column, 1u);
-  EXPECT_EQ(manager.getLineCol(manager.getLocation(file, 4)).line, 2u);
-  EXPECT_EQ(manager.getLineCol(manager.getLocation(file, 4)).column, 1u);
-  EXPECT_EQ(manager.getLineCol(manager.getLocation(file, 8)).line, 2u);
-  EXPECT_EQ(manager.getLineCol(manager.getLocation(file, 8)).column, 5u);
-  EXPECT_EQ(manager.getLineCol(manager.getLocation(file, 9)).line, 3u);
-  EXPECT_EQ(manager.getLine(manager.getLocation(file, 5)), "def");
-  EXPECT_EQ(manager.getLine(manager.getLocation(file, 9)), "ghi");
+  EXPECT_EQ(Manager.getBuffer(File), "abc\ndef\r\nghi");
+  EXPECT_EQ(Manager.getLineCol(Manager.getLocation(File, 0)).Line, 1u);
+  EXPECT_EQ(Manager.getLineCol(Manager.getLocation(File, 0)).Column, 1u);
+  EXPECT_EQ(Manager.getLineCol(Manager.getLocation(File, 4)).Line, 2u);
+  EXPECT_EQ(Manager.getLineCol(Manager.getLocation(File, 4)).Column, 1u);
+  EXPECT_EQ(Manager.getLineCol(Manager.getLocation(File, 8)).Line, 2u);
+  EXPECT_EQ(Manager.getLineCol(Manager.getLocation(File, 8)).Column, 5u);
+  EXPECT_EQ(Manager.getLineCol(Manager.getLocation(File, 9)).Line, 3u);
+  EXPECT_EQ(Manager.getLine(Manager.getLocation(File, 5)), "def");
+  EXPECT_EQ(Manager.getLine(Manager.getLocation(File, 9)), "ghi");
 }
 
 TEST(SourceManager, CrLfColumnsAreBytes) {
-  SourceManager manager;
-  FileID file = manager.addBuffer("crlf.pll", "a\r\nbc\r\n");
-  EXPECT_EQ(manager.getLineCol(manager.getLocation(file, 0)).line, 1u);
-  EXPECT_EQ(manager.getLineCol(manager.getLocation(file, 3)).line, 2u);
-  EXPECT_EQ(manager.getLineCol(manager.getLocation(file, 4)).column, 2u);
-  EXPECT_EQ(manager.getLine(manager.getLocation(file, 0)), "a");
-  EXPECT_EQ(manager.getLine(manager.getLocation(file, 3)), "bc");
+  SourceManager Manager;
+  FileID File = Manager.addBuffer("crlf.pll", "a\r\nbc\r\n");
+  EXPECT_EQ(Manager.getLineCol(Manager.getLocation(File, 0)).Line, 1u);
+  EXPECT_EQ(Manager.getLineCol(Manager.getLocation(File, 3)).Line, 2u);
+  EXPECT_EQ(Manager.getLineCol(Manager.getLocation(File, 4)).Column, 2u);
+  EXPECT_EQ(Manager.getLine(Manager.getLocation(File, 0)), "a");
+  EXPECT_EQ(Manager.getLine(Manager.getLocation(File, 3)), "bc");
 }
 
 TEST(SourceManager, SearchPathsAndRemapping) {
-  SourceManager manager;
-  llvm::SmallString<128> directory;
+  SourceManager Manager;
+  llvm::SmallString<128> Directory;
   ASSERT_FALSE(
-      llvm::sys::fs::createUniqueDirectory("pllvm-sm-test", directory));
-  llvm::SmallString<128> path(directory);
-  llvm::sys::path::append(path, "input.pll");
+      llvm::sys::fs::createUniqueDirectory("pllvm-sm-test", Directory));
+  llvm::SmallString<128> Path(Directory);
+  llvm::sys::path::append(Path, "input.pll");
   {
-    std::error_code ec;
-    llvm::raw_fd_ostream stream(path, ec, llvm::sys::fs::OF_Text);
-    ASSERT_FALSE(ec);
-    stream << "define void @f() { ret void }\n";
+    std::error_code Ec;
+    llvm::raw_fd_ostream Stream(Path, Ec, llvm::sys::fs::OF_Text);
+    ASSERT_FALSE(Ec);
+    Stream << "define void @f() { ret void }\n";
   }
 
-  manager.addSearchPath(directory);
-  auto fileOrErr = manager.findFile("input.pll");
-  ASSERT_TRUE(static_cast<bool>(fileOrErr))
-      << llvm::toString(fileOrErr.takeError());
-  FileID file = *fileOrErr;
-  EXPECT_EQ(manager.getBufferName(file), path);
+  Manager.addSearchPath(Directory);
+  auto FileOrErr = Manager.findFile("input.pll");
+  ASSERT_TRUE(static_cast<bool>(FileOrErr))
+      << llvm::toString(FileOrErr.takeError());
+  FileID File = *FileOrErr;
+  EXPECT_EQ(Manager.getBufferName(File), Path);
 
-  manager.addPathRemap(directory, "/src");
-  EXPECT_EQ(manager.getDisplayName(file), "/src/input.pll");
+  Manager.addPathRemap(Directory, "/src");
+  EXPECT_EQ(Manager.getDisplayName(File), "/src/input.pll");
 
-  auto missing = manager.findFile("does-not-exist.pll");
-  EXPECT_FALSE(static_cast<bool>(missing));
-  llvm::consumeError(missing.takeError());
-  llvm::sys::fs::remove(path);
-  llvm::sys::fs::remove(directory);
+  auto Missing = Manager.findFile("does-not-exist.pll");
+  EXPECT_FALSE(static_cast<bool>(Missing));
+  llvm::consumeError(Missing.takeError());
+  llvm::sys::fs::remove(Path);
+  llvm::sys::fs::remove(Directory);
 }
 
 TEST(SourceManager, InvalidFile) {
-  SourceManager manager;
-  FileID invalid;
-  EXPECT_FALSE(manager.hasBuffer(invalid));
-  EXPECT_EQ(manager.getBuffer(invalid), "");
-  auto result = manager.addFile("/definitely/not/a/pllvm/source.pll");
-  EXPECT_FALSE(static_cast<bool>(result));
-  llvm::consumeError(result.takeError());
+  SourceManager Manager;
+  FileID Invalid;
+  EXPECT_FALSE(Manager.hasBuffer(Invalid));
+  EXPECT_EQ(Manager.getBuffer(Invalid), "");
+  auto Result = Manager.addFile("/definitely/not/a/pllvm/source.pll");
+  EXPECT_FALSE(static_cast<bool>(Result));
+  llvm::consumeError(Result.takeError());
 }

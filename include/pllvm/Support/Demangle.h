@@ -9,7 +9,7 @@ namespace pllvm {
 
 /// Demangles a compiler-generated `_pllvm_v1_...` template symbol. Other
 /// symbols are returned unchanged.
-std::string demangle(llvm::StringRef symbol);
+std::string demangle(llvm::StringRef Symbol);
 
 } // namespace pllvm
 

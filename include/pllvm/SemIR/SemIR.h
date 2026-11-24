@@ -23,14 +23,14 @@ public:
   static constexpr uint32_t Invalid = ~0u;
 
   constexpr Id() = default;
-  explicit constexpr Id(uint32_t value) : Value(value) {}
+  explicit constexpr Id(uint32_t Value) : Value(Value) {}
 
   uint32_t getRawEncoding() const { return Value; }
   bool isValid() const { return Value != Invalid; }
 
-  friend bool operator==(Id lhs, Id rhs) { return lhs.Value == rhs.Value; }
-  friend bool operator!=(Id lhs, Id rhs) { return !(lhs == rhs); }
-  friend bool operator<(Id lhs, Id rhs) { return lhs.Value < rhs.Value; }
+  friend bool operator==(Id Lhs, Id Rhs) { return Lhs.Value == Rhs.Value; }
+  friend bool operator!=(Id Lhs, Id Rhs) { return !(Lhs == Rhs); }
+  friend bool operator<(Id Lhs, Id Rhs) { return Lhs.Value < Rhs.Value; }
 
 private:
   uint32_t Value = Invalid;
@@ -200,8 +200,8 @@ enum class Opcode : uint16_t {
   PtrAuth,
 };
 
-bool isTerminator(Opcode opcode);
-llvm::StringRef getOpcodeName(Opcode opcode);
+bool isTerminator(Opcode Opcode);
+llvm::StringRef getOpcodeName(Opcode Opcode);
 
 enum class ValueKind : uint8_t {
   Instruction,
@@ -245,7 +245,7 @@ struct Inst {
   uint32_t Operands = 0;
   NodeId ParseNode;
 
-  bool is(Opcode opcode) const { return Kind == opcode; }
+  bool is(Opcode Opcode) const { return Kind == Opcode; }
 };
 
 static_assert(sizeof(Inst) == 16,
@@ -603,8 +603,8 @@ struct Metadata {
 
 class NameStore {
 public:
-  NameId add(llvm::StringRef name);
-  llvm::StringRef get(NameId id) const;
+  NameId add(llvm::StringRef Name);
+  llvm::StringRef get(NameId Id) const;
   bool empty() const { return Names.empty(); }
   size_t size() const { return Names.size(); }
 
@@ -615,36 +615,36 @@ private:
 
 class TypeStore {
 public:
-  TypeId add(Type type);
+  TypeId add(Type Type);
   TypeId addVoid();
   TypeId addX86AMX();
-  TypeId addInteger(unsigned bits);
-  TypeId addByte(unsigned bits);
-  TypeId addFloat(FloatKind kind);
+  TypeId addInteger(unsigned Bits);
+  TypeId addByte(unsigned Bits);
+  TypeId addFloat(FloatKind Kind);
   /// Pointers are opaque: they record only the address space.
-  TypeId addPointer(unsigned addressSpace);
-  TypeId addArray(TypeId element, uint64_t count);
-  TypeId addVector(TypeId element, uint64_t count, bool scalable);
-  TypeId addStruct(llvm::ArrayRef<TypeId> fields, bool packed, NameId name);
-  TypeId addNamedStruct(NameId name);
-  void setStructBody(TypeId id, llvm::ArrayRef<TypeId> fields, bool packed);
-  void setStructOpaque(TypeId id, bool opaque);
-  void setStructModule(TypeId id, NameId module);
-  NameId getStructModule(TypeId id) const { return NameId(get(id).Data3); }
-  TypeId addFunction(TypeId result, llvm::ArrayRef<TypeId> params, bool varArg);
-  TypeId addTargetExt(NameId name, llvm::ArrayRef<TypeId> types,
-                      llvm::ArrayRef<uint32_t> integers);
-  llvm::ArrayRef<uint32_t> getTargetExtIntegers(TypeId id) const {
-    const Type &type = get(id);
+  TypeId addPointer(unsigned AddressSpace);
+  TypeId addArray(TypeId Element, uint64_t Count);
+  TypeId addVector(TypeId Element, uint64_t Count, bool Scalable);
+  TypeId addStruct(llvm::ArrayRef<TypeId> Fields, bool Packed, NameId Name);
+  TypeId addNamedStruct(NameId Name);
+  void setStructBody(TypeId Id, llvm::ArrayRef<TypeId> Fields, bool Packed);
+  void setStructOpaque(TypeId Id, bool Opaque);
+  void setStructModule(TypeId Id, NameId Module);
+  NameId getStructModule(TypeId Id) const { return NameId(get(Id).Data3); }
+  TypeId addFunction(TypeId Result, llvm::ArrayRef<TypeId> Params, bool VarArg);
+  TypeId addTargetExt(NameId Name, llvm::ArrayRef<TypeId> Types,
+                      llvm::ArrayRef<uint32_t> Integers);
+  llvm::ArrayRef<uint32_t> getTargetExtIntegers(TypeId Id) const {
+    const Type &Type = get(Id);
     return llvm::ArrayRef<uint32_t>(TargetExtIntegers)
-        .slice(type.Data3, type.Reserved);
+        .slice(Type.Data3, Type.Reserved);
   }
 
-  const Type &get(TypeId id) const { return Types[id.getRawEncoding()]; }
-  Type &get(TypeId id) { return Types[id.getRawEncoding()]; }
+  const Type &get(TypeId Id) const { return Types[Id.getRawEncoding()]; }
+  Type &get(TypeId Id) { return Types[Id.getRawEncoding()]; }
   size_t size() const { return Types.size(); }
-  llvm::ArrayRef<TypeId> getTypeList(uint32_t start, uint32_t count) const {
-    return llvm::ArrayRef<TypeId>(TypeList).slice(start, count);
+  llvm::ArrayRef<TypeId> getTypeList(uint32_t Start, uint32_t Count) const {
+    return llvm::ArrayRef<TypeId>(TypeList).slice(Start, Count);
   }
 
 private:
@@ -655,29 +655,29 @@ private:
 
 class ConstantStore {
 public:
-  ConstantId addInteger(TypeId type, const llvm::APInt &value);
-  ConstantId addFloat(TypeId type, const llvm::APFloat &value);
-  ConstantId addSimple(ConstantKind kind, TypeId type);
-  ConstantId addString(TypeId type, llvm::StringRef value);
-  ConstantId addAggregate(ConstantKind kind, TypeId type,
-                          llvm::ArrayRef<ConstantId> elements);
-  ConstantId addGlobal(TypeId type, GlobalId global);
-  ConstantId addFunction(TypeId type, FunctionId function);
-  ConstantId addInlineAsm(TypeId type, llvm::StringRef asmString,
-                          llvm::StringRef constraints, bool sideEffects);
-  ConstantId addExpr(TypeId type, unsigned opcode,
-                     llvm::ArrayRef<ConstantId> operands);
+  ConstantId addInteger(TypeId Type, const llvm::APInt &Value);
+  ConstantId addFloat(TypeId Type, const llvm::APFloat &Value);
+  ConstantId addSimple(ConstantKind Kind, TypeId Type);
+  ConstantId addString(TypeId Type, llvm::StringRef Value);
+  ConstantId addAggregate(ConstantKind Kind, TypeId Type,
+                          llvm::ArrayRef<ConstantId> Elements);
+  ConstantId addGlobal(TypeId Type, GlobalId Global);
+  ConstantId addFunction(TypeId Type, FunctionId Function);
+  ConstantId addInlineAsm(TypeId Type, llvm::StringRef AsmString,
+                          llvm::StringRef Constraints, bool SideEffects);
+  ConstantId addExpr(TypeId Type, unsigned Opcode,
+                     llvm::ArrayRef<ConstantId> Operands);
 
-  const Constant &get(ConstantId id) const {
-    return Constants[id.getRawEncoding()];
+  const Constant &get(ConstantId Id) const {
+    return Constants[Id.getRawEncoding()];
   }
-  Constant &get(ConstantId id) { return Constants[id.getRawEncoding()]; }
-  const llvm::APInt &getInteger(ConstantId id) const;
-  const llvm::APFloat &getFloat(ConstantId id) const;
-  llvm::StringRef getString(ConstantId id) const;
-  llvm::StringRef getInlineAsmConstraints(ConstantId id) const;
-  llvm::ArrayRef<ConstantId> getElements(ConstantId id) const;
-  void remapFunctions(llvm::ArrayRef<uint32_t> remap);
+  Constant &get(ConstantId Id) { return Constants[Id.getRawEncoding()]; }
+  const llvm::APInt &getInteger(ConstantId Id) const;
+  const llvm::APFloat &getFloat(ConstantId Id) const;
+  llvm::StringRef getString(ConstantId Id) const;
+  llvm::StringRef getInlineAsmConstraints(ConstantId Id) const;
+  llvm::ArrayRef<ConstantId> getElements(ConstantId Id) const;
+  void remapFunctions(llvm::ArrayRef<uint32_t> Remap);
   size_t size() const { return Constants.size(); }
 
 private:
@@ -690,9 +690,9 @@ private:
 
 class ValueStore {
 public:
-  ValueId add(ValueKind kind, TypeId type, uint32_t data);
-  const Value &get(ValueId id) const { return Values[id.getRawEncoding()]; }
-  Value &get(ValueId id) { return Values[id.getRawEncoding()]; }
+  ValueId add(ValueKind Kind, TypeId Type, uint32_t Data);
+  const Value &get(ValueId Id) const { return Values[Id.getRawEncoding()]; }
+  Value &get(ValueId Id) { return Values[Id.getRawEncoding()]; }
   size_t size() const { return Values.size(); }
 
 private:
@@ -701,45 +701,45 @@ private:
 
 class InstStore {
 public:
-  InstId add(Opcode kind, TypeId type, llvm::ArrayRef<ValueId> operands,
-             NodeId parseNode, uint16_t flags = 0);
-  const Inst &get(InstId id) const { return Insts[id.getRawEncoding()]; }
-  Inst &get(InstId id) { return Insts[id.getRawEncoding()]; }
-  llvm::ArrayRef<ValueId> getOperands(InstId id) const;
-  void setOperands(InstId id, llvm::ArrayRef<ValueId> operands);
-  uint32_t getOperandCount(InstId id) const;
-  NodeId getParseNode(InstId id) const { return get(id).ParseNode; }
-  InstExtra &getExtra(InstId id) { return Extras[id.getRawEncoding()]; }
-  const InstExtra &getExtra(InstId id) const {
-    return Extras[id.getRawEncoding()];
+  InstId add(Opcode Kind, TypeId Type, llvm::ArrayRef<ValueId> Operands,
+             NodeId ParseNode, uint16_t Flags = 0);
+  const Inst &get(InstId Id) const { return Insts[Id.getRawEncoding()]; }
+  Inst &get(InstId Id) { return Insts[Id.getRawEncoding()]; }
+  llvm::ArrayRef<ValueId> getOperands(InstId Id) const;
+  void setOperands(InstId Id, llvm::ArrayRef<ValueId> Operands);
+  uint32_t getOperandCount(InstId Id) const;
+  NodeId getParseNode(InstId Id) const { return get(Id).ParseNode; }
+  InstExtra &getExtra(InstId Id) { return Extras[Id.getRawEncoding()]; }
+  const InstExtra &getExtra(InstId Id) const {
+    return Extras[Id.getRawEncoding()];
   }
-  llvm::MutableArrayRef<MetadataAttachment> getMetadataAttachments(InstId id) {
-    const InstExtra &extra = getExtra(id);
+  llvm::MutableArrayRef<MetadataAttachment> getMetadataAttachments(InstId Id) {
+    const InstExtra &Extra = getExtra(Id);
     return llvm::MutableArrayRef(MetadataAttachments)
-        .slice(extra.MetadataStart, extra.MetadataCount);
+        .slice(Extra.MetadataStart, Extra.MetadataCount);
   }
-  llvm::ArrayRef<MetadataAttachment> getMetadataAttachments(InstId id) const {
-    const InstExtra &extra = getExtra(id);
+  llvm::ArrayRef<MetadataAttachment> getMetadataAttachments(InstId Id) const {
+    const InstExtra &Extra = getExtra(Id);
     return llvm::ArrayRef(MetadataAttachments)
-        .slice(extra.MetadataStart, extra.MetadataCount);
+        .slice(Extra.MetadataStart, Extra.MetadataCount);
   }
-  void addMetadataAttachment(InstId id, MetadataAttachment attachment);
-  void addOperandBundle(InstId id, NameId tag, llvm::ArrayRef<ValueId> inputs);
-  llvm::ArrayRef<OperandBundle> getOperandBundles(InstId id) const;
-  void addAttribute(InstId id, AttributeId attribute);
-  llvm::ArrayRef<AttributeId> getAttributes(InstId id) const;
-  void setReturnAttributes(InstId id, llvm::ArrayRef<AttributeId> attributes);
-  llvm::ArrayRef<AttributeId> getReturnAttributes(InstId id) const;
-  void setArgumentAttributes(InstId id, size_t argument,
-                             llvm::ArrayRef<AttributeId> attributes);
-  llvm::ArrayRef<AttributeId> getArgumentAttributes(InstId id,
-                                                    size_t argument) const;
-  llvm::ArrayRef<ValueId> getBundleInputs(const OperandBundle &bundle) const {
+  void addMetadataAttachment(InstId Id, MetadataAttachment Attachment);
+  void addOperandBundle(InstId Id, NameId Tag, llvm::ArrayRef<ValueId> Inputs);
+  llvm::ArrayRef<OperandBundle> getOperandBundles(InstId Id) const;
+  void addAttribute(InstId Id, AttributeId Attribute);
+  llvm::ArrayRef<AttributeId> getAttributes(InstId Id) const;
+  void setReturnAttributes(InstId Id, llvm::ArrayRef<AttributeId> Attributes);
+  llvm::ArrayRef<AttributeId> getReturnAttributes(InstId Id) const;
+  void setArgumentAttributes(InstId Id, size_t Argument,
+                             llvm::ArrayRef<AttributeId> Attributes);
+  llvm::ArrayRef<AttributeId> getArgumentAttributes(InstId Id,
+                                                    size_t Argument) const;
+  llvm::ArrayRef<ValueId> getBundleInputs(const OperandBundle &Bundle) const {
     return llvm::ArrayRef<ValueId>(BundleInputs)
-        .slice(bundle.InputStart, bundle.InputCount);
+        .slice(Bundle.InputStart, Bundle.InputCount);
   }
-  void setIndices(InstId id, llvm::ArrayRef<unsigned> indices);
-  llvm::ArrayRef<unsigned> getIndices(InstId id) const;
+  void setIndices(InstId Id, llvm::ArrayRef<unsigned> Indices);
+  llvm::ArrayRef<unsigned> getIndices(InstId Id) const;
   size_t size() const { return Insts.size(); }
 
 private:
@@ -761,11 +761,11 @@ private:
 
 class BlockStore {
 public:
-  BlockId add(NameId name, FunctionId parent);
-  Block &get(BlockId id) { return Blocks[id.getRawEncoding()]; }
-  const Block &get(BlockId id) const { return Blocks[id.getRawEncoding()]; }
-  void addInstruction(BlockId block, InstId inst) {
-    Blocks[block.getRawEncoding()].Insts.push_back(inst);
+  BlockId add(NameId Name, FunctionId Parent);
+  Block &get(BlockId Id) { return Blocks[Id.getRawEncoding()]; }
+  const Block &get(BlockId Id) const { return Blocks[Id.getRawEncoding()]; }
+  void addInstruction(BlockId Block, InstId Inst) {
+    Blocks[Block.getRawEncoding()].Insts.push_back(Inst);
   }
   size_t size() const { return Blocks.size(); }
 
@@ -775,9 +775,9 @@ private:
 
 class AttributeStore {
 public:
-  AttributeId add(Attribute attribute);
-  const Attribute &get(AttributeId id) const {
-    return Attributes[id.getRawEncoding()];
+  AttributeId add(Attribute Attribute);
+  const Attribute &get(AttributeId Id) const {
+    return Attributes[Id.getRawEncoding()];
   }
   size_t size() const { return Attributes.size(); }
 
@@ -787,11 +787,11 @@ private:
 
 class MetadataStore {
 public:
-  MetadataId add(Metadata metadata);
-  const Metadata &get(MetadataId id) const {
-    return MetadataNodes[id.getRawEncoding()];
+  MetadataId add(Metadata Metadata);
+  const Metadata &get(MetadataId Id) const {
+    return MetadataNodes[Id.getRawEncoding()];
   }
-  Metadata &get(MetadataId id) { return MetadataNodes[id.getRawEncoding()]; }
+  Metadata &get(MetadataId Id) { return MetadataNodes[Id.getRawEncoding()]; }
   size_t size() const { return MetadataNodes.size(); }
 
 private:
@@ -800,15 +800,15 @@ private:
 
 class DebugMetadataStore {
 public:
-  DebugMetadataId add(DebugMetadata metadata) {
-    uint32_t index = static_cast<uint32_t>(Nodes.size());
-    Nodes.push_back(std::move(metadata));
-    return DebugMetadataId(index);
+  DebugMetadataId add(DebugMetadata Metadata) {
+    uint32_t Index = static_cast<uint32_t>(Nodes.size());
+    Nodes.push_back(std::move(Metadata));
+    return DebugMetadataId(Index);
   }
-  const DebugMetadata &get(DebugMetadataId id) const {
-    return Nodes[id.getRawEncoding()];
+  const DebugMetadata &get(DebugMetadataId Id) const {
+    return Nodes[Id.getRawEncoding()];
   }
-  DebugMetadata &get(DebugMetadataId id) { return Nodes[id.getRawEncoding()]; }
+  DebugMetadata &get(DebugMetadataId Id) { return Nodes[Id.getRawEncoding()]; }
   size_t size() const { return Nodes.size(); }
   bool empty() const { return Nodes.empty(); }
 
@@ -866,13 +866,13 @@ struct Module {
 };
 
 /// Computes the size in bytes of a SemIR type for the given pointer width.
-uint64_t getTypeSize(const Module &module, TypeId type,
-                     unsigned pointerWidthBits = 64);
+uint64_t getTypeSize(const Module &Module, TypeId Type,
+                     unsigned PointerWidthBits = 64);
 
 /// Computes the ABI alignment in bytes of a SemIR type for the given pointer
 /// width.
-uint64_t getTypeAlign(const Module &module, TypeId type,
-                      unsigned pointerWidthBits = 64);
+uint64_t getTypeAlign(const Module &Module, TypeId Type,
+                      unsigned PointerWidthBits = 64);
 
 } // namespace semir
 } // namespace pllvm

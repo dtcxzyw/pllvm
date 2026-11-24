@@ -5,69 +5,69 @@
 
 namespace pllvm {
 
-namespace {
-
-bool isIntegerTypeName(llvm::StringRef spelling) {
-  if (!spelling.starts_with("i") || spelling.size() < 2)
+static bool isIntegerTypeName(llvm::StringRef Spelling) {
+  if (!Spelling.starts_with("i") || Spelling.size() < 2)
     return false;
-  uint64_t bits = 0;
-  return !spelling.drop_front().getAsInteger(10, bits) && bits != 0;
+  uint64_t Bits = 0;
+  return !Spelling.drop_front().getAsInteger(10, Bits) && Bits != 0;
 }
 
-bool isByteTypeName(llvm::StringRef spelling) {
-  if (!spelling.starts_with("b") || spelling.size() < 2)
+static bool isByteTypeName(llvm::StringRef Spelling) {
+  if (!Spelling.starts_with("b") || Spelling.size() < 2)
     return false;
-  uint64_t bits = 0;
-  return !spelling.drop_front().getAsInteger(10, bits) && bits != 0;
+  uint64_t Bits = 0;
+  return !Spelling.drop_front().getAsInteger(10, Bits) && Bits != 0;
 }
 
-bool isFloatTypeName(llvm::StringRef spelling) {
-  return llvm::StringSwitch<bool>(spelling)
+static bool isFloatTypeName(llvm::StringRef Spelling) {
+  return llvm::StringSwitch<bool>(Spelling)
       .Cases({"half", "bfloat", "float", "double", "x86_fp80", "fp128",
               "ppc_fp128"},
              true)
       .Default(false);
 }
 
-class Cursor {
+namespace {
+
+class TokenCursor {
 public:
-  Cursor(const TokenizedBuffer &tokens, TokenIndex begin, TokenIndex end)
-      : Tokens(&tokens), Current(begin), End(end) {}
+  TokenCursor(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End)
+      : Tokens(&Tokens), Current(Begin), End(End) {}
 
   bool atEnd() const { return Current.getRawEncoding() > End.getRawEncoding(); }
   TokenIndex getIndex() const { return Current; }
-  const Token &peek(size_t offset = 0) const {
-    uint32_t index = Current.getRawEncoding() + static_cast<uint32_t>(offset);
-    if (index > End.getRawEncoding())
-      index = End.getRawEncoding();
-    return Tokens->getToken(TokenIndex(index));
+  const Token &peek(size_t Offset = 0) const {
+    uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
+    if (Index > End.getRawEncoding())
+      Index = End.getRawEncoding();
+    return Tokens->getToken(TokenIndex(Index));
   }
-  llvm::StringRef spelling(size_t offset = 0) const {
-    uint32_t index = Current.getRawEncoding() + static_cast<uint32_t>(offset);
-    if (index > End.getRawEncoding())
-      index = End.getRawEncoding();
-    return Tokens->getSpelling(TokenIndex(index));
+  llvm::StringRef spelling(size_t Offset = 0) const {
+    uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
+    if (Index > End.getRawEncoding())
+      Index = End.getRawEncoding();
+    return Tokens->getSpelling(TokenIndex(Index));
   }
-  bool at(TokenKind kind) const { return peek().Kind == kind; }
-  bool atKeyword(llvm::StringRef text) const {
-    return peek().Kind == TokenKind::Identifier && spelling() == text;
+  bool at(TokenKind Kind) const { return peek().Kind == Kind; }
+  bool atKeyword(llvm::StringRef Text) const {
+    return peek().Kind == TokenKind::Identifier && spelling() == Text;
   }
   void advance() {
     if (!atEnd())
       Current = TokenIndex(Current.getRawEncoding() + 1);
   }
-  void advance(size_t count) {
-    for (size_t i = 0; i != count; ++i)
+  void advance(size_t Count) {
+    for (size_t I = 0; I != Count; ++I)
       advance();
   }
-  bool consume(TokenKind kind) {
-    if (!at(kind))
+  bool consume(TokenKind Kind) {
+    if (!at(Kind))
       return false;
     advance();
     return true;
   }
-  bool consumeKeyword(llvm::StringRef text) {
-    if (!atKeyword(text))
+  bool consumeKeyword(llvm::StringRef Text) {
+    if (!atKeyword(Text))
       return false;
     advance();
     return true;
@@ -79,8 +79,10 @@ private:
   TokenIndex End;
 };
 
-bool isTypeStart(const Cursor &cursor) {
-  switch (cursor.peek().Kind) {
+} // namespace
+
+static bool isTypeStart(const TokenCursor &Cursor) {
+  switch (Cursor.peek().Kind) {
   case TokenKind::LocalName:
   case TokenKind::MetaName:
   case TokenKind::LBrace:
@@ -88,249 +90,251 @@ bool isTypeStart(const Cursor &cursor) {
   case TokenKind::Less:
     return true;
   case TokenKind::Identifier: {
-    llvm::StringRef spelling = cursor.spelling();
-    return spelling == "void" || spelling == "ptr" || spelling == "label" ||
-           spelling == "token" || spelling == "metadata" || spelling == "str" ||
-           spelling == "list" || spelling == "target" ||
-           spelling == "x86_amx" || isIntegerTypeName(spelling) ||
-           isByteTypeName(spelling) || isFloatTypeName(spelling);
+    llvm::StringRef Spelling = Cursor.spelling();
+    return Spelling == "void" || Spelling == "ptr" || Spelling == "label" ||
+           Spelling == "token" || Spelling == "metadata" || Spelling == "str" ||
+           Spelling == "list" || Spelling == "target" ||
+           Spelling == "x86_amx" || isIntegerTypeName(Spelling) ||
+           isByteTypeName(Spelling) || isFloatTypeName(Spelling);
   }
   default:
     return false;
   }
 }
 
-void skipBalanced(Cursor &cursor, TokenKind open, TokenKind close) {
-  if (!cursor.at(open))
+static void skipBalanced(TokenCursor &Cursor, TokenKind Open, TokenKind Close) {
+  if (!Cursor.at(Open))
     return;
-  unsigned depth = 0;
+  unsigned Depth = 0;
   do {
-    if (cursor.at(open))
-      ++depth;
-    else if (cursor.at(close)) {
-      if (--depth == 0) {
-        cursor.advance();
+    if (Cursor.at(Open))
+      ++Depth;
+    else if (Cursor.at(Close)) {
+      if (--Depth == 0) {
+        Cursor.advance();
         return;
       }
     }
-    cursor.advance();
-  } while (!cursor.atEnd());
+    Cursor.advance();
+  } while (!Cursor.atEnd());
 }
 
-NodeId addNode(ParseTree &tree, NodeKind kind, TokenIndex begin, TokenIndex end,
-               uint32_t firstChild, uint16_t flags) {
-  NodeId id = tree.addNode(kind, begin, end, firstChild);
-  tree.getNode(id).Flags = flags;
-  return id;
+static NodeId addNode(ParseTree &Tree, NodeKind Kind, TokenIndex Begin,
+                      TokenIndex End, uint32_t FirstChild, uint16_t Flags) {
+  NodeId Id = Tree.addNode(Kind, Begin, End, FirstChild);
+  Tree.getNode(Id).Flags = Flags;
+  return Id;
 }
 
-NodeId parseTypeAtom(ParseTree &tree, Cursor &cursor) {
-  TokenIndex begin = cursor.getIndex();
-  if (cursor.at(TokenKind::LBrace) || cursor.at(TokenKind::LBracket) ||
-      cursor.at(TokenKind::Less)) {
-    TokenKind opener = cursor.peek().Kind;
-    if (opener == TokenKind::Less && cursor.peek(1).Kind == TokenKind::LBrace) {
+static NodeId parseTypeAtom(ParseTree &Tree, TokenCursor &Cursor) {
+  TokenIndex Begin = Cursor.getIndex();
+  if (Cursor.at(TokenKind::LBrace) || Cursor.at(TokenKind::LBracket) ||
+      Cursor.at(TokenKind::Less)) {
+    TokenKind Opener = Cursor.peek().Kind;
+    if (Opener == TokenKind::Less && Cursor.peek(1).Kind == TokenKind::LBrace) {
       // Packed struct type: `<{ ... }>`.  Leave the cursor on the opening
       // brace so skipBalanced consumes the whole brace list.
-      cursor.advance();
-      skipBalanced(cursor, TokenKind::LBrace, TokenKind::RBrace);
-      cursor.consume(TokenKind::Greater);
+      Cursor.advance();
+      skipBalanced(Cursor, TokenKind::LBrace, TokenKind::RBrace);
+      Cursor.consume(TokenKind::Greater);
     } else {
-      TokenKind closer = opener == TokenKind::LBrace     ? TokenKind::RBrace
-                         : opener == TokenKind::LBracket ? TokenKind::RBracket
+      TokenKind Closer = Opener == TokenKind::LBrace     ? TokenKind::RBrace
+                         : Opener == TokenKind::LBracket ? TokenKind::RBracket
                                                          : TokenKind::Greater;
-      skipBalanced(cursor, opener, closer);
+      skipBalanced(Cursor, Opener, Closer);
     }
   } else {
-    cursor.advance();
-    if (cursor.atKeyword("addrspace")) {
-      cursor.advance();
-      if (cursor.at(TokenKind::LParen))
-        skipBalanced(cursor, TokenKind::LParen, TokenKind::RParen);
-    } else if (cursor.at(TokenKind::LParen)) {
-      skipBalanced(cursor, TokenKind::LParen, TokenKind::RParen);
+    Cursor.advance();
+    if (Cursor.atKeyword("addrspace")) {
+      Cursor.advance();
+      if (Cursor.at(TokenKind::LParen))
+        skipBalanced(Cursor, TokenKind::LParen, TokenKind::RParen);
+    } else if (Cursor.at(TokenKind::LParen)) {
+      skipBalanced(Cursor, TokenKind::LParen, TokenKind::RParen);
     }
   }
-  return addNode(tree, NodeKind::Type, begin,
-                 TokenIndex(cursor.getIndex().getRawEncoding() - 1),
-                 static_cast<uint32_t>(tree.size()), 0);
+  return addNode(Tree, NodeKind::Type, Begin,
+                 TokenIndex(Cursor.getIndex().getRawEncoding() - 1),
+                 static_cast<uint32_t>(Tree.size()), 0);
 }
 
-NodeId parseConstant(ParseTree &tree, Cursor &cursor, unsigned depth);
+static NodeId parseConstant(ParseTree &Tree, TokenCursor &Cursor,
+                            unsigned Depth);
 
-NodeId parseAggregate(ParseTree &tree, Cursor &cursor, unsigned depth) {
-  TokenIndex begin = cursor.getIndex();
-  bool packed = false;
-  TokenKind opener = cursor.peek().Kind;
-  TokenKind closer = opener == TokenKind::LBrace     ? TokenKind::RBrace
-                     : opener == TokenKind::LBracket ? TokenKind::RBracket
+static NodeId parseAggregate(ParseTree &Tree, TokenCursor &Cursor,
+                             unsigned Depth) {
+  TokenIndex Begin = Cursor.getIndex();
+  bool Packed = false;
+  TokenKind Opener = Cursor.peek().Kind;
+  TokenKind Closer = Opener == TokenKind::LBrace     ? TokenKind::RBrace
+                     : Opener == TokenKind::LBracket ? TokenKind::RBracket
                                                      : TokenKind::Greater;
-  if (opener == TokenKind::Less && cursor.peek(1).Kind == TokenKind::LBrace) {
-    packed = true;
-    cursor.advance(2);
-    closer = TokenKind::RBrace;
+  if (Opener == TokenKind::Less && Cursor.peek(1).Kind == TokenKind::LBrace) {
+    Packed = true;
+    Cursor.advance(2);
+    Closer = TokenKind::RBrace;
   } else {
-    cursor.advance();
+    Cursor.advance();
   }
-  uint32_t firstChild = static_cast<uint32_t>(tree.size());
-  while (!cursor.atEnd() && !cursor.at(closer)) {
+  uint32_t FirstChild = static_cast<uint32_t>(Tree.size());
+  while (!Cursor.atEnd() && !Cursor.at(Closer)) {
     // Every element of a canonical LLVM aggregate is written as `type value`.
     // The type can be an identifier (`i32`, `ptr`, `%T`) or an aggregate type
     // (`[N x T]`, `<N x T>`, `{...}`); parse all of them before the value.
-    if (isTypeStart(cursor))
-      (void)parseTypeAtom(tree, cursor);
-    NodeId value = parseConstant(tree, cursor, depth + 1);
-    if (!value.isValid())
+    if (isTypeStart(Cursor))
+      (void)parseTypeAtom(Tree, Cursor);
+    NodeId Value = parseConstant(Tree, Cursor, Depth + 1);
+    if (!Value.isValid())
       break;
-    if (!cursor.consume(TokenKind::Comma))
+    if (!Cursor.consume(TokenKind::Comma))
       break;
   }
-  cursor.consume(closer);
-  if (packed)
-    cursor.consume(TokenKind::Greater);
-  return addNode(tree, NodeKind::Constant, begin,
-                 TokenIndex(cursor.getIndex().getRawEncoding() - 1), firstChild,
+  Cursor.consume(Closer);
+  if (Packed)
+    Cursor.consume(TokenKind::Greater);
+  return addNode(Tree, NodeKind::Constant, Begin,
+                 TokenIndex(Cursor.getIndex().getRawEncoding() - 1), FirstChild,
                  static_cast<uint16_t>(ConstantNodeKind::Aggregate));
 }
 
-NodeId parseExpression(ParseTree &tree, Cursor &cursor, unsigned depth) {
-  TokenIndex begin = cursor.getIndex();
-  std::string opcode = cursor.spelling().str();
-  cursor.advance();
-  uint32_t firstChild = static_cast<uint32_t>(tree.size());
-  bool hasRange = false;
-  NodeId rangeStart;
-  NodeId rangeEnd;
-  if (opcode == "getelementptr" && cursor.atKeyword("inrange")) {
-    cursor.advance();
-    if (cursor.consume(TokenKind::LParen)) {
-      rangeStart = parseConstant(tree, cursor, depth + 1);
-      cursor.consume(TokenKind::Comma);
-      rangeEnd = parseConstant(tree, cursor, depth + 1);
-      cursor.consume(TokenKind::RParen);
-      hasRange = true;
+static NodeId parseExpression(ParseTree &Tree, TokenCursor &Cursor,
+                              unsigned Depth) {
+  TokenIndex Begin = Cursor.getIndex();
+  std::string Opcode = Cursor.spelling().str();
+  Cursor.advance();
+  uint32_t FirstChild = static_cast<uint32_t>(Tree.size());
+  bool HasRange = false;
+  NodeId RangeStart;
+  NodeId RangeEnd;
+  if (Opcode == "getelementptr" && Cursor.atKeyword("inrange")) {
+    Cursor.advance();
+    if (Cursor.consume(TokenKind::LParen)) {
+      RangeStart = parseConstant(Tree, Cursor, Depth + 1);
+      Cursor.consume(TokenKind::Comma);
+      RangeEnd = parseConstant(Tree, Cursor, Depth + 1);
+      Cursor.consume(TokenKind::RParen);
+      HasRange = true;
     }
   }
-  if (opcode == "dso_local_equivalent" || opcode == "no_cfi") {
-    (void)parseConstant(tree, cursor, depth + 1);
-    return addNode(tree, NodeKind::Constant, begin,
-                   TokenIndex(cursor.getIndex().getRawEncoding() - 1),
-                   firstChild,
+  if (Opcode == "dso_local_equivalent" || Opcode == "no_cfi") {
+    (void)parseConstant(Tree, Cursor, Depth + 1);
+    return addNode(Tree, NodeKind::Constant, Begin,
+                   TokenIndex(Cursor.getIndex().getRawEncoding() - 1),
+                   FirstChild,
                    static_cast<uint16_t>(ConstantNodeKind::Expression));
   }
-  while (!cursor.atEnd() && !cursor.at(TokenKind::LParen)) {
-    if (cursor.at(TokenKind::Greater) || cursor.at(TokenKind::LBrace) ||
-        cursor.at(TokenKind::Comma))
+  while (!Cursor.atEnd() && !Cursor.at(TokenKind::LParen)) {
+    if (Cursor.at(TokenKind::Greater) || Cursor.at(TokenKind::LBrace) ||
+        Cursor.at(TokenKind::Comma))
       break;
-    cursor.advance();
+    Cursor.advance();
   }
-  if (!cursor.consume(TokenKind::LParen))
+  if (!Cursor.consume(TokenKind::LParen))
     return {};
-  bool expectType = true;
-  while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
-    if (expectType && isTypeStart(cursor)) {
-      (void)parseTypeAtom(tree, cursor);
-      expectType = false;
-      if (cursor.consume(TokenKind::Comma))
-        expectType = true;
+  bool ExpectType = true;
+  while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
+    if (ExpectType && isTypeStart(Cursor)) {
+      (void)parseTypeAtom(Tree, Cursor);
+      ExpectType = false;
+      if (Cursor.consume(TokenKind::Comma))
+        ExpectType = true;
       continue;
     }
-    NodeId value = parseConstant(tree, cursor, depth + 1);
-    if (!value.isValid())
+    NodeId Value = parseConstant(Tree, Cursor, Depth + 1);
+    if (!Value.isValid())
       break;
-    if (cursor.consumeKeyword("to")) {
-      expectType = true;
+    if (Cursor.consumeKeyword("to")) {
+      ExpectType = true;
       continue;
     }
-    if (cursor.consume(TokenKind::Comma)) {
-      expectType = true;
+    if (Cursor.consume(TokenKind::Comma)) {
+      ExpectType = true;
       continue;
     }
     break;
   }
-  cursor.consume(TokenKind::RParen);
-  uint16_t kind =
-      static_cast<uint16_t>(hasRange ? ConstantNodeKind::ExpressionInRange
+  Cursor.consume(TokenKind::RParen);
+  uint16_t Kind =
+      static_cast<uint16_t>(HasRange ? ConstantNodeKind::ExpressionInRange
                                      : ConstantNodeKind::Expression);
-  (void)rangeStart;
-  (void)rangeEnd;
-  return addNode(tree, NodeKind::Constant, begin,
-                 TokenIndex(cursor.getIndex().getRawEncoding() - 1), firstChild,
-                 kind);
+  (void)RangeStart;
+  (void)RangeEnd;
+  return addNode(Tree, NodeKind::Constant, Begin,
+                 TokenIndex(Cursor.getIndex().getRawEncoding() - 1), FirstChild,
+                 Kind);
 }
 
-NodeId parseConstant(ParseTree &tree, Cursor &cursor, unsigned depth) {
-  if (depth > 256 || cursor.atEnd())
+static NodeId parseConstant(ParseTree &Tree, TokenCursor &Cursor,
+                            unsigned Depth) {
+  if (Depth > 256 || Cursor.atEnd())
     return {};
-  TokenIndex begin = cursor.getIndex();
-  if (cursor.at(TokenKind::Minus) || cursor.at(TokenKind::Plus)) {
-    cursor.advance();
-    if (!cursor.at(TokenKind::Integer) && !cursor.at(TokenKind::Float))
+  TokenIndex Begin = Cursor.getIndex();
+  if (Cursor.at(TokenKind::Minus) || Cursor.at(TokenKind::Plus)) {
+    Cursor.advance();
+    if (!Cursor.at(TokenKind::Integer) && !Cursor.at(TokenKind::Float))
       return {};
-    cursor.advance();
-    return addNode(tree, NodeKind::Constant, begin,
-                   TokenIndex(cursor.getIndex().getRawEncoding() - 1),
-                   static_cast<uint32_t>(tree.size()), 0);
+    Cursor.advance();
+    return addNode(Tree, NodeKind::Constant, Begin,
+                   TokenIndex(Cursor.getIndex().getRawEncoding() - 1),
+                   static_cast<uint32_t>(Tree.size()), 0);
   }
-  if (cursor.at(TokenKind::Integer) || cursor.at(TokenKind::Float) ||
-      cursor.at(TokenKind::String) || cursor.at(TokenKind::CString) ||
-      cursor.at(TokenKind::GlobalName) || cursor.at(TokenKind::MetaName) ||
-      cursor.at(TokenKind::LocalName)) {
-    cursor.advance();
-    return addNode(tree, NodeKind::Constant, begin, begin,
-                   static_cast<uint32_t>(tree.size()), 0);
+  if (Cursor.at(TokenKind::Integer) || Cursor.at(TokenKind::Float) ||
+      Cursor.at(TokenKind::String) || Cursor.at(TokenKind::CString) ||
+      Cursor.at(TokenKind::GlobalName) || Cursor.at(TokenKind::MetaName) ||
+      Cursor.at(TokenKind::LocalName)) {
+    Cursor.advance();
+    return addNode(Tree, NodeKind::Constant, Begin, Begin,
+                   static_cast<uint32_t>(Tree.size()), 0);
   }
-  if (cursor.at(TokenKind::LBrace) || cursor.at(TokenKind::LBracket) ||
-      cursor.at(TokenKind::Less))
-    return parseAggregate(tree, cursor, depth);
-  if (cursor.at(TokenKind::Identifier)) {
-    if (cursor.atKeyword("dso_local_equivalent") || cursor.atKeyword("no_cfi"))
-      return parseExpression(tree, cursor, depth);
-    if (cursor.atKeyword("blockaddress")) {
-      cursor.advance();
-      if (cursor.at(TokenKind::LParen))
-        skipBalanced(cursor, TokenKind::LParen, TokenKind::RParen);
-      return addNode(tree, NodeKind::Constant, begin,
-                     TokenIndex(cursor.getIndex().getRawEncoding() - 1),
-                     static_cast<uint32_t>(tree.size()), 0);
+  if (Cursor.at(TokenKind::LBrace) || Cursor.at(TokenKind::LBracket) ||
+      Cursor.at(TokenKind::Less))
+    return parseAggregate(Tree, Cursor, Depth);
+  if (Cursor.at(TokenKind::Identifier)) {
+    if (Cursor.atKeyword("dso_local_equivalent") || Cursor.atKeyword("no_cfi"))
+      return parseExpression(Tree, Cursor, Depth);
+    if (Cursor.atKeyword("blockaddress")) {
+      Cursor.advance();
+      if (Cursor.at(TokenKind::LParen))
+        skipBalanced(Cursor, TokenKind::LParen, TokenKind::RParen);
+      return addNode(Tree, NodeKind::Constant, Begin,
+                     TokenIndex(Cursor.getIndex().getRawEncoding() - 1),
+                     static_cast<uint32_t>(Tree.size()), 0);
     }
-    Cursor probe(cursor);
-    probe.advance();
-    while (!probe.atEnd() && probe.at(TokenKind::Identifier))
-      probe.advance();
-    if (probe.at(TokenKind::LParen))
-      return parseExpression(tree, cursor, depth);
-    cursor.advance();
-    return addNode(tree, NodeKind::Constant, begin, begin,
-                   static_cast<uint32_t>(tree.size()), 0);
+    TokenCursor Probe(Cursor);
+    Probe.advance();
+    while (!Probe.atEnd() && Probe.at(TokenKind::Identifier))
+      Probe.advance();
+    if (Probe.at(TokenKind::LParen))
+      return parseExpression(Tree, Cursor, Depth);
+    Cursor.advance();
+    return addNode(Tree, NodeKind::Constant, Begin, Begin,
+                   static_cast<uint32_t>(Tree.size()), 0);
   }
   return {};
 }
 
-} // namespace
-
-NodeId parseConstantNode(ParseTree &tree, const TokenizedBuffer &tokens,
-                         TokenIndex begin, TokenIndex end, TokenIndex &next) {
-  Cursor cursor(tokens, begin, end);
-  NodeId result = parseConstant(tree, cursor, 0);
-  next = cursor.getIndex();
-  return result;
+NodeId parseConstantNode(ParseTree &Tree, const TokenizedBuffer &Tokens,
+                         TokenIndex Begin, TokenIndex End, TokenIndex &Next) {
+  TokenCursor Cursor(Tokens, Begin, End);
+  NodeId Result = parseConstant(Tree, Cursor, 0);
+  Next = Cursor.getIndex();
+  return Result;
 }
 
-NodeId parseValueNode(ParseTree &tree, const TokenizedBuffer &tokens,
-                      TokenIndex begin, TokenIndex end, TokenIndex &next) {
-  Cursor cursor(tokens, begin, end);
-  if (cursor.at(TokenKind::LocalName) || cursor.at(TokenKind::GlobalName) ||
-      cursor.at(TokenKind::MetaName)) {
-    NodeId result = addNode(tree, NodeKind::Constant, begin, begin,
-                            static_cast<uint32_t>(tree.size()), 0);
-    cursor.advance();
-    next = cursor.getIndex();
-    return result;
+NodeId parseValueNode(ParseTree &Tree, const TokenizedBuffer &Tokens,
+                      TokenIndex Begin, TokenIndex End, TokenIndex &Next) {
+  TokenCursor Cursor(Tokens, Begin, End);
+  if (Cursor.at(TokenKind::LocalName) || Cursor.at(TokenKind::GlobalName) ||
+      Cursor.at(TokenKind::MetaName)) {
+    NodeId Result = addNode(Tree, NodeKind::Constant, Begin, Begin,
+                            static_cast<uint32_t>(Tree.size()), 0);
+    Cursor.advance();
+    Next = Cursor.getIndex();
+    return Result;
   }
-  NodeId result = parseConstant(tree, cursor, 0);
-  next = cursor.getIndex();
-  return result;
+  NodeId Result = parseConstant(Tree, Cursor, 0);
+  Next = Cursor.getIndex();
+  return Result;
 }
 
 } // namespace pllvm

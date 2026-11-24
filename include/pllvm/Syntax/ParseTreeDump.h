@@ -10,8 +10,8 @@ namespace pllvm {
 
 /// Prints a stable, indented summary of the parse tree. This is a debugging
 /// and test helper, not a serialization format.
-void dumpParseTree(const TokenizedBuffer &tokens, const ParseTree &tree,
-                   llvm::raw_ostream &os);
+void dumpParseTree(const TokenizedBuffer &Tokens, const ParseTree &Tree,
+                   llvm::raw_ostream &Os);
 
 } // namespace pllvm
 

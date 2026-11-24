@@ -30,17 +30,17 @@ llvm::ArrayRef<MetaFunction> getMetaFunctions();
 
 /// Finds a helper by its unqualified compiler name, such as
 /// `pllvm.meta.size_is`.
-const MetaFunction *findMetaFunction(llvm::StringRef name);
+const MetaFunction *findMetaFunction(llvm::StringRef Name);
 
 /// Builds the cached textual interface for the meta package.
-std::string generateMetaInterface(llvm::StringRef version,
-                                  llvm::StringRef target,
-                                  llvm::StringRef configuration);
+std::string generateMetaInterface(llvm::StringRef Version,
+                                  llvm::StringRef Target,
+                                  llvm::StringRef Configuration);
 
 /// Checks a cached interface against the current package and build settings.
-bool validateMetaInterface(llvm::StringRef text, llvm::StringRef version,
-                           llvm::StringRef target,
-                           llvm::StringRef configuration, std::string &error);
+bool validateMetaInterface(llvm::StringRef Text, llvm::StringRef Version,
+                           llvm::StringRef Target,
+                           llvm::StringRef Configuration, std::string &Error);
 
 } // namespace pllvm::meta
 

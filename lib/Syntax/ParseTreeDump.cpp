@@ -5,53 +5,49 @@
 
 namespace pllvm {
 
-namespace {
-
-void dumpNode(const TokenizedBuffer &tokens, const ParseTree &tree, NodeId id,
-              unsigned indent, llvm::raw_ostream &os) {
-  const Node &node = tree.getNode(id);
-  for (unsigned i = 0; i != indent; ++i)
-    os << "  ";
-  os << getNodeKindName(node.Kind);
-  if (node.Token.isValid()) {
-    llvm::StringRef spelling = tokens.getSpelling(node.Token);
-    if (!spelling.empty() && spelling != "end of file")
-      os << " '" << spelling << "'";
+static void dumpNode(const TokenizedBuffer &Tokens, const ParseTree &Tree,
+                     NodeId Id, unsigned Indent, llvm::raw_ostream &Os) {
+  const Node &Node = Tree.getNode(Id);
+  for (unsigned I = 0; I != Indent; ++I)
+    Os << "  ";
+  Os << getNodeKindName(Node.Kind);
+  if (Node.Token.isValid()) {
+    llvm::StringRef Spelling = Tokens.getSpelling(Node.Token);
+    if (!Spelling.empty() && Spelling != "end of file")
+      Os << " '" << Spelling << "'";
   }
-  os << " [" << node.Token.getRawEncoding() << ".."
-     << node.EndToken.getRawEncoding() << "]";
-  if (node.Kind == NodeKind::Operand || node.Kind == NodeKind::Attribute ||
-      node.Kind == NodeKind::Metadata || node.Kind == NodeKind::OperandBundle ||
-      node.Kind == NodeKind::InstructionSyntax)
-    os << " role=" << node.Flags;
-  os << "\n";
-  for (NodeId child : tree.children(id))
-    dumpNode(tokens, tree, child, indent + 1, os);
+  Os << " [" << Node.Token.getRawEncoding() << ".."
+     << Node.EndToken.getRawEncoding() << "]";
+  if (Node.Kind == NodeKind::Operand || Node.Kind == NodeKind::Attribute ||
+      Node.Kind == NodeKind::Metadata || Node.Kind == NodeKind::OperandBundle ||
+      Node.Kind == NodeKind::InstructionSyntax)
+    Os << " role=" << Node.Flags;
+  Os << "\n";
+  for (NodeId Child : Tree.children(Id))
+    dumpNode(Tokens, Tree, Child, Indent + 1, Os);
 }
 
-} // namespace
-
-void dumpParseTree(const TokenizedBuffer &tokens, const ParseTree &tree,
-                   llvm::raw_ostream &os) {
-  if (tree.empty()) {
-    os << "<empty>\n";
+void dumpParseTree(const TokenizedBuffer &Tokens, const ParseTree &Tree,
+                   llvm::raw_ostream &Os) {
+  if (Tree.empty()) {
+    Os << "<empty>\n";
     return;
   }
-  NodeId root;
-  for (size_t i = tree.size(); i != 0; --i) {
-    NodeId candidate(static_cast<uint32_t>(i - 1));
-    if (tree.getNodeKind(candidate) == NodeKind::File) {
-      root = candidate;
+  NodeId Root;
+  for (size_t I = Tree.size(); I != 0; --I) {
+    NodeId Candidate(static_cast<uint32_t>(I - 1));
+    if (Tree.getNodeKind(Candidate) == NodeKind::File) {
+      Root = Candidate;
       break;
     }
   }
-  if (!root.isValid())
-    root = tree.getRoot();
-  dumpNode(tokens, tree, root, 0, os);
-  for (size_t i = 0; i != tree.size(); ++i) {
-    NodeId node(static_cast<uint32_t>(i));
-    if (tree.getNodeKind(node) == NodeKind::InstructionSyntax)
-      dumpNode(tokens, tree, node, 0, os);
+  if (!Root.isValid())
+    Root = Tree.getRoot();
+  dumpNode(Tokens, Tree, Root, 0, Os);
+  for (size_t I = 0; I != Tree.size(); ++I) {
+    NodeId Node(static_cast<uint32_t>(I));
+    if (Tree.getNodeKind(Node) == NodeKind::InstructionSyntax)
+      dumpNode(Tokens, Tree, Node, 0, Os);
   }
 }
 

@@ -90,17 +90,17 @@ enum class NodeKind : uint16_t {
 class NodeId {
 public:
   constexpr NodeId() = default;
-  explicit constexpr NodeId(uint32_t index) : Index(index) {}
+  explicit constexpr NodeId(uint32_t Index) : Index(Index) {}
 
   uint32_t getRawEncoding() const { return Index; }
   bool isValid() const { return Index != InvalidIndex; }
 
-  friend bool operator==(NodeId lhs, NodeId rhs) {
-    return lhs.Index == rhs.Index;
+  friend bool operator==(NodeId Lhs, NodeId Rhs) {
+    return Lhs.Index == Rhs.Index;
   }
-  friend bool operator!=(NodeId lhs, NodeId rhs) { return !(lhs == rhs); }
-  friend bool operator<(NodeId lhs, NodeId rhs) {
-    return lhs.Index < rhs.Index;
+  friend bool operator!=(NodeId Lhs, NodeId Rhs) { return !(Lhs == Rhs); }
+  friend bool operator<(NodeId Lhs, NodeId Rhs) {
+    return Lhs.Index < Rhs.Index;
   }
 
   static constexpr uint32_t InvalidIndex = ~0u;
@@ -145,7 +145,7 @@ struct Node {
   TokenIndex EndToken;
   uint32_t SubtreeSize = 1;
 
-  bool is(NodeKind kind) const { return Kind == kind; }
+  bool is(NodeKind OtherKind) const { return Kind == OtherKind; }
 };
 
 static_assert(sizeof(Node) <= 16, "parse-tree node header must stay compact");
@@ -168,31 +168,31 @@ class ParseTree {
 public:
   ParseTree() = default;
 
-  NodeId addNode(NodeKind kind, TokenIndex token, TokenIndex endToken,
-                 uint32_t firstChild);
-  NodeId addTokenNode(NodeKind kind, TokenIndex token);
+  NodeId addNode(NodeKind Kind, TokenIndex Token, TokenIndex EndToken,
+                 uint32_t FirstChild);
+  NodeId addTokenNode(NodeKind Kind, TokenIndex Token);
 
   llvm::ArrayRef<Node> nodes() const { return Nodes; }
   size_t size() const { return Nodes.size(); }
   bool empty() const { return Nodes.empty(); }
 
-  const Node &getNode(NodeId id) const { return Nodes[id.getRawEncoding()]; }
-  Node &getNode(NodeId id) { return Nodes[id.getRawEncoding()]; }
-  NodeKind getNodeKind(NodeId id) const { return getNode(id).Kind; }
-  TokenIndex getTokenIndex(NodeId id) const { return getNode(id).Token; }
-  TokenIndex getEndTokenIndex(NodeId id) const { return getNode(id).EndToken; }
+  const Node &getNode(NodeId Id) const { return Nodes[Id.getRawEncoding()]; }
+  Node &getNode(NodeId Id) { return Nodes[Id.getRawEncoding()]; }
+  NodeKind getNodeKind(NodeId Id) const { return getNode(Id).Kind; }
+  TokenIndex getTokenIndex(NodeId Id) const { return getNode(Id).Token; }
+  TokenIndex getEndTokenIndex(NodeId Id) const { return getNode(Id).EndToken; }
 
-  SourceRange getSourceRange(const TokenizedBuffer &tokens, NodeId id) const;
-  SourceLocation getLocation(const TokenizedBuffer &tokens, NodeId id) const;
+  SourceRange getSourceRange(const TokenizedBuffer &Tokens, NodeId Id) const;
+  SourceLocation getLocation(const TokenizedBuffer &Tokens, NodeId Id) const;
 
-  ChildRange children(NodeId id) const;
+  ChildRange children(NodeId Id) const;
 
   /// Returns the number of direct children.
-  uint32_t getChildCount(NodeId id) const;
+  uint32_t getChildCount(NodeId Id) const;
 
   /// Returns the token range covered by the node's subtree. The end token is
   /// the last token of the last leaf below the node.
-  std::pair<TokenIndex, TokenIndex> getTokenRange(NodeId id) const;
+  std::pair<TokenIndex, TokenIndex> getTokenRange(NodeId Id) const;
 
   NodeId getRoot() const {
     return Nodes.empty() ? NodeId()
@@ -203,14 +203,14 @@ public:
 
   /// Appends a subtree from another tree, remapping token indices through
   /// `mapToken`, and returns the new root. Existing nodes are unchanged.
-  NodeId appendSubtree(const ParseTree &source, NodeId root,
-                       llvm::function_ref<TokenIndex(TokenIndex)> mapToken);
+  NodeId appendSubtree(const ParseTree &Source, NodeId Root,
+                       llvm::function_ref<TokenIndex(TokenIndex)> MapToken);
 
 private:
   llvm::SmallVector<Node, 0> Nodes;
 };
 
-llvm::StringRef getNodeKindName(NodeKind kind);
+llvm::StringRef getNodeKindName(NodeKind Kind);
 
 } // namespace pllvm
 

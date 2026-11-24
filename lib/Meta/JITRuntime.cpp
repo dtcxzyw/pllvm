@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Meta/Engine.h"
+
+#include "JITRuntime.h"
 #include "pllvm/Meta/ValueABI.h"
 
 #include "llvm/ExecutionEngine/Orc/AbsoluteSymbols.h"
@@ -18,517 +20,518 @@ namespace {
 
 thread_local std::string JITError;
 
-void setError(llvm::StringRef message) { JITError = message.str(); }
-
-Value *get(uint64_t handle) { return getValue(handle); }
-
-uint64_t box(Value value) { return boxValue(std::move(value)); }
-
 } // namespace
+
+static void setError(llvm::StringRef Message) { JITError = Message.str(); }
+
+static Value *get(uint64_t Handle) { return getValue(Handle); }
+
+static uint64_t box(Value MetaValue) { return boxValue(std::move(MetaValue)); }
 
 extern "C" {
 
-uint64_t pllvm_meta_jit_box_int(uint64_t value) {
-  return box(Value::integer(llvm::APInt(64, value)));
+uint64_t pllvmMetaJitBoxInt(uint64_t Value) {
+  return box(Value::integer(llvm::APInt(64, Value)));
 }
 
-uint64_t pllvm_meta_jit_box_float(double value) {
-  return box(Value::floating(llvm::APFloat(value)));
+uint64_t pllvmMetaJitBoxFloat(double Value) {
+  return box(Value::floating(llvm::APFloat(Value)));
 }
 
-uint64_t pllvm_meta_jit_box_string(const char *data, size_t length) {
+uint64_t pllvmMetaJitBoxString(const char *Data, size_t Length) {
   return box(
-      Value::text(ValueKind::String, std::string(data ? data : "", length)));
+      Value::text(ValueKind::String, std::string(Data ? Data : "", Length)));
 }
 
-uint64_t pllvm_meta_jit_box_symbol(const char *data, size_t length) {
+uint64_t pllvmMetaJitBoxSymbol(const char *Data, size_t Length) {
   return box(
-      Value::text(ValueKind::Symbol, std::string(data ? data : "", length)));
+      Value::text(ValueKind::Symbol, std::string(Data ? Data : "", Length)));
 }
 
-uint64_t pllvm_meta_jit_box_null() {
-  Value value;
-  value.Kind = ValueKind::Null;
-  return box(std::move(value));
+uint64_t pllvmMetaJitBoxNull() {
+  Value NullValue;
+  NullValue.Kind = ValueKind::Null;
+  return box(std::move(NullValue));
 }
 
-uint64_t pllvm_meta_jit_truthy(uint64_t handle) {
-  Value *value = get(handle);
-  if (!value)
+uint64_t pllvmMetaJitTruthy(uint64_t Handle) {
+  Value *MetaValue = get(Handle);
+  if (!MetaValue)
     return 0;
-  if (value->Kind == ValueKind::Integer)
-    return value->Integer != 0 ? 1 : 0;
-  if (value->Kind == ValueKind::Null)
+  if (MetaValue->Kind == ValueKind::Integer)
+    return MetaValue->Integer != 0 ? 1 : 0;
+  if (MetaValue->Kind == ValueKind::Null)
     return 0;
   return 1;
 }
 
-uint64_t pllvm_meta_jit_binary(uint32_t opcode, uint64_t lhsHandle,
-                               uint64_t rhsHandle) {
-  Value *lhs = get(lhsHandle);
-  Value *rhs = get(rhsHandle);
-  if (!lhs || !rhs) {
+uint64_t pllvmMetaJitBinary(uint32_t Opcode, uint64_t LhsHandle,
+                            uint64_t RhsHandle) {
+  Value *Lhs = get(LhsHandle);
+  Value *Rhs = get(RhsHandle);
+  if (!Lhs || !Rhs) {
     setError("invalid meta value");
     return 0;
   }
-  if (lhs->Kind == ValueKind::Integer && rhs->Kind == ValueKind::Integer) {
-    const llvm::APInt &a = lhs->Integer;
-    const llvm::APInt &b = rhs->Integer;
-    llvm::APInt result;
-    switch (opcode) {
+  if (Lhs->Kind == ValueKind::Integer && Rhs->Kind == ValueKind::Integer) {
+    const llvm::APInt &A = Lhs->Integer;
+    const llvm::APInt &B = Rhs->Integer;
+    llvm::APInt Result;
+    switch (Opcode) {
     case llvm::Instruction::Add:
-      result = a + b;
+      Result = A + B;
       break;
     case llvm::Instruction::Sub:
-      result = a - b;
+      Result = A - B;
       break;
     case llvm::Instruction::Mul:
-      result = a * b;
+      Result = A * B;
       break;
     case llvm::Instruction::UDiv:
-      if (b.isZero()) {
+      if (B.isZero()) {
         setError("integer division by zero");
         return 0;
       }
-      result = a.udiv(b);
+      Result = A.udiv(B);
       break;
     case llvm::Instruction::SDiv:
-      if (b.isZero()) {
+      if (B.isZero()) {
         setError("integer division by zero");
         return 0;
       }
-      result = a.sdiv(b);
+      Result = A.sdiv(B);
       break;
     case llvm::Instruction::URem:
-      if (b.isZero()) {
+      if (B.isZero()) {
         setError("integer remainder by zero");
         return 0;
       }
-      result = a.urem(b);
+      Result = A.urem(B);
       break;
     case llvm::Instruction::SRem:
-      if (b.isZero()) {
+      if (B.isZero()) {
         setError("integer remainder by zero");
         return 0;
       }
-      result = a.srem(b);
+      Result = A.srem(B);
       break;
     case llvm::Instruction::And:
-      result = a & b;
+      Result = A & B;
       break;
     case llvm::Instruction::Or:
-      result = a | b;
+      Result = A | B;
       break;
     case llvm::Instruction::Xor:
-      result = a ^ b;
+      Result = A ^ B;
       break;
     case llvm::Instruction::Shl:
-      result = a.shl(b.getLimitedValue());
+      Result = A.shl(B.getLimitedValue());
       break;
     case llvm::Instruction::LShr:
-      result = a.lshr(b.getLimitedValue());
+      Result = A.lshr(B.getLimitedValue());
       break;
     case llvm::Instruction::AShr:
-      result = a.ashr(b.getLimitedValue());
+      Result = A.ashr(B.getLimitedValue());
       break;
     default:
       setError("unsupported integer operation");
       return 0;
     }
-    return box(Value::integer(std::move(result)));
+    return box(Value::integer(std::move(Result)));
   }
-  if (lhs->Kind == ValueKind::Float && rhs->Kind == ValueKind::Float) {
-    const llvm::APFloat &a = lhs->Float;
-    const llvm::APFloat &b = rhs->Float;
-    llvm::APFloat result = a;
-    switch (opcode) {
+  if (Lhs->Kind == ValueKind::Float && Rhs->Kind == ValueKind::Float) {
+    const llvm::APFloat &A = Lhs->Float;
+    const llvm::APFloat &B = Rhs->Float;
+    llvm::APFloat Result = A;
+    switch (Opcode) {
     case llvm::Instruction::FAdd:
-      result.add(b, llvm::APFloat::rmNearestTiesToEven);
+      Result.add(B, llvm::APFloat::rmNearestTiesToEven);
       break;
     case llvm::Instruction::FSub:
-      result.subtract(b, llvm::APFloat::rmNearestTiesToEven);
+      Result.subtract(B, llvm::APFloat::rmNearestTiesToEven);
       break;
     case llvm::Instruction::FMul:
-      result.multiply(b, llvm::APFloat::rmNearestTiesToEven);
+      Result.multiply(B, llvm::APFloat::rmNearestTiesToEven);
       break;
     case llvm::Instruction::FDiv:
-      result.divide(b, llvm::APFloat::rmNearestTiesToEven);
+      Result.divide(B, llvm::APFloat::rmNearestTiesToEven);
       break;
     case llvm::Instruction::FRem:
-      result.mod(b);
+      Result.mod(B);
       break;
     default:
       setError("unsupported floating-point operation");
       return 0;
     }
-    return box(Value::floating(std::move(result)));
+    return box(Value::floating(std::move(Result)));
   }
-  if (lhs->Kind == ValueKind::String && rhs->Kind == ValueKind::String &&
-      opcode == llvm::Instruction::Add) {
-    return box(Value::text(ValueKind::String, lhs->Text + rhs->Text));
+  if (Lhs->Kind == ValueKind::String && Rhs->Kind == ValueKind::String &&
+      Opcode == llvm::Instruction::Add) {
+    return box(Value::text(ValueKind::String, Lhs->Text + Rhs->Text));
   }
-  if ((lhs->Kind == ValueKind::List || lhs->Kind == ValueKind::Aggregate) &&
-      rhs->Kind == lhs->Kind && opcode == llvm::Instruction::Add) {
-    std::vector<Value> elements = lhs->Elements;
-    elements.insert(elements.end(), rhs->Elements.begin(), rhs->Elements.end());
-    return box(Value::list(std::move(elements)));
+  if ((Lhs->Kind == ValueKind::List || Lhs->Kind == ValueKind::Aggregate) &&
+      Rhs->Kind == Lhs->Kind && Opcode == llvm::Instruction::Add) {
+    std::vector<Value> Elements = Lhs->Elements;
+    Elements.insert(Elements.end(), Rhs->Elements.begin(), Rhs->Elements.end());
+    return box(Value::list(std::move(Elements)));
   }
   setError("unsupported binary operation");
   return 0;
 }
 
-uint64_t pllvm_meta_jit_icmp(uint32_t predicate, uint64_t lhsHandle,
-                             uint64_t rhsHandle) {
-  Value *lhs = get(lhsHandle);
-  Value *rhs = get(rhsHandle);
-  if (!lhs || !rhs || lhs->Kind != ValueKind::Integer ||
-      rhs->Kind != ValueKind::Integer) {
+uint64_t pllvmMetaJitIcmp(uint32_t Predicate, uint64_t LhsHandle,
+                          uint64_t RhsHandle) {
+  Value *Lhs = get(LhsHandle);
+  Value *Rhs = get(RhsHandle);
+  if (!Lhs || !Rhs || Lhs->Kind != ValueKind::Integer ||
+      Rhs->Kind != ValueKind::Integer) {
     setError("icmp requires integer values");
     return 0;
   }
-  const llvm::APInt &a = lhs->Integer;
-  const llvm::APInt &b = rhs->Integer;
-  bool result = false;
-  switch (predicate) {
+  const llvm::APInt &A = Lhs->Integer;
+  const llvm::APInt &B = Rhs->Integer;
+  bool Result = false;
+  switch (Predicate) {
   case llvm::CmpInst::ICMP_EQ:
-    result = a == b;
+    Result = A == B;
     break;
   case llvm::CmpInst::ICMP_NE:
-    result = a != b;
+    Result = A != B;
     break;
   case llvm::CmpInst::ICMP_SLT:
-    result = a.slt(b);
+    Result = A.slt(B);
     break;
   case llvm::CmpInst::ICMP_SLE:
-    result = a.sle(b);
+    Result = A.sle(B);
     break;
   case llvm::CmpInst::ICMP_SGT:
-    result = a.sgt(b);
+    Result = A.sgt(B);
     break;
   case llvm::CmpInst::ICMP_SGE:
-    result = a.sge(b);
+    Result = A.sge(B);
     break;
   case llvm::CmpInst::ICMP_ULT:
-    result = a.ult(b);
+    Result = A.ult(B);
     break;
   case llvm::CmpInst::ICMP_ULE:
-    result = a.ule(b);
+    Result = A.ule(B);
     break;
   case llvm::CmpInst::ICMP_UGT:
-    result = a.ugt(b);
+    Result = A.ugt(B);
     break;
   case llvm::CmpInst::ICMP_UGE:
-    result = a.uge(b);
+    Result = A.uge(B);
     break;
   default:
     setError("unsupported icmp predicate");
     return 0;
   }
-  return box(Value::integer(llvm::APInt(1, result ? 1 : 0)));
+  return box(Value::integer(llvm::APInt(1, Result ? 1 : 0)));
 }
 
-uint64_t pllvm_meta_jit_fcmp(uint32_t predicate, uint64_t lhsHandle,
-                             uint64_t rhsHandle) {
-  Value *lhs = get(lhsHandle);
-  Value *rhs = get(rhsHandle);
-  if (!lhs || !rhs || lhs->Kind != ValueKind::Float ||
-      rhs->Kind != ValueKind::Float) {
+uint64_t pllvmMetaJitFcmp(uint32_t Predicate, uint64_t LhsHandle,
+                          uint64_t RhsHandle) {
+  Value *Lhs = get(LhsHandle);
+  Value *Rhs = get(RhsHandle);
+  if (!Lhs || !Rhs || Lhs->Kind != ValueKind::Float ||
+      Rhs->Kind != ValueKind::Float) {
     setError("fcmp requires floating-point values");
     return 0;
   }
-  llvm::APFloat::cmpResult comparison = lhs->Float.compare(rhs->Float);
-  bool result = false;
-  switch (predicate) {
+  llvm::APFloat::cmpResult Comparison = Lhs->Float.compare(Rhs->Float);
+  bool Result = false;
+  switch (Predicate) {
   case llvm::CmpInst::FCMP_OEQ:
-    result = comparison == llvm::APFloat::cmpEqual;
+    Result = Comparison == llvm::APFloat::cmpEqual;
     break;
   case llvm::CmpInst::FCMP_UNE:
-    result = comparison != llvm::APFloat::cmpEqual;
+    Result = Comparison != llvm::APFloat::cmpEqual;
     break;
   case llvm::CmpInst::FCMP_OLT:
-    result = comparison == llvm::APFloat::cmpLessThan;
+    Result = Comparison == llvm::APFloat::cmpLessThan;
     break;
   case llvm::CmpInst::FCMP_OLE:
-    result = comparison == llvm::APFloat::cmpLessThan ||
-             comparison == llvm::APFloat::cmpEqual;
+    Result = Comparison == llvm::APFloat::cmpLessThan ||
+             Comparison == llvm::APFloat::cmpEqual;
     break;
   case llvm::CmpInst::FCMP_OGT:
-    result = comparison == llvm::APFloat::cmpGreaterThan;
+    Result = Comparison == llvm::APFloat::cmpGreaterThan;
     break;
   case llvm::CmpInst::FCMP_OGE:
-    result = comparison == llvm::APFloat::cmpGreaterThan ||
-             comparison == llvm::APFloat::cmpEqual;
+    Result = Comparison == llvm::APFloat::cmpGreaterThan ||
+             Comparison == llvm::APFloat::cmpEqual;
     break;
   case llvm::CmpInst::FCMP_ONE:
-    result = comparison == llvm::APFloat::cmpLessThan ||
-             comparison == llvm::APFloat::cmpGreaterThan;
+    Result = Comparison == llvm::APFloat::cmpLessThan ||
+             Comparison == llvm::APFloat::cmpGreaterThan;
     break;
   case llvm::CmpInst::FCMP_UEQ:
-    result = comparison == llvm::APFloat::cmpEqual ||
-             comparison == llvm::APFloat::cmpUnordered;
+    Result = Comparison == llvm::APFloat::cmpEqual ||
+             Comparison == llvm::APFloat::cmpUnordered;
     break;
   case llvm::CmpInst::FCMP_ULT:
-    result = comparison == llvm::APFloat::cmpLessThan ||
-             comparison == llvm::APFloat::cmpUnordered;
+    Result = Comparison == llvm::APFloat::cmpLessThan ||
+             Comparison == llvm::APFloat::cmpUnordered;
     break;
   case llvm::CmpInst::FCMP_ULE:
-    result = comparison == llvm::APFloat::cmpLessThan ||
-             comparison == llvm::APFloat::cmpEqual ||
-             comparison == llvm::APFloat::cmpUnordered;
+    Result = Comparison == llvm::APFloat::cmpLessThan ||
+             Comparison == llvm::APFloat::cmpEqual ||
+             Comparison == llvm::APFloat::cmpUnordered;
     break;
   case llvm::CmpInst::FCMP_UGT:
-    result = comparison == llvm::APFloat::cmpGreaterThan ||
-             comparison == llvm::APFloat::cmpUnordered;
+    Result = Comparison == llvm::APFloat::cmpGreaterThan ||
+             Comparison == llvm::APFloat::cmpUnordered;
     break;
   case llvm::CmpInst::FCMP_UGE:
-    result = comparison == llvm::APFloat::cmpGreaterThan ||
-             comparison == llvm::APFloat::cmpEqual ||
-             comparison == llvm::APFloat::cmpUnordered;
+    Result = Comparison == llvm::APFloat::cmpGreaterThan ||
+             Comparison == llvm::APFloat::cmpEqual ||
+             Comparison == llvm::APFloat::cmpUnordered;
     break;
   default:
     setError("unsupported fcmp predicate");
     return 0;
   }
-  return box(Value::integer(llvm::APInt(1, result ? 1 : 0)));
+  return box(Value::integer(llvm::APInt(1, Result ? 1 : 0)));
 }
 
-uint64_t pllvm_meta_jit_select(uint64_t conditionHandle, uint64_t trueHandle,
-                               uint64_t falseHandle) {
-  Value *condition = get(conditionHandle);
-  if (!condition || condition->Kind != ValueKind::Integer) {
+uint64_t pllvmMetaJitSelect(uint64_t ConditionHandle, uint64_t TrueHandle,
+                            uint64_t FalseHandle) {
+  Value *Condition = get(ConditionHandle);
+  if (!Condition || Condition->Kind != ValueKind::Integer) {
     setError("select requires an integer condition");
     return 0;
   }
-  Value *selected =
-      condition->Integer != 0 ? get(trueHandle) : get(falseHandle);
-  if (!selected) {
+  Value *Selected =
+      Condition->Integer != 0 ? get(TrueHandle) : get(FalseHandle);
+  if (!Selected) {
     setError("invalid select value");
     return 0;
   }
-  return box(*selected);
+  return box(*Selected);
 }
 
-uint64_t pllvm_meta_jit_cast(uint32_t opcode, uint64_t handle, uint32_t kind,
-                             uint32_t bits) {
-  Value *value = get(handle);
-  if (!value) {
+uint64_t pllvmMetaJitCast(uint32_t Opcode, uint64_t Handle, uint32_t Kind,
+                          uint32_t Bits) {
+  Value *MetaValue = get(Handle);
+  if (!MetaValue) {
     setError("invalid cast value");
     return 0;
   }
-  if (kind == 0 && value->Kind == ValueKind::Integer) {
-    llvm::APInt result = value->Integer;
-    unsigned width = bits == 0 ? 64 : bits;
-    switch (opcode) {
+  if (Kind == 0 && MetaValue->Kind == ValueKind::Integer) {
+    llvm::APInt Result = MetaValue->Integer;
+    unsigned Width = Bits == 0 ? 64 : Bits;
+    switch (Opcode) {
     case llvm::Instruction::Trunc:
-      result = result.trunc(width);
+      Result = Result.trunc(Width);
       break;
     case llvm::Instruction::ZExt:
-      result = result.zext(width);
+      Result = Result.zext(Width);
       break;
     case llvm::Instruction::SExt:
-      result = result.sext(width);
+      Result = Result.sext(Width);
       break;
     case llvm::Instruction::BitCast:
-      result = result.zextOrTrunc(width);
+      Result = Result.zextOrTrunc(Width);
       break;
     default:
       setError("unsupported integer cast");
       return 0;
     }
-    return box(Value::integer(std::move(result)));
+    return box(Value::integer(std::move(Result)));
   }
-  if (kind == 1 && value->Kind == ValueKind::Float) {
-    llvm::APSInt integer(bits == 0 ? 64 : bits, false);
-    bool exact = false;
-    value->Float.convertToInteger(integer, llvm::APFloat::rmTowardZero, &exact);
-    return box(Value::integer(llvm::APInt(integer)));
+  if (Kind == 1 && MetaValue->Kind == ValueKind::Float) {
+    llvm::APSInt Integer(Bits == 0 ? 64 : Bits, false);
+    bool Exact = false;
+    MetaValue->Float.convertToInteger(Integer, llvm::APFloat::rmTowardZero,
+                                      &Exact);
+    return box(Value::integer(llvm::APInt(Integer)));
   }
-  if (kind == 2 && value->Kind == ValueKind::Integer) {
-    llvm::APFloat floating(llvm::APFloat::IEEEdouble());
-    floating.convertFromAPInt(value->Integer, true,
+  if (Kind == 2 && MetaValue->Kind == ValueKind::Integer) {
+    llvm::APFloat Floating(llvm::APFloat::IEEEdouble());
+    Floating.convertFromAPInt(MetaValue->Integer, true,
                               llvm::APFloat::rmNearestTiesToEven);
-    return box(Value::floating(std::move(floating)));
+    return box(Value::floating(std::move(Floating)));
   }
   setError("unsupported cast");
   return 0;
 }
 
-uint64_t pllvm_meta_jit_list(const uint64_t *elements, size_t count) {
-  std::vector<Value> values;
-  values.reserve(count);
-  for (size_t i = 0; i != count; ++i) {
-    Value *element = get(elements ? elements[i] : 0);
-    if (!element) {
+uint64_t pllvmMetaJitList(const uint64_t *Elements, size_t Count) {
+  std::vector<Value> Values;
+  Values.reserve(Count);
+  for (size_t I = 0; I != Count; ++I) {
+    Value *Element = get(Elements ? Elements[I] : 0);
+    if (!Element) {
       setError("invalid list element");
       return 0;
     }
-    values.push_back(*element);
+    Values.push_back(*Element);
   }
-  return box(Value::list(std::move(values)));
+  return box(Value::list(std::move(Values)));
 }
 
-uint64_t pllvm_meta_jit_insert(uint64_t aggregateHandle, uint64_t valueHandle,
-                               uint32_t index) {
-  Value *aggregate = get(aggregateHandle);
-  Value *value = get(valueHandle);
-  if (!aggregate || !value ||
-      (aggregate->Kind != ValueKind::Aggregate &&
-       aggregate->Kind != ValueKind::List) ||
-      index >= aggregate->Elements.size()) {
+uint64_t pllvmMetaJitInsert(uint64_t AggregateHandle, uint64_t ValueHandle,
+                            uint32_t Index) {
+  Value *Aggregate = get(AggregateHandle);
+  Value *MetaValue = get(ValueHandle);
+  if (!Aggregate || !MetaValue ||
+      (Aggregate->Kind != ValueKind::Aggregate &&
+       Aggregate->Kind != ValueKind::List) ||
+      Index >= Aggregate->Elements.size()) {
     setError("invalid aggregate insert");
     return 0;
   }
-  Value result = *aggregate;
-  result.Elements[index] = *value;
-  return box(std::move(result));
+  Value Result = *Aggregate;
+  Result.Elements[Index] = *MetaValue;
+  return box(std::move(Result));
 }
 
-uint64_t pllvm_meta_jit_extract(uint64_t aggregateHandle, uint32_t index) {
-  Value *aggregate = get(aggregateHandle);
-  if (!aggregate ||
-      (aggregate->Kind != ValueKind::Aggregate &&
-       aggregate->Kind != ValueKind::List) ||
-      index >= aggregate->Elements.size()) {
+uint64_t pllvmMetaJitExtract(uint64_t AggregateHandle, uint32_t Index) {
+  Value *Aggregate = get(AggregateHandle);
+  if (!Aggregate ||
+      (Aggregate->Kind != ValueKind::Aggregate &&
+       Aggregate->Kind != ValueKind::List) ||
+      Index >= Aggregate->Elements.size()) {
     setError("invalid aggregate extract");
     return 0;
   }
-  return box(aggregate->Elements[index]);
+  return box(Aggregate->Elements[Index]);
 }
 
-uint64_t pllvm_meta_jit_shuffle(uint64_t firstHandle, uint64_t secondHandle,
-                                uint64_t maskHandle) {
-  Value *first = get(firstHandle);
-  Value *second = get(secondHandle);
-  Value *mask = get(maskHandle);
-  if (!first || !second || !mask ||
-      (first->Kind != ValueKind::List && first->Kind != ValueKind::Aggregate) ||
-      (second->Kind != ValueKind::List &&
-       second->Kind != ValueKind::Aggregate) ||
-      (mask->Kind != ValueKind::List && mask->Kind != ValueKind::Aggregate)) {
+uint64_t pllvmMetaJitShuffle(uint64_t FirstHandle, uint64_t SecondHandle,
+                             uint64_t MaskHandle) {
+  Value *First = get(FirstHandle);
+  Value *Second = get(SecondHandle);
+  Value *Mask = get(MaskHandle);
+  if (!First || !Second || !Mask ||
+      (First->Kind != ValueKind::List && First->Kind != ValueKind::Aggregate) ||
+      (Second->Kind != ValueKind::List &&
+       Second->Kind != ValueKind::Aggregate) ||
+      (Mask->Kind != ValueKind::List && Mask->Kind != ValueKind::Aggregate)) {
     setError("invalid shufflevector operands");
     return 0;
   }
-  std::vector<Value> combined = first->Elements;
-  combined.insert(combined.end(), second->Elements.begin(),
-                  second->Elements.end());
-  std::vector<Value> result;
-  for (const Value &index : mask->Elements) {
-    if (index.Kind != ValueKind::Integer ||
-        index.Integer.getZExtValue() >= combined.size()) {
+  std::vector<Value> Combined = First->Elements;
+  Combined.insert(Combined.end(), Second->Elements.begin(),
+                  Second->Elements.end());
+  std::vector<Value> Result;
+  for (const Value &Index : Mask->Elements) {
+    if (Index.Kind != ValueKind::Integer ||
+        Index.Integer.getZExtValue() >= Combined.size()) {
       setError("invalid shufflevector mask");
       return 0;
     }
-    result.push_back(combined[index.Integer.getZExtValue()]);
+    Result.push_back(Combined[Index.Integer.getZExtValue()]);
   }
-  return box(Value::list(std::move(result)));
+  return box(Value::list(std::move(Result)));
 }
 
-uint64_t pllvm_meta_jit_call(uint64_t runtime, const char *callee,
-                             size_t length, const uint64_t *arguments,
-                             size_t count, uint64_t location) {
-  auto *runtimePointer = reinterpret_cast<Runtime *>(runtime);
-  if (!runtimePointer) {
+uint64_t pllvmMetaJitCall(uint64_t RuntimeHandle, const char *Callee,
+                          size_t Length, const uint64_t *Arguments,
+                          size_t Count, uint64_t Location) {
+  auto *RuntimePointer = reinterpret_cast<Runtime *>(RuntimeHandle);
+  if (!RuntimePointer) {
     setError("missing meta runtime");
     return 0;
   }
-  llvm::SmallVector<Value, 4> values;
-  values.reserve(count);
-  for (size_t i = 0; i != count; ++i) {
-    Value *value = get(arguments ? arguments[i] : 0);
-    if (!value) {
+  llvm::SmallVector<Value, 4> Values;
+  Values.reserve(Count);
+  for (size_t I = 0; I != Count; ++I) {
+    Value *MetaValue = get(Arguments ? Arguments[I] : 0);
+    if (!MetaValue) {
       setError("invalid call argument");
       return 0;
     }
-    values.push_back(*value);
+    Values.push_back(*MetaValue);
   }
-  auto result =
-      runtimePointer->call(llvm::StringRef(callee ? callee : "", length),
-                           values, TokenIndex(static_cast<uint32_t>(location)));
-  if (!result) {
-    setError(llvm::toString(result.takeError()));
+  auto Result =
+      RuntimePointer->call(llvm::StringRef(Callee ? Callee : "", Length),
+                           Values, TokenIndex(static_cast<uint32_t>(Location)));
+  if (!Result) {
+    setError(llvm::toString(Result.takeError()));
     return 0;
   }
-  return box(std::move(*result));
+  return box(std::move(*Result));
 }
 
-uint64_t pllvm_meta_jit_lookup(uint64_t runtime, const char *name,
-                               size_t length, uint64_t location) {
-  (void)location;
-  auto *runtimePointer = reinterpret_cast<Runtime *>(runtime);
-  if (!runtimePointer) {
+uint64_t pllvmMetaJitLookup(uint64_t RuntimeHandle, const char *Name,
+                            size_t Length, uint64_t Location) {
+  (void)Location;
+  auto *RuntimePointer = reinterpret_cast<Runtime *>(RuntimeHandle);
+  if (!RuntimePointer) {
     setError("missing meta runtime");
     return 0;
   }
-  auto result =
-      runtimePointer->findConstant(llvm::StringRef(name ? name : "", length));
-  if (!result) {
-    setError(llvm::toString(result.takeError()));
+  auto Result =
+      RuntimePointer->findConstant(llvm::StringRef(Name ? Name : "", Length));
+  if (!Result) {
+    setError(llvm::toString(Result.takeError()));
     return 0;
   }
-  return box(std::move(*result));
+  return box(std::move(*Result));
 }
 
-uint64_t pllvm_meta_jit_type(uint64_t runtime, const char *text, size_t length,
-                             uint64_t location) {
-  auto *runtimePointer = reinterpret_cast<Runtime *>(runtime);
-  if (!runtimePointer) {
+uint64_t pllvmMetaJitType(uint64_t RuntimeHandle, const char *Text,
+                          size_t Length, uint64_t Location) {
+  auto *RuntimePointer = reinterpret_cast<Runtime *>(RuntimeHandle);
+  if (!RuntimePointer) {
     setError("missing meta runtime");
     return 0;
   }
-  auto result =
-      runtimePointer->resolveType(llvm::StringRef(text ? text : "", length),
-                                  TokenIndex(static_cast<uint32_t>(location)));
-  if (!result) {
-    setError(llvm::toString(result.takeError()));
+  auto Result =
+      RuntimePointer->resolveType(llvm::StringRef(Text ? Text : "", Length),
+                                  TokenIndex(static_cast<uint32_t>(Location)));
+  if (!Result) {
+    setError(llvm::toString(Result.takeError()));
     return 0;
   }
-  return box(std::move(*result));
+  return box(std::move(*Result));
 }
 
-uint64_t pllvm_meta_jit_pending_error(char *buffer, size_t capacity) {
+uint64_t pllvmMetaJitPendingError(char *Buffer, size_t Capacity) {
   if (JITError.empty())
     return 0;
-  size_t copied = std::min(capacity, JITError.size());
-  if (buffer && copied)
-    std::memcpy(buffer, JITError.data(), copied);
+  size_t Copied = std::min(Capacity, JITError.size());
+  if (Buffer && Copied)
+    std::memcpy(Buffer, JITError.data(), Copied);
   return JITError.size();
 }
 
-void pllvm_meta_jit_reset_error() { JITError.clear(); }
+void pllvmMetaJitResetError() { JITError.clear(); }
 
 } // extern "C"
 
-void registerJITRuntimeSymbols(llvm::orc::LLJIT &jit) {
-  llvm::orc::ExecutionSession &session = jit.getExecutionSession();
-  llvm::orc::SymbolMap symbols;
-  auto add = [&](llvm::StringRef name, auto *function) {
-    llvm::orc::ExecutorAddr address =
-        llvm::orc::ExecutorAddr::fromPtr(function);
-    symbols[session.intern(name)] = {address, llvm::JITSymbolFlags::Exported};
+void registerJITRuntimeSymbols(llvm::orc::LLJIT &Jit) {
+  llvm::orc::ExecutionSession &Session = Jit.getExecutionSession();
+  llvm::orc::SymbolMap Symbols;
+  auto Add = [&](llvm::StringRef Name, auto *Function) {
+    llvm::orc::ExecutorAddr Address =
+        llvm::orc::ExecutorAddr::fromPtr(Function);
+    Symbols[Session.intern(Name)] = {Address, llvm::JITSymbolFlags::Exported};
   };
-  add("pllvm_meta_jit_box_int", &pllvm_meta_jit_box_int);
-  add("pllvm_meta_jit_box_float", &pllvm_meta_jit_box_float);
-  add("pllvm_meta_jit_box_string", &pllvm_meta_jit_box_string);
-  add("pllvm_meta_jit_box_symbol", &pllvm_meta_jit_box_symbol);
-  add("pllvm_meta_jit_box_null", &pllvm_meta_jit_box_null);
-  add("pllvm_meta_jit_truthy", &pllvm_meta_jit_truthy);
-  add("pllvm_meta_jit_binary", &pllvm_meta_jit_binary);
-  add("pllvm_meta_jit_icmp", &pllvm_meta_jit_icmp);
-  add("pllvm_meta_jit_fcmp", &pllvm_meta_jit_fcmp);
-  add("pllvm_meta_jit_select", &pllvm_meta_jit_select);
-  add("pllvm_meta_jit_cast", &pllvm_meta_jit_cast);
-  add("pllvm_meta_jit_list", &pllvm_meta_jit_list);
-  add("pllvm_meta_jit_insert", &pllvm_meta_jit_insert);
-  add("pllvm_meta_jit_extract", &pllvm_meta_jit_extract);
-  add("pllvm_meta_jit_shuffle", &pllvm_meta_jit_shuffle);
-  add("pllvm_meta_jit_call", &pllvm_meta_jit_call);
-  add("pllvm_meta_jit_lookup", &pllvm_meta_jit_lookup);
-  add("pllvm_meta_jit_type", &pllvm_meta_jit_type);
-  add("pllvm_meta_jit_pending_error", &pllvm_meta_jit_pending_error);
-  add("pllvm_meta_jit_reset_error", &pllvm_meta_jit_reset_error);
-  if (llvm::Error error = jit.getMainJITDylib().define(
-          llvm::orc::absoluteSymbols(std::move(symbols)))) {
-    llvm::consumeError(std::move(error));
+  Add("pllvm_meta_jit_box_int", &pllvmMetaJitBoxInt);
+  Add("pllvm_meta_jit_box_float", &pllvmMetaJitBoxFloat);
+  Add("pllvm_meta_jit_box_string", &pllvmMetaJitBoxString);
+  Add("pllvm_meta_jit_box_symbol", &pllvmMetaJitBoxSymbol);
+  Add("pllvm_meta_jit_box_null", &pllvmMetaJitBoxNull);
+  Add("pllvm_meta_jit_truthy", &pllvmMetaJitTruthy);
+  Add("pllvm_meta_jit_binary", &pllvmMetaJitBinary);
+  Add("pllvm_meta_jit_icmp", &pllvmMetaJitIcmp);
+  Add("pllvm_meta_jit_fcmp", &pllvmMetaJitFcmp);
+  Add("pllvm_meta_jit_select", &pllvmMetaJitSelect);
+  Add("pllvm_meta_jit_cast", &pllvmMetaJitCast);
+  Add("pllvm_meta_jit_list", &pllvmMetaJitList);
+  Add("pllvm_meta_jit_insert", &pllvmMetaJitInsert);
+  Add("pllvm_meta_jit_extract", &pllvmMetaJitExtract);
+  Add("pllvm_meta_jit_shuffle", &pllvmMetaJitShuffle);
+  Add("pllvm_meta_jit_call", &pllvmMetaJitCall);
+  Add("pllvm_meta_jit_lookup", &pllvmMetaJitLookup);
+  Add("pllvm_meta_jit_type", &pllvmMetaJitType);
+  Add("pllvm_meta_jit_pending_error", &pllvmMetaJitPendingError);
+  Add("pllvm_meta_jit_reset_error", &pllvmMetaJitResetError);
+  if (llvm::Error Error = Jit.getMainJITDylib().define(
+          llvm::orc::absoluteSymbols(std::move(Symbols)))) {
+    llvm::consumeError(std::move(Error));
   }
 }
 

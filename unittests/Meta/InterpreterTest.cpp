@@ -21,86 +21,86 @@ struct Host : meta::InterpreterHost {
   llvm::StringMap<llvm::APInt> Constants;
 
   const MetaFunctionDefinition *
-  findMetaFunction(llvm::StringRef name) const override {
-    auto found = Functions.find(name);
-    return found == Functions.end() ? nullptr : &found->second;
+  findMetaFunction(llvm::StringRef Name) const override {
+    auto Found = Functions.find(Name);
+    return Found == Functions.end() ? nullptr : &Found->second;
   }
   std::optional<llvm::APInt>
-  findMetaConstant(llvm::StringRef name) const override {
-    auto found = Constants.find(name);
-    if (found == Constants.end())
+  findMetaConstant(llvm::StringRef Name) const override {
+    auto Found = Constants.find(Name);
+    if (Found == Constants.end())
       return std::nullopt;
-    return found->second;
+    return Found->second;
   }
 };
 
 class InterpreterTest : public ::testing::Test {
 protected:
   /// Finds the top-level meta function name and body braces in Source.
-  MetaFunctionDefinition define(llvm::StringRef name) {
-    File = SourceManagerRef.addBuffer(name, Source);
-    TokenizedBuffer tokens =
+  MetaFunctionDefinition define(llvm::StringRef Name) {
+    File = SourceManagerRef.addBuffer(Name, Source);
+    TokenizedBuffer Tokens =
         Lexer::tokenize(SourceManagerRef, File, Diagnostics);
-    MetaFunctionDefinition definition;
-    definition.Name = name.str();
-    definition.Tokens = new TokenizedBuffer(std::move(tokens));
-    Owned.push_back(definition.Tokens);
-    const TokenizedBuffer &buffer = *definition.Tokens;
-    std::string sigil = "@" + name.str();
-    uint32_t nameIndex = 0;
-    for (uint32_t i = 0; i < buffer.size(); ++i) {
-      if (buffer.getToken(TokenIndex(i)).Kind == TokenKind::GlobalName &&
-          buffer.getSpelling(TokenIndex(i)) == sigil) {
-        nameIndex = i;
+    MetaFunctionDefinition Definition;
+    Definition.Name = Name.str();
+    Definition.Tokens = new TokenizedBuffer(std::move(Tokens));
+    Owned.push_back(Definition.Tokens);
+    const TokenizedBuffer &Buffer = *Definition.Tokens;
+    std::string Sigil = "@" + Name.str();
+    uint32_t NameIndex = 0;
+    for (uint32_t I = 0; I < Buffer.size(); ++I) {
+      if (Buffer.getToken(TokenIndex(I)).Kind == TokenKind::GlobalName &&
+          Buffer.getSpelling(TokenIndex(I)) == Sigil) {
+        NameIndex = I;
         break;
       }
     }
-    uint32_t paramsOpen = nameIndex;
-    for (uint32_t i = nameIndex; i < buffer.size(); ++i) {
-      if (buffer.getToken(TokenIndex(i)).Kind == TokenKind::LParen) {
-        paramsOpen = i;
+    uint32_t ParamsOpen = NameIndex;
+    for (uint32_t I = NameIndex; I < Buffer.size(); ++I) {
+      if (Buffer.getToken(TokenIndex(I)).Kind == TokenKind::LParen) {
+        ParamsOpen = I;
         break;
       }
     }
-    unsigned paramsDepth = 0;
-    uint32_t paramsClose = paramsOpen;
-    for (uint32_t i = paramsOpen; i < buffer.size(); ++i) {
-      if (buffer.getToken(TokenIndex(i)).Kind == TokenKind::LParen)
-        ++paramsDepth;
-      else if (buffer.getToken(TokenIndex(i)).Kind == TokenKind::RParen) {
-        if (--paramsDepth == 0) {
-          paramsClose = i;
+    unsigned ParamsDepth = 0;
+    uint32_t ParamsClose = ParamsOpen;
+    for (uint32_t I = ParamsOpen; I < Buffer.size(); ++I) {
+      if (Buffer.getToken(TokenIndex(I)).Kind == TokenKind::LParen)
+        ++ParamsDepth;
+      else if (Buffer.getToken(TokenIndex(I)).Kind == TokenKind::RParen) {
+        if (--ParamsDepth == 0) {
+          ParamsClose = I;
           break;
         }
       }
     }
-    definition.ParamsBegin = TokenIndex(paramsOpen + 1);
-    definition.ParamsEnd = TokenIndex(paramsClose - 1);
-    uint32_t open = nameIndex;
-    for (uint32_t i = nameIndex; i < buffer.size(); ++i) {
-      if (buffer.getToken(TokenIndex(i)).Kind == TokenKind::LBrace) {
-        open = i;
+    Definition.ParamsBegin = TokenIndex(ParamsOpen + 1);
+    Definition.ParamsEnd = TokenIndex(ParamsClose - 1);
+    uint32_t Open = NameIndex;
+    for (uint32_t I = NameIndex; I < Buffer.size(); ++I) {
+      if (Buffer.getToken(TokenIndex(I)).Kind == TokenKind::LBrace) {
+        Open = I;
         break;
       }
     }
-    unsigned depth = 0;
-    uint32_t close = open;
-    for (uint32_t i = open; i < buffer.size(); ++i) {
-      if (buffer.getToken(TokenIndex(i)).Kind == TokenKind::LBrace)
-        ++depth;
-      else if (buffer.getToken(TokenIndex(i)).Kind == TokenKind::RBrace) {
-        if (--depth == 0) {
-          close = i;
+    unsigned Depth = 0;
+    uint32_t Close = Open;
+    for (uint32_t I = Open; I < Buffer.size(); ++I) {
+      if (Buffer.getToken(TokenIndex(I)).Kind == TokenKind::LBrace)
+        ++Depth;
+      else if (Buffer.getToken(TokenIndex(I)).Kind == TokenKind::RBrace) {
+        if (--Depth == 0) {
+          Close = I;
           break;
         }
       }
     }
-    definition.BodyOpen = TokenIndex(open);
-    definition.BodyClose = TokenIndex(close);
-    return definition;
+    Definition.BodyOpen = TokenIndex(Open);
+    Definition.BodyClose = TokenIndex(Close);
+    return Definition;
   }
 
-  Host host;
+  Host Host;
   std::string Source;
   SourceManager SourceManagerRef;
   DiagnosticEngine Diagnostics{SourceManagerRef};
@@ -108,8 +108,8 @@ protected:
   llvm::SmallVector<const TokenizedBuffer *, 0> Owned;
 
   void TearDown() override {
-    for (const TokenizedBuffer *tokens : Owned)
-      delete tokens;
+    for (const TokenizedBuffer *Tokens : Owned)
+      delete Tokens;
   }
 };
 
@@ -125,11 +125,11 @@ TEST_F(InterpreterTest, EvaluatesArithmeticComparisonsAndBranches) {
            "no:\n"
            "  ret i64 0\n"
            "}\n";
-  host.Functions["branch"] = define("branch");
-  meta::Interpreter interpreter(host, Diagnostics);
-  auto value = interpreter.evaluate("branch");
-  ASSERT_TRUE(static_cast<bool>(value)) << llvm::toString(value.takeError());
-  EXPECT_EQ(*value, 28u);
+  Host.Functions["branch"] = define("branch");
+  meta::Interpreter Interpreter(Host, Diagnostics);
+  auto Value = Interpreter.evaluate("branch");
+  ASSERT_TRUE(static_cast<bool>(Value)) << llvm::toString(Value.takeError());
+  EXPECT_EQ(*Value, 28u);
   EXPECT_FALSE(Diagnostics.hasErrors());
 }
 
@@ -147,12 +147,12 @@ TEST_F(InterpreterTest, EvaluatesCallsAndPhiNodes) {
            "  %sum = add i64 %r, 2\n"
            "  ret i64 %sum\n"
            "}\n";
-  host.Functions["helper"] = define("helper");
-  host.Functions["caller"] = define("caller");
-  meta::Interpreter interpreter(host, Diagnostics);
-  auto value = interpreter.evaluate("caller");
-  ASSERT_TRUE(static_cast<bool>(value)) << llvm::toString(value.takeError());
-  EXPECT_EQ(*value, 42u);
+  Host.Functions["helper"] = define("helper");
+  Host.Functions["caller"] = define("caller");
+  meta::Interpreter Interpreter(Host, Diagnostics);
+  auto Value = Interpreter.evaluate("caller");
+  ASSERT_TRUE(static_cast<bool>(Value)) << llvm::toString(Value.takeError());
+  EXPECT_EQ(*Value, 42u);
 }
 
 TEST_F(InterpreterTest, EvaluatesArbitraryPrecisionArithmetic) {
@@ -162,12 +162,12 @@ TEST_F(InterpreterTest, EvaluatesArbitraryPrecisionArithmetic) {
            "  %b = add i128 %a, 7\n"
            "  ret i128 %b\n"
            "}\n";
-  host.Functions["wide"] = define("wide");
-  meta::Interpreter interpreter(host, Diagnostics);
-  auto value = interpreter.evaluate("wide");
-  ASSERT_TRUE(static_cast<bool>(value)) << llvm::toString(value.takeError());
-  llvm::APInt expected(128, "12345678901234567890000000000000000007", 10);
-  EXPECT_EQ(*value, expected);
+  Host.Functions["wide"] = define("wide");
+  meta::Interpreter Interpreter(Host, Diagnostics);
+  auto Value = Interpreter.evaluate("wide");
+  ASSERT_TRUE(static_cast<bool>(Value)) << llvm::toString(Value.takeError());
+  llvm::APInt Expected(128, "12345678901234567890000000000000000007", 10);
+  EXPECT_EQ(*Value, Expected);
 }
 
 TEST_F(InterpreterTest, ReportsRecursiveMetaFunctions) {
@@ -176,12 +176,12 @@ TEST_F(InterpreterTest, ReportsRecursiveMetaFunctions) {
            "  %v = call i64 @loop()\n"
            "  ret i64 %v\n"
            "}\n";
-  host.Functions["loop"] = define("loop");
-  meta::Interpreter interpreter(host, Diagnostics);
-  auto value = interpreter.evaluate("loop");
-  ASSERT_FALSE(static_cast<bool>(value));
+  Host.Functions["loop"] = define("loop");
+  meta::Interpreter Interpreter(Host, Diagnostics);
+  auto Value = Interpreter.evaluate("loop");
+  ASSERT_FALSE(static_cast<bool>(Value));
   EXPECT_TRUE(
-      llvm::StringRef(llvm::toString(value.takeError())).contains("recursive"));
+      llvm::StringRef(llvm::toString(Value.takeError())).contains("recursive"));
 }
 
 TEST_F(InterpreterTest, EvaluatesFloatingPointOperations) {
@@ -193,14 +193,14 @@ TEST_F(InterpreterTest, EvaluatesFloatingPointOperations) {
            "  %r = select i1 %c, i64 1, i64 0\n"
            "  ret i64 %r\n"
            "}\n";
-  host.Functions["float_math"] = define("float_math");
-  meta::Interpreter interpreter(host, Diagnostics);
-  auto value = interpreter.evaluate("float_math");
-  if (!value) {
-    ADD_FAILURE() << llvm::toString(value.takeError());
+  Host.Functions["float_math"] = define("float_math");
+  meta::Interpreter Interpreter(Host, Diagnostics);
+  auto Value = Interpreter.evaluate("float_math");
+  if (!Value) {
+    ADD_FAILURE() << llvm::toString(Value.takeError());
     return;
   }
-  EXPECT_EQ(*value, 1u);
+  EXPECT_EQ(*Value, 1u);
 }
 
 TEST_F(InterpreterTest, EvaluatesAggregateValues) {
@@ -213,11 +213,11 @@ TEST_F(InterpreterTest, EvaluatesAggregateValues) {
            "  %r = add i64 %x, %y\n"
            "  ret i64 %r\n"
            "}\n";
-  host.Functions["aggregate"] = define("aggregate");
-  meta::Interpreter interpreter(host, Diagnostics);
-  auto value = interpreter.evaluate("aggregate");
-  ASSERT_TRUE(static_cast<bool>(value)) << llvm::toString(value.takeError());
-  EXPECT_EQ(*value, 42u);
+  Host.Functions["aggregate"] = define("aggregate");
+  meta::Interpreter Interpreter(Host, Diagnostics);
+  auto Value = Interpreter.evaluate("aggregate");
+  ASSERT_TRUE(static_cast<bool>(Value)) << llvm::toString(Value.takeError());
+  EXPECT_EQ(*Value, 42u);
 }
 
 TEST_F(InterpreterTest, EvaluatesMemoryOperations) {
@@ -228,11 +228,11 @@ TEST_F(InterpreterTest, EvaluatesMemoryOperations) {
            "  %v = load i64, ptr %p\n"
            "  ret i64 %v\n"
            "}\n";
-  host.Functions["memory"] = define("memory");
-  meta::Interpreter interpreter(host, Diagnostics);
-  auto value = interpreter.evaluate("memory");
-  ASSERT_TRUE(static_cast<bool>(value)) << llvm::toString(value.takeError());
-  EXPECT_EQ(*value, 42u);
+  Host.Functions["memory"] = define("memory");
+  meta::Interpreter Interpreter(Host, Diagnostics);
+  auto Value = Interpreter.evaluate("memory");
+  ASSERT_TRUE(static_cast<bool>(Value)) << llvm::toString(Value.takeError());
+  EXPECT_EQ(*Value, 42u);
 }
 } // namespace
 
@@ -250,15 +250,15 @@ TEST_F(InterpreterTest, EvaluatesMultipleArgumentsAndVectorOperations) {
            "  %r = add i64 %s, %e\n"
            "  ret i64 %r\n"
            "}\n";
-  host.Functions["vector_math"] = define("vector_math");
-  meta::Interpreter interpreter(host, Diagnostics);
-  llvm::APInt arguments[] = {llvm::APInt(64, 40), llvm::APInt(64, 2)};
-  auto first = interpreter.evaluate("vector_math", arguments);
-  ASSERT_TRUE(static_cast<bool>(first)) << llvm::toString(first.takeError());
-  EXPECT_EQ(first->getZExtValue(), 46u);
-  auto second = interpreter.evaluate("vector_math", arguments);
-  ASSERT_TRUE(static_cast<bool>(second)) << llvm::toString(second.takeError());
-  EXPECT_EQ(second->getZExtValue(), 46u);
+  Host.Functions["vector_math"] = define("vector_math");
+  meta::Interpreter Interpreter(Host, Diagnostics);
+  llvm::APInt Arguments[] = {llvm::APInt(64, 40), llvm::APInt(64, 2)};
+  auto First = Interpreter.evaluate("vector_math", Arguments);
+  ASSERT_TRUE(static_cast<bool>(First)) << llvm::toString(First.takeError());
+  EXPECT_EQ(First->getZExtValue(), 46u);
+  auto Second = Interpreter.evaluate("vector_math", Arguments);
+  ASSERT_TRUE(static_cast<bool>(Second)) << llvm::toString(Second.takeError());
+  EXPECT_EQ(Second->getZExtValue(), 46u);
 }
 
 TEST_F(InterpreterTest, EvaluatesCastsFreezeAndSwitch) {
@@ -276,12 +276,12 @@ TEST_F(InterpreterTest, EvaluatesCastsFreezeAndSwitch) {
            "fallback:\n"
            "  ret i64 0\n"
            "}\n";
-  host.Functions["mixed"] = define("mixed");
-  meta::Interpreter interpreter(host, Diagnostics);
-  llvm::APInt arguments[] = {llvm::APInt(64, 1)};
-  auto result = interpreter.evaluate("mixed", arguments);
-  ASSERT_TRUE(static_cast<bool>(result)) << llvm::toString(result.takeError());
-  EXPECT_EQ(result->getZExtValue(), 13u);
+  Host.Functions["mixed"] = define("mixed");
+  meta::Interpreter Interpreter(Host, Diagnostics);
+  llvm::APInt Arguments[] = {llvm::APInt(64, 1)};
+  auto Result = Interpreter.evaluate("mixed", Arguments);
+  ASSERT_TRUE(static_cast<bool>(Result)) << llvm::toString(Result.takeError());
+  EXPECT_EQ(Result->getZExtValue(), 13u);
 }
 
 TEST_F(InterpreterTest, ReportsSourceLocationsForFailures) {
@@ -290,10 +290,10 @@ TEST_F(InterpreterTest, ReportsSourceLocationsForFailures) {
            "  %a = udiv i64 1, 0\n"
            "  ret i64 %a\n"
            "}\n";
-  host.Functions["bad"] = define("bad");
-  meta::Interpreter interpreter(host, Diagnostics);
-  auto result = interpreter.evaluate("bad");
-  ASSERT_FALSE(static_cast<bool>(result));
-  std::string message = llvm::toString(result.takeError());
-  EXPECT_NE(message.find("line 3:"), std::string::npos) << message;
+  Host.Functions["bad"] = define("bad");
+  meta::Interpreter Interpreter(Host, Diagnostics);
+  auto Result = Interpreter.evaluate("bad");
+  ASSERT_FALSE(static_cast<bool>(Result));
+  std::string Message = llvm::toString(Result.takeError());
+  EXPECT_NE(Message.find("line 3:"), std::string::npos) << Message;
 }

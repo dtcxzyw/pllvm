@@ -11,172 +11,172 @@
 
 namespace pllvm::semir {
 
-namespace {
-
-std::string hexEncode(llvm::StringRef bytes) {
+static std::string hexEncode(llvm::StringRef Bytes) {
   static const char Digits[] = "0123456789abcdef";
-  std::string result;
-  result.reserve(bytes.size() * 2);
-  for (unsigned char byte : bytes) {
-    result += Digits[byte >> 4];
-    result += Digits[byte & 0xf];
+  std::string Result;
+  Result.reserve(Bytes.size() * 2);
+  for (unsigned char Byte : Bytes) {
+    Result += Digits[Byte >> 4];
+    Result += Digits[Byte & 0xf];
   }
-  return result;
+  return Result;
 }
 
-bool hexDecode(llvm::StringRef text, std::string &bytes) {
-  if (text.size() % 2 != 0)
+static bool hexDecode(llvm::StringRef Text, std::string &Bytes) {
+  if (Text.size() % 2 != 0)
     return false;
-  bytes.clear();
-  bytes.reserve(text.size() / 2);
-  for (size_t i = 0; i < text.size(); i += 2) {
-    int high = llvm::hexDigitValue(text[i]);
-    int low = llvm::hexDigitValue(text[i + 1]);
-    if (high < 0 || low < 0)
+  Bytes.clear();
+  Bytes.reserve(Text.size() / 2);
+  for (size_t I = 0; I < Text.size(); I += 2) {
+    int High = llvm::hexDigitValue(Text[I]);
+    int Low = llvm::hexDigitValue(Text[I + 1]);
+    if (High < 0 || Low < 0)
       return false;
-    bytes.push_back(static_cast<char>((high << 4) | low));
+    Bytes.push_back(static_cast<char>((High << 4) | Low));
   }
   return true;
 }
 
-void appendLength(std::string &out, llvm::StringRef text) {
-  out += std::to_string(text.size());
-  out += ":";
-  out += text.str();
+static void appendLength(std::string &Out, llvm::StringRef Text) {
+  Out += std::to_string(Text.size());
+  Out += ":";
+  Out += Text.str();
 }
 
-void writeType(const Module &module, TypeId type, llvm::raw_ostream &os) {
-  if (!type.isValid()) {
-    os << "v";
+static void writeType(const Module &Module, TypeId TypeIdValue,
+                      llvm::raw_ostream &Os) {
+  if (!TypeIdValue.isValid()) {
+    Os << "v";
     return;
   }
-  const Type &record = module.Types.get(type);
-  switch (record.Kind) {
+  const Type &Record = Module.Types.get(TypeIdValue);
+  switch (Record.Kind) {
   case TypeKind::Void:
-    os << "v";
+    Os << "v";
     break;
   case TypeKind::Integer:
-    os << "i" << record.Data0;
+    Os << "i" << Record.Data0;
     break;
   case TypeKind::Byte:
-    os << "b" << record.Data0;
+    Os << "b" << Record.Data0;
     break;
   case TypeKind::X86AMX:
-    os << "A";
+    Os << "A";
     break;
   case TypeKind::Float:
-    os << "f" << record.Data0;
+    Os << "f" << Record.Data0;
     break;
   case TypeKind::Pointer:
-    os << "p" << record.Data1;
+    Os << "p" << Record.Data1;
     break;
   case TypeKind::Array:
-    os << "a" << record.Data1 << "_";
-    writeType(module, TypeId(record.Data0), os);
+    Os << "a" << Record.Data1 << "_";
+    writeType(Module, TypeId(Record.Data0), Os);
     break;
   case TypeKind::Vector:
-    os << ((record.Flags & 1) ? "X" : "x") << record.Data1 << "_";
-    writeType(module, TypeId(record.Data0), os);
+    Os << ((Record.Flags & 1) ? "X" : "x") << Record.Data1 << "_";
+    writeType(Module, TypeId(Record.Data0), Os);
     break;
   case TypeKind::Struct: {
-    NameId name(record.Data2);
-    if (name.isValid() && !module.Names.get(name).empty()) {
-      NameId moduleId(record.Data3);
-      llvm::StringRef definingModule = moduleId.isValid()
-                                           ? module.Names.get(moduleId)
-                                           : llvm::StringRef(module.ModulePath);
-      os << "n{" << definingModule << "," << module.Names.get(name) << "}";
+    NameId Name(Record.Data2);
+    if (Name.isValid() && !Module.Names.get(Name).empty()) {
+      NameId ModuleId(Record.Data3);
+      llvm::StringRef DefiningModule = ModuleId.isValid()
+                                           ? Module.Names.get(ModuleId)
+                                           : llvm::StringRef(Module.ModulePath);
+      Os << "n{" << DefiningModule << "," << Module.Names.get(Name) << "}";
       break;
     }
-    os << ((record.Flags & 1) != 0 ? "<{" : "{");
-    for (TypeId field : module.Types.getTypeList(record.Data0, record.Data1)) {
-      writeType(module, field, os);
-      os << ",";
+    Os << ((Record.Flags & 1) != 0 ? "<{" : "{");
+    for (TypeId Field : Module.Types.getTypeList(Record.Data0, Record.Data1)) {
+      writeType(Module, Field, Os);
+      Os << ",";
     }
-    os << ((record.Flags & 1) != 0 ? "}>" : "}");
+    Os << ((Record.Flags & 1) != 0 ? "}>" : "}");
     break;
   }
   case TypeKind::Function:
-    os << "F";
-    writeType(module, TypeId(record.Data0), os);
-    os << "(";
-    for (TypeId parameter :
-         module.Types.getTypeList(record.Data1, record.Data2)) {
-      writeType(module, parameter, os);
-      os << ",";
+    Os << "F";
+    writeType(Module, TypeId(Record.Data0), Os);
+    Os << "(";
+    for (TypeId Parameter :
+         Module.Types.getTypeList(Record.Data1, Record.Data2)) {
+      writeType(Module, Parameter, Os);
+      Os << ",";
     }
-    os << ")";
-    if ((record.Flags & 1) != 0)
-      os << "...";
+    Os << ")";
+    if ((Record.Flags & 1) != 0)
+      Os << "...";
     break;
   case TypeKind::Label:
-    os << "l";
+    Os << "l";
     break;
   case TypeKind::Token:
-    os << "t";
+    Os << "t";
     break;
   case TypeKind::Metadata:
-    os << "m";
+    Os << "m";
     break;
   case TypeKind::TargetExt: {
-    os << "e{" << module.Names.get(NameId(record.Data0)) << "}";
-    if (record.Data2 == 0 && record.Reserved == 0)
+    Os << "e{" << Module.Names.get(NameId(Record.Data0)) << "}";
+    if (Record.Data2 == 0 && Record.Reserved == 0)
       break;
-    os << "(";
-    for (TypeId parameter :
-         module.Types.getTypeList(record.Data1, record.Data2)) {
-      writeType(module, parameter, os);
-      os << ",";
+    Os << "(";
+    for (TypeId Parameter :
+         Module.Types.getTypeList(Record.Data1, Record.Data2)) {
+      writeType(Module, Parameter, Os);
+      Os << ",";
     }
-    os << ")(";
-    for (uint32_t value : module.Types.getTargetExtIntegers(type))
-      os << value << ",";
-    os << ")";
+    Os << ")(";
+    for (uint32_t Value : Module.Types.getTargetExtIntegers(TypeIdValue))
+      Os << Value << ",";
+    Os << ")";
     break;
   }
   }
 }
 
-std::string typeText(const Module &module, TypeId type) {
-  std::string text;
-  llvm::raw_string_ostream os(text);
-  writeType(module, type, os);
-  os.flush();
-  return text;
+static std::string typeText(const Module &Module, TypeId Type) {
+  std::string Text;
+  llvm::raw_string_ostream Os(Text);
+  writeType(Module, Type, Os);
+  Os.flush();
+  return Text;
 }
 
-void writeTypeBody(const Module &module, TypeId type, llvm::raw_ostream &os) {
-  const Type &record = module.Types.get(type);
-  if (record.Kind != TypeKind::Struct) {
-    writeType(module, type, os);
+static void writeTypeBody(const Module &Module, TypeId TypeIdValue,
+                          llvm::raw_ostream &Os) {
+  const Type &Record = Module.Types.get(TypeIdValue);
+  if (Record.Kind != TypeKind::Struct) {
+    writeType(Module, TypeIdValue, Os);
     return;
   }
-  if ((record.Flags & 2) != 0) {
-    os << "opaque";
+  if ((Record.Flags & 2) != 0) {
+    Os << "opaque";
     return;
   }
-  os << ((record.Flags & 1) != 0 ? "<{" : "{");
-  for (TypeId field : module.Types.getTypeList(record.Data0, record.Data1)) {
-    writeType(module, field, os);
-    os << ",";
+  Os << ((Record.Flags & 1) != 0 ? "<{" : "{");
+  for (TypeId Field : Module.Types.getTypeList(Record.Data0, Record.Data1)) {
+    writeType(Module, Field, Os);
+    Os << ",";
   }
-  os << ((record.Flags & 1) != 0 ? "}>" : "}");
+  Os << ((Record.Flags & 1) != 0 ? "}>" : "}");
 }
 
-std::string encodeConstant(const Module &module, ConstantId id) {
-  const Constant &constant = module.Constants.get(id);
-  switch (constant.Kind) {
+static std::string encodeConstant(const Module &Module, ConstantId Id) {
+  const Constant &Constant = Module.Constants.get(Id);
+  switch (Constant.Kind) {
   case ConstantKind::Integer: {
-    const llvm::APInt &value = module.Constants.getInteger(id);
-    llvm::SmallString<64> bits;
-    value.toString(bits, 16, false);
-    return "i" + std::to_string(value.getBitWidth()) + ":" + bits.str().str();
+    const llvm::APInt &Value = Module.Constants.getInteger(Id);
+    llvm::SmallString<64> Bits;
+    Value.toString(Bits, 16, false);
+    return "i" + std::to_string(Value.getBitWidth()) + ":" + Bits.str().str();
   }
   case ConstantKind::Float: {
-    llvm::APInt bits = module.Constants.getFloat(id).bitcastToAPInt();
-    llvm::SmallString<64> text;
-    bits.toString(text, 16, false);
-    return "d" + std::to_string(bits.getBitWidth()) + ":" + text.str().str();
+    llvm::APInt Bits = Module.Constants.getFloat(Id).bitcastToAPInt();
+    llvm::SmallString<64> Text;
+    Bits.toString(Text, 16, false);
+    return "d" + std::to_string(Bits.getBitWidth()) + ":" + Text.str().str();
   }
   case ConstantKind::Null:
     return "0";
@@ -187,48 +187,48 @@ std::string encodeConstant(const Module &module, ConstantId id) {
   case ConstantKind::Poison:
     return "p";
   case ConstantKind::String:
-    return "s" + hexEncode(module.Constants.getString(id));
+    return "s" + hexEncode(Module.Constants.getString(Id));
   case ConstantKind::Splat: {
-    llvm::ArrayRef<ConstantId> elements = module.Constants.getElements(id);
-    std::string result = "S" + std::to_string(elements.size()) + ":";
-    for (ConstantId element : elements)
-      appendLength(result, encodeConstant(module, element));
-    return result;
+    llvm::ArrayRef<ConstantId> Elements = Module.Constants.getElements(Id);
+    std::string Result = "S" + std::to_string(Elements.size()) + ":";
+    for (ConstantId Element : Elements)
+      appendLength(Result, encodeConstant(Module, Element));
+    return Result;
   }
   case ConstantKind::List:
   case ConstantKind::Array:
   case ConstantKind::Struct:
   case ConstantKind::Vector: {
-    char prefix =
-        constant.Kind == ConstantKind::List
+    char Prefix =
+        Constant.Kind == ConstantKind::List
             ? 'l'
-            : (constant.Kind == ConstantKind::Array
+            : (Constant.Kind == ConstantKind::Array
                    ? 'a'
-                   : (constant.Kind == ConstantKind::Struct ? 't' : 'v'));
-    llvm::ArrayRef<ConstantId> elements = module.Constants.getElements(id);
-    std::string result =
-        std::string(1, prefix) + std::to_string(elements.size()) + ":";
-    for (ConstantId element : elements)
-      appendLength(result, encodeConstant(module, element));
-    return result;
+                   : (Constant.Kind == ConstantKind::Struct ? 't' : 'v'));
+    llvm::ArrayRef<ConstantId> Elements = Module.Constants.getElements(Id);
+    std::string Result =
+        std::string(1, Prefix) + std::to_string(Elements.size()) + ":";
+    for (ConstantId Element : Elements)
+      appendLength(Result, encodeConstant(Module, Element));
+    return Result;
   }
   case ConstantKind::Global: {
-    const Global &global = module.Globals[constant.Data0];
-    std::string name = module.Names.get(global.Name).str();
-    return "g" + std::to_string(name.size()) + ":" + name;
+    const Global &Global = Module.Globals[Constant.Data0];
+    std::string Name = Module.Names.get(Global.Name).str();
+    return "g" + std::to_string(Name.size()) + ":" + Name;
   }
   case ConstantKind::Function: {
-    const Function &function = module.Functions[constant.Data0];
-    std::string name = module.Names.get(function.Name).str();
-    return "n" + std::to_string(name.size()) + ":" + name;
+    const Function &Function = Module.Functions[Constant.Data0];
+    std::string Name = Module.Names.get(Function.Name).str();
+    return "n" + std::to_string(Name.size()) + ":" + Name;
   }
   case ConstantKind::BlockAddress: {
-    llvm::StringRef function = module.Names.get(NameId(constant.Data0));
-    llvm::StringRef block = module.Names.get(NameId(constant.Data1));
-    std::string result =
-        "b" + std::to_string(function.size()) + ":" + function.str();
-    result += std::to_string(block.size()) + ":" + block.str();
-    return result;
+    llvm::StringRef Function = Module.Names.get(NameId(Constant.Data0));
+    llvm::StringRef Block = Module.Names.get(NameId(Constant.Data1));
+    std::string Result =
+        "b" + std::to_string(Function.size()) + ":" + Function.str();
+    Result += std::to_string(Block.size()) + ":" + Block.str();
+    return Result;
   }
   case ConstantKind::Alias:
   case ConstantKind::TokenNone:
@@ -236,461 +236,459 @@ std::string encodeConstant(const Module &module, ConstantId id) {
   case ConstantKind::InlineAsm:
     return "z";
   case ConstantKind::Expr: {
-    llvm::ArrayRef<ConstantId> operands = module.Constants.getElements(id);
-    std::string result = "x" + std::to_string(constant.Data0) + ":" +
-                         std::to_string(constant.Data3) + ":" +
-                         std::to_string(constant.Data4) + ":" +
-                         std::to_string(operands.size()) + ":" +
-                         std::to_string(constant.HasRange ? 1 : 0) + ":" +
-                         std::to_string(constant.RangeStart) + ":" +
-                         std::to_string(constant.RangeEnd) + ":";
-    for (ConstantId operand : operands) {
-      appendLength(result,
-                   typeText(module, module.Constants.get(operand).Type));
-      appendLength(result, encodeConstant(module, operand));
+    llvm::ArrayRef<ConstantId> Operands = Module.Constants.getElements(Id);
+    std::string Result = "x" + std::to_string(Constant.Data0) + ":" +
+                         std::to_string(Constant.Data3) + ":" +
+                         std::to_string(Constant.Data4) + ":" +
+                         std::to_string(Operands.size()) + ":" +
+                         std::to_string(Constant.HasRange ? 1 : 0) + ":" +
+                         std::to_string(Constant.RangeStart) + ":" +
+                         std::to_string(Constant.RangeEnd) + ":";
+    for (ConstantId Operand : Operands) {
+      appendLength(Result,
+                   typeText(Module, Module.Constants.get(Operand).Type));
+      appendLength(Result, encodeConstant(Module, Operand));
     }
-    return result;
+    return Result;
   }
   }
   return "z";
 }
 
-void writeAttribute(const Module &module, const Attribute &attribute,
-                    llvm::StringRef ownerKind, llvm::StringRef ownerName,
-                    llvm::StringRef slot, llvm::raw_ostream &os) {
-  char kind = 'e';
-  std::string name = module.Names.get(attribute.Name).str();
-  std::string value;
-  switch (attribute.Kind) {
+static void writeAttribute(const Module &Module, const Attribute &Attribute,
+                           llvm::StringRef OwnerKind, llvm::StringRef OwnerName,
+                           llvm::StringRef Slot, llvm::raw_ostream &Os) {
+  char Kind = 'e';
+  std::string Name = Module.Names.get(Attribute.Name).str();
+  std::string Value;
+  switch (Attribute.Kind) {
   case AttributeKind::Enum:
-    kind = 'e';
+    Kind = 'e';
     break;
   case AttributeKind::String:
-    kind = 's';
-    value = hexEncode(name);
-    name = "-";
+    Kind = 's';
+    Value = hexEncode(Name);
+    Name = "-";
     break;
   case AttributeKind::Integer:
-    kind = 'i';
-    value = std::to_string(attribute.Value);
+    Kind = 'i';
+    Value = std::to_string(Attribute.Value);
     break;
   case AttributeKind::Type:
-    kind = 't';
-    value = typeText(module, attribute.Type);
+    Kind = 't';
+    Value = typeText(Module, Attribute.Type);
     break;
   case AttributeKind::Memory:
-    kind = 'm';
-    value = std::to_string(attribute.Data0);
+    Kind = 'm';
+    Value = std::to_string(Attribute.Data0);
     break;
   case AttributeKind::Captures:
-    kind = 'c';
-    value = std::to_string(attribute.Data0);
+    Kind = 'c';
+    Value = std::to_string(Attribute.Data0);
     break;
   case AttributeKind::AllocSize:
-    kind = 'a';
-    value = std::to_string(attribute.Value);
-    if (!attribute.Values.empty())
-      value += ";" + std::to_string(attribute.Values[0]);
+    Kind = 'a';
+    Value = std::to_string(Attribute.Value);
+    if (!Attribute.Values.empty())
+      Value += ";" + std::to_string(Attribute.Values[0]);
     break;
   case AttributeKind::Range:
-    kind = 'r';
-    value = typeText(module, attribute.Type) + ";" +
-            module.Names.get(attribute.Text).str();
+    Kind = 'r';
+    Value = typeText(Module, Attribute.Type) + ";" +
+            Module.Names.get(Attribute.Text).str();
     break;
   case AttributeKind::VScaleRange:
-    kind = 'v';
-    value = std::to_string(attribute.Value);
-    if (!attribute.Values.empty())
-      value += ";" + std::to_string(attribute.Values[0]);
+    Kind = 'v';
+    Value = std::to_string(Attribute.Value);
+    if (!Attribute.Values.empty())
+      Value += ";" + std::to_string(Attribute.Values[0]);
     break;
   case AttributeKind::AllocKind:
-    kind = 'k';
-    value = hexEncode(module.Names.get(attribute.Text));
+    Kind = 'k';
+    Value = hexEncode(Module.Names.get(Attribute.Text));
     break;
   case AttributeKind::NoFPClass:
-    kind = 'n';
-    value = std::to_string(attribute.Data0);
+    Kind = 'n';
+    Value = std::to_string(Attribute.Data0);
     break;
   case AttributeKind::Alignment:
-    kind = 'A';
-    value = std::to_string(attribute.Value);
+    Kind = 'A';
+    Value = std::to_string(Attribute.Value);
     break;
   case AttributeKind::StackAlignment:
-    kind = 'S';
-    value = std::to_string(attribute.Value);
+    Kind = 'S';
+    Value = std::to_string(Attribute.Value);
     break;
   case AttributeKind::Dereferenceable:
-    kind = 'D';
-    value = std::to_string(attribute.Value);
+    Kind = 'D';
+    Value = std::to_string(Attribute.Value);
     break;
   case AttributeKind::DereferenceableOrNull:
-    kind = 'O';
-    value = std::to_string(attribute.Value);
+    Kind = 'O';
+    Value = std::to_string(Attribute.Value);
     break;
   case AttributeKind::ByVal:
-    kind = 'B';
-    value = typeText(module, attribute.Type);
+    Kind = 'B';
+    Value = typeText(Module, Attribute.Type);
     break;
   case AttributeKind::ByRef:
-    kind = 'b';
-    value = typeText(module, attribute.Type);
+    Kind = 'b';
+    Value = typeText(Module, Attribute.Type);
     break;
   case AttributeKind::StructRet:
-    kind = 'R';
-    value = typeText(module, attribute.Type);
+    Kind = 'R';
+    Value = typeText(Module, Attribute.Type);
     break;
   case AttributeKind::Preallocated:
-    kind = 'P';
-    value = typeText(module, attribute.Type);
+    Kind = 'P';
+    Value = typeText(Module, Attribute.Type);
     break;
   case AttributeKind::InAlloca:
-    kind = 'I';
-    value = typeText(module, attribute.Type);
+    Kind = 'I';
+    Value = typeText(Module, Attribute.Type);
     break;
   case AttributeKind::ElementType:
-    kind = 'E';
-    value = typeText(module, attribute.Type);
+    Kind = 'E';
+    Value = typeText(Module, Attribute.Type);
     break;
   case AttributeKind::Initializes:
-    kind = 'N';
-    value = hexEncode(module.Names.get(attribute.Text));
+    Kind = 'N';
+    Value = hexEncode(Module.Names.get(Attribute.Text));
     break;
   case AttributeKind::UWTable:
-    kind = 'U';
-    value = std::to_string(attribute.Value);
+    Kind = 'U';
+    Value = std::to_string(Attribute.Value);
     break;
   case AttributeKind::DenormalFPEnv:
-    kind = 'F';
-    value = hexEncode(module.Names.get(attribute.Text));
+    Kind = 'F';
+    Value = hexEncode(Module.Names.get(Attribute.Text));
     break;
   case AttributeKind::DeadOnReturn:
-    kind = 'J';
-    value = std::string(attribute.Values.empty() ? "0;" : "1;") +
-            std::to_string(attribute.Value);
+    Kind = 'J';
+    Value = std::string(Attribute.Values.empty() ? "0;" : "1;") +
+            std::to_string(Attribute.Value);
     break;
   }
-  os << "attr " << ownerKind << " " << ownerName << " " << slot << " " << kind
-     << " " << name << " " << value.size() << " " << value << "\n";
+  Os << "attr " << OwnerKind << " " << OwnerName << " " << Slot << " " << Kind
+     << " " << Name << " " << Value.size() << " " << Value << "\n";
 }
 
-void writeAttributes(const Module &module, llvm::StringRef ownerKind,
-                     llvm::StringRef ownerName,
-                     llvm::ArrayRef<AttributeId> attributes,
-                     llvm::StringRef slot, llvm::raw_ostream &os) {
-  for (AttributeId id : attributes)
-    writeAttribute(module, module.Attributes.get(id), ownerKind, ownerName,
-                   slot, os);
+static void writeAttributes(const Module &Module, llvm::StringRef OwnerKind,
+                            llvm::StringRef OwnerName,
+                            llvm::ArrayRef<AttributeId> Attributes,
+                            llvm::StringRef Slot, llvm::raw_ostream &Os) {
+  for (AttributeId Id : Attributes)
+    writeAttribute(Module, Module.Attributes.get(Id), OwnerKind, OwnerName,
+                   Slot, Os);
 }
 
-} // namespace
-
-void writeInterface(const Module &module, llvm::StringRef modulePath,
-                    llvm::StringRef target, llvm::StringRef dataLayout,
-                    llvm::StringRef configuration, llvm::raw_ostream &os) {
-  os << "pllvm-interface " << InterfaceVersion << "\n";
-  llvm::StringRef packageName = module.ModulePath.empty()
-                                    ? llvm::StringRef(modulePath)
-                                    : llvm::StringRef(module.ModulePath);
-  if (size_t dot = packageName.find('.'); dot != llvm::StringRef::npos)
-    packageName = packageName.take_front(dot);
-  os << "package " << packageName << "\n";
-  os << "module " << modulePath << "\n";
-  os << "pllvm-version " << pllvm::version() << "\n";
-  os << "llvm-version " << LLVM_VERSION_MAJOR << "\n";
-  os << "llvm-version-full " << LLVM_VERSION_STRING << "\n";
-  os << "target " << target << "\n";
-  os << "datalayout " << dataLayout << "\n";
-  os << "config " << configuration << "\n";
-  os << "mangling " << ManglingVersion << "\n";
-  for (const std::string &path : module.ImportPaths)
-    os << "imports " << path << "\n";
-  os << "cache-hash " << llvm::utohexstr(module.CacheHash) << "\n";
-  for (const ExportedType &type : module.ExportedTypes) {
-    os << "type " << module.Names.get(type.Name) << " ";
-    writeTypeBody(module, type.Type, os);
-    os << "\n";
+void writeInterface(const Module &Module, llvm::StringRef ModulePath,
+                    llvm::StringRef Target, llvm::StringRef DataLayout,
+                    llvm::StringRef Configuration, llvm::raw_ostream &Os) {
+  Os << "pllvm-interface " << InterfaceVersion << "\n";
+  llvm::StringRef PackageName = Module.ModulePath.empty()
+                                    ? llvm::StringRef(ModulePath)
+                                    : llvm::StringRef(Module.ModulePath);
+  if (size_t Dot = PackageName.find('.'); Dot != llvm::StringRef::npos)
+    PackageName = PackageName.take_front(Dot);
+  Os << "package " << PackageName << "\n";
+  Os << "module " << ModulePath << "\n";
+  Os << "pllvm-version " << pllvm::version() << "\n";
+  Os << "llvm-version " << LLVM_VERSION_MAJOR << "\n";
+  Os << "llvm-version-full " << LLVM_VERSION_STRING << "\n";
+  Os << "target " << Target << "\n";
+  Os << "datalayout " << DataLayout << "\n";
+  Os << "config " << Configuration << "\n";
+  Os << "mangling " << ManglingVersion << "\n";
+  for (const std::string &Path : Module.ImportPaths)
+    Os << "imports " << Path << "\n";
+  Os << "cache-hash " << llvm::utohexstr(Module.CacheHash) << "\n";
+  for (const ExportedType &Type : Module.ExportedTypes) {
+    Os << "type " << Module.Names.get(Type.Name) << " ";
+    writeTypeBody(Module, Type.Type, Os);
+    Os << "\n";
   }
-  for (const MetaItem &item : module.MetaItems) {
-    llvm::StringRef kind = "function";
-    if (item.Kind == MetaItemKind::Template)
-      kind = "template";
-    else if (item.Kind == MetaItemKind::ProcMacro)
-      kind = "proc_macro";
-    else if (item.Kind == MetaItemKind::Macro)
-      kind = "macro";
-    os << "meta " << kind << " " << module.Names.get(item.Name) << " "
-       << hexEncode(item.Text) << " " << (item.HasFastMathDefaults ? 1 : 0)
-       << " " << item.FastMathFlags << "\n";
+  for (const MetaItem &Item : Module.MetaItems) {
+    llvm::StringRef Kind = "function";
+    if (Item.Kind == MetaItemKind::Template)
+      Kind = "template";
+    else if (Item.Kind == MetaItemKind::ProcMacro)
+      Kind = "proc_macro";
+    else if (Item.Kind == MetaItemKind::Macro)
+      Kind = "macro";
+    Os << "meta " << Kind << " " << Module.Names.get(Item.Name) << " "
+       << hexEncode(Item.Text) << " " << (Item.HasFastMathDefaults ? 1 : 0)
+       << " " << Item.FastMathFlags << "\n";
   }
-  for (const ExportedConstant &constant : module.ExportedConstants) {
-    os << "constant " << module.Names.get(constant.Name) << " "
-       << typeText(module, constant.Type) << " "
-       << encodeConstant(module, constant.Value) << "\n";
+  for (const ExportedConstant &Constant : Module.ExportedConstants) {
+    Os << "constant " << Module.Names.get(Constant.Name) << " "
+       << typeText(Module, Constant.Type) << " "
+       << encodeConstant(Module, Constant.Value) << "\n";
   }
-  for (const Function &function : module.Functions) {
-    if (function.IsPlaceholder || function.IsImported ||
-        function.Link == Linkage::Internal || function.Link == Linkage::Private)
+  for (const Function &Function : Module.Functions) {
+    if (Function.IsPlaceholder || Function.IsImported ||
+        Function.Link == Linkage::Internal || Function.Link == Linkage::Private)
       continue;
-    os << (function.IsDeclaration ? "declare function " : "function ")
-       << module.Names.get(function.Name) << " ";
-    writeType(module, function.Type, os);
-    os << "\n";
+    Os << (Function.IsDeclaration ? "declare function " : "function ")
+       << Module.Names.get(Function.Name) << " ";
+    writeType(Module, Function.Type, Os);
+    Os << "\n";
   }
-  for (const Global &global : module.Globals) {
-    if (global.IsImported || global.Link == Linkage::Internal ||
-        global.Link == Linkage::Private)
+  for (const Global &Global : Module.Globals) {
+    if (Global.IsImported || Global.Link == Linkage::Internal ||
+        Global.Link == Linkage::Private)
       continue;
-    os << (global.IsDeclaration ? "declare global " : "global ")
-       << module.Names.get(global.Name) << " ";
-    writeType(module, global.Type, os);
-    os << "\n";
+    Os << (Global.IsDeclaration ? "declare global " : "global ")
+       << Module.Names.get(Global.Name) << " ";
+    writeType(Module, Global.Type, Os);
+    Os << "\n";
   }
-  for (const Function &function : module.Functions) {
-    if (function.IsPlaceholder || function.Link == Linkage::Internal ||
-        function.Link == Linkage::Private)
+  for (const Function &Function : Module.Functions) {
+    if (Function.IsPlaceholder || Function.Link == Linkage::Internal ||
+        Function.Link == Linkage::Private)
       continue;
-    if (function.IsDeclaration && function.Link == Linkage::External &&
-        function.Vis == Visibility::Default &&
-        function.DLLStorage == DLLStorageClass::Default &&
-        function.CC == CallingConv::C && !function.DsoLocal &&
-        function.UnnamedAddr == 0 && function.AddressSpace == 0 &&
-        !function.Partition.isValid())
+    if (Function.IsDeclaration && Function.Link == Linkage::External &&
+        Function.Vis == Visibility::Default &&
+        Function.DLLStorage == DLLStorageClass::Default &&
+        Function.CC == CallingConv::C && !Function.DsoLocal &&
+        Function.UnnamedAddr == 0 && Function.AddressSpace == 0 &&
+        !Function.Partition.isValid())
       continue;
-    os << "function-props " << module.Names.get(function.Name) << " "
-       << static_cast<unsigned>(function.Link) << " "
-       << static_cast<unsigned>(function.Vis) << " "
-       << static_cast<unsigned>(function.DLLStorage) << " "
-       << static_cast<unsigned>(function.CC) << " "
-       << (function.DsoLocal ? 1 : 0) << " "
-       << static_cast<unsigned>(function.UnnamedAddr) << " "
-       << function.AddressSpace << " "
-       << (function.Partition.isValid()
-               ? hexEncode(module.Names.get(function.Partition))
+    Os << "function-props " << Module.Names.get(Function.Name) << " "
+       << static_cast<unsigned>(Function.Link) << " "
+       << static_cast<unsigned>(Function.Vis) << " "
+       << static_cast<unsigned>(Function.DLLStorage) << " "
+       << static_cast<unsigned>(Function.CC) << " "
+       << (Function.DsoLocal ? 1 : 0) << " "
+       << static_cast<unsigned>(Function.UnnamedAddr) << " "
+       << Function.AddressSpace << " "
+       << (Function.Partition.isValid()
+               ? hexEncode(Module.Names.get(Function.Partition))
                : std::string("-"))
        << " "
-       << (function.Section.isValid()
-               ? hexEncode(module.Names.get(function.Section))
+       << (Function.Section.isValid()
+               ? hexEncode(Module.Names.get(Function.Section))
                : std::string("-"))
        << " "
-       << (function.Comdat.isValid()
-               ? hexEncode(module.Names.get(function.Comdat))
+       << (Function.Comdat.isValid()
+               ? hexEncode(Module.Names.get(Function.Comdat))
                : std::string("-"))
        << " "
-       << (function.GC.isValid() ? hexEncode(module.Names.get(function.GC))
+       << (Function.GC.isValid() ? hexEncode(Module.Names.get(Function.GC))
                                  : std::string("-"))
        << " "
-       << (function.Personality.isValid()
-               ? hexEncode(module.Names.get(function.Personality))
+       << (Function.Personality.isValid()
+               ? hexEncode(Module.Names.get(Function.Personality))
                : std::string("-"))
        << "\n";
   }
-  for (const Global &global : module.Globals) {
-    if (global.Link == Linkage::Internal || global.Link == Linkage::Private)
+  for (const Global &Global : Module.Globals) {
+    if (Global.Link == Linkage::Internal || Global.Link == Linkage::Private)
       continue;
-    if (global.IsDeclaration && global.Link == Linkage::External &&
-        global.Vis == Visibility::Default &&
-        global.DLLStorage == DLLStorageClass::Default && !global.IsConstant &&
-        !global.IsThreadLocal && !global.DsoLocal && global.UnnamedAddr == 0 &&
-        !global.ExternallyInitialized && global.Alignment == 0 &&
-        global.AddressSpace == 0 && !global.Section.isValid() &&
-        !global.Comdat.isValid() && !global.Partition.isValid())
+    if (Global.IsDeclaration && Global.Link == Linkage::External &&
+        Global.Vis == Visibility::Default &&
+        Global.DLLStorage == DLLStorageClass::Default && !Global.IsConstant &&
+        !Global.IsThreadLocal && !Global.DsoLocal && Global.UnnamedAddr == 0 &&
+        !Global.ExternallyInitialized && Global.Alignment == 0 &&
+        Global.AddressSpace == 0 && !Global.Section.isValid() &&
+        !Global.Comdat.isValid() && !Global.Partition.isValid())
       continue;
-    os << "global-props " << module.Names.get(global.Name) << " "
-       << static_cast<unsigned>(global.Link) << " "
-       << static_cast<unsigned>(global.Vis) << " "
-       << static_cast<unsigned>(global.DLLStorage) << " "
-       << (global.IsConstant ? 1 : 0) << " " << (global.IsThreadLocal ? 1 : 0)
-       << " " << static_cast<unsigned>(global.TLS) << " "
-       << (global.DsoLocal ? 1 : 0) << " "
-       << static_cast<unsigned>(global.UnnamedAddr) << " "
-       << (global.ExternallyInitialized ? 1 : 0) << " " << global.Alignment
-       << " " << global.AddressSpace << " "
-       << (global.Section.isValid()
-               ? hexEncode(module.Names.get(global.Section))
+    Os << "global-props " << Module.Names.get(Global.Name) << " "
+       << static_cast<unsigned>(Global.Link) << " "
+       << static_cast<unsigned>(Global.Vis) << " "
+       << static_cast<unsigned>(Global.DLLStorage) << " "
+       << (Global.IsConstant ? 1 : 0) << " " << (Global.IsThreadLocal ? 1 : 0)
+       << " " << static_cast<unsigned>(Global.TLS) << " "
+       << (Global.DsoLocal ? 1 : 0) << " "
+       << static_cast<unsigned>(Global.UnnamedAddr) << " "
+       << (Global.ExternallyInitialized ? 1 : 0) << " " << Global.Alignment
+       << " " << Global.AddressSpace << " "
+       << (Global.Section.isValid()
+               ? hexEncode(Module.Names.get(Global.Section))
                : std::string("-"))
        << " "
-       << (global.Comdat.isValid() ? hexEncode(module.Names.get(global.Comdat))
+       << (Global.Comdat.isValid() ? hexEncode(Module.Names.get(Global.Comdat))
                                    : std::string("-"))
        << " "
-       << (global.Partition.isValid()
-               ? hexEncode(module.Names.get(global.Partition))
+       << (Global.Partition.isValid()
+               ? hexEncode(Module.Names.get(Global.Partition))
                : std::string("-"))
        << "\n";
   }
-  for (const Alias &alias : module.Aliases) {
-    if (alias.IsImported || alias.Link == Linkage::Internal ||
-        alias.Link == Linkage::Private)
+  for (const Alias &Alias : Module.Aliases) {
+    if (Alias.IsImported || Alias.Link == Linkage::Internal ||
+        Alias.Link == Linkage::Private)
       continue;
-    llvm::StringRef aliasee;
-    if (alias.Aliasee.isValid()) {
-      const Value &value = module.Values.get(alias.Aliasee);
-      if (value.Kind == ValueKind::Constant) {
-        const Constant &constant = module.Constants.get(ConstantId(value.Data));
-        if (constant.Kind == ConstantKind::Function)
-          aliasee = module.Names.get(module.Functions[constant.Data0].Name);
-        else if (constant.Kind == ConstantKind::Global)
-          aliasee = module.Names.get(module.Globals[constant.Data0].Name);
+    llvm::StringRef Aliasee;
+    if (Alias.Aliasee.isValid()) {
+      const Value &Value = Module.Values.get(Alias.Aliasee);
+      if (Value.Kind == ValueKind::Constant) {
+        const Constant &Constant = Module.Constants.get(ConstantId(Value.Data));
+        if (Constant.Kind == ConstantKind::Function)
+          Aliasee = Module.Names.get(Module.Functions[Constant.Data0].Name);
+        else if (Constant.Kind == ConstantKind::Global)
+          Aliasee = Module.Names.get(Module.Globals[Constant.Data0].Name);
       }
     }
-    os << "alias " << module.Names.get(alias.Name) << " "
-       << typeText(module, alias.Type) << " " << aliasee << " "
-       << static_cast<unsigned>(alias.Link) << " "
-       << static_cast<unsigned>(alias.Vis) << " " << (alias.IsIFunc ? 1 : 0)
-       << " " << (alias.DsoLocal ? 1 : 0) << " "
-       << static_cast<unsigned>(alias.UnnamedAddr) << " "
-       << static_cast<unsigned>(alias.DLLStorage) << " "
-       << (alias.IsThreadLocal ? 1 : 0) << " "
-       << static_cast<unsigned>(alias.TLS) << " "
-       << (alias.Partition.isValid()
-               ? hexEncode(module.Names.get(alias.Partition))
+    Os << "alias " << Module.Names.get(Alias.Name) << " "
+       << typeText(Module, Alias.Type) << " " << Aliasee << " "
+       << static_cast<unsigned>(Alias.Link) << " "
+       << static_cast<unsigned>(Alias.Vis) << " " << (Alias.IsIFunc ? 1 : 0)
+       << " " << (Alias.DsoLocal ? 1 : 0) << " "
+       << static_cast<unsigned>(Alias.UnnamedAddr) << " "
+       << static_cast<unsigned>(Alias.DLLStorage) << " "
+       << (Alias.IsThreadLocal ? 1 : 0) << " "
+       << static_cast<unsigned>(Alias.TLS) << " "
+       << (Alias.Partition.isValid()
+               ? hexEncode(Module.Names.get(Alias.Partition))
                : std::string("-"))
        << "\n";
   }
-  for (const Comdat &comdat : module.Comdats)
-    os << "comdat " << module.Names.get(comdat.Name) << " "
-       << module.Names.get(comdat.Kind) << "\n";
+  for (const Comdat &Comdat : Module.Comdats)
+    Os << "comdat " << Module.Names.get(Comdat.Name) << " "
+       << Module.Names.get(Comdat.Kind) << "\n";
 
-  for (const Function &function : module.Functions) {
-    if (function.IsPlaceholder || function.Link == Linkage::Internal ||
-        function.Link == Linkage::Private)
+  for (const Function &Function : Module.Functions) {
+    if (Function.IsPlaceholder || Function.Link == Linkage::Internal ||
+        Function.Link == Linkage::Private)
       continue;
-    llvm::StringRef name = module.Names.get(function.Name);
-    writeAttributes(module, "function", name, function.ReturnAttributes,
-                    "return", os);
-    writeAttributes(module, "function", name, function.Attributes, "function",
-                    os);
-    for (size_t i = 0; i != function.ParamAttributes.size(); ++i)
-      writeAttributes(module, "function", name, function.ParamAttributes[i],
-                      ("param" + llvm::Twine(i)).str(), os);
-    auto writeTarget = [&](NameId value, llvm::StringRef attributeName) {
-      if (!value.isValid() || module.Names.get(value).empty())
+    llvm::StringRef Name = Module.Names.get(Function.Name);
+    writeAttributes(Module, "function", Name, Function.ReturnAttributes,
+                    "return", Os);
+    writeAttributes(Module, "function", Name, Function.Attributes, "function",
+                    Os);
+    for (size_t I = 0; I != Function.ParamAttributes.size(); ++I)
+      writeAttributes(Module, "function", Name, Function.ParamAttributes[I],
+                      ("param" + llvm::Twine(I)).str(), Os);
+    auto WriteTarget = [&](NameId Value, llvm::StringRef AttributeName) {
+      if (!Value.isValid() || Module.Names.get(Value).empty())
         return;
-      std::string encoded =
-          hexEncode((attributeName + "=" + module.Names.get(value)).str());
-      os << "attr function " << name << " function s - " << encoded.size()
-         << " " << encoded << "\n";
+      std::string Encoded =
+          hexEncode((AttributeName + "=" + Module.Names.get(Value)).str());
+      Os << "attr function " << Name << " function s - " << Encoded.size()
+         << " " << Encoded << "\n";
     };
-    writeTarget(function.TargetCpu, "target-cpu");
-    writeTarget(function.TargetFeatures, "target-features");
-    writeTarget(function.TuneCpu, "tune-cpu");
+    WriteTarget(Function.TargetCpu, "target-cpu");
+    WriteTarget(Function.TargetFeatures, "target-features");
+    WriteTarget(Function.TuneCpu, "tune-cpu");
   }
-  for (const Global &global : module.Globals) {
-    if (global.Link == Linkage::Internal || global.Link == Linkage::Private)
+  for (const Global &Global : Module.Globals) {
+    if (Global.Link == Linkage::Internal || Global.Link == Linkage::Private)
       continue;
-    writeAttributes(module, "global", module.Names.get(global.Name),
-                    global.Attributes, "global", os);
+    writeAttributes(Module, "global", Module.Names.get(Global.Name),
+                    Global.Attributes, "global", Os);
   }
 }
 
-bool interfaceIsCompatible(llvm::StringRef header, llvm::StringRef modulePath,
-                           llvm::StringRef target, llvm::StringRef dataLayout,
-                           llvm::StringRef configuration) {
-  llvm::SmallVector<llvm::StringRef, 16> lines;
-  header.split(lines, "\n");
-  if (lines.empty() ||
-      lines[0] != ("pllvm-interface " + llvm::Twine(InterfaceVersion)).str())
+bool interfaceIsCompatible(llvm::StringRef Header, llvm::StringRef ModulePath,
+                           llvm::StringRef Target, llvm::StringRef DataLayout,
+                           llvm::StringRef Configuration) {
+  llvm::SmallVector<llvm::StringRef, 16> Lines;
+  Header.split(Lines, "\n");
+  if (Lines.empty() ||
+      Lines[0] != ("pllvm-interface " + llvm::Twine(InterfaceVersion)).str())
     return false;
-  bool sawModule = false;
-  bool sawTarget = false;
-  bool sawDataLayout = false;
-  bool sawConfiguration = false;
-  bool sawMangling = false;
-  for (llvm::StringRef line : lines) {
-    if (line.starts_with("module ")) {
-      if (!modulePath.empty() && line.drop_front(7) != modulePath)
+  bool SawModule = false;
+  bool SawTarget = false;
+  bool SawDataLayout = false;
+  bool SawConfiguration = false;
+  bool SawMangling = false;
+  for (llvm::StringRef Line : Lines) {
+    if (Line.starts_with("module ")) {
+      if (!ModulePath.empty() && Line.drop_front(7) != ModulePath)
         return false;
-      sawModule = true;
-    } else if (line == ("target " + target).str()) {
-      sawTarget = true;
-    } else if (line == ("datalayout " + dataLayout).str()) {
-      sawDataLayout = true;
-    } else if (line == ("config " + configuration).str()) {
-      sawConfiguration = true;
-    } else if (line == ("mangling " + llvm::Twine(ManglingVersion)).str()) {
-      sawMangling = true;
-    } else if (line.starts_with("llvm-version ")) {
-      unsigned major = 0;
-      if (line.drop_front(13).getAsInteger(10, major) ||
-          major != LLVM_VERSION_MAJOR)
+      SawModule = true;
+    } else if (Line == ("target " + Target).str()) {
+      SawTarget = true;
+    } else if (Line == ("datalayout " + DataLayout).str()) {
+      SawDataLayout = true;
+    } else if (Line == ("config " + Configuration).str()) {
+      SawConfiguration = true;
+    } else if (Line == ("mangling " + llvm::Twine(ManglingVersion)).str()) {
+      SawMangling = true;
+    } else if (Line.starts_with("llvm-version ")) {
+      unsigned Major = 0;
+      if (Line.drop_front(13).getAsInteger(10, Major) ||
+          Major != LLVM_VERSION_MAJOR)
         return false;
     }
   }
-  return sawModule && sawTarget && sawDataLayout && sawConfiguration &&
-         sawMangling;
+  return SawModule && SawTarget && SawDataLayout && SawConfiguration &&
+         SawMangling;
 }
 namespace {
 
 class TypeReader {
 public:
-  TypeReader(llvm::StringRef text, Module &module) : Text(text), M(module) {}
+  TypeReader(llvm::StringRef Text, Module &Module) : Text(Text), M(Module) {}
 
   llvm::Expected<TypeId> parse() {
     if (Position >= Text.size())
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "unexpected end of interface type");
-    char kind = Text[Position++];
-    switch (kind) {
+    char Kind = Text[Position++];
+    switch (Kind) {
     case 'v':
       return M.VoidType;
     case 'i': {
-      uint64_t bits = 0;
-      if (llvm::Error error = parseNumber(bits))
-        return std::move(error);
-      return M.Types.addInteger(static_cast<unsigned>(bits));
+      uint64_t Bits = 0;
+      if (llvm::Error Error = parseNumber(Bits))
+        return std::move(Error);
+      return M.Types.addInteger(static_cast<unsigned>(Bits));
     }
     case 'b': {
-      uint64_t bits = 0;
-      if (llvm::Error error = parseNumber(bits))
-        return std::move(error);
-      return M.Types.addByte(static_cast<unsigned>(bits));
+      uint64_t Bits = 0;
+      if (llvm::Error Error = parseNumber(Bits))
+        return std::move(Error);
+      return M.Types.addByte(static_cast<unsigned>(Bits));
     }
     case 'A':
       return M.Types.addX86AMX();
     case 'f': {
-      uint64_t value = 0;
-      if (llvm::Error error = parseNumber(value))
-        return std::move(error);
-      return M.Types.addFloat(static_cast<FloatKind>(value));
+      uint64_t Value = 0;
+      if (llvm::Error Error = parseNumber(Value))
+        return std::move(Error);
+      return M.Types.addFloat(static_cast<FloatKind>(Value));
     }
     case 'p': {
-      uint64_t addressSpace = 0;
-      if (llvm::Error error = parseNumber(addressSpace))
-        return std::move(error);
-      return M.Types.addPointer(static_cast<unsigned>(addressSpace));
+      uint64_t AddressSpace = 0;
+      if (llvm::Error Error = parseNumber(AddressSpace))
+        return std::move(Error);
+      return M.Types.addPointer(static_cast<unsigned>(AddressSpace));
     }
     case 'a':
     case 'x':
     case 'X': {
-      uint64_t count = 0;
-      if (llvm::Error error = parseNumber(count))
-        return std::move(error);
+      uint64_t Count = 0;
+      if (llvm::Error Error = parseNumber(Count))
+        return std::move(Error);
       if (Position >= Text.size() || Text[Position++] != '_')
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed interface aggregate");
-      auto element = parse();
-      if (!element)
-        return element.takeError();
-      if (kind == 'a')
-        return M.Types.addArray(*element, count);
-      return M.Types.addVector(*element, count, kind == 'X');
+      auto Element = parse();
+      if (!Element)
+        return Element.takeError();
+      if (Kind == 'a')
+        return M.Types.addArray(*Element, Count);
+      return M.Types.addVector(*Element, Count, Kind == 'X');
     }
     case '{': {
-      llvm::SmallVector<TypeId, 0> fields;
-      if (llvm::Error error = parseFields('}', fields))
-        return std::move(error);
-      return M.Types.addStruct(fields, false, NameId());
+      llvm::SmallVector<TypeId, 0> Fields;
+      if (llvm::Error Error = parseFields('}', Fields))
+        return std::move(Error);
+      return M.Types.addStruct(Fields, false, NameId());
     }
     case '<': {
       if (Position >= Text.size() || Text[Position++] != '{')
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed packed struct");
-      llvm::SmallVector<TypeId, 0> fields;
-      if (llvm::Error error = parseFields('}', fields))
-        return std::move(error);
+      llvm::SmallVector<TypeId, 0> Fields;
+      if (llvm::Error Error = parseFields('}', Fields))
+        return std::move(Error);
       if (Position >= Text.size() || Text[Position++] != '>')
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed packed struct");
-      return M.Types.addStruct(fields, true, NameId());
+      return M.Types.addStruct(Fields, true, NameId());
     }
     case 'l':
       return M.LabelType;
@@ -702,16 +700,16 @@ public:
       if (Position >= Text.size() || Text[Position++] != '{')
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed target extension type");
-      llvm::StringRef name = readUntil('}');
-      llvm::SmallVector<TypeId, 0> parameters;
-      llvm::SmallVector<uint32_t, 0> integers;
+      llvm::StringRef Name = readUntil('}');
+      llvm::SmallVector<TypeId, 0> Parameters;
+      llvm::SmallVector<uint32_t, 0> Integers;
       if (Position < Text.size() && Text[Position] == '(') {
         ++Position;
         while (Position < Text.size() && Text[Position] != ')') {
-          auto parameter = parse();
-          if (!parameter)
-            return parameter.takeError();
-          parameters.push_back(*parameter);
+          auto Parameter = parse();
+          if (!Parameter)
+            return Parameter.takeError();
+          Parameters.push_back(*Parameter);
           if (Position < Text.size() && Text[Position] == ',')
             ++Position;
           else
@@ -723,10 +721,10 @@ public:
       if (Position < Text.size() && Text[Position] == '(') {
         ++Position;
         while (Position < Text.size() && Text[Position] != ')') {
-          uint64_t value = 0;
-          if (llvm::Error error = parseNumber(value))
-            return std::move(error);
-          integers.push_back(static_cast<uint32_t>(value));
+          uint64_t Value = 0;
+          if (llvm::Error Error = parseNumber(Value))
+            return std::move(Error);
+          Integers.push_back(static_cast<uint32_t>(Value));
           if (Position < Text.size() && Text[Position] == ',')
             ++Position;
           else
@@ -735,32 +733,32 @@ public:
         if (Position < Text.size() && Text[Position] == ')')
           ++Position;
       }
-      return M.Types.addTargetExt(M.Names.add(name), parameters, integers);
+      return M.Types.addTargetExt(M.Names.add(Name), Parameters, Integers);
     }
     case 'n': {
-      llvm::StringRef contents = readUntil('}');
-      size_t comma = contents.find(',');
-      llvm::StringRef definingModule = comma == llvm::StringRef::npos
+      llvm::StringRef Contents = readUntil('}');
+      size_t Comma = Contents.find(',');
+      llvm::StringRef DefiningModule = Comma == llvm::StringRef::npos
                                            ? llvm::StringRef()
-                                           : contents.take_front(comma);
-      llvm::StringRef name = comma == llvm::StringRef::npos
-                                 ? contents
-                                 : contents.drop_front(comma + 1);
-      return getNamedType(name, definingModule);
+                                           : Contents.take_front(Comma);
+      llvm::StringRef Name = Comma == llvm::StringRef::npos
+                                 ? Contents
+                                 : Contents.drop_front(Comma + 1);
+      return getNamedType(Name, DefiningModule);
     }
     case 'F': {
-      auto result = parse();
-      if (!result)
-        return result.takeError();
+      auto Result = parse();
+      if (!Result)
+        return Result.takeError();
       if (Position >= Text.size() || Text[Position++] != '(')
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed function type");
-      llvm::SmallVector<TypeId, 0> parameters;
+      llvm::SmallVector<TypeId, 0> Parameters;
       while (Position < Text.size() && Text[Position] != ')') {
-        auto parameter = parse();
-        if (!parameter)
-          return parameter.takeError();
-        parameters.push_back(*parameter);
+        auto Parameter = parse();
+        if (!Parameter)
+          return Parameter.takeError();
+        Parameters.push_back(*Parameter);
         if (Position < Text.size() && Text[Position] == ',')
           ++Position;
         else
@@ -768,12 +766,12 @@ public:
       }
       if (Position < Text.size() && Text[Position] == ')')
         ++Position;
-      bool varArg = false;
+      bool VarArg = false;
       if (Text.substr(Position).starts_with("...")) {
-        varArg = true;
+        VarArg = true;
         Position += 3;
       }
-      return M.Types.addFunction(*result, parameters, varArg);
+      return M.Types.addFunction(*Result, Parameters, VarArg);
     }
     default:
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
@@ -781,64 +779,64 @@ public:
     }
   }
 
-  TypeId getNamedType(llvm::StringRef name,
-                      llvm::StringRef definingModule = {}) {
-    NameId nameId = M.Names.add(name);
-    NameId moduleId =
-        definingModule.empty() ? NameId() : M.Names.add(definingModule);
-    for (size_t i = 0; i != M.Types.size(); ++i) {
-      TypeId id(static_cast<uint32_t>(i));
-      const Type &type = M.Types.get(id);
-      if (type.Kind != TypeKind::Struct || NameId(type.Data2) != nameId)
+  TypeId getNamedType(llvm::StringRef Name,
+                      llvm::StringRef DefiningModule = {}) {
+    NameId LocalName = M.Names.add(Name);
+    NameId ModuleId =
+        DefiningModule.empty() ? NameId() : M.Names.add(DefiningModule);
+    for (size_t I = 0; I != M.Types.size(); ++I) {
+      TypeId Id(static_cast<uint32_t>(I));
+      const Type &Type = M.Types.get(Id);
+      if (Type.Kind != TypeKind::Struct || NameId(Type.Data2) != LocalName)
         continue;
-      NameId existingModule = M.Types.getStructModule(id);
-      if ((!moduleId.isValid() && !existingModule.isValid()) ||
-          existingModule == moduleId)
-        return id;
+      NameId ExistingModule = M.Types.getStructModule(Id);
+      if ((!ModuleId.isValid() && !ExistingModule.isValid()) ||
+          ExistingModule == ModuleId)
+        return Id;
     }
-    TypeId result = M.Types.addNamedStruct(nameId);
-    if (moduleId.isValid())
-      M.Types.setStructModule(result, moduleId);
-    return result;
+    TypeId Result = M.Types.addNamedStruct(LocalName);
+    if (ModuleId.isValid())
+      M.Types.setStructModule(Result, ModuleId);
+    return Result;
   }
 
 private:
-  llvm::Error parseNumber(uint64_t &value) {
-    size_t start = Position;
+  llvm::Error parseNumber(uint64_t &Value) {
+    size_t Start = Position;
     while (Position < Text.size() && llvm::isDigit(Text[Position]))
       ++Position;
-    if (start == Position)
+    if (Start == Position)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "expected a number");
-    if (Text.slice(start, Position).getAsInteger(10, value))
+    if (Text.slice(Start, Position).getAsInteger(10, Value))
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "invalid number");
     return llvm::Error::success();
   }
 
-  llvm::StringRef readUntil(char terminator) {
-    size_t start = Position;
-    while (Position < Text.size() && Text[Position] != terminator)
+  llvm::StringRef readUntil(char Terminator) {
+    size_t Start = Position;
+    while (Position < Text.size() && Text[Position] != Terminator)
       ++Position;
-    llvm::StringRef result = Text.slice(start, Position);
+    llvm::StringRef Result = Text.slice(Start, Position);
     if (Position < Text.size())
       ++Position;
-    return result;
+    return Result;
   }
 
-  llvm::Error parseFields(char terminator,
-                          llvm::SmallVectorImpl<TypeId> &fields) {
-    while (Position < Text.size() && Text[Position] != terminator) {
-      auto field = parse();
-      if (!field)
-        return field.takeError();
-      fields.push_back(*field);
+  llvm::Error parseFields(char Terminator,
+                          llvm::SmallVectorImpl<TypeId> &Fields) {
+    while (Position < Text.size() && Text[Position] != Terminator) {
+      auto Field = parse();
+      if (!Field)
+        return Field.takeError();
+      Fields.push_back(*Field);
       if (Position < Text.size() && Text[Position] == ',')
         ++Position;
       else
         break;
     }
-    if (Position >= Text.size() || Text[Position] != terminator)
+    if (Position >= Text.size() || Text[Position] != Terminator)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "unterminated struct type");
     ++Position;
@@ -852,249 +850,249 @@ private:
 
 class ConstantReader {
 public:
-  ConstantReader(llvm::StringRef text, Module &module,
-                 llvm::StringMap<FunctionId> &functions,
-                 llvm::StringMap<GlobalId> &globals)
-      : Text(text), M(module), Functions(functions), Globals(globals) {}
+  ConstantReader(llvm::StringRef Text, Module &Module,
+                 llvm::StringMap<FunctionId> &Functions,
+                 llvm::StringMap<GlobalId> &Globals)
+      : Text(Text), M(Module), Functions(Functions), Globals(Globals) {}
 
-  llvm::Expected<ConstantId> parse(TypeId expected) {
+  llvm::Expected<ConstantId> parse(TypeId Expected) {
     if (Text.empty())
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "empty interface constant");
-    char kind = Text[0];
-    llvm::StringRef body = Text.drop_front();
-    switch (kind) {
+    char Kind = Text[0];
+    llvm::StringRef Body = Text.drop_front();
+    switch (Kind) {
     case 'i': {
-      llvm::StringRef widthText;
-      llvm::StringRef valueText;
-      if (!split(body, widthText, valueText))
+      llvm::StringRef WidthText;
+      llvm::StringRef ValueText;
+      if (!split(Body, WidthText, ValueText))
         return error("malformed integer constant");
-      uint64_t width = 0;
-      if (widthText.getAsInteger(10, width))
+      uint64_t Width = 0;
+      if (WidthText.getAsInteger(10, Width))
         return error("malformed integer width");
-      llvm::APInt value(static_cast<unsigned>(width), valueText, 16);
-      return M.Constants.addInteger(expected, value);
+      llvm::APInt Value(static_cast<unsigned>(Width), ValueText, 16);
+      return M.Constants.addInteger(Expected, Value);
     }
     case 'd': {
-      llvm::StringRef widthText;
-      llvm::StringRef valueText;
-      if (!split(body, widthText, valueText))
+      llvm::StringRef WidthText;
+      llvm::StringRef ValueText;
+      if (!split(Body, WidthText, ValueText))
         return error("malformed floating constant");
-      uint64_t width = 0;
-      if (widthText.getAsInteger(10, width))
+      uint64_t Width = 0;
+      if (WidthText.getAsInteger(10, Width))
         return error("malformed floating width");
-      const Type &type = M.Types.get(expected);
-      const llvm::fltSemantics *semantics = &llvm::APFloat::IEEEsingle();
-      switch (static_cast<FloatKind>(type.Data0)) {
+      const Type &Type = M.Types.get(Expected);
+      const llvm::fltSemantics *Semantics = &llvm::APFloat::IEEEsingle();
+      switch (static_cast<FloatKind>(Type.Data0)) {
       case FloatKind::Half:
-        semantics = &llvm::APFloat::IEEEhalf();
+        Semantics = &llvm::APFloat::IEEEhalf();
         break;
       case FloatKind::BFloat:
-        semantics = &llvm::APFloat::BFloat();
+        Semantics = &llvm::APFloat::BFloat();
         break;
       case FloatKind::Float:
-        semantics = &llvm::APFloat::IEEEsingle();
+        Semantics = &llvm::APFloat::IEEEsingle();
         break;
       case FloatKind::Double:
-        semantics = &llvm::APFloat::IEEEdouble();
+        Semantics = &llvm::APFloat::IEEEdouble();
         break;
       case FloatKind::X86_FP80:
-        semantics = &llvm::APFloat::x87DoubleExtended();
+        Semantics = &llvm::APFloat::x87DoubleExtended();
         break;
       case FloatKind::FP128:
-        semantics = &llvm::APFloat::IEEEquad();
+        Semantics = &llvm::APFloat::IEEEquad();
         break;
       case FloatKind::PPC_FP128:
-        semantics = &llvm::APFloat::PPCDoubleDouble();
+        Semantics = &llvm::APFloat::PPCDoubleDouble();
         break;
       }
       return M.Constants.addFloat(
-          expected,
-          llvm::APFloat(*semantics, llvm::APInt(static_cast<unsigned>(width),
-                                                valueText, 16)));
+          Expected,
+          llvm::APFloat(*Semantics, llvm::APInt(static_cast<unsigned>(Width),
+                                                ValueText, 16)));
     }
     case 'T':
-      return M.Constants.addSimple(ConstantKind::TokenNone, expected);
+      return M.Constants.addSimple(ConstantKind::TokenNone, Expected);
     case '0':
-      return M.Constants.addSimple(ConstantKind::Null, expected);
+      return M.Constants.addSimple(ConstantKind::Null, Expected);
     case 'z':
-      return M.Constants.addSimple(ConstantKind::Zero, expected);
+      return M.Constants.addSimple(ConstantKind::Zero, Expected);
     case 'u':
-      return M.Constants.addSimple(ConstantKind::Undef, expected);
+      return M.Constants.addSimple(ConstantKind::Undef, Expected);
     case 'p':
-      return M.Constants.addSimple(ConstantKind::Poison, expected);
+      return M.Constants.addSimple(ConstantKind::Poison, Expected);
     case 'b': {
-      llvm::StringRef function;
-      llvm::StringRef block;
-      llvm::StringRef rest;
-      if (!takeLength(body, function) || !takeLength(body, block))
+      llvm::StringRef Function;
+      llvm::StringRef Block;
+      llvm::StringRef Rest;
+      if (!takeLength(Body, Function) || !takeLength(Body, Block))
         return error("malformed block address constant");
-      (void)rest;
-      Constant constant;
-      constant.Kind = ConstantKind::BlockAddress;
-      constant.Type = expected;
-      constant.Data0 = M.Names.add(function).getRawEncoding();
-      constant.Data1 = M.Names.add(block).getRawEncoding();
-      ConstantId id = M.Constants.addExpr(expected, 0, {});
-      Constant &stored = M.Constants.get(id);
-      stored.Kind = ConstantKind::BlockAddress;
-      stored.Data0 = constant.Data0;
-      stored.Data1 = constant.Data1;
-      return id;
+      (void)Rest;
+      Constant BlockAddressConstant;
+      BlockAddressConstant.Kind = ConstantKind::BlockAddress;
+      BlockAddressConstant.Type = Expected;
+      BlockAddressConstant.Data0 = M.Names.add(Function).getRawEncoding();
+      BlockAddressConstant.Data1 = M.Names.add(Block).getRawEncoding();
+      ConstantId Id = M.Constants.addExpr(Expected, 0, {});
+      Constant &Stored = M.Constants.get(Id);
+      Stored.Kind = ConstantKind::BlockAddress;
+      Stored.Data0 = BlockAddressConstant.Data0;
+      Stored.Data1 = BlockAddressConstant.Data1;
+      return Id;
     }
     case 's': {
-      std::string bytes;
-      if (!hexDecode(body, bytes))
+      std::string Bytes;
+      if (!hexDecode(Body, Bytes))
         return error("malformed string constant");
-      return M.Constants.addString(expected, bytes);
+      return M.Constants.addString(Expected, Bytes);
     }
     case 'S': {
-      llvm::StringRef countText;
-      llvm::StringRef values;
-      if (!split(body, countText, values))
+      llvm::StringRef CountText;
+      llvm::StringRef Values;
+      if (!split(Body, CountText, Values))
         return error("malformed splat constant");
-      uint64_t count = 0;
-      if (countText.getAsInteger(10, count))
+      uint64_t Count = 0;
+      if (CountText.getAsInteger(10, Count))
         return error("malformed splat count");
-      const Type &type = M.Types.get(expected);
-      llvm::SmallVector<ConstantId, 0> elements;
-      for (uint64_t i = 0; i != count; ++i) {
-        llvm::StringRef elementText;
-        if (!takeLength(values, elementText))
+      const Type &Type = M.Types.get(Expected);
+      llvm::SmallVector<ConstantId, 0> Elements;
+      for (uint64_t I = 0; I != Count; ++I) {
+        llvm::StringRef ElementText;
+        if (!takeLength(Values, ElementText))
           return error("truncated splat constant");
-        ConstantReader reader(elementText, M, Functions, Globals);
-        auto element = reader.parse(TypeId(type.Data0));
-        if (!element)
-          return element.takeError();
-        elements.push_back(*element);
+        ConstantReader Reader(ElementText, M, Functions, Globals);
+        auto Element = Reader.parse(TypeId(Type.Data0));
+        if (!Element)
+          return Element.takeError();
+        Elements.push_back(*Element);
       }
-      return M.Constants.addAggregate(ConstantKind::Splat, expected, elements);
+      return M.Constants.addAggregate(ConstantKind::Splat, Expected, Elements);
     }
     case 'l':
     case 'a':
     case 't':
     case 'v': {
-      llvm::StringRef countText;
-      llvm::StringRef values;
-      if (!split(body, countText, values))
+      llvm::StringRef CountText;
+      llvm::StringRef Values;
+      if (!split(Body, CountText, Values))
         return error("malformed aggregate constant");
-      uint64_t count = 0;
-      if (countText.getAsInteger(10, count))
+      uint64_t Count = 0;
+      if (CountText.getAsInteger(10, Count))
         return error("malformed aggregate count");
-      const Type &type = M.Types.get(expected);
-      llvm::SmallVector<TypeId, 0> elementTypes;
-      ConstantKind aggregateKind =
-          kind == 'l' ? ConstantKind::List
-                      : (kind == 'a' ? ConstantKind::Array
-                                     : (kind == 't' ? ConstantKind::Struct
+      const Type &Type = M.Types.get(Expected);
+      llvm::SmallVector<TypeId, 0> ElementTypes;
+      ConstantKind AggregateKind =
+          Kind == 'l' ? ConstantKind::List
+                      : (Kind == 'a' ? ConstantKind::Array
+                                     : (Kind == 't' ? ConstantKind::Struct
                                                     : ConstantKind::Vector));
-      if (kind == 'l') {
-        llvm::ArrayRef<TypeId> parameters =
-            M.Types.getTypeList(type.Data1, type.Data2);
-        TypeId element = parameters.empty() ? M.VoidType : parameters.front();
-        for (uint64_t i = 0; i != count; ++i)
-          elementTypes.push_back(element);
-      } else if (kind == 'a' || kind == 'v') {
-        for (uint64_t i = 0; i != count; ++i)
-          elementTypes.push_back(TypeId(type.Data0));
+      if (Kind == 'l') {
+        llvm::ArrayRef<TypeId> Parameters =
+            M.Types.getTypeList(Type.Data1, Type.Data2);
+        TypeId Element = Parameters.empty() ? M.VoidType : Parameters.front();
+        for (uint64_t I = 0; I != Count; ++I)
+          ElementTypes.push_back(Element);
+      } else if (Kind == 'a' || Kind == 'v') {
+        for (uint64_t I = 0; I != Count; ++I)
+          ElementTypes.push_back(TypeId(Type.Data0));
       } else {
-        for (TypeId field : M.Types.getTypeList(type.Data0, type.Data1))
-          elementTypes.push_back(field);
+        for (TypeId Field : M.Types.getTypeList(Type.Data0, Type.Data1))
+          ElementTypes.push_back(Field);
       }
-      llvm::SmallVector<ConstantId, 0> elements;
-      for (uint64_t i = 0; i != count; ++i) {
-        llvm::StringRef elementText;
-        if (!takeLength(values, elementText))
+      llvm::SmallVector<ConstantId, 0> Elements;
+      for (uint64_t I = 0; I != Count; ++I) {
+        llvm::StringRef ElementText;
+        if (!takeLength(Values, ElementText))
           return error("truncated aggregate constant");
-        ConstantReader reader(elementText, M, Functions, Globals);
-        TypeId elementType;
-        if (elementTypes.empty())
-          elementType = expected;
-        else if (i < elementTypes.size())
-          elementType = elementTypes[i];
+        ConstantReader Reader(ElementText, M, Functions, Globals);
+        TypeId ElementType;
+        if (ElementTypes.empty())
+          ElementType = Expected;
+        else if (I < ElementTypes.size())
+          ElementType = ElementTypes[I];
         else
           return error("too many aggregate elements");
-        auto element = reader.parse(elementType);
-        if (!element)
-          return element.takeError();
-        elements.push_back(*element);
+        auto Element = Reader.parse(ElementType);
+        if (!Element)
+          return Element.takeError();
+        Elements.push_back(*Element);
       }
-      return M.Constants.addAggregate(aggregateKind, expected, elements);
+      return M.Constants.addAggregate(AggregateKind, Expected, Elements);
     }
     case 'g':
     case 'n': {
-      llvm::StringRef name;
-      if (!takeLength(body, name))
+      llvm::StringRef Name;
+      if (!takeLength(Body, Name))
         return error("malformed symbol constant");
-      if (kind == 'g') {
-        auto it = Globals.find(name);
-        if (it == Globals.end())
+      if (Kind == 'g') {
+        auto It = Globals.find(Name);
+        if (It == Globals.end())
           return error("unknown global constant");
-        return M.Constants.addGlobal(expected, it->second);
+        return M.Constants.addGlobal(Expected, It->second);
       }
-      auto it = Functions.find(name);
-      if (it == Functions.end())
+      auto It = Functions.find(Name);
+      if (It == Functions.end())
         return error("unknown function constant");
-      return M.Constants.addFunction(expected, it->second);
+      return M.Constants.addFunction(Expected, It->second);
     }
     case 'x': {
-      llvm::StringRef opcodeText;
-      llvm::StringRef sourceText;
-      llvm::StringRef predicateText;
-      llvm::StringRef countText;
-      llvm::StringRef hasRangeText;
-      llvm::StringRef rangeStartText;
-      llvm::StringRef rangeEndText;
-      llvm::StringRef values;
-      if (!split(body, opcodeText, values) ||
-          !split(values, sourceText, values) ||
-          !split(values, predicateText, values) ||
-          !split(values, countText, values) ||
-          !split(values, hasRangeText, values) ||
-          !split(values, rangeStartText, values) ||
-          !split(values, rangeEndText, values))
+      llvm::StringRef OpcodeText;
+      llvm::StringRef SourceText;
+      llvm::StringRef PredicateText;
+      llvm::StringRef CountText;
+      llvm::StringRef HasRangeText;
+      llvm::StringRef RangeStartText;
+      llvm::StringRef RangeEndText;
+      llvm::StringRef Values;
+      if (!split(Body, OpcodeText, Values) ||
+          !split(Values, SourceText, Values) ||
+          !split(Values, PredicateText, Values) ||
+          !split(Values, CountText, Values) ||
+          !split(Values, HasRangeText, Values) ||
+          !split(Values, RangeStartText, Values) ||
+          !split(Values, RangeEndText, Values))
         return error("malformed expression constant");
-      uint64_t opcode = 0;
-      uint64_t sourceType = 0;
-      uint64_t predicate = 0;
-      uint64_t count = 0;
-      uint64_t hasRange = 0;
-      uint64_t rangeStart = 0;
-      uint64_t rangeEnd = 0;
-      if (opcodeText.getAsInteger(10, opcode) ||
-          sourceText.getAsInteger(10, sourceType) ||
-          predicateText.getAsInteger(10, predicate) ||
-          countText.getAsInteger(10, count) ||
-          hasRangeText.getAsInteger(10, hasRange) ||
-          rangeStartText.getAsInteger(10, rangeStart) ||
-          rangeEndText.getAsInteger(10, rangeEnd))
+      uint64_t Opcode = 0;
+      uint64_t SourceType = 0;
+      uint64_t Predicate = 0;
+      uint64_t Count = 0;
+      uint64_t HasRange = 0;
+      uint64_t RangeStart = 0;
+      uint64_t RangeEnd = 0;
+      if (OpcodeText.getAsInteger(10, Opcode) ||
+          SourceText.getAsInteger(10, SourceType) ||
+          PredicateText.getAsInteger(10, Predicate) ||
+          CountText.getAsInteger(10, Count) ||
+          HasRangeText.getAsInteger(10, HasRange) ||
+          RangeStartText.getAsInteger(10, RangeStart) ||
+          RangeEndText.getAsInteger(10, RangeEnd))
         return error("malformed expression constant");
-      llvm::SmallVector<ConstantId, 0> operands;
-      for (uint64_t i = 0; i != count; ++i) {
-        llvm::StringRef typeEncoded;
-        llvm::StringRef constantText;
-        if (!takeLength(values, typeEncoded) ||
-            !takeLength(values, constantText))
+      llvm::SmallVector<ConstantId, 0> Operands;
+      for (uint64_t I = 0; I != Count; ++I) {
+        llvm::StringRef TypeEncoded;
+        llvm::StringRef ConstantText;
+        if (!takeLength(Values, TypeEncoded) ||
+            !takeLength(Values, ConstantText))
           return error("truncated expression constant");
-        TypeReader typeReader(typeEncoded, M);
-        auto type = typeReader.parse();
-        if (!type)
-          return type.takeError();
-        ConstantReader reader(constantText, M, Functions, Globals);
-        auto operand = reader.parse(*type);
-        if (!operand)
-          return operand.takeError();
-        operands.push_back(*operand);
+        TypeReader TypeReader(TypeEncoded, M);
+        auto Type = TypeReader.parse();
+        if (!Type)
+          return Type.takeError();
+        ConstantReader Reader(ConstantText, M, Functions, Globals);
+        auto Operand = Reader.parse(*Type);
+        if (!Operand)
+          return Operand.takeError();
+        Operands.push_back(*Operand);
       }
-      ConstantId result = M.Constants.addExpr(
-          expected, static_cast<unsigned>(opcode), operands);
-      Constant &stored = M.Constants.get(result);
-      stored.Data3 = static_cast<uint32_t>(sourceType);
-      stored.Data4 = static_cast<uint32_t>(predicate);
-      stored.HasRange = hasRange != 0;
-      stored.RangeStart = rangeStart;
-      stored.RangeEnd = rangeEnd;
-      return result;
+      ConstantId Result = M.Constants.addExpr(
+          Expected, static_cast<unsigned>(Opcode), Operands);
+      Constant &Stored = M.Constants.get(Result);
+      Stored.Data3 = static_cast<uint32_t>(SourceType);
+      Stored.Data4 = static_cast<uint32_t>(Predicate);
+      Stored.HasRange = HasRange != 0;
+      Stored.RangeStart = RangeStart;
+      Stored.RangeEnd = RangeEnd;
+      return Result;
     }
     default:
       return error("unknown interface constant");
@@ -1102,31 +1100,31 @@ public:
   }
 
 private:
-  llvm::Expected<ConstantId> error(llvm::StringRef message) {
+  llvm::Expected<ConstantId> error(llvm::StringRef Message) {
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   message.str());
+                                   Message.str());
   }
-  static bool split(llvm::StringRef text, llvm::StringRef &first,
-                    llvm::StringRef &rest) {
-    size_t colon = text.find(':');
-    if (colon == llvm::StringRef::npos)
+  static bool split(llvm::StringRef Text, llvm::StringRef &First,
+                    llvm::StringRef &Rest) {
+    size_t Colon = Text.find(':');
+    if (Colon == llvm::StringRef::npos)
       return false;
-    first = text.take_front(colon);
-    rest = text.drop_front(colon + 1);
+    First = Text.take_front(Colon);
+    Rest = Text.drop_front(Colon + 1);
     return true;
   }
-  static bool takeLength(llvm::StringRef &text, llvm::StringRef &value) {
-    size_t colon = text.find(':');
-    if (colon == llvm::StringRef::npos)
+  static bool takeLength(llvm::StringRef &Text, llvm::StringRef &Value) {
+    size_t Colon = Text.find(':');
+    if (Colon == llvm::StringRef::npos)
       return false;
-    uint64_t length = 0;
-    if (text.take_front(colon).getAsInteger(10, length))
+    uint64_t Length = 0;
+    if (Text.take_front(Colon).getAsInteger(10, Length))
       return false;
-    text = text.drop_front(colon + 1);
-    if (length > text.size())
+    Text = Text.drop_front(Colon + 1);
+    if (Length > Text.size())
       return false;
-    value = text.take_front(length);
-    text = text.drop_front(length);
+    Value = Text.take_front(Length);
+    Text = Text.drop_front(Length);
     return true;
   }
 
@@ -1138,561 +1136,563 @@ private:
 
 } // namespace
 
-llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef text) {
-  auto module = std::make_unique<Module>();
-  module->VoidType = module->Types.addVoid();
-  module->LabelType = module->Types.add(Type{TypeKind::Label});
-  module->TokenType = module->Types.add(Type{TypeKind::Token});
-  module->MetadataType = module->Types.add(Type{TypeKind::Metadata});
-  llvm::SmallVector<llvm::StringRef, 0> lines;
-  text.split(lines, "\n");
-  if (lines.empty() ||
-      !lines[0].starts_with(
+llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
+  auto NewModule = std::make_unique<Module>();
+  NewModule->VoidType = NewModule->Types.addVoid();
+  NewModule->LabelType = NewModule->Types.add(Type{TypeKind::Label});
+  NewModule->TokenType = NewModule->Types.add(Type{TypeKind::Token});
+  NewModule->MetadataType = NewModule->Types.add(Type{TypeKind::Metadata});
+  llvm::SmallVector<llvm::StringRef, 0> Lines;
+  Text.split(Lines, "\n");
+  if (Lines.empty() ||
+      !Lines[0].starts_with(
           ("pllvm-interface " + llvm::Twine(InterfaceVersion)).str()))
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "unsupported interface version");
 
-  for (llvm::StringRef line : lines) {
-    if (line.starts_with("module "))
-      module->ModulePath = line.drop_front(7).str();
-    else if (line.starts_with("package "))
-      module->PackageName = line.drop_front(8).str();
-    else if (line.starts_with("pllvm-version "))
-      module->PllvmVersion = line.drop_front(14).str();
-    else if (line.starts_with("llvm-version "))
-      module->LLVMVersion = line.drop_front(13).str();
-    else if (line.starts_with("target "))
-      module->TargetTriple = line.drop_front(7).str();
-    else if (line.starts_with("datalayout "))
-      module->DataLayout = line.drop_front(11).str();
-    else if (line.starts_with("config "))
-      module->Configuration = line.drop_front(7).str();
+  for (llvm::StringRef Line : Lines) {
+    if (Line.starts_with("module "))
+      NewModule->ModulePath = Line.drop_front(7).str();
+    else if (Line.starts_with("package "))
+      NewModule->PackageName = Line.drop_front(8).str();
+    else if (Line.starts_with("pllvm-version "))
+      NewModule->PllvmVersion = Line.drop_front(14).str();
+    else if (Line.starts_with("llvm-version "))
+      NewModule->LLVMVersion = Line.drop_front(13).str();
+    else if (Line.starts_with("target "))
+      NewModule->TargetTriple = Line.drop_front(7).str();
+    else if (Line.starts_with("datalayout "))
+      NewModule->DataLayout = Line.drop_front(11).str();
+    else if (Line.starts_with("config "))
+      NewModule->Configuration = Line.drop_front(7).str();
   }
 
   // Types first so recursive references and signatures resolve.
-  for (llvm::StringRef line : lines) {
-    if (!line.starts_with("type "))
+  for (llvm::StringRef Line : Lines) {
+    if (!Line.starts_with("type "))
       continue;
-    line = line.drop_front(5);
-    size_t space = line.find(' ');
-    if (space == llvm::StringRef::npos)
+    Line = Line.drop_front(5);
+    size_t Space = Line.find(' ');
+    if (Space == llvm::StringRef::npos)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed interface type");
-    llvm::StringRef name = line.take_front(space);
-    llvm::StringRef body = line.drop_front(space + 1);
-    TypeReader namedReader(body, *module);
-    TypeId named = namedReader.getNamedType(name, module->ModulePath);
-    module->ExportedTypes.push_back({module->Names.add(name), named});
-    if (body == "opaque") {
-      module->Types.setStructOpaque(named, true);
+    llvm::StringRef Name = Line.take_front(Space);
+    llvm::StringRef Body = Line.drop_front(Space + 1);
+    TypeReader NamedReader(Body, *NewModule);
+    TypeId Named = NamedReader.getNamedType(Name, NewModule->ModulePath);
+    NewModule->ExportedTypes.push_back({NewModule->Names.add(Name), Named});
+    if (Body == "opaque") {
+      NewModule->Types.setStructOpaque(Named, true);
       continue;
     }
-    TypeReader bodyReader(body, *module);
-    auto bodyType = bodyReader.parse();
-    if (!bodyType)
-      return bodyType.takeError();
-    const Type &record = module->Types.get(*bodyType);
-    if (record.Kind != TypeKind::Struct)
+    TypeReader BodyReader(Body, *NewModule);
+    auto BodyType = BodyReader.parse();
+    if (!BodyType)
+      return BodyType.takeError();
+    const Type &Record = NewModule->Types.get(*BodyType);
+    if (Record.Kind != TypeKind::Struct)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "interface type body is not a struct");
-    llvm::SmallVector<TypeId, 0> fields;
-    for (TypeId field : module->Types.getTypeList(record.Data0, record.Data1))
-      fields.push_back(field);
-    module->Types.setStructBody(named, fields, (record.Flags & 1) != 0);
+    llvm::SmallVector<TypeId, 0> Fields;
+    for (TypeId Field :
+         NewModule->Types.getTypeList(Record.Data0, Record.Data1))
+      Fields.push_back(Field);
+    NewModule->Types.setStructBody(Named, Fields, (Record.Flags & 1) != 0);
   }
 
-  for (llvm::StringRef line : lines) {
-    if (!line.starts_with("meta "))
+  for (llvm::StringRef Line : Lines) {
+    if (!Line.starts_with("meta "))
       continue;
-    line = line.drop_front(5);
-    size_t space = line.find(' ');
-    if (space == llvm::StringRef::npos)
+    Line = Line.drop_front(5);
+    size_t Space = Line.find(' ');
+    if (Space == llvm::StringRef::npos)
       continue;
-    llvm::StringRef kind = line.take_front(space);
-    llvm::StringRef rest = line.drop_front(space + 1);
-    size_t nameEnd = rest.find(' ');
-    llvm::StringRef name =
-        nameEnd == llvm::StringRef::npos ? rest : rest.take_front(nameEnd);
-    llvm::StringRef encodedText = nameEnd == llvm::StringRef::npos
+    llvm::StringRef Kind = Line.take_front(Space);
+    llvm::StringRef Rest = Line.drop_front(Space + 1);
+    size_t NameEnd = Rest.find(' ');
+    llvm::StringRef Name =
+        NameEnd == llvm::StringRef::npos ? Rest : Rest.take_front(NameEnd);
+    llvm::StringRef EncodedText = NameEnd == llvm::StringRef::npos
                                       ? llvm::StringRef()
-                                      : rest.drop_front(nameEnd + 1);
-    MetaItemKind metaKind = MetaItemKind::MetaFunction;
-    if (kind == "template")
-      metaKind = MetaItemKind::Template;
-    else if (kind == "proc_macro")
-      metaKind = MetaItemKind::ProcMacro;
-    else if (kind == "macro")
-      metaKind = MetaItemKind::Macro;
-    MetaItem item;
-    item.Name = module->Names.add(name);
-    item.Kind = metaKind;
-    llvm::StringRef encoded = encodedText;
-    size_t encodedEnd = encoded.find(' ');
-    llvm::StringRef options = encodedEnd == llvm::StringRef::npos
+                                      : Rest.drop_front(NameEnd + 1);
+    MetaItemKind MetaKind = MetaItemKind::MetaFunction;
+    if (Kind == "template")
+      MetaKind = MetaItemKind::Template;
+    else if (Kind == "proc_macro")
+      MetaKind = MetaItemKind::ProcMacro;
+    else if (Kind == "macro")
+      MetaKind = MetaItemKind::Macro;
+    MetaItem Item;
+    Item.Name = NewModule->Names.add(Name);
+    Item.Kind = MetaKind;
+    llvm::StringRef Encoded = EncodedText;
+    size_t EncodedEnd = Encoded.find(' ');
+    llvm::StringRef Options = EncodedEnd == llvm::StringRef::npos
                                   ? llvm::StringRef()
-                                  : encoded.drop_front(encodedEnd + 1);
-    if (encodedEnd != llvm::StringRef::npos)
-      encoded = encoded.take_front(encodedEnd);
-    if (!encoded.empty() && !hexDecode(encoded, item.Text))
+                                  : Encoded.drop_front(EncodedEnd + 1);
+    if (EncodedEnd != llvm::StringRef::npos)
+      Encoded = Encoded.take_front(EncodedEnd);
+    if (!Encoded.empty() && !hexDecode(Encoded, Item.Text))
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed meta text");
-    llvm::SmallVector<llvm::StringRef, 4> fields;
-    options.split(fields, ' ', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
-    if (fields.size() > 0) {
-      uint64_t hasDefaults = 0;
-      if (!fields[0].getAsInteger(10, hasDefaults))
-        item.HasFastMathDefaults = hasDefaults != 0;
+    llvm::SmallVector<llvm::StringRef, 4> Fields;
+    Options.split(Fields, ' ', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
+    if (Fields.size() > 0) {
+      uint64_t HasDefaults = 0;
+      if (!Fields[0].getAsInteger(10, HasDefaults))
+        Item.HasFastMathDefaults = HasDefaults != 0;
     }
-    if (fields.size() > 1) {
-      uint64_t flags = 0;
-      if (!fields[1].getAsInteger(10, flags))
-        item.FastMathFlags = static_cast<uint16_t>(flags);
+    if (Fields.size() > 1) {
+      uint64_t Flags = 0;
+      if (!Fields[1].getAsInteger(10, Flags))
+        Item.FastMathFlags = static_cast<uint16_t>(Flags);
     }
-    if (fields.size() > 2 && !hexDecode(fields[2], item.Origin))
+    if (Fields.size() > 2 && !hexDecode(Fields[2], Item.Origin))
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed meta origin");
-    if (fields.size() > 3) {
-      uint64_t line = 0;
-      if (!fields[3].getAsInteger(10, line))
-        item.OriginLine = static_cast<uint32_t>(line);
+    if (Fields.size() > 3) {
+      uint64_t Line = 0;
+      if (!Fields[3].getAsInteger(10, Line))
+        Item.OriginLine = static_cast<uint32_t>(Line);
     }
-    module->MetaItems.push_back(std::move(item));
+    NewModule->MetaItems.push_back(std::move(Item));
   }
 
-  for (llvm::StringRef line : lines) {
-    if (line.starts_with("imports ")) {
-      line = line.drop_front(8);
-      if (!line.empty())
-        module->ImportPaths.push_back(line.str());
+  for (llvm::StringRef Line : Lines) {
+    if (Line.starts_with("imports ")) {
+      Line = Line.drop_front(8);
+      if (!Line.empty())
+        NewModule->ImportPaths.push_back(Line.str());
       continue;
     }
-    if (line.starts_with("cache-hash ")) {
-      uint64_t hash = 0;
-      if (!line.drop_front(11).getAsInteger(16, hash))
-        module->CacheHash = hash;
+    if (Line.starts_with("cache-hash ")) {
+      uint64_t Hash = 0;
+      if (!Line.drop_front(11).getAsInteger(16, Hash))
+        NewModule->CacheHash = Hash;
     }
   }
 
-  llvm::StringMap<FunctionId> functions;
-  llvm::StringMap<GlobalId> globals;
-  for (llvm::StringRef line : lines) {
-    bool declaration = false;
-    bool isFunction = false;
-    if (line.starts_with("declare function ")) {
-      declaration = true;
-      isFunction = true;
-      line = line.drop_front(17);
-    } else if (line.starts_with("declare global ")) {
-      declaration = true;
-      line = line.drop_front(15);
-    } else if (line.starts_with("function ")) {
-      isFunction = true;
-      line = line.drop_front(9);
-    } else if (line.starts_with("global ")) {
-      line = line.drop_front(7);
+  llvm::StringMap<FunctionId> Functions;
+  llvm::StringMap<GlobalId> Globals;
+  for (llvm::StringRef Line : Lines) {
+    bool Declaration = false;
+    bool IsFunction = false;
+    if (Line.starts_with("declare function ")) {
+      Declaration = true;
+      IsFunction = true;
+      Line = Line.drop_front(17);
+    } else if (Line.starts_with("declare global ")) {
+      Declaration = true;
+      Line = Line.drop_front(15);
+    } else if (Line.starts_with("function ")) {
+      IsFunction = true;
+      Line = Line.drop_front(9);
+    } else if (Line.starts_with("global ")) {
+      Line = Line.drop_front(7);
     } else {
       continue;
     }
-    size_t space = line.find(' ');
-    if (space == llvm::StringRef::npos)
+    size_t Space = Line.find(' ');
+    if (Space == llvm::StringRef::npos)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed interface declaration");
-    llvm::StringRef name = line.take_front(space);
-    llvm::StringRef typeEncoded = line.drop_front(space + 1);
-    TypeReader typeReader(typeEncoded, *module);
-    auto type = typeReader.parse();
-    if (!type)
-      return type.takeError();
-    if (isFunction) {
-      Function function;
-      function.Name = module->Names.add(name);
-      function.Type = *type;
-      function.IsDeclaration = declaration;
-      function.IsExternal = declaration;
-      functions[name] =
-          FunctionId(static_cast<uint32_t>(module->Functions.size()));
-      module->Functions.push_back(function);
+    llvm::StringRef Name = Line.take_front(Space);
+    llvm::StringRef TypeEncoded = Line.drop_front(Space + 1);
+    TypeReader TypeReader(TypeEncoded, *NewModule);
+    auto Type = TypeReader.parse();
+    if (!Type)
+      return Type.takeError();
+    if (IsFunction) {
+      Function Function;
+      Function.Name = NewModule->Names.add(Name);
+      Function.Type = *Type;
+      Function.IsDeclaration = Declaration;
+      Function.IsExternal = Declaration;
+      Functions[Name] =
+          FunctionId(static_cast<uint32_t>(NewModule->Functions.size()));
+      NewModule->Functions.push_back(Function);
     } else {
-      Global global;
-      global.Name = module->Names.add(name);
-      global.Type = *type;
-      global.IsDeclaration = declaration;
-      globals[name] = GlobalId(static_cast<uint32_t>(module->Globals.size()));
-      module->Globals.push_back(global);
+      Global Global;
+      Global.Name = NewModule->Names.add(Name);
+      Global.Type = *Type;
+      Global.IsDeclaration = Declaration;
+      Globals[Name] =
+          GlobalId(static_cast<uint32_t>(NewModule->Globals.size()));
+      NewModule->Globals.push_back(Global);
     }
   }
 
   // Constants may refer to declarations, so parse them after symbols.
-  for (llvm::StringRef line : lines) {
-    if (!line.starts_with("constant "))
+  for (llvm::StringRef Line : Lines) {
+    if (!Line.starts_with("constant "))
       continue;
-    line = line.drop_front(9);
-    size_t nameSpace = line.find(' ');
-    if (nameSpace == llvm::StringRef::npos)
+    Line = Line.drop_front(9);
+    size_t NameSpace = Line.find(' ');
+    if (NameSpace == llvm::StringRef::npos)
       continue;
-    llvm::StringRef name = line.take_front(nameSpace);
-    line = line.drop_front(nameSpace + 1);
-    size_t typeSpace = line.find(' ');
-    if (typeSpace == llvm::StringRef::npos)
+    llvm::StringRef Name = Line.take_front(NameSpace);
+    Line = Line.drop_front(NameSpace + 1);
+    size_t TypeSpace = Line.find(' ');
+    if (TypeSpace == llvm::StringRef::npos)
       continue;
-    llvm::StringRef typeEncoded = line.take_front(typeSpace);
-    llvm::StringRef valueText = line.drop_front(typeSpace + 1);
-    TypeReader typeReader(typeEncoded, *module);
-    auto type = typeReader.parse();
-    if (!type)
-      return type.takeError();
-    ConstantReader reader(valueText, *module, functions, globals);
-    auto value = reader.parse(*type);
-    if (!value)
-      return value.takeError();
-    module->ExportedConstants.push_back(
-        {module->Names.add(name), *type, *value});
+    llvm::StringRef TypeEncoded = Line.take_front(TypeSpace);
+    llvm::StringRef ValueText = Line.drop_front(TypeSpace + 1);
+    TypeReader TypeReader(TypeEncoded, *NewModule);
+    auto Type = TypeReader.parse();
+    if (!Type)
+      return Type.takeError();
+    ConstantReader Reader(ValueText, *NewModule, Functions, Globals);
+    auto Value = Reader.parse(*Type);
+    if (!Value)
+      return Value.takeError();
+    NewModule->ExportedConstants.push_back(
+        {NewModule->Names.add(Name), *Type, *Value});
   }
 
-  for (llvm::StringRef line : lines) {
-    if (!line.starts_with("function-props "))
+  for (llvm::StringRef Line : Lines) {
+    if (!Line.starts_with("function-props "))
       continue;
-    line = line.drop_front(15);
-    llvm::SmallVector<llvm::StringRef, 13> fields;
-    line.split(fields, ' ', 13, true);
-    if (fields.size() < 13)
+    Line = Line.drop_front(15);
+    llvm::SmallVector<llvm::StringRef, 13> Fields;
+    Line.split(Fields, ' ', 13, true);
+    if (Fields.size() < 13)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed function properties");
-    auto found = functions.find(fields[0]);
-    if (found == functions.end())
+    auto Found = Functions.find(Fields[0]);
+    if (Found == Functions.end())
       continue;
-    Function &function = module->Functions[found->second.getRawEncoding()];
-    uint64_t number = 0;
-    fields[1].getAsInteger(10, number);
-    function.Link = static_cast<Linkage>(number);
-    fields[2].getAsInteger(10, number);
-    function.Vis = static_cast<Visibility>(number);
-    fields[3].getAsInteger(10, number);
-    function.DLLStorage = static_cast<DLLStorageClass>(number);
-    fields[4].getAsInteger(10, number);
-    function.CC = static_cast<CallingConv>(number);
-    function.DsoLocal = fields[5] != "0";
-    fields[6].getAsInteger(10, number);
-    function.UnnamedAddr = static_cast<uint8_t>(number);
-    fields[7].getAsInteger(10, number);
-    function.AddressSpace = static_cast<uint32_t>(number);
-    auto decodeName = [&](llvm::StringRef field, semir::NameId &name) {
-      if (field == "-")
+    Function &Function = NewModule->Functions[Found->second.getRawEncoding()];
+    uint64_t Number = 0;
+    Fields[1].getAsInteger(10, Number);
+    Function.Link = static_cast<Linkage>(Number);
+    Fields[2].getAsInteger(10, Number);
+    Function.Vis = static_cast<Visibility>(Number);
+    Fields[3].getAsInteger(10, Number);
+    Function.DLLStorage = static_cast<DLLStorageClass>(Number);
+    Fields[4].getAsInteger(10, Number);
+    Function.CC = static_cast<CallingConv>(Number);
+    Function.DsoLocal = Fields[5] != "0";
+    Fields[6].getAsInteger(10, Number);
+    Function.UnnamedAddr = static_cast<uint8_t>(Number);
+    Fields[7].getAsInteger(10, Number);
+    Function.AddressSpace = static_cast<uint32_t>(Number);
+    auto DecodeName = [&](llvm::StringRef Field, semir::NameId &Name) {
+      if (Field == "-")
         return;
-      std::string decoded;
-      if (hexDecode(field, decoded))
-        name = module->Names.add(decoded);
+      std::string Decoded;
+      if (hexDecode(Field, Decoded))
+        Name = NewModule->Names.add(Decoded);
     };
-    decodeName(fields[8], function.Partition);
-    decodeName(fields[9], function.Section);
-    decodeName(fields[10], function.Comdat);
-    decodeName(fields[11], function.GC);
-    decodeName(fields[12], function.Personality);
+    DecodeName(Fields[8], Function.Partition);
+    DecodeName(Fields[9], Function.Section);
+    DecodeName(Fields[10], Function.Comdat);
+    DecodeName(Fields[11], Function.GC);
+    DecodeName(Fields[12], Function.Personality);
   }
-  for (llvm::StringRef line : lines) {
-    if (!line.starts_with("global-props "))
+  for (llvm::StringRef Line : Lines) {
+    if (!Line.starts_with("global-props "))
       continue;
-    line = line.drop_front(13);
-    llvm::SmallVector<llvm::StringRef, 16> fields;
-    line.split(fields, ' ', 15, true);
-    if (fields.size() < 15)
+    Line = Line.drop_front(13);
+    llvm::SmallVector<llvm::StringRef, 16> Fields;
+    Line.split(Fields, ' ', 15, true);
+    if (Fields.size() < 15)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed global properties");
-    auto found = globals.find(fields[0]);
-    if (found == globals.end())
+    auto Found = Globals.find(Fields[0]);
+    if (Found == Globals.end())
       continue;
-    Global &global = module->Globals[found->second.getRawEncoding()];
-    uint64_t number = 0;
-    fields[1].getAsInteger(10, number);
-    global.Link = static_cast<Linkage>(number);
-    fields[2].getAsInteger(10, number);
-    global.Vis = static_cast<Visibility>(number);
-    fields[3].getAsInteger(10, number);
-    global.DLLStorage = static_cast<DLLStorageClass>(number);
-    global.IsConstant = fields[4] != "0";
-    global.IsThreadLocal = fields[5] != "0";
-    fields[6].getAsInteger(10, number);
-    global.TLS = static_cast<TLSModel>(number);
-    global.DsoLocal = fields[7] != "0";
-    fields[8].getAsInteger(10, number);
-    global.UnnamedAddr = static_cast<uint8_t>(number);
-    global.ExternallyInitialized = fields[9] != "0";
-    fields[10].getAsInteger(10, number);
-    global.Alignment = static_cast<uint32_t>(number);
-    fields[11].getAsInteger(10, number);
-    global.AddressSpace = static_cast<uint32_t>(number);
-    if (fields[12] != "-") {
-      std::string decoded;
-      if (hexDecode(fields[12], decoded))
-        global.Section = module->Names.add(decoded);
+    Global &Global = NewModule->Globals[Found->second.getRawEncoding()];
+    uint64_t Number = 0;
+    Fields[1].getAsInteger(10, Number);
+    Global.Link = static_cast<Linkage>(Number);
+    Fields[2].getAsInteger(10, Number);
+    Global.Vis = static_cast<Visibility>(Number);
+    Fields[3].getAsInteger(10, Number);
+    Global.DLLStorage = static_cast<DLLStorageClass>(Number);
+    Global.IsConstant = Fields[4] != "0";
+    Global.IsThreadLocal = Fields[5] != "0";
+    Fields[6].getAsInteger(10, Number);
+    Global.TLS = static_cast<TLSModel>(Number);
+    Global.DsoLocal = Fields[7] != "0";
+    Fields[8].getAsInteger(10, Number);
+    Global.UnnamedAddr = static_cast<uint8_t>(Number);
+    Global.ExternallyInitialized = Fields[9] != "0";
+    Fields[10].getAsInteger(10, Number);
+    Global.Alignment = static_cast<uint32_t>(Number);
+    Fields[11].getAsInteger(10, Number);
+    Global.AddressSpace = static_cast<uint32_t>(Number);
+    if (Fields[12] != "-") {
+      std::string Decoded;
+      if (hexDecode(Fields[12], Decoded))
+        Global.Section = NewModule->Names.add(Decoded);
     }
-    if (fields[13] != "-") {
-      std::string decoded;
-      if (hexDecode(fields[13], decoded))
-        global.Comdat = module->Names.add(decoded);
+    if (Fields[13] != "-") {
+      std::string Decoded;
+      if (hexDecode(Fields[13], Decoded))
+        Global.Comdat = NewModule->Names.add(Decoded);
     }
-    if (fields[14] != "-") {
-      std::string decoded;
-      if (hexDecode(fields[14], decoded))
-        global.Partition = module->Names.add(decoded);
+    if (Fields[14] != "-") {
+      std::string Decoded;
+      if (hexDecode(Fields[14], Decoded))
+        Global.Partition = NewModule->Names.add(Decoded);
     }
   }
-  for (llvm::StringRef line : lines) {
-    if (!line.starts_with("comdat "))
+  for (llvm::StringRef Line : Lines) {
+    if (!Line.starts_with("comdat "))
       continue;
-    line = line.drop_front(7);
-    llvm::SmallVector<llvm::StringRef, 3> fields;
-    line.split(fields, ' ', 2, true);
-    if (fields.size() < 2)
+    Line = Line.drop_front(7);
+    llvm::SmallVector<llvm::StringRef, 3> Fields;
+    Line.split(Fields, ' ', 2, true);
+    if (Fields.size() < 2)
       continue;
-    Comdat comdat;
-    comdat.Name = module->Names.add(fields[0]);
-    comdat.Kind = module->Names.add(fields[1]);
-    module->Comdats.push_back(comdat);
+    Comdat Comdat;
+    Comdat.Name = NewModule->Names.add(Fields[0]);
+    Comdat.Kind = NewModule->Names.add(Fields[1]);
+    NewModule->Comdats.push_back(Comdat);
   }
-  for (llvm::StringRef line : lines) {
-    if (!line.starts_with("alias "))
+  for (llvm::StringRef Line : Lines) {
+    if (!Line.starts_with("alias "))
       continue;
-    line = line.drop_front(6);
-    llvm::SmallVector<llvm::StringRef, 12> fields;
-    line.split(fields, ' ', 11, true);
-    if (fields.size() < 12)
+    Line = Line.drop_front(6);
+    llvm::SmallVector<llvm::StringRef, 12> Fields;
+    Line.split(Fields, ' ', 11, true);
+    if (Fields.size() < 12)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed alias record");
-    TypeReader typeReader(fields[1], *module);
-    auto type = typeReader.parse();
-    if (!type)
-      return type.takeError();
-    Alias alias;
-    alias.Name = module->Names.add(fields[0]);
-    alias.Type = *type;
-    ConstantId aliasee;
-    auto function = functions.find(fields[2]);
-    if (function != functions.end()) {
-      aliasee = module->Constants.addFunction(*type, function->second);
+    TypeReader TypeReader(Fields[1], *NewModule);
+    auto Type = TypeReader.parse();
+    if (!Type)
+      return Type.takeError();
+    Alias Alias;
+    Alias.Name = NewModule->Names.add(Fields[0]);
+    Alias.Type = *Type;
+    ConstantId Aliasee;
+    auto Function = Functions.find(Fields[2]);
+    if (Function != Functions.end()) {
+      Aliasee = NewModule->Constants.addFunction(*Type, Function->second);
     } else {
-      auto global = globals.find(fields[2]);
-      if (global == globals.end())
+      auto Global = Globals.find(Fields[2]);
+      if (Global == Globals.end())
         continue;
-      aliasee = module->Constants.addGlobal(*type, global->second);
+      Aliasee = NewModule->Constants.addGlobal(*Type, Global->second);
     }
-    alias.Aliasee = module->Values.add(ValueKind::Constant, *type,
-                                       aliasee.getRawEncoding());
-    uint64_t number = 0;
-    fields[3].getAsInteger(10, number);
-    alias.Link = static_cast<Linkage>(number);
-    fields[4].getAsInteger(10, number);
-    alias.Vis = static_cast<Visibility>(number);
-    alias.IsIFunc = fields[5] != "0";
-    alias.DsoLocal = fields[6] != "0";
-    fields[7].getAsInteger(10, number);
-    alias.UnnamedAddr = static_cast<uint8_t>(number);
-    fields[8].getAsInteger(10, number);
-    alias.DLLStorage = static_cast<DLLStorageClass>(number);
-    alias.IsThreadLocal = fields[9] != "0";
-    fields[10].getAsInteger(10, number);
-    alias.TLS = static_cast<TLSModel>(number);
-    if (fields[11] != "-") {
-      std::string decoded;
-      if (hexDecode(fields[11], decoded))
-        alias.Partition = module->Names.add(decoded);
+    Alias.Aliasee = NewModule->Values.add(ValueKind::Constant, *Type,
+                                          Aliasee.getRawEncoding());
+    uint64_t Number = 0;
+    Fields[3].getAsInteger(10, Number);
+    Alias.Link = static_cast<Linkage>(Number);
+    Fields[4].getAsInteger(10, Number);
+    Alias.Vis = static_cast<Visibility>(Number);
+    Alias.IsIFunc = Fields[5] != "0";
+    Alias.DsoLocal = Fields[6] != "0";
+    Fields[7].getAsInteger(10, Number);
+    Alias.UnnamedAddr = static_cast<uint8_t>(Number);
+    Fields[8].getAsInteger(10, Number);
+    Alias.DLLStorage = static_cast<DLLStorageClass>(Number);
+    Alias.IsThreadLocal = Fields[9] != "0";
+    Fields[10].getAsInteger(10, Number);
+    Alias.TLS = static_cast<TLSModel>(Number);
+    if (Fields[11] != "-") {
+      std::string Decoded;
+      if (hexDecode(Fields[11], Decoded))
+        Alias.Partition = NewModule->Names.add(Decoded);
     }
-    module->Aliases.push_back(alias);
+    NewModule->Aliases.push_back(Alias);
   }
 
   // Attributes last so their owners exist.
-  for (llvm::StringRef line : lines) {
-    if (!line.starts_with("attr "))
+  for (llvm::StringRef Line : Lines) {
+    if (!Line.starts_with("attr "))
       continue;
-    llvm::SmallVector<llvm::StringRef, 8> fields;
-    line.split(fields, ' ', 7, true);
-    if (fields.size() < 7)
+    llvm::SmallVector<llvm::StringRef, 8> Fields;
+    Line.split(Fields, ' ', 7, true);
+    if (Fields.size() < 7)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed interface attribute");
-    llvm::StringRef ownerKind = fields[1];
-    llvm::StringRef ownerName = fields[2];
-    llvm::StringRef slot = fields[3];
-    llvm::StringRef kind = fields[4];
-    llvm::StringRef name = fields[5];
-    uint64_t valueLength = 0;
-    if (fields[6].getAsInteger(10, valueLength))
+    llvm::StringRef OwnerKind = Fields[1];
+    llvm::StringRef OwnerName = Fields[2];
+    llvm::StringRef Slot = Fields[3];
+    llvm::StringRef Kind = Fields[4];
+    llvm::StringRef Name = Fields[5];
+    uint64_t ValueLength = 0;
+    if (Fields[6].getAsInteger(10, ValueLength))
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed attribute length");
-    llvm::StringRef value = fields.size() > 7 ? fields[7] : llvm::StringRef();
-    if (value.size() > valueLength)
-      value = value.take_front(valueLength);
-    Attribute attribute;
-    if (kind == "e") {
-      attribute.Kind = AttributeKind::Enum;
-      attribute.Name = module->Names.add(name);
-    } else if (kind == "i") {
-      attribute.Kind = AttributeKind::Integer;
-      attribute.Name = module->Names.add(name);
-      if (value.getAsInteger(10, attribute.Value))
+    llvm::StringRef Value = Fields.size() > 7 ? Fields[7] : llvm::StringRef();
+    if (Value.size() > ValueLength)
+      Value = Value.take_front(ValueLength);
+    Attribute Attribute;
+    if (Kind == "e") {
+      Attribute.Kind = AttributeKind::Enum;
+      Attribute.Name = NewModule->Names.add(Name);
+    } else if (Kind == "i") {
+      Attribute.Kind = AttributeKind::Integer;
+      Attribute.Name = NewModule->Names.add(Name);
+      if (Value.getAsInteger(10, Attribute.Value))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed integer attribute");
-    } else if (kind == "t") {
-      attribute.Kind = AttributeKind::Type;
-      attribute.Name = module->Names.add(name);
-      TypeReader typeReader(value, *module);
-      auto type = typeReader.parse();
-      if (!type)
-        return type.takeError();
-      attribute.Type = *type;
-    } else if (kind == "s") {
-      std::string decoded;
-      if (!hexDecode(value, decoded))
+    } else if (Kind == "t") {
+      Attribute.Kind = AttributeKind::Type;
+      Attribute.Name = NewModule->Names.add(Name);
+      TypeReader TypeReader(Value, *NewModule);
+      auto Type = TypeReader.parse();
+      if (!Type)
+        return Type.takeError();
+      Attribute.Type = *Type;
+    } else if (Kind == "s") {
+      std::string Decoded;
+      if (!hexDecode(Value, Decoded))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed string attribute");
-      attribute.Kind = AttributeKind::String;
-      attribute.Name = module->Names.add(decoded);
-    } else if (kind == "m" || kind == "c" || kind == "n" || kind == "A" ||
-               kind == "S" || kind == "D" || kind == "O") {
-      uint64_t number = 0;
-      if (value.getAsInteger(10, number))
+      Attribute.Kind = AttributeKind::String;
+      Attribute.Name = NewModule->Names.add(Decoded);
+    } else if (Kind == "m" || Kind == "c" || Kind == "n" || Kind == "A" ||
+               Kind == "S" || Kind == "D" || Kind == "O") {
+      uint64_t Number = 0;
+      if (Value.getAsInteger(10, Number))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed attribute payload");
-      attribute.Name = module->Names.add(name);
-      if (kind == "m") {
-        attribute.Kind = AttributeKind::Memory;
-        attribute.Data0 = static_cast<uint32_t>(number);
-      } else if (kind == "c") {
-        attribute.Kind = AttributeKind::Captures;
-        attribute.Data0 = static_cast<uint32_t>(number);
-      } else if (kind == "n") {
-        attribute.Kind = AttributeKind::NoFPClass;
-        attribute.Data0 = static_cast<uint32_t>(number);
+      Attribute.Name = NewModule->Names.add(Name);
+      if (Kind == "m") {
+        Attribute.Kind = AttributeKind::Memory;
+        Attribute.Data0 = static_cast<uint32_t>(Number);
+      } else if (Kind == "c") {
+        Attribute.Kind = AttributeKind::Captures;
+        Attribute.Data0 = static_cast<uint32_t>(Number);
+      } else if (Kind == "n") {
+        Attribute.Kind = AttributeKind::NoFPClass;
+        Attribute.Data0 = static_cast<uint32_t>(Number);
       } else {
-        attribute.Value = number;
-        attribute.Kind = kind == "A"   ? AttributeKind::Alignment
-                         : kind == "S" ? AttributeKind::StackAlignment
-                         : kind == "D" ? AttributeKind::Dereferenceable
+        Attribute.Value = Number;
+        Attribute.Kind = Kind == "A"   ? AttributeKind::Alignment
+                         : Kind == "S" ? AttributeKind::StackAlignment
+                         : Kind == "D" ? AttributeKind::Dereferenceable
                                        : AttributeKind::DereferenceableOrNull;
       }
-    } else if (kind == "a" || kind == "v") {
-      llvm::SmallVector<llvm::StringRef, 2> parts;
-      value.split(parts, ';');
-      uint64_t first = 0;
-      if (parts[0].getAsInteger(10, first))
+    } else if (Kind == "a" || Kind == "v") {
+      llvm::SmallVector<llvm::StringRef, 2> Parts;
+      Value.split(Parts, ';');
+      uint64_t First = 0;
+      if (Parts[0].getAsInteger(10, First))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed attribute argument");
-      attribute.Name = module->Names.add(name);
-      attribute.Value = first;
-      attribute.Kind =
-          kind == "a" ? AttributeKind::AllocSize : AttributeKind::VScaleRange;
-      if (parts.size() > 1) {
-        uint64_t second = 0;
-        if (parts[1].getAsInteger(10, second))
+      Attribute.Name = NewModule->Names.add(Name);
+      Attribute.Value = First;
+      Attribute.Kind =
+          Kind == "a" ? AttributeKind::AllocSize : AttributeKind::VScaleRange;
+      if (Parts.size() > 1) {
+        uint64_t Second = 0;
+        if (Parts[1].getAsInteger(10, Second))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed attribute argument");
-        attribute.Values.push_back(second);
+        Attribute.Values.push_back(Second);
       }
-    } else if (kind == "r") {
-      llvm::StringRef typePart = value;
-      llvm::StringRef textPart;
-      size_t semicolon = value.find(';');
-      if (semicolon != llvm::StringRef::npos) {
-        typePart = value.take_front(semicolon);
-        textPart = value.drop_front(semicolon + 1);
+    } else if (Kind == "r") {
+      llvm::StringRef TypePart = Value;
+      llvm::StringRef TextPart;
+      size_t Semicolon = Value.find(';');
+      if (Semicolon != llvm::StringRef::npos) {
+        TypePart = Value.take_front(Semicolon);
+        TextPart = Value.drop_front(Semicolon + 1);
       }
-      attribute.Kind = AttributeKind::Range;
-      attribute.Name = module->Names.add(name);
-      TypeReader typeReader(typePart, *module);
-      auto type = typeReader.parse();
-      if (!type)
-        return type.takeError();
-      attribute.Type = *type;
-      attribute.Text = module->Names.add(textPart);
-    } else if (kind == "k") {
-      std::string decoded;
-      if (!hexDecode(value, decoded))
+      Attribute.Kind = AttributeKind::Range;
+      Attribute.Name = NewModule->Names.add(Name);
+      TypeReader TypeReader(TypePart, *NewModule);
+      auto Type = TypeReader.parse();
+      if (!Type)
+        return Type.takeError();
+      Attribute.Type = *Type;
+      Attribute.Text = NewModule->Names.add(TextPart);
+    } else if (Kind == "k") {
+      std::string Decoded;
+      if (!hexDecode(Value, Decoded))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed string attribute");
-      attribute.Kind = AttributeKind::AllocKind;
-      attribute.Name = module->Names.add(name);
-      attribute.Text = module->Names.add(decoded);
-    } else if (kind == "E") {
-      attribute.Name = module->Names.add(name);
-      attribute.Kind = AttributeKind::ElementType;
-      TypeReader typeReader(value, *module);
-      auto type = typeReader.parse();
-      if (!type)
-        return type.takeError();
-      attribute.Type = *type;
-    } else if (kind == "N" || kind == "F") {
-      std::string decoded;
-      if (!hexDecode(value, decoded))
+      Attribute.Kind = AttributeKind::AllocKind;
+      Attribute.Name = NewModule->Names.add(Name);
+      Attribute.Text = NewModule->Names.add(Decoded);
+    } else if (Kind == "E") {
+      Attribute.Name = NewModule->Names.add(Name);
+      Attribute.Kind = AttributeKind::ElementType;
+      TypeReader TypeReader(Value, *NewModule);
+      auto Type = TypeReader.parse();
+      if (!Type)
+        return Type.takeError();
+      Attribute.Type = *Type;
+    } else if (Kind == "N" || Kind == "F") {
+      std::string Decoded;
+      if (!hexDecode(Value, Decoded))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed attribute text");
-      attribute.Name = module->Names.add(name);
-      attribute.Kind = kind == "N" ? AttributeKind::Initializes
+      Attribute.Name = NewModule->Names.add(Name);
+      Attribute.Kind = Kind == "N" ? AttributeKind::Initializes
                                    : AttributeKind::DenormalFPEnv;
-      attribute.Text = module->Names.add(decoded);
-    } else if (kind == "U") {
-      attribute.Name = module->Names.add(name);
-      attribute.Kind = AttributeKind::UWTable;
-      if (value.getAsInteger(10, attribute.Value))
+      Attribute.Text = NewModule->Names.add(Decoded);
+    } else if (Kind == "U") {
+      Attribute.Name = NewModule->Names.add(Name);
+      Attribute.Kind = AttributeKind::UWTable;
+      if (Value.getAsInteger(10, Attribute.Value))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed uwtable attribute");
-    } else if (kind == "J") {
-      attribute.Name = module->Names.add(name);
-      attribute.Kind = AttributeKind::DeadOnReturn;
-      llvm::StringRef presentText;
-      llvm::StringRef bytesText;
-      std::tie(presentText, bytesText) = value.split(';');
-      uint64_t present = 0;
-      uint64_t bytes = 0;
-      if (presentText.getAsInteger(10, present) ||
-          bytesText.getAsInteger(10, bytes))
+    } else if (Kind == "J") {
+      Attribute.Name = NewModule->Names.add(Name);
+      Attribute.Kind = AttributeKind::DeadOnReturn;
+      llvm::StringRef PresentText;
+      llvm::StringRef BytesText;
+      std::tie(PresentText, BytesText) = Value.split(';');
+      uint64_t Present = 0;
+      uint64_t Bytes = 0;
+      if (PresentText.getAsInteger(10, Present) ||
+          BytesText.getAsInteger(10, Bytes))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed dead_on_return attribute");
-      attribute.Value = bytes;
-      if (present != 0)
-        attribute.Values.push_back(1);
-    } else if (kind == "B" || kind == "b" || kind == "R" || kind == "P" ||
-               kind == "I") {
-      attribute.Name = module->Names.add(name);
-      attribute.Kind = kind == "B"   ? AttributeKind::ByVal
-                       : kind == "b" ? AttributeKind::ByRef
-                       : kind == "R" ? AttributeKind::StructRet
-                       : kind == "P" ? AttributeKind::Preallocated
+      Attribute.Value = Bytes;
+      if (Present != 0)
+        Attribute.Values.push_back(1);
+    } else if (Kind == "B" || Kind == "b" || Kind == "R" || Kind == "P" ||
+               Kind == "I") {
+      Attribute.Name = NewModule->Names.add(Name);
+      Attribute.Kind = Kind == "B"   ? AttributeKind::ByVal
+                       : Kind == "b" ? AttributeKind::ByRef
+                       : Kind == "R" ? AttributeKind::StructRet
+                       : Kind == "P" ? AttributeKind::Preallocated
                                      : AttributeKind::InAlloca;
-      TypeReader typeReader(value, *module);
-      auto type = typeReader.parse();
-      if (!type)
-        return type.takeError();
-      attribute.Type = *type;
+      TypeReader TypeReader(Value, *NewModule);
+      auto Type = TypeReader.parse();
+      if (!Type)
+        return Type.takeError();
+      Attribute.Type = *Type;
     } else {
       continue;
     }
-    AttributeId attributeId = module->Attributes.add(attribute);
-    if (ownerKind == "function") {
-      auto it = functions.find(ownerName);
-      if (it == functions.end())
+    AttributeId AttributeId = NewModule->Attributes.add(Attribute);
+    if (OwnerKind == "function") {
+      auto It = Functions.find(OwnerName);
+      if (It == Functions.end())
         continue;
-      Function &function = module->Functions[it->second.getRawEncoding()];
-      if (slot == "return")
-        function.ReturnAttributes.push_back(attributeId);
-      else if (slot == "function")
-        function.Attributes.push_back(attributeId);
-      else if (slot.starts_with("param")) {
-        uint64_t index = 0;
-        if (slot.drop_front(5).getAsInteger(10, index))
+      Function &Function = NewModule->Functions[It->second.getRawEncoding()];
+      if (Slot == "return")
+        Function.ReturnAttributes.push_back(AttributeId);
+      else if (Slot == "function")
+        Function.Attributes.push_back(AttributeId);
+      else if (Slot.starts_with("param")) {
+        uint64_t Index = 0;
+        if (Slot.drop_front(5).getAsInteger(10, Index))
           continue;
-        if (function.ParamAttributes.size() <= index)
-          function.ParamAttributes.resize(index + 1);
-        function.ParamAttributes[index].push_back(attributeId);
+        if (Function.ParamAttributes.size() <= Index)
+          Function.ParamAttributes.resize(Index + 1);
+        Function.ParamAttributes[Index].push_back(AttributeId);
       }
-    } else if (ownerKind == "global" && slot == "global") {
-      auto it = globals.find(ownerName);
-      if (it == globals.end())
+    } else if (OwnerKind == "global" && Slot == "global") {
+      auto It = Globals.find(OwnerName);
+      if (It == Globals.end())
         continue;
-      module->Globals[it->second.getRawEncoding()].Attributes.push_back(
-          attributeId);
+      NewModule->Globals[It->second.getRawEncoding()].Attributes.push_back(
+          AttributeId);
     }
   }
 
-  return std::unique_ptr<Module>(std::move(module));
+  return std::unique_ptr<Module>(std::move(NewModule));
 }
 
 } // namespace pllvm::semir

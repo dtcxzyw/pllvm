@@ -11,8 +11,8 @@ namespace pllvm::meta {
 
 /// Boxes one meta value and returns an opaque handle. Handles stay valid for
 /// the lifetime of the compiler process.
-uint64_t boxValue(Value value);
-Value *getValue(uint64_t handle);
+uint64_t boxValue(Value Value);
+Value *getValue(uint64_t Handle);
 
 } // namespace pllvm::meta
 
@@ -20,35 +20,34 @@ Value *getValue(uint64_t handle);
 /// lists expose their data pointer and length/count as documented by T11a.
 extern "C" {
 
-uint64_t pllvm_meta_value_integer(uint64_t value);
-uint64_t pllvm_meta_value_float(double value);
-uint64_t pllvm_meta_value_string(const char *data, size_t length);
-uint64_t pllvm_meta_value_symbol(const char *data, size_t length);
-uint64_t pllvm_meta_value_list(const uint64_t *elements, size_t count);
-uint64_t pllvm_meta_value_aggregate(const uint64_t *elements, size_t count);
-uint64_t pllvm_meta_value_handle(uint64_t kind, uint64_t handle);
-uint64_t pllvm_meta_value_type(uint64_t type);
-uint64_t pllvm_meta_value_code(uint64_t fragment);
+uint64_t pllvmMetaValueInteger(uint64_t Value);
+uint64_t pllvmMetaValueFloat(double Value);
+uint64_t pllvmMetaValueString(const char *Data, size_t Length);
+uint64_t pllvmMetaValueSymbol(const char *Data, size_t Length);
+uint64_t pllvmMetaValueList(const uint64_t *Elements, size_t Count);
+uint64_t pllvmMetaValueAggregate(const uint64_t *Elements, size_t Count);
+uint64_t pllvmMetaValueHandle(uint64_t Kind, uint64_t Handle);
+uint64_t pllvmMetaValueType(uint64_t Type);
+uint64_t pllvmMetaValueCode(uint64_t Fragment);
 
-uint64_t pllvm_meta_value_kind(uint64_t value);
-uint64_t pllvm_meta_value_integer_data(uint64_t value);
-double pllvm_meta_value_float_data(uint64_t value);
-uint64_t pllvm_meta_value_text_data(uint64_t value);
-uint64_t pllvm_meta_value_text_length(uint64_t value);
-uint64_t pllvm_meta_value_element_count(uint64_t value);
-uint64_t pllvm_meta_value_element(uint64_t value, size_t index);
+uint64_t pllvmMetaValueKind(uint64_t Value);
+uint64_t pllvmMetaValueIntegerData(uint64_t Value);
+double pllvmMetaValueFloatData(uint64_t Value);
+uint64_t pllvmMetaValueTextData(uint64_t Value);
+uint64_t pllvmMetaValueTextLength(uint64_t Value);
+uint64_t pllvmMetaValueElementCount(uint64_t Value);
+uint64_t pllvmMetaValueElement(uint64_t Value, size_t Index);
 
-uint64_t pllvm_meta_quote_begin(uint64_t templateId);
-uint64_t pllvm_meta_quote_append(uint64_t quote, uint64_t kind,
-                                 const char *text, size_t length,
-                                 uint64_t line);
-uint64_t pllvm_meta_quote_splice(uint64_t quote, uint64_t value, uint64_t line);
-uint64_t pllvm_meta_quote_merge(uint64_t quote, uint64_t fragment);
-uint64_t pllvm_meta_quote_merge_values(uint64_t left, uint64_t right);
-uint64_t pllvm_meta_quote_finish(uint64_t quote);
-uint64_t pllvm_meta_quote_size(uint64_t quote);
-uint64_t pllvm_meta_quote_text(uint64_t quote, size_t index, char *buffer,
-                               size_t capacity);
+uint64_t pllvmMetaQuoteBegin(uint64_t TemplateId);
+uint64_t pllvmMetaQuoteAppend(uint64_t Quote, uint64_t Kind, const char *Text,
+                              size_t Length, uint64_t Line);
+uint64_t pllvmMetaQuoteSplice(uint64_t Quote, uint64_t Value, uint64_t Line);
+uint64_t pllvmMetaQuoteMerge(uint64_t Quote, uint64_t Fragment);
+uint64_t pllvmMetaQuoteMergeValues(uint64_t Left, uint64_t Right);
+uint64_t pllvmMetaQuoteFinish(uint64_t Quote);
+uint64_t pllvmMetaQuoteSize(uint64_t Quote);
+uint64_t pllvmMetaQuoteText(uint64_t Quote, size_t Index, char *Buffer,
+                            size_t Capacity);
 
 } // extern "C"
 

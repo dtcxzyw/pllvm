@@ -8,11 +8,11 @@ namespace pllvm::libc {
 
 /// Whether a module path names an area of the bundled declaration-only libc
 /// package.
-bool isLibcPackage(llvm::StringRef modulePath);
+bool isLibcPackage(llvm::StringRef ModulePath);
 
 /// Returns the pllvm source for a bundled libc area. The path must satisfy
 /// isLibcPackage.
-llvm::StringRef getLibcPackageSource(llvm::StringRef modulePath);
+llvm::StringRef getLibcPackageSource(llvm::StringRef ModulePath);
 
 } // namespace pllvm::libc
 

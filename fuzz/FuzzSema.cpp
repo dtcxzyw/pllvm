@@ -15,24 +15,24 @@
 
 using namespace pllvm;
 
-extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-  SourceManager source;
-  DiagnosticEngine diagnostics(source);
-  FileID file = source.addBuffer(
-      "fuzz.pll", llvm::StringRef(reinterpret_cast<const char *>(data), size));
-  std::string triple = llvm::sys::getDefaultTargetTriple();
-  Config config;
-  config.setTarget(triple);
-  TokenizedBuffer tokens = Lexer::tokenize(source, file, diagnostics);
-  tokens = pruneConditionalTokens(tokens, config, diagnostics);
-  ExpandedTokens expanded = expandHygienicMacros(tokens, diagnostics);
-  ParsedFile parsed = Parser::parseTokens(source, std::move(expanded.Tokens),
-                                          diagnostics, expanded.Insertions);
-  SemaOptions options;
-  options.TargetTriple = triple;
-  Sema sema(source, parsed, diagnostics, std::move(options));
-  auto result = sema.run();
-  if (!result)
-    llvm::consumeError(result.takeError());
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
+  SourceManager Source;
+  DiagnosticEngine Diagnostics(Source);
+  FileID File = Source.addBuffer(
+      "fuzz.pll", llvm::StringRef(reinterpret_cast<const char *>(Data), Size));
+  std::string Triple = llvm::sys::getDefaultTargetTriple();
+  Config Config;
+  Config.setTarget(Triple);
+  TokenizedBuffer Tokens = Lexer::tokenize(Source, File, Diagnostics);
+  Tokens = pruneConditionalTokens(Tokens, Config, Diagnostics);
+  ExpandedTokens Expanded = expandHygienicMacros(Tokens, Diagnostics);
+  ParsedFile Parsed = Parser::parseTokens(Source, std::move(Expanded.Tokens),
+                                          Diagnostics, Expanded.Insertions);
+  SemaOptions Options;
+  Options.TargetTriple = Triple;
+  Sema Sema(Source, Parsed, Diagnostics, std::move(Options));
+  auto Result = Sema.run();
+  if (!Result)
+    llvm::consumeError(Result.takeError());
   return 0;
 }

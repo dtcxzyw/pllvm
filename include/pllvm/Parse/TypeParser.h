@@ -21,28 +21,28 @@ public:
 
   /// Returns the type bound to a named type or an invalid id when the name is
   /// unknown. The host reports the diagnostic.
-  virtual semir::TypeId lookupNamedType(llvm::StringRef name,
-                                        TokenIndex location) = 0;
+  virtual semir::TypeId lookupNamedType(llvm::StringRef Name,
+                                        TokenIndex Location) = 0;
   /// Returns a template type binding or an invalid id.
-  virtual semir::TypeId lookupTypeBinding(llvm::StringRef name) = 0;
+  virtual semir::TypeId lookupTypeBinding(llvm::StringRef Name) = 0;
   /// Evaluates a meta integer used as an array or vector bound.
-  virtual bool lookupMetaInteger(llvm::StringRef name, uint64_t &value) = 0;
-  virtual void reportTypeError(DiagnosticID id, TokenIndex location,
-                               llvm::ArrayRef<std::string> args) = 0;
+  virtual bool lookupMetaInteger(llvm::StringRef Name, uint64_t &Value) = 0;
+  virtual void reportTypeError(DiagnosticID Id, TokenIndex Location,
+                               llvm::ArrayRef<std::string> Args) = 0;
 };
 
 /// Parses LLVM IR type syntax, including pointer address spaces, arrays,
 /// vectors, packed structs, function types, and target extension types.
 class TypeParser {
 public:
-  TypeParser(const TokenizedBuffer &tokens, semir::Module &module,
-             TypeParserHost &host)
-      : Tokens(tokens), Module(module), Host(host) {}
+  TypeParser(const TokenizedBuffer &Tokens, semir::Module &Module,
+             TypeParserHost &Host)
+      : Tokens(Tokens), Module(Module), Host(Host) {}
 
   /// Parses one type starting at `begin` and bounded by `end`. `next` receives
   /// the first token after the type.
-  semir::TypeId parse(TokenIndex begin, TokenIndex end, TokenIndex &next,
-                      unsigned depth = 0);
+  semir::TypeId parse(TokenIndex Begin, TokenIndex End, TokenIndex &Next,
+                      unsigned Depth = 0);
 
 private:
   const TokenizedBuffer &Tokens;
@@ -50,10 +50,10 @@ private:
   TypeParserHost &Host;
 };
 
-bool isIntegerTypeSpelling(llvm::StringRef spelling);
-bool isByteTypeSpelling(llvm::StringRef spelling);
-bool isFloatTypeSpelling(llvm::StringRef spelling);
-semir::FloatKind getFloatKindSpelling(llvm::StringRef spelling);
+bool isIntegerTypeSpelling(llvm::StringRef Spelling);
+bool isByteTypeSpelling(llvm::StringRef Spelling);
+bool isFloatTypeSpelling(llvm::StringRef Spelling);
+semir::FloatKind getFloatKindSpelling(llvm::StringRef Spelling);
 
 } // namespace pllvm
 

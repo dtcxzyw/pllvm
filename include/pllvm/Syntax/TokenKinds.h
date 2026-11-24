@@ -62,11 +62,11 @@ enum class TokenKind : uint8_t {
   Underscore,
 };
 
-llvm::StringRef getTokenKindName(TokenKind kind);
+llvm::StringRef getTokenKindName(TokenKind Kind);
 
-bool isNameToken(TokenKind kind);
-bool isLiteralToken(TokenKind kind);
-bool isPunctuationToken(TokenKind kind);
+bool isNameToken(TokenKind Kind);
+bool isLiteralToken(TokenKind Kind);
+bool isPunctuationToken(TokenKind Kind);
 
 } // namespace pllvm
 

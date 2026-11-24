@@ -6,68 +6,68 @@
 namespace pllvm {
 
 NodeId
-ParseTree::appendSubtree(const ParseTree &source, NodeId root,
-                         llvm::function_ref<TokenIndex(TokenIndex)> mapToken) {
-  if (!root.isValid() || root.getRawEncoding() >= source.Nodes.size())
+ParseTree::appendSubtree(const ParseTree &Source, NodeId Root,
+                         llvm::function_ref<TokenIndex(TokenIndex)> MapToken) {
+  if (!Root.isValid() || Root.getRawEncoding() >= Source.Nodes.size())
     return NodeId();
-  uint32_t end = root.getRawEncoding();
-  uint32_t start = end - source.Nodes[end].SubtreeSize + 1;
-  uint32_t newRoot = static_cast<uint32_t>(Nodes.size()) + (end - start);
-  for (uint32_t index = start; index <= end; ++index) {
-    Node node = source.Nodes[index];
-    node.Token = mapToken(node.Token);
-    node.EndToken = mapToken(node.EndToken);
-    Nodes.push_back(node);
+  uint32_t End = Root.getRawEncoding();
+  uint32_t Start = End - Source.Nodes[End].SubtreeSize + 1;
+  uint32_t NewRoot = static_cast<uint32_t>(Nodes.size()) + (End - Start);
+  for (uint32_t Index = Start; Index <= End; ++Index) {
+    Node Node = Source.Nodes[Index];
+    Node.Token = MapToken(Node.Token);
+    Node.EndToken = MapToken(Node.EndToken);
+    Nodes.push_back(Node);
   }
-  return NodeId(newRoot);
+  return NodeId(NewRoot);
 }
 
-NodeId ParseTree::addNode(NodeKind kind, TokenIndex token, TokenIndex endToken,
-                          uint32_t firstChild) {
-  uint32_t index = static_cast<uint32_t>(Nodes.size());
-  uint32_t subtreeSize = index - firstChild + 1;
-  Nodes.push_back(Node{kind, 0, token, endToken, subtreeSize});
-  return NodeId(index);
+NodeId ParseTree::addNode(NodeKind Kind, TokenIndex Token, TokenIndex EndToken,
+                          uint32_t FirstChild) {
+  uint32_t Index = static_cast<uint32_t>(Nodes.size());
+  uint32_t SubtreeSize = Index - FirstChild + 1;
+  Nodes.push_back(Node{Kind, 0, Token, EndToken, SubtreeSize});
+  return NodeId(Index);
 }
 
-NodeId ParseTree::addTokenNode(NodeKind kind, TokenIndex token) {
-  return addNode(kind, token, token, static_cast<uint32_t>(Nodes.size()));
+NodeId ParseTree::addTokenNode(NodeKind Kind, TokenIndex Token) {
+  return addNode(Kind, Token, Token, static_cast<uint32_t>(Nodes.size()));
 }
 
-ChildRange ParseTree::children(NodeId id) const {
-  ChildRange range;
-  uint32_t parent = id.getRawEncoding();
-  uint32_t parentStart = parent - Nodes[parent].SubtreeSize + 1;
-  uint32_t cursor = parent;
-  while (cursor > parentStart) {
-    uint32_t child = cursor - 1;
-    range.Children.push_back(NodeId(child));
-    cursor = child - Nodes[child].SubtreeSize + 1;
+ChildRange ParseTree::children(NodeId Id) const {
+  ChildRange Range;
+  uint32_t Parent = Id.getRawEncoding();
+  uint32_t ParentStart = Parent - Nodes[Parent].SubtreeSize + 1;
+  uint32_t Cursor = Parent;
+  while (Cursor > ParentStart) {
+    uint32_t Child = Cursor - 1;
+    Range.Children.push_back(NodeId(Child));
+    Cursor = Child - Nodes[Child].SubtreeSize + 1;
   }
-  std::reverse(range.Children.begin(), range.Children.end());
-  return range;
+  std::reverse(Range.Children.begin(), Range.Children.end());
+  return Range;
 }
 
-uint32_t ParseTree::getChildCount(NodeId id) const {
-  return static_cast<uint32_t>(children(id).size());
+uint32_t ParseTree::getChildCount(NodeId Id) const {
+  return static_cast<uint32_t>(children(Id).size());
 }
 
-std::pair<TokenIndex, TokenIndex> ParseTree::getTokenRange(NodeId id) const {
-  const Node &node = getNode(id);
-  return {node.Token, node.EndToken};
+std::pair<TokenIndex, TokenIndex> ParseTree::getTokenRange(NodeId Id) const {
+  const Node &Node = getNode(Id);
+  return {Node.Token, Node.EndToken};
 }
 
-SourceRange ParseTree::getSourceRange(const TokenizedBuffer &tokens,
-                                      NodeId id) const {
-  auto range = getTokenRange(id);
-  if (range.first == range.second)
-    return tokens.getRange(range.first);
-  return tokens.getRange(range.first, range.second);
+SourceRange ParseTree::getSourceRange(const TokenizedBuffer &Tokens,
+                                      NodeId Id) const {
+  auto Range = getTokenRange(Id);
+  if (Range.first == Range.second)
+    return Tokens.getRange(Range.first);
+  return Tokens.getRange(Range.first, Range.second);
 }
 
-SourceLocation ParseTree::getLocation(const TokenizedBuffer &tokens,
-                                      NodeId id) const {
-  return tokens.getLocation(getNode(id).Token);
+SourceLocation ParseTree::getLocation(const TokenizedBuffer &Tokens,
+                                      NodeId Id) const {
+  return Tokens.getLocation(getNode(Id).Token);
 }
 
 namespace {
@@ -124,10 +124,10 @@ const NodeKindName NodeKindNames[] = {
 
 } // namespace
 
-llvm::StringRef getNodeKindName(NodeKind kind) {
-  for (const auto &entry : NodeKindNames) {
-    if (entry.Kind == kind)
-      return entry.Name;
+llvm::StringRef getNodeKindName(NodeKind Kind) {
+  for (const auto &Entry : NodeKindNames) {
+    if (Entry.Kind == Kind)
+      return Entry.Name;
   }
   return "Unknown";
 }

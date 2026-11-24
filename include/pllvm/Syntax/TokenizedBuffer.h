@@ -16,19 +16,19 @@ namespace pllvm {
 class TokenIndex {
 public:
   constexpr TokenIndex() = default;
-  explicit constexpr TokenIndex(uint32_t index) : Index(index) {}
+  explicit constexpr TokenIndex(uint32_t Index) : Index(Index) {}
 
   uint32_t getRawEncoding() const { return Index; }
   bool isValid() const { return Index != InvalidIndex; }
 
-  friend bool operator==(TokenIndex lhs, TokenIndex rhs) {
-    return lhs.Index == rhs.Index;
+  friend bool operator==(TokenIndex Lhs, TokenIndex Rhs) {
+    return Lhs.Index == Rhs.Index;
   }
-  friend bool operator!=(TokenIndex lhs, TokenIndex rhs) {
-    return !(lhs == rhs);
+  friend bool operator!=(TokenIndex Lhs, TokenIndex Rhs) {
+    return !(Lhs == Rhs);
   }
-  friend bool operator<(TokenIndex lhs, TokenIndex rhs) {
-    return lhs.Index < rhs.Index;
+  friend bool operator<(TokenIndex Lhs, TokenIndex Rhs) {
+    return Lhs.Index < Rhs.Index;
   }
 
   static constexpr uint32_t InvalidIndex = ~0u;
@@ -43,39 +43,39 @@ struct Token {
   uint32_t Offset = 0;
   uint32_t Length = 0;
 
-  bool is(TokenKind kind) const { return Kind == kind; }
+  bool is(TokenKind OtherKind) const { return Kind == OtherKind; }
 };
 
 /// A dense token array for one source buffer. Comments and whitespace are not
 /// tokens.
 class TokenizedBuffer {
 public:
-  TokenizedBuffer(SourceManager &sourceManager, FileID file,
-                  llvm::SmallVector<Token, 0> tokens)
-      : SourceManagerRef(&sourceManager), File(file),
-        Tokens(std::move(tokens)) {}
-  TokenizedBuffer(SourceManager &sourceManager, FileID file,
-                  llvm::SmallVector<Token, 0> tokens,
-                  llvm::DenseMap<uint32_t, std::string> syntheticSpellings)
-      : SourceManagerRef(&sourceManager), File(file), Tokens(std::move(tokens)),
-        SyntheticSpellings(std::move(syntheticSpellings)) {}
-  TokenizedBuffer(SourceManager &sourceManager, FileID file,
-                  llvm::SmallVector<Token, 0> tokens,
-                  llvm::DenseMap<uint32_t, std::string> syntheticSpellings,
-                  llvm::DenseMap<uint32_t, uint32_t> syntheticLines)
-      : TokenizedBuffer(sourceManager, file, std::move(tokens),
-                        std::move(syntheticSpellings),
-                        std::move(syntheticLines),
+  TokenizedBuffer(SourceManager &SourceManager, FileID File,
+                  llvm::SmallVector<Token, 0> Tokens)
+      : SourceManagerRef(&SourceManager), File(File),
+        Tokens(std::move(Tokens)) {}
+  TokenizedBuffer(SourceManager &SourceManager, FileID File,
+                  llvm::SmallVector<Token, 0> Tokens,
+                  llvm::DenseMap<uint32_t, std::string> SyntheticSpellings)
+      : SourceManagerRef(&SourceManager), File(File), Tokens(std::move(Tokens)),
+        SyntheticSpellings(std::move(SyntheticSpellings)) {}
+  TokenizedBuffer(SourceManager &SourceManager, FileID File,
+                  llvm::SmallVector<Token, 0> Tokens,
+                  llvm::DenseMap<uint32_t, std::string> SyntheticSpellings,
+                  llvm::DenseMap<uint32_t, uint32_t> SyntheticLines)
+      : TokenizedBuffer(SourceManager, File, std::move(Tokens),
+                        std::move(SyntheticSpellings),
+                        std::move(SyntheticLines),
                         llvm::DenseMap<uint32_t, SourceLocation>()) {}
-  TokenizedBuffer(SourceManager &sourceManager, FileID file,
-                  llvm::SmallVector<Token, 0> tokens,
-                  llvm::DenseMap<uint32_t, std::string> syntheticSpellings,
-                  llvm::DenseMap<uint32_t, uint32_t> syntheticLines,
-                  llvm::DenseMap<uint32_t, SourceLocation> syntheticLocations)
-      : SourceManagerRef(&sourceManager), File(file), Tokens(std::move(tokens)),
-        SyntheticSpellings(std::move(syntheticSpellings)),
-        SyntheticLines(std::move(syntheticLines)),
-        SyntheticLocations(std::move(syntheticLocations)) {}
+  TokenizedBuffer(SourceManager &SourceManager, FileID File,
+                  llvm::SmallVector<Token, 0> Tokens,
+                  llvm::DenseMap<uint32_t, std::string> SyntheticSpellings,
+                  llvm::DenseMap<uint32_t, uint32_t> SyntheticLines,
+                  llvm::DenseMap<uint32_t, SourceLocation> SyntheticLocations)
+      : SourceManagerRef(&SourceManager), File(File), Tokens(std::move(Tokens)),
+        SyntheticSpellings(std::move(SyntheticSpellings)),
+        SyntheticLines(std::move(SyntheticLines)),
+        SyntheticLocations(std::move(SyntheticLocations)) {}
 
   FileID getFileID() const { return File; }
   const SourceManager &getSourceManager() const { return *SourceManagerRef; }
@@ -83,55 +83,55 @@ public:
   size_t size() const { return Tokens.size(); }
   bool empty() const { return Tokens.empty(); }
 
-  const Token &getToken(TokenIndex index) const {
-    return Tokens[index.getRawEncoding()];
+  const Token &getToken(TokenIndex Index) const {
+    return Tokens[Index.getRawEncoding()];
   }
-  llvm::StringRef getSpelling(TokenIndex index) const {
-    auto it = SyntheticSpellings.find(index.getRawEncoding());
-    if (it != SyntheticSpellings.end())
-      return it->second;
-    const Token &token = getToken(index);
-    return SourceManagerRef->getBuffer(File).substr(token.Offset, token.Length);
+  llvm::StringRef getSpelling(TokenIndex Index) const {
+    auto It = SyntheticSpellings.find(Index.getRawEncoding());
+    if (It != SyntheticSpellings.end())
+      return It->second;
+    const Token &Token = getToken(Index);
+    return SourceManagerRef->getBuffer(File).substr(Token.Offset, Token.Length);
   }
-  llvm::StringRef getSpelling(const Token &token) const {
-    return SourceManagerRef->getBuffer(File).substr(token.Offset, token.Length);
+  llvm::StringRef getSpelling(const Token &Token) const {
+    return SourceManagerRef->getBuffer(File).substr(Token.Offset, Token.Length);
   }
-  bool hasSyntheticSpelling(TokenIndex index) const {
-    return SyntheticSpellings.contains(index.getRawEncoding());
+  bool hasSyntheticSpelling(TokenIndex Index) const {
+    return SyntheticSpellings.contains(Index.getRawEncoding());
   }
-  uint32_t getLine(TokenIndex index) const {
-    auto it = SyntheticLines.find(index.getRawEncoding());
-    if (it != SyntheticLines.end())
-      return it->second;
+  uint32_t getLine(TokenIndex Index) const {
+    auto It = SyntheticLines.find(Index.getRawEncoding());
+    if (It != SyntheticLines.end())
+      return It->second;
     return SourceManagerRef
         ->getLineCol(
-            SourceManagerRef->getLocation(File, getToken(index).Offset))
-        .line;
+            SourceManagerRef->getLocation(File, getToken(Index).Offset))
+        .Line;
   }
-  SourceLocation getLocation(TokenIndex index) const {
-    auto it = SyntheticLocations.find(index.getRawEncoding());
-    if (it != SyntheticLocations.end())
-      return it->second;
-    return SourceManagerRef->getLocation(File, getToken(index).Offset);
+  SourceLocation getLocation(TokenIndex Index) const {
+    auto It = SyntheticLocations.find(Index.getRawEncoding());
+    if (It != SyntheticLocations.end())
+      return It->second;
+    return SourceManagerRef->getLocation(File, getToken(Index).Offset);
   }
-  bool hasSyntheticLocation(TokenIndex index) const {
-    return SyntheticLocations.contains(index.getRawEncoding());
+  bool hasSyntheticLocation(TokenIndex Index) const {
+    return SyntheticLocations.contains(Index.getRawEncoding());
   }
-  SourceRange getRange(TokenIndex index) const {
-    auto it = SyntheticLocations.find(index.getRawEncoding());
-    const Token &token = getToken(index);
-    SourceLocation location =
-        it != SyntheticLocations.end()
-            ? it->second
-            : SourceManagerRef->getLocation(File, token.Offset);
-    return SourceManagerRef->getRange(location.getFile(), location.getOffset(),
-                                      location.getOffset() + token.Length);
+  SourceRange getRange(TokenIndex Index) const {
+    auto It = SyntheticLocations.find(Index.getRawEncoding());
+    const Token &Token = getToken(Index);
+    SourceLocation Location =
+        It != SyntheticLocations.end()
+            ? It->second
+            : SourceManagerRef->getLocation(File, Token.Offset);
+    return SourceManagerRef->getRange(Location.getFile(), Location.getOffset(),
+                                      Location.getOffset() + Token.Length);
   }
-  SourceRange getRange(TokenIndex begin, TokenIndex end) const {
-    const Token &first = getToken(begin);
-    const Token &last = getToken(end);
-    return SourceManagerRef->getRange(File, first.Offset,
-                                      last.Offset + last.Length);
+  SourceRange getRange(TokenIndex Begin, TokenIndex End) const {
+    const Token &First = getToken(Begin);
+    const Token &Last = getToken(End);
+    return SourceManagerRef->getRange(File, First.Offset,
+                                      Last.Offset + Last.Length);
   }
 
   TokenIndex getEofIndex() const {

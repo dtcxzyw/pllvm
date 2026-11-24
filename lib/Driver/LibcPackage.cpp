@@ -174,25 +174,25 @@ declare i32 @nanosleep(ptr, ptr)
 
 } // namespace
 
-bool isLibcPackage(llvm::StringRef modulePath) {
-  return modulePath.starts_with("pllvm.libc.");
+bool isLibcPackage(llvm::StringRef ModulePath) {
+  return ModulePath.starts_with("pllvm.libc.");
 }
 
-llvm::StringRef getLibcPackageSource(llvm::StringRef modulePath) {
-  llvm::StringRef area = modulePath.rsplit('.').second;
-  if (area == "string")
+llvm::StringRef getLibcPackageSource(llvm::StringRef ModulePath) {
+  llvm::StringRef Area = ModulePath.rsplit('.').second;
+  if (Area == "string")
     return StringSource;
-  if (area == "stdlib")
+  if (Area == "stdlib")
     return StdlibSource;
-  if (area == "stdio")
+  if (Area == "stdio")
     return StdioSource;
-  if (area == "math")
+  if (Area == "math")
     return MathSource;
-  if (area == "time")
+  if (Area == "time")
     return TimeSource;
-  if (area == "errno")
+  if (Area == "errno")
     return ErrnoSource;
-  if (area == "posix")
+  if (Area == "posix")
     return PosixSource;
   return {};
 }

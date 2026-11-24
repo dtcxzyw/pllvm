@@ -42,21 +42,21 @@ std::string_view channelName() {
 
 unsigned releaseLine() { return PLLVM_RELEASE_LINE; }
 
-const DialectFeature *findDialectFeature(llvm::StringRef name) {
-  for (const DialectFeature &feature : DialectFeatures)
-    if (feature.Name == name)
-      return &feature;
+const DialectFeature *findDialectFeature(llvm::StringRef Name) {
+  for (const DialectFeature &Feature : DialectFeatures)
+    if (Feature.Name == Name)
+      return &Feature;
   return nullptr;
 }
 
-bool dialectFeatureAvailable(llvm::StringRef name, unsigned linkedMajor,
-                             Channel linkedChannel) {
-  const DialectFeature *feature = findDialectFeature(name);
-  if (!feature)
+bool dialectFeatureAvailable(llvm::StringRef Name, unsigned LinkedMajor,
+                             Channel LinkedChannel) {
+  const DialectFeature *Feature = findDialectFeature(Name);
+  if (!Feature)
     return true;
-  if (linkedMajor < feature->RequiredMajor)
+  if (LinkedMajor < Feature->RequiredMajor)
     return false;
-  if (linkedChannel == Channel::Release && feature->NightlyOnly)
+  if (LinkedChannel == Channel::Release && Feature->NightlyOnly)
     return false;
   return true;
 }

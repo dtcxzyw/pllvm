@@ -17,12 +17,12 @@ enum class ConstantNodeKind : uint16_t {
 
 /// Parses a constant into ParseTree nodes. Aggregate and expression values get
 /// nested Type and Constant children; leaves carry their token range only.
-NodeId parseConstantNode(ParseTree &tree, const TokenizedBuffer &tokens,
-                         TokenIndex begin, TokenIndex end, TokenIndex &next);
+NodeId parseConstantNode(ParseTree &Tree, const TokenizedBuffer &Tokens,
+                         TokenIndex Begin, TokenIndex End, TokenIndex &Next);
 
 /// Parses a value operand: a local/global/meta name or a constant expression.
-NodeId parseValueNode(ParseTree &tree, const TokenizedBuffer &tokens,
-                      TokenIndex begin, TokenIndex end, TokenIndex &next);
+NodeId parseValueNode(ParseTree &Tree, const TokenizedBuffer &Tokens,
+                      TokenIndex Begin, TokenIndex End, TokenIndex &Next);
 
 } // namespace pllvm
 

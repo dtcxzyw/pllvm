@@ -13,152 +13,149 @@ namespace pllvm {
 
 SourceManager::SourceManager() = default;
 
-FileID SourceManager::addBuffer(llvm::StringRef name,
-                                llvm::StringRef contents) {
-  auto buffer = std::make_unique<Buffer>();
-  buffer->Name = name.str();
-  buffer->Data.append(contents.begin(), contents.end());
-  buffer->LineStarts.push_back(0);
-  for (uint32_t i = 0, e = buffer->Data.size(); i != e; ++i) {
-    if (buffer->Data[i] == '\n')
-      buffer->LineStarts.push_back(i + 1);
+FileID SourceManager::addBuffer(llvm::StringRef Name,
+                                llvm::StringRef Contents) {
+  auto NewBuffer = std::make_unique<Buffer>();
+  NewBuffer->Name = Name.str();
+  NewBuffer->Data.append(Contents.begin(), Contents.end());
+  NewBuffer->LineStarts.push_back(0);
+  for (uint32_t I = 0, E = NewBuffer->Data.size(); I != E; ++I) {
+    if (NewBuffer->Data[I] == '\n')
+      NewBuffer->LineStarts.push_back(I + 1);
   }
-  Buffers.push_back(std::move(buffer));
+  Buffers.push_back(std::move(NewBuffer));
   return FileID(static_cast<uint32_t>(Buffers.size() - 1));
 }
 
-llvm::Expected<FileID> SourceManager::addFile(llvm::StringRef path) {
-  auto bufferOrErr = llvm::MemoryBuffer::getFile(path);
-  if (!bufferOrErr) {
-    return llvm::createStringError(bufferOrErr.getError(),
+llvm::Expected<FileID> SourceManager::addFile(llvm::StringRef Path) {
+  auto BufferOrErr = llvm::MemoryBuffer::getFile(Path);
+  if (!BufferOrErr) {
+    return llvm::createStringError(BufferOrErr.getError(),
                                    "cannot read source file '%s'",
-                                   path.str().c_str());
+                                   Path.str().c_str());
   }
-  const llvm::MemoryBuffer &buffer = **bufferOrErr;
-  return addBuffer(path, buffer.getBuffer());
+  const llvm::MemoryBuffer &Buffer = **BufferOrErr;
+  return addBuffer(Path, Buffer.getBuffer());
 }
 
-bool SourceManager::hasBuffer(FileID file) const {
-  return file.isValid() && file.getRawEncoding() < Buffers.size();
+bool SourceManager::hasBuffer(FileID File) const {
+  return File.isValid() && File.getRawEncoding() < Buffers.size();
 }
 
-llvm::StringRef SourceManager::getBuffer(FileID file) const {
-  if (!hasBuffer(file))
+llvm::StringRef SourceManager::getBuffer(FileID File) const {
+  if (!hasBuffer(File))
     return {};
-  const Buffer &buffer = *Buffers[file.getRawEncoding()];
-  return llvm::StringRef(buffer.Data.data(), buffer.Data.size());
+  const Buffer &Buffer = *Buffers[File.getRawEncoding()];
+  return llvm::StringRef(Buffer.Data.data(), Buffer.Data.size());
 }
 
-llvm::StringRef SourceManager::getBufferName(FileID file) const {
-  if (!hasBuffer(file))
+llvm::StringRef SourceManager::getBufferName(FileID File) const {
+  if (!hasBuffer(File))
     return {};
-  return Buffers[file.getRawEncoding()]->Name;
+  return Buffers[File.getRawEncoding()]->Name;
 }
 
-std::string SourceManager::remapPath(llvm::StringRef path) const {
-  const std::pair<std::string, std::string> *best = nullptr;
-  for (const auto &remap : PathRemaps) {
-    if (path.starts_with(remap.first) &&
-        (!best || remap.first.size() > best->first.size()))
-      best = &remap;
+std::string SourceManager::remapPath(llvm::StringRef Path) const {
+  const std::pair<std::string, std::string> *Best = nullptr;
+  for (const auto &Remap : PathRemaps) {
+    if (Path.starts_with(Remap.first) &&
+        (!Best || Remap.first.size() > Best->first.size()))
+      Best = &Remap;
   }
-  if (!best)
-    return path.str();
-  llvm::SmallString<128> result(best->second);
-  llvm::sys::path::append(result, path.drop_front(best->first.size()));
-  return std::string(result.str());
+  if (!Best)
+    return Path.str();
+  llvm::SmallString<128> Result(Best->second);
+  llvm::sys::path::append(Result, Path.drop_front(Best->first.size()));
+  return std::string(Result.str());
 }
 
-std::string SourceManager::getDisplayName(FileID file) const {
-  if (!hasBuffer(file))
+std::string SourceManager::getDisplayName(FileID File) const {
+  if (!hasBuffer(File))
     return {};
-  return remapPath(getBufferName(file));
+  return remapPath(getBufferName(File));
 }
 
-SourceLocation SourceManager::getLocation(FileID file, uint32_t offset) const {
-  return SourceLocation(file, offset);
+SourceLocation SourceManager::getLocation(FileID File, uint32_t Offset) const {
+  return SourceLocation(File, Offset);
 }
 
-SourceRange SourceManager::getRange(FileID file, uint32_t begin,
-                                    uint32_t end) const {
-  return SourceRange(getLocation(file, begin), getLocation(file, end));
+SourceRange SourceManager::getRange(FileID File, uint32_t Begin,
+                                    uint32_t End) const {
+  return SourceRange(getLocation(File, Begin), getLocation(File, End));
 }
 
-LineCol SourceManager::getLineCol(SourceLocation location) const {
-  if (!hasBuffer(location.getFile()))
+LineCol SourceManager::getLineCol(SourceLocation Location) const {
+  if (!hasBuffer(Location.getFile()))
     return {};
-  const Buffer &buffer = *Buffers[location.getFile().getRawEncoding()];
-  uint32_t offset =
-      std::min<uint32_t>(location.getOffset(), buffer.Data.size());
-  auto it = std::upper_bound(buffer.LineStarts.begin(), buffer.LineStarts.end(),
-                             offset);
-  uint32_t lineIndex =
-      static_cast<uint32_t>(it - buffer.LineStarts.begin()) - 1;
-  return {lineIndex + 1, offset - buffer.LineStarts[lineIndex] + 1};
+  const Buffer &Buffer = *Buffers[Location.getFile().getRawEncoding()];
+  uint32_t Offset =
+      std::min<uint32_t>(Location.getOffset(), Buffer.Data.size());
+  const auto *It = llvm::upper_bound(Buffer.LineStarts, Offset);
+  uint32_t LineIndex =
+      static_cast<uint32_t>(It - Buffer.LineStarts.begin()) - 1;
+  return {LineIndex + 1, Offset - Buffer.LineStarts[LineIndex] + 1};
 }
 
-SourceLocation SourceManager::getLineStart(SourceLocation location) const {
-  if (!hasBuffer(location.getFile()))
+SourceLocation SourceManager::getLineStart(SourceLocation Location) const {
+  if (!hasBuffer(Location.getFile()))
     return {};
-  const Buffer &buffer = *Buffers[location.getFile().getRawEncoding()];
-  uint32_t offset =
-      std::min<uint32_t>(location.getOffset(), buffer.Data.size());
-  auto it = std::upper_bound(buffer.LineStarts.begin(), buffer.LineStarts.end(),
-                             offset);
-  uint32_t lineIndex =
-      static_cast<uint32_t>(it - buffer.LineStarts.begin()) - 1;
-  return SourceLocation(location.getFile(), buffer.LineStarts[lineIndex]);
+  const Buffer &Buffer = *Buffers[Location.getFile().getRawEncoding()];
+  uint32_t Offset =
+      std::min<uint32_t>(Location.getOffset(), Buffer.Data.size());
+  const auto *It = llvm::upper_bound(Buffer.LineStarts, Offset);
+  uint32_t LineIndex =
+      static_cast<uint32_t>(It - Buffer.LineStarts.begin()) - 1;
+  return SourceLocation(Location.getFile(), Buffer.LineStarts[LineIndex]);
 }
 
-llvm::StringRef SourceManager::getLine(SourceLocation location) const {
-  if (!hasBuffer(location.getFile()))
+llvm::StringRef SourceManager::getLine(SourceLocation Location) const {
+  if (!hasBuffer(Location.getFile()))
     return {};
-  const Buffer &buffer = *Buffers[location.getFile().getRawEncoding()];
-  uint32_t offset =
-      std::min<uint32_t>(location.getOffset(), buffer.Data.size());
-  auto it = std::upper_bound(buffer.LineStarts.begin(), buffer.LineStarts.end(),
-                             offset);
-  uint32_t lineIndex =
-      static_cast<uint32_t>(it - buffer.LineStarts.begin()) - 1;
-  uint32_t begin = buffer.LineStarts[lineIndex];
-  uint32_t end = lineIndex + 1 < buffer.LineStarts.size()
-                     ? buffer.LineStarts[lineIndex + 1]
-                     : buffer.Data.size();
-  while (end > begin &&
-         (buffer.Data[end - 1] == '\n' || buffer.Data[end - 1] == '\r'))
-    --end;
-  return llvm::StringRef(buffer.Data.data() + begin, end - begin);
+  const Buffer &Buffer = *Buffers[Location.getFile().getRawEncoding()];
+  uint32_t Offset =
+      std::min<uint32_t>(Location.getOffset(), Buffer.Data.size());
+  const auto *It = llvm::upper_bound(Buffer.LineStarts, Offset);
+  uint32_t LineIndex =
+      static_cast<uint32_t>(It - Buffer.LineStarts.begin()) - 1;
+  uint32_t Begin = Buffer.LineStarts[LineIndex];
+  uint32_t End = LineIndex + 1 < Buffer.LineStarts.size()
+                     ? Buffer.LineStarts[LineIndex + 1]
+                     : Buffer.Data.size();
+  while (End > Begin &&
+         (Buffer.Data[End - 1] == '\n' || Buffer.Data[End - 1] == '\r'))
+    --End;
+  return llvm::StringRef(Buffer.Data.data() + Begin, End - Begin);
 }
 
-void SourceManager::addSearchPath(llvm::StringRef path) {
-  if (!path.empty())
-    SearchPaths.push_back(path.str());
+void SourceManager::addSearchPath(llvm::StringRef Path) {
+  if (!Path.empty())
+    SearchPaths.push_back(Path.str());
 }
 
-llvm::Expected<FileID> SourceManager::findFile(llvm::StringRef name) {
-  if (llvm::sys::path::is_absolute(name)) {
-    if (llvm::sys::fs::exists(name))
-      return addFile(name);
+llvm::Expected<FileID> SourceManager::findFile(llvm::StringRef Name) {
+  if (llvm::sys::path::is_absolute(Name)) {
+    if (llvm::sys::fs::exists(Name))
+      return addFile(Name);
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "file not found: '%s'", name.str().c_str());
+                                   "file not found: '%s'", Name.str().c_str());
   }
 
-  llvm::SmallString<128> candidate;
-  if (llvm::sys::fs::exists(name))
-    return addFile(name);
+  llvm::SmallString<128> Candidate;
+  if (llvm::sys::fs::exists(Name))
+    return addFile(Name);
 
-  for (const std::string &dir : SearchPaths) {
-    candidate = dir;
-    llvm::sys::path::append(candidate, name);
-    if (llvm::sys::fs::exists(candidate))
-      return addFile(candidate);
+  for (const std::string &Dir : SearchPaths) {
+    Candidate = Dir;
+    llvm::sys::path::append(Candidate, Name);
+    if (llvm::sys::fs::exists(Candidate))
+      return addFile(Candidate);
   }
   return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                 "file not found: '%s'", name.str().c_str());
+                                 "file not found: '%s'", Name.str().c_str());
 }
 
-void SourceManager::addPathRemap(llvm::StringRef from, llvm::StringRef to) {
-  PathRemaps.emplace_back(from.str(), to.str());
+void SourceManager::addPathRemap(llvm::StringRef From, llvm::StringRef To) {
+  PathRemaps.emplace_back(From.str(), To.str());
 }
 
 } // namespace pllvm

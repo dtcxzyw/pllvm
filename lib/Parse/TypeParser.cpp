@@ -9,10 +9,10 @@ namespace pllvm {
 
 namespace {
 
-class Cursor {
+class TokenCursor {
 public:
-  Cursor(const TokenizedBuffer &tokens, TokenIndex begin, TokenIndex end)
-      : Tokens(&tokens), Current(begin), End(end) {}
+  TokenCursor(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End)
+      : Tokens(&Tokens), Current(Begin), End(End) {}
 
   bool atEnd() const {
     return Current.getRawEncoding() > End.getRawEncoding() ||
@@ -20,38 +20,38 @@ public:
   }
   TokenIndex getIndex() const { return Current; }
   TokenIndex getEnd() const { return End; }
-  const Token &peek(size_t offset = 0) const {
-    uint32_t index = Current.getRawEncoding() + static_cast<uint32_t>(offset);
-    if (index > End.getRawEncoding())
-      index = End.getRawEncoding();
-    return Tokens->getToken(TokenIndex(index));
+  const Token &peek(size_t Offset = 0) const {
+    uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
+    if (Index > End.getRawEncoding())
+      Index = End.getRawEncoding();
+    return Tokens->getToken(TokenIndex(Index));
   }
-  llvm::StringRef spelling(size_t offset = 0) const {
-    uint32_t index = Current.getRawEncoding() + static_cast<uint32_t>(offset);
-    if (index > End.getRawEncoding())
-      index = End.getRawEncoding();
-    return Tokens->getSpelling(TokenIndex(index));
+  llvm::StringRef spelling(size_t Offset = 0) const {
+    uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
+    if (Index > End.getRawEncoding())
+      Index = End.getRawEncoding();
+    return Tokens->getSpelling(TokenIndex(Index));
   }
-  bool at(TokenKind kind) const { return peek().Kind == kind; }
-  bool atKeyword(llvm::StringRef text) const {
-    return peek().Kind == TokenKind::Identifier && spelling() == text;
+  bool at(TokenKind Kind) const { return peek().Kind == Kind; }
+  bool atKeyword(llvm::StringRef Text) const {
+    return peek().Kind == TokenKind::Identifier && spelling() == Text;
   }
   void advance() {
     if (!atEnd())
       Current = TokenIndex(Current.getRawEncoding() + 1);
   }
-  void advance(size_t count) {
-    for (size_t i = 0; i != count; ++i)
+  void advance(size_t Count) {
+    for (size_t I = 0; I != Count; ++I)
       advance();
   }
-  bool consume(TokenKind kind) {
-    if (!at(kind))
+  bool consume(TokenKind Kind) {
+    if (!at(Kind))
       return false;
     advance();
     return true;
   }
-  bool consumeKeyword(llvm::StringRef text) {
-    if (!atKeyword(text))
+  bool consumeKeyword(llvm::StringRef Text) {
+    if (!atKeyword(Text))
       return false;
     advance();
     return true;
@@ -63,60 +63,58 @@ private:
   TokenIndex End;
 };
 
-std::string parseString(Cursor &cursor) {
-  if (!cursor.at(TokenKind::String))
-    return {};
-  llvm::StringRef spelling = cursor.spelling();
-  cursor.advance();
-  if (spelling.size() >= 2 && spelling.front() == '"' && spelling.back() == '"')
-    return spelling.slice(1, spelling.size() - 1).str();
-  return spelling.str();
-}
-
 } // namespace
 
-bool isIntegerTypeSpelling(llvm::StringRef spelling) {
-  if (!spelling.starts_with("i") || spelling.size() < 2)
-    return false;
-  uint64_t bits = 0;
-  return !spelling.drop_front().getAsInteger(10, bits) && bits != 0;
+static std::string parseString(TokenCursor &Cursor) {
+  if (!Cursor.at(TokenKind::String))
+    return {};
+  llvm::StringRef Spelling = Cursor.spelling();
+  Cursor.advance();
+  if (Spelling.size() >= 2 && Spelling.front() == '"' && Spelling.back() == '"')
+    return Spelling.slice(1, Spelling.size() - 1).str();
+  return Spelling.str();
 }
 
-bool isByteTypeSpelling(llvm::StringRef spelling) {
-  if (!spelling.starts_with("b") || spelling.size() < 2)
+bool isIntegerTypeSpelling(llvm::StringRef Spelling) {
+  if (!Spelling.starts_with("i") || Spelling.size() < 2)
     return false;
-  uint64_t bits = 0;
-  return !spelling.drop_front().getAsInteger(10, bits) && bits != 0;
+  uint64_t Bits = 0;
+  return !Spelling.drop_front().getAsInteger(10, Bits) && Bits != 0;
 }
 
-bool isFloatTypeSpelling(llvm::StringRef spelling) {
-  return llvm::StringSwitch<bool>(spelling)
+bool isByteTypeSpelling(llvm::StringRef Spelling) {
+  if (!Spelling.starts_with("b") || Spelling.size() < 2)
+    return false;
+  uint64_t Bits = 0;
+  return !Spelling.drop_front().getAsInteger(10, Bits) && Bits != 0;
+}
+
+bool isFloatTypeSpelling(llvm::StringRef Spelling) {
+  return llvm::StringSwitch<bool>(Spelling)
       .Cases({"half", "bfloat", "float", "double", "x86_fp80", "fp128",
               "ppc_fp128"},
              true)
       .Default(false);
 }
 
-semir::FloatKind getFloatKindSpelling(llvm::StringRef name) {
-  if (name == "half")
+semir::FloatKind getFloatKindSpelling(llvm::StringRef Name) {
+  if (Name == "half")
     return semir::FloatKind::Half;
-  if (name == "bfloat")
+  if (Name == "bfloat")
     return semir::FloatKind::BFloat;
-  if (name == "float")
+  if (Name == "float")
     return semir::FloatKind::Float;
-  if (name == "x86_fp80")
+  if (Name == "x86_fp80")
     return semir::FloatKind::X86_FP80;
-  if (name == "fp128")
+  if (Name == "fp128")
     return semir::FloatKind::FP128;
-  if (name == "ppc_fp128")
+  if (Name == "ppc_fp128")
     return semir::FloatKind::PPC_FP128;
   return semir::FloatKind::Double;
 }
 
-namespace {
-
-bool isTypeStartToken(const Token &token) {
-  switch (token.Kind) {
+static bool isTypeStartToken(const Token &Token) {
+  switch (Token.Kind) {
   case TokenKind::LocalName:
   case TokenKind::MetaName:
   case TokenKind::LBrace:
@@ -130,223 +128,221 @@ bool isTypeStartToken(const Token &token) {
   }
 }
 
-semir::TypeId parseType(Cursor &cursor, semir::Module &module,
-                        TypeParserHost &host, unsigned depth);
+static semir::TypeId parseType(TokenCursor &Cursor, semir::Module &Module,
+                               TypeParserHost &Host, unsigned Depth);
 
-semir::TypeId parseTypeAtom(Cursor &cursor, semir::Module &module,
-                            TypeParserHost &host, unsigned depth) {
-  if (cursor.atEnd()) {
-    host.reportTypeError(DiagnosticID::err_unexpected_eof, cursor.getIndex(),
+static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
+                                   TypeParserHost &Host, unsigned Depth) {
+  if (Cursor.atEnd()) {
+    Host.reportTypeError(DiagnosticID::err_unexpected_eof, Cursor.getIndex(),
                          {});
-    return module.VoidType;
+    return Module.VoidType;
   }
-  TokenIndex start = cursor.getIndex();
-  if (cursor.at(TokenKind::LocalName)) {
-    llvm::StringRef name = cursor.spelling();
-    if (name.starts_with("%"))
-      name = name.drop_front();
-    cursor.advance();
-    semir::TypeId type = host.lookupNamedType(name, start);
-    return type.isValid() ? type : module.VoidType;
+  TokenIndex Start = Cursor.getIndex();
+  if (Cursor.at(TokenKind::LocalName)) {
+    llvm::StringRef Name = Cursor.spelling();
+    if (Name.starts_with("%"))
+      Name = Name.drop_front();
+    Cursor.advance();
+    semir::TypeId Type = Host.lookupNamedType(Name, Start);
+    return Type.isValid() ? Type : Module.VoidType;
   }
-  if (cursor.at(TokenKind::MetaName)) {
-    llvm::StringRef name = cursor.spelling();
-    if (name.starts_with("$"))
-      name = name.drop_front();
-    cursor.advance();
-    semir::TypeId binding = host.lookupTypeBinding(name);
-    if (binding.isValid())
-      return binding;
-    host.reportTypeError(DiagnosticID::err_unknown_type, start, {name.str()});
-    return module.VoidType;
+  if (Cursor.at(TokenKind::MetaName)) {
+    llvm::StringRef Name = Cursor.spelling();
+    if (Name.starts_with("$"))
+      Name = Name.drop_front();
+    Cursor.advance();
+    semir::TypeId Binding = Host.lookupTypeBinding(Name);
+    if (Binding.isValid())
+      return Binding;
+    Host.reportTypeError(DiagnosticID::err_unknown_type, Start, {Name.str()});
+    return Module.VoidType;
   }
-  if (cursor.at(TokenKind::LBracket)) {
-    cursor.advance();
-    uint64_t count = 0;
-    if (cursor.at(TokenKind::MetaName)) {
-      llvm::StringRef name = cursor.spelling();
-      if (name.starts_with("$"))
-        name = name.drop_front();
-      cursor.advance();
-      if (!host.lookupMetaInteger(name, count))
-        count = 0;
+  if (Cursor.at(TokenKind::LBracket)) {
+    Cursor.advance();
+    uint64_t Count = 0;
+    if (Cursor.at(TokenKind::MetaName)) {
+      llvm::StringRef Name = Cursor.spelling();
+      if (Name.starts_with("$"))
+        Name = Name.drop_front();
+      Cursor.advance();
+      if (!Host.lookupMetaInteger(Name, Count))
+        Count = 0;
     } else {
-      cursor.spelling().getAsInteger(10, count);
-      cursor.advance();
+      Cursor.spelling().getAsInteger(10, Count);
+      Cursor.advance();
     }
-    cursor.consumeKeyword("x");
-    semir::TypeId element = parseType(cursor, module, host, depth + 1);
-    cursor.consume(TokenKind::RBracket);
-    return module.Types.addArray(element, count);
+    Cursor.consumeKeyword("x");
+    semir::TypeId Element = parseType(Cursor, Module, Host, Depth + 1);
+    Cursor.consume(TokenKind::RBracket);
+    return Module.Types.addArray(Element, Count);
   }
-  if (cursor.at(TokenKind::LBrace)) {
-    cursor.advance();
-    llvm::SmallVector<semir::TypeId, 0> fields;
-    while (!cursor.atEnd() && !cursor.at(TokenKind::RBrace)) {
-      fields.push_back(parseType(cursor, module, host, depth + 1));
-      if (!cursor.consume(TokenKind::Comma))
+  if (Cursor.at(TokenKind::LBrace)) {
+    Cursor.advance();
+    llvm::SmallVector<semir::TypeId, 0> Fields;
+    while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
+      Fields.push_back(parseType(Cursor, Module, Host, Depth + 1));
+      if (!Cursor.consume(TokenKind::Comma))
         break;
     }
-    cursor.consume(TokenKind::RBrace);
-    return module.Types.addStruct(fields, false, semir::NameId());
+    Cursor.consume(TokenKind::RBrace);
+    return Module.Types.addStruct(Fields, false, semir::NameId());
   }
-  if (cursor.at(TokenKind::Less) && cursor.peek(1).Kind == TokenKind::LBrace) {
-    cursor.advance(2);
-    llvm::SmallVector<semir::TypeId, 0> fields;
-    while (!cursor.atEnd() && !cursor.at(TokenKind::RBrace)) {
-      fields.push_back(parseType(cursor, module, host, depth + 1));
-      if (!cursor.consume(TokenKind::Comma))
+  if (Cursor.at(TokenKind::Less) && Cursor.peek(1).Kind == TokenKind::LBrace) {
+    Cursor.advance(2);
+    llvm::SmallVector<semir::TypeId, 0> Fields;
+    while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
+      Fields.push_back(parseType(Cursor, Module, Host, Depth + 1));
+      if (!Cursor.consume(TokenKind::Comma))
         break;
     }
-    cursor.consume(TokenKind::RBrace);
-    cursor.consume(TokenKind::Greater);
-    return module.Types.addStruct(fields, true, semir::NameId());
+    Cursor.consume(TokenKind::RBrace);
+    Cursor.consume(TokenKind::Greater);
+    return Module.Types.addStruct(Fields, true, semir::NameId());
   }
-  if (cursor.at(TokenKind::Less)) {
-    cursor.advance();
-    bool scalable = false;
-    if (cursor.atKeyword("vscale")) {
-      scalable = true;
-      cursor.advance();
-      cursor.consumeKeyword("x");
+  if (Cursor.at(TokenKind::Less)) {
+    Cursor.advance();
+    bool Scalable = false;
+    if (Cursor.atKeyword("vscale")) {
+      Scalable = true;
+      Cursor.advance();
+      Cursor.consumeKeyword("x");
     }
-    uint64_t count = 0;
-    cursor.spelling().getAsInteger(10, count);
-    cursor.advance();
-    cursor.consumeKeyword("x");
-    semir::TypeId element = parseType(cursor, module, host, depth + 1);
-    cursor.consume(TokenKind::Greater);
-    return module.Types.addVector(element, count, scalable);
+    uint64_t Count = 0;
+    Cursor.spelling().getAsInteger(10, Count);
+    Cursor.advance();
+    Cursor.consumeKeyword("x");
+    semir::TypeId Element = parseType(Cursor, Module, Host, Depth + 1);
+    Cursor.consume(TokenKind::Greater);
+    return Module.Types.addVector(Element, Count, Scalable);
   }
-  if (cursor.at(TokenKind::Identifier)) {
-    std::string word = cursor.spelling().str();
-    cursor.advance();
-    if (word == "void")
-      return module.VoidType;
-    if (word == "label")
-      return module.LabelType;
-    if (word == "token")
-      return module.TokenType;
-    if (word == "metadata")
-      return module.MetadataType;
-    if (isIntegerTypeSpelling(word)) {
-      uint64_t bits = 0;
-      llvm::StringRef(word).drop_front().getAsInteger(10, bits);
-      if (bits == 0 || bits > (1u << 23)) {
-        host.reportTypeError(DiagnosticID::err_invalid_type, start, {word});
-        bits = 32;
+  if (Cursor.at(TokenKind::Identifier)) {
+    std::string Word = Cursor.spelling().str();
+    Cursor.advance();
+    if (Word == "void")
+      return Module.VoidType;
+    if (Word == "label")
+      return Module.LabelType;
+    if (Word == "token")
+      return Module.TokenType;
+    if (Word == "metadata")
+      return Module.MetadataType;
+    if (isIntegerTypeSpelling(Word)) {
+      uint64_t Bits = 0;
+      llvm::StringRef(Word).drop_front().getAsInteger(10, Bits);
+      if (Bits == 0 || Bits > (1u << 23)) {
+        Host.reportTypeError(DiagnosticID::err_invalid_type, Start, {Word});
+        Bits = 32;
       }
-      return module.Types.addInteger(static_cast<unsigned>(bits));
+      return Module.Types.addInteger(static_cast<unsigned>(Bits));
     }
-    if (isByteTypeSpelling(word)) {
-      uint64_t bits = 0;
-      llvm::StringRef(word).drop_front().getAsInteger(10, bits);
-      if (bits == 0 || bits > (1u << 23)) {
-        host.reportTypeError(DiagnosticID::err_invalid_type, start, {word});
-        bits = 8;
+    if (isByteTypeSpelling(Word)) {
+      uint64_t Bits = 0;
+      llvm::StringRef(Word).drop_front().getAsInteger(10, Bits);
+      if (Bits == 0 || Bits > (1u << 23)) {
+        Host.reportTypeError(DiagnosticID::err_invalid_type, Start, {Word});
+        Bits = 8;
       }
-      return module.Types.addByte(static_cast<unsigned>(bits));
+      return Module.Types.addByte(static_cast<unsigned>(Bits));
     }
-    if (isFloatTypeSpelling(word))
-      return module.Types.addFloat(getFloatKindSpelling(word));
-    if (word == "x86_amx")
-      return module.Types.addX86AMX();
-    if (word == "ptr") {
-      unsigned addressSpace = 0;
-      if (cursor.atKeyword("addrspace")) {
-        cursor.advance();
-        if (cursor.consume(TokenKind::LParen)) {
-          uint64_t value = 0;
-          cursor.spelling().getAsInteger(10, value);
-          addressSpace = static_cast<unsigned>(value);
-          cursor.advance();
-          cursor.consume(TokenKind::RParen);
+    if (isFloatTypeSpelling(Word))
+      return Module.Types.addFloat(getFloatKindSpelling(Word));
+    if (Word == "x86_amx")
+      return Module.Types.addX86AMX();
+    if (Word == "ptr") {
+      unsigned AddressSpace = 0;
+      if (Cursor.atKeyword("addrspace")) {
+        Cursor.advance();
+        if (Cursor.consume(TokenKind::LParen)) {
+          uint64_t Value = 0;
+          Cursor.spelling().getAsInteger(10, Value);
+          AddressSpace = static_cast<unsigned>(Value);
+          Cursor.advance();
+          Cursor.consume(TokenKind::RParen);
         }
       }
-      return module.Types.addPointer(addressSpace);
+      return Module.Types.addPointer(AddressSpace);
     }
-    if (word == "str") {
-      return module.Types.addTargetExt(module.Names.add(word), {}, {});
+    if (Word == "str") {
+      return Module.Types.addTargetExt(Module.Names.add(Word), {}, {});
     }
-    if (word == "list") {
-      llvm::SmallVector<semir::TypeId, 0> parameters;
-      if (cursor.consume(TokenKind::Less)) {
-        parameters.push_back(parseType(cursor, module, host, depth + 1));
-        cursor.consume(TokenKind::Greater);
+    if (Word == "list") {
+      llvm::SmallVector<semir::TypeId, 0> Parameters;
+      if (Cursor.consume(TokenKind::Less)) {
+        Parameters.push_back(parseType(Cursor, Module, Host, Depth + 1));
+        Cursor.consume(TokenKind::Greater);
       }
-      return module.Types.addTargetExt(module.Names.add(word), parameters, {});
+      return Module.Types.addTargetExt(Module.Names.add(Word), Parameters, {});
     }
-    if (word == "target") {
-      if (cursor.consume(TokenKind::LParen)) {
-        semir::NameId name = module.Names.add(parseString(cursor));
-        llvm::SmallVector<semir::TypeId, 0> parameters;
-        llvm::SmallVector<uint32_t, 0> integers;
-        while (cursor.consume(TokenKind::Comma)) {
-          if (cursor.at(TokenKind::Integer)) {
-            uint64_t value = 0;
-            cursor.spelling().getAsInteger(10, value);
-            integers.push_back(static_cast<uint32_t>(value));
-            cursor.advance();
+    if (Word == "target") {
+      if (Cursor.consume(TokenKind::LParen)) {
+        semir::NameId Name = Module.Names.add(parseString(Cursor));
+        llvm::SmallVector<semir::TypeId, 0> Parameters;
+        llvm::SmallVector<uint32_t, 0> Integers;
+        while (Cursor.consume(TokenKind::Comma)) {
+          if (Cursor.at(TokenKind::Integer)) {
+            uint64_t Value = 0;
+            Cursor.spelling().getAsInteger(10, Value);
+            Integers.push_back(static_cast<uint32_t>(Value));
+            Cursor.advance();
             continue;
           }
-          parameters.push_back(parseType(cursor, module, host, depth + 1));
+          Parameters.push_back(parseType(Cursor, Module, Host, Depth + 1));
         }
-        cursor.consume(TokenKind::RParen);
-        return module.Types.addTargetExt(name, parameters, integers);
+        Cursor.consume(TokenKind::RParen);
+        return Module.Types.addTargetExt(Name, Parameters, Integers);
       }
     }
-    semir::TypeId binding = host.lookupTypeBinding(word);
-    if (binding.isValid())
-      return binding;
-    host.reportTypeError(DiagnosticID::err_unknown_type, start, {word});
-    return module.VoidType;
+    semir::TypeId Binding = Host.lookupTypeBinding(Word);
+    if (Binding.isValid())
+      return Binding;
+    Host.reportTypeError(DiagnosticID::err_unknown_type, Start, {Word});
+    return Module.VoidType;
   }
-  host.reportTypeError(DiagnosticID::err_expected_type, start, {});
-  cursor.advance();
-  return module.VoidType;
+  Host.reportTypeError(DiagnosticID::err_expected_type, Start, {});
+  Cursor.advance();
+  return Module.VoidType;
 }
 
-semir::TypeId parseType(Cursor &cursor, semir::Module &module,
-                        TypeParserHost &host, unsigned depth) {
-  if (depth > 256) {
-    host.reportTypeError(DiagnosticID::err_unsupported, cursor.getIndex(),
+static semir::TypeId parseType(TokenCursor &Cursor, semir::Module &Module,
+                               TypeParserHost &Host, unsigned Depth) {
+  if (Depth > 256) {
+    Host.reportTypeError(DiagnosticID::err_unsupported, Cursor.getIndex(),
                          {"type nesting is too deep"});
-    return module.VoidType;
+    return Module.VoidType;
   }
-  semir::TypeId base = parseTypeAtom(cursor, module, host, depth);
-  bool functionTypeStart = cursor.at(TokenKind::LParen) &&
-                           (cursor.peek(1).Kind == TokenKind::RParen ||
-                            cursor.peek(1).Kind == TokenKind::Ellipsis ||
-                            isTypeStartToken(cursor.peek(1)));
-  if (functionTypeStart &&
-      module.Types.get(base).Kind != semir::TypeKind::Function) {
-    cursor.advance();
-    llvm::SmallVector<semir::TypeId, 0> params;
-    bool varArg = false;
-    while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
-      if (cursor.at(TokenKind::Ellipsis)) {
-        varArg = true;
-        cursor.advance();
+  semir::TypeId Base = parseTypeAtom(Cursor, Module, Host, Depth);
+  bool FunctionTypeStart = Cursor.at(TokenKind::LParen) &&
+                           (Cursor.peek(1).Kind == TokenKind::RParen ||
+                            Cursor.peek(1).Kind == TokenKind::Ellipsis ||
+                            isTypeStartToken(Cursor.peek(1)));
+  if (FunctionTypeStart &&
+      Module.Types.get(Base).Kind != semir::TypeKind::Function) {
+    Cursor.advance();
+    llvm::SmallVector<semir::TypeId, 0> Params;
+    bool VarArg = false;
+    while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
+      if (Cursor.at(TokenKind::Ellipsis)) {
+        VarArg = true;
+        Cursor.advance();
         break;
       }
-      params.push_back(parseType(cursor, module, host, depth + 1));
-      if (!cursor.consume(TokenKind::Comma))
+      Params.push_back(parseType(Cursor, Module, Host, Depth + 1));
+      if (!Cursor.consume(TokenKind::Comma))
         break;
     }
-    cursor.consume(TokenKind::RParen);
-    return module.Types.addFunction(base, params, varArg);
+    Cursor.consume(TokenKind::RParen);
+    return Module.Types.addFunction(Base, Params, VarArg);
   }
-  return base;
+  return Base;
 }
 
-} // namespace
-
-semir::TypeId TypeParser::parse(TokenIndex begin, TokenIndex end,
-                                TokenIndex &next, unsigned depth) {
-  Cursor cursor(Tokens, begin, end);
-  semir::TypeId type = parseType(cursor, Module, Host, depth);
-  next = cursor.getIndex();
-  return type;
+semir::TypeId TypeParser::parse(TokenIndex Begin, TokenIndex End,
+                                TokenIndex &Next, unsigned Depth) {
+  TokenCursor Cursor(Tokens, Begin, End);
+  semir::TypeId Type = parseType(Cursor, Module, Host, Depth);
+  Next = Cursor.getIndex();
+  return Type;
 }
 
 } // namespace pllvm

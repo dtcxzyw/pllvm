@@ -18,27 +18,27 @@ class Config {
 public:
   Config();
 
-  void setTarget(llvm::StringRef triple);
-  void setTargetFeatures(llvm::StringRef features);
-  void setTargetCPU(llvm::StringRef cpu) { TargetCPU = cpu.str(); }
-  void setLLVMVersion(unsigned version) { LLVMVersion = version; }
-  void setLLVMVersionFull(llvm::StringRef version) {
-    LLVMVersionFull = version.str();
+  void setTarget(llvm::StringRef Triple);
+  void setTargetFeatures(llvm::StringRef Features);
+  void setTargetCPU(llvm::StringRef Cpu) { TargetCPU = Cpu.str(); }
+  void setLLVMVersion(unsigned Version) { LLVMVersion = Version; }
+  void setLLVMVersionFull(llvm::StringRef Version) {
+    LLVMVersionFull = Version.str();
   }
-  void define(llvm::StringRef name, llvm::StringRef value = "1");
+  void define(llvm::StringRef Name, llvm::StringRef Value = "1");
 
   /// Enables a package feature tested by `#[cfg(feature = "...")]`.
-  void defineFeature(llvm::StringRef feature) {
-    Features.push_back(feature.str());
+  void defineFeature(llvm::StringRef Feature) {
+    Features.push_back(Feature.str());
   }
 
-  bool has(llvm::StringRef name) const;
-  std::optional<llvm::StringRef> get(llvm::StringRef name) const;
+  bool has(llvm::StringRef Name) const;
+  std::optional<llvm::StringRef> get(llvm::StringRef Name) const;
 
   /// Evaluates a configuration predicate expression. The grammar supports
   /// flag/cfg predicates, target and llvm_version comparisons, unary `!`,
   /// `&&`, `||`, and parentheses.
-  bool evaluate(llvm::StringRef expression) const;
+  bool evaluate(llvm::StringRef Expression) const;
 
   llvm::StringRef getTargetTriple() const { return TargetTriple; }
   llvm::StringRef getArch() const { return Arch; }
@@ -50,13 +50,13 @@ public:
   llvm::StringRef getTargetCPU() const { return TargetCPU; }
 
   /// Returns whether a target feature is enabled.
-  bool hasTargetFeature(llvm::StringRef feature) const {
-    return hasFeature(feature);
+  bool hasTargetFeature(llvm::StringRef Feature) const {
+    return hasFeature(Feature);
   }
 
 private:
-  bool evaluateAtom(llvm::StringRef expression) const;
-  bool hasFeature(llvm::StringRef feature) const;
+  bool evaluateAtom(llvm::StringRef Expression) const;
+  bool hasFeature(llvm::StringRef Feature) const;
 
   llvm::StringMap<std::string> Values;
   std::string TargetTriple;

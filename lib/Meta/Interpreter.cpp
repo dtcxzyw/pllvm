@@ -59,28 +59,30 @@ struct Value {
 
   Value() : Integer(64, 0), Float(llvm::APFloat::IEEEdouble()) {}
 
-  static Value integer(llvm::APInt value) {
-    Value result;
-    result.Kind = Kind::Integer;
-    result.Integer = std::move(value);
-    return result;
+  static Value integer(llvm::APInt IntValue) {
+    Value Result;
+    Result.Kind = Kind::Integer;
+    Result.Integer = std::move(IntValue);
+    return Result;
   }
-  static Value floating(llvm::APFloat value) {
-    Value result;
-    result.Kind = Kind::Float;
-    result.Float = std::move(value);
-    return result;
+  static Value floating(llvm::APFloat FloatValue) {
+    Value Result;
+    Result.Kind = Kind::Float;
+    Result.Float = std::move(FloatValue);
+    return Result;
   }
-  static Value aggregate(std::vector<Value> elements) {
-    Value result;
-    result.Kind = Kind::Aggregate;
-    result.Elements = std::move(elements);
-    return result;
+  static Value aggregate(std::vector<Value> Elements) {
+    Value Result;
+    Result.Kind = Kind::Aggregate;
+    Result.Elements = std::move(Elements);
+    return Result;
   }
 };
 
-const llvm::fltSemantics &floatSemantics(semir::FloatKind kind) {
-  switch (kind) {
+} // namespace
+
+static const llvm::fltSemantics &floatSemantics(semir::FloatKind Kind) {
+  switch (Kind) {
   case semir::FloatKind::Half:
     return llvm::APFloat::IEEEhalf();
   case semir::FloatKind::BFloat:
@@ -99,89 +101,91 @@ const llvm::fltSemantics &floatSemantics(semir::FloatKind kind) {
   return llvm::APFloat::IEEEdouble();
 }
 
-bool isIntegerTypeName(llvm::StringRef spelling, unsigned &bits) {
-  if (!spelling.starts_with("i") || spelling.size() < 2)
+static bool isIntegerTypeName(llvm::StringRef Spelling, unsigned &Bits) {
+  if (!Spelling.starts_with("i") || Spelling.size() < 2)
     return false;
-  uint64_t value = 0;
-  if (spelling.drop_front().getAsInteger(10, value) || value == 0 ||
-      value > (1u << 23))
+  uint64_t Value = 0;
+  if (Spelling.drop_front().getAsInteger(10, Value) || Value == 0 ||
+      Value > (1u << 23))
     return false;
-  bits = static_cast<unsigned>(value);
+  Bits = static_cast<unsigned>(Value);
   return true;
 }
 
-bool isFloatTypeName(llvm::StringRef spelling, semir::FloatKind &kind) {
-  if (spelling == "half")
-    kind = semir::FloatKind::Half;
-  else if (spelling == "bfloat")
-    kind = semir::FloatKind::BFloat;
-  else if (spelling == "float")
-    kind = semir::FloatKind::Float;
-  else if (spelling == "double")
-    kind = semir::FloatKind::Double;
-  else if (spelling == "x86_fp80")
-    kind = semir::FloatKind::X86_FP80;
-  else if (spelling == "fp128")
-    kind = semir::FloatKind::FP128;
-  else if (spelling == "ppc_fp128")
-    kind = semir::FloatKind::PPC_FP128;
+static bool isFloatTypeName(llvm::StringRef Spelling, semir::FloatKind &Kind) {
+  if (Spelling == "half")
+    Kind = semir::FloatKind::Half;
+  else if (Spelling == "bfloat")
+    Kind = semir::FloatKind::BFloat;
+  else if (Spelling == "float")
+    Kind = semir::FloatKind::Float;
+  else if (Spelling == "double")
+    Kind = semir::FloatKind::Double;
+  else if (Spelling == "x86_fp80")
+    Kind = semir::FloatKind::X86_FP80;
+  else if (Spelling == "fp128")
+    Kind = semir::FloatKind::FP128;
+  else if (Spelling == "ppc_fp128")
+    Kind = semir::FloatKind::PPC_FP128;
   else
     return false;
   return true;
 }
 
-Value zeroValue(const TypeInfo &type) {
-  if (type.isFloat()) {
-    llvm::APFloat value =
-        llvm::APFloat::getZero(floatSemantics(type.FloatKind));
-    return Value::floating(std::move(value));
+static Value zeroValue(const TypeInfo &Type) {
+  if (Type.isFloat()) {
+    llvm::APFloat Value =
+        llvm::APFloat::getZero(floatSemantics(Type.FloatKind));
+    return Value::floating(std::move(Value));
   }
-  if (type.isAggregate())
+  if (Type.isAggregate())
     return Value::aggregate({});
-  if (type.isVoid())
+  if (Type.isVoid())
     return Value::integer(llvm::APInt(1, 0));
-  return Value::integer(llvm::APInt(type.Bits ? type.Bits : 1, 0));
+  return Value::integer(llvm::APInt(Type.Bits ? Type.Bits : 1, 0));
 }
 
-class Cursor {
+namespace {
+
+class TokenCursor {
 public:
-  Cursor(const TokenizedBuffer &tokens, TokenIndex begin, TokenIndex end)
-      : Tokens(&tokens), Current(begin), End(end) {}
+  TokenCursor(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End)
+      : Tokens(&Tokens), Current(Begin), End(End) {}
 
   bool atEnd() const { return Current.getRawEncoding() > End.getRawEncoding(); }
   TokenIndex getIndex() const { return Current; }
-  const Token &peek(size_t offset = 0) const {
-    uint32_t index = Current.getRawEncoding() + static_cast<uint32_t>(offset);
-    if (index > End.getRawEncoding())
-      index = End.getRawEncoding();
-    return Tokens->getToken(TokenIndex(index));
+  const Token &peek(size_t Offset = 0) const {
+    uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
+    if (Index > End.getRawEncoding())
+      Index = End.getRawEncoding();
+    return Tokens->getToken(TokenIndex(Index));
   }
-  llvm::StringRef spelling(size_t offset = 0) const {
-    uint32_t index = Current.getRawEncoding() + static_cast<uint32_t>(offset);
-    if (index > End.getRawEncoding())
-      index = End.getRawEncoding();
-    return Tokens->getSpelling(TokenIndex(index));
+  llvm::StringRef spelling(size_t Offset = 0) const {
+    uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
+    if (Index > End.getRawEncoding())
+      Index = End.getRawEncoding();
+    return Tokens->getSpelling(TokenIndex(Index));
   }
-  bool at(TokenKind kind) const { return peek().Kind == kind; }
-  bool atKeyword(llvm::StringRef text) const {
-    return peek().Kind == TokenKind::Identifier && spelling() == text;
+  bool at(TokenKind Kind) const { return peek().Kind == Kind; }
+  bool atKeyword(llvm::StringRef Text) const {
+    return peek().Kind == TokenKind::Identifier && spelling() == Text;
   }
   void advance() {
     if (!atEnd())
       Current = TokenIndex(Current.getRawEncoding() + 1);
   }
-  void advance(size_t count) {
-    for (size_t i = 0; i != count; ++i)
+  void advance(size_t Count) {
+    for (size_t I = 0; I != Count; ++I)
       advance();
   }
-  bool consume(TokenKind kind) {
-    if (!at(kind))
+  bool consume(TokenKind Kind) {
+    if (!at(Kind))
       return false;
     advance();
     return true;
   }
-  bool consumeKeyword(llvm::StringRef text) {
-    if (!atKeyword(text))
+  bool consumeKeyword(llvm::StringRef Text) {
+    if (!atKeyword(Text))
       return false;
     advance();
     return true;
@@ -197,28 +201,28 @@ private:
 } // namespace
 
 struct Interpreter::Impl {
-  Impl(InterpreterHost &host, DiagnosticEngine &diagnostics)
-      : Host(host), Diagnostics(diagnostics) {}
+  Impl(InterpreterHost &Host, DiagnosticEngine &Diagnostics)
+      : Host(Host), Diagnostics(Diagnostics) {}
 
   InterpreterHost &Host;
   DiagnosticEngine &Diagnostics;
   const TokenizedBuffer *ActiveTokens = nullptr;
   std::string ActiveFunctionName;
 
-  static uint64_t blockAddressValue(llvm::StringRef function,
-                                    llvm::StringRef block) {
-    uint64_t hash = 1469598103934665603ull;
-    for (char c : function) {
-      hash ^= static_cast<unsigned char>(c);
-      hash *= 1099511628211ull;
+  static uint64_t blockAddressValue(llvm::StringRef Function,
+                                    llvm::StringRef Block) {
+    uint64_t Hash = 1469598103934665603ull;
+    for (char C : Function) {
+      Hash ^= static_cast<unsigned char>(C);
+      Hash *= 1099511628211ull;
     }
-    hash ^= 0xff;
-    hash *= 1099511628211ull;
-    for (char c : block) {
-      hash ^= static_cast<unsigned char>(c);
-      hash *= 1099511628211ull;
+    Hash ^= 0xff;
+    Hash *= 1099511628211ull;
+    for (char C : Block) {
+      Hash ^= static_cast<unsigned char>(C);
+      Hash *= 1099511628211ull;
     }
-    return hash;
+    return Hash;
   }
   llvm::StringMap<Value> Cache;
   llvm::StringSet<> Active;
@@ -226,1329 +230,1329 @@ struct Interpreter::Impl {
                  std::unique_ptr<ParsedFunction>>
       Parsed;
 
-  llvm::Error error(const llvm::Twine &message) {
+  llvm::Error error(const llvm::Twine &Message) {
     return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
-                                   message.str().c_str());
+                                   Message.str().c_str());
   }
 
-  llvm::Error errorAt(const llvm::Twine &message, TokenIndex location) {
-    if (ActiveTokens && location.isValid()) {
-      uint32_t line = ActiveTokens->getLine(location);
-      const Token &token = ActiveTokens->getToken(location);
-      uint32_t column = 1;
-      if (const SourceManager *manager = &ActiveTokens->getSourceManager()) {
-        SourceLocation sourceLocation =
-            manager->getLocation(ActiveTokens->getFileID(), token.Offset);
-        column = manager->getLineCol(sourceLocation).column;
+  llvm::Error errorAt(const llvm::Twine &Message, TokenIndex Location) {
+    if (ActiveTokens && Location.isValid()) {
+      uint32_t Line = ActiveTokens->getLine(Location);
+      const Token &Token = ActiveTokens->getToken(Location);
+      uint32_t Column = 1;
+      if (const SourceManager *Manager = &ActiveTokens->getSourceManager()) {
+        SourceLocation SourceLocation =
+            Manager->getLocation(ActiveTokens->getFileID(), Token.Offset);
+        Column = Manager->getLineCol(SourceLocation).Column;
       }
-      return error(message + " at line " + llvm::Twine(line) + ":" +
-                   llvm::Twine(column));
+      return error(Message + " at line " + llvm::Twine(Line) + ":" +
+                   llvm::Twine(Column));
     }
-    return error(message);
+    return error(Message);
   }
 
-  std::string valueKey(const Value &value) const {
-    switch (value.Kind) {
+  std::string valueKey(const Value &InputValue) const {
+    switch (InputValue.Kind) {
     case Value::Kind::Integer: {
-      llvm::SmallString<32> text;
-      value.Integer.toString(text, 10, true);
-      return "i" + std::to_string(value.Integer.getBitWidth()) + ":" +
-             text.str().str();
+      llvm::SmallString<32> Text;
+      InputValue.Integer.toString(Text, 10, true);
+      return "i" + std::to_string(InputValue.Integer.getBitWidth()) + ":" +
+             Text.str().str();
     }
     case Value::Kind::Float: {
-      llvm::APInt bits = value.Float.bitcastToAPInt();
-      llvm::SmallString<32> text;
-      bits.toString(text, 16, false);
-      return "f" + std::to_string(bits.getBitWidth()) + ":" + text.str().str();
+      llvm::APInt Bits = InputValue.Float.bitcastToAPInt();
+      llvm::SmallString<32> Text;
+      Bits.toString(Text, 16, false);
+      return "f" + std::to_string(Bits.getBitWidth()) + ":" + Text.str().str();
     }
     case Value::Kind::Aggregate: {
-      std::string key = "a[";
-      for (const Value &element : value.Elements)
-        key += valueKey(element) + ",";
-      key += "]";
-      return key;
+      std::string Key = "a[";
+      for (const Value &Element : InputValue.Elements)
+        Key += valueKey(Element) + ",";
+      Key += "]";
+      return Key;
     }
     }
     return {};
   }
 
-  std::string makeCacheKey(llvm::StringRef name,
-                           llvm::ArrayRef<Value> arguments) const {
-    std::string key = name.str();
-    for (const Value &argument : arguments)
-      key += ":" + valueKey(argument);
-    return key;
+  std::string makeCacheKey(llvm::StringRef Name,
+                           llvm::ArrayRef<Value> Arguments) const {
+    std::string Key = Name.str();
+    for (const Value &Argument : Arguments)
+      Key += ":" + valueKey(Argument);
+    return Key;
   }
 
-  llvm::Expected<Value> evaluate(llvm::StringRef name,
-                                 llvm::ArrayRef<Value> arguments) {
-    const MetaFunctionDefinition *definition = Host.findMetaFunction(name);
-    if (!definition)
-      return error("unknown meta function '" + name.str() + "'");
-    std::string key = makeCacheKey(name, arguments);
-    if (auto it = Cache.find(key); it != Cache.end())
-      return it->second;
-    if (!Active.insert(key).second)
-      return error("recursive meta function '" + name.str() + "'");
-    auto result = evaluateDefinition(*definition, arguments);
-    Active.erase(key);
-    if (!result)
-      return result.takeError();
-    Cache[key] = *result;
-    return *result;
+  llvm::Expected<Value> evaluate(llvm::StringRef Name,
+                                 llvm::ArrayRef<Value> Arguments) {
+    const MetaFunctionDefinition *Definition = Host.findMetaFunction(Name);
+    if (!Definition)
+      return error("unknown meta function '" + Name.str() + "'");
+    std::string Key = makeCacheKey(Name, Arguments);
+    if (auto It = Cache.find(Key); It != Cache.end())
+      return It->second;
+    if (!Active.insert(Key).second)
+      return error("recursive meta function '" + Name.str() + "'");
+    auto Result = evaluateDefinition(*Definition, Arguments);
+    Active.erase(Key);
+    if (!Result)
+      return Result.takeError();
+    Cache[Key] = *Result;
+    return *Result;
   }
 
   llvm::Expected<ParsedFunction *>
-  parseFunction(const MetaFunctionDefinition &definition) {
-    if (definition.Tokens == nullptr)
+  parseFunction(const MetaFunctionDefinition &Definition) {
+    if (Definition.Tokens == nullptr)
       return error("meta function has no token buffer");
-    auto &slot = Parsed[&definition];
-    if (slot)
-      return slot.get();
-    auto parsed = std::make_unique<ParsedFunction>();
-    const TokenizedBuffer &tokens = *definition.Tokens;
-    Cursor params(tokens,
-                  definition.ParamsBegin.isValid() ? definition.ParamsBegin
-                                                   : TokenIndex(0),
-                  definition.ParamsEnd.isValid() ? definition.ParamsEnd
-                                                 : TokenIndex(0));
-    if (definition.ParamsBegin.isValid() &&
-        definition.ParamsBegin.getRawEncoding() <=
-            definition.ParamsEnd.getRawEncoding()) {
-      while (!params.atEnd()) {
-        TypeInfo type;
-        if (!parseType(params, type))
+    auto &Slot = Parsed[&Definition];
+    if (Slot)
+      return Slot.get();
+    auto Parsed = std::make_unique<ParsedFunction>();
+    const TokenizedBuffer &Tokens = *Definition.Tokens;
+    TokenCursor Params(Tokens,
+                       Definition.ParamsBegin.isValid() ? Definition.ParamsBegin
+                                                        : TokenIndex(0),
+                       Definition.ParamsEnd.isValid() ? Definition.ParamsEnd
+                                                      : TokenIndex(0));
+    if (Definition.ParamsBegin.isValid() &&
+        Definition.ParamsBegin.getRawEncoding() <=
+            Definition.ParamsEnd.getRawEncoding()) {
+      while (!Params.atEnd()) {
+        TypeInfo Type;
+        if (!parseType(Params, Type))
           break;
-        if (!params.at(TokenKind::LocalName)) {
-          params.advance();
+        if (!Params.at(TokenKind::LocalName)) {
+          Params.advance();
           continue;
         }
-        parsed->ParameterNames.push_back(params.spelling().drop_front().str());
-        parsed->ParameterTypes.push_back(
-            type.isFloat()
-                ? (0x80000000u | static_cast<unsigned>(type.FloatKind))
-                : type.Bits);
-        params.advance();
-        params.consume(TokenKind::Comma);
+        Parsed->ParameterNames.push_back(Params.spelling().drop_front().str());
+        Parsed->ParameterTypes.push_back(
+            Type.isFloat()
+                ? (0x80000000u | static_cast<unsigned>(Type.FloatKind))
+                : Type.Bits);
+        Params.advance();
+        Params.consume(TokenKind::Comma);
       }
     }
 
-    uint32_t begin = definition.BodyOpen.getRawEncoding() + 1;
-    uint32_t end = definition.BodyClose.getRawEncoding();
-    if (begin > end)
-      begin = end;
-    Block *current = nullptr;
-    uint32_t index = begin;
-    while (index < end) {
-      TokenIndex token(index);
-      const Token &kind = tokens.getToken(token);
-      if (kind.Kind == TokenKind::Identifier && index + 1 < end &&
-          tokens.getToken(TokenIndex(index + 1)).Kind == TokenKind::Colon) {
-        Block block;
-        block.Label = tokens.getSpelling(token).str();
-        parsed->Blocks.push_back(std::move(block));
-        parsed->BlockIndex[parsed->Blocks.back().Label] =
-            static_cast<unsigned>(parsed->Blocks.size() - 1);
-        current = &parsed->Blocks.back();
-        index += 2;
+    uint32_t Begin = Definition.BodyOpen.getRawEncoding() + 1;
+    uint32_t End = Definition.BodyClose.getRawEncoding();
+    if (Begin > End)
+      Begin = End;
+    Block *Current = nullptr;
+    uint32_t Index = Begin;
+    while (Index < End) {
+      TokenIndex CurrentToken(Index);
+      const Token &Kind = Tokens.getToken(CurrentToken);
+      if (Kind.Kind == TokenKind::Identifier && Index + 1 < End &&
+          Tokens.getToken(TokenIndex(Index + 1)).Kind == TokenKind::Colon) {
+        Block NewBlock;
+        NewBlock.Label = Tokens.getSpelling(CurrentToken).str();
+        Parsed->Blocks.push_back(std::move(NewBlock));
+        Parsed->BlockIndex[Parsed->Blocks.back().Label] =
+            static_cast<unsigned>(Parsed->Blocks.size() - 1);
+        Current = &Parsed->Blocks.back();
+        Index += 2;
         continue;
       }
-      if (!current) {
-        Block block;
-        block.Label = "entry";
-        parsed->Blocks.push_back(std::move(block));
-        parsed->BlockIndex[parsed->Blocks.back().Label] = 0;
-        current = &parsed->Blocks.back();
+      if (!Current) {
+        Block NewBlock;
+        NewBlock.Label = "entry";
+        Parsed->Blocks.push_back(std::move(NewBlock));
+        Parsed->BlockIndex[Parsed->Blocks.back().Label] = 0;
+        Current = &Parsed->Blocks.back();
       }
-      TokenIndex start(index);
-      uint32_t line = tokens.getLine(start);
-      unsigned depth = 0;
-      TokenIndex last(index);
-      while (index < end) {
-        const Token &next = tokens.getToken(TokenIndex(index));
-        if (depth == 0 && index != start.getRawEncoding() &&
-            tokens.getLine(TokenIndex(index)) > line)
+      TokenIndex Start(Index);
+      uint32_t Line = Tokens.getLine(Start);
+      unsigned Depth = 0;
+      TokenIndex Last(Index);
+      while (Index < End) {
+        const Token &Next = Tokens.getToken(TokenIndex(Index));
+        if (Depth == 0 && Index != Start.getRawEncoding() &&
+            Tokens.getLine(TokenIndex(Index)) > Line)
           break;
-        if (next.Kind == TokenKind::LParen ||
-            next.Kind == TokenKind::LBracket ||
-            next.Kind == TokenKind::LBrace || next.Kind == TokenKind::Less)
-          ++depth;
-        else if (next.Kind == TokenKind::RParen ||
-                 next.Kind == TokenKind::RBracket ||
-                 next.Kind == TokenKind::RBrace ||
-                 next.Kind == TokenKind::Greater) {
-          if (depth != 0)
-            --depth;
+        if (Next.Kind == TokenKind::LParen ||
+            Next.Kind == TokenKind::LBracket ||
+            Next.Kind == TokenKind::LBrace || Next.Kind == TokenKind::Less)
+          ++Depth;
+        else if (Next.Kind == TokenKind::RParen ||
+                 Next.Kind == TokenKind::RBracket ||
+                 Next.Kind == TokenKind::RBrace ||
+                 Next.Kind == TokenKind::Greater) {
+          if (Depth != 0)
+            --Depth;
         }
-        last = TokenIndex(index);
-        ++index;
-        if (depth == 0 && index < end &&
-            tokens.getToken(TokenIndex(index)).Kind == TokenKind::Identifier &&
-            index + 1 < end &&
-            tokens.getToken(TokenIndex(index + 1)).Kind == TokenKind::Colon)
+        Last = TokenIndex(Index);
+        ++Index;
+        if (Depth == 0 && Index < End &&
+            Tokens.getToken(TokenIndex(Index)).Kind == TokenKind::Identifier &&
+            Index + 1 < End &&
+            Tokens.getToken(TokenIndex(Index + 1)).Kind == TokenKind::Colon)
           break;
       }
-      current->Instructions.push_back({start, last});
+      Current->Instructions.push_back({Start, Last});
     }
-    if (parsed->Blocks.empty())
-      parsed->Blocks.push_back(Block{"entry", {}});
-    slot = std::move(parsed);
-    return slot.get();
+    if (Parsed->Blocks.empty())
+      Parsed->Blocks.push_back(Block{"entry", {}});
+    Slot = std::move(Parsed);
+    return Slot.get();
   }
 
   llvm::Expected<ParsedFunction *>
-  getFunction(const MetaFunctionDefinition &definition) {
-    return parseFunction(definition);
+  getFunction(const MetaFunctionDefinition &Definition) {
+    return parseFunction(Definition);
   }
 
   llvm::Expected<Value>
-  evaluateDefinition(const MetaFunctionDefinition &definition,
-                     llvm::ArrayRef<Value> arguments) {
-    auto functionOrErr = getFunction(definition);
-    if (!functionOrErr)
-      return functionOrErr.takeError();
-    ParsedFunction &function = **functionOrErr;
-    if (function.ParameterNames.size() != arguments.size())
-      return error("meta function '" + definition.Name +
+  evaluateDefinition(const MetaFunctionDefinition &Definition,
+                     llvm::ArrayRef<Value> Arguments) {
+    auto FunctionOrErr = getFunction(Definition);
+    if (!FunctionOrErr)
+      return FunctionOrErr.takeError();
+    ParsedFunction &Function = **FunctionOrErr;
+    if (Function.ParameterNames.size() != Arguments.size())
+      return error("meta function '" + Definition.Name +
                    "' argument count mismatch");
-    const TokenizedBuffer &tokens = *definition.Tokens;
-    llvm::StringMap<Value> values;
-    for (size_t i = 0; i != arguments.size(); ++i) {
-      unsigned encodedType = function.ParameterTypes[i];
-      Value value = arguments[i];
-      if ((encodedType & 0x80000000u) == 0 &&
-          value.Kind == Value::Kind::Integer)
-        value.Integer = value.Integer.sextOrTrunc(encodedType);
-      values[function.ParameterNames[i]] = std::move(value);
+    const TokenizedBuffer &Tokens = *Definition.Tokens;
+    llvm::StringMap<Value> Values;
+    for (size_t I = 0; I != Arguments.size(); ++I) {
+      unsigned EncodedType = Function.ParameterTypes[I];
+      Value Value = Arguments[I];
+      if ((EncodedType & 0x80000000u) == 0 &&
+          Value.Kind == Value::Kind::Integer)
+        Value.Integer = Value.Integer.sextOrTrunc(EncodedType);
+      Values[Function.ParameterNames[I]] = std::move(Value);
     }
-    llvm::DenseMap<uint64_t, Value> memory;
-    uint64_t nextAddress = 1;
-    ActiveTokens = &tokens;
-    ActiveFunctionName = definition.Name;
+    llvm::DenseMap<uint64_t, Value> Memory;
+    uint64_t NextAddress = 1;
+    ActiveTokens = &Tokens;
+    ActiveFunctionName = Definition.Name;
 
-    unsigned blockIndex = 0;
-    std::string predecessor;
-    unsigned steps = 0;
-    while (steps++ < 1000000) {
-      if (blockIndex >= function.Blocks.size())
-        return error("meta function '" + definition.Name +
+    unsigned BlockIndex = 0;
+    std::string Predecessor;
+    unsigned Steps = 0;
+    while (Steps++ < 1000000) {
+      if (BlockIndex >= Function.Blocks.size())
+        return error("meta function '" + Definition.Name +
                      "' has no return block");
-      Block &block = function.Blocks[blockIndex];
-      bool returned = false;
-      bool branched = false;
-      unsigned nextBlock = 0;
-      std::string nextPredecessor;
-      for (const Instruction &instruction : block.Instructions) {
-        Cursor cursor(tokens, instruction.Begin, instruction.End);
-        std::string resultName;
-        if (cursor.at(TokenKind::LocalName) &&
-            cursor.peek(1).Kind == TokenKind::Equal) {
-          resultName = cursor.spelling().drop_front().str();
-          cursor.advance(2);
+      Block &Block = Function.Blocks[BlockIndex];
+      bool Returned = false;
+      bool Branched = false;
+      unsigned NextBlock = 0;
+      std::string NextPredecessor;
+      for (const Instruction &Instruction : Block.Instructions) {
+        TokenCursor Cursor(Tokens, Instruction.Begin, Instruction.End);
+        std::string ResultName;
+        if (Cursor.at(TokenKind::LocalName) &&
+            Cursor.peek(1).Kind == TokenKind::Equal) {
+          ResultName = Cursor.spelling().drop_front().str();
+          Cursor.advance(2);
         }
-        if (cursor.atEnd())
+        if (Cursor.atEnd())
           continue;
-        llvm::StringRef opcode = cursor.spelling();
-        TokenIndex location = cursor.getIndex();
-        cursor.advance();
+        llvm::StringRef Opcode = Cursor.spelling();
+        TokenIndex Location = Cursor.getIndex();
+        Cursor.advance();
 
-        if (opcode == "ret") {
-          TypeInfo type;
-          if (!parseType(cursor, type))
-            return errorAt("expected a meta return type", location);
-          if (type.isVoid())
+        if (Opcode == "ret") {
+          TypeInfo Type;
+          if (!parseType(Cursor, Type))
+            return errorAt("expected a meta return type", Location);
+          if (Type.isVoid())
             return Value::integer(llvm::APInt(1, 0));
-          auto value =
-              parseValue(cursor, type, values, memory, nextAddress, location);
-          if (!value)
-            return value.takeError();
-          return *value;
+          auto Value =
+              parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
+          if (!Value)
+            return Value.takeError();
+          return *Value;
         }
-        if (opcode == "br") {
-          if (cursor.consumeKeyword("label")) {
-            if (!cursor.at(TokenKind::LocalName))
-              return errorAt("expected a branch target", location);
-            nextPredecessor = block.Label;
-            auto found =
-                function.BlockIndex.find(cursor.spelling().drop_front());
-            if (found == function.BlockIndex.end())
-              return errorAt("unknown block", location);
-            cursor.advance();
-            nextBlock = found->second;
-            branched = true;
-            returned = true;
+        if (Opcode == "br") {
+          if (Cursor.consumeKeyword("label")) {
+            if (!Cursor.at(TokenKind::LocalName))
+              return errorAt("expected a branch target", Location);
+            NextPredecessor = Block.Label;
+            auto Found =
+                Function.BlockIndex.find(Cursor.spelling().drop_front());
+            if (Found == Function.BlockIndex.end())
+              return errorAt("unknown block", Location);
+            Cursor.advance();
+            NextBlock = Found->second;
+            Branched = true;
+            Returned = true;
             break;
           }
-          TypeInfo type;
-          if (!parseType(cursor, type))
-            return errorAt("expected a branch condition type", location);
-          auto condition =
-              parseValue(cursor, type, values, memory, nextAddress, location);
-          if (!condition)
-            return condition.takeError();
-          if (condition->Kind != Value::Kind::Integer)
-            return errorAt("branch condition must be an integer", location);
-          if (!cursor.consume(TokenKind::Comma))
-            return errorAt("expected ',' in a conditional branch", location);
-          if (!cursor.consumeKeyword("label"))
-            return errorAt("expected 'label'", location);
-          if (!cursor.at(TokenKind::LocalName))
-            return errorAt("expected a branch target", location);
-          std::string trueTarget = cursor.spelling().drop_front().str();
-          cursor.advance();
-          cursor.consume(TokenKind::Comma);
-          cursor.consumeKeyword("label");
-          if (!cursor.at(TokenKind::LocalName))
-            return errorAt("expected a branch target", location);
-          std::string falseTarget = cursor.spelling().drop_front().str();
-          std::string target =
-              condition->Integer.isZero() ? falseTarget : trueTarget;
-          auto found = function.BlockIndex.find(target);
-          if (found == function.BlockIndex.end())
-            return errorAt("unknown block", location);
-          nextBlock = found->second;
-          nextPredecessor = block.Label;
-          branched = true;
-          returned = true;
+          TypeInfo Type;
+          if (!parseType(Cursor, Type))
+            return errorAt("expected a branch condition type", Location);
+          auto Condition =
+              parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
+          if (!Condition)
+            return Condition.takeError();
+          if (Condition->Kind != Value::Kind::Integer)
+            return errorAt("branch condition must be an integer", Location);
+          if (!Cursor.consume(TokenKind::Comma))
+            return errorAt("expected ',' in a conditional branch", Location);
+          if (!Cursor.consumeKeyword("label"))
+            return errorAt("expected 'label'", Location);
+          if (!Cursor.at(TokenKind::LocalName))
+            return errorAt("expected a branch target", Location);
+          std::string TrueTarget = Cursor.spelling().drop_front().str();
+          Cursor.advance();
+          Cursor.consume(TokenKind::Comma);
+          Cursor.consumeKeyword("label");
+          if (!Cursor.at(TokenKind::LocalName))
+            return errorAt("expected a branch target", Location);
+          std::string FalseTarget = Cursor.spelling().drop_front().str();
+          std::string Target =
+              Condition->Integer.isZero() ? FalseTarget : TrueTarget;
+          auto Found = Function.BlockIndex.find(Target);
+          if (Found == Function.BlockIndex.end())
+            return errorAt("unknown block", Location);
+          NextBlock = Found->second;
+          NextPredecessor = Block.Label;
+          Branched = true;
+          Returned = true;
           break;
         }
-        if (opcode == "unreachable")
-          return errorAt("reached unreachable in meta function", location);
-        if (opcode == "phi") {
-          if (predecessor.empty())
-            return errorAt("phi without a predecessor", location);
-          TypeInfo type;
-          if (!parseType(cursor, type))
-            return errorAt("expected a phi type", location);
-          Value selected = zeroValue(type);
-          bool foundValue = false;
-          while (!cursor.atEnd()) {
-            if (!cursor.consume(TokenKind::LBracket))
+        if (Opcode == "unreachable")
+          return errorAt("reached unreachable in meta function", Location);
+        if (Opcode == "phi") {
+          if (Predecessor.empty())
+            return errorAt("phi without a predecessor", Location);
+          TypeInfo Type;
+          if (!parseType(Cursor, Type))
+            return errorAt("expected a phi type", Location);
+          Value Selected = zeroValue(Type);
+          bool FoundValue = false;
+          while (!Cursor.atEnd()) {
+            if (!Cursor.consume(TokenKind::LBracket))
               break;
-            auto value =
-                parseValue(cursor, type, values, memory, nextAddress, location);
-            if (!value)
-              return value.takeError();
-            cursor.consume(TokenKind::Comma);
-            if (!cursor.at(TokenKind::LocalName))
-              return errorAt("expected a phi predecessor", location);
-            std::string label = cursor.spelling().drop_front().str();
-            cursor.advance();
-            cursor.consume(TokenKind::RBracket);
-            if (label == predecessor) {
-              selected = *value;
-              foundValue = true;
+            auto Value =
+                parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
+            if (!Value)
+              return Value.takeError();
+            Cursor.consume(TokenKind::Comma);
+            if (!Cursor.at(TokenKind::LocalName))
+              return errorAt("expected a phi predecessor", Location);
+            std::string Label = Cursor.spelling().drop_front().str();
+            Cursor.advance();
+            Cursor.consume(TokenKind::RBracket);
+            if (Label == Predecessor) {
+              Selected = *Value;
+              FoundValue = true;
             }
-            if (!cursor.consume(TokenKind::Comma))
+            if (!Cursor.consume(TokenKind::Comma))
               break;
           }
-          if (!foundValue)
-            return errorAt("phi has no incoming value", location);
-          values[resultName] = std::move(selected);
+          if (!FoundValue)
+            return errorAt("phi has no incoming value", Location);
+          Values[ResultName] = std::move(Selected);
           continue;
         }
-        if (opcode == "icmp" || opcode == "fcmp") {
-          llvm::StringRef predicate = cursor.spelling();
-          cursor.advance();
-          TypeInfo type;
-          if (!parseType(cursor, type))
-            return errorAt("expected a comparison operand type", location);
-          auto lhs =
-              parseValue(cursor, type, values, memory, nextAddress, location);
-          if (!lhs)
-            return lhs.takeError();
-          cursor.consume(TokenKind::Comma);
-          auto rhs =
-              parseValue(cursor, type, values, memory, nextAddress, location);
-          if (!rhs)
-            return rhs.takeError();
-          bool result = false;
-          if (opcode == "icmp") {
-            if (lhs->Kind != Value::Kind::Integer ||
-                rhs->Kind != Value::Kind::Integer)
-              return errorAt("icmp operands must be integers", location);
-            if (predicate == "eq")
-              result = lhs->Integer == rhs->Integer;
-            else if (predicate == "ne")
-              result = lhs->Integer != rhs->Integer;
-            else if (predicate == "ugt")
-              result = lhs->Integer.ugt(rhs->Integer);
-            else if (predicate == "uge")
-              result = lhs->Integer.uge(rhs->Integer);
-            else if (predicate == "ult")
-              result = lhs->Integer.ult(rhs->Integer);
-            else if (predicate == "ule")
-              result = lhs->Integer.ule(rhs->Integer);
-            else if (predicate == "sgt")
-              result = lhs->Integer.sgt(rhs->Integer);
-            else if (predicate == "sge")
-              result = lhs->Integer.sge(rhs->Integer);
-            else if (predicate == "slt")
-              result = lhs->Integer.slt(rhs->Integer);
-            else if (predicate == "sle")
-              result = lhs->Integer.sle(rhs->Integer);
+        if (Opcode == "icmp" || Opcode == "fcmp") {
+          llvm::StringRef Predicate = Cursor.spelling();
+          Cursor.advance();
+          TypeInfo Type;
+          if (!parseType(Cursor, Type))
+            return errorAt("expected a comparison operand type", Location);
+          auto Lhs =
+              parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
+          if (!Lhs)
+            return Lhs.takeError();
+          Cursor.consume(TokenKind::Comma);
+          auto Rhs =
+              parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
+          if (!Rhs)
+            return Rhs.takeError();
+          bool Result = false;
+          if (Opcode == "icmp") {
+            if (Lhs->Kind != Value::Kind::Integer ||
+                Rhs->Kind != Value::Kind::Integer)
+              return errorAt("icmp operands must be integers", Location);
+            if (Predicate == "eq")
+              Result = Lhs->Integer == Rhs->Integer;
+            else if (Predicate == "ne")
+              Result = Lhs->Integer != Rhs->Integer;
+            else if (Predicate == "ugt")
+              Result = Lhs->Integer.ugt(Rhs->Integer);
+            else if (Predicate == "uge")
+              Result = Lhs->Integer.uge(Rhs->Integer);
+            else if (Predicate == "ult")
+              Result = Lhs->Integer.ult(Rhs->Integer);
+            else if (Predicate == "ule")
+              Result = Lhs->Integer.ule(Rhs->Integer);
+            else if (Predicate == "sgt")
+              Result = Lhs->Integer.sgt(Rhs->Integer);
+            else if (Predicate == "sge")
+              Result = Lhs->Integer.sge(Rhs->Integer);
+            else if (Predicate == "slt")
+              Result = Lhs->Integer.slt(Rhs->Integer);
+            else if (Predicate == "sle")
+              Result = Lhs->Integer.sle(Rhs->Integer);
             else
-              return errorAt("unsupported icmp predicate", location);
+              return errorAt("unsupported icmp predicate", Location);
           } else {
-            if (lhs->Kind != Value::Kind::Float ||
-                rhs->Kind != Value::Kind::Float)
-              return errorAt("fcmp operands must be floats", location);
-            llvm::APFloat::cmpResult cmp = lhs->Float.compare(rhs->Float);
-            bool unordered = cmp == llvm::APFloat::cmpUnordered;
-            bool equal = cmp == llvm::APFloat::cmpEqual;
-            bool less = cmp == llvm::APFloat::cmpLessThan;
-            bool greater = cmp == llvm::APFloat::cmpGreaterThan;
-            if (predicate == "false")
-              result = false;
-            else if (predicate == "true")
-              result = true;
-            else if (predicate == "oeq")
-              result = !unordered && equal;
-            else if (predicate == "one")
-              result = !unordered && !equal;
-            else if (predicate == "olt")
-              result = !unordered && less;
-            else if (predicate == "ole")
-              result = !unordered && (less || equal);
-            else if (predicate == "ogt")
-              result = !unordered && greater;
-            else if (predicate == "oge")
-              result = !unordered && (greater || equal);
-            else if (predicate == "ord")
-              result = !unordered;
-            else if (predicate == "ueq")
-              result = unordered || equal;
-            else if (predicate == "une")
-              result = unordered || !equal;
-            else if (predicate == "ult")
-              result = unordered || less;
-            else if (predicate == "ule")
-              result = unordered || less || equal;
-            else if (predicate == "ugt")
-              result = unordered || greater;
-            else if (predicate == "uge")
-              result = unordered || greater || equal;
-            else if (predicate == "uno")
-              result = unordered;
+            if (Lhs->Kind != Value::Kind::Float ||
+                Rhs->Kind != Value::Kind::Float)
+              return errorAt("fcmp operands must be floats", Location);
+            llvm::APFloat::cmpResult Cmp = Lhs->Float.compare(Rhs->Float);
+            bool Unordered = Cmp == llvm::APFloat::cmpUnordered;
+            bool Equal = Cmp == llvm::APFloat::cmpEqual;
+            bool Less = Cmp == llvm::APFloat::cmpLessThan;
+            bool Greater = Cmp == llvm::APFloat::cmpGreaterThan;
+            if (Predicate == "false")
+              Result = false;
+            else if (Predicate == "true")
+              Result = true;
+            else if (Predicate == "oeq")
+              Result = !Unordered && Equal;
+            else if (Predicate == "one")
+              Result = !Unordered && !Equal;
+            else if (Predicate == "olt")
+              Result = !Unordered && Less;
+            else if (Predicate == "ole")
+              Result = !Unordered && (Less || Equal);
+            else if (Predicate == "ogt")
+              Result = !Unordered && Greater;
+            else if (Predicate == "oge")
+              Result = !Unordered && (Greater || Equal);
+            else if (Predicate == "ord")
+              Result = !Unordered;
+            else if (Predicate == "ueq")
+              Result = Unordered || Equal;
+            else if (Predicate == "une")
+              Result = Unordered || !Equal;
+            else if (Predicate == "ult")
+              Result = Unordered || Less;
+            else if (Predicate == "ule")
+              Result = Unordered || Less || Equal;
+            else if (Predicate == "ugt")
+              Result = Unordered || Greater;
+            else if (Predicate == "uge")
+              Result = Unordered || Greater || Equal;
+            else if (Predicate == "uno")
+              Result = Unordered;
             else
-              return errorAt("unsupported fcmp predicate", location);
+              return errorAt("unsupported fcmp predicate", Location);
           }
-          values[resultName] = Value::integer(llvm::APInt(1, result ? 1 : 0));
+          Values[ResultName] = Value::integer(llvm::APInt(1, Result ? 1 : 0));
           continue;
         }
-        if (opcode == "select") {
-          TypeInfo conditionType;
-          if (!parseType(cursor, conditionType))
-            return errorAt("expected a select condition type", location);
-          auto condition = parseValue(cursor, conditionType, values, memory,
-                                      nextAddress, location);
-          if (!condition)
-            return condition.takeError();
-          cursor.consume(TokenKind::Comma);
-          TypeInfo type;
-          if (!parseType(cursor, type))
-            return errorAt("expected a select value type", location);
-          auto trueValue =
-              parseValue(cursor, type, values, memory, nextAddress, location);
-          if (!trueValue)
-            return trueValue.takeError();
-          cursor.consume(TokenKind::Comma);
-          TypeInfo falseType;
-          if (!parseType(cursor, falseType))
-            return errorAt("expected a select value type", location);
-          auto falseValue = parseValue(cursor, falseType, values, memory,
-                                       nextAddress, location);
-          if (!falseValue)
-            return falseValue.takeError();
-          values[resultName] = condition->Kind == Value::Kind::Integer &&
-                                       !condition->Integer.isZero()
-                                   ? *trueValue
-                                   : *falseValue;
+        if (Opcode == "select") {
+          TypeInfo ConditionType;
+          if (!parseType(Cursor, ConditionType))
+            return errorAt("expected a select condition type", Location);
+          auto Condition = parseValue(Cursor, ConditionType, Values, Memory,
+                                      NextAddress, Location);
+          if (!Condition)
+            return Condition.takeError();
+          Cursor.consume(TokenKind::Comma);
+          TypeInfo Type;
+          if (!parseType(Cursor, Type))
+            return errorAt("expected a select value type", Location);
+          auto TrueValue =
+              parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
+          if (!TrueValue)
+            return TrueValue.takeError();
+          Cursor.consume(TokenKind::Comma);
+          TypeInfo FalseType;
+          if (!parseType(Cursor, FalseType))
+            return errorAt("expected a select value type", Location);
+          auto FalseValue = parseValue(Cursor, FalseType, Values, Memory,
+                                       NextAddress, Location);
+          if (!FalseValue)
+            return FalseValue.takeError();
+          Values[ResultName] = Condition->Kind == Value::Kind::Integer &&
+                                       !Condition->Integer.isZero()
+                                   ? *TrueValue
+                                   : *FalseValue;
           continue;
         }
-        if (opcode == "call") {
-          auto value =
-              evaluateCall(cursor, values, memory, nextAddress, location);
-          if (!value)
-            return value.takeError();
-          if (!resultName.empty())
-            values[resultName] = *value;
+        if (Opcode == "call") {
+          auto Value =
+              evaluateCall(Cursor, Values, Memory, NextAddress, Location);
+          if (!Value)
+            return Value.takeError();
+          if (!ResultName.empty())
+            Values[ResultName] = *Value;
           continue;
         }
-        if (opcode == "switch") {
-          TypeInfo type;
-          if (!parseType(cursor, type))
-            return errorAt("expected a switch condition type", location);
-          auto condition =
-              parseValue(cursor, type, values, memory, nextAddress, location);
-          if (!condition)
-            return condition.takeError();
-          cursor.consume(TokenKind::Comma);
-          cursor.consumeKeyword("label");
-          if (!cursor.at(TokenKind::LocalName))
-            return errorAt("expected a switch default target", location);
-          std::string target = cursor.spelling().drop_front().str();
-          cursor.advance();
-          if (cursor.consume(TokenKind::LBracket)) {
-            while (!cursor.atEnd() && !cursor.at(TokenKind::RBracket)) {
-              TypeInfo caseType;
-              if (!parseType(cursor, caseType))
+        if (Opcode == "switch") {
+          TypeInfo Type;
+          if (!parseType(Cursor, Type))
+            return errorAt("expected a switch condition type", Location);
+          auto Condition =
+              parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
+          if (!Condition)
+            return Condition.takeError();
+          Cursor.consume(TokenKind::Comma);
+          Cursor.consumeKeyword("label");
+          if (!Cursor.at(TokenKind::LocalName))
+            return errorAt("expected a switch default target", Location);
+          std::string Target = Cursor.spelling().drop_front().str();
+          Cursor.advance();
+          if (Cursor.consume(TokenKind::LBracket)) {
+            while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBracket)) {
+              TypeInfo CaseType;
+              if (!parseType(Cursor, CaseType))
                 break;
-              auto caseValue = parseValue(cursor, caseType, values, memory,
-                                          nextAddress, location);
-              if (!caseValue)
-                return caseValue.takeError();
-              cursor.consume(TokenKind::Comma);
-              cursor.consumeKeyword("label");
-              if (!cursor.at(TokenKind::LocalName))
+              auto CaseValue = parseValue(Cursor, CaseType, Values, Memory,
+                                          NextAddress, Location);
+              if (!CaseValue)
+                return CaseValue.takeError();
+              Cursor.consume(TokenKind::Comma);
+              Cursor.consumeKeyword("label");
+              if (!Cursor.at(TokenKind::LocalName))
                 break;
-              std::string caseTarget = cursor.spelling().drop_front().str();
-              cursor.advance();
-              if (condition->Kind == Value::Kind::Integer &&
-                  caseValue->Kind == Value::Kind::Integer &&
-                  caseValue->Integer == condition->Integer)
-                target = caseTarget;
-              cursor.consume(TokenKind::Comma);
+              std::string CaseTarget = Cursor.spelling().drop_front().str();
+              Cursor.advance();
+              if (Condition->Kind == Value::Kind::Integer &&
+                  CaseValue->Kind == Value::Kind::Integer &&
+                  CaseValue->Integer == Condition->Integer)
+                Target = CaseTarget;
+              Cursor.consume(TokenKind::Comma);
             }
           }
-          auto found = function.BlockIndex.find(target);
-          if (found == function.BlockIndex.end())
-            return errorAt("unknown block", location);
-          nextBlock = found->second;
-          nextPredecessor = block.Label;
-          branched = true;
-          returned = true;
+          auto Found = Function.BlockIndex.find(Target);
+          if (Found == Function.BlockIndex.end())
+            return errorAt("unknown block", Location);
+          NextBlock = Found->second;
+          NextPredecessor = Block.Label;
+          Branched = true;
+          Returned = true;
           break;
         }
 
-        if (opcode == "indirectbr") {
-          TypeInfo type;
-          if (!parseType(cursor, type))
-            return errorAt("expected an indirectbr address type", location);
-          auto address =
-              parseValue(cursor, type, values, memory, nextAddress, location);
-          if (!address)
-            return address.takeError();
-          if (address->Kind != Value::Kind::Integer)
-            return errorAt("indirectbr address must be an integer", location);
-          cursor.consume(TokenKind::Comma);
-          std::string target;
-          if (cursor.consume(TokenKind::LBracket)) {
-            uint64_t wanted = address->Integer.getZExtValue();
-            while (!cursor.atEnd() && !cursor.at(TokenKind::RBracket)) {
-              if (cursor.consumeKeyword("label") &&
-                  cursor.at(TokenKind::LocalName)) {
-                std::string label = cursor.spelling().drop_front().str();
-                if (blockAddressValue(definition.Name, label) == wanted)
-                  target = label;
-                cursor.advance();
+        if (Opcode == "indirectbr") {
+          TypeInfo Type;
+          if (!parseType(Cursor, Type))
+            return errorAt("expected an indirectbr address type", Location);
+          auto Address =
+              parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
+          if (!Address)
+            return Address.takeError();
+          if (Address->Kind != Value::Kind::Integer)
+            return errorAt("indirectbr address must be an integer", Location);
+          Cursor.consume(TokenKind::Comma);
+          std::string Target;
+          if (Cursor.consume(TokenKind::LBracket)) {
+            uint64_t Wanted = Address->Integer.getZExtValue();
+            while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBracket)) {
+              if (Cursor.consumeKeyword("label") &&
+                  Cursor.at(TokenKind::LocalName)) {
+                std::string Label = Cursor.spelling().drop_front().str();
+                if (blockAddressValue(Definition.Name, Label) == Wanted)
+                  Target = Label;
+                Cursor.advance();
               }
-              if (!cursor.consume(TokenKind::Comma))
+              if (!Cursor.consume(TokenKind::Comma))
                 break;
             }
-            cursor.consume(TokenKind::RBracket);
+            Cursor.consume(TokenKind::RBracket);
           }
-          if (target.empty())
+          if (Target.empty())
             return errorAt("indirectbr target is not in the destination list",
-                           location);
-          auto found = function.BlockIndex.find(target);
-          if (found == function.BlockIndex.end())
-            return errorAt("unknown block", location);
-          nextBlock = found->second;
-          nextPredecessor = block.Label;
-          branched = true;
-          returned = true;
+                           Location);
+          auto Found = Function.BlockIndex.find(Target);
+          if (Found == Function.BlockIndex.end())
+            return errorAt("unknown block", Location);
+          NextBlock = Found->second;
+          NextPredecessor = Block.Label;
+          Branched = true;
+          Returned = true;
           break;
         }
 
-        if (opcode == "extractvalue") {
-          TypeInfo aggregateType;
-          if (!parseType(cursor, aggregateType))
-            return errorAt("expected an aggregate type", location);
-          auto aggregate = parseValue(cursor, aggregateType, values, memory,
-                                      nextAddress, location);
-          if (!aggregate)
-            return aggregate.takeError();
-          cursor.consume(TokenKind::Comma);
-          uint64_t index = 0;
-          if (cursor.at(TokenKind::Integer))
-            cursor.spelling().getAsInteger(10, index);
-          cursor.advance();
-          if (aggregate->Kind != Value::Kind::Aggregate ||
-              index >= aggregate->Elements.size())
-            return errorAt("extractvalue index out of range", location);
-          values[resultName] = aggregate->Elements[index];
+        if (Opcode == "extractvalue") {
+          TypeInfo AggregateType;
+          if (!parseType(Cursor, AggregateType))
+            return errorAt("expected an aggregate type", Location);
+          auto Aggregate = parseValue(Cursor, AggregateType, Values, Memory,
+                                      NextAddress, Location);
+          if (!Aggregate)
+            return Aggregate.takeError();
+          Cursor.consume(TokenKind::Comma);
+          uint64_t Index = 0;
+          if (Cursor.at(TokenKind::Integer))
+            Cursor.spelling().getAsInteger(10, Index);
+          Cursor.advance();
+          if (Aggregate->Kind != Value::Kind::Aggregate ||
+              Index >= Aggregate->Elements.size())
+            return errorAt("extractvalue index out of range", Location);
+          Values[ResultName] = Aggregate->Elements[Index];
           continue;
         }
-        if (opcode == "insertvalue") {
-          TypeInfo aggregateType;
-          if (!parseType(cursor, aggregateType))
-            return errorAt("expected an aggregate type", location);
-          auto aggregate = parseValue(cursor, aggregateType, values, memory,
-                                      nextAddress, location);
-          if (!aggregate)
-            return aggregate.takeError();
-          cursor.consume(TokenKind::Comma);
-          TypeInfo elementType;
-          if (!parseType(cursor, elementType))
-            return errorAt("expected an inserted element type", location);
-          auto element = parseValue(cursor, elementType, values, memory,
-                                    nextAddress, location);
-          if (!element)
-            return element.takeError();
-          cursor.consume(TokenKind::Comma);
-          uint64_t index = 0;
-          if (cursor.at(TokenKind::Integer))
-            cursor.spelling().getAsInteger(10, index);
-          cursor.advance();
-          if (aggregate->Kind != Value::Kind::Aggregate)
-            return errorAt("insertvalue requires an aggregate", location);
-          std::vector<Value> elements = aggregate->Elements;
-          while (elements.size() <= index)
-            elements.push_back(zeroValue(TypeInfo()));
-          elements[index] = *element;
-          values[resultName] = Value::aggregate(std::move(elements));
+        if (Opcode == "insertvalue") {
+          TypeInfo AggregateType;
+          if (!parseType(Cursor, AggregateType))
+            return errorAt("expected an aggregate type", Location);
+          auto Aggregate = parseValue(Cursor, AggregateType, Values, Memory,
+                                      NextAddress, Location);
+          if (!Aggregate)
+            return Aggregate.takeError();
+          Cursor.consume(TokenKind::Comma);
+          TypeInfo ElementType;
+          if (!parseType(Cursor, ElementType))
+            return errorAt("expected an inserted element type", Location);
+          auto Element = parseValue(Cursor, ElementType, Values, Memory,
+                                    NextAddress, Location);
+          if (!Element)
+            return Element.takeError();
+          Cursor.consume(TokenKind::Comma);
+          uint64_t Index = 0;
+          if (Cursor.at(TokenKind::Integer))
+            Cursor.spelling().getAsInteger(10, Index);
+          Cursor.advance();
+          if (Aggregate->Kind != Value::Kind::Aggregate)
+            return errorAt("insertvalue requires an aggregate", Location);
+          std::vector<Value> Elements = Aggregate->Elements;
+          while (Elements.size() <= Index)
+            Elements.push_back(zeroValue(TypeInfo()));
+          Elements[Index] = *Element;
+          Values[ResultName] = Value::aggregate(std::move(Elements));
           continue;
         }
-        if (opcode == "extractelement") {
-          TypeInfo vectorType;
-          if (!parseType(cursor, vectorType))
-            return errorAt("expected a vector type", location);
-          auto vector = parseValue(cursor, vectorType, values, memory,
-                                   nextAddress, location);
-          if (!vector)
-            return vector.takeError();
-          cursor.consume(TokenKind::Comma);
-          TypeInfo indexType;
-          if (!parseType(cursor, indexType))
-            return errorAt("expected an index type", location);
-          auto index = parseValue(cursor, indexType, values, memory,
-                                  nextAddress, location);
-          if (!index)
-            return index.takeError();
-          if (vector->Kind != Value::Kind::Aggregate ||
-              index->Kind != Value::Kind::Integer)
+        if (Opcode == "extractelement") {
+          TypeInfo VectorType;
+          if (!parseType(Cursor, VectorType))
+            return errorAt("expected a vector type", Location);
+          auto Vector = parseValue(Cursor, VectorType, Values, Memory,
+                                   NextAddress, Location);
+          if (!Vector)
+            return Vector.takeError();
+          Cursor.consume(TokenKind::Comma);
+          TypeInfo IndexType;
+          if (!parseType(Cursor, IndexType))
+            return errorAt("expected an index type", Location);
+          auto Index = parseValue(Cursor, IndexType, Values, Memory,
+                                  NextAddress, Location);
+          if (!Index)
+            return Index.takeError();
+          if (Vector->Kind != Value::Kind::Aggregate ||
+              Index->Kind != Value::Kind::Integer)
             return errorAt("extractelement requires a vector and an integer",
-                           location);
-          uint64_t position = index->Integer.getZExtValue();
-          if (position >= vector->Elements.size())
-            return errorAt("extractelement index out of range", location);
-          values[resultName] = vector->Elements[position];
+                           Location);
+          uint64_t Position = Index->Integer.getZExtValue();
+          if (Position >= Vector->Elements.size())
+            return errorAt("extractelement index out of range", Location);
+          Values[ResultName] = Vector->Elements[Position];
           continue;
         }
-        if (opcode == "insertelement") {
-          TypeInfo vectorType;
-          if (!parseType(cursor, vectorType))
-            return errorAt("expected a vector type", location);
-          auto vector = parseValue(cursor, vectorType, values, memory,
-                                   nextAddress, location);
-          if (!vector)
-            return vector.takeError();
-          cursor.consume(TokenKind::Comma);
-          TypeInfo elementType;
-          if (!parseType(cursor, elementType))
-            return errorAt("expected an element type", location);
-          auto element = parseValue(cursor, elementType, values, memory,
-                                    nextAddress, location);
-          if (!element)
-            return element.takeError();
-          cursor.consume(TokenKind::Comma);
-          TypeInfo indexType;
-          if (!parseType(cursor, indexType))
-            return errorAt("expected an index type", location);
-          auto index = parseValue(cursor, indexType, values, memory,
-                                  nextAddress, location);
-          if (!index)
-            return index.takeError();
-          if (vector->Kind != Value::Kind::Aggregate ||
-              index->Kind != Value::Kind::Integer)
+        if (Opcode == "insertelement") {
+          TypeInfo VectorType;
+          if (!parseType(Cursor, VectorType))
+            return errorAt("expected a vector type", Location);
+          auto Vector = parseValue(Cursor, VectorType, Values, Memory,
+                                   NextAddress, Location);
+          if (!Vector)
+            return Vector.takeError();
+          Cursor.consume(TokenKind::Comma);
+          TypeInfo ElementType;
+          if (!parseType(Cursor, ElementType))
+            return errorAt("expected an element type", Location);
+          auto Element = parseValue(Cursor, ElementType, Values, Memory,
+                                    NextAddress, Location);
+          if (!Element)
+            return Element.takeError();
+          Cursor.consume(TokenKind::Comma);
+          TypeInfo IndexType;
+          if (!parseType(Cursor, IndexType))
+            return errorAt("expected an index type", Location);
+          auto Index = parseValue(Cursor, IndexType, Values, Memory,
+                                  NextAddress, Location);
+          if (!Index)
+            return Index.takeError();
+          if (Vector->Kind != Value::Kind::Aggregate ||
+              Index->Kind != Value::Kind::Integer)
             return errorAt("insertelement requires a vector and an integer",
-                           location);
-          uint64_t position = index->Integer.getZExtValue();
-          std::vector<Value> elements = vector->Elements;
-          while (elements.size() <= position)
-            elements.push_back(zeroValue(TypeInfo()));
-          elements[position] = *element;
-          values[resultName] = Value::aggregate(std::move(elements));
+                           Location);
+          uint64_t Position = Index->Integer.getZExtValue();
+          std::vector<Value> Elements = Vector->Elements;
+          while (Elements.size() <= Position)
+            Elements.push_back(zeroValue(TypeInfo()));
+          Elements[Position] = *Element;
+          Values[ResultName] = Value::aggregate(std::move(Elements));
           continue;
         }
-        if (opcode == "shufflevector") {
-          TypeInfo vectorType;
-          if (!parseType(cursor, vectorType))
-            return errorAt("expected a vector type", location);
-          auto first = parseValue(cursor, vectorType, values, memory,
-                                  nextAddress, location);
-          if (!first)
-            return first.takeError();
-          cursor.consume(TokenKind::Comma);
-          TypeInfo secondType;
-          if (!parseType(cursor, secondType))
-            return errorAt("expected a second vector type", location);
-          auto second = parseValue(cursor, secondType, values, memory,
-                                   nextAddress, location);
-          if (!second)
-            return second.takeError();
-          cursor.consume(TokenKind::Comma);
-          TypeInfo maskType;
-          if (!parseType(cursor, maskType))
-            return errorAt("expected a mask type", location);
-          auto mask = parseValue(cursor, maskType, values, memory, nextAddress,
-                                 location);
-          if (!mask)
-            return mask.takeError();
-          if (first->Kind != Value::Kind::Aggregate ||
-              second->Kind != Value::Kind::Aggregate ||
-              mask->Kind != Value::Kind::Aggregate)
+        if (Opcode == "shufflevector") {
+          TypeInfo VectorType;
+          if (!parseType(Cursor, VectorType))
+            return errorAt("expected a vector type", Location);
+          auto First = parseValue(Cursor, VectorType, Values, Memory,
+                                  NextAddress, Location);
+          if (!First)
+            return First.takeError();
+          Cursor.consume(TokenKind::Comma);
+          TypeInfo SecondType;
+          if (!parseType(Cursor, SecondType))
+            return errorAt("expected a second vector type", Location);
+          auto Second = parseValue(Cursor, SecondType, Values, Memory,
+                                   NextAddress, Location);
+          if (!Second)
+            return Second.takeError();
+          Cursor.consume(TokenKind::Comma);
+          TypeInfo MaskType;
+          if (!parseType(Cursor, MaskType))
+            return errorAt("expected a mask type", Location);
+          auto Mask = parseValue(Cursor, MaskType, Values, Memory, NextAddress,
+                                 Location);
+          if (!Mask)
+            return Mask.takeError();
+          if (First->Kind != Value::Kind::Aggregate ||
+              Second->Kind != Value::Kind::Aggregate ||
+              Mask->Kind != Value::Kind::Aggregate)
             return errorAt("shufflevector requires vectors and a mask",
-                           location);
-          std::vector<Value> combined = first->Elements;
-          combined.insert(combined.end(), second->Elements.begin(),
-                          second->Elements.end());
-          std::vector<Value> result;
-          for (const Value &entry : mask->Elements) {
-            if (entry.Kind != Value::Kind::Integer)
-              return errorAt("shuffle mask must contain integers", location);
-            uint64_t index = entry.Integer.getZExtValue();
-            if ((entry.Integer.getBitWidth() > 0 &&
-                 entry.Integer.isAllOnes()) ||
-                index >= combined.size()) {
-              result.push_back(zeroValue(TypeInfo()));
+                           Location);
+          std::vector<Value> Combined = First->Elements;
+          Combined.insert(Combined.end(), Second->Elements.begin(),
+                          Second->Elements.end());
+          std::vector<Value> Result;
+          for (const Value &Entry : Mask->Elements) {
+            if (Entry.Kind != Value::Kind::Integer)
+              return errorAt("shuffle mask must contain integers", Location);
+            uint64_t Index = Entry.Integer.getZExtValue();
+            if ((Entry.Integer.getBitWidth() > 0 &&
+                 Entry.Integer.isAllOnes()) ||
+                Index >= Combined.size()) {
+              Result.push_back(zeroValue(TypeInfo()));
               continue;
             }
-            result.push_back(combined[index]);
+            Result.push_back(Combined[Index]);
           }
-          values[resultName] = Value::aggregate(std::move(result));
+          Values[ResultName] = Value::aggregate(std::move(Result));
           continue;
         }
-        if (opcode == "alloca") {
-          TypeInfo allocatedType;
-          if (!parseType(cursor, allocatedType))
-            return errorAt("expected an allocated type", location);
-          uint64_t address = nextAddress++;
-          memory[address] = zeroValue(allocatedType);
-          values[resultName] = Value::integer(llvm::APInt(64, address));
+        if (Opcode == "alloca") {
+          TypeInfo AllocatedType;
+          if (!parseType(Cursor, AllocatedType))
+            return errorAt("expected an allocated type", Location);
+          uint64_t Address = NextAddress++;
+          Memory[Address] = zeroValue(AllocatedType);
+          Values[ResultName] = Value::integer(llvm::APInt(64, Address));
           continue;
         }
-        if (opcode == "load") {
-          TypeInfo type;
-          if (!parseType(cursor, type))
-            return errorAt("expected a loaded type", location);
-          cursor.consume(TokenKind::Comma);
-          TypeInfo pointerType;
-          parseType(cursor, pointerType);
-          auto pointer = parseValue(cursor, pointerType, values, memory,
-                                    nextAddress, location);
-          if (!pointer)
-            return pointer.takeError();
-          if (pointer->Kind != Value::Kind::Integer)
-            return errorAt("load pointer must be an integer address", location);
-          auto found = memory.find(pointer->Integer.getZExtValue());
-          values[resultName] =
-              found == memory.end() ? zeroValue(type) : found->second;
+        if (Opcode == "load") {
+          TypeInfo Type;
+          if (!parseType(Cursor, Type))
+            return errorAt("expected a loaded type", Location);
+          Cursor.consume(TokenKind::Comma);
+          TypeInfo PointerType;
+          parseType(Cursor, PointerType);
+          auto Pointer = parseValue(Cursor, PointerType, Values, Memory,
+                                    NextAddress, Location);
+          if (!Pointer)
+            return Pointer.takeError();
+          if (Pointer->Kind != Value::Kind::Integer)
+            return errorAt("load pointer must be an integer address", Location);
+          auto Found = Memory.find(Pointer->Integer.getZExtValue());
+          Values[ResultName] =
+              Found == Memory.end() ? zeroValue(Type) : Found->second;
           continue;
         }
-        if (opcode == "store") {
-          TypeInfo type;
-          if (!parseType(cursor, type))
-            return errorAt("expected a stored type", location);
-          auto value =
-              parseValue(cursor, type, values, memory, nextAddress, location);
-          if (!value)
-            return value.takeError();
-          cursor.consume(TokenKind::Comma);
-          TypeInfo pointerType;
-          parseType(cursor, pointerType);
-          auto pointer = parseValue(cursor, pointerType, values, memory,
-                                    nextAddress, location);
-          if (!pointer)
-            return pointer.takeError();
-          if (pointer->Kind != Value::Kind::Integer)
+        if (Opcode == "store") {
+          TypeInfo Type;
+          if (!parseType(Cursor, Type))
+            return errorAt("expected a stored type", Location);
+          auto Value =
+              parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
+          if (!Value)
+            return Value.takeError();
+          Cursor.consume(TokenKind::Comma);
+          TypeInfo PointerType;
+          parseType(Cursor, PointerType);
+          auto Pointer = parseValue(Cursor, PointerType, Values, Memory,
+                                    NextAddress, Location);
+          if (!Pointer)
+            return Pointer.takeError();
+          if (Pointer->Kind != Value::Kind::Integer)
             return errorAt("store pointer must be an integer address",
-                           location);
-          memory[pointer->Integer.getZExtValue()] = *value;
+                           Location);
+          Memory[Pointer->Integer.getZExtValue()] = *Value;
           continue;
         }
-        if (opcode == "getelementptr") {
-          TypeInfo sourceType;
-          if (!parseType(cursor, sourceType))
-            return errorAt("expected a gep source type", location);
-          cursor.consume(TokenKind::Comma);
-          TypeInfo pointerType;
-          parseType(cursor, pointerType);
-          auto pointer = parseValue(cursor, pointerType, values, memory,
-                                    nextAddress, location);
-          if (!pointer)
-            return pointer.takeError();
-          uint64_t offset = 0;
-          while (cursor.consume(TokenKind::Comma)) {
-            TypeInfo indexType;
-            if (!parseType(cursor, indexType))
+        if (Opcode == "getelementptr") {
+          TypeInfo SourceType;
+          if (!parseType(Cursor, SourceType))
+            return errorAt("expected a gep source type", Location);
+          Cursor.consume(TokenKind::Comma);
+          TypeInfo PointerType;
+          parseType(Cursor, PointerType);
+          auto Pointer = parseValue(Cursor, PointerType, Values, Memory,
+                                    NextAddress, Location);
+          if (!Pointer)
+            return Pointer.takeError();
+          uint64_t Offset = 0;
+          while (Cursor.consume(TokenKind::Comma)) {
+            TypeInfo IndexType;
+            if (!parseType(Cursor, IndexType))
               break;
-            auto index = parseValue(cursor, indexType, values, memory,
-                                    nextAddress, location);
-            if (!index)
-              return index.takeError();
-            if (index->Kind == Value::Kind::Integer)
-              offset += index->Integer.getZExtValue();
+            auto Index = parseValue(Cursor, IndexType, Values, Memory,
+                                    NextAddress, Location);
+            if (!Index)
+              return Index.takeError();
+            if (Index->Kind == Value::Kind::Integer)
+              Offset += Index->Integer.getZExtValue();
           }
-          uint64_t address = pointer->Kind == Value::Kind::Integer
-                                 ? pointer->Integer.getZExtValue()
+          uint64_t Address = Pointer->Kind == Value::Kind::Integer
+                                 ? Pointer->Integer.getZExtValue()
                                  : 0;
-          values[resultName] =
-              Value::integer(llvm::APInt(64, address + offset));
+          Values[ResultName] =
+              Value::integer(llvm::APInt(64, Address + Offset));
           continue;
         }
-        if (opcode == "freeze") {
-          TypeInfo type;
-          if (!parseType(cursor, type))
-            return errorAt("expected a freeze type", location);
-          auto value =
-              parseValue(cursor, type, values, memory, nextAddress, location);
-          if (!value)
-            return value.takeError();
-          values[resultName] = *value;
+        if (Opcode == "freeze") {
+          TypeInfo Type;
+          if (!parseType(Cursor, Type))
+            return errorAt("expected a freeze type", Location);
+          auto Value =
+              parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
+          if (!Value)
+            return Value.takeError();
+          Values[ResultName] = *Value;
           continue;
         }
 
-        llvm::StringRef operation = opcode;
-        while (cursor.at(TokenKind::Identifier) &&
-               llvm::StringSwitch<bool>(cursor.spelling())
+        llvm::StringRef Operation = Opcode;
+        while (Cursor.at(TokenKind::Identifier) &&
+               llvm::StringSwitch<bool>(Cursor.spelling())
                    .Cases({"nuw", "nsw", "exact", "nneg"}, true)
                    .Default(false))
-          cursor.advance();
-        if (operation == "fneg") {
-          TypeInfo type;
-          if (!parseType(cursor, type))
-            return errorAt("expected a float type", location);
-          auto operand =
-              parseValue(cursor, type, values, memory, nextAddress, location);
-          if (!operand)
-            return operand.takeError();
-          if (operand->Kind != Value::Kind::Float)
-            return errorAt("fneg requires a float", location);
-          llvm::APFloat result = operand->Float;
-          result.changeSign();
-          values[resultName] = Value::floating(std::move(result));
+          Cursor.advance();
+        if (Operation == "fneg") {
+          TypeInfo Type;
+          if (!parseType(Cursor, Type))
+            return errorAt("expected a float type", Location);
+          auto Operand =
+              parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
+          if (!Operand)
+            return Operand.takeError();
+          if (Operand->Kind != Value::Kind::Float)
+            return errorAt("fneg requires a float", Location);
+          llvm::APFloat Result = Operand->Float;
+          Result.changeSign();
+          Values[ResultName] = Value::floating(std::move(Result));
           continue;
         }
-        TypeInfo type;
-        if (!parseType(cursor, type))
-          return errorAt("expected an integer type in '" + operation + "'",
-                         location);
-        if (operation == "fadd" || operation == "fsub" || operation == "fmul" ||
-            operation == "fdiv" || operation == "frem") {
-          auto lhs =
-              parseValue(cursor, type, values, memory, nextAddress, location);
-          if (!lhs)
-            return lhs.takeError();
-          cursor.consume(TokenKind::Comma);
-          auto rhs =
-              parseValue(cursor, type, values, memory, nextAddress, location);
-          if (!rhs)
-            return rhs.takeError();
-          if (lhs->Kind != Value::Kind::Float ||
-              rhs->Kind != Value::Kind::Float)
-            return errorAt("floating operation requires floats", location);
-          llvm::APFloat value = lhs->Float;
-          llvm::APFloat::opStatus status = llvm::APFloat::opOK;
-          if (operation == "fadd")
-            status = value.add(rhs->Float, llvm::APFloat::rmNearestTiesToEven);
-          else if (operation == "fsub")
-            status =
-                value.subtract(rhs->Float, llvm::APFloat::rmNearestTiesToEven);
-          else if (operation == "fmul")
-            status =
-                value.multiply(rhs->Float, llvm::APFloat::rmNearestTiesToEven);
-          else if (operation == "fdiv")
-            status =
-                value.divide(rhs->Float, llvm::APFloat::rmNearestTiesToEven);
+        TypeInfo Type;
+        if (!parseType(Cursor, Type))
+          return errorAt("expected an integer type in '" + Operation + "'",
+                         Location);
+        if (Operation == "fadd" || Operation == "fsub" || Operation == "fmul" ||
+            Operation == "fdiv" || Operation == "frem") {
+          auto Lhs =
+              parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
+          if (!Lhs)
+            return Lhs.takeError();
+          Cursor.consume(TokenKind::Comma);
+          auto Rhs =
+              parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
+          if (!Rhs)
+            return Rhs.takeError();
+          if (Lhs->Kind != Value::Kind::Float ||
+              Rhs->Kind != Value::Kind::Float)
+            return errorAt("floating operation requires floats", Location);
+          llvm::APFloat Value = Lhs->Float;
+          llvm::APFloat::opStatus Status = llvm::APFloat::opOK;
+          if (Operation == "fadd")
+            Status = Value.add(Rhs->Float, llvm::APFloat::rmNearestTiesToEven);
+          else if (Operation == "fsub")
+            Status =
+                Value.subtract(Rhs->Float, llvm::APFloat::rmNearestTiesToEven);
+          else if (Operation == "fmul")
+            Status =
+                Value.multiply(Rhs->Float, llvm::APFloat::rmNearestTiesToEven);
+          else if (Operation == "fdiv")
+            Status =
+                Value.divide(Rhs->Float, llvm::APFloat::rmNearestTiesToEven);
           else
-            status = value.mod(rhs->Float);
-          (void)status;
-          values[resultName] = Value::floating(std::move(value));
+            Status = Value.mod(Rhs->Float);
+          (void)Status;
+          Values[ResultName] = Value::floating(std::move(Value));
           continue;
         }
-        auto lhs =
-            parseValue(cursor, type, values, memory, nextAddress, location);
-        if (!lhs)
-          return lhs.takeError();
-        if (operation == "zext" || operation == "sext" ||
-            operation == "trunc" || operation == "bitcast" ||
-            operation == "fptrunc" || operation == "fpext" ||
-            operation == "ptrtoint" || operation == "ptrtoaddr" ||
-            operation == "inttoptr" || operation == "addrspacecast") {
-          TypeInfo target = type;
-          if (cursor.consumeKeyword("to")) {
-            if (!parseType(cursor, target))
-              return errorAt("expected a cast target type", location);
+        auto Lhs =
+            parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
+        if (!Lhs)
+          return Lhs.takeError();
+        if (Operation == "zext" || Operation == "sext" ||
+            Operation == "trunc" || Operation == "bitcast" ||
+            Operation == "fptrunc" || Operation == "fpext" ||
+            Operation == "ptrtoint" || Operation == "ptrtoaddr" ||
+            Operation == "inttoptr" || Operation == "addrspacecast") {
+          TypeInfo Target = Type;
+          if (Cursor.consumeKeyword("to")) {
+            if (!parseType(Cursor, Target))
+              return errorAt("expected a cast target type", Location);
           }
-          if (lhs->Kind == Value::Kind::Integer &&
-              target.Kind == TypeInfo::Kind::Integer) {
-            llvm::APInt result = lhs->Integer;
-            if (operation == "zext" || operation == "ptrtoint" ||
-                operation == "ptrtoaddr" || operation == "inttoptr" ||
-                operation == "addrspacecast")
-              result = result.zextOrTrunc(target.Bits);
-            else if (operation == "sext")
-              result = result.sext(target.Bits);
-            else if (operation == "trunc")
-              result = result.trunc(target.Bits);
+          if (Lhs->Kind == Value::Kind::Integer &&
+              Target.Kind == TypeInfo::Kind::Integer) {
+            llvm::APInt Result = Lhs->Integer;
+            if (Operation == "zext" || Operation == "ptrtoint" ||
+                Operation == "ptrtoaddr" || Operation == "inttoptr" ||
+                Operation == "addrspacecast")
+              Result = Result.zextOrTrunc(Target.Bits);
+            else if (Operation == "sext")
+              Result = Result.sext(Target.Bits);
+            else if (Operation == "trunc")
+              Result = Result.trunc(Target.Bits);
             else
-              result = result.sextOrTrunc(target.Bits);
-            values[resultName] = Value::integer(std::move(result));
-          } else if (lhs->Kind == Value::Kind::Float &&
-                     target.Kind == TypeInfo::Kind::Float) {
-            llvm::APFloat result = lhs->Float;
-            bool losesInfo = false;
-            result.convert(floatSemantics(target.FloatKind),
-                           llvm::APFloat::rmNearestTiesToEven, &losesInfo);
-            values[resultName] = Value::floating(std::move(result));
-          } else if (operation == "bitcast") {
-            if (lhs->Kind == Value::Kind::Float &&
-                target.Kind == TypeInfo::Kind::Integer) {
-              llvm::APInt bits = lhs->Float.bitcastToAPInt();
-              values[resultName] =
-                  Value::integer(bits.sextOrTrunc(target.Bits));
-            } else if (lhs->Kind == Value::Kind::Integer &&
-                       target.Kind == TypeInfo::Kind::Float) {
-              llvm::APInt bits = lhs->Integer;
-              unsigned width = llvm::APFloat::semanticsSizeInBits(
-                  floatSemantics(target.FloatKind));
-              llvm::APFloat value(floatSemantics(target.FloatKind),
-                                  bits.sextOrTrunc(width));
-              values[resultName] = Value::floating(std::move(value));
+              Result = Result.sextOrTrunc(Target.Bits);
+            Values[ResultName] = Value::integer(std::move(Result));
+          } else if (Lhs->Kind == Value::Kind::Float &&
+                     Target.Kind == TypeInfo::Kind::Float) {
+            llvm::APFloat Result = Lhs->Float;
+            bool LosesInfo = false;
+            Result.convert(floatSemantics(Target.FloatKind),
+                           llvm::APFloat::rmNearestTiesToEven, &LosesInfo);
+            Values[ResultName] = Value::floating(std::move(Result));
+          } else if (Operation == "bitcast") {
+            if (Lhs->Kind == Value::Kind::Float &&
+                Target.Kind == TypeInfo::Kind::Integer) {
+              llvm::APInt Bits = Lhs->Float.bitcastToAPInt();
+              Values[ResultName] =
+                  Value::integer(Bits.sextOrTrunc(Target.Bits));
+            } else if (Lhs->Kind == Value::Kind::Integer &&
+                       Target.Kind == TypeInfo::Kind::Float) {
+              llvm::APInt Bits = Lhs->Integer;
+              unsigned Width = llvm::APFloat::semanticsSizeInBits(
+                  floatSemantics(Target.FloatKind));
+              llvm::APFloat Value(floatSemantics(Target.FloatKind),
+                                  Bits.sextOrTrunc(Width));
+              Values[ResultName] = Value::floating(std::move(Value));
             } else {
-              values[resultName] = *lhs;
+              Values[ResultName] = *Lhs;
             }
           } else {
-            return errorAt("unsupported cast", location);
+            return errorAt("unsupported cast", Location);
           }
           continue;
         }
-        if (operation == "sitofp" || operation == "uitofp") {
-          TypeInfo target = type;
-          if (cursor.consumeKeyword("to"))
-            parseType(cursor, target);
-          if (lhs->Kind != Value::Kind::Integer ||
-              target.Kind != TypeInfo::Kind::Float)
+        if (Operation == "sitofp" || Operation == "uitofp") {
+          TypeInfo Target = Type;
+          if (Cursor.consumeKeyword("to"))
+            parseType(Cursor, Target);
+          if (Lhs->Kind != Value::Kind::Integer ||
+              Target.Kind != TypeInfo::Kind::Float)
             return errorAt("integer-to-float cast requires an integer",
-                           location);
-          llvm::APFloat value(floatSemantics(target.FloatKind));
-          value.convertFromAPInt(lhs->Integer, operation == "sitofp",
+                           Location);
+          llvm::APFloat Value(floatSemantics(Target.FloatKind));
+          Value.convertFromAPInt(Lhs->Integer, Operation == "sitofp",
                                  llvm::APFloat::rmNearestTiesToEven);
-          values[resultName] = Value::floating(std::move(value));
+          Values[ResultName] = Value::floating(std::move(Value));
           continue;
         }
-        if (operation == "fptosi" || operation == "fptoui") {
-          TypeInfo target = type;
-          if (cursor.consumeKeyword("to"))
-            parseType(cursor, target);
-          if (lhs->Kind != Value::Kind::Float ||
-              target.Kind != TypeInfo::Kind::Integer)
-            return errorAt("float-to-integer cast requires a float", location);
-          llvm::APSInt result(target.Bits, operation == "fptoui");
-          bool exact = false;
-          lhs->Float.convertToInteger(result, llvm::APFloat::rmTowardZero,
-                                      &exact);
-          values[resultName] =
-              Value::integer(llvm::APInt(target.Bits, result.getZExtValue()));
+        if (Operation == "fptosi" || Operation == "fptoui") {
+          TypeInfo Target = Type;
+          if (Cursor.consumeKeyword("to"))
+            parseType(Cursor, Target);
+          if (Lhs->Kind != Value::Kind::Float ||
+              Target.Kind != TypeInfo::Kind::Integer)
+            return errorAt("float-to-integer cast requires a float", Location);
+          llvm::APSInt Result(Target.Bits, Operation == "fptoui");
+          bool Exact = false;
+          Lhs->Float.convertToInteger(Result, llvm::APFloat::rmTowardZero,
+                                      &Exact);
+          Values[ResultName] =
+              Value::integer(llvm::APInt(Target.Bits, Result.getZExtValue()));
           continue;
         }
-        cursor.consume(TokenKind::Comma);
-        auto rhs =
-            parseValue(cursor, type, values, memory, nextAddress, location);
-        if (!rhs)
-          return rhs.takeError();
-        if (lhs->Kind != Value::Kind::Integer ||
-            rhs->Kind != Value::Kind::Integer)
-          return errorAt("integer operation requires integers", location);
-        llvm::APInt result(widthOf(type), 0);
-        if (operation == "add")
-          result = lhs->Integer + rhs->Integer;
-        else if (operation == "sub")
-          result = lhs->Integer - rhs->Integer;
-        else if (operation == "mul")
-          result = lhs->Integer * rhs->Integer;
-        else if (operation == "udiv")
-          result = rhs->Integer.isZero() ? llvm::APInt(widthOf(type), 0)
-                                         : lhs->Integer.udiv(rhs->Integer);
-        else if (operation == "sdiv")
-          result = rhs->Integer.isZero() ? llvm::APInt(widthOf(type), 0)
-                                         : lhs->Integer.sdiv(rhs->Integer);
-        else if (operation == "urem")
-          result = rhs->Integer.isZero() ? llvm::APInt(widthOf(type), 0)
-                                         : lhs->Integer.urem(rhs->Integer);
-        else if (operation == "srem")
-          result = rhs->Integer.isZero() ? llvm::APInt(widthOf(type), 0)
-                                         : lhs->Integer.srem(rhs->Integer);
-        else if (operation == "shl")
-          result =
-              lhs->Integer.shl(rhs->Integer.getLimitedValue(widthOf(type) - 1));
-        else if (operation == "lshr")
-          result = lhs->Integer.lshr(
-              rhs->Integer.getLimitedValue(widthOf(type) - 1));
-        else if (operation == "ashr")
-          result = lhs->Integer.ashr(
-              rhs->Integer.getLimitedValue(widthOf(type) - 1));
-        else if (operation == "and")
-          result = lhs->Integer & rhs->Integer;
-        else if (operation == "or")
-          result = lhs->Integer | rhs->Integer;
-        else if (operation == "xor")
-          result = lhs->Integer ^ rhs->Integer;
+        Cursor.consume(TokenKind::Comma);
+        auto Rhs =
+            parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
+        if (!Rhs)
+          return Rhs.takeError();
+        if (Lhs->Kind != Value::Kind::Integer ||
+            Rhs->Kind != Value::Kind::Integer)
+          return errorAt("integer operation requires integers", Location);
+        llvm::APInt Result(widthOf(Type), 0);
+        if (Operation == "add")
+          Result = Lhs->Integer + Rhs->Integer;
+        else if (Operation == "sub")
+          Result = Lhs->Integer - Rhs->Integer;
+        else if (Operation == "mul")
+          Result = Lhs->Integer * Rhs->Integer;
+        else if (Operation == "udiv")
+          Result = Rhs->Integer.isZero() ? llvm::APInt(widthOf(Type), 0)
+                                         : Lhs->Integer.udiv(Rhs->Integer);
+        else if (Operation == "sdiv")
+          Result = Rhs->Integer.isZero() ? llvm::APInt(widthOf(Type), 0)
+                                         : Lhs->Integer.sdiv(Rhs->Integer);
+        else if (Operation == "urem")
+          Result = Rhs->Integer.isZero() ? llvm::APInt(widthOf(Type), 0)
+                                         : Lhs->Integer.urem(Rhs->Integer);
+        else if (Operation == "srem")
+          Result = Rhs->Integer.isZero() ? llvm::APInt(widthOf(Type), 0)
+                                         : Lhs->Integer.srem(Rhs->Integer);
+        else if (Operation == "shl")
+          Result =
+              Lhs->Integer.shl(Rhs->Integer.getLimitedValue(widthOf(Type) - 1));
+        else if (Operation == "lshr")
+          Result = Lhs->Integer.lshr(
+              Rhs->Integer.getLimitedValue(widthOf(Type) - 1));
+        else if (Operation == "ashr")
+          Result = Lhs->Integer.ashr(
+              Rhs->Integer.getLimitedValue(widthOf(Type) - 1));
+        else if (Operation == "and")
+          Result = Lhs->Integer & Rhs->Integer;
+        else if (Operation == "or")
+          Result = Lhs->Integer | Rhs->Integer;
+        else if (Operation == "xor")
+          Result = Lhs->Integer ^ Rhs->Integer;
         else
-          return errorAt("unsupported meta instruction", location);
-        if ((operation == "udiv" || operation == "sdiv" ||
-             operation == "urem" || operation == "srem") &&
-            rhs->Integer.isZero())
-          return errorAt("division by zero in meta function", location);
-        values[resultName] = Value::integer(std::move(result));
+          return errorAt("unsupported meta instruction", Location);
+        if ((Operation == "udiv" || Operation == "sdiv" ||
+             Operation == "urem" || Operation == "srem") &&
+            Rhs->Integer.isZero())
+          return errorAt("division by zero in meta function", Location);
+        Values[ResultName] = Value::integer(std::move(Result));
       }
-      if (returned) {
-        if (!branched)
+      if (Returned) {
+        if (!Branched)
           return Value::integer(llvm::APInt(1, 0));
-        predecessor = nextPredecessor;
-        blockIndex = nextBlock;
+        Predecessor = NextPredecessor;
+        BlockIndex = NextBlock;
         continue;
       }
-      return error("meta function '" + definition.Name +
-                   "' fell off the end of block '" + block.Label + "'");
+      return error("meta function '" + Definition.Name +
+                   "' fell off the end of block '" + Block.Label + "'");
     }
-    return error("meta function '" + definition.Name +
+    return error("meta function '" + Definition.Name +
                  "' exceeded the evaluation step limit");
   }
 
-  static unsigned widthOf(const TypeInfo &type) {
-    return type.Bits ? type.Bits : 1;
+  static unsigned widthOf(const TypeInfo &Type) {
+    return Type.Bits ? Type.Bits : 1;
   }
 
-  bool parseType(Cursor &cursor, TypeInfo &type) {
-    type = TypeInfo();
-    if (cursor.atEnd())
+  bool parseType(TokenCursor &Cursor, TypeInfo &Type) {
+    Type = TypeInfo();
+    if (Cursor.atEnd())
       return false;
-    if (cursor.atKeyword("void")) {
-      type.Kind = TypeInfo::Kind::Void;
-      cursor.advance();
+    if (Cursor.atKeyword("void")) {
+      Type.Kind = TypeInfo::Kind::Void;
+      Cursor.advance();
       return true;
     }
-    if (cursor.atKeyword("ptr")) {
-      type.Kind = TypeInfo::Kind::Integer;
-      type.Bits = 64;
-      cursor.advance();
-      if (cursor.consumeKeyword("addrspace")) {
-        cursor.consume(TokenKind::LParen);
-        cursor.advance();
-        cursor.consume(TokenKind::RParen);
+    if (Cursor.atKeyword("ptr")) {
+      Type.Kind = TypeInfo::Kind::Integer;
+      Type.Bits = 64;
+      Cursor.advance();
+      if (Cursor.consumeKeyword("addrspace")) {
+        Cursor.consume(TokenKind::LParen);
+        Cursor.advance();
+        Cursor.consume(TokenKind::RParen);
       }
       return true;
     }
-    if (cursor.at(TokenKind::LBrace) || cursor.at(TokenKind::LBracket) ||
-        cursor.at(TokenKind::Less)) {
-      skipBalancedType(cursor);
-      type.Kind = TypeInfo::Kind::Aggregate;
+    if (Cursor.at(TokenKind::LBrace) || Cursor.at(TokenKind::LBracket) ||
+        Cursor.at(TokenKind::Less)) {
+      skipBalancedType(Cursor);
+      Type.Kind = TypeInfo::Kind::Aggregate;
       return true;
     }
-    if (!cursor.at(TokenKind::Identifier))
+    if (!Cursor.at(TokenKind::Identifier))
       return false;
-    unsigned bits = 0;
-    if (isIntegerTypeName(cursor.spelling(), bits)) {
-      type.Kind = TypeInfo::Kind::Integer;
-      type.Bits = bits;
-      cursor.advance();
+    unsigned Bits = 0;
+    if (isIntegerTypeName(Cursor.spelling(), Bits)) {
+      Type.Kind = TypeInfo::Kind::Integer;
+      Type.Bits = Bits;
+      Cursor.advance();
       return true;
     }
-    semir::FloatKind kind;
-    if (isFloatTypeName(cursor.spelling(), kind)) {
-      type.Kind = TypeInfo::Kind::Float;
-      type.FloatKind = kind;
-      type.Bits = llvm::APFloat::semanticsSizeInBits(floatSemantics(kind));
-      cursor.advance();
+    semir::FloatKind Kind;
+    if (isFloatTypeName(Cursor.spelling(), Kind)) {
+      Type.Kind = TypeInfo::Kind::Float;
+      Type.FloatKind = Kind;
+      Type.Bits = llvm::APFloat::semanticsSizeInBits(floatSemantics(Kind));
+      Cursor.advance();
       return true;
     }
     // Named and opaque meta types.
-    type.Kind = TypeInfo::Kind::Aggregate;
-    cursor.advance();
-    if (cursor.at(TokenKind::LParen))
-      skipBalanced(cursor, TokenKind::LParen, TokenKind::RParen);
+    Type.Kind = TypeInfo::Kind::Aggregate;
+    Cursor.advance();
+    if (Cursor.at(TokenKind::LParen))
+      skipBalanced(Cursor, TokenKind::LParen, TokenKind::RParen);
     return true;
   }
 
-  void skipBalanced(Cursor &cursor, TokenKind open, TokenKind close) {
-    if (!cursor.at(open))
+  void skipBalanced(TokenCursor &Cursor, TokenKind Open, TokenKind Close) {
+    if (!Cursor.at(Open))
       return;
-    unsigned depth = 0;
+    unsigned Depth = 0;
     do {
-      if (cursor.at(open))
-        ++depth;
-      else if (cursor.at(close)) {
-        if (--depth == 0) {
-          cursor.advance();
+      if (Cursor.at(Open))
+        ++Depth;
+      else if (Cursor.at(Close)) {
+        if (--Depth == 0) {
+          Cursor.advance();
           return;
         }
       }
-      cursor.advance();
-    } while (!cursor.atEnd());
+      Cursor.advance();
+    } while (!Cursor.atEnd());
   }
 
-  void skipBalancedType(Cursor &cursor) {
-    TokenKind opener = cursor.peek().Kind;
-    if (opener == TokenKind::Less && cursor.peek(1).Kind == TokenKind::LBrace) {
-      cursor.advance(2);
-      skipBalanced(cursor, TokenKind::LBrace, TokenKind::RBrace);
-      cursor.consume(TokenKind::Greater);
+  void skipBalancedType(TokenCursor &Cursor) {
+    TokenKind Opener = Cursor.peek().Kind;
+    if (Opener == TokenKind::Less && Cursor.peek(1).Kind == TokenKind::LBrace) {
+      Cursor.advance(2);
+      skipBalanced(Cursor, TokenKind::LBrace, TokenKind::RBrace);
+      Cursor.consume(TokenKind::Greater);
       return;
     }
-    TokenKind closer = opener == TokenKind::LBrace     ? TokenKind::RBrace
-                       : opener == TokenKind::LBracket ? TokenKind::RBracket
+    TokenKind Closer = Opener == TokenKind::LBrace     ? TokenKind::RBrace
+                       : Opener == TokenKind::LBracket ? TokenKind::RBracket
                                                        : TokenKind::Greater;
-    skipBalanced(cursor, opener, closer);
+    skipBalanced(Cursor, Opener, Closer);
   }
 
-  llvm::Expected<llvm::APFloat> parseFloat(llvm::StringRef spelling,
-                                           const llvm::fltSemantics &semantics,
-                                           TokenIndex location) {
-    llvm::APFloat value(semantics);
-    if (spelling.starts_with("0x") && spelling.size() > 2 &&
-        llvm::all_of(spelling.drop_front(2),
-                     [](char c) { return llvm::isHexDigit(c); })) {
-      unsigned bits = llvm::APFloat::semanticsSizeInBits(semantics);
-      llvm::APInt pattern(bits, spelling.drop_front(2), 16);
-      value = llvm::APFloat(semantics, pattern);
-      return value;
+  llvm::Expected<llvm::APFloat> parseFloat(llvm::StringRef Spelling,
+                                           const llvm::fltSemantics &Semantics,
+                                           TokenIndex Location) {
+    llvm::APFloat Value(Semantics);
+    if (Spelling.starts_with("0x") && Spelling.size() > 2 &&
+        llvm::all_of(Spelling.drop_front(2),
+                     [](char C) { return llvm::isHexDigit(C); })) {
+      unsigned Bits = llvm::APFloat::semanticsSizeInBits(Semantics);
+      llvm::APInt Pattern(Bits, Spelling.drop_front(2), 16);
+      Value = llvm::APFloat(Semantics, Pattern);
+      return Value;
     }
-    llvm::Expected<llvm::APFloat::opStatus> status =
-        value.convertFromString(spelling, llvm::APFloat::rmNearestTiesToEven);
-    if (!status) {
-      llvm::consumeError(status.takeError());
-      return errorAt("invalid floating-point meta value", location);
+    llvm::Expected<llvm::APFloat::opStatus> Status =
+        Value.convertFromString(Spelling, llvm::APFloat::rmNearestTiesToEven);
+    if (!Status) {
+      llvm::consumeError(Status.takeError());
+      return errorAt("invalid floating-point meta value", Location);
     }
-    return value;
+    return Value;
   }
 
-  llvm::Expected<Value> parseValue(Cursor &cursor, const TypeInfo &type,
-                                   const llvm::StringMap<Value> &values,
-                                   llvm::DenseMap<uint64_t, Value> &memory,
-                                   uint64_t &nextAddress, TokenIndex location) {
-    if (cursor.at(TokenKind::LocalName)) {
-      llvm::StringRef name = cursor.spelling().drop_front();
-      cursor.advance();
-      auto found = values.find(name);
-      if (found == values.end())
-        return errorAt("unknown meta value '%" + name.str() + "'", location);
-      return found->second;
+  llvm::Expected<Value> parseValue(TokenCursor &Cursor, const TypeInfo &Type,
+                                   const llvm::StringMap<Value> &Values,
+                                   llvm::DenseMap<uint64_t, Value> &Memory,
+                                   uint64_t &NextAddress, TokenIndex Location) {
+    if (Cursor.at(TokenKind::LocalName)) {
+      llvm::StringRef Name = Cursor.spelling().drop_front();
+      Cursor.advance();
+      auto Found = Values.find(Name);
+      if (Found == Values.end())
+        return errorAt("unknown meta value '%" + Name.str() + "'", Location);
+      return Found->second;
     }
-    if (cursor.at(TokenKind::MetaName)) {
-      llvm::StringRef name = cursor.spelling().drop_front();
-      cursor.advance();
-      auto constant = Host.findMetaConstant(name);
-      if (!constant)
-        return errorAt("unknown meta constant '$" + name.str() + "'", location);
-      return Value::integer(*constant);
+    if (Cursor.at(TokenKind::MetaName)) {
+      llvm::StringRef Name = Cursor.spelling().drop_front();
+      Cursor.advance();
+      auto Constant = Host.findMetaConstant(Name);
+      if (!Constant)
+        return errorAt("unknown meta constant '$" + Name.str() + "'", Location);
+      return Value::integer(*Constant);
     }
-    if (cursor.atKeyword("blockaddress")) {
-      cursor.advance();
-      if (!cursor.consume(TokenKind::LParen))
-        return errorAt("expected '(' in blockaddress", location);
-      std::string functionName;
-      if (cursor.at(TokenKind::GlobalName)) {
-        functionName = cursor.spelling().drop_front().str();
-        cursor.advance();
+    if (Cursor.atKeyword("blockaddress")) {
+      Cursor.advance();
+      if (!Cursor.consume(TokenKind::LParen))
+        return errorAt("expected '(' in blockaddress", Location);
+      std::string FunctionName;
+      if (Cursor.at(TokenKind::GlobalName)) {
+        FunctionName = Cursor.spelling().drop_front().str();
+        Cursor.advance();
       }
-      cursor.consume(TokenKind::Comma);
-      std::string blockName;
-      if (cursor.at(TokenKind::LocalName)) {
-        blockName = cursor.spelling().drop_front().str();
-        cursor.advance();
+      Cursor.consume(TokenKind::Comma);
+      std::string BlockName;
+      if (Cursor.at(TokenKind::LocalName)) {
+        BlockName = Cursor.spelling().drop_front().str();
+        Cursor.advance();
       }
-      cursor.consume(TokenKind::RParen);
-      if (functionName.empty())
-        functionName = ActiveFunctionName;
+      Cursor.consume(TokenKind::RParen);
+      if (FunctionName.empty())
+        FunctionName = ActiveFunctionName;
       return Value::integer(
-          llvm::APInt(64, blockAddressValue(functionName, blockName)));
+          llvm::APInt(64, blockAddressValue(FunctionName, BlockName)));
     }
-    if (type.isVoid())
-      return errorAt("void is not a meta value", location);
-    if (type.isAggregate()) {
-      if (cursor.atKeyword("zeroinitializer") || cursor.atKeyword("undef") ||
-          cursor.atKeyword("poison")) {
-        cursor.advance();
+    if (Type.isVoid())
+      return errorAt("void is not a meta value", Location);
+    if (Type.isAggregate()) {
+      if (Cursor.atKeyword("zeroinitializer") || Cursor.atKeyword("undef") ||
+          Cursor.atKeyword("poison")) {
+        Cursor.advance();
         return Value::aggregate({});
       }
-      if (cursor.at(TokenKind::LBrace) || cursor.at(TokenKind::LBracket) ||
-          cursor.at(TokenKind::Less))
-        return parseAggregate(cursor, values, memory, nextAddress, location);
-      cursor.advance();
+      if (Cursor.at(TokenKind::LBrace) || Cursor.at(TokenKind::LBracket) ||
+          Cursor.at(TokenKind::Less))
+        return parseAggregate(Cursor, Values, Memory, NextAddress, Location);
+      Cursor.advance();
       return Value::aggregate({});
     }
-    bool negative = false;
-    if (cursor.at(TokenKind::Minus) || cursor.at(TokenKind::Plus)) {
-      negative = cursor.at(TokenKind::Minus);
-      cursor.advance();
+    bool Negative = false;
+    if (Cursor.at(TokenKind::Minus) || Cursor.at(TokenKind::Plus)) {
+      Negative = Cursor.at(TokenKind::Minus);
+      Cursor.advance();
     }
-    if (type.isFloat()) {
-      if (cursor.at(TokenKind::Float) || cursor.at(TokenKind::Integer)) {
-        llvm::StringRef spelling = cursor.spelling();
-        cursor.advance();
-        auto value =
-            parseFloat(spelling, floatSemantics(type.FloatKind), location);
-        if (!value)
-          return value.takeError();
-        if (negative)
-          value->changeSign();
-        return Value::floating(std::move(*value));
+    if (Type.isFloat()) {
+      if (Cursor.at(TokenKind::Float) || Cursor.at(TokenKind::Integer)) {
+        llvm::StringRef Spelling = Cursor.spelling();
+        Cursor.advance();
+        auto Value =
+            parseFloat(Spelling, floatSemantics(Type.FloatKind), Location);
+        if (!Value)
+          return Value.takeError();
+        if (Negative)
+          Value->changeSign();
+        return Value::floating(std::move(*Value));
       }
-      if (cursor.atKeyword("true") || cursor.atKeyword("false")) {
-        bool truth = cursor.atKeyword("true");
-        cursor.advance();
-        llvm::APFloat value =
-            llvm::APFloat::getZero(floatSemantics(type.FloatKind));
-        if (truth)
-          value.convertFromAPInt(llvm::APInt(1, 1), false,
+      if (Cursor.atKeyword("true") || Cursor.atKeyword("false")) {
+        bool Truth = Cursor.atKeyword("true");
+        Cursor.advance();
+        llvm::APFloat Value =
+            llvm::APFloat::getZero(floatSemantics(Type.FloatKind));
+        if (Truth)
+          Value.convertFromAPInt(llvm::APInt(1, 1), false,
                                  llvm::APFloat::rmNearestTiesToEven);
-        return Value::floating(std::move(value));
+        return Value::floating(std::move(Value));
       }
-      if (cursor.atKeyword("undef") || cursor.atKeyword("poison")) {
-        cursor.advance();
-        return zeroValue(type);
+      if (Cursor.atKeyword("undef") || Cursor.atKeyword("poison")) {
+        Cursor.advance();
+        return zeroValue(Type);
       }
-      return errorAt("expected a floating-point meta value", location);
+      return errorAt("expected a floating-point meta value", Location);
     }
-    if (cursor.atKeyword("true") || cursor.atKeyword("false")) {
-      bool truth = cursor.atKeyword("true");
-      cursor.advance();
+    if (Cursor.atKeyword("true") || Cursor.atKeyword("false")) {
+      bool Truth = Cursor.atKeyword("true");
+      Cursor.advance();
       return Value::integer(
-          llvm::APInt(type.Bits ? type.Bits : 1, truth ? 1 : 0));
+          llvm::APInt(Type.Bits ? Type.Bits : 1, Truth ? 1 : 0));
     }
-    if (cursor.atKeyword("undef") || cursor.atKeyword("poison")) {
-      cursor.advance();
-      return zeroValue(type);
+    if (Cursor.atKeyword("undef") || Cursor.atKeyword("poison")) {
+      Cursor.advance();
+      return zeroValue(Type);
     }
-    if (!cursor.at(TokenKind::Integer))
-      return errorAt("expected an integer meta value", location);
-    llvm::StringRef text = cursor.spelling();
-    cursor.advance();
-    unsigned radix = 10;
-    if (text.starts_with("0x") || text.starts_with("0X")) {
-      text = text.drop_front(2);
-      radix = 16;
-    } else if (text.starts_with("u0x") || text.starts_with("s0x")) {
-      text = text.drop_front(3);
-      radix = 16;
+    if (!Cursor.at(TokenKind::Integer))
+      return errorAt("expected an integer meta value", Location);
+    llvm::StringRef Text = Cursor.spelling();
+    Cursor.advance();
+    unsigned Radix = 10;
+    if (Text.starts_with("0x") || Text.starts_with("0X")) {
+      Text = Text.drop_front(2);
+      Radix = 16;
+    } else if (Text.starts_with("u0x") || Text.starts_with("s0x")) {
+      Text = Text.drop_front(3);
+      Radix = 16;
     }
-    llvm::APInt value(type.Bits ? type.Bits : 64, text, radix);
-    if (negative)
-      value = -value;
-    return Value::integer(std::move(value));
+    llvm::APInt Value(Type.Bits ? Type.Bits : 64, Text, Radix);
+    if (Negative)
+      Value = -Value;
+    return Value::integer(std::move(Value));
   }
 
-  llvm::Expected<Value> parseAggregate(Cursor &cursor,
-                                       const llvm::StringMap<Value> &values,
-                                       llvm::DenseMap<uint64_t, Value> &memory,
-                                       uint64_t &nextAddress,
-                                       TokenIndex location) {
-    bool packed = false;
-    TokenKind opener = cursor.peek().Kind;
-    TokenKind closer = opener == TokenKind::LBrace     ? TokenKind::RBrace
-                       : opener == TokenKind::LBracket ? TokenKind::RBracket
+  llvm::Expected<Value> parseAggregate(TokenCursor &Cursor,
+                                       const llvm::StringMap<Value> &Values,
+                                       llvm::DenseMap<uint64_t, Value> &Memory,
+                                       uint64_t &NextAddress,
+                                       TokenIndex Location) {
+    bool Packed = false;
+    TokenKind Opener = Cursor.peek().Kind;
+    TokenKind Closer = Opener == TokenKind::LBrace     ? TokenKind::RBrace
+                       : Opener == TokenKind::LBracket ? TokenKind::RBracket
                                                        : TokenKind::Greater;
-    if (opener == TokenKind::Less && cursor.peek(1).Kind == TokenKind::LBrace) {
-      packed = true;
-      cursor.advance(2);
-      closer = TokenKind::RBrace;
+    if (Opener == TokenKind::Less && Cursor.peek(1).Kind == TokenKind::LBrace) {
+      Packed = true;
+      Cursor.advance(2);
+      Closer = TokenKind::RBrace;
     } else {
-      cursor.advance();
+      Cursor.advance();
     }
-    std::vector<Value> elements;
-    while (!cursor.atEnd() && !cursor.at(closer)) {
-      TypeInfo elementType;
-      if (!parseType(cursor, elementType))
-        elementType = TypeInfo();
-      auto value = parseValue(cursor, elementType, values, memory, nextAddress,
-                              location);
-      if (!value)
-        return value.takeError();
-      elements.push_back(*value);
-      if (!cursor.consume(TokenKind::Comma))
+    std::vector<Value> Elements;
+    while (!Cursor.atEnd() && !Cursor.at(Closer)) {
+      TypeInfo ElementType;
+      if (!parseType(Cursor, ElementType))
+        ElementType = TypeInfo();
+      auto Value = parseValue(Cursor, ElementType, Values, Memory, NextAddress,
+                              Location);
+      if (!Value)
+        return Value.takeError();
+      Elements.push_back(*Value);
+      if (!Cursor.consume(TokenKind::Comma))
         break;
     }
-    cursor.consume(closer);
-    if (packed)
-      cursor.consume(TokenKind::Greater);
-    return Value::aggregate(std::move(elements));
+    Cursor.consume(Closer);
+    if (Packed)
+      Cursor.consume(TokenKind::Greater);
+    return Value::aggregate(std::move(Elements));
   }
 
-  llvm::Expected<Value> evaluateCall(Cursor &cursor,
-                                     const llvm::StringMap<Value> &values,
-                                     llvm::DenseMap<uint64_t, Value> &memory,
-                                     uint64_t &nextAddress,
-                                     TokenIndex location) {
-    TypeInfo returnType;
-    if (cursor.at(TokenKind::Identifier) || cursor.at(TokenKind::LBrace) ||
-        cursor.at(TokenKind::LBracket) || cursor.at(TokenKind::Less)) {
-      if (!parseType(cursor, returnType))
-        return errorAt("expected a call return type", location);
+  llvm::Expected<Value> evaluateCall(TokenCursor &Cursor,
+                                     const llvm::StringMap<Value> &Values,
+                                     llvm::DenseMap<uint64_t, Value> &Memory,
+                                     uint64_t &NextAddress,
+                                     TokenIndex Location) {
+    TypeInfo ReturnType;
+    if (Cursor.at(TokenKind::Identifier) || Cursor.at(TokenKind::LBrace) ||
+        Cursor.at(TokenKind::LBracket) || Cursor.at(TokenKind::Less)) {
+      if (!parseType(Cursor, ReturnType))
+        return errorAt("expected a call return type", Location);
     }
-    while (!cursor.atEnd() && !cursor.at(TokenKind::GlobalName))
-      cursor.advance();
-    if (!cursor.at(TokenKind::GlobalName))
-      return errorAt("expected a meta function callee", location);
-    std::string callee = cursor.spelling().drop_front().str();
-    cursor.advance();
-    llvm::SmallVector<Value, 4> arguments;
-    if (!cursor.consume(TokenKind::LParen))
-      return errorAt("expected '(' in a meta call", location);
-    while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
-      TypeInfo argumentType;
-      if (!parseType(cursor, argumentType))
-        return errorAt("meta call arguments must be typed", location);
-      auto value = parseValue(cursor, argumentType, values, memory, nextAddress,
-                              location);
-      if (!value)
-        return value.takeError();
-      arguments.push_back(*value);
-      if (!cursor.consume(TokenKind::Comma))
+    while (!Cursor.atEnd() && !Cursor.at(TokenKind::GlobalName))
+      Cursor.advance();
+    if (!Cursor.at(TokenKind::GlobalName))
+      return errorAt("expected a meta function callee", Location);
+    std::string Callee = Cursor.spelling().drop_front().str();
+    Cursor.advance();
+    llvm::SmallVector<Value, 4> Arguments;
+    if (!Cursor.consume(TokenKind::LParen))
+      return errorAt("expected '(' in a meta call", Location);
+    while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
+      TypeInfo ArgumentType;
+      if (!parseType(Cursor, ArgumentType))
+        return errorAt("meta call arguments must be typed", Location);
+      auto Value = parseValue(Cursor, ArgumentType, Values, Memory, NextAddress,
+                              Location);
+      if (!Value)
+        return Value.takeError();
+      Arguments.push_back(*Value);
+      if (!Cursor.consume(TokenKind::Comma))
         break;
     }
-    auto result = evaluate(callee, arguments);
-    if (!result)
-      return result.takeError();
-    if (!returnType.isVoid() && !returnType.isAggregate()) {
-      if (returnType.isFloat() && result->Kind == Value::Kind::Integer) {
-        llvm::APFloat value(floatSemantics(returnType.FloatKind),
-                            result->Integer);
-        return Value::floating(std::move(value));
+    auto Result = evaluate(Callee, Arguments);
+    if (!Result)
+      return Result.takeError();
+    if (!ReturnType.isVoid() && !ReturnType.isAggregate()) {
+      if (ReturnType.isFloat() && Result->Kind == Value::Kind::Integer) {
+        llvm::APFloat Value(floatSemantics(ReturnType.FloatKind),
+                            Result->Integer);
+        return Value::floating(std::move(Value));
       }
-      if (returnType.isInteger() && result->Kind == Value::Kind::Float) {
-        llvm::APSInt converted(returnType.Bits, false);
-        bool exact = false;
-        result->Float.convertToInteger(converted, llvm::APFloat::rmTowardZero,
-                                       &exact);
+      if (ReturnType.isInteger() && Result->Kind == Value::Kind::Float) {
+        llvm::APSInt Converted(ReturnType.Bits, false);
+        bool Exact = false;
+        Result->Float.convertToInteger(Converted, llvm::APFloat::rmTowardZero,
+                                       &Exact);
         return Value::integer(
-            llvm::APInt(returnType.Bits, converted.getZExtValue()));
+            llvm::APInt(ReturnType.Bits, Converted.getZExtValue()));
       }
     }
-    return result;
+    return Result;
   }
 };
 
-Interpreter::Interpreter(InterpreterHost &host, DiagnosticEngine &diagnostics)
-    : P(std::make_unique<Impl>(host, diagnostics)) {}
+Interpreter::Interpreter(InterpreterHost &Host, DiagnosticEngine &Diagnostics)
+    : P(std::make_unique<Impl>(Host, Diagnostics)) {}
 
 Interpreter::~Interpreter() = default;
 
 llvm::Expected<llvm::APInt>
-Interpreter::evaluate(llvm::StringRef name,
-                      llvm::ArrayRef<llvm::APInt> arguments) {
-  llvm::SmallVector<Value, 4> converted;
-  for (const llvm::APInt &argument : arguments)
-    converted.push_back(Value::integer(argument));
-  auto result = P->evaluate(name, converted);
-  if (!result)
-    return result.takeError();
-  if (result->Kind == Value::Kind::Integer)
-    return result->Integer;
-  if (result->Kind == Value::Kind::Float)
-    return result->Float.bitcastToAPInt();
+Interpreter::evaluate(llvm::StringRef Name,
+                      llvm::ArrayRef<llvm::APInt> Arguments) {
+  llvm::SmallVector<Value, 4> Converted;
+  for (const llvm::APInt &Argument : Arguments)
+    Converted.push_back(Value::integer(Argument));
+  auto Result = P->evaluate(Name, Converted);
+  if (!Result)
+    return Result.takeError();
+  if (Result->Kind == Value::Kind::Integer)
+    return Result->Integer;
+  if (Result->Kind == Value::Kind::Float)
+    return Result->Float.bitcastToAPInt();
   return P->error("aggregate meta function results are not scalar values");
 }
 

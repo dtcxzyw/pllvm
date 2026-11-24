@@ -12,35 +12,35 @@ namespace pllvm {
 /// Hand-written lexer for LLVM IR lexical forms plus pllvm meta notation.
 class Lexer {
 public:
-  static TokenizedBuffer tokenize(SourceManager &sourceManager, FileID file,
-                                  DiagnosticEngine &diagnostics);
+  static TokenizedBuffer tokenize(SourceManager &SourceManager, FileID File,
+                                  DiagnosticEngine &Diagnostics);
 
 private:
-  Lexer(SourceManager &sourceManager, FileID file,
-        DiagnosticEngine &diagnostics);
+  Lexer(SourceManager &SourceManager, FileID File,
+        DiagnosticEngine &Diagnostics);
 
   void run();
   void lexToken();
   void skipWhitespaceAndComments();
 
   bool atEnd() const { return Position >= Buffer.size(); }
-  char peek(size_t offset = 0) const {
-    return Position + offset < Buffer.size() ? Buffer[Position + offset] : '\0';
+  char peek(size_t Offset = 0) const {
+    return Position + Offset < Buffer.size() ? Buffer[Position + Offset] : '\0';
   }
 
-  void emit(TokenKind kind, size_t begin, size_t end);
-  void emitSimple(TokenKind kind);
-  void lexName(TokenKind sigilKind, TokenKind nameKind);
+  void emit(TokenKind Kind, size_t Begin, size_t End);
+  void emitSimple(TokenKind Kind);
+  void lexName(TokenKind SigilKind, TokenKind NameKind);
   void lexNumber();
   bool lexSpecialFloat();
-  void lexString(bool isCString);
+  void lexString(bool IsCString);
   void lexIdentifier();
 
-  static bool isNameStart(char c);
-  static bool isNameChar(char c);
-  static bool isDigit(char c);
-  static bool isHexDigit(char c);
-  static bool isValidStringEscape(char first, char second);
+  static bool isNameStart(char C);
+  static bool isNameChar(char C);
+  static bool isDigit(char C);
+  static bool isHexDigit(char C);
+  static bool isValidStringEscape(char First, char Second);
 
   SourceManager &SourceManagerRef;
   FileID File;

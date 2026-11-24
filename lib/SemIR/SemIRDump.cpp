@@ -4,28 +4,28 @@
 namespace pllvm {
 namespace semir {
 
-void dumpSemIR(const Module &module, llvm::raw_ostream &os) {
-  os << "types " << module.Types.size() << "\n";
-  os << "functions " << module.Functions.size() << "\n";
-  for (size_t i = 0; i != module.Functions.size(); ++i) {
-    const Function &function = module.Functions[i];
-    os << "function " << module.Names.get(function.Name);
-    if (function.IsDeclaration)
-      os << " declare";
-    os << "\n";
-    for (BlockId block : function.Blocks) {
-      const Block &b = module.Blocks.get(block);
-      os << "  block " << module.Names.get(b.Name) << "\n";
-      for (InstId inst : b.Insts) {
-        os << "    " << getOpcodeName(module.Insts.get(inst).Kind);
-        os << " operands=" << module.Insts.getOperandCount(inst);
-        os << " node=" << module.Insts.getParseNode(inst).getRawEncoding()
+void dumpSemIR(const Module &Module, llvm::raw_ostream &Os) {
+  Os << "types " << Module.Types.size() << "\n";
+  Os << "functions " << Module.Functions.size() << "\n";
+  for (size_t I = 0; I != Module.Functions.size(); ++I) {
+    const Function &Function = Module.Functions[I];
+    Os << "function " << Module.Names.get(Function.Name);
+    if (Function.IsDeclaration)
+      Os << " declare";
+    Os << "\n";
+    for (BlockId BlockIdValue : Function.Blocks) {
+      const Block &B = Module.Blocks.get(BlockIdValue);
+      Os << "  block " << Module.Names.get(B.Name) << "\n";
+      for (InstId Inst : B.Insts) {
+        Os << "    " << getOpcodeName(Module.Insts.get(Inst).Kind);
+        Os << " operands=" << Module.Insts.getOperandCount(Inst);
+        Os << " node=" << Module.Insts.getParseNode(Inst).getRawEncoding()
            << "\n";
       }
     }
   }
-  for (size_t i = 0; i != module.Globals.size(); ++i) {
-    os << "global " << module.Names.get(module.Globals[i].Name) << "\n";
+  for (size_t I = 0; I != Module.Globals.size(); ++I) {
+    Os << "global " << Module.Names.get(Module.Globals[I].Name) << "\n";
   }
 }
 

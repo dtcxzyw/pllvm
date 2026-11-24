@@ -13,9 +13,9 @@ namespace pllvm {
 /// before parsing. Both branches are scanned for extent; only the selected
 /// branch reaches the parse tree. `#[cfg]` attributes remain in the token
 /// stream and are evaluated by Sema.
-TokenizedBuffer pruneConditionalTokens(const TokenizedBuffer &tokens,
-                                       const Config &config,
-                                       DiagnosticEngine &diagnostics);
+TokenizedBuffer pruneConditionalTokens(const TokenizedBuffer &Tokens,
+                                       const Config &Config,
+                                       DiagnosticEngine &Diagnostics);
 
 } // namespace pllvm
 

@@ -91,46 +91,46 @@ void initializeTargets();
 
 /// Maps an optimization spelling ("0".."3", "s", "z", empty) to LLVM's
 /// code-generation level.
-llvm::CodeGenOptLevel parseOptimizationLevel(llvm::StringRef level);
+llvm::CodeGenOptLevel parseOptimizationLevel(llvm::StringRef Level);
 
 /// Creates a target machine for settings, or reports an unsupported triple,
 /// CPU, feature set, or debug compression mode.
 llvm::Expected<std::unique_ptr<llvm::TargetMachine>>
-createTargetMachine(const TargetSettings &settings,
-                    llvm::CodeGenOptLevel level);
+createTargetMachine(const TargetSettings &Settings,
+                    llvm::CodeGenOptLevel Level);
 
 /// Applies target-cpu, target-features, and tune-cpu attributes to every
 /// function in module.
-void applyTargetAttributes(llvm::Module &module,
-                           const TargetSettings &settings);
+void applyTargetAttributes(llvm::Module &Module,
+                           const TargetSettings &Settings);
 
 /// Verifies a module and formats every verifier diagnostic into the error.
-llvm::Error verifyModule(llvm::Module &module);
+llvm::Error verifyModule(llvm::Module &Module);
 
 /// Writes module in the requested format. Object and assembly emission verify
 /// the module first, set the target triple and data layout, and honor strip,
 /// split-DWARF, and compression settings.
-llvm::Error writeModule(llvm::Module &module, llvm::StringRef output,
-                        const EmissionSettings &settings);
+llvm::Error writeModule(llvm::Module &Module, llvm::StringRef Output,
+                        const EmissionSettings &Settings);
 
 /// Links a source module into destination. destination keeps its identity and
 /// source is consumed.
-llvm::Error linkModule(std::unique_ptr<llvm::Module> source,
-                       llvm::Module &destination);
+llvm::Error linkModule(std::unique_ptr<llvm::Module> Source,
+                       llvm::Module &Destination);
 
 /// Splits module into at most units partitions and calls emit for each. Emit
 /// must return an error to abort. Code-generation units below two emit the
 /// module unchanged.
 llvm::Error
-emitCodeGenUnits(llvm::Module &module, unsigned units,
-                 llvm::function_ref<llvm::Error(llvm::Module &)> emit);
+emitCodeGenUnits(llvm::Module &Module, unsigned Units,
+                 llvm::function_ref<llvm::Error(llvm::Module &)> Emit);
 
 /// Links objects, extra objects, and libraries into an executable with clang.
 /// The in-process clang driver is used by default; tools::subprocess is used
 /// when the in-process driver cannot build a compilation.
-llvm::Error linkExecutable(llvm::ArrayRef<std::string> objects,
-                           llvm::StringRef output,
-                           const LinkSettings &settings);
+llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
+                           llvm::StringRef Output,
+                           const LinkSettings &Settings);
 
 } // namespace pllvm::codegen
 

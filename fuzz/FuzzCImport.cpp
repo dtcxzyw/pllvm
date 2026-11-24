@@ -28,25 +28,25 @@ struct Hooks : codegen::CImportHooks {
 
 } // namespace
 
-extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-  llvm::SmallString<128> path;
-  if (llvm::sys::fs::createTemporaryFile("pllvm-cimport-fuzz", "h", path))
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
+  llvm::SmallString<128> Path;
+  if (llvm::sys::fs::createTemporaryFile("pllvm-cimport-fuzz", "h", Path))
     return 0;
   {
-    std::error_code error;
-    llvm::raw_fd_ostream stream(path, error, llvm::sys::fs::OF_None);
-    if (error)
+    std::error_code Error;
+    llvm::raw_fd_ostream Stream(Path, Error, llvm::sys::fs::OF_None);
+    if (Error)
       return 0;
-    stream.write(reinterpret_cast<const char *>(data), size);
+    Stream.write(reinterpret_cast<const char *>(Data), Size);
   }
-  SourceManager source;
-  DiagnosticEngine diagnostics(source);
-  semir::Module module;
-  Hooks hooks;
-  codegen::CImportOptions options;
-  options.TargetTriple = "x86_64-unknown-linux-gnu";
-  codegen::CImporter importer(module, options, hooks, diagnostics);
-  importer.importHeader(path, "fuzz");
-  llvm::sys::fs::remove(path);
+  SourceManager Source;
+  DiagnosticEngine Diagnostics(Source);
+  semir::Module Module;
+  Hooks Hooks;
+  codegen::CImportOptions Options;
+  Options.TargetTriple = "x86_64-unknown-linux-gnu";
+  codegen::CImporter Importer(Module, Options, Hooks, Diagnostics);
+  Importer.importHeader(Path, "fuzz");
+  llvm::sys::fs::remove(Path);
   return 0;
 }

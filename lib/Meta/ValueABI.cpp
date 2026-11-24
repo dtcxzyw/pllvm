@@ -15,292 +15,286 @@
 
 namespace pllvm::meta {
 
-namespace {
-
-std::deque<Value> &valueStorage() {
-  static std::deque<Value> storage;
-  return storage;
+static std::deque<Value> &valueStorage() {
+  static std::deque<Value> Storage;
+  return Storage;
 }
 
-std::deque<std::shared_ptr<CodeFragment>> &fragmentStorage() {
-  static std::deque<std::shared_ptr<CodeFragment>> storage;
-  return storage;
+static std::deque<std::shared_ptr<CodeFragment>> &fragmentStorage() {
+  static std::deque<std::shared_ptr<CodeFragment>> Storage;
+  return Storage;
 }
 
-CodeFragment *getFragment(uint64_t handle) {
-  if (handle == 0 || handle > fragmentStorage().size())
+static CodeFragment *getFragment(uint64_t Handle) {
+  if (Handle == 0 || Handle > fragmentStorage().size())
     return nullptr;
-  return fragmentStorage()[handle - 1].get();
+  return fragmentStorage()[Handle - 1].get();
 }
 
-TokenKind classifyText(llvm::StringRef text) {
-  if (text.empty())
+static TokenKind classifyText(llvm::StringRef Text) {
+  if (Text.empty())
     return TokenKind::Identifier;
-  if (text.front() == '"' || text.starts_with("c\""))
+  if (Text.front() == '"' || Text.starts_with("c\""))
     return TokenKind::String;
-  if (text.front() == '@')
+  if (Text.front() == '@')
     return TokenKind::GlobalName;
-  if (text.front() == '%')
+  if (Text.front() == '%')
     return TokenKind::LocalName;
-  if (text.front() == '$')
+  if (Text.front() == '$')
     return TokenKind::MetaName;
-  if (text.front() == '!')
+  if (Text.front() == '!')
     return TokenKind::MetadataName;
-  auto isDigit = [](char c) {
-    return std::isdigit(static_cast<unsigned char>(c)) != 0;
+  auto IsDigit = [](char C) {
+    return std::isdigit(static_cast<unsigned char>(C)) != 0;
   };
-  if (isDigit(text.front()) || ((text.front() == '-' || text.front() == '+') &&
-                                text.size() > 1 && isDigit(text[1])))
-    return text.contains('.') || text.contains('e') || text.contains('E')
+  if (IsDigit(Text.front()) || ((Text.front() == '-' || Text.front() == '+') &&
+                                Text.size() > 1 && IsDigit(Text[1])))
+    return Text.contains('.') || Text.contains('e') || Text.contains('E')
                ? TokenKind::Float
                : TokenKind::Integer;
   return TokenKind::Identifier;
 }
 
-} // namespace
-
-uint64_t boxValue(Value value) {
-  valueStorage().push_back(std::move(value));
+uint64_t boxValue(Value Value) {
+  valueStorage().push_back(std::move(Value));
   return valueStorage().size();
 }
 
-Value *getValue(uint64_t handle) {
-  if (handle == 0 || handle > valueStorage().size())
+Value *getValue(uint64_t Handle) {
+  if (Handle == 0 || Handle > valueStorage().size())
     return nullptr;
-  return &valueStorage()[handle - 1];
+  return &valueStorage()[Handle - 1];
 }
 
 } // namespace pllvm::meta
 
 extern "C" {
 
-uint64_t pllvm_meta_value_integer(uint64_t value) {
+uint64_t pllvmMetaValueInteger(uint64_t Value) {
   return pllvm::meta::boxValue(
-      pllvm::meta::Value::integer(llvm::APInt(64, value)));
+      pllvm::meta::Value::integer(llvm::APInt(64, Value)));
 }
 
-uint64_t pllvm_meta_value_float(double value) {
-  llvm::APFloat floating(value);
-  return pllvm::meta::boxValue(pllvm::meta::Value::floating(floating));
+uint64_t pllvmMetaValueFloat(double Value) {
+  llvm::APFloat Floating(Value);
+  return pllvm::meta::boxValue(pllvm::meta::Value::floating(Floating));
 }
 
-uint64_t pllvm_meta_value_string(const char *data, size_t length) {
+uint64_t pllvmMetaValueString(const char *Data, size_t Length) {
   return pllvm::meta::boxValue(pllvm::meta::Value::text(
-      pllvm::meta::ValueKind::String, std::string(data ? data : "", length)));
+      pllvm::meta::ValueKind::String, std::string(Data ? Data : "", Length)));
 }
 
-uint64_t pllvm_meta_value_symbol(const char *data, size_t length) {
+uint64_t pllvmMetaValueSymbol(const char *Data, size_t Length) {
   return pllvm::meta::boxValue(pllvm::meta::Value::text(
-      pllvm::meta::ValueKind::Symbol, std::string(data ? data : "", length)));
+      pllvm::meta::ValueKind::Symbol, std::string(Data ? Data : "", Length)));
 }
 
-uint64_t pllvm_meta_value_list(const uint64_t *elements, size_t count) {
-  std::vector<pllvm::meta::Value> values;
-  values.reserve(count);
-  for (size_t i = 0; i != count; ++i) {
-    auto *value = pllvm::meta::getValue(elements ? elements[i] : 0);
-    if (!value)
+uint64_t pllvmMetaValueList(const uint64_t *Elements, size_t Count) {
+  std::vector<pllvm::meta::Value> Values;
+  Values.reserve(Count);
+  for (size_t I = 0; I != Count; ++I) {
+    auto *Value = pllvm::meta::getValue(Elements ? Elements[I] : 0);
+    if (!Value)
       return 0;
-    values.push_back(*value);
+    Values.push_back(*Value);
   }
-  return pllvm::meta::boxValue(pllvm::meta::Value::list(std::move(values)));
+  return pllvm::meta::boxValue(pllvm::meta::Value::list(std::move(Values)));
 }
 
-uint64_t pllvm_meta_value_aggregate(const uint64_t *elements, size_t count) {
-  std::vector<pllvm::meta::Value> values;
-  values.reserve(count);
-  for (size_t i = 0; i != count; ++i) {
-    auto *value = pllvm::meta::getValue(elements ? elements[i] : 0);
-    if (!value)
+uint64_t pllvmMetaValueAggregate(const uint64_t *Elements, size_t Count) {
+  std::vector<pllvm::meta::Value> Values;
+  Values.reserve(Count);
+  for (size_t I = 0; I != Count; ++I) {
+    auto *Value = pllvm::meta::getValue(Elements ? Elements[I] : 0);
+    if (!Value)
       return 0;
-    values.push_back(*value);
+    Values.push_back(*Value);
   }
   return pllvm::meta::boxValue(
-      pllvm::meta::Value::aggregate(std::move(values)));
+      pllvm::meta::Value::aggregate(std::move(Values)));
 }
 
-uint64_t pllvm_meta_value_handle(uint64_t kind, uint64_t handle) {
-  if (kind > static_cast<uint64_t>(pllvm::meta::ValueKind::Null))
+uint64_t pllvmMetaValueHandle(uint64_t Kind, uint64_t Handle) {
+  if (Kind > static_cast<uint64_t>(pllvm::meta::ValueKind::Null))
     return 0;
   return pllvm::meta::boxValue(pllvm::meta::Value::handle(
-      static_cast<pllvm::meta::ValueKind>(kind), handle));
+      static_cast<pllvm::meta::ValueKind>(Kind), Handle));
 }
 
-uint64_t pllvm_meta_value_type(uint64_t type) {
+uint64_t pllvmMetaValueType(uint64_t Type) {
   return pllvm::meta::boxValue(
-      pllvm::meta::Value::handle(pllvm::meta::ValueKind::Type, type));
+      pllvm::meta::Value::handle(pllvm::meta::ValueKind::Type, Type));
 }
 
-uint64_t pllvm_meta_value_code(uint64_t fragment) {
-  auto *source = pllvm::meta::getFragment(fragment);
-  if (!source)
+uint64_t pllvmMetaValueCode(uint64_t Fragment) {
+  auto *Source = pllvm::meta::getFragment(Fragment);
+  if (!Source)
     return 0;
   return pllvm::meta::boxValue(
-      pllvm::meta::Value::code(pllvm::meta::fragmentStorage()[fragment - 1]));
+      pllvm::meta::Value::code(pllvm::meta::fragmentStorage()[Fragment - 1]));
 }
 
-uint64_t pllvm_meta_value_kind(uint64_t value) {
-  auto *boxed = pllvm::meta::getValue(value);
-  return boxed ? static_cast<uint64_t>(boxed->Kind) : 0;
+uint64_t pllvmMetaValueKind(uint64_t Value) {
+  auto *Boxed = pllvm::meta::getValue(Value);
+  return Boxed ? static_cast<uint64_t>(Boxed->Kind) : 0;
 }
 
-uint64_t pllvm_meta_value_integer_data(uint64_t value) {
-  auto *boxed = pllvm::meta::getValue(value);
-  return boxed && boxed->Kind == pllvm::meta::ValueKind::Integer
-             ? boxed->Integer.getZExtValue()
+uint64_t pllvmMetaValueIntegerData(uint64_t Value) {
+  auto *Boxed = pllvm::meta::getValue(Value);
+  return Boxed && Boxed->Kind == pllvm::meta::ValueKind::Integer
+             ? Boxed->Integer.getZExtValue()
              : 0;
 }
 
-double pllvm_meta_value_float_data(uint64_t value) {
-  auto *boxed = pllvm::meta::getValue(value);
-  return boxed && boxed->Kind == pllvm::meta::ValueKind::Float
-             ? boxed->Float.convertToDouble()
+double pllvmMetaValueFloatData(uint64_t Value) {
+  auto *Boxed = pllvm::meta::getValue(Value);
+  return Boxed && Boxed->Kind == pllvm::meta::ValueKind::Float
+             ? Boxed->Float.convertToDouble()
              : 0.0;
 }
 
-uint64_t pllvm_meta_value_text_data(uint64_t value) {
-  auto *boxed = pllvm::meta::getValue(value);
-  return boxed ? reinterpret_cast<uint64_t>(boxed->Text.data()) : 0;
+uint64_t pllvmMetaValueTextData(uint64_t Value) {
+  auto *Boxed = pllvm::meta::getValue(Value);
+  return Boxed ? reinterpret_cast<uint64_t>(Boxed->Text.data()) : 0;
 }
 
-uint64_t pllvm_meta_value_text_length(uint64_t value) {
-  auto *boxed = pllvm::meta::getValue(value);
-  return boxed ? boxed->Text.size() : 0;
+uint64_t pllvmMetaValueTextLength(uint64_t Value) {
+  auto *Boxed = pllvm::meta::getValue(Value);
+  return Boxed ? Boxed->Text.size() : 0;
 }
 
-uint64_t pllvm_meta_value_element_count(uint64_t value) {
-  auto *boxed = pllvm::meta::getValue(value);
-  return boxed ? boxed->Elements.size() : 0;
+uint64_t pllvmMetaValueElementCount(uint64_t Value) {
+  auto *Boxed = pllvm::meta::getValue(Value);
+  return Boxed ? Boxed->Elements.size() : 0;
 }
 
-uint64_t pllvm_meta_value_element(uint64_t value, size_t index) {
-  auto *boxed = pllvm::meta::getValue(value);
-  if (!boxed || index >= boxed->Elements.size())
+uint64_t pllvmMetaValueElement(uint64_t Value, size_t Index) {
+  auto *Boxed = pllvm::meta::getValue(Value);
+  if (!Boxed || Index >= Boxed->Elements.size())
     return 0;
-  return pllvm::meta::boxValue(boxed->Elements[index]);
+  return pllvm::meta::boxValue(Boxed->Elements[Index]);
 }
 
-uint64_t pllvm_meta_quote_begin(uint64_t templateId) {
-  auto fragment = std::make_shared<pllvm::meta::CodeFragment>();
-  fragment->TemplateId = templateId;
-  pllvm::meta::fragmentStorage().push_back(std::move(fragment));
+uint64_t pllvmMetaQuoteBegin(uint64_t TemplateId) {
+  auto Fragment = std::make_shared<pllvm::meta::CodeFragment>();
+  Fragment->TemplateId = TemplateId;
+  pllvm::meta::fragmentStorage().push_back(std::move(Fragment));
   return pllvm::meta::fragmentStorage().size();
 }
 
-uint64_t pllvm_meta_quote_append(uint64_t quote, uint64_t kind,
-                                 const char *text, size_t length,
-                                 uint64_t line) {
-  auto *fragment = pllvm::meta::getFragment(quote);
-  if (!fragment)
+uint64_t pllvmMetaQuoteAppend(uint64_t Quote, uint64_t Kind, const char *Text,
+                              size_t Length, uint64_t Line) {
+  auto *Fragment = pllvm::meta::getFragment(Quote);
+  if (!Fragment)
     return 0;
-  pllvm::meta::CodeFragment::Piece piece;
-  piece.Tok.Kind = static_cast<pllvm::TokenKind>(kind);
-  piece.Tok.Length = static_cast<uint32_t>(length);
-  piece.Spelling.assign(text ? text : "", length);
-  piece.Line = static_cast<uint32_t>(line);
-  piece.TemplateId = fragment->TemplateId;
-  piece.TemplateSlot = static_cast<uint32_t>(fragment->Pieces.size());
-  fragment->Pieces.push_back(std::move(piece));
+  pllvm::meta::CodeFragment::Piece Piece;
+  Piece.Tok.Kind = static_cast<pllvm::TokenKind>(Kind);
+  Piece.Tok.Length = static_cast<uint32_t>(Length);
+  Piece.Spelling.assign(Text ? Text : "", Length);
+  Piece.Line = static_cast<uint32_t>(Line);
+  Piece.TemplateId = Fragment->TemplateId;
+  Piece.TemplateSlot = static_cast<uint32_t>(Fragment->Pieces.size());
+  Fragment->Pieces.push_back(std::move(Piece));
   return 1;
 }
 
-uint64_t pllvm_meta_quote_splice(uint64_t quote, uint64_t value,
-                                 uint64_t line) {
-  auto *fragment = pllvm::meta::getFragment(quote);
-  auto *boxed = pllvm::meta::getValue(value);
-  if (!fragment || !boxed)
+uint64_t pllvmMetaQuoteSplice(uint64_t Quote, uint64_t Value, uint64_t Line) {
+  auto *Fragment = pllvm::meta::getFragment(Quote);
+  auto *Boxed = pllvm::meta::getValue(Value);
+  if (!Fragment || !Boxed)
     return 0;
-  if (boxed->Fragment) {
-    pllvm::meta::CodeFragment::Piece piece;
-    piece.Splice = boxed->Fragment;
-    piece.SpliceIsCode = boxed->Kind == pllvm::meta::ValueKind::Code;
-    piece.IsSplice = true;
-    piece.SpliceKind = boxed->Kind;
-    piece.Line = static_cast<uint32_t>(line);
-    piece.TemplateId = fragment->TemplateId;
-    piece.TemplateSlot = static_cast<uint32_t>(fragment->Pieces.size());
-    fragment->Pieces.push_back(std::move(piece));
+  if (Boxed->Fragment) {
+    pllvm::meta::CodeFragment::Piece Piece;
+    Piece.Splice = Boxed->Fragment;
+    Piece.SpliceIsCode = Boxed->Kind == pllvm::meta::ValueKind::Code;
+    Piece.IsSplice = true;
+    Piece.SpliceKind = Boxed->Kind;
+    Piece.Line = static_cast<uint32_t>(Line);
+    Piece.TemplateId = Fragment->TemplateId;
+    Piece.TemplateSlot = static_cast<uint32_t>(Fragment->Pieces.size());
+    Fragment->Pieces.push_back(std::move(Piece));
     return 1;
   }
-  std::string text = boxed->Text;
-  pllvm::TokenKind kind = pllvm::meta::classifyText(text);
-  if (boxed->Kind == pllvm::meta::ValueKind::Integer) {
-    llvm::SmallString<64> rendered;
-    boxed->Integer.toString(rendered, 10, true);
-    text = rendered.str().str();
-    kind = pllvm::TokenKind::Integer;
-  } else if (boxed->Kind == pllvm::meta::ValueKind::Float) {
-    llvm::SmallString<64> rendered;
-    boxed->Float.toString(rendered);
-    text = rendered.str().str();
-    kind = pllvm::TokenKind::Float;
-  } else if (boxed->Kind == pllvm::meta::ValueKind::Null) {
-    text = "null";
-    kind = pllvm::TokenKind::Identifier;
+  std::string Text = Boxed->Text;
+  pllvm::TokenKind Kind = pllvm::meta::classifyText(Text);
+  if (Boxed->Kind == pllvm::meta::ValueKind::Integer) {
+    llvm::SmallString<64> Rendered;
+    Boxed->Integer.toString(Rendered, 10, true);
+    Text = Rendered.str().str();
+    Kind = pllvm::TokenKind::Integer;
+  } else if (Boxed->Kind == pllvm::meta::ValueKind::Float) {
+    llvm::SmallString<64> Rendered;
+    Boxed->Float.toString(Rendered);
+    Text = Rendered.str().str();
+    Kind = pllvm::TokenKind::Float;
+  } else if (Boxed->Kind == pllvm::meta::ValueKind::Null) {
+    Text = "null";
+    Kind = pllvm::TokenKind::Identifier;
   }
-  if (text.empty())
+  if (Text.empty())
     return 0;
-  pllvm::meta::CodeFragment::Piece piece;
-  piece.Tok.Kind = kind;
-  piece.Tok.Length = static_cast<uint32_t>(text.size());
-  piece.Spelling = text;
-  piece.Line = static_cast<uint32_t>(line);
-  piece.IsSplice = true;
-  piece.SpliceKind = boxed->Kind;
-  piece.TemplateId = fragment->TemplateId;
-  piece.TemplateSlot = static_cast<uint32_t>(fragment->Pieces.size());
-  fragment->Pieces.push_back(std::move(piece));
+  pllvm::meta::CodeFragment::Piece Piece;
+  Piece.Tok.Kind = Kind;
+  Piece.Tok.Length = static_cast<uint32_t>(Text.size());
+  Piece.Spelling = Text;
+  Piece.Line = static_cast<uint32_t>(Line);
+  Piece.IsSplice = true;
+  Piece.SpliceKind = Boxed->Kind;
+  Piece.TemplateId = Fragment->TemplateId;
+  Piece.TemplateSlot = static_cast<uint32_t>(Fragment->Pieces.size());
+  Fragment->Pieces.push_back(std::move(Piece));
   return 1;
 }
 
-uint64_t pllvm_meta_quote_merge(uint64_t quote, uint64_t fragment) {
-  auto *target = pllvm::meta::getFragment(quote);
-  auto *source = pllvm::meta::getFragment(fragment);
-  if (!target || !source)
+uint64_t pllvmMetaQuoteMerge(uint64_t Quote, uint64_t Fragment) {
+  auto *Target = pllvm::meta::getFragment(Quote);
+  auto *Source = pllvm::meta::getFragment(Fragment);
+  if (!Target || !Source)
     return 0;
-  target->Pieces.insert(target->Pieces.end(), source->Pieces.begin(),
-                        source->Pieces.end());
+  Target->Pieces.insert(Target->Pieces.end(), Source->Pieces.begin(),
+                        Source->Pieces.end());
   return 1;
 }
 
-uint64_t pllvm_meta_quote_merge_values(uint64_t left, uint64_t right) {
-  auto *lhs = pllvm::meta::getValue(left);
-  auto *rhs = pllvm::meta::getValue(right);
-  if (!lhs || !rhs || lhs->Kind != pllvm::meta::ValueKind::Code ||
-      rhs->Kind != pllvm::meta::ValueKind::Code || !lhs->Fragment ||
-      !rhs->Fragment)
+uint64_t pllvmMetaQuoteMergeValues(uint64_t Left, uint64_t Right) {
+  auto *Lhs = pllvm::meta::getValue(Left);
+  auto *Rhs = pllvm::meta::getValue(Right);
+  if (!Lhs || !Rhs || Lhs->Kind != pllvm::meta::ValueKind::Code ||
+      Rhs->Kind != pllvm::meta::ValueKind::Code || !Lhs->Fragment ||
+      !Rhs->Fragment)
     return 0;
-  auto combined = std::make_shared<pllvm::meta::CodeFragment>();
-  combined->Pieces.insert(combined->Pieces.end(), lhs->Fragment->Pieces.begin(),
-                          lhs->Fragment->Pieces.end());
-  combined->Pieces.insert(combined->Pieces.end(), rhs->Fragment->Pieces.begin(),
-                          rhs->Fragment->Pieces.end());
-  return pllvm::meta::boxValue(pllvm::meta::Value::code(std::move(combined)));
+  auto Combined = std::make_shared<pllvm::meta::CodeFragment>();
+  Combined->Pieces.insert(Combined->Pieces.end(), Lhs->Fragment->Pieces.begin(),
+                          Lhs->Fragment->Pieces.end());
+  Combined->Pieces.insert(Combined->Pieces.end(), Rhs->Fragment->Pieces.begin(),
+                          Rhs->Fragment->Pieces.end());
+  return pllvm::meta::boxValue(pllvm::meta::Value::code(std::move(Combined)));
 }
 
-uint64_t pllvm_meta_quote_finish(uint64_t quote) {
-  auto *fragment = pllvm::meta::getFragment(quote);
-  if (!fragment)
+uint64_t pllvmMetaQuoteFinish(uint64_t Quote) {
+  auto *Fragment = pllvm::meta::getFragment(Quote);
+  if (!Fragment)
     return 0;
-  auto shared = pllvm::meta::fragmentStorage()[quote - 1];
-  return pllvm::meta::boxValue(pllvm::meta::Value::code(shared));
+  auto Shared = pllvm::meta::fragmentStorage()[Quote - 1];
+  return pllvm::meta::boxValue(pllvm::meta::Value::code(Shared));
 }
 
-uint64_t pllvm_meta_quote_size(uint64_t quote) {
-  auto *fragment = pllvm::meta::getFragment(quote);
-  return fragment ? fragment->Pieces.size() : 0;
+uint64_t pllvmMetaQuoteSize(uint64_t Quote) {
+  auto *Fragment = pllvm::meta::getFragment(Quote);
+  return Fragment ? Fragment->Pieces.size() : 0;
 }
 
-uint64_t pllvm_meta_quote_text(uint64_t quote, size_t index, char *buffer,
-                               size_t capacity) {
-  auto *fragment = pllvm::meta::getFragment(quote);
-  if (!fragment || index >= fragment->Pieces.size())
+uint64_t pllvmMetaQuoteText(uint64_t Quote, size_t Index, char *Buffer,
+                            size_t Capacity) {
+  auto *Fragment = pllvm::meta::getFragment(Quote);
+  if (!Fragment || Index >= Fragment->Pieces.size())
     return 0;
-  const std::string &text = fragment->Pieces[index].Spelling;
-  size_t copied = std::min(capacity, text.size());
-  if (buffer && copied != 0)
-    std::memcpy(buffer, text.data(), copied);
-  return text.size();
+  const std::string &Text = Fragment->Pieces[Index].Spelling;
+  size_t Copied = std::min(Capacity, Text.size());
+  if (Buffer && Copied != 0)
+    std::memcpy(Buffer, Text.data(), Copied);
+  return Text.size();
 }
 
 } // extern "C"

@@ -55,8 +55,8 @@ struct SemaOptions {
 /// Checks a parsed file and produces SemIR.
 class Sema {
 public:
-  Sema(SourceManager &sourceManager, ParsedFile &parsed,
-       DiagnosticEngine &diagnostics, SemaOptions options);
+  Sema(SourceManager &SourceManager, ParsedFile &Parsed,
+       DiagnosticEngine &Diagnostics, SemaOptions Options);
   ~Sema();
 
   Sema(const Sema &) = delete;

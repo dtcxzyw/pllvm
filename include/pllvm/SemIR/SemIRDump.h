@@ -9,7 +9,7 @@ namespace pllvm {
 namespace semir {
 
 /// Prints a stable textual summary of SemIR for debugging and tests.
-void dumpSemIR(const Module &module, llvm::raw_ostream &os);
+void dumpSemIR(const Module &Module, llvm::raw_ostream &Os);
 
 } // namespace semir
 } // namespace pllvm

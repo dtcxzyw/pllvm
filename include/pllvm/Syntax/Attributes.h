@@ -8,7 +8,7 @@ namespace pllvm {
 
 /// Returns whether spelling names an LLVM IR attribute accepted by pllvm's
 /// frontend, including enum, type, integer, and string attributes.
-bool isKnownAttributeName(llvm::StringRef spelling);
+bool isKnownAttributeName(llvm::StringRef Spelling);
 
 } // namespace pllvm
 

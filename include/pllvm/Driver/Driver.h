@@ -7,7 +7,7 @@
 namespace pllvm::driver {
 
 /// Runs the compiler driver. Returns the process exit code.
-int run(const Options &options);
+int run(const Options &Options);
 
 } // namespace pllvm::driver
 

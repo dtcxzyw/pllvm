@@ -25,15 +25,15 @@ public:
   JIT &operator=(const JIT &) = delete;
 
   llvm::LLVMContext &getContext();
-  llvm::Error addModule(std::unique_ptr<llvm::Module> module);
-  llvm::Expected<uint64_t> lookup(llvm::StringRef name);
+  llvm::Error addModule(std::unique_ptr<llvm::Module> Module);
+  llvm::Expected<uint64_t> lookup(llvm::StringRef Name);
 
   /// Calls a JIT symbol returning an integer. Up to four integer arguments are
   /// passed; unused slots are zero. The ABI is the host C integer ABI.
-  llvm::Expected<int64_t> callInt(llvm::StringRef name,
-                                  llvm::ArrayRef<int64_t> arguments);
-  llvm::Expected<uint64_t> callUInt(llvm::StringRef name,
-                                    llvm::ArrayRef<uint64_t> arguments);
+  llvm::Expected<int64_t> callInt(llvm::StringRef Name,
+                                  llvm::ArrayRef<int64_t> Arguments);
+  llvm::Expected<uint64_t> callUInt(llvm::StringRef Name,
+                                    llvm::ArrayRef<uint64_t> Arguments);
 
   /// Number of successful integer calls made through JIT instances. This is
   /// exposed for tests that verify meta execution really uses the JIT.
@@ -42,7 +42,7 @@ public:
 
 private:
   struct Impl;
-  explicit JIT(std::unique_ptr<Impl> impl);
+  explicit JIT(std::unique_ptr<Impl> Impl);
   std::unique_ptr<Impl> P;
 };
 

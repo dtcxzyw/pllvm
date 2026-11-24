@@ -104,30 +104,30 @@ public:
 
   /// Collects a token range into a fragment, preserving synthetic spellings
   /// and source lines.
-  static SyntaxFragment collect(const TokenizedBuffer &tokens, TokenIndex begin,
-                                TokenIndex end);
+  static SyntaxFragment collect(const TokenizedBuffer &Tokens, TokenIndex Begin,
+                                TokenIndex End);
 
   /// Appends one token with optional synthetic spelling and an explicit line.
-  void append(SyntaxFragment &fragment, Token token, llvm::StringRef spelling,
-              uint32_t line);
+  void append(SyntaxFragment &Fragment, Token Token, llvm::StringRef Spelling,
+              uint32_t Line);
 
   /// Appends a fragment into another fragment. The splice prefix is used to
   /// keep local names distinct across repeated evaluations.
-  void splice(SyntaxFragment &destination, const SyntaxFragment &source,
-              llvm::StringRef prefix);
+  void splice(SyntaxFragment &Destination, const SyntaxFragment &Source,
+              llvm::StringRef Prefix);
 
   /// Materializes a fragment into a token buffer. `eofOffset` supplies the
   /// source offset for the synthetic EOF token.
-  TokenizedBuffer materialize(SourceManager &sourceManager, FileID file,
-                              SyntaxFragment fragment,
-                              uint32_t eofOffset) const;
+  TokenizedBuffer materialize(SourceManager &SourceManager, FileID File,
+                              SyntaxFragment Fragment,
+                              uint32_t EofOffset) const;
 
   /// Builds the fragment's ParseTree in the requested context and attaches the
   /// parsed representation. Returns false if the fragment is malformed.
-  bool buildParsedFragment(SyntaxFragment &fragment,
-                           SourceManager &sourceManager, FileID file,
-                           DiagnosticEngine &diagnostics,
-                           FragmentContext context);
+  bool buildParsedFragment(SyntaxFragment &Fragment,
+                           SourceManager &SourceManager, FileID File,
+                           DiagnosticEngine &Diagnostics,
+                           FragmentContext Context);
 
   /// Instantiates a pre-parsed quote template with runtime splice tokens and
   /// parsed code-splice subtrees into `fragment`. Function definitions in a
@@ -135,24 +135,24 @@ public:
   /// fragments. The final materialized quote tokens are never reparsed as a
   /// whole.
   bool
-  buildTemplateFragment(SyntaxFragment &fragment,
-                        const QuoteTemplate &quoteTemplate,
-                        llvm::ArrayRef<TemplateSlot> templateSlots,
-                        llvm::ArrayRef<ParsedCodeArgument> codeArguments,
-                        llvm::ArrayRef<Token> finalTokens,
-                        const llvm::DenseMap<uint32_t, std::string> &synthetics,
-                        const llvm::DenseMap<uint32_t, uint32_t> &lines,
-                        SourceManager &sourceManager, FileID file,
-                        DiagnosticEngine &diagnostics, FragmentContext context);
+  buildTemplateFragment(SyntaxFragment &Fragment,
+                        const QuoteTemplate &QuoteTemplate,
+                        llvm::ArrayRef<TemplateSlot> TemplateSlots,
+                        llvm::ArrayRef<ParsedCodeArgument> CodeArguments,
+                        llvm::ArrayRef<Token> FinalTokens,
+                        const llvm::DenseMap<uint32_t, std::string> &Synthetics,
+                        const llvm::DenseMap<uint32_t, uint32_t> &Lines,
+                        SourceManager &SourceManager, FileID File,
+                        DiagnosticEngine &Diagnostics, FragmentContext Context);
 
   /// Concatenates independently instantiated template sections into one parsed
   /// fragment. `ParsedToRaw` values in the sections are absolute argument token
   /// indices.
   static bool
-  concatenateParsedFragments(llvm::ArrayRef<SyntaxFragment> sections,
-                             bool functionBody, SourceManager &sourceManager,
-                             FileID file, std::shared_ptr<ParsedFile> &parsed,
-                             llvm::SmallVectorImpl<uint32_t> &parsedToRaw);
+  concatenateParsedFragments(llvm::ArrayRef<SyntaxFragment> Sections,
+                             bool FunctionBody, SourceManager &SourceManager,
+                             FileID File, std::shared_ptr<ParsedFile> &Parsed,
+                             llvm::SmallVectorImpl<uint32_t> &ParsedToRaw);
 };
 
 } // namespace pllvm

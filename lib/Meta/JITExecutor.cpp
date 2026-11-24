@@ -17,25 +17,25 @@
 #include <vector>
 
 extern "C" {
-size_t pllvm_meta_jit_pending_error(char *buffer, size_t capacity);
-void pllvm_meta_jit_reset_error();
+size_t pllvmMetaJitPendingError(char *Buffer, size_t Capacity);
+void pllvmMetaJitResetError();
 }
 
 namespace pllvm::meta {
 
-namespace {
-
-std::string stripSigil(llvm::StringRef spelling) {
-  if (!spelling.empty() && (spelling.front() == '@' ||
-                            spelling.front() == '%' || spelling.front() == '$'))
-    spelling = spelling.drop_front();
-  return spelling.str();
+static std::string stripSigil(llvm::StringRef Spelling) {
+  if (!Spelling.empty() && (Spelling.front() == '@' ||
+                            Spelling.front() == '%' || Spelling.front() == '$'))
+    Spelling = Spelling.drop_front();
+  return Spelling.str();
 }
 
-class Cursor {
+namespace {
+
+class TokenCursor {
 public:
-  Cursor(const TokenizedBuffer &tokens, TokenIndex begin, TokenIndex end)
-      : Tokens(&tokens), Current(begin), End(end) {}
+  TokenCursor(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End)
+      : Tokens(&Tokens), Current(Begin), End(End) {}
 
   bool atEnd() const { return Current.getRawEncoding() > End.getRawEncoding(); }
   TokenIndex getIndex() const { return Current; }
@@ -44,34 +44,34 @@ public:
                ? TokenIndex(0)
                : TokenIndex(Current.getRawEncoding() - 1);
   }
-  const Token &peek(size_t offset = 0) const {
-    uint32_t index = Current.getRawEncoding() + static_cast<uint32_t>(offset);
-    if (index > End.getRawEncoding())
-      index = End.getRawEncoding();
-    return Tokens->getToken(TokenIndex(index));
+  const Token &peek(size_t Offset = 0) const {
+    uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
+    if (Index > End.getRawEncoding())
+      Index = End.getRawEncoding();
+    return Tokens->getToken(TokenIndex(Index));
   }
-  llvm::StringRef spelling(size_t offset = 0) const {
-    uint32_t index = Current.getRawEncoding() + static_cast<uint32_t>(offset);
-    if (index > End.getRawEncoding())
-      index = End.getRawEncoding();
-    return Tokens->getSpelling(TokenIndex(index));
+  llvm::StringRef spelling(size_t Offset = 0) const {
+    uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
+    if (Index > End.getRawEncoding())
+      Index = End.getRawEncoding();
+    return Tokens->getSpelling(TokenIndex(Index));
   }
-  bool at(TokenKind kind) const { return peek().Kind == kind; }
-  bool atKeyword(llvm::StringRef text) const {
-    return peek().Kind == TokenKind::Identifier && spelling() == text;
+  bool at(TokenKind Kind) const { return peek().Kind == Kind; }
+  bool atKeyword(llvm::StringRef Text) const {
+    return peek().Kind == TokenKind::Identifier && spelling() == Text;
   }
-  void advance(size_t count = 1) {
-    for (size_t i = 0; i != count && !atEnd(); ++i)
+  void advance(size_t Count = 1) {
+    for (size_t I = 0; I != Count && !atEnd(); ++I)
       Current = TokenIndex(Current.getRawEncoding() + 1);
   }
-  bool consume(TokenKind kind) {
-    if (!at(kind))
+  bool consume(TokenKind Kind) {
+    if (!at(Kind))
       return false;
     advance();
     return true;
   }
-  bool consumeKeyword(llvm::StringRef text) {
-    if (!atKeyword(text))
+  bool consumeKeyword(llvm::StringRef Text) {
+    if (!atKeyword(Text))
       return false;
     advance();
     return true;
@@ -84,103 +84,107 @@ private:
   TokenIndex End;
 };
 
-void skipBalanced(Cursor &cursor, TokenKind open, TokenKind close) {
-  if (!cursor.at(open))
+} // namespace
+
+static void skipBalanced(TokenCursor &Cursor, TokenKind Open, TokenKind Close) {
+  if (!Cursor.at(Open))
     return;
-  unsigned depth = 0;
+  unsigned Depth = 0;
   do {
-    if (cursor.at(open))
-      ++depth;
-    else if (cursor.at(close)) {
-      --depth;
-      if (depth == 0) {
-        cursor.advance();
+    if (Cursor.at(Open))
+      ++Depth;
+    else if (Cursor.at(Close)) {
+      --Depth;
+      if (Depth == 0) {
+        Cursor.advance();
         return;
       }
     }
-    cursor.advance();
-  } while (!cursor.atEnd());
+    Cursor.advance();
+  } while (!Cursor.atEnd());
 }
 
-void skipType(Cursor &cursor) {
-  if (cursor.at(TokenKind::LBrace)) {
-    skipBalanced(cursor, TokenKind::LBrace, TokenKind::RBrace);
+static void skipType(TokenCursor &Cursor) {
+  if (Cursor.at(TokenKind::LBrace)) {
+    skipBalanced(Cursor, TokenKind::LBrace, TokenKind::RBrace);
     return;
   }
-  if (cursor.at(TokenKind::LBracket)) {
-    skipBalanced(cursor, TokenKind::LBracket, TokenKind::RBracket);
+  if (Cursor.at(TokenKind::LBracket)) {
+    skipBalanced(Cursor, TokenKind::LBracket, TokenKind::RBracket);
     return;
   }
-  if (!cursor.at(TokenKind::Identifier))
+  if (!Cursor.at(TokenKind::Identifier))
     return;
-  cursor.advance();
-  if (cursor.at(TokenKind::Less))
-    skipBalanced(cursor, TokenKind::Less, TokenKind::Greater);
-  if (cursor.at(TokenKind::LParen))
-    skipBalanced(cursor, TokenKind::LParen, TokenKind::RParen);
+  Cursor.advance();
+  if (Cursor.at(TokenKind::Less))
+    skipBalanced(Cursor, TokenKind::Less, TokenKind::Greater);
+  if (Cursor.at(TokenKind::LParen))
+    skipBalanced(Cursor, TokenKind::LParen, TokenKind::RParen);
 }
 
-std::string tokenText(const TokenizedBuffer &tokens, TokenIndex begin,
-                      TokenIndex end) {
-  std::string text;
-  for (uint32_t i = begin.getRawEncoding(); i <= end.getRawEncoding(); ++i) {
-    if (!text.empty())
-      text += ' ';
-    text += tokens.getSpelling(TokenIndex(i));
+static std::string tokenText(const TokenizedBuffer &Tokens, TokenIndex Begin,
+                             TokenIndex End) {
+  std::string Text;
+  for (uint32_t I = Begin.getRawEncoding(); I <= End.getRawEncoding(); ++I) {
+    if (!Text.empty())
+      Text += ' ';
+    Text += Tokens.getSpelling(TokenIndex(I));
   }
-  return text;
+  return Text;
 }
+
+namespace {
 
 class Compiler {
 public:
-  Compiler(Runtime &runtime, builder::Builder &builder)
-      : RuntimeRef(runtime), Builder(builder) {}
+  Compiler(Runtime &Runtime, builder::Builder &Builder)
+      : RuntimeRef(Runtime), Builder(Builder) {}
 
-  llvm::Expected<Value> compile(const FunctionDefinition &definition,
-                                llvm::ArrayRef<Value> arguments);
+  llvm::Expected<Value> compile(const FunctionDefinition &Definition,
+                                llvm::ArrayRef<Value> Arguments);
 
 private:
-  builder::Handle makeString(llvm::StringRef text);
-  builder::Handle boxConstant(Value value);
-  builder::Handle declareHost(llvm::StringRef name, builder::Handle result,
-                              llvm::ArrayRef<builder::Handle> params);
-  builder::Handle emitHostCall(llvm::StringRef name, builder::Handle result,
-                               llvm::ArrayRef<builder::Handle> params,
-                               llvm::ArrayRef<builder::Handle> args);
-  builder::Handle emitTruthy(builder::Handle value);
-  builder::Handle emitBinary(unsigned opcode, builder::Handle lhs,
-                             builder::Handle rhs);
-  builder::Handle emitICmp(unsigned predicate, builder::Handle lhs,
-                           builder::Handle rhs);
-  builder::Handle emitFCmp(unsigned predicate, builder::Handle lhs,
-                           builder::Handle rhs);
-  builder::Handle emitSelect(builder::Handle condition, builder::Handle yes,
-                             builder::Handle no);
-  builder::Handle emitCast(unsigned opcode, builder::Handle value,
-                           unsigned kind, unsigned bits);
-  builder::Handle emitList(llvm::ArrayRef<builder::Handle> elements);
-  builder::Handle emitInsert(builder::Handle aggregate, builder::Handle value,
-                             unsigned index);
-  builder::Handle emitExtract(builder::Handle aggregate, unsigned index);
-  builder::Handle emitShuffle(builder::Handle first, builder::Handle second,
-                              builder::Handle mask);
-  bool parseVectorType(Cursor &cursor, uint64_t &count, bool &isFloat,
-                       unsigned &bits);
-  builder::Handle zeroVector(uint64_t count, bool isFloat, unsigned bits);
-  builder::Handle emitRuntimeCall(llvm::StringRef callee,
-                                  llvm::ArrayRef<builder::Handle> arguments,
-                                  TokenIndex location);
-  builder::Handle emitLookup(llvm::StringRef name, TokenIndex location);
-  builder::Handle emitType(llvm::StringRef text, TokenIndex location);
-  builder::Handle evaluateQuote(Cursor &cursor, TokenIndex location,
-                                builder::Handle &implicitQuote,
-                                bool &hasImplicitQuote, bool accumulate);
+  builder::Handle makeString(llvm::StringRef Text);
+  builder::Handle boxConstant(Value MetaValue);
+  builder::Handle declareHost(llvm::StringRef Name, builder::Handle Result,
+                              llvm::ArrayRef<builder::Handle> Params);
+  builder::Handle emitHostCall(llvm::StringRef Name, builder::Handle Result,
+                               llvm::ArrayRef<builder::Handle> Params,
+                               llvm::ArrayRef<builder::Handle> Args);
+  builder::Handle emitTruthy(builder::Handle Value);
+  builder::Handle emitBinary(unsigned Opcode, builder::Handle Lhs,
+                             builder::Handle Rhs);
+  builder::Handle emitICmp(unsigned Predicate, builder::Handle Lhs,
+                           builder::Handle Rhs);
+  builder::Handle emitFCmp(unsigned Predicate, builder::Handle Lhs,
+                           builder::Handle Rhs);
+  builder::Handle emitSelect(builder::Handle Condition, builder::Handle Yes,
+                             builder::Handle No);
+  builder::Handle emitCast(unsigned Opcode, builder::Handle Value,
+                           unsigned Kind, unsigned Bits);
+  builder::Handle emitList(llvm::ArrayRef<builder::Handle> Elements);
+  builder::Handle emitInsert(builder::Handle Aggregate, builder::Handle Value,
+                             unsigned Index);
+  builder::Handle emitExtract(builder::Handle Aggregate, unsigned Index);
+  builder::Handle emitShuffle(builder::Handle First, builder::Handle Second,
+                              builder::Handle Mask);
+  bool parseVectorType(TokenCursor &Cursor, uint64_t &Count, bool &IsFloat,
+                       unsigned &Bits);
+  builder::Handle zeroVector(uint64_t Count, bool IsFloat, unsigned Bits);
+  builder::Handle emitRuntimeCall(llvm::StringRef Callee,
+                                  llvm::ArrayRef<builder::Handle> Arguments,
+                                  TokenIndex Location);
+  builder::Handle emitLookup(llvm::StringRef Name, TokenIndex Location);
+  builder::Handle emitType(llvm::StringRef Text, TokenIndex Location);
+  builder::Handle evaluateQuote(TokenCursor &Cursor, TokenIndex Location,
+                                builder::Handle &ImplicitQuote,
+                                bool &HasImplicitQuote, bool Accumulate);
 
-  std::optional<builder::Handle> operand(Cursor &cursor);
-  llvm::Expected<bool> compileBody(const FunctionDefinition &definition,
-                                   builder::Handle function,
-                                   builder::Handle entry,
-                                   llvm::ArrayRef<Value> arguments);
+  std::optional<builder::Handle> operand(TokenCursor &Cursor);
+  llvm::Expected<bool> compileBody(const FunctionDefinition &Definition,
+                                   builder::Handle Function,
+                                   builder::Handle Entry,
+                                   llvm::ArrayRef<Value> Arguments);
 
   Runtime &RuntimeRef;
   builder::Builder &Builder;
@@ -197,607 +201,610 @@ private:
   std::string CompileError;
 };
 
-builder::Handle Compiler::makeString(llvm::StringRef text) {
-  builder::Handle arrayType = Builder.arrayType(I8, text.size() + 1);
-  if (arrayType == builder::InvalidHandle)
+} // namespace
+
+builder::Handle Compiler::makeString(llvm::StringRef Text) {
+  builder::Handle ArrayType = Builder.arrayType(I8, Text.size() + 1);
+  if (ArrayType == builder::InvalidHandle)
     return builder::InvalidHandle;
-  std::string name = "__pllvm_meta_str_" + std::to_string(StringCounter++);
-  builder::Handle global = Builder.global(arrayType, name);
-  if (global == builder::InvalidHandle)
+  std::string Name = "__pllvm_meta_str_" + std::to_string(StringCounter++);
+  builder::Handle Global = Builder.global(ArrayType, Name);
+  if (Global == builder::InvalidHandle)
     return builder::InvalidHandle;
-  builder::Handle initializer = Builder.constantString(arrayType, text);
-  if (initializer == builder::InvalidHandle ||
-      !Builder.setGlobalInitializer(global, initializer))
+  builder::Handle Initializer = Builder.constantString(ArrayType, Text);
+  if (Initializer == builder::InvalidHandle ||
+      !Builder.setGlobalInitializer(Global, Initializer))
     return builder::InvalidHandle;
-  return global;
+  return Global;
 }
 
-builder::Handle Compiler::boxConstant(Value value) {
-  return Builder.constantInteger(I64, boxValue(std::move(value)));
+builder::Handle Compiler::boxConstant(Value MetaValue) {
+  return Builder.constantInteger(I64, boxValue(std::move(MetaValue)));
 }
 
-builder::Handle Compiler::declareHost(llvm::StringRef name,
-                                      builder::Handle result,
-                                      llvm::ArrayRef<builder::Handle> params) {
-  auto existing = Declarations.find(name);
-  if (existing != Declarations.end())
-    return existing->second;
-  builder::Handle type = Builder.functionType(result, params);
-  if (type == builder::InvalidHandle)
+builder::Handle Compiler::declareHost(llvm::StringRef Name,
+                                      builder::Handle Result,
+                                      llvm::ArrayRef<builder::Handle> Params) {
+  auto Existing = Declarations.find(Name);
+  if (Existing != Declarations.end())
+    return Existing->second;
+  builder::Handle Type = Builder.functionType(Result, Params);
+  if (Type == builder::InvalidHandle)
     return builder::InvalidHandle;
-  builder::Handle function = Builder.function(type, name);
-  if (function == builder::InvalidHandle)
+  builder::Handle Function = Builder.function(Type, Name);
+  if (Function == builder::InvalidHandle)
     return builder::InvalidHandle;
-  Declarations[name] = function;
-  return function;
+  Declarations[Name] = Function;
+  return Function;
 }
 
-builder::Handle Compiler::emitHostCall(llvm::StringRef name,
-                                       builder::Handle result,
-                                       llvm::ArrayRef<builder::Handle> params,
-                                       llvm::ArrayRef<builder::Handle> args) {
-  builder::Handle function = declareHost(name, result, params);
-  if (function == builder::InvalidHandle)
+builder::Handle Compiler::emitHostCall(llvm::StringRef Name,
+                                       builder::Handle Result,
+                                       llvm::ArrayRef<builder::Handle> Params,
+                                       llvm::ArrayRef<builder::Handle> Args) {
+  builder::Handle Function = declareHost(Name, Result, Params);
+  if (Function == builder::InvalidHandle)
     return builder::InvalidHandle;
-  return Builder.call(Current, function, args);
+  return Builder.call(Current, Function, Args);
 }
 
-builder::Handle Compiler::emitTruthy(builder::Handle value) {
-  return emitHostCall("pllvm_meta_jit_truthy", I1, {I64}, {value});
+builder::Handle Compiler::emitTruthy(builder::Handle Value) {
+  return emitHostCall("pllvm_meta_jit_truthy", I1, {I64}, {Value});
 }
 
-builder::Handle Compiler::emitBinary(unsigned opcode, builder::Handle lhs,
-                                     builder::Handle rhs) {
-  builder::Handle op = Builder.constantInteger(I64, opcode);
+builder::Handle Compiler::emitBinary(unsigned Opcode, builder::Handle Lhs,
+                                     builder::Handle Rhs) {
+  builder::Handle Op = Builder.constantInteger(I64, Opcode);
   return emitHostCall("pllvm_meta_jit_binary", I64, {I64, I64, I64},
-                      {op, lhs, rhs});
+                      {Op, Lhs, Rhs});
 }
 
-builder::Handle Compiler::emitICmp(unsigned predicate, builder::Handle lhs,
-                                   builder::Handle rhs) {
-  builder::Handle pred = Builder.constantInteger(I64, predicate);
+builder::Handle Compiler::emitICmp(unsigned Predicate, builder::Handle Lhs,
+                                   builder::Handle Rhs) {
+  builder::Handle Pred = Builder.constantInteger(I64, Predicate);
   return emitHostCall("pllvm_meta_jit_icmp", I64, {I64, I64, I64},
-                      {pred, lhs, rhs});
+                      {Pred, Lhs, Rhs});
 }
 
-builder::Handle Compiler::emitFCmp(unsigned predicate, builder::Handle lhs,
-                                   builder::Handle rhs) {
-  builder::Handle pred = Builder.constantInteger(I64, predicate);
+builder::Handle Compiler::emitFCmp(unsigned Predicate, builder::Handle Lhs,
+                                   builder::Handle Rhs) {
+  builder::Handle Pred = Builder.constantInteger(I64, Predicate);
   return emitHostCall("pllvm_meta_jit_fcmp", I64, {I64, I64, I64},
-                      {pred, lhs, rhs});
+                      {Pred, Lhs, Rhs});
 }
 
-builder::Handle Compiler::emitSelect(builder::Handle condition,
-                                     builder::Handle yes, builder::Handle no) {
+builder::Handle Compiler::emitSelect(builder::Handle Condition,
+                                     builder::Handle Yes, builder::Handle No) {
   return emitHostCall("pllvm_meta_jit_select", I64, {I64, I64, I64},
-                      {condition, yes, no});
+                      {Condition, Yes, No});
 }
 
-builder::Handle Compiler::emitCast(unsigned opcode, builder::Handle value,
-                                   unsigned kind, unsigned bits) {
-  builder::Handle op = Builder.constantInteger(I64, opcode);
-  builder::Handle kindValue = Builder.constantInteger(I64, kind);
-  builder::Handle bitsValue = Builder.constantInteger(I64, bits);
+builder::Handle Compiler::emitCast(unsigned Opcode, builder::Handle Value,
+                                   unsigned Kind, unsigned Bits) {
+  builder::Handle Op = Builder.constantInteger(I64, Opcode);
+  builder::Handle KindValue = Builder.constantInteger(I64, Kind);
+  builder::Handle BitsValue = Builder.constantInteger(I64, Bits);
   return emitHostCall("pllvm_meta_jit_cast", I64, {I64, I64, I64, I64},
-                      {op, value, kindValue, bitsValue});
+                      {Op, Value, KindValue, BitsValue});
 }
 
-builder::Handle Compiler::emitList(llvm::ArrayRef<builder::Handle> elements) {
-  builder::Handle count = Builder.constantInteger(I64, elements.size());
-  builder::Handle array = builder::InvalidHandle;
-  if (elements.empty()) {
-    array = Builder.constantNull(Ptr);
+builder::Handle Compiler::emitList(llvm::ArrayRef<builder::Handle> Elements) {
+  builder::Handle Count = Builder.constantInteger(I64, Elements.size());
+  builder::Handle Array = builder::InvalidHandle;
+  if (Elements.empty()) {
+    Array = Builder.constantNull(Ptr);
   } else {
-    array = Builder.createAlloca(Current, I64, count);
-    for (size_t i = 0; i != elements.size(); ++i) {
-      builder::Handle index = Builder.constantInteger(I64, i);
-      builder::Handle slot = Builder.gep(Current, I64, array, {index});
-      Builder.store(Current, elements[i], slot);
+    Array = Builder.createAlloca(Current, I64, Count);
+    for (size_t I = 0; I != Elements.size(); ++I) {
+      builder::Handle Index = Builder.constantInteger(I64, I);
+      builder::Handle Slot = Builder.gep(Current, I64, Array, {Index});
+      Builder.store(Current, Elements[I], Slot);
     }
   }
-  return emitHostCall("pllvm_meta_jit_list", I64, {Ptr, I64}, {array, count});
+  return emitHostCall("pllvm_meta_jit_list", I64, {Ptr, I64}, {Array, Count});
 }
 
-builder::Handle Compiler::emitInsert(builder::Handle aggregate,
-                                     builder::Handle value, unsigned index) {
-  builder::Handle indexValue = Builder.constantInteger(I64, index);
+builder::Handle Compiler::emitInsert(builder::Handle Aggregate,
+                                     builder::Handle Value, unsigned Index) {
+  builder::Handle IndexValue = Builder.constantInteger(I64, Index);
   return emitHostCall("pllvm_meta_jit_insert", I64, {I64, I64, I64},
-                      {aggregate, value, indexValue});
+                      {Aggregate, Value, IndexValue});
 }
 
-builder::Handle Compiler::emitExtract(builder::Handle aggregate,
-                                      unsigned index) {
-  builder::Handle indexValue = Builder.constantInteger(I64, index);
+builder::Handle Compiler::emitExtract(builder::Handle Aggregate,
+                                      unsigned Index) {
+  builder::Handle IndexValue = Builder.constantInteger(I64, Index);
   return emitHostCall("pllvm_meta_jit_extract", I64, {I64, I64},
-                      {aggregate, indexValue});
+                      {Aggregate, IndexValue});
 }
 
-builder::Handle Compiler::emitShuffle(builder::Handle first,
-                                      builder::Handle second,
-                                      builder::Handle mask) {
+builder::Handle Compiler::emitShuffle(builder::Handle First,
+                                      builder::Handle Second,
+                                      builder::Handle Mask) {
   return emitHostCall("pllvm_meta_jit_shuffle", I64, {I64, I64, I64},
-                      {first, second, mask});
+                      {First, Second, Mask});
 }
 
-bool Compiler::parseVectorType(Cursor &cursor, uint64_t &count, bool &isFloat,
-                               unsigned &bits) {
-  if (!cursor.at(TokenKind::Less) || cursor.peek(1).Kind != TokenKind::Integer)
+bool Compiler::parseVectorType(TokenCursor &Cursor, uint64_t &Count,
+                               bool &IsFloat, unsigned &Bits) {
+  if (!Cursor.at(TokenKind::Less) || Cursor.peek(1).Kind != TokenKind::Integer)
     return false;
-  Cursor probe = cursor;
-  probe.advance();
-  uint64_t elementCount = 0;
-  if (probe.spelling().getAsInteger(10, elementCount))
+  TokenCursor Probe = Cursor;
+  Probe.advance();
+  uint64_t ElementCount = 0;
+  if (Probe.spelling().getAsInteger(10, ElementCount))
     return false;
-  probe.advance();
-  if (!probe.consumeKeyword("x"))
+  Probe.advance();
+  if (!Probe.consumeKeyword("x"))
     return false;
-  if (!probe.at(TokenKind::Identifier))
+  if (!Probe.at(TokenKind::Identifier))
     return false;
-  std::string element = probe.spelling().str();
-  probe.advance();
-  unsigned width = 64;
-  bool floats = element == "float" || element == "double" ||
-                element == "half" || element == "bfloat" ||
-                element == "x86_fp80" || element == "fp128" ||
-                element == "ppc_fp128";
-  if (llvm::StringRef(element).starts_with("i")) {
-    uint64_t parsed = 0;
-    if (!llvm::StringRef(element).drop_front().getAsInteger(10, parsed))
-      width = static_cast<unsigned>(parsed);
+  std::string Element = Probe.spelling().str();
+  Probe.advance();
+  unsigned Width = 64;
+  bool Floats = Element == "float" || Element == "double" ||
+                Element == "half" || Element == "bfloat" ||
+                Element == "x86_fp80" || Element == "fp128" ||
+                Element == "ppc_fp128";
+  if (llvm::StringRef(Element).starts_with("i")) {
+    uint64_t Parsed = 0;
+    if (!llvm::StringRef(Element).drop_front().getAsInteger(10, Parsed))
+      Width = static_cast<unsigned>(Parsed);
   }
-  if (!probe.consume(TokenKind::Greater))
+  if (!Probe.consume(TokenKind::Greater))
     return false;
-  cursor = probe;
-  count = elementCount;
-  isFloat = floats;
-  bits = width;
+  Cursor = Probe;
+  Count = ElementCount;
+  IsFloat = Floats;
+  Bits = Width;
   return true;
 }
 
-builder::Handle Compiler::zeroVector(uint64_t count, bool isFloat,
-                                     unsigned bits) {
-  std::vector<Value> elements;
-  elements.reserve(count);
-  for (uint64_t i = 0; i != count; ++i) {
-    if (isFloat)
-      elements.push_back(Value::floating(llvm::APFloat(0.0)));
+builder::Handle Compiler::zeroVector(uint64_t Count, bool IsFloat,
+                                     unsigned Bits) {
+  std::vector<Value> Elements;
+  Elements.reserve(Count);
+  for (uint64_t I = 0; I != Count; ++I) {
+    if (IsFloat)
+      Elements.push_back(Value::floating(llvm::APFloat(0.0)));
     else
-      elements.push_back(Value::integer(llvm::APInt(bits ? bits : 64, 0)));
+      Elements.push_back(Value::integer(llvm::APInt(Bits ? Bits : 64, 0)));
   }
-  return boxConstant(Value::list(std::move(elements)));
+  return boxConstant(Value::list(std::move(Elements)));
 }
 
 builder::Handle
-Compiler::emitRuntimeCall(llvm::StringRef callee,
-                          llvm::ArrayRef<builder::Handle> arguments,
-                          TokenIndex location) {
-  builder::Handle calleeString = makeString(callee);
-  builder::Handle length = Builder.constantInteger(I64, callee.size());
-  builder::Handle count = Builder.constantInteger(I64, arguments.size());
-  builder::Handle array = builder::InvalidHandle;
-  if (arguments.empty()) {
-    array = Builder.constantNull(Ptr);
+Compiler::emitRuntimeCall(llvm::StringRef Callee,
+                          llvm::ArrayRef<builder::Handle> Arguments,
+                          TokenIndex Location) {
+  builder::Handle CalleeString = makeString(Callee);
+  builder::Handle Length = Builder.constantInteger(I64, Callee.size());
+  builder::Handle Count = Builder.constantInteger(I64, Arguments.size());
+  builder::Handle Array = builder::InvalidHandle;
+  if (Arguments.empty()) {
+    Array = Builder.constantNull(Ptr);
   } else {
-    array = Builder.createAlloca(Current, I64, count);
-    for (size_t i = 0; i != arguments.size(); ++i) {
-      builder::Handle index = Builder.constantInteger(I64, i);
-      builder::Handle slot = Builder.gep(Current, I64, array, {index});
-      Builder.store(Current, arguments[i], slot);
+    Array = Builder.createAlloca(Current, I64, Count);
+    for (size_t I = 0; I != Arguments.size(); ++I) {
+      builder::Handle Index = Builder.constantInteger(I64, I);
+      builder::Handle Slot = Builder.gep(Current, I64, Array, {Index});
+      Builder.store(Current, Arguments[I], Slot);
     }
   }
-  builder::Handle runtime =
+  builder::Handle Runtime =
       Builder.constantInteger(I64, reinterpret_cast<uint64_t>(&RuntimeRef));
-  builder::Handle locationValue =
-      Builder.constantInteger(I64, location.getRawEncoding());
+  builder::Handle LocationValue =
+      Builder.constantInteger(I64, Location.getRawEncoding());
   return emitHostCall(
       "pllvm_meta_jit_call", I64, {I64, Ptr, I64, Ptr, I64, I64},
-      {runtime, calleeString, length, array, count, locationValue});
+      {Runtime, CalleeString, Length, Array, Count, LocationValue});
 }
 
-builder::Handle Compiler::emitLookup(llvm::StringRef name,
-                                     TokenIndex location) {
-  builder::Handle nameString = makeString(name);
-  builder::Handle length = Builder.constantInteger(I64, name.size());
-  builder::Handle runtime =
+builder::Handle Compiler::emitLookup(llvm::StringRef Name,
+                                     TokenIndex Location) {
+  builder::Handle NameString = makeString(Name);
+  builder::Handle Length = Builder.constantInteger(I64, Name.size());
+  builder::Handle Runtime =
       Builder.constantInteger(I64, reinterpret_cast<uint64_t>(&RuntimeRef));
-  builder::Handle locationValue =
-      Builder.constantInteger(I64, location.getRawEncoding());
+  builder::Handle LocationValue =
+      Builder.constantInteger(I64, Location.getRawEncoding());
   return emitHostCall("pllvm_meta_jit_lookup", I64, {I64, Ptr, I64, I64},
-                      {runtime, nameString, length, locationValue});
+                      {Runtime, NameString, Length, LocationValue});
 }
 
-builder::Handle Compiler::emitType(llvm::StringRef text, TokenIndex location) {
-  builder::Handle textString = makeString(text);
-  builder::Handle length = Builder.constantInteger(I64, text.size());
-  builder::Handle runtime =
+builder::Handle Compiler::emitType(llvm::StringRef Text, TokenIndex Location) {
+  builder::Handle TextString = makeString(Text);
+  builder::Handle Length = Builder.constantInteger(I64, Text.size());
+  builder::Handle Runtime =
       Builder.constantInteger(I64, reinterpret_cast<uint64_t>(&RuntimeRef));
-  builder::Handle locationValue =
-      Builder.constantInteger(I64, location.getRawEncoding());
+  builder::Handle LocationValue =
+      Builder.constantInteger(I64, Location.getRawEncoding());
   return emitHostCall("pllvm_meta_jit_type", I64, {I64, Ptr, I64, I64},
-                      {runtime, textString, length, locationValue});
+                      {Runtime, TextString, Length, LocationValue});
 }
 
-std::optional<builder::Handle> Compiler::operand(Cursor &cursor) {
-  bool negative = cursor.at(TokenKind::Minus);
-  if (negative)
-    cursor.advance();
-  if (cursor.at(TokenKind::LocalName) || cursor.at(TokenKind::MetaName)) {
-    std::string name = stripSigil(cursor.spelling());
-    cursor.advance();
-    auto found = Values.find(name);
-    if (found == Values.end())
+std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor) {
+  bool Negative = Cursor.at(TokenKind::Minus);
+  if (Negative)
+    Cursor.advance();
+  if (Cursor.at(TokenKind::LocalName) || Cursor.at(TokenKind::MetaName)) {
+    std::string Name = stripSigil(Cursor.spelling());
+    Cursor.advance();
+    auto Found = Values.find(Name);
+    if (Found == Values.end())
       return std::nullopt;
-    return found->second;
+    return Found->second;
   }
-  if (cursor.at(TokenKind::Integer)) {
-    uint64_t value = 0;
-    if (cursor.spelling().getAsInteger(10, value))
+  if (Cursor.at(TokenKind::Integer)) {
+    uint64_t Value = 0;
+    if (Cursor.spelling().getAsInteger(10, Value))
       return std::nullopt;
-    cursor.advance();
-    llvm::APInt integer(64, value);
-    if (negative)
-      integer = -integer;
-    return boxConstant(Value::integer(std::move(integer)));
+    Cursor.advance();
+    llvm::APInt Integer(64, Value);
+    if (Negative)
+      Integer = -Integer;
+    return boxConstant(Value::integer(std::move(Integer)));
   }
-  if (cursor.at(TokenKind::Float)) {
-    double value = 0.0;
-    if (cursor.spelling().getAsDouble(value))
+  if (Cursor.at(TokenKind::Float)) {
+    double Value = 0.0;
+    if (Cursor.spelling().getAsDouble(Value))
       return std::nullopt;
-    cursor.advance();
-    llvm::APFloat floating(value);
-    return boxConstant(Value::floating(std::move(floating)));
+    Cursor.advance();
+    llvm::APFloat Floating(Value);
+    return boxConstant(Value::floating(std::move(Floating)));
   }
-  if (cursor.at(TokenKind::String) || cursor.at(TokenKind::CString)) {
-    llvm::StringRef text = cursor.spelling();
-    if (text.size() >= 2 && text.front() == '"' && text.back() == '"')
-      text = text.slice(1, text.size() - 1);
-    cursor.advance();
-    return boxConstant(Value::text(ValueKind::String, text.str()));
+  if (Cursor.at(TokenKind::String) || Cursor.at(TokenKind::CString)) {
+    llvm::StringRef Text = Cursor.spelling();
+    if (Text.size() >= 2 && Text.front() == '"' && Text.back() == '"')
+      Text = Text.slice(1, Text.size() - 1);
+    Cursor.advance();
+    return boxConstant(Value::text(ValueKind::String, Text.str()));
   }
-  if (cursor.atKeyword("true")) {
-    cursor.advance();
+  if (Cursor.atKeyword("true")) {
+    Cursor.advance();
     return boxConstant(Value::integer(llvm::APInt(1, 1)));
   }
-  if (cursor.atKeyword("false")) {
-    cursor.advance();
+  if (Cursor.atKeyword("false")) {
+    Cursor.advance();
     return boxConstant(Value::integer(llvm::APInt(1, 0)));
   }
-  if (cursor.atKeyword("null")) {
-    cursor.advance();
-    Value value;
-    value.Kind = ValueKind::Null;
-    return boxConstant(std::move(value));
+  if (Cursor.atKeyword("null")) {
+    Cursor.advance();
+    Value NullValue;
+    NullValue.Kind = ValueKind::Null;
+    return boxConstant(std::move(NullValue));
   }
-  if (cursor.atKeyword("zeroinitializer") || cursor.atKeyword("undef") ||
-      cursor.atKeyword("poison")) {
-    cursor.advance();
+  if (Cursor.atKeyword("zeroinitializer") || Cursor.atKeyword("undef") ||
+      Cursor.atKeyword("poison")) {
+    Cursor.advance();
     return boxConstant(Value::integer(llvm::APInt(64, 0)));
   }
-  if (cursor.atKeyword("type")) {
-    cursor.advance();
-    TokenIndex begin = cursor.getIndex();
-    skipType(cursor);
-    TokenIndex end = cursor.previousIndex();
-    if (begin.getRawEncoding() > end.getRawEncoding())
+  if (Cursor.atKeyword("type")) {
+    Cursor.advance();
+    TokenIndex Begin = Cursor.getIndex();
+    skipType(Cursor);
+    TokenIndex End = Cursor.previousIndex();
+    if (Begin.getRawEncoding() > End.getRawEncoding())
       return std::nullopt;
-    std::string text = tokenText(cursor.getTokens(), begin, end);
-    return emitType(text, begin);
+    std::string Text = tokenText(Cursor.getTokens(), Begin, End);
+    return emitType(Text, Begin);
   }
-  if (cursor.atKeyword("symbol")) {
-    cursor.advance();
-    if (cursor.at(TokenKind::GlobalName) || cursor.at(TokenKind::LocalName)) {
-      std::string text = stripSigil(cursor.spelling());
-      cursor.advance();
-      return boxConstant(Value::text(ValueKind::Symbol, std::move(text)));
+  if (Cursor.atKeyword("symbol")) {
+    Cursor.advance();
+    if (Cursor.at(TokenKind::GlobalName) || Cursor.at(TokenKind::LocalName)) {
+      std::string Text = stripSigil(Cursor.spelling());
+      Cursor.advance();
+      return boxConstant(Value::text(ValueKind::Symbol, std::move(Text)));
     }
-    if (cursor.at(TokenKind::String) || cursor.at(TokenKind::CString)) {
-      llvm::StringRef text = cursor.spelling();
-      if (text.size() >= 2 && text.front() == '"' && text.back() == '"')
-        text = text.slice(1, text.size() - 1);
-      cursor.advance();
-      return boxConstant(Value::text(ValueKind::Symbol, text.str()));
+    if (Cursor.at(TokenKind::String) || Cursor.at(TokenKind::CString)) {
+      llvm::StringRef Text = Cursor.spelling();
+      if (Text.size() >= 2 && Text.front() == '"' && Text.back() == '"')
+        Text = Text.slice(1, Text.size() - 1);
+      Cursor.advance();
+      return boxConstant(Value::text(ValueKind::Symbol, Text.str()));
     }
     return std::nullopt;
   }
-  if (cursor.at(TokenKind::GlobalName)) {
-    std::string name = stripSigil(cursor.spelling());
-    TokenIndex location = cursor.getIndex();
-    cursor.advance();
-    if (cursor.at(TokenKind::LParen)) {
-      cursor.advance();
-      llvm::SmallVector<builder::Handle, 4> arguments;
-      while (!cursor.atEnd() && !cursor.at(TokenKind::RParen)) {
-        auto argument = operand(cursor);
-        if (!argument)
+  if (Cursor.at(TokenKind::GlobalName)) {
+    std::string Name = stripSigil(Cursor.spelling());
+    TokenIndex Location = Cursor.getIndex();
+    Cursor.advance();
+    if (Cursor.at(TokenKind::LParen)) {
+      Cursor.advance();
+      llvm::SmallVector<builder::Handle, 4> Arguments;
+      while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
+        auto Argument = operand(Cursor);
+        if (!Argument)
           return std::nullopt;
-        arguments.push_back(*argument);
-        if (!cursor.consume(TokenKind::Comma))
+        Arguments.push_back(*Argument);
+        if (!Cursor.consume(TokenKind::Comma))
           break;
       }
-      if (!cursor.consume(TokenKind::RParen))
+      if (!Cursor.consume(TokenKind::RParen))
         return std::nullopt;
-      return emitRuntimeCall(name, arguments, location);
+      return emitRuntimeCall(Name, Arguments, Location);
     }
-    return boxConstant(Value::text(ValueKind::Symbol, name));
+    return boxConstant(Value::text(ValueKind::Symbol, Name));
   }
-  if (cursor.at(TokenKind::Less)) {
-    uint64_t count = 0;
-    bool isFloat = false;
-    unsigned bits = 64;
-    if (parseVectorType(cursor, count, isFloat, bits)) {
-      if (cursor.consumeKeyword("zeroinitializer"))
-        return zeroVector(count, isFloat, bits);
-      if (cursor.at(TokenKind::LocalName) || cursor.at(TokenKind::MetaName))
-        return operand(cursor);
+  if (Cursor.at(TokenKind::Less)) {
+    uint64_t Count = 0;
+    bool IsFloat = false;
+    unsigned Bits = 64;
+    if (parseVectorType(Cursor, Count, IsFloat, Bits)) {
+      if (Cursor.consumeKeyword("zeroinitializer"))
+        return zeroVector(Count, IsFloat, Bits);
+      if (Cursor.at(TokenKind::LocalName) || Cursor.at(TokenKind::MetaName))
+        return operand(Cursor);
     }
-    if (cursor.consume(TokenKind::Less)) {
-      llvm::SmallVector<builder::Handle, 4> elements;
-      while (!cursor.atEnd() && !cursor.at(TokenKind::Greater)) {
-        auto element = operand(cursor);
-        if (!element)
+    if (Cursor.consume(TokenKind::Less)) {
+      llvm::SmallVector<builder::Handle, 4> Elements;
+      while (!Cursor.atEnd() && !Cursor.at(TokenKind::Greater)) {
+        auto Element = operand(Cursor);
+        if (!Element)
           return std::nullopt;
-        elements.push_back(*element);
-        if (!cursor.consume(TokenKind::Comma))
+        Elements.push_back(*Element);
+        if (!Cursor.consume(TokenKind::Comma))
           break;
       }
-      if (!cursor.consume(TokenKind::Greater))
+      if (!Cursor.consume(TokenKind::Greater))
         return std::nullopt;
-      return emitList(elements);
+      return emitList(Elements);
     }
     return std::nullopt;
   }
-  if (cursor.at(TokenKind::LBracket)) {
-    cursor.advance();
-    llvm::SmallVector<builder::Handle, 4> elements;
-    while (!cursor.atEnd() && !cursor.at(TokenKind::RBracket)) {
-      auto element = operand(cursor);
-      if (!element)
+  if (Cursor.at(TokenKind::LBracket)) {
+    Cursor.advance();
+    llvm::SmallVector<builder::Handle, 4> Elements;
+    while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBracket)) {
+      auto Element = operand(Cursor);
+      if (!Element)
         return std::nullopt;
-      elements.push_back(*element);
-      if (!cursor.consume(TokenKind::Comma))
+      Elements.push_back(*Element);
+      if (!Cursor.consume(TokenKind::Comma))
         break;
     }
-    if (!cursor.consume(TokenKind::RBracket))
+    if (!Cursor.consume(TokenKind::RBracket))
       return std::nullopt;
-    return emitList(elements);
+    return emitList(Elements);
   }
-  if (cursor.at(TokenKind::LBrace)) {
-    cursor.advance();
-    llvm::SmallVector<builder::Handle, 4> elements;
-    while (!cursor.atEnd() && !cursor.at(TokenKind::RBrace)) {
-      auto element = operand(cursor);
-      if (!element)
+  if (Cursor.at(TokenKind::LBrace)) {
+    Cursor.advance();
+    llvm::SmallVector<builder::Handle, 4> Elements;
+    while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
+      auto Element = operand(Cursor);
+      if (!Element)
         return std::nullopt;
-      elements.push_back(*element);
-      if (!cursor.consume(TokenKind::Comma))
+      Elements.push_back(*Element);
+      if (!Cursor.consume(TokenKind::Comma))
         break;
     }
-    if (!cursor.consume(TokenKind::RBrace))
+    if (!Cursor.consume(TokenKind::RBrace))
       return std::nullopt;
-    return emitList(elements);
+    return emitList(Elements);
   }
-  if (cursor.at(TokenKind::Identifier)) {
-    llvm::StringRef name = cursor.spelling();
-    bool predicate = name == "cfg" || name == "llvm_version" ||
-                     name == "target_arch" || name == "target_os" ||
-                     name == "target_env" || name == "target_pointer_width" ||
-                     name == "target_feature" || name == "feature";
-    if (predicate) {
-      TokenIndex begin = cursor.getIndex();
-      unsigned depth = 0;
-      while (!cursor.atEnd()) {
-        TokenKind kind = cursor.peek().Kind;
-        if (kind == TokenKind::LParen)
-          ++depth;
-        else if (kind == TokenKind::RParen) {
-          if (depth == 0)
+  if (Cursor.at(TokenKind::Identifier)) {
+    llvm::StringRef Name = Cursor.spelling();
+    bool Predicate = Name == "cfg" || Name == "llvm_version" ||
+                     Name == "target_arch" || Name == "target_os" ||
+                     Name == "target_env" || Name == "target_pointer_width" ||
+                     Name == "target_feature" || Name == "feature";
+    if (Predicate) {
+      TokenIndex Begin = Cursor.getIndex();
+      unsigned Depth = 0;
+      while (!Cursor.atEnd()) {
+        TokenKind Kind = Cursor.peek().Kind;
+        if (Kind == TokenKind::LParen)
+          ++Depth;
+        else if (Kind == TokenKind::RParen) {
+          if (Depth == 0)
             break;
-          --depth;
-        } else if (depth == 0 &&
-                   (kind == TokenKind::Comma || kind == TokenKind::RBrace)) {
+          --Depth;
+        } else if (Depth == 0 &&
+                   (Kind == TokenKind::Comma || Kind == TokenKind::RBrace)) {
           break;
         }
-        cursor.advance();
+        Cursor.advance();
       }
-      TokenIndex end = cursor.previousIndex();
-      std::string text = tokenText(cursor.getTokens(), begin, end);
-      auto result = RuntimeRef.evaluatePredicate(text, begin);
-      if (!result)
+      TokenIndex End = Cursor.previousIndex();
+      std::string Text = tokenText(Cursor.getTokens(), Begin, End);
+      auto Result = RuntimeRef.evaluatePredicate(Text, Begin);
+      if (!Result)
         return std::nullopt;
-      return boxConstant(*result);
+      return boxConstant(*Result);
     }
-    TokenIndex typeBegin = cursor.getIndex();
-    skipType(cursor);
-    TokenKind next = cursor.peek().Kind;
-    bool bareType = next == TokenKind::Comma || next == TokenKind::RParen ||
-                    next == TokenKind::RBracket || next == TokenKind::RBrace ||
-                    cursor.atEnd();
-    if (bareType) {
-      std::string text =
-          tokenText(cursor.getTokens(), typeBegin, cursor.previousIndex());
-      return emitType(text, typeBegin);
+    TokenIndex TypeBegin = Cursor.getIndex();
+    skipType(Cursor);
+    TokenKind Next = Cursor.peek().Kind;
+    bool BareType = Next == TokenKind::Comma || Next == TokenKind::RParen ||
+                    Next == TokenKind::RBracket || Next == TokenKind::RBrace ||
+                    Cursor.atEnd();
+    if (BareType) {
+      std::string Text =
+          tokenText(Cursor.getTokens(), TypeBegin, Cursor.previousIndex());
+      return emitType(Text, TypeBegin);
     }
-    return operand(cursor);
+    return operand(Cursor);
   }
   return std::nullopt;
 }
 
-builder::Handle Compiler::evaluateQuote(Cursor &cursor, TokenIndex location,
-                                        builder::Handle &implicitQuote,
-                                        bool &hasImplicitQuote,
-                                        bool accumulate) {
-  (void)location;
-  cursor.consumeKeyword("quote");
-  if (!cursor.consume(TokenKind::LBrace))
+builder::Handle Compiler::evaluateQuote(TokenCursor &Cursor,
+                                        TokenIndex Location,
+                                        builder::Handle &ImplicitQuote,
+                                        bool &HasImplicitQuote,
+                                        bool Accumulate) {
+  (void)Location;
+  Cursor.consumeKeyword("quote");
+  if (!Cursor.consume(TokenKind::LBrace))
     return builder::InvalidHandle;
-  uint32_t open = cursor.getIndex().getRawEncoding() - 1;
-  unsigned depth = 1;
-  uint32_t close = open;
-  const TokenizedBuffer &tokens = cursor.getTokens();
-  for (uint32_t i = open + 1; i < tokens.size(); ++i) {
-    TokenKind kind = tokens.getToken(TokenIndex(i)).Kind;
-    if (kind == TokenKind::LBrace)
-      ++depth;
-    else if (kind == TokenKind::RBrace) {
-      if (--depth == 0) {
-        close = i;
+  uint32_t Open = Cursor.getIndex().getRawEncoding() - 1;
+  unsigned Depth = 1;
+  uint32_t Close = Open;
+  const TokenizedBuffer &Tokens = Cursor.getTokens();
+  for (uint32_t I = Open + 1; I < Tokens.size(); ++I) {
+    TokenKind Kind = Tokens.getToken(TokenIndex(I)).Kind;
+    if (Kind == TokenKind::LBrace)
+      ++Depth;
+    else if (Kind == TokenKind::RBrace) {
+      if (--Depth == 0) {
+        Close = I;
         break;
       }
     }
   }
-  if (close == open)
+  if (Close == Open)
     return builder::InvalidHandle;
-  uint64_t templateId = 0;
+  uint64_t TemplateId = 0;
   if (CurrentDefinition)
-    templateId = CurrentDefinition->QuoteTemplates.lookup(open);
-  builder::Handle templateIdValue = Builder.constantInteger(I64, templateId);
-  builder::Handle begin = declareHost("pllvm.meta.quote_begin", I64, {I64});
-  builder::Handle quote = Builder.call(Current, begin, {templateIdValue});
-  for (uint32_t i = open + 1; i < close; ++i) {
-    TokenIndex token(i);
-    if (tokens.getToken(token).Kind == TokenKind::Identifier &&
-        tokens.getSpelling(token) == "quote" && i + 1 < close &&
-        tokens.getToken(TokenIndex(i + 1)).Kind == TokenKind::LBrace) {
+    TemplateId = CurrentDefinition->QuoteTemplates.lookup(Open);
+  builder::Handle TemplateIdValue = Builder.constantInteger(I64, TemplateId);
+  builder::Handle Begin = declareHost("pllvm.meta.quote_begin", I64, {I64});
+  builder::Handle Quote = Builder.call(Current, Begin, {TemplateIdValue});
+  for (uint32_t I = Open + 1; I < Close; ++I) {
+    TokenIndex Token(I);
+    if (Tokens.getToken(Token).Kind == TokenKind::Identifier &&
+        Tokens.getSpelling(Token) == "quote" && I + 1 < Close &&
+        Tokens.getToken(TokenIndex(I + 1)).Kind == TokenKind::LBrace) {
       CompileError = "quotes do not nest";
       return builder::InvalidHandle;
     }
-    if (tokens.getToken(token).Kind == TokenKind::MetaName) {
-      std::string name = stripSigil(tokens.getSpelling(token));
-      auto found = Values.find(name);
-      if (found == Values.end()) {
-        CompileError = "unknown macro parameter '$" + name + "'";
+    if (Tokens.getToken(Token).Kind == TokenKind::MetaName) {
+      std::string Name = stripSigil(Tokens.getSpelling(Token));
+      auto Found = Values.find(Name);
+      if (Found == Values.end()) {
+        CompileError = "unknown macro parameter '$" + Name + "'";
         return builder::InvalidHandle;
       }
-      builder::Handle line =
-          Builder.constantInteger(I64, tokens.getLine(token));
-      builder::Handle splice =
+      builder::Handle Line =
+          Builder.constantInteger(I64, Tokens.getLine(Token));
+      builder::Handle Splice =
           emitHostCall("pllvm.meta.quote_splice", I64, {I64, I64, I64},
-                       {quote, found->second, line});
-      (void)splice;
+                       {Quote, Found->second, Line});
+      (void)Splice;
       continue;
     }
-    std::string spelling = tokens.getSpelling(token).str();
-    builder::Handle text = makeString(spelling);
-    builder::Handle kind = Builder.constantInteger(
-        I64, static_cast<uint64_t>(tokens.getToken(token).Kind));
-    builder::Handle length = Builder.constantInteger(I64, spelling.size());
-    builder::Handle line = Builder.constantInteger(I64, tokens.getLine(token));
-    builder::Handle append =
+    std::string Spelling = Tokens.getSpelling(Token).str();
+    builder::Handle Text = makeString(Spelling);
+    builder::Handle Kind = Builder.constantInteger(
+        I64, static_cast<uint64_t>(Tokens.getToken(Token).Kind));
+    builder::Handle Length = Builder.constantInteger(I64, Spelling.size());
+    builder::Handle Line = Builder.constantInteger(I64, Tokens.getLine(Token));
+    builder::Handle Append =
         emitHostCall("pllvm.meta.quote_append", I64, {I64, I64, Ptr, I64, I64},
-                     {quote, kind, text, length, line});
-    (void)append;
+                     {Quote, Kind, Text, Length, Line});
+    (void)Append;
   }
-  builder::Handle finish = declareHost("pllvm.meta.quote_finish", I64, {I64});
-  builder::Handle result = Builder.call(Current, finish, {quote});
-  if (accumulate) {
-    if (hasImplicitQuote) {
-      builder::Handle merge =
+  builder::Handle Finish = declareHost("pllvm.meta.quote_finish", I64, {I64});
+  builder::Handle Result = Builder.call(Current, Finish, {Quote});
+  if (Accumulate) {
+    if (HasImplicitQuote) {
+      builder::Handle Merge =
           declareHost("pllvm.meta.quote_merge_values", I64, {I64, I64});
-      implicitQuote = Builder.call(Current, merge, {implicitQuote, result});
+      ImplicitQuote = Builder.call(Current, Merge, {ImplicitQuote, Result});
     } else {
-      implicitQuote = result;
-      hasImplicitQuote = true;
+      ImplicitQuote = Result;
+      HasImplicitQuote = true;
     }
   }
-  while (!cursor.atEnd() && cursor.getIndex().getRawEncoding() <= close)
-    cursor.advance();
-  return result;
+  while (!Cursor.atEnd() && Cursor.getIndex().getRawEncoding() <= Close)
+    Cursor.advance();
+  return Result;
 }
 
-llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &definition,
-                                           builder::Handle function,
-                                           builder::Handle entry,
-                                           llvm::ArrayRef<Value> arguments) {
-  (void)function;
-  CurrentDefinition = &definition;
-  llvm::SmallVector<Parameter, 0> parameterList = definition.Parameters;
-  if (parameterList.empty()) {
-    auto parsed = parseParameters(*definition.Tokens, definition.ParamsBegin,
-                                  definition.ParamsEnd, false);
-    if (!parsed)
-      return parsed.takeError();
-    parameterList = std::move(*parsed);
+llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
+                                           builder::Handle Function,
+                                           builder::Handle Entry,
+                                           llvm::ArrayRef<Value> Arguments) {
+  (void)Function;
+  CurrentDefinition = &Definition;
+  llvm::SmallVector<Parameter, 0> ParameterList = Definition.Parameters;
+  if (ParameterList.empty()) {
+    auto Parsed = parseParameters(*Definition.Tokens, Definition.ParamsBegin,
+                                  Definition.ParamsEnd, false);
+    if (!Parsed)
+      return Parsed.takeError();
+    ParameterList = std::move(*Parsed);
   }
-  if (parameterList.size() != arguments.size())
+  if (ParameterList.size() != Arguments.size())
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "meta argument count mismatch");
-  builder::Handle argsPointer = Builder.parameter(entry, Ptr, "args");
-  for (size_t i = 0; i != parameterList.size(); ++i) {
-    builder::Handle index = Builder.constantInteger(I64, i);
-    builder::Handle slot = Builder.gep(entry, I64, argsPointer, {index});
-    builder::Handle value = Builder.load(entry, I64, slot);
-    if (value == builder::InvalidHandle)
+  builder::Handle ArgsPointer = Builder.parameter(Entry, Ptr, "args");
+  for (size_t I = 0; I != ParameterList.size(); ++I) {
+    builder::Handle Index = Builder.constantInteger(I64, I);
+    builder::Handle Slot = Builder.gep(Entry, I64, ArgsPointer, {Index});
+    builder::Handle Value = Builder.load(Entry, I64, Slot);
+    if (Value == builder::InvalidHandle)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "cannot load meta argument");
-    Values[parameterList[i].Name] = value;
+    Values[ParameterList[I].Name] = Value;
   }
 
-  Blocks["entry"] = entry;
+  Blocks["entry"] = Entry;
   {
-    Cursor scan(*definition.Tokens,
-                TokenIndex(definition.BodyOpen.getRawEncoding() + 1),
-                definition.BodyClose);
-    while (!scan.atEnd()) {
-      if (scan.at(TokenKind::Identifier) &&
-          scan.peek(1).Kind == TokenKind::Colon) {
-        std::string label = scan.spelling().str();
-        scan.advance(2);
-        if (!Blocks.count(label)) {
-          builder::Handle block = Builder.block(function, label);
-          if (block == builder::InvalidHandle)
+    TokenCursor Scan(*Definition.Tokens,
+                     TokenIndex(Definition.BodyOpen.getRawEncoding() + 1),
+                     Definition.BodyClose);
+    while (!Scan.atEnd()) {
+      if (Scan.at(TokenKind::Identifier) &&
+          Scan.peek(1).Kind == TokenKind::Colon) {
+        std::string Label = Scan.spelling().str();
+        Scan.advance(2);
+        if (!Blocks.count(Label)) {
+          builder::Handle Block = Builder.block(Function, Label);
+          if (Block == builder::InvalidHandle)
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            "cannot create meta block");
-          Blocks[label] = block;
+          Blocks[Label] = Block;
         }
         continue;
       }
-      scan.advance();
+      Scan.advance();
     }
   }
 
-  Current = entry;
-  bool currentTerminated = false;
-  builder::Handle implicitQuote = builder::InvalidHandle;
-  bool hasImplicitQuote = false;
-  bool sawReturn = false;
-  Cursor body(*definition.Tokens,
-              TokenIndex(definition.BodyOpen.getRawEncoding() + 1),
-              definition.BodyClose);
-  while (!body.atEnd()) {
-    if (body.at(TokenKind::Identifier) &&
-        body.peek(1).Kind == TokenKind::Colon) {
-      std::string label = body.spelling().str();
-      auto found = Blocks.find(label);
-      if (found == Blocks.end())
+  Current = Entry;
+  bool CurrentTerminated = false;
+  builder::Handle ImplicitQuote = builder::InvalidHandle;
+  bool HasImplicitQuote = false;
+  bool SawReturn = false;
+  TokenCursor Body(*Definition.Tokens,
+                   TokenIndex(Definition.BodyOpen.getRawEncoding() + 1),
+                   Definition.BodyClose);
+  while (!Body.atEnd()) {
+    if (Body.at(TokenKind::Identifier) &&
+        Body.peek(1).Kind == TokenKind::Colon) {
+      std::string Label = Body.spelling().str();
+      auto Found = Blocks.find(Label);
+      if (Found == Blocks.end())
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "unknown meta block");
-      if (found->second != Current) {
-        if (!currentTerminated) {
-          if (definition.AccumulateQuoteStatements && hasImplicitQuote) {
-            Builder.ret(Current, implicitQuote);
+      if (Found->second != Current) {
+        if (!CurrentTerminated) {
+          if (Definition.AccumulateQuoteStatements && HasImplicitQuote) {
+            Builder.ret(Current, ImplicitQuote);
           } else {
             return llvm::createStringError(
                 llvm::inconvertibleErrorCode(),
                 "meta block fell off the end without a terminator");
           }
         }
-        Current = found->second;
-        currentTerminated = false;
-        implicitQuote = builder::InvalidHandle;
-        hasImplicitQuote = false;
+        Current = Found->second;
+        CurrentTerminated = false;
+        ImplicitQuote = builder::InvalidHandle;
+        HasImplicitQuote = false;
       }
-      body.advance(2);
+      Body.advance(2);
       continue;
     }
-    if (body.atKeyword("const") || body.atKeyword("static_assert")) {
-      uint32_t line = body.getTokens().getLine(body.getIndex());
-      while (!body.atEnd() && body.getTokens().getLine(body.getIndex()) == line)
-        body.advance();
+    if (Body.atKeyword("const") || Body.atKeyword("static_assert")) {
+      uint32_t Line = Body.getTokens().getLine(Body.getIndex());
+      while (!Body.atEnd() && Body.getTokens().getLine(Body.getIndex()) == Line)
+        Body.advance();
       continue;
     }
-    if (body.atKeyword("quote")) {
-      TokenIndex location = body.getIndex();
-      if (evaluateQuote(body, location, implicitQuote, hasImplicitQuote,
+    if (Body.atKeyword("quote")) {
+      TokenIndex Location = Body.getIndex();
+      if (evaluateQuote(Body, Location, ImplicitQuote, HasImplicitQuote,
                         true) == builder::InvalidHandle)
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        CompileError.empty()
@@ -805,572 +812,572 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &definition,
                                            : CompileError.c_str());
       continue;
     }
-    if (body.atKeyword("ret")) {
-      TokenIndex location = body.getIndex();
-      uint32_t line = body.getTokens().getLine(body.getIndex());
-      body.advance();
-      if (body.atKeyword("void")) {
-        body.advance();
+    if (Body.atKeyword("ret")) {
+      TokenIndex Location = Body.getIndex();
+      uint32_t Line = Body.getTokens().getLine(Body.getIndex());
+      Body.advance();
+      if (Body.atKeyword("void")) {
+        Body.advance();
         // The JIT wrapper always returns i64; use a zero handle for a void
         // meta result.
-        builder::Handle zero = Builder.constantInteger(I64, 0);
-        Builder.ret(Current, zero);
+        builder::Handle Zero = Builder.constantInteger(I64, 0);
+        Builder.ret(Current, Zero);
       } else {
-        if (body.at(TokenKind::Identifier))
-          skipType(body);
-        if (body.atKeyword("quote")) {
-          builder::Handle quote = evaluateQuote(body, location, implicitQuote,
-                                                hasImplicitQuote, false);
-          if (quote == builder::InvalidHandle)
+        if (Body.at(TokenKind::Identifier))
+          skipType(Body);
+        if (Body.atKeyword("quote")) {
+          builder::Handle Quote = evaluateQuote(Body, Location, ImplicitQuote,
+                                                HasImplicitQuote, false);
+          if (Quote == builder::InvalidHandle)
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            CompileError.empty()
                                                ? "cannot evaluate quote"
                                                : CompileError.c_str());
-          Builder.ret(Current, quote);
+          Builder.ret(Current, Quote);
         } else {
-          auto value = operand(body);
-          if (!value || Builder.ret(Current, *value) != builder::InvalidHandle)
+          auto Value = operand(Body);
+          if (!Value || Builder.ret(Current, *Value) != builder::InvalidHandle)
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            "cannot emit return");
         }
       }
-      sawReturn = true;
-      currentTerminated = true;
-      (void)location;
-      while (!body.atEnd() && body.getTokens().getLine(body.getIndex()) == line)
-        body.advance();
+      SawReturn = true;
+      CurrentTerminated = true;
+      (void)Location;
+      while (!Body.atEnd() && Body.getTokens().getLine(Body.getIndex()) == Line)
+        Body.advance();
       continue;
     }
-    if (body.atKeyword("unreachable")) {
-      uint32_t line = body.getTokens().getLine(body.getIndex());
-      body.advance();
+    if (Body.atKeyword("unreachable")) {
+      uint32_t Line = Body.getTokens().getLine(Body.getIndex());
+      Body.advance();
       Builder.unreachable(Current);
-      currentTerminated = true;
-      while (!body.atEnd() && body.getTokens().getLine(body.getIndex()) == line)
-        body.advance();
+      CurrentTerminated = true;
+      while (!Body.atEnd() && Body.getTokens().getLine(Body.getIndex()) == Line)
+        Body.advance();
       continue;
     }
-    if (body.atKeyword("store")) {
-      uint32_t line = body.getTokens().getLine(body.getIndex());
-      body.advance();
-      if (body.at(TokenKind::Identifier))
-        skipType(body);
-      auto value = operand(body);
-      if (!value || !body.consume(TokenKind::Comma))
+    if (Body.atKeyword("store")) {
+      uint32_t Line = Body.getTokens().getLine(Body.getIndex());
+      Body.advance();
+      if (Body.at(TokenKind::Identifier))
+        skipType(Body);
+      auto Value = operand(Body);
+      if (!Value || !Body.consume(TokenKind::Comma))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed store");
-      if (body.at(TokenKind::Identifier))
-        skipType(body);
-      auto pointer = operand(body);
-      if (!pointer ||
-          Builder.store(Current, *value, *pointer) != builder::InvalidHandle)
+      if (Body.at(TokenKind::Identifier))
+        skipType(Body);
+      auto Pointer = operand(Body);
+      if (!Pointer ||
+          Builder.store(Current, *Value, *Pointer) != builder::InvalidHandle)
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "cannot emit store");
-      while (!body.atEnd() && body.getTokens().getLine(body.getIndex()) == line)
-        body.advance();
+      while (!Body.atEnd() && Body.getTokens().getLine(Body.getIndex()) == Line)
+        Body.advance();
       continue;
     }
-    if (body.atKeyword("br")) {
-      uint32_t line = body.getTokens().getLine(body.getIndex());
-      body.advance();
-      if (body.consumeKeyword("label")) {
-        if (!body.at(TokenKind::LocalName))
+    if (Body.atKeyword("br")) {
+      uint32_t Line = Body.getTokens().getLine(Body.getIndex());
+      Body.advance();
+      if (Body.consumeKeyword("label")) {
+        if (!Body.at(TokenKind::LocalName))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "expected branch target");
-        std::string target = stripSigil(body.spelling());
-        body.advance();
-        auto found = Blocks.find(target);
-        if (found == Blocks.end() ||
-            Builder.br(Current, found->second) != builder::InvalidHandle)
+        std::string Target = stripSigil(Body.spelling());
+        Body.advance();
+        auto Found = Blocks.find(Target);
+        if (Found == Blocks.end() ||
+            Builder.br(Current, Found->second) != builder::InvalidHandle)
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "cannot emit branch");
-        currentTerminated = true;
+        CurrentTerminated = true;
       } else {
-        if (body.at(TokenKind::Identifier))
-          skipType(body);
-        auto condition = operand(body);
-        if (!condition || !body.consume(TokenKind::Comma) ||
-            !body.consumeKeyword("label") || !body.at(TokenKind::LocalName))
+        if (Body.at(TokenKind::Identifier))
+          skipType(Body);
+        auto Condition = operand(Body);
+        if (!Condition || !Body.consume(TokenKind::Comma) ||
+            !Body.consumeKeyword("label") || !Body.at(TokenKind::LocalName))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed conditional branch");
-        std::string yesName = stripSigil(body.spelling());
-        body.advance();
-        if (!body.consume(TokenKind::Comma) || !body.consumeKeyword("label") ||
-            !body.at(TokenKind::LocalName))
+        std::string YesName = stripSigil(Body.spelling());
+        Body.advance();
+        if (!Body.consume(TokenKind::Comma) || !Body.consumeKeyword("label") ||
+            !Body.at(TokenKind::LocalName))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed conditional branch");
-        std::string noName = stripSigil(body.spelling());
-        body.advance();
-        auto yes = Blocks.find(yesName);
-        auto no = Blocks.find(noName);
-        if (yes == Blocks.end() || no == Blocks.end())
+        std::string NoName = stripSigil(Body.spelling());
+        Body.advance();
+        auto Yes = Blocks.find(YesName);
+        auto No = Blocks.find(NoName);
+        if (Yes == Blocks.end() || No == Blocks.end())
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "unknown branch target");
-        builder::Handle truthy = emitTruthy(*condition);
-        if (truthy == builder::InvalidHandle ||
-            Builder.condBr(Current, truthy, yes->second, no->second) !=
+        builder::Handle Truthy = emitTruthy(*Condition);
+        if (Truthy == builder::InvalidHandle ||
+            Builder.condBr(Current, Truthy, Yes->second, No->second) !=
                 builder::InvalidHandle)
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "cannot emit conditional branch");
-        currentTerminated = true;
+        CurrentTerminated = true;
       }
-      while (!body.atEnd() && body.getTokens().getLine(body.getIndex()) == line)
-        body.advance();
+      while (!Body.atEnd() && Body.getTokens().getLine(Body.getIndex()) == Line)
+        Body.advance();
       continue;
     }
-    if (body.at(TokenKind::LocalName) || body.at(TokenKind::MetaName)) {
-      if (body.peek(1).Kind != TokenKind::Equal) {
-        body.advance();
+    if (Body.at(TokenKind::LocalName) || Body.at(TokenKind::MetaName)) {
+      if (Body.peek(1).Kind != TokenKind::Equal) {
+        Body.advance();
         continue;
       }
-      std::string result = stripSigil(body.spelling());
-      uint32_t line = body.getTokens().getLine(body.getIndex());
-      body.advance(2);
-      if (body.atKeyword("quote")) {
-        TokenIndex location = body.getIndex();
-        builder::Handle quote = evaluateQuote(body, location, implicitQuote,
-                                              hasImplicitQuote, false);
-        if (quote == builder::InvalidHandle)
+      std::string Result = stripSigil(Body.spelling());
+      uint32_t Line = Body.getTokens().getLine(Body.getIndex());
+      Body.advance(2);
+      if (Body.atKeyword("quote")) {
+        TokenIndex Location = Body.getIndex();
+        builder::Handle Quote = evaluateQuote(Body, Location, ImplicitQuote,
+                                              HasImplicitQuote, false);
+        if (Quote == builder::InvalidHandle)
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          CompileError.empty()
                                              ? "cannot evaluate quote"
                                              : CompileError.c_str());
-        Values[result] = quote;
-        while (!body.atEnd() &&
-               body.getTokens().getLine(body.getIndex()) == line)
-          body.advance();
+        Values[Result] = Quote;
+        while (!Body.atEnd() &&
+               Body.getTokens().getLine(Body.getIndex()) == Line)
+          Body.advance();
         continue;
       }
-      std::string opcode = body.spelling().str();
-      body.advance();
-      builder::Handle value = builder::InvalidHandle;
-      if (opcode == "alloca") {
-        if (body.at(TokenKind::Identifier))
-          skipType(body);
-        value = Builder.createAlloca(Current, I64);
-      } else if (opcode == "load") {
-        if (body.at(TokenKind::Identifier))
-          skipType(body);
-        body.consume(TokenKind::Comma);
-        auto pointer = operand(body);
-        if (!pointer)
+      std::string Opcode = Body.spelling().str();
+      Body.advance();
+      builder::Handle Value = builder::InvalidHandle;
+      if (Opcode == "alloca") {
+        if (Body.at(TokenKind::Identifier))
+          skipType(Body);
+        Value = Builder.createAlloca(Current, I64);
+      } else if (Opcode == "load") {
+        if (Body.at(TokenKind::Identifier))
+          skipType(Body);
+        Body.consume(TokenKind::Comma);
+        auto Pointer = operand(Body);
+        if (!Pointer)
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed load");
-        value = Builder.load(Current, I64, *pointer);
-      } else if (opcode == "icmp") {
-        std::string predicate = body.spelling().str();
-        body.advance();
-        if (body.at(TokenKind::Identifier))
-          skipType(body);
-        auto lhs = operand(body);
-        if (!lhs || !body.consume(TokenKind::Comma))
+        Value = Builder.load(Current, I64, *Pointer);
+      } else if (Opcode == "icmp") {
+        std::string Predicate = Body.spelling().str();
+        Body.advance();
+        if (Body.at(TokenKind::Identifier))
+          skipType(Body);
+        auto Lhs = operand(Body);
+        if (!Lhs || !Body.consume(TokenKind::Comma))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed icmp");
-        auto rhs = operand(body);
-        if (!rhs)
+        auto Rhs = operand(Body);
+        if (!Rhs)
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed icmp");
-        unsigned pred = 0;
-        if (predicate == "eq")
-          pred = llvm::CmpInst::ICMP_EQ;
-        else if (predicate == "ne")
-          pred = llvm::CmpInst::ICMP_NE;
-        else if (predicate == "slt")
-          pred = llvm::CmpInst::ICMP_SLT;
-        else if (predicate == "sle")
-          pred = llvm::CmpInst::ICMP_SLE;
-        else if (predicate == "sgt")
-          pred = llvm::CmpInst::ICMP_SGT;
-        else if (predicate == "sge")
-          pred = llvm::CmpInst::ICMP_SGE;
-        else if (predicate == "ult")
-          pred = llvm::CmpInst::ICMP_ULT;
-        else if (predicate == "ule")
-          pred = llvm::CmpInst::ICMP_ULE;
-        else if (predicate == "ugt")
-          pred = llvm::CmpInst::ICMP_UGT;
-        else if (predicate == "uge")
-          pred = llvm::CmpInst::ICMP_UGE;
+        unsigned Pred = 0;
+        if (Predicate == "eq")
+          Pred = llvm::CmpInst::ICMP_EQ;
+        else if (Predicate == "ne")
+          Pred = llvm::CmpInst::ICMP_NE;
+        else if (Predicate == "slt")
+          Pred = llvm::CmpInst::ICMP_SLT;
+        else if (Predicate == "sle")
+          Pred = llvm::CmpInst::ICMP_SLE;
+        else if (Predicate == "sgt")
+          Pred = llvm::CmpInst::ICMP_SGT;
+        else if (Predicate == "sge")
+          Pred = llvm::CmpInst::ICMP_SGE;
+        else if (Predicate == "ult")
+          Pred = llvm::CmpInst::ICMP_ULT;
+        else if (Predicate == "ule")
+          Pred = llvm::CmpInst::ICMP_ULE;
+        else if (Predicate == "ugt")
+          Pred = llvm::CmpInst::ICMP_UGT;
+        else if (Predicate == "uge")
+          Pred = llvm::CmpInst::ICMP_UGE;
         else
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "unknown icmp predicate");
-        value = emitICmp(pred, *lhs, *rhs);
-      } else if (opcode == "fcmp") {
-        std::string predicate = body.spelling().str();
-        body.advance();
-        if (body.at(TokenKind::Identifier))
-          skipType(body);
-        auto lhs = operand(body);
-        if (!lhs || !body.consume(TokenKind::Comma))
+        Value = emitICmp(Pred, *Lhs, *Rhs);
+      } else if (Opcode == "fcmp") {
+        std::string Predicate = Body.spelling().str();
+        Body.advance();
+        if (Body.at(TokenKind::Identifier))
+          skipType(Body);
+        auto Lhs = operand(Body);
+        if (!Lhs || !Body.consume(TokenKind::Comma))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed fcmp");
-        auto rhs = operand(body);
-        if (!rhs)
+        auto Rhs = operand(Body);
+        if (!Rhs)
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed fcmp");
-        unsigned pred = 0;
-        if (predicate == "oeq")
-          pred = llvm::CmpInst::FCMP_OEQ;
-        else if (predicate == "one")
-          pred = llvm::CmpInst::FCMP_ONE;
-        else if (predicate == "olt")
-          pred = llvm::CmpInst::FCMP_OLT;
-        else if (predicate == "ole")
-          pred = llvm::CmpInst::FCMP_OLE;
-        else if (predicate == "ogt")
-          pred = llvm::CmpInst::FCMP_OGT;
-        else if (predicate == "oge")
-          pred = llvm::CmpInst::FCMP_OGE;
-        else if (predicate == "ueq")
-          pred = llvm::CmpInst::FCMP_UEQ;
-        else if (predicate == "une")
-          pred = llvm::CmpInst::FCMP_UNE;
-        else if (predicate == "ult")
-          pred = llvm::CmpInst::FCMP_ULT;
-        else if (predicate == "ule")
-          pred = llvm::CmpInst::FCMP_ULE;
-        else if (predicate == "ugt")
-          pred = llvm::CmpInst::FCMP_UGT;
-        else if (predicate == "uge")
-          pred = llvm::CmpInst::FCMP_UGE;
+        unsigned Pred = 0;
+        if (Predicate == "oeq")
+          Pred = llvm::CmpInst::FCMP_OEQ;
+        else if (Predicate == "one")
+          Pred = llvm::CmpInst::FCMP_ONE;
+        else if (Predicate == "olt")
+          Pred = llvm::CmpInst::FCMP_OLT;
+        else if (Predicate == "ole")
+          Pred = llvm::CmpInst::FCMP_OLE;
+        else if (Predicate == "ogt")
+          Pred = llvm::CmpInst::FCMP_OGT;
+        else if (Predicate == "oge")
+          Pred = llvm::CmpInst::FCMP_OGE;
+        else if (Predicate == "ueq")
+          Pred = llvm::CmpInst::FCMP_UEQ;
+        else if (Predicate == "une")
+          Pred = llvm::CmpInst::FCMP_UNE;
+        else if (Predicate == "ult")
+          Pred = llvm::CmpInst::FCMP_ULT;
+        else if (Predicate == "ule")
+          Pred = llvm::CmpInst::FCMP_ULE;
+        else if (Predicate == "ugt")
+          Pred = llvm::CmpInst::FCMP_UGT;
+        else if (Predicate == "uge")
+          Pred = llvm::CmpInst::FCMP_UGE;
         else
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "unknown fcmp predicate");
-        value = emitFCmp(pred, *lhs, *rhs);
-      } else if (opcode == "select") {
-        auto condition = operand(body);
-        if (!condition || !body.consume(TokenKind::Comma))
+        Value = emitFCmp(Pred, *Lhs, *Rhs);
+      } else if (Opcode == "select") {
+        auto Condition = operand(Body);
+        if (!Condition || !Body.consume(TokenKind::Comma))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed select");
-        auto yes = operand(body);
-        if (!yes || !body.consume(TokenKind::Comma))
+        auto Yes = operand(Body);
+        if (!Yes || !Body.consume(TokenKind::Comma))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed select");
-        auto no = operand(body);
-        if (!no)
+        auto No = operand(Body);
+        if (!No)
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed select");
-        value = emitSelect(*condition, *yes, *no);
-      } else if (opcode == "insertelement") {
-        uint64_t count = 0;
-        bool isFloat = false;
-        unsigned bits = 64;
-        if (!parseVectorType(body, count, isFloat, bits))
+        Value = emitSelect(*Condition, *Yes, *No);
+      } else if (Opcode == "insertelement") {
+        uint64_t Count = 0;
+        bool IsFloat = false;
+        unsigned Bits = 64;
+        if (!parseVectorType(Body, Count, IsFloat, Bits))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed insertelement type");
-        builder::Handle aggregate = builder::InvalidHandle;
-        if (body.atKeyword("zeroinitializer")) {
-          body.advance();
-          aggregate = zeroVector(count, isFloat, bits);
+        builder::Handle Aggregate = builder::InvalidHandle;
+        if (Body.atKeyword("zeroinitializer")) {
+          Body.advance();
+          Aggregate = zeroVector(Count, IsFloat, Bits);
         } else {
-          auto found = operand(body);
-          if (!found)
+          auto Found = operand(Body);
+          if (!Found)
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            "malformed insertelement");
-          aggregate = *found;
+          Aggregate = *Found;
         }
-        if (!body.consume(TokenKind::Comma))
+        if (!Body.consume(TokenKind::Comma))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed insertelement");
-        auto element = operand(body);
-        if (!element || !body.consume(TokenKind::Comma))
+        auto Element = operand(Body);
+        if (!Element || !Body.consume(TokenKind::Comma))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed insertelement");
-        if (body.at(TokenKind::Identifier))
-          skipType(body);
-        if (!body.at(TokenKind::Integer))
+        if (Body.at(TokenKind::Identifier))
+          skipType(Body);
+        if (!Body.at(TokenKind::Integer))
           return llvm::createStringError(
               llvm::inconvertibleErrorCode(),
               "insertelement needs a constant index");
-        uint64_t index = 0;
-        body.spelling().getAsInteger(10, index);
-        body.advance();
-        value = emitInsert(aggregate, *element, static_cast<unsigned>(index));
-      } else if (opcode == "extractelement") {
-        uint64_t count = 0;
-        bool isFloat = false;
-        unsigned bits = 64;
-        if (!parseVectorType(body, count, isFloat, bits))
+        uint64_t Index = 0;
+        Body.spelling().getAsInteger(10, Index);
+        Body.advance();
+        Value = emitInsert(Aggregate, *Element, static_cast<unsigned>(Index));
+      } else if (Opcode == "extractelement") {
+        uint64_t Count = 0;
+        bool IsFloat = false;
+        unsigned Bits = 64;
+        if (!parseVectorType(Body, Count, IsFloat, Bits))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed extractelement type");
-        auto aggregate = operand(body);
-        if (!aggregate || !body.consume(TokenKind::Comma))
+        auto Aggregate = operand(Body);
+        if (!Aggregate || !Body.consume(TokenKind::Comma))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed extractelement");
-        if (body.at(TokenKind::Identifier))
-          skipType(body);
-        if (!body.at(TokenKind::Integer))
+        if (Body.at(TokenKind::Identifier))
+          skipType(Body);
+        if (!Body.at(TokenKind::Integer))
           return llvm::createStringError(
               llvm::inconvertibleErrorCode(),
               "extractelement needs a constant index");
-        uint64_t index = 0;
-        body.spelling().getAsInteger(10, index);
-        body.advance();
-        value = emitExtract(*aggregate, static_cast<unsigned>(index));
-      } else if (opcode == "shufflevector") {
-        uint64_t count = 0;
-        bool isFloat = false;
-        unsigned bits = 64;
-        if (!parseVectorType(body, count, isFloat, bits))
+        uint64_t Index = 0;
+        Body.spelling().getAsInteger(10, Index);
+        Body.advance();
+        Value = emitExtract(*Aggregate, static_cast<unsigned>(Index));
+      } else if (Opcode == "shufflevector") {
+        uint64_t Count = 0;
+        bool IsFloat = false;
+        unsigned Bits = 64;
+        if (!parseVectorType(Body, Count, IsFloat, Bits))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed shufflevector type");
-        auto first = operand(body);
-        if (!first || !body.consume(TokenKind::Comma))
+        auto First = operand(Body);
+        if (!First || !Body.consume(TokenKind::Comma))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed shufflevector");
-        if (!parseVectorType(body, count, isFloat, bits))
+        if (!parseVectorType(Body, Count, IsFloat, Bits))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed shufflevector type");
-        auto second = operand(body);
-        if (!second || !body.consume(TokenKind::Comma))
+        auto Second = operand(Body);
+        if (!Second || !Body.consume(TokenKind::Comma))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed shufflevector");
-        if (!parseVectorType(body, count, isFloat, bits))
+        if (!parseVectorType(Body, Count, IsFloat, Bits))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed shufflevector mask");
-        auto mask = operand(body);
-        if (!mask)
+        auto Mask = operand(Body);
+        if (!Mask)
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed shufflevector mask");
-        value = emitShuffle(*first, *second, *mask);
-      } else if (opcode == "extractvalue") {
-        if (body.at(TokenKind::Identifier))
-          skipType(body);
-        auto aggregate = operand(body);
-        if (!aggregate || !body.consume(TokenKind::Comma) ||
-            !body.at(TokenKind::Integer))
+        Value = emitShuffle(*First, *Second, *Mask);
+      } else if (Opcode == "extractvalue") {
+        if (Body.at(TokenKind::Identifier))
+          skipType(Body);
+        auto Aggregate = operand(Body);
+        if (!Aggregate || !Body.consume(TokenKind::Comma) ||
+            !Body.at(TokenKind::Integer))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed extractvalue");
-        uint64_t index = 0;
-        body.spelling().getAsInteger(10, index);
-        body.advance();
-        value = emitExtract(*aggregate, static_cast<unsigned>(index));
-      } else if (opcode == "insertvalue") {
-        if (body.at(TokenKind::Identifier))
-          skipType(body);
-        auto aggregate = operand(body);
-        if (!aggregate || !body.consume(TokenKind::Comma))
+        uint64_t Index = 0;
+        Body.spelling().getAsInteger(10, Index);
+        Body.advance();
+        Value = emitExtract(*Aggregate, static_cast<unsigned>(Index));
+      } else if (Opcode == "insertvalue") {
+        if (Body.at(TokenKind::Identifier))
+          skipType(Body);
+        auto Aggregate = operand(Body);
+        if (!Aggregate || !Body.consume(TokenKind::Comma))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed insertvalue");
-        if (body.at(TokenKind::Identifier))
-          skipType(body);
-        auto element = operand(body);
-        if (!element || !body.consume(TokenKind::Comma) ||
-            !body.at(TokenKind::Integer))
+        if (Body.at(TokenKind::Identifier))
+          skipType(Body);
+        auto Element = operand(Body);
+        if (!Element || !Body.consume(TokenKind::Comma) ||
+            !Body.at(TokenKind::Integer))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed insertvalue");
-        uint64_t index = 0;
-        body.spelling().getAsInteger(10, index);
-        body.advance();
-        value = emitInsert(*aggregate, *element, static_cast<unsigned>(index));
-      } else if (opcode == "call") {
-        if (body.at(TokenKind::Identifier))
-          skipType(body);
-        if (!body.at(TokenKind::GlobalName))
+        uint64_t Index = 0;
+        Body.spelling().getAsInteger(10, Index);
+        Body.advance();
+        Value = emitInsert(*Aggregate, *Element, static_cast<unsigned>(Index));
+      } else if (Opcode == "call") {
+        if (Body.at(TokenKind::Identifier))
+          skipType(Body);
+        if (!Body.at(TokenKind::GlobalName))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "expected meta callee");
-        std::string callee = stripSigil(body.spelling());
-        TokenIndex location = body.getIndex();
-        body.advance();
-        if (!body.consume(TokenKind::LParen))
+        std::string Callee = stripSigil(Body.spelling());
+        TokenIndex Location = Body.getIndex();
+        Body.advance();
+        if (!Body.consume(TokenKind::LParen))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "expected call arguments");
-        llvm::SmallVector<builder::Handle, 4> arguments;
-        while (!body.atEnd() && !body.at(TokenKind::RParen)) {
-          auto argument = operand(body);
-          if (!argument)
+        llvm::SmallVector<builder::Handle, 4> Arguments;
+        while (!Body.atEnd() && !Body.at(TokenKind::RParen)) {
+          auto Argument = operand(Body);
+          if (!Argument)
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            "malformed call argument");
-          arguments.push_back(*argument);
-          if (!body.consume(TokenKind::Comma))
+          Arguments.push_back(*Argument);
+          if (!Body.consume(TokenKind::Comma))
             break;
         }
-        if (!body.consume(TokenKind::RParen))
+        if (!Body.consume(TokenKind::RParen))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed call");
-        value = emitRuntimeCall(callee, arguments, location);
-      } else if (opcode == "phi") {
-        if (body.at(TokenKind::Identifier))
-          skipType(body);
-        llvm::SmallVector<builder::Handle, 4> incoming;
-        llvm::SmallVector<builder::Handle, 4> incomingBlocks;
-        while (body.consume(TokenKind::LBracket)) {
-          auto incomingValue = operand(body);
-          if (!incomingValue || !body.consume(TokenKind::Comma) ||
-              !body.at(TokenKind::LocalName))
+        Value = emitRuntimeCall(Callee, Arguments, Location);
+      } else if (Opcode == "phi") {
+        if (Body.at(TokenKind::Identifier))
+          skipType(Body);
+        llvm::SmallVector<builder::Handle, 4> Incoming;
+        llvm::SmallVector<builder::Handle, 4> IncomingBlocks;
+        while (Body.consume(TokenKind::LBracket)) {
+          auto IncomingValue = operand(Body);
+          if (!IncomingValue || !Body.consume(TokenKind::Comma) ||
+              !Body.at(TokenKind::LocalName))
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            "malformed phi");
-          std::string label = stripSigil(body.spelling());
-          body.advance();
-          if (!body.consume(TokenKind::RBracket))
+          std::string Label = stripSigil(Body.spelling());
+          Body.advance();
+          if (!Body.consume(TokenKind::RBracket))
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            "malformed phi");
-          auto block = Blocks.find(label);
-          if (block == Blocks.end())
+          auto Block = Blocks.find(Label);
+          if (Block == Blocks.end())
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            "unknown phi block");
-          incoming.push_back(*incomingValue);
-          incomingBlocks.push_back(block->second);
-          if (!body.consume(TokenKind::Comma))
+          Incoming.push_back(*IncomingValue);
+          IncomingBlocks.push_back(Block->second);
+          if (!Body.consume(TokenKind::Comma))
             break;
         }
-        value = Builder.phi(Current, I64, incoming, incomingBlocks);
-      } else if (opcode == "trunc" || opcode == "zext" || opcode == "sext" ||
-                 opcode == "fptosi" || opcode == "sitofp" ||
-                 opcode == "bitcast" || opcode == "fptrunc" ||
-                 opcode == "fpext") {
-        auto source = operand(body);
-        if (!source || !body.consumeKeyword("to"))
+        Value = Builder.phi(Current, I64, Incoming, IncomingBlocks);
+      } else if (Opcode == "trunc" || Opcode == "zext" || Opcode == "sext" ||
+                 Opcode == "fptosi" || Opcode == "sitofp" ||
+                 Opcode == "bitcast" || Opcode == "fptrunc" ||
+                 Opcode == "fpext") {
+        auto Source = operand(Body);
+        if (!Source || !Body.consumeKeyword("to"))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed cast");
-        unsigned kind = 0;
-        unsigned bits = 64;
-        if (body.atKeyword("i")) {
+        unsigned Kind = 0;
+        unsigned Bits = 64;
+        if (Body.atKeyword("i")) {
           // unreachable; numeric types are identifiers like i32
         }
-        std::string target = body.spelling().str();
-        body.advance();
-        if (target == "float" || target == "double" || target == "half" ||
-            target == "bfloat" || target == "x86_fp80" || target == "fp128" ||
-            target == "ppc_fp128")
-          kind = 2;
-        else if (llvm::StringRef(target).starts_with("i")) {
-          uint64_t width = 0;
-          if (!llvm::StringRef(target).drop_front().getAsInteger(10, width))
-            bits = static_cast<unsigned>(width);
+        std::string Target = Body.spelling().str();
+        Body.advance();
+        if (Target == "float" || Target == "double" || Target == "half" ||
+            Target == "bfloat" || Target == "x86_fp80" || Target == "fp128" ||
+            Target == "ppc_fp128")
+          Kind = 2;
+        else if (llvm::StringRef(Target).starts_with("i")) {
+          uint64_t Width = 0;
+          if (!llvm::StringRef(Target).drop_front().getAsInteger(10, Width))
+            Bits = static_cast<unsigned>(Width);
         }
-        unsigned castOpcode = llvm::Instruction::BitCast;
-        if (opcode == "trunc")
-          castOpcode = llvm::Instruction::Trunc;
-        else if (opcode == "zext")
-          castOpcode = llvm::Instruction::ZExt;
-        else if (opcode == "sext")
-          castOpcode = llvm::Instruction::SExt;
-        else if (opcode == "fptosi")
-          castOpcode = 0; // host helper uses kind
-        else if (opcode == "sitofp")
-          castOpcode = 0;
-        if (opcode == "fptosi")
-          kind = 1;
-        else if (opcode == "sitofp")
-          kind = 2;
-        value = emitCast(castOpcode, *source, kind, bits);
+        unsigned CastOpcode = llvm::Instruction::BitCast;
+        if (Opcode == "trunc")
+          CastOpcode = llvm::Instruction::Trunc;
+        else if (Opcode == "zext")
+          CastOpcode = llvm::Instruction::ZExt;
+        else if (Opcode == "sext")
+          CastOpcode = llvm::Instruction::SExt;
+        else if (Opcode == "fptosi")
+          CastOpcode = 0; // host helper uses kind
+        else if (Opcode == "sitofp")
+          CastOpcode = 0;
+        if (Opcode == "fptosi")
+          Kind = 1;
+        else if (Opcode == "sitofp")
+          Kind = 2;
+        Value = emitCast(CastOpcode, *Source, Kind, Bits);
       } else {
-        unsigned instructionOpcode = 0;
-        if (opcode == "add")
-          instructionOpcode = llvm::Instruction::Add;
-        else if (opcode == "sub")
-          instructionOpcode = llvm::Instruction::Sub;
-        else if (opcode == "mul")
-          instructionOpcode = llvm::Instruction::Mul;
-        else if (opcode == "udiv")
-          instructionOpcode = llvm::Instruction::UDiv;
-        else if (opcode == "sdiv")
-          instructionOpcode = llvm::Instruction::SDiv;
-        else if (opcode == "urem")
-          instructionOpcode = llvm::Instruction::URem;
-        else if (opcode == "srem")
-          instructionOpcode = llvm::Instruction::SRem;
-        else if (opcode == "and")
-          instructionOpcode = llvm::Instruction::And;
-        else if (opcode == "or")
-          instructionOpcode = llvm::Instruction::Or;
-        else if (opcode == "xor")
-          instructionOpcode = llvm::Instruction::Xor;
-        else if (opcode == "shl")
-          instructionOpcode = llvm::Instruction::Shl;
-        else if (opcode == "lshr")
-          instructionOpcode = llvm::Instruction::LShr;
-        else if (opcode == "ashr")
-          instructionOpcode = llvm::Instruction::AShr;
-        else if (opcode == "fadd")
-          instructionOpcode = llvm::Instruction::FAdd;
-        else if (opcode == "fsub")
-          instructionOpcode = llvm::Instruction::FSub;
-        else if (opcode == "fmul")
-          instructionOpcode = llvm::Instruction::FMul;
-        else if (opcode == "fdiv")
-          instructionOpcode = llvm::Instruction::FDiv;
-        else if (opcode == "frem")
-          instructionOpcode = llvm::Instruction::FRem;
+        unsigned InstructionOpcode = 0;
+        if (Opcode == "add")
+          InstructionOpcode = llvm::Instruction::Add;
+        else if (Opcode == "sub")
+          InstructionOpcode = llvm::Instruction::Sub;
+        else if (Opcode == "mul")
+          InstructionOpcode = llvm::Instruction::Mul;
+        else if (Opcode == "udiv")
+          InstructionOpcode = llvm::Instruction::UDiv;
+        else if (Opcode == "sdiv")
+          InstructionOpcode = llvm::Instruction::SDiv;
+        else if (Opcode == "urem")
+          InstructionOpcode = llvm::Instruction::URem;
+        else if (Opcode == "srem")
+          InstructionOpcode = llvm::Instruction::SRem;
+        else if (Opcode == "and")
+          InstructionOpcode = llvm::Instruction::And;
+        else if (Opcode == "or")
+          InstructionOpcode = llvm::Instruction::Or;
+        else if (Opcode == "xor")
+          InstructionOpcode = llvm::Instruction::Xor;
+        else if (Opcode == "shl")
+          InstructionOpcode = llvm::Instruction::Shl;
+        else if (Opcode == "lshr")
+          InstructionOpcode = llvm::Instruction::LShr;
+        else if (Opcode == "ashr")
+          InstructionOpcode = llvm::Instruction::AShr;
+        else if (Opcode == "fadd")
+          InstructionOpcode = llvm::Instruction::FAdd;
+        else if (Opcode == "fsub")
+          InstructionOpcode = llvm::Instruction::FSub;
+        else if (Opcode == "fmul")
+          InstructionOpcode = llvm::Instruction::FMul;
+        else if (Opcode == "fdiv")
+          InstructionOpcode = llvm::Instruction::FDiv;
+        else if (Opcode == "frem")
+          InstructionOpcode = llvm::Instruction::FRem;
         else
           return llvm::createStringError(
               llvm::inconvertibleErrorCode(),
-              ("unsupported meta opcode '" + opcode + "'").c_str());
-        if (body.at(TokenKind::Identifier))
-          skipType(body);
-        auto lhs = operand(body);
-        if (!lhs || !body.consume(TokenKind::Comma))
+              ("unsupported meta opcode '" + Opcode + "'").c_str());
+        if (Body.at(TokenKind::Identifier))
+          skipType(Body);
+        auto Lhs = operand(Body);
+        if (!Lhs || !Body.consume(TokenKind::Comma))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed binary operation");
-        auto rhs = operand(body);
-        if (!rhs)
+        auto Rhs = operand(Body);
+        if (!Rhs)
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed binary operation");
-        value = emitBinary(instructionOpcode, *lhs, *rhs);
+        Value = emitBinary(InstructionOpcode, *Lhs, *Rhs);
       }
-      if (value == builder::InvalidHandle)
+      if (Value == builder::InvalidHandle)
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "meta instruction failed");
-      Values[result] = value;
-      while (!body.atEnd() && body.getTokens().getLine(body.getIndex()) == line)
-        body.advance();
+      Values[Result] = Value;
+      while (!Body.atEnd() && Body.getTokens().getLine(Body.getIndex()) == Line)
+        Body.advance();
       continue;
     }
-    if (body.atKeyword("call")) {
-      uint32_t line = body.getTokens().getLine(body.getIndex());
-      body.advance();
-      if (body.at(TokenKind::Identifier))
-        skipType(body);
-      if (!body.at(TokenKind::GlobalName))
+    if (Body.atKeyword("call")) {
+      uint32_t Line = Body.getTokens().getLine(Body.getIndex());
+      Body.advance();
+      if (Body.at(TokenKind::Identifier))
+        skipType(Body);
+      if (!Body.at(TokenKind::GlobalName))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "expected meta callee");
-      std::string callee = stripSigil(body.spelling());
-      TokenIndex location = body.getIndex();
-      body.advance();
-      if (!body.consume(TokenKind::LParen))
+      std::string Callee = stripSigil(Body.spelling());
+      TokenIndex Location = Body.getIndex();
+      Body.advance();
+      if (!Body.consume(TokenKind::LParen))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "expected call arguments");
-      llvm::SmallVector<builder::Handle, 4> arguments;
-      while (!body.atEnd() && !body.at(TokenKind::RParen)) {
-        auto argument = operand(body);
-        if (!argument)
+      llvm::SmallVector<builder::Handle, 4> Arguments;
+      while (!Body.atEnd() && !Body.at(TokenKind::RParen)) {
+        auto Argument = operand(Body);
+        if (!Argument)
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed call argument");
-        arguments.push_back(*argument);
-        if (!body.consume(TokenKind::Comma))
+        Arguments.push_back(*Argument);
+        if (!Body.consume(TokenKind::Comma))
           break;
       }
-      if (!body.consume(TokenKind::RParen))
+      if (!Body.consume(TokenKind::RParen))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed call");
-      if (emitRuntimeCall(callee, arguments, location) ==
+      if (emitRuntimeCall(Callee, Arguments, Location) ==
           builder::InvalidHandle)
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "call failed");
-      while (!body.atEnd() && body.getTokens().getLine(body.getIndex()) == line)
-        body.advance();
+      while (!Body.atEnd() && Body.getTokens().getLine(Body.getIndex()) == Line)
+        Body.advance();
       continue;
     }
-    body.advance();
+    Body.advance();
   }
 
-  if (!sawReturn && hasImplicitQuote) {
-    if (!currentTerminated)
-      Builder.ret(Current, implicitQuote);
-    sawReturn = true;
+  if (!SawReturn && HasImplicitQuote) {
+    if (!CurrentTerminated)
+      Builder.ret(Current, ImplicitQuote);
+    SawReturn = true;
   }
-  if (!sawReturn && definition.ReturnKind == ValueKind::Void) {
-    builder::Handle zero = Builder.constantInteger(I64, 0);
-    if (!currentTerminated)
-      Builder.ret(Current, zero);
-    sawReturn = true;
+  if (!SawReturn && Definition.ReturnKind == ValueKind::Void) {
+    builder::Handle Zero = Builder.constantInteger(I64, 0);
+    if (!CurrentTerminated)
+      Builder.ret(Current, Zero);
+    SawReturn = true;
   }
-  return sawReturn;
+  return SawReturn;
 }
 
-llvm::Expected<Value> Compiler::compile(const FunctionDefinition &definition,
-                                        llvm::ArrayRef<Value> arguments) {
+llvm::Expected<Value> Compiler::compile(const FunctionDefinition &Definition,
+                                        llvm::ArrayRef<Value> Arguments) {
   CompileError.clear();
   I8 = Builder.integerType(8);
   I1 = Builder.integerType(1);
@@ -1380,78 +1387,76 @@ llvm::Expected<Value> Compiler::compile(const FunctionDefinition &definition,
       I64 == builder::InvalidHandle || Ptr == builder::InvalidHandle)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "cannot create meta JIT types");
-  builder::Handle functionType = Builder.functionType(I64, {Ptr});
-  builder::Handle function = Builder.function(functionType, "__pllvm_meta_jit");
-  if (function == builder::InvalidHandle)
+  builder::Handle FunctionType = Builder.functionType(I64, {Ptr});
+  builder::Handle Function = Builder.function(FunctionType, "__pllvm_meta_jit");
+  if (Function == builder::InvalidHandle)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "cannot create meta JIT function");
-  builder::Handle entry = Builder.block(function, "entry");
-  if (entry == builder::InvalidHandle)
+  builder::Handle Entry = Builder.block(Function, "entry");
+  if (Entry == builder::InvalidHandle)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "cannot create meta JIT entry");
-  auto compiled = compileBody(definition, function, entry, arguments);
-  if (!compiled)
-    return compiled.takeError();
-  if (!*compiled)
+  auto Compiled = compileBody(Definition, Function, Entry, Arguments);
+  if (!Compiled)
+    return Compiled.takeError();
+  if (!*Compiled)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "meta function has no return");
-  std::string error;
-  if (!Builder.verify(error))
+  std::string Error;
+  if (!Builder.verify(Error))
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "meta JIT verification: " + error);
+                                   "meta JIT verification: " + Error);
   return llvm::Expected<Value>(Value{});
 }
 
-} // namespace
-
-JITExecutor::JITExecutor(Runtime &runtime, DiagnosticEngine &diagnostics)
-    : RuntimeRef(runtime) {
-  (void)diagnostics;
+JITExecutor::JITExecutor(Runtime &Runtime, DiagnosticEngine &Diagnostics)
+    : RuntimeRef(Runtime) {
+  (void)Diagnostics;
 }
 
-llvm::Expected<Value> JITExecutor::execute(const FunctionDefinition &definition,
-                                           llvm::ArrayRef<Value> arguments) {
-  auto jitOrErr = JIT::create();
-  if (!jitOrErr)
-    return jitOrErr.takeError();
-  std::unique_ptr<JIT> jit = std::move(*jitOrErr);
-  builder::Builder builder(jit->getContext(), "pllvm-meta");
-  Compiler compiler(RuntimeRef, builder);
-  auto compiled = compiler.compile(definition, arguments);
-  if (!compiled)
-    return compiled.takeError();
-  auto module = builder.takeModule();
-  if (llvm::Error error = jit->addModule(std::move(module)))
-    return std::move(error);
-  std::vector<uint64_t> boxed;
-  boxed.reserve(arguments.size());
-  for (const Value &argument : arguments)
-    boxed.push_back(boxValue(argument));
-  pllvm_meta_jit_reset_error();
-  auto result = jit->callUInt(
+llvm::Expected<Value> JITExecutor::execute(const FunctionDefinition &Definition,
+                                           llvm::ArrayRef<Value> Arguments) {
+  auto JitOrErr = JIT::create();
+  if (!JitOrErr)
+    return JitOrErr.takeError();
+  std::unique_ptr<JIT> Jit = std::move(*JitOrErr);
+  builder::Builder Builder(Jit->getContext(), "pllvm-meta");
+  Compiler Compiler(RuntimeRef, Builder);
+  auto Compiled = Compiler.compile(Definition, Arguments);
+  if (!Compiled)
+    return Compiled.takeError();
+  auto Module = Builder.takeModule();
+  if (llvm::Error Error = Jit->addModule(std::move(Module)))
+    return std::move(Error);
+  std::vector<uint64_t> Boxed;
+  Boxed.reserve(Arguments.size());
+  for (const Value &Argument : Arguments)
+    Boxed.push_back(boxValue(Argument));
+  pllvmMetaJitResetError();
+  auto Result = Jit->callUInt(
       "__pllvm_meta_jit",
-      {static_cast<uint64_t>(reinterpret_cast<uintptr_t>(boxed.data()))});
-  if (!result)
-    return result.takeError();
-  char errorBuffer[512] = {};
-  size_t errorLength =
-      pllvm_meta_jit_pending_error(errorBuffer, sizeof(errorBuffer));
-  if (errorLength != 0)
+      {static_cast<uint64_t>(reinterpret_cast<uintptr_t>(Boxed.data()))});
+  if (!Result)
+    return Result.takeError();
+  char ErrorBuffer[512] = {};
+  size_t ErrorLength =
+      pllvmMetaJitPendingError(ErrorBuffer, sizeof(ErrorBuffer));
+  if (ErrorLength != 0)
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(), "%s",
-        std::string(errorBuffer, errorLength).c_str());
-  if (definition.ReturnKind == ValueKind::Void)
+        std::string(ErrorBuffer, ErrorLength).c_str());
+  if (Definition.ReturnKind == ValueKind::Void)
     return Value{};
-  Value *value = getValue(*result);
-  if (!value)
+  Value *MetaValue = getValue(*Result);
+  if (!MetaValue)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "meta JIT returned an invalid value");
-  Value resultValue = *value;
-  if (definition.ReturnKind == ValueKind::Integer &&
-      resultValue.Kind == ValueKind::Integer && definition.ReturnBits != 0)
-    resultValue.Integer =
-        resultValue.Integer.sextOrTrunc(definition.ReturnBits);
-  return resultValue;
+  Value ResultValue = *MetaValue;
+  if (Definition.ReturnKind == ValueKind::Integer &&
+      ResultValue.Kind == ValueKind::Integer && Definition.ReturnBits != 0)
+    ResultValue.Integer =
+        ResultValue.Integer.sextOrTrunc(Definition.ReturnBits);
+  return ResultValue;
 }
 
 } // namespace pllvm::meta

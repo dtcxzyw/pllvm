@@ -11,685 +11,683 @@
 using namespace pllvm::builder;
 
 TEST(Builder, BuildsAndVerifiesAFunction) {
-  llvm::LLVMContext context;
-  Builder builder(context, "builder-test");
-  Handle i64 = builder.integerType(64);
-  ASSERT_NE(i64, InvalidHandle);
-  Handle params[] = {i64, i64};
-  Handle functionType = builder.functionType(i64, params);
-  ASSERT_NE(functionType, InvalidHandle);
-  Handle function = builder.function(functionType, "add");
-  ASSERT_NE(function, InvalidHandle);
-  Handle block = builder.block(function, "entry");
-  ASSERT_NE(block, InvalidHandle);
-  Handle lhs = builder.parameter(block, i64, "lhs");
-  Handle rhs = builder.parameter(block, i64, "rhs");
-  ASSERT_NE(lhs, InvalidHandle);
-  ASSERT_NE(rhs, InvalidHandle);
-  Handle sum = builder.add(block, lhs, rhs, "sum");
-  ASSERT_NE(sum, InvalidHandle);
-  ASSERT_EQ(builder.ret(block, sum), InvalidHandle);
-  std::string error;
-  EXPECT_TRUE(builder.verify(error)) << error;
-  EXPECT_NE(builder.print().find("add i64"), std::string::npos);
-  Handle nounwind = builder.attributeEnum("nounwind");
-  ASSERT_NE(nounwind, InvalidHandle);
-  EXPECT_TRUE(builder.addFunctionAttribute(function, nounwind));
-  Handle flag = builder.metadataInteger(7);
-  ASSERT_NE(flag, InvalidHandle);
-  EXPECT_TRUE(builder.addModuleFlag(flag, "pllvm.test", 7 /* Max */));
-  EXPECT_EQ(builder.functionName(function), "add");
-  std::string error2;
-  EXPECT_TRUE(builder.verify(error2)) << error2;
-  EXPECT_TRUE(builder.eraseFunction(function));
+  llvm::LLVMContext Context;
+  Builder Builder(Context, "builder-test");
+  Handle I64 = Builder.integerType(64);
+  ASSERT_NE(I64, InvalidHandle);
+  Handle Params[] = {I64, I64};
+  Handle FunctionType = Builder.functionType(I64, Params);
+  ASSERT_NE(FunctionType, InvalidHandle);
+  Handle Function = Builder.function(FunctionType, "add");
+  ASSERT_NE(Function, InvalidHandle);
+  Handle Block = Builder.block(Function, "entry");
+  ASSERT_NE(Block, InvalidHandle);
+  Handle Lhs = Builder.parameter(Block, I64, "lhs");
+  Handle Rhs = Builder.parameter(Block, I64, "rhs");
+  ASSERT_NE(Lhs, InvalidHandle);
+  ASSERT_NE(Rhs, InvalidHandle);
+  Handle Sum = Builder.add(Block, Lhs, Rhs, "sum");
+  ASSERT_NE(Sum, InvalidHandle);
+  ASSERT_EQ(Builder.ret(Block, Sum), InvalidHandle);
+  std::string Error;
+  EXPECT_TRUE(Builder.verify(Error)) << Error;
+  EXPECT_NE(Builder.print().find("add i64"), std::string::npos);
+  Handle Nounwind = Builder.attributeEnum("nounwind");
+  ASSERT_NE(Nounwind, InvalidHandle);
+  EXPECT_TRUE(Builder.addFunctionAttribute(Function, Nounwind));
+  Handle Flag = Builder.metadataInteger(7);
+  ASSERT_NE(Flag, InvalidHandle);
+  EXPECT_TRUE(Builder.addModuleFlag(Flag, "pllvm.test", 7 /* Max */));
+  EXPECT_EQ(Builder.functionName(Function), "add");
+  std::string Error2;
+  EXPECT_TRUE(Builder.verify(Error2)) << Error2;
+  EXPECT_TRUE(Builder.eraseFunction(Function));
 }
 
 TEST(Builder, ErasedHandlesBecomeInvalid) {
-  llvm::LLVMContext context;
-  Builder builder(context, "erased-handles");
-  Handle i32 = builder.integerType(32);
-  Handle global = builder.global(i32, "g", false);
-  ASSERT_NE(global, InvalidHandle);
-  EXPECT_TRUE(builder.isValidHandle(global));
-  EXPECT_TRUE(builder.eraseGlobal(global));
-  EXPECT_FALSE(builder.isValidHandle(global));
+  llvm::LLVMContext Context;
+  Builder Builder(Context, "erased-handles");
+  Handle I32 = Builder.integerType(32);
+  Handle Global = Builder.global(I32, "g", false);
+  ASSERT_NE(Global, InvalidHandle);
+  EXPECT_TRUE(Builder.isValidHandle(Global));
+  EXPECT_TRUE(Builder.eraseGlobal(Global));
+  EXPECT_FALSE(Builder.isValidHandle(Global));
 
-  Handle params[] = {i32, i32};
-  Handle functionType = builder.functionType(i32, params);
-  ASSERT_NE(functionType, InvalidHandle) << builder.lastError().str();
-  Handle function = builder.function(functionType, "f");
-  ASSERT_NE(function, InvalidHandle) << builder.lastError().str();
-  Handle block = builder.block(function, "entry");
-  ASSERT_NE(block, InvalidHandle) << builder.lastError().str();
-  Handle one = builder.parameter(block, i32, "one");
-  ASSERT_NE(one, InvalidHandle) << builder.lastError().str();
-  Handle two = builder.parameter(block, i32, "two");
-  ASSERT_NE(two, InvalidHandle) << builder.lastError().str();
-  Handle sum = builder.add(block, one, two);
-  ASSERT_NE(sum, InvalidHandle);
-  EXPECT_TRUE(builder.eraseInstruction(sum));
-  EXPECT_FALSE(builder.isValidHandle(sum));
+  Handle Params[] = {I32, I32};
+  Handle FunctionType = Builder.functionType(I32, Params);
+  ASSERT_NE(FunctionType, InvalidHandle) << Builder.lastError().str();
+  Handle Function = Builder.function(FunctionType, "f");
+  ASSERT_NE(Function, InvalidHandle) << Builder.lastError().str();
+  Handle Block = Builder.block(Function, "entry");
+  ASSERT_NE(Block, InvalidHandle) << Builder.lastError().str();
+  Handle One = Builder.parameter(Block, I32, "one");
+  ASSERT_NE(One, InvalidHandle) << Builder.lastError().str();
+  Handle Two = Builder.parameter(Block, I32, "two");
+  ASSERT_NE(Two, InvalidHandle) << Builder.lastError().str();
+  Handle Sum = Builder.add(Block, One, Two);
+  ASSERT_NE(Sum, InvalidHandle);
+  EXPECT_TRUE(Builder.eraseInstruction(Sum));
+  EXPECT_FALSE(Builder.isValidHandle(Sum));
 
-  Handle function2 = builder.function(functionType, "g");
-  Handle block2 = builder.block(function2, "entry");
-  ASSERT_NE(block2, InvalidHandle);
-  EXPECT_TRUE(builder.eraseBlock(block2));
-  EXPECT_FALSE(builder.isValidHandle(block2));
+  Handle Function2 = Builder.function(FunctionType, "g");
+  Handle Block2 = Builder.block(Function2, "entry");
+  ASSERT_NE(Block2, InvalidHandle);
+  EXPECT_TRUE(Builder.eraseBlock(Block2));
+  EXPECT_FALSE(Builder.isValidHandle(Block2));
 }
 
 TEST(Builder, RejectsInvalidOperandTypes) {
-  llvm::LLVMContext context;
-  Builder builder(context, "operand-validation");
-  Handle i32 = builder.integerType(32);
-  Handle i64 = builder.integerType(64);
-  Handle params[] = {i32};
-  Handle functionType = builder.functionType(i32, params);
-  Handle function = builder.function(functionType, "f");
-  Handle block = builder.block(function, "entry");
-  Handle argument = builder.parameter(block, i32, "x");
-  ASSERT_NE(argument, InvalidHandle);
+  llvm::LLVMContext Context;
+  Builder Builder(Context, "operand-validation");
+  Handle I32 = Builder.integerType(32);
+  Handle I64 = Builder.integerType(64);
+  Handle Params[] = {I32};
+  Handle FunctionType = Builder.functionType(I32, Params);
+  Handle Function = Builder.function(FunctionType, "f");
+  Handle Block = Builder.block(Function, "entry");
+  Handle Argument = Builder.parameter(Block, I32, "x");
+  ASSERT_NE(Argument, InvalidHandle);
 
-  Handle sixtyFour = builder.constantInteger(i64, 1);
-  EXPECT_EQ(builder.add(block, argument, sixtyFour), InvalidHandle);
-  EXPECT_NE(builder.lastError().find("same type"), llvm::StringRef::npos);
+  Handle SixtyFour = Builder.constantInteger(I64, 1);
+  EXPECT_EQ(Builder.add(Block, Argument, SixtyFour), InvalidHandle);
+  EXPECT_NE(Builder.lastError().find("same type"), llvm::StringRef::npos);
 
-  EXPECT_EQ(builder.store(block, argument, argument), InvalidHandle);
-  EXPECT_NE(builder.lastError().find("pointer"), llvm::StringRef::npos);
+  EXPECT_EQ(Builder.store(Block, Argument, Argument), InvalidHandle);
+  EXPECT_NE(Builder.lastError().find("pointer"), llvm::StringRef::npos);
 
-  EXPECT_EQ(builder.condBr(block, argument, block, block), InvalidHandle);
-  EXPECT_NE(builder.lastError().find("i1"), llvm::StringRef::npos);
+  EXPECT_EQ(Builder.condBr(Block, Argument, Block, Block), InvalidHandle);
+  EXPECT_NE(Builder.lastError().find("i1"), llvm::StringRef::npos);
 
-  EXPECT_EQ(builder.ret(block, sixtyFour), InvalidHandle);
-  EXPECT_NE(builder.lastError().find("return type"), llvm::StringRef::npos);
+  EXPECT_EQ(Builder.ret(Block, SixtyFour), InvalidHandle);
+  EXPECT_NE(Builder.lastError().find("return type"), llvm::StringRef::npos);
 
-  EXPECT_EQ(builder.cast(llvm::Instruction::FPToSI, block, argument, i64),
+  EXPECT_EQ(Builder.cast(llvm::Instruction::FPToSI, Block, Argument, I64),
             InvalidHandle);
-  EXPECT_NE(builder.lastError().find("cast"), llvm::StringRef::npos);
+  EXPECT_NE(Builder.lastError().find("cast"), llvm::StringRef::npos);
 
-  EXPECT_EQ(builder.call(block, function, {sixtyFour}), InvalidHandle);
-  EXPECT_NE(builder.lastError().find("argument"), llvm::StringRef::npos);
+  EXPECT_EQ(Builder.call(Block, Function, {SixtyFour}), InvalidHandle);
+  EXPECT_NE(Builder.lastError().find("argument"), llvm::StringRef::npos);
 }
 
 TEST(Builder, CoversConstantExpressionsAddressSpacesAndFloats) {
-  llvm::LLVMContext context;
-  Builder builder(context, "constant-expr");
-  Handle i64 = builder.integerType(64);
-  Handle floatType = builder.floatType(3);
-  Handle two = builder.constantInteger(i64, 2);
-  Handle three = builder.constantInteger(i64, 3);
-  Handle sum =
-      builder.constantExpr(llvm::Instruction::Add, i64, {two, three}, 0);
-  ASSERT_NE(sum, InvalidHandle);
-  Handle i1 = builder.integerType(1);
-  Handle less = builder.constantExpr(llvm::Instruction::ICmp, i1, {two, three},
+  llvm::LLVMContext Context;
+  Builder Builder(Context, "constant-expr");
+  Handle I64 = Builder.integerType(64);
+  Handle FloatType = Builder.floatType(3);
+  Handle Two = Builder.constantInteger(I64, 2);
+  Handle Three = Builder.constantInteger(I64, 3);
+  Handle Sum =
+      Builder.constantExpr(llvm::Instruction::Add, I64, {Two, Three}, 0);
+  ASSERT_NE(Sum, InvalidHandle);
+  Handle I1 = Builder.integerType(1);
+  Handle Less = Builder.constantExpr(llvm::Instruction::ICmp, I1, {Two, Three},
                                      llvm::CmpInst::ICMP_SLT);
-  ASSERT_NE(less, InvalidHandle);
-  Handle flag = builder.global(i1, "less", false);
-  ASSERT_NE(flag, InvalidHandle);
-  ASSERT_TRUE(builder.setGlobalInitializer(flag, less));
-  Handle greater = builder.constantExpr(llvm::Instruction::ICmp, i1,
-                                        {two, three}, llvm::CmpInst::ICMP_SGT);
-  ASSERT_NE(greater, InvalidHandle);
-  Handle flag2 = builder.global(i1, "greater", false);
-  ASSERT_NE(flag2, InvalidHandle);
-  ASSERT_TRUE(builder.setGlobalInitializer(flag2, greater));
-  Handle eq = builder.constantExpr(llvm::Instruction::ICmp, i1, {two, three},
+  ASSERT_NE(Less, InvalidHandle);
+  Handle Flag = Builder.global(I1, "less", false);
+  ASSERT_NE(Flag, InvalidHandle);
+  ASSERT_TRUE(Builder.setGlobalInitializer(Flag, Less));
+  Handle Greater = Builder.constantExpr(llvm::Instruction::ICmp, I1,
+                                        {Two, Three}, llvm::CmpInst::ICMP_SGT);
+  ASSERT_NE(Greater, InvalidHandle);
+  Handle Flag2 = Builder.global(I1, "greater", false);
+  ASSERT_NE(Flag2, InvalidHandle);
+  ASSERT_TRUE(Builder.setGlobalInitializer(Flag2, Greater));
+  Handle Eq = Builder.constantExpr(llvm::Instruction::ICmp, I1, {Two, Three},
                                    llvm::CmpInst::ICMP_EQ);
-  ASSERT_NE(eq, InvalidHandle);
-  Handle flag3 = builder.global(i1, "equal", false);
-  ASSERT_NE(flag3, InvalidHandle);
-  ASSERT_TRUE(builder.setGlobalInitializer(flag3, eq));
-  Handle badPredicate = builder.constantExpr(
-      llvm::Instruction::ICmp, i1, {two, three}, llvm::CmpInst::FCMP_OEQ);
-  EXPECT_EQ(badPredicate, InvalidHandle);
-  builder.clearError();
-  Handle floating = builder.constantFloat(floatType, 1.5);
-  ASSERT_NE(floating, InvalidHandle);
-  Handle addressSpace = builder.globalInAddressSpace(i64, "gs", false, 256);
-  ASSERT_NE(addressSpace, InvalidHandle);
-  ASSERT_TRUE(builder.setGlobalInitializer(addressSpace, sum));
-  std::string error;
-  EXPECT_TRUE(builder.verify(error)) << error;
-  EXPECT_NE(builder.print().find("addrspace(256)"), std::string::npos);
-  std::string text = builder.print();
-  EXPECT_NE(text.find("@less = global i1 true"), std::string::npos);
-  EXPECT_NE(text.find("@greater = global i1 false"), std::string::npos);
-  EXPECT_NE(text.find("@equal = global i1 false"), std::string::npos);
+  ASSERT_NE(Eq, InvalidHandle);
+  Handle Flag3 = Builder.global(I1, "equal", false);
+  ASSERT_NE(Flag3, InvalidHandle);
+  ASSERT_TRUE(Builder.setGlobalInitializer(Flag3, Eq));
+  Handle BadPredicate = Builder.constantExpr(
+      llvm::Instruction::ICmp, I1, {Two, Three}, llvm::CmpInst::FCMP_OEQ);
+  EXPECT_EQ(BadPredicate, InvalidHandle);
+  Builder.clearError();
+  Handle Floating = Builder.constantFloat(FloatType, 1.5);
+  ASSERT_NE(Floating, InvalidHandle);
+  Handle AddressSpace = Builder.globalInAddressSpace(I64, "gs", false, 256);
+  ASSERT_NE(AddressSpace, InvalidHandle);
+  ASSERT_TRUE(Builder.setGlobalInitializer(AddressSpace, Sum));
+  std::string Error;
+  EXPECT_TRUE(Builder.verify(Error)) << Error;
+  EXPECT_NE(Builder.print().find("addrspace(256)"), std::string::npos);
+  std::string Text = Builder.print();
+  EXPECT_NE(Text.find("@less = global i1 true"), std::string::npos);
+  EXPECT_NE(Text.find("@greater = global i1 false"), std::string::npos);
+  EXPECT_NE(Text.find("@equal = global i1 false"), std::string::npos);
 }
 
 TEST(Builder, BitExtractAndInsert) {
-  llvm::LLVMContext context;
-  Builder builder(context, "bit-access");
-  Handle byte = builder.byteType(8);
-  Handle i32 = builder.integerType(32);
-  Handle voidType = builder.voidType();
-  Handle params[] = {byte};
-  Handle functionType = builder.functionType(voidType, params);
-  Handle function = builder.function(functionType, "bits");
-  Handle block = builder.block(function, "entry");
-  Handle value = builder.parameter(block, byte, "v");
-  Handle offset = builder.constantInteger(i32, 0);
-  Handle extracted = builder.bitExtract(block, byte, value, offset);
-  ASSERT_NE(extracted, InvalidHandle);
-  Handle inserted = builder.bitInsert(block, value, extracted, offset);
-  ASSERT_NE(inserted, InvalidHandle);
-  builder.ret(block);
-  EXPECT_TRUE(builder.lastError().empty());
-  std::string error;
-  EXPECT_TRUE(builder.verify(error)) << error;
-  std::string text = builder.print();
-  EXPECT_NE(text.find("bitextract"), std::string::npos) << text;
-  EXPECT_NE(text.find("bitinsert"), std::string::npos) << text;
+  llvm::LLVMContext Context;
+  Builder Builder(Context, "bit-access");
+  Handle Byte = Builder.byteType(8);
+  Handle I32 = Builder.integerType(32);
+  Handle VoidType = Builder.voidType();
+  Handle Params[] = {Byte};
+  Handle FunctionType = Builder.functionType(VoidType, Params);
+  Handle Function = Builder.function(FunctionType, "bits");
+  Handle Block = Builder.block(Function, "entry");
+  Handle Value = Builder.parameter(Block, Byte, "v");
+  Handle Offset = Builder.constantInteger(I32, 0);
+  Handle Extracted = Builder.bitExtract(Block, Byte, Value, Offset);
+  ASSERT_NE(Extracted, InvalidHandle);
+  Handle Inserted = Builder.bitInsert(Block, Value, Extracted, Offset);
+  ASSERT_NE(Inserted, InvalidHandle);
+  Builder.ret(Block);
+  EXPECT_TRUE(Builder.lastError().empty());
+  std::string Error;
+  EXPECT_TRUE(Builder.verify(Error)) << Error;
+  std::string Text = Builder.print();
+  EXPECT_NE(Text.find("bitextract"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("bitinsert"), std::string::npos) << Text;
 }
 
 TEST(Builder, InvalidHandlesProduceErrors) {
-  llvm::LLVMContext context;
-  Builder builder(context, "builder-error");
-  EXPECT_EQ(builder.add(0, 0, 0), InvalidHandle);
-  EXPECT_FALSE(builder.lastError().empty());
-  builder.clearError();
-  EXPECT_TRUE(builder.lastError().empty());
+  llvm::LLVMContext Context;
+  Builder Builder(Context, "builder-error");
+  EXPECT_EQ(Builder.add(0, 0, 0), InvalidHandle);
+  EXPECT_FALSE(Builder.lastError().empty());
+  Builder.clearError();
+  EXPECT_TRUE(Builder.lastError().empty());
 }
 
 TEST(Builder, CAbiUsesStringsAndHandleLists) {
-  void *raw = pllvm_builder_create("c-api", 5, nullptr, 0);
-  ASSERT_NE(raw, nullptr);
-  Handle module = pllvm_builder_module(raw);
-  EXPECT_NE(module, InvalidHandle);
-  Handle i64 = pllvm_builder_integer_type(raw, 64);
-  ASSERT_NE(i64, InvalidHandle);
-  uint64_t params[] = {i64, i64};
-  Handle functionType = pllvm_builder_function_type(raw, i64, params, 2, 0);
-  ASSERT_NE(functionType, InvalidHandle);
-  Handle function = pllvm_builder_function(raw, functionType, "add", 3, 0);
-  ASSERT_NE(function, InvalidHandle);
-  Handle block = pllvm_builder_block(raw, function, "entry", 5);
-  ASSERT_NE(block, InvalidHandle);
-  Handle lhs = pllvm_builder_param(raw, block, i64, "lhs", 3);
-  Handle rhs = pllvm_builder_param(raw, block, i64, "rhs", 3);
-  ASSERT_NE(lhs, InvalidHandle);
-  ASSERT_NE(rhs, InvalidHandle);
-  uint64_t operands[] = {lhs, rhs};
-  Handle sum = pllvm_builder_instruction(raw, llvm::Instruction::Add, block,
-                                         operands, 2, i64);
-  ASSERT_NE(sum, InvalidHandle);
-  (void)pllvm_builder_ret(raw, block, sum);
-  char error[512] = {};
-  EXPECT_EQ(pllvm_builder_verify(raw), 1)
-      << pllvm_builder_last_error(raw, error, sizeof(error)) << error;
-  pllvm_builder_destroy(raw);
+  void *Raw = pllvmBuilderCreate("c-api", 5, nullptr, 0);
+  ASSERT_NE(Raw, nullptr);
+  Handle Module = pllvmBuilderModule(Raw);
+  EXPECT_NE(Module, InvalidHandle);
+  Handle I64 = pllvmBuilderIntegerType(Raw, 64);
+  ASSERT_NE(I64, InvalidHandle);
+  uint64_t Params[] = {I64, I64};
+  Handle FunctionType = pllvmBuilderFunctionType(Raw, I64, Params, 2, 0);
+  ASSERT_NE(FunctionType, InvalidHandle);
+  Handle Function = pllvmBuilderFunction(Raw, FunctionType, "add", 3, 0);
+  ASSERT_NE(Function, InvalidHandle);
+  Handle Block = pllvmBuilderBlock(Raw, Function, "entry", 5);
+  ASSERT_NE(Block, InvalidHandle);
+  Handle Lhs = pllvmBuilderParam(Raw, Block, I64, "lhs", 3);
+  Handle Rhs = pllvmBuilderParam(Raw, Block, I64, "rhs", 3);
+  ASSERT_NE(Lhs, InvalidHandle);
+  ASSERT_NE(Rhs, InvalidHandle);
+  uint64_t Operands[] = {Lhs, Rhs};
+  Handle Sum = pllvmBuilderInstruction(Raw, llvm::Instruction::Add, Block,
+                                       Operands, 2, I64);
+  ASSERT_NE(Sum, InvalidHandle);
+  (void)pllvmBuilderRet(Raw, Block, Sum);
+  char Error[512] = {};
+  EXPECT_EQ(pllvmBuilderVerify(Raw), 1)
+      << pllvmBuilderLastError(Raw, Error, sizeof(Error)) << Error;
+  pllvmBuilderDestroy(Raw);
 }
 
 TEST(Builder, CoversInstructionFamiliesAndReflection) {
-  llvm::LLVMContext context;
-  Builder builder(context, "families");
-  Handle i1 = builder.integerType(1);
-  Handle i32 = builder.integerType(32);
-  Handle i64 = builder.integerType(64);
-  Handle doubleType = builder.floatType(3);
-  Handle voidType = builder.functionType(i32, {});
-  (void)voidType;
+  llvm::LLVMContext Context;
+  Builder Builder(Context, "families");
+  Handle I1 = Builder.integerType(1);
+  Handle I32 = Builder.integerType(32);
+  Handle I64 = Builder.integerType(64);
+  Handle DoubleType = Builder.floatType(3);
+  Handle VoidType = Builder.functionType(I32, {});
+  (void)VoidType;
 
   // Memory, GEP, casts, and select.
-  Handle functionType = builder.functionType(i32, {});
-  Handle memory = builder.function(functionType, "memory");
-  Handle block = builder.block(memory, "entry");
-  Handle slot = builder.createAlloca(block, i32);
-  Handle one = builder.constantInteger(i32, 1);
-  builder.store(block, one, slot);
-  Handle loaded = builder.load(block, i32, slot);
-  Handle wide = builder.cast(llvm::Instruction::SExt, block, loaded, i64);
-  Handle truncated = builder.cast(llvm::Instruction::Trunc, block, wide, i32);
-  Handle ptr = builder.gep(block, i32, slot, {one});
-  Handle condition =
-      builder.icmp(llvm::CmpInst::ICMP_EQ, block, truncated, one);
-  Handle selected = builder.select(block, condition, truncated, one);
-  builder.ret(block, selected);
-  EXPECT_TRUE(builder.isValidHandle(slot));
-  EXPECT_TRUE(builder.isValidHandle(ptr));
-  std::string error;
-  EXPECT_TRUE(builder.verify(error)) << error;
+  Handle FunctionType = Builder.functionType(I32, {});
+  Handle Memory = Builder.function(FunctionType, "memory");
+  Handle Block = Builder.block(Memory, "entry");
+  Handle Slot = Builder.createAlloca(Block, I32);
+  Handle One = Builder.constantInteger(I32, 1);
+  Builder.store(Block, One, Slot);
+  Handle Loaded = Builder.load(Block, I32, Slot);
+  Handle Wide = Builder.cast(llvm::Instruction::SExt, Block, Loaded, I64);
+  Handle Truncated = Builder.cast(llvm::Instruction::Trunc, Block, Wide, I32);
+  Handle Ptr = Builder.gep(Block, I32, Slot, {One});
+  Handle Condition =
+      Builder.icmp(llvm::CmpInst::ICMP_EQ, Block, Truncated, One);
+  Handle Selected = Builder.select(Block, Condition, Truncated, One);
+  Builder.ret(Block, Selected);
+  EXPECT_TRUE(Builder.isValidHandle(Slot));
+  EXPECT_TRUE(Builder.isValidHandle(Ptr));
+  std::string Error;
+  EXPECT_TRUE(Builder.verify(Error)) << Error;
 
   // Control flow, phi, switch, and floating-point operations.
-  Handle phiType = builder.functionType(i32, {i1, i32, i32});
-  Handle phiFunction = builder.function(phiType, "phi_fn");
-  Handle entry = builder.block(phiFunction, "entry");
-  Handle left = builder.block(phiFunction, "left");
-  Handle right = builder.block(phiFunction, "right");
-  Handle join = builder.block(phiFunction, "join");
-  Handle arg0 = builder.parameter(entry, i1, "c");
-  Handle arg1 = builder.parameter(entry, i32, "a");
-  Handle arg2 = builder.parameter(entry, i32, "b");
-  builder.condBr(entry, arg0, left, right);
-  builder.br(left, join);
-  builder.br(right, join);
-  Handle phi = builder.phi(join, i32, {arg1, arg2}, {left, right});
-  builder.ret(join, phi);
-  EXPECT_TRUE(builder.verify(error)) << error;
+  Handle PhiType = Builder.functionType(I32, {I1, I32, I32});
+  Handle PhiFunction = Builder.function(PhiType, "phi_fn");
+  Handle Entry = Builder.block(PhiFunction, "entry");
+  Handle Left = Builder.block(PhiFunction, "left");
+  Handle Right = Builder.block(PhiFunction, "right");
+  Handle Join = Builder.block(PhiFunction, "join");
+  Handle Arg0 = Builder.parameter(Entry, I1, "c");
+  Handle Arg1 = Builder.parameter(Entry, I32, "a");
+  Handle Arg2 = Builder.parameter(Entry, I32, "b");
+  Builder.condBr(Entry, Arg0, Left, Right);
+  Builder.br(Left, Join);
+  Builder.br(Right, Join);
+  Handle Phi = Builder.phi(Join, I32, {Arg1, Arg2}, {Left, Right});
+  Builder.ret(Join, Phi);
+  EXPECT_TRUE(Builder.verify(Error)) << Error;
 
-  Handle switchType = builder.functionType(i32, {i32});
-  Handle switchFunction = builder.function(switchType, "switch_fn");
-  Handle switchEntry = builder.block(switchFunction, "entry");
-  Handle case0 = builder.block(switchFunction, "case0");
-  Handle case1 = builder.block(switchFunction, "case1");
-  Handle fallback = builder.block(switchFunction, "default");
-  Handle switchArg = builder.parameter(switchEntry, i32, "x");
-  Handle c0 = builder.constantInteger(i32, 0);
-  Handle c1 = builder.constantInteger(i32, 1);
-  Handle r0 = builder.constantInteger(i32, 10);
-  Handle r1 = builder.constantInteger(i32, 20);
-  Handle rd = builder.constantInteger(i32, 30);
-  builder.switchInst(switchEntry, switchArg, fallback, {c0, c1},
-                     {case0, case1});
-  builder.ret(case0, r0);
-  builder.ret(case1, r1);
-  builder.ret(fallback, rd);
-  EXPECT_TRUE(builder.verify(error)) << error;
+  Handle SwitchType = Builder.functionType(I32, {I32});
+  Handle SwitchFunction = Builder.function(SwitchType, "switch_fn");
+  Handle SwitchEntry = Builder.block(SwitchFunction, "entry");
+  Handle Case0 = Builder.block(SwitchFunction, "case0");
+  Handle Case1 = Builder.block(SwitchFunction, "case1");
+  Handle Fallback = Builder.block(SwitchFunction, "default");
+  Handle SwitchArg = Builder.parameter(SwitchEntry, I32, "x");
+  Handle C0 = Builder.constantInteger(I32, 0);
+  Handle C1 = Builder.constantInteger(I32, 1);
+  Handle R0 = Builder.constantInteger(I32, 10);
+  Handle R1 = Builder.constantInteger(I32, 20);
+  Handle Rd = Builder.constantInteger(I32, 30);
+  Builder.switchInst(SwitchEntry, SwitchArg, Fallback, {C0, C1},
+                     {Case0, Case1});
+  Builder.ret(Case0, R0);
+  Builder.ret(Case1, R1);
+  Builder.ret(Fallback, Rd);
+  EXPECT_TRUE(Builder.verify(Error)) << Error;
 
-  Handle floatFunctionType =
-      builder.functionType(doubleType, {doubleType, doubleType});
-  Handle floatFunction = builder.function(floatFunctionType, "float_fn");
-  Handle floatBlock = builder.block(floatFunction, "entry");
-  Handle fa = builder.parameter(floatBlock, doubleType, "a");
-  Handle fb = builder.parameter(floatBlock, doubleType, "b");
-  Handle neg = builder.fneg(floatBlock, fa);
-  Handle cmp = builder.fcmp(llvm::CmpInst::FCMP_OEQ, floatBlock, neg, fb);
-  (void)cmp;
-  Handle zero = builder.constantZero(doubleType);
-  builder.ret(floatBlock, zero);
-  EXPECT_TRUE(builder.verify(error)) << error;
+  Handle FloatFunctionType =
+      Builder.functionType(DoubleType, {DoubleType, DoubleType});
+  Handle FloatFunction = Builder.function(FloatFunctionType, "float_fn");
+  Handle FloatBlock = Builder.block(FloatFunction, "entry");
+  Handle Fa = Builder.parameter(FloatBlock, DoubleType, "a");
+  Handle Fb = Builder.parameter(FloatBlock, DoubleType, "b");
+  Handle Neg = Builder.fneg(FloatBlock, Fa);
+  Handle Cmp = Builder.fcmp(llvm::CmpInst::FCMP_OEQ, FloatBlock, Neg, Fb);
+  (void)Cmp;
+  Handle Zero = Builder.constantZero(DoubleType);
+  Builder.ret(FloatBlock, Zero);
+  EXPECT_TRUE(Builder.verify(Error)) << Error;
 
   // Attributes, metadata, and reflection.
-  Handle nounwind = builder.attributeEnum("nounwind");
-  Handle stringAttr = builder.attributeString("target-cpu", "generic");
-  Handle integerAttr = builder.attributeInteger("align", 8);
-  Handle byvalAttr = builder.attributeType("byval", i32);
-  ASSERT_TRUE(builder.addFunctionAttribute(memory, nounwind));
-  EXPECT_FALSE(builder.lastError().empty() == false);
-  Handle mdString = builder.metadataString("pllvm.test");
-  Handle mdInt = builder.metadataInteger(1);
-  ASSERT_NE(mdString, InvalidHandle);
-  ASSERT_NE(mdInt, InvalidHandle);
-  Handle mdNode = builder.metadataNode({mdString, mdInt});
-  ASSERT_NE(mdNode, InvalidHandle);
-  EXPECT_TRUE(builder.attachMetadata(loaded, "pllvm.test", mdNode));
-  Handle named = builder.namedMetadata("llvm.test", {mdNode});
-  ASSERT_NE(named, InvalidHandle);
-  EXPECT_TRUE(builder.isValidHandle(named));
-  EXPECT_EQ(builder.functionName(memory), "memory");
-  (void)stringAttr;
-  (void)integerAttr;
-  (void)byvalAttr;
+  Handle Nounwind = Builder.attributeEnum("nounwind");
+  Handle StringAttr = Builder.attributeString("target-cpu", "generic");
+  Handle IntegerAttr = Builder.attributeInteger("align", 8);
+  Handle ByvalAttr = Builder.attributeType("byval", I32);
+  ASSERT_TRUE(Builder.addFunctionAttribute(Memory, Nounwind));
+  EXPECT_FALSE(Builder.lastError().empty() == false);
+  Handle MdString = Builder.metadataString("pllvm.test");
+  Handle MdInt = Builder.metadataInteger(1);
+  ASSERT_NE(MdString, InvalidHandle);
+  ASSERT_NE(MdInt, InvalidHandle);
+  Handle MdNode = Builder.metadataNode({MdString, MdInt});
+  ASSERT_NE(MdNode, InvalidHandle);
+  EXPECT_TRUE(Builder.attachMetadata(Loaded, "pllvm.test", MdNode));
+  Handle Named = Builder.namedMetadata("llvm.test", {MdNode});
+  ASSERT_NE(Named, InvalidHandle);
+  EXPECT_TRUE(Builder.isValidHandle(Named));
+  EXPECT_EQ(Builder.functionName(Memory), "memory");
+  (void)StringAttr;
+  (void)IntegerAttr;
+  (void)ByvalAttr;
 
-  EXPECT_EQ(builder.gep(0, i32, 0, {}), InvalidHandle);
-  EXPECT_FALSE(builder.lastError().empty());
-  ASSERT_EQ(builder.phi(0, i32, {one}, {}), InvalidHandle);
-  EXPECT_FALSE(builder.lastError().empty());
+  EXPECT_EQ(Builder.gep(0, I32, 0, {}), InvalidHandle);
+  EXPECT_FALSE(Builder.lastError().empty());
+  ASSERT_EQ(Builder.phi(0, I32, {One}, {}), InvalidHandle);
+  EXPECT_FALSE(Builder.lastError().empty());
 }
 
 TEST(Builder, MetadataAndAttributeConstructors) {
-  llvm::LLVMContext context;
-  Builder builder(context, "attrs");
-  Handle i32 = builder.integerType(32);
-  Handle fnType = builder.functionType(i32, {});
-  Handle fn = builder.function(fnType, "f");
-  Handle block = builder.block(fn, "entry");
-  Handle value = builder.constantInteger(i32, 0);
-  Handle load = builder.load(block, i32, builder.createAlloca(block, i32));
-  builder.ret(block, value);
-  Handle str = builder.metadataString("kind");
-  Handle integer = builder.metadataInteger(7);
-  Handle node = builder.metadataNode({str, integer});
-  ASSERT_TRUE(builder.attachMetadata(load, "pllvm.test", node));
-  EXPECT_EQ(builder.attributeEnum("noundef") != InvalidHandle, true);
-  EXPECT_EQ(builder.attributeAlignment(16) != InvalidHandle, true);
+  llvm::LLVMContext Context;
+  Builder Builder(Context, "attrs");
+  Handle I32 = Builder.integerType(32);
+  Handle FnType = Builder.functionType(I32, {});
+  Handle Fn = Builder.function(FnType, "f");
+  Handle Block = Builder.block(Fn, "entry");
+  Handle Value = Builder.constantInteger(I32, 0);
+  Handle Load = Builder.load(Block, I32, Builder.createAlloca(Block, I32));
+  Builder.ret(Block, Value);
+  Handle Str = Builder.metadataString("kind");
+  Handle Integer = Builder.metadataInteger(7);
+  Handle Node = Builder.metadataNode({Str, Integer});
+  ASSERT_TRUE(Builder.attachMetadata(Load, "pllvm.test", Node));
+  EXPECT_EQ(Builder.attributeEnum("noundef") != InvalidHandle, true);
+  EXPECT_EQ(Builder.attributeAlignment(16) != InvalidHandle, true);
   EXPECT_TRUE(
-      builder.addFunctionAttribute(fn, builder.attributeString("test", "x")));
-  std::string error;
-  EXPECT_TRUE(builder.verify(error)) << error;
+      Builder.addFunctionAttribute(Fn, Builder.attributeString("test", "x")));
+  std::string Error;
+  EXPECT_TRUE(Builder.verify(Error)) << Error;
 }
 
 TEST(Builder, DebugInfoConstructorsAndAttachments) {
-  llvm::LLVMContext context;
-  Builder builder(context, "debug_info");
-  Handle i32 = builder.integerType(32);
-  Handle fnType = builder.functionType(i32, {i32});
-  Handle function = builder.function(fnType, "add");
-  Handle block = builder.block(function, "entry");
-  Handle argument = builder.parameter(block, i32, "x");
-  Handle sum = builder.add(block, argument, argument, "sum");
-  builder.ret(block, sum);
+  llvm::LLVMContext Context;
+  Builder Builder(Context, "debug_info");
+  Handle I32 = Builder.integerType(32);
+  Handle FnType = Builder.functionType(I32, {I32});
+  Handle Function = Builder.function(FnType, "add");
+  Handle Block = Builder.block(Function, "entry");
+  Handle Argument = Builder.parameter(Block, I32, "x");
+  Handle Sum = Builder.add(Block, Argument, Argument, "sum");
+  Builder.ret(Block, Sum);
 
-  Handle file = builder.diFile("debug.pll", "/src");
-  ASSERT_NE(file, InvalidHandle);
-  Handle compileUnit =
-      builder.diCompileUnit(file, "pllvm-test", 0, false, "", 0, 1);
-  ASSERT_NE(compileUnit, InvalidHandle);
-  Handle intType = builder.diBasicType("i32", 32, DIBasicTypeEncoding::Signed);
-  ASSERT_NE(intType, InvalidHandle);
-  Handle subroutineType = builder.diSubroutineType({intType, intType});
-  ASSERT_NE(subroutineType, InvalidHandle);
-  Handle subprogram = builder.diSubprogram(
-      file, "add", "add", file, 1, subroutineType, 1, 0,
+  Handle File = Builder.diFile("debug.pll", "/src");
+  ASSERT_NE(File, InvalidHandle);
+  Handle CompileUnit =
+      Builder.diCompileUnit(File, "pllvm-test", 0, false, "", 0, 1);
+  ASSERT_NE(CompileUnit, InvalidHandle);
+  Handle IntType = Builder.diBasicType("i32", 32, DIBasicTypeEncoding::Signed);
+  ASSERT_NE(IntType, InvalidHandle);
+  Handle SubroutineType = Builder.diSubroutineType({IntType, IntType});
+  ASSERT_NE(SubroutineType, InvalidHandle);
+  Handle Subprogram = Builder.diSubprogram(
+      File, "add", "add", File, 1, SubroutineType, 1, 0,
       static_cast<unsigned>(llvm::DISubprogram::SPFlagDefinition));
-  ASSERT_NE(subprogram, InvalidHandle);
-  ASSERT_TRUE(builder.attachSubprogram(function, subprogram));
+  ASSERT_NE(Subprogram, InvalidHandle);
+  ASSERT_TRUE(Builder.attachSubprogram(Function, Subprogram));
 
-  Handle location = builder.diLocation(2, 3, subprogram);
-  ASSERT_NE(location, InvalidHandle);
-  ASSERT_TRUE(builder.attachDebugLocation(sum, location));
-  EXPECT_EQ(builder.metadataKind(location), "di_location");
-  EXPECT_EQ(builder.instructionMetadata(sum, "dbg"), location);
+  Handle Location = Builder.diLocation(2, 3, Subprogram);
+  ASSERT_NE(Location, InvalidHandle);
+  ASSERT_TRUE(Builder.attachDebugLocation(Sum, Location));
+  EXPECT_EQ(Builder.metadataKind(Location), "di_location");
+  EXPECT_EQ(Builder.instructionMetadata(Sum, "dbg"), Location);
 
-  Handle member =
-      builder.diMemberType(file, "a", file, 1, 32, 32, 0, 0, intType);
-  ASSERT_NE(member, InvalidHandle);
-  Handle pair = builder.diCompositeType(DICompositeTypeKind::Struct, file,
-                                        "Pair", file, 1, 64, 32, 0, {member});
-  ASSERT_NE(pair, InvalidHandle);
-  EXPECT_EQ(builder.metadataKind(pair), "di_composite_type");
-  EXPECT_EQ(builder.metadataOperandCount(pair) > 0, true);
+  Handle Member =
+      Builder.diMemberType(File, "a", File, 1, 32, 32, 0, 0, IntType);
+  ASSERT_NE(Member, InvalidHandle);
+  Handle Pair = Builder.diCompositeType(DICompositeTypeKind::Struct, File,
+                                        "Pair", File, 1, 64, 32, 0, {Member});
+  ASSERT_NE(Pair, InvalidHandle);
+  EXPECT_EQ(Builder.metadataKind(Pair), "di_composite_type");
+  EXPECT_EQ(Builder.metadataOperandCount(Pair) > 0, true);
 
-  Handle pointer = builder.diDerivedType(DIDerivedTypeKind::Pointer, intType,
-                                         "ptr", file, 1, 64, 64, 0, file);
-  ASSERT_NE(pointer, InvalidHandle);
-  EXPECT_EQ(builder.metadataKind(pointer), "di_derived_type");
+  Handle Pointer = Builder.diDerivedType(DIDerivedTypeKind::Pointer, IntType,
+                                         "ptr", File, 1, 64, 64, 0, File);
+  ASSERT_NE(Pointer, InvalidHandle);
+  EXPECT_EQ(Builder.metadataKind(Pointer), "di_derived_type");
 
-  Handle lexical = builder.diLexicalBlock(subprogram, file, 3, 1);
-  ASSERT_NE(lexical, InvalidHandle);
-  Handle local = builder.diLocalVariable(lexical, "tmp", file, 3, intType);
-  ASSERT_NE(local, InvalidHandle);
-  EXPECT_EQ(builder.metadataKind(local), "di_local_variable");
+  Handle Lexical = Builder.diLexicalBlock(Subprogram, File, 3, 1);
+  ASSERT_NE(Lexical, InvalidHandle);
+  Handle Local = Builder.diLocalVariable(Lexical, "tmp", File, 3, IntType);
+  ASSERT_NE(Local, InvalidHandle);
+  EXPECT_EQ(Builder.metadataKind(Local), "di_local_variable");
 
-  EXPECT_EQ(builder.metadataKind(file), "di_file");
-  EXPECT_EQ(builder.metadataKind(compileUnit), "di_compile_unit");
-  EXPECT_EQ(builder.metadataKind(intType), "di_basic_type");
-  EXPECT_EQ(builder.metadataKind(subroutineType), "di_subroutine_type");
-  EXPECT_EQ(builder.metadataKind(subprogram), "di_subprogram");
+  EXPECT_EQ(Builder.metadataKind(File), "di_file");
+  EXPECT_EQ(Builder.metadataKind(CompileUnit), "di_compile_unit");
+  EXPECT_EQ(Builder.metadataKind(IntType), "di_basic_type");
+  EXPECT_EQ(Builder.metadataKind(SubroutineType), "di_subroutine_type");
+  EXPECT_EQ(Builder.metadataKind(Subprogram), "di_subprogram");
 
-  EXPECT_EQ(builder.diCompileUnit(InvalidHandle, "bad", 0, false, ""),
+  EXPECT_EQ(Builder.diCompileUnit(InvalidHandle, "bad", 0, false, ""),
             InvalidHandle);
-  EXPECT_FALSE(builder.lastError().empty());
-  EXPECT_EQ(builder.diLocation(1, 1, file), InvalidHandle);
-  EXPECT_FALSE(builder.lastError().empty());
-  EXPECT_FALSE(builder.attachDebugLocation(sum, file));
-  EXPECT_FALSE(builder.lastError().empty());
+  EXPECT_FALSE(Builder.lastError().empty());
+  EXPECT_EQ(Builder.diLocation(1, 1, File), InvalidHandle);
+  EXPECT_FALSE(Builder.lastError().empty());
+  EXPECT_FALSE(Builder.attachDebugLocation(Sum, File));
+  EXPECT_FALSE(Builder.lastError().empty());
 
-  std::string error;
-  EXPECT_TRUE(builder.verify(error)) << error;
-  std::string text = builder.print();
-  EXPECT_NE(text.find("!llvm.dbg.cu"), std::string::npos);
-  EXPECT_NE(text.find("!DISubprogram"), std::string::npos);
+  std::string Error;
+  EXPECT_TRUE(Builder.verify(Error)) << Error;
+  std::string Text = Builder.print();
+  EXPECT_NE(Text.find("!llvm.dbg.cu"), std::string::npos);
+  EXPECT_NE(Text.find("!DISubprogram"), std::string::npos);
 }
 
 TEST(Builder, CAbiReflectionAndControlFlow) {
-  void *raw = pllvm_builder_create("reflection", 10, nullptr, 0);
-  ASSERT_NE(raw, nullptr);
-  Handle i32 = pllvm_builder_integer_type(raw, 32);
-  Handle i64 = pllvm_builder_integer_type(raw, 64);
-  ASSERT_EQ(pllvm_builder_type_kind(raw, i32), 1u);
-  EXPECT_EQ(pllvm_builder_type_size(raw, i32), 4u);
-  EXPECT_EQ(pllvm_builder_type_align(raw, i32), 4u);
+  void *Raw = pllvmBuilderCreate("reflection", 10, nullptr, 0);
+  ASSERT_NE(Raw, nullptr);
+  Handle I32 = pllvmBuilderIntegerType(Raw, 32);
+  Handle I64 = pllvmBuilderIntegerType(Raw, 64);
+  ASSERT_EQ(pllvmBuilderTypeKind(Raw, I32), 1u);
+  EXPECT_EQ(pllvmBuilderTypeSize(Raw, I32), 4u);
+  EXPECT_EQ(pllvmBuilderTypeAlign(Raw, I32), 4u);
 
-  uint64_t fields[] = {i32, i64};
-  Handle record = pllvm_builder_struct_type(raw, fields, 2, 0);
-  ASSERT_NE(record, InvalidHandle);
-  EXPECT_EQ(pllvm_builder_type_kind(raw, record), 6u);
-  EXPECT_EQ(pllvm_builder_struct_field_count(raw, record), 2u);
-  Handle field = pllvm_builder_struct_field(raw, record, 1);
-  ASSERT_NE(field, InvalidHandle);
-  EXPECT_EQ(pllvm_builder_type_size(raw, field), 8u);
+  uint64_t Fields[] = {I32, I64};
+  Handle Record = pllvmBuilderStructType(Raw, Fields, 2, 0);
+  ASSERT_NE(Record, InvalidHandle);
+  EXPECT_EQ(pllvmBuilderTypeKind(Raw, Record), 6u);
+  EXPECT_EQ(pllvmBuilderStructFieldCount(Raw, Record), 2u);
+  Handle Field = pllvmBuilderStructField(Raw, Record, 1);
+  ASSERT_NE(Field, InvalidHandle);
+  EXPECT_EQ(pllvmBuilderTypeSize(Raw, Field), 8u);
 
-  Handle array = pllvm_builder_array_type(raw, i32, 4);
-  EXPECT_EQ(pllvm_builder_array_length(raw, array), 4u);
-  Handle element = pllvm_builder_array_element(raw, array);
-  ASSERT_NE(element, InvalidHandle);
-  EXPECT_EQ(pllvm_builder_type_kind(raw, element), 1u);
+  Handle Array = pllvmBuilderArrayType(Raw, I32, 4);
+  EXPECT_EQ(pllvmBuilderArrayLength(Raw, Array), 4u);
+  Handle Element = pllvmBuilderArrayElement(Raw, Array);
+  ASSERT_NE(Element, InvalidHandle);
+  EXPECT_EQ(pllvmBuilderTypeKind(Raw, Element), 1u);
 
-  Handle functionType = pllvm_builder_function_type(raw, i32, nullptr, 0, 0);
-  EXPECT_EQ(pllvm_builder_function_param_count(raw, functionType), 0u);
-  EXPECT_EQ(pllvm_builder_function_vararg(raw, functionType), 0);
-  Handle returnType = pllvm_builder_function_return(raw, functionType);
-  ASSERT_NE(returnType, InvalidHandle);
-  EXPECT_EQ(pllvm_builder_type_size(raw, returnType), 4u);
+  Handle FunctionType = pllvmBuilderFunctionType(Raw, I32, nullptr, 0, 0);
+  EXPECT_EQ(pllvmBuilderFunctionParamCount(Raw, FunctionType), 0u);
+  EXPECT_EQ(pllvmBuilderFunctionVararg(Raw, FunctionType), 0);
+  Handle ReturnType = pllvmBuilderFunctionReturn(Raw, FunctionType);
+  ASSERT_NE(ReturnType, InvalidHandle);
+  EXPECT_EQ(pllvmBuilderTypeSize(Raw, ReturnType), 4u);
 
-  Handle function = pllvm_builder_function(raw, functionType, "flow", 4, 0);
-  Handle entry = pllvm_builder_block(raw, function, "entry", 5);
-  Handle yes = pllvm_builder_block(raw, function, "yes", 3);
-  Handle no = pllvm_builder_block(raw, function, "no", 2);
-  Handle one = pllvm_builder_constant_int(raw, i32, 1);
-  Handle two = pllvm_builder_constant_int(raw, i32, 2);
-  Handle zero = pllvm_builder_constant_zero(raw, i32);
-  ASSERT_NE(zero, InvalidHandle);
-  Handle condition = pllvm_builder_icmp(raw, 0 /* eq */, entry, one, one);
-  ASSERT_NE(condition, InvalidHandle);
-  (void)pllvm_builder_cond_br(raw, entry, condition, yes, no);
-  (void)pllvm_builder_ret(raw, yes, one);
-  (void)pllvm_builder_ret(raw, no, two);
-  EXPECT_EQ(pllvm_builder_is_valid(raw, i32), 1);
-  EXPECT_EQ(pllvm_builder_verify(raw), 1);
-  char text[64] = {};
-  EXPECT_GT(pllvm_builder_print(raw, text, sizeof(text)), 0u);
-  char error[8] = {};
-  EXPECT_EQ(pllvm_builder_last_error(raw, error, sizeof(error)), 0u);
-  EXPECT_EQ(pllvm_builder_erase_function(raw, function), 1);
-  pllvm_builder_destroy(raw);
+  Handle Function = pllvmBuilderFunction(Raw, FunctionType, "flow", 4, 0);
+  Handle Entry = pllvmBuilderBlock(Raw, Function, "entry", 5);
+  Handle Yes = pllvmBuilderBlock(Raw, Function, "yes", 3);
+  Handle No = pllvmBuilderBlock(Raw, Function, "no", 2);
+  Handle One = pllvmBuilderConstantInt(Raw, I32, 1);
+  Handle Two = pllvmBuilderConstantInt(Raw, I32, 2);
+  Handle Zero = pllvmBuilderConstantZero(Raw, I32);
+  ASSERT_NE(Zero, InvalidHandle);
+  Handle Condition = pllvmBuilderIcmp(Raw, 0 /* eq */, Entry, One, One);
+  ASSERT_NE(Condition, InvalidHandle);
+  (void)pllvmBuilderCondBr(Raw, Entry, Condition, Yes, No);
+  (void)pllvmBuilderRet(Raw, Yes, One);
+  (void)pllvmBuilderRet(Raw, No, Two);
+  EXPECT_EQ(pllvmBuilderIsValid(Raw, I32), 1);
+  EXPECT_EQ(pllvmBuilderVerify(Raw), 1);
+  char Text[64] = {};
+  EXPECT_GT(pllvmBuilderPrint(Raw, Text, sizeof(Text)), 0u);
+  char Error[8] = {};
+  EXPECT_EQ(pllvmBuilderLastError(Raw, Error, sizeof(Error)), 0u);
+  EXPECT_EQ(pllvmBuilderEraseFunction(Raw, Function), 1);
+  pllvmBuilderDestroy(Raw);
 }
 
 TEST(Builder, AddsOperandBundlesToCalls) {
-  llvm::LLVMContext context;
-  Builder builder(context, "operand-bundles");
-  Handle i32 = builder.integerType(32);
-  Handle type = builder.functionType(i32, {i32});
-  Handle callee = builder.function(type, "callee");
-  Handle caller = builder.function(type, "caller");
-  Handle block = builder.block(caller, "entry");
-  Handle argument = builder.parameter(block, i32, "x");
-  Handle call = builder.call(block, callee, {argument});
-  ASSERT_NE(call, InvalidHandle) << builder.lastError().str();
-  EXPECT_TRUE(builder.addOperandBundle(call, "deopt", {argument}))
-      << builder.lastError().str();
-  EXPECT_TRUE(builder.isValidHandle(call));
-  builder.ret(block, call);
-  std::string error;
-  EXPECT_TRUE(builder.verify(error)) << error;
-  std::string text = builder.print();
-  EXPECT_NE(text.find("\"deopt\"(i32 %x)"), std::string::npos) << text;
+  llvm::LLVMContext Context;
+  Builder Builder(Context, "operand-bundles");
+  Handle I32 = Builder.integerType(32);
+  Handle Type = Builder.functionType(I32, {I32});
+  Handle Callee = Builder.function(Type, "callee");
+  Handle Caller = Builder.function(Type, "caller");
+  Handle Block = Builder.block(Caller, "entry");
+  Handle Argument = Builder.parameter(Block, I32, "x");
+  Handle Call = Builder.call(Block, Callee, {Argument});
+  ASSERT_NE(Call, InvalidHandle) << Builder.lastError().str();
+  EXPECT_TRUE(Builder.addOperandBundle(Call, "deopt", {Argument}))
+      << Builder.lastError().str();
+  EXPECT_TRUE(Builder.isValidHandle(Call));
+  Builder.ret(Block, Call);
+  std::string Error;
+  EXPECT_TRUE(Builder.verify(Error)) << Error;
+  std::string Text = Builder.print();
+  EXPECT_NE(Text.find("\"deopt\"(i32 %x)"), std::string::npos) << Text;
 }
 
 TEST(Builder, ErasedMetadataHandlesBecomeInvalid) {
-  llvm::LLVMContext context;
-  Builder builder(context, "metadata-erasure");
-  Handle text = builder.metadataString("tag");
-  ASSERT_NE(text, InvalidHandle);
-  EXPECT_TRUE(builder.eraseMetadata(text));
-  EXPECT_FALSE(builder.isValidHandle(text));
+  llvm::LLVMContext Context;
+  Builder Builder(Context, "metadata-erasure");
+  Handle Text = Builder.metadataString("tag");
+  ASSERT_NE(Text, InvalidHandle);
+  EXPECT_TRUE(Builder.eraseMetadata(Text));
+  EXPECT_FALSE(Builder.isValidHandle(Text));
 
-  Handle value = builder.metadataInteger(1);
-  Handle node = builder.metadataNode({value});
-  ASSERT_NE(node, InvalidHandle);
-  Handle named = builder.namedMetadata("pllvm.test", {node});
-  ASSERT_NE(named, InvalidHandle);
-  EXPECT_TRUE(builder.eraseNamedMetadata(named));
-  EXPECT_FALSE(builder.isValidHandle(named));
+  Handle Value = Builder.metadataInteger(1);
+  Handle Node = Builder.metadataNode({Value});
+  ASSERT_NE(Node, InvalidHandle);
+  Handle Named = Builder.namedMetadata("pllvm.test", {Node});
+  ASSERT_NE(Named, InvalidHandle);
+  EXPECT_TRUE(Builder.eraseNamedMetadata(Named));
+  EXPECT_FALSE(Builder.isValidHandle(Named));
 }
 
 TEST(Builder, CAbiErasureModuleAndCallAttributes) {
-  void *raw = pllvm_builder_create("cabi-erasure", 12, nullptr, 0);
-  ASSERT_NE(raw, nullptr);
-  Handle i32 = pllvm_builder_integer_type(raw, 32);
-  uint64_t params[] = {i32, i32};
-  Handle fnType = pllvm_builder_function_type(raw, i32, params, 2, 0);
-  Handle function = pllvm_builder_function(raw, fnType, "f", 1, 0);
-  Handle block = pllvm_builder_block(raw, function, "entry", 5);
-  Handle lhs = pllvm_builder_param(raw, block, i32, "lhs", 3);
-  Handle rhs = pllvm_builder_param(raw, block, i32, "rhs", 3);
-  uint64_t addOperands[] = {lhs, rhs};
-  Handle sum = pllvm_builder_instruction(raw, llvm::Instruction::Add, block,
-                                         addOperands, 2, i32);
-  ASSERT_NE(sum, InvalidHandle);
-  EXPECT_EQ(pllvm_builder_replace_all_uses(raw, sum, lhs), 1);
-  EXPECT_EQ(pllvm_builder_erase_instruction(raw, sum), 1);
-  EXPECT_EQ(pllvm_builder_is_valid(raw, sum), 0);
-  (void)pllvm_builder_ret(raw, block, lhs);
-  ASSERT_EQ(pllvm_builder_verify(raw), 1);
+  void *Raw = pllvmBuilderCreate("cabi-erasure", 12, nullptr, 0);
+  ASSERT_NE(Raw, nullptr);
+  Handle I32 = pllvmBuilderIntegerType(Raw, 32);
+  uint64_t Params[] = {I32, I32};
+  Handle FnType = pllvmBuilderFunctionType(Raw, I32, Params, 2, 0);
+  Handle Function = pllvmBuilderFunction(Raw, FnType, "f", 1, 0);
+  Handle Block = pllvmBuilderBlock(Raw, Function, "entry", 5);
+  Handle Lhs = pllvmBuilderParam(Raw, Block, I32, "lhs", 3);
+  Handle Rhs = pllvmBuilderParam(Raw, Block, I32, "rhs", 3);
+  uint64_t AddOperands[] = {Lhs, Rhs};
+  Handle Sum = pllvmBuilderInstruction(Raw, llvm::Instruction::Add, Block,
+                                       AddOperands, 2, I32);
+  ASSERT_NE(Sum, InvalidHandle);
+  EXPECT_EQ(pllvmBuilderReplaceAllUses(Raw, Sum, Lhs), 1);
+  EXPECT_EQ(pllvmBuilderEraseInstruction(Raw, Sum), 1);
+  EXPECT_EQ(pllvmBuilderIsValid(Raw, Sum), 0);
+  (void)pllvmBuilderRet(Raw, Block, Lhs);
+  ASSERT_EQ(pllvmBuilderVerify(Raw), 1);
 
-  const char *layout = "e-p:64:64";
-  pllvm_builder_set_module_data_layout(raw, layout, std::strlen(layout));
-  char buffer[128] = {};
-  EXPECT_EQ(pllvm_builder_module_data_layout(raw, buffer, sizeof(buffer)),
-            std::strlen(layout));
-  EXPECT_STREQ(buffer, layout);
+  const char *Layout = "e-p:64:64";
+  pllvmBuilderSetModuleDataLayout(Raw, Layout, std::strlen(Layout));
+  char Buffer[128] = {};
+  EXPECT_EQ(pllvmBuilderModuleDataLayout(Raw, Buffer, sizeof(Buffer)),
+            std::strlen(Layout));
+  EXPECT_STREQ(Buffer, Layout);
 
-  Handle voidFnType = pllvm_builder_function_type(raw, i32, nullptr, 0, 0);
-  Handle callee = pllvm_builder_function(raw, voidFnType, "callee", 6, 0);
-  Handle caller = pllvm_builder_function(raw, voidFnType, "caller", 6, 0);
-  Handle callerBlock = pllvm_builder_block(raw, caller, "entry", 5);
-  Handle call =
-      pllvm_builder_call(raw, callerBlock, callee, nullptr, 0, nullptr, 0);
-  ASSERT_NE(call, InvalidHandle)
-      << pllvm_builder_last_error(raw, buffer, 128) << buffer;
-  Handle nounwind = pllvm_builder_attribute_enum(raw, "nounwind", 8);
-  ASSERT_NE(nounwind, InvalidHandle);
-  EXPECT_EQ(pllvm_builder_add_call_function_attr(raw, call, nounwind), 1);
-  (void)pllvm_builder_ret(raw, callerBlock, i32);
-  EXPECT_EQ(pllvm_builder_erase_function(raw, caller), 1);
-  EXPECT_EQ(pllvm_builder_is_valid(raw, caller), 0);
-  Handle global = pllvm_builder_global(raw, i32, "g", 1, 0);
-  ASSERT_NE(global, InvalidHandle);
-  EXPECT_EQ(pllvm_builder_erase_global(raw, global), 1);
-  EXPECT_EQ(pllvm_builder_is_valid(raw, global), 0);
-  pllvm_builder_destroy(raw);
+  Handle VoidFnType = pllvmBuilderFunctionType(Raw, I32, nullptr, 0, 0);
+  Handle Callee = pllvmBuilderFunction(Raw, VoidFnType, "callee", 6, 0);
+  Handle Caller = pllvmBuilderFunction(Raw, VoidFnType, "caller", 6, 0);
+  Handle CallerBlock = pllvmBuilderBlock(Raw, Caller, "entry", 5);
+  Handle Call =
+      pllvmBuilderCall(Raw, CallerBlock, Callee, nullptr, 0, nullptr, 0);
+  ASSERT_NE(Call, InvalidHandle)
+      << pllvmBuilderLastError(Raw, Buffer, 128) << Buffer;
+  Handle Nounwind = pllvmBuilderAttributeEnum(Raw, "nounwind", 8);
+  ASSERT_NE(Nounwind, InvalidHandle);
+  EXPECT_EQ(pllvmBuilderAddCallFunctionAttr(Raw, Call, Nounwind), 1);
+  (void)pllvmBuilderRet(Raw, CallerBlock, I32);
+  EXPECT_EQ(pllvmBuilderEraseFunction(Raw, Caller), 1);
+  EXPECT_EQ(pllvmBuilderIsValid(Raw, Caller), 0);
+  Handle Global = pllvmBuilderGlobal(Raw, I32, "g", 1, 0);
+  ASSERT_NE(Global, InvalidHandle);
+  EXPECT_EQ(pllvmBuilderEraseGlobal(Raw, Global), 1);
+  EXPECT_EQ(pllvmBuilderIsValid(Raw, Global), 0);
+  pllvmBuilderDestroy(Raw);
 }
 
 TEST(Builder, CoversPropertiesConstantsAndMetadata) {
-  llvm::LLVMContext context;
-  Builder builder(context, "properties");
-  Handle i8 = builder.integerType(8);
-  Handle i32 = builder.integerType(32);
-  Handle i64 = builder.integerType(64);
-  Handle arrayType = builder.arrayType(i8, 4);
-  Handle structType = builder.structType({i32, i64}, false, "Pair");
-  Handle vectorType = builder.vectorType(i32, 2);
-  Handle fnType = builder.functionType(i32, {i32});
-  Handle function = builder.function(fnType, "entry", 0);
-  ASSERT_NE(function, InvalidHandle);
-  ASSERT_TRUE(builder.setFunctionVisibility(function, 1));
-  ASSERT_TRUE(builder.setFunctionCallingConv(function, 14));
-  ASSERT_TRUE(builder.setFunctionDSOLocal(function, true));
-  ASSERT_TRUE(builder.setFunctionUnnamedAddr(function, 1));
-  ASSERT_TRUE(builder.setFunctionSection(function, ".text.entry"));
-  ASSERT_TRUE(builder.setFunctionComdat(function, "entry_comdat"));
+  llvm::LLVMContext Context;
+  Builder Builder(Context, "properties");
+  Handle I8 = Builder.integerType(8);
+  Handle I32 = Builder.integerType(32);
+  Handle I64 = Builder.integerType(64);
+  Handle ArrayType = Builder.arrayType(I8, 4);
+  Handle StructType = Builder.structType({I32, I64}, false, "Pair");
+  Handle VectorType = Builder.vectorType(I32, 2);
+  Handle FnType = Builder.functionType(I32, {I32});
+  Handle Function = Builder.function(FnType, "entry", 0);
+  ASSERT_NE(Function, InvalidHandle);
+  ASSERT_TRUE(Builder.setFunctionVisibility(Function, 1));
+  ASSERT_TRUE(Builder.setFunctionCallingConv(Function, 14));
+  ASSERT_TRUE(Builder.setFunctionDSOLocal(Function, true));
+  ASSERT_TRUE(Builder.setFunctionUnnamedAddr(Function, 1));
+  ASSERT_TRUE(Builder.setFunctionSection(Function, ".text.entry"));
+  ASSERT_TRUE(Builder.setFunctionComdat(Function, "entry_comdat"));
   ASSERT_TRUE(
-      builder.addReturnAttribute(function, builder.attributeEnum("noundef")));
-  ASSERT_TRUE(builder.addParameterAttribute(function, 0,
-                                            builder.attributeEnum("signext")));
+      Builder.addReturnAttribute(Function, Builder.attributeEnum("noundef")));
+  ASSERT_TRUE(Builder.addParameterAttribute(Function, 0,
+                                            Builder.attributeEnum("signext")));
 
-  Handle global = builder.global(structType, "data", false);
-  ASSERT_NE(global, InvalidHandle);
-  ASSERT_TRUE(builder.setGlobalVisibility(global, 1));
-  ASSERT_TRUE(builder.setGlobalThreadLocal(global, true, 3));
-  ASSERT_TRUE(builder.setGlobalDSOLocal(global, true));
-  ASSERT_TRUE(builder.setGlobalUnnamedAddr(global, 2));
-  ASSERT_TRUE(builder.setGlobalSection(global, ".data.entry"));
-  ASSERT_TRUE(builder.setGlobalComdat(global, "entry_comdat"));
-  ASSERT_TRUE(builder.setGlobalAlignment(global, 16));
-  ASSERT_TRUE(builder.setGlobalExternallyInitialized(global, true));
-  ASSERT_TRUE(builder.addGlobalAttribute(
-      global, builder.attributeString("pllvm.note", "value")));
+  Handle Global = Builder.global(StructType, "data", false);
+  ASSERT_NE(Global, InvalidHandle);
+  ASSERT_TRUE(Builder.setGlobalVisibility(Global, 1));
+  ASSERT_TRUE(Builder.setGlobalThreadLocal(Global, true, 3));
+  ASSERT_TRUE(Builder.setGlobalDSOLocal(Global, true));
+  ASSERT_TRUE(Builder.setGlobalUnnamedAddr(Global, 2));
+  ASSERT_TRUE(Builder.setGlobalSection(Global, ".data.entry"));
+  ASSERT_TRUE(Builder.setGlobalComdat(Global, "entry_comdat"));
+  ASSERT_TRUE(Builder.setGlobalAlignment(Global, 16));
+  ASSERT_TRUE(Builder.setGlobalExternallyInitialized(Global, true));
+  ASSERT_TRUE(Builder.addGlobalAttribute(
+      Global, Builder.attributeString("pllvm.note", "value")));
 
-  Handle string = builder.constantString(arrayType, "abc");
-  ASSERT_NE(string, InvalidHandle);
-  Handle i8Zero = builder.constantZero(i8);
-  Handle array =
-      builder.constantArray(arrayType, {i8Zero, i8Zero, i8Zero, i8Zero});
-  ASSERT_NE(array, InvalidHandle);
+  Handle String = Builder.constantString(ArrayType, "abc");
+  ASSERT_NE(String, InvalidHandle);
+  Handle I8Zero = Builder.constantZero(I8);
+  Handle Array =
+      Builder.constantArray(ArrayType, {I8Zero, I8Zero, I8Zero, I8Zero});
+  ASSERT_NE(Array, InvalidHandle);
 
-  Handle zeros = builder.constantZero(i32);
-  Handle i64Zero = builder.constantZero(i64);
-  Handle vector = builder.constantVector(vectorType, {zeros, zeros});
-  ASSERT_NE(vector, InvalidHandle);
-  Handle structValue = builder.constantStruct(structType, {zeros, i64Zero});
-  ASSERT_NE(structValue, InvalidHandle);
-  ASSERT_TRUE(builder.setGlobalInitializer(global, structValue));
-  Handle inlineAsm = builder.constantInlineAsm(builder.functionType(i32, {}),
+  Handle Zeros = Builder.constantZero(I32);
+  Handle I64Zero = Builder.constantZero(I64);
+  Handle Vector = Builder.constantVector(VectorType, {Zeros, Zeros});
+  ASSERT_NE(Vector, InvalidHandle);
+  Handle StructValue = Builder.constantStruct(StructType, {Zeros, I64Zero});
+  ASSERT_NE(StructValue, InvalidHandle);
+  ASSERT_TRUE(Builder.setGlobalInitializer(Global, StructValue));
+  Handle InlineAsm = Builder.constantInlineAsm(Builder.functionType(I32, {}),
                                                "nop", "", false);
-  ASSERT_NE(inlineAsm, InvalidHandle);
+  ASSERT_NE(InlineAsm, InvalidHandle);
 
-  Handle block = builder.block(function, "entry");
-  Handle target = builder.block(function, "target");
-  Handle argument = builder.parameter(block, i32, "x");
-  EXPECT_EQ(builder.br(block, target), InvalidHandle);
-  EXPECT_TRUE(builder.lastError().empty()) << builder.lastError().str();
-  EXPECT_EQ(builder.ret(target, argument), InvalidHandle);
-  Handle blockAddress = builder.constantBlockAddress(function, target);
-  ASSERT_NE(blockAddress, InvalidHandle);
-  Handle pointerType = builder.pointerType();
-  Handle addressGlobal = builder.global(pointerType, "address");
-  ASSERT_TRUE(builder.setGlobalInitializer(addressGlobal, blockAddress));
+  Handle Block = Builder.block(Function, "entry");
+  Handle Target = Builder.block(Function, "target");
+  Handle Argument = Builder.parameter(Block, I32, "x");
+  EXPECT_EQ(Builder.br(Block, Target), InvalidHandle);
+  EXPECT_TRUE(Builder.lastError().empty()) << Builder.lastError().str();
+  EXPECT_EQ(Builder.ret(Target, Argument), InvalidHandle);
+  Handle BlockAddress = Builder.constantBlockAddress(Function, Target);
+  ASSERT_NE(BlockAddress, InvalidHandle);
+  Handle PointerType = Builder.pointerType();
+  Handle AddressGlobal = Builder.global(PointerType, "address");
+  ASSERT_TRUE(Builder.setGlobalInitializer(AddressGlobal, BlockAddress));
 
-  Handle distinct = builder.metadataDistinctNode({builder.metadataString("x")});
-  Handle floating = builder.metadataFloat(1.5);
-  Handle nullMetadata = builder.metadataNull();
-  Handle globalMetadata = builder.metadataGlobal(function);
-  ASSERT_NE(distinct, InvalidHandle);
-  ASSERT_NE(floating, InvalidHandle);
-  ASSERT_NE(nullMetadata, InvalidHandle);
-  ASSERT_NE(globalMetadata, InvalidHandle);
-  ASSERT_TRUE(builder.attachValueMetadata(function, "pllvm.fn", distinct));
-  ASSERT_TRUE(builder.attachValueMetadata(global, "pllvm.global", distinct));
+  Handle Distinct = Builder.metadataDistinctNode({Builder.metadataString("x")});
+  Handle Floating = Builder.metadataFloat(1.5);
+  Handle NullMetadata = Builder.metadataNull();
+  Handle GlobalMetadata = Builder.metadataGlobal(Function);
+  ASSERT_NE(Distinct, InvalidHandle);
+  ASSERT_NE(Floating, InvalidHandle);
+  ASSERT_NE(NullMetadata, InvalidHandle);
+  ASSERT_NE(GlobalMetadata, InvalidHandle);
+  ASSERT_TRUE(Builder.attachValueMetadata(Function, "pllvm.fn", Distinct));
+  ASSERT_TRUE(Builder.attachValueMetadata(Global, "pllvm.global", Distinct));
 
-  std::string error;
-  EXPECT_TRUE(builder.verify(error)) << error;
-  std::string text = builder.print();
-  EXPECT_NE(text.find("thread_local(localexec)"), std::string::npos);
-  EXPECT_NE(text.find("preserve_mostcc"), std::string::npos);
-  EXPECT_NE(text.find("section \".text.entry\""), std::string::npos);
-  EXPECT_NE(text.find("blockaddress(@entry"), std::string::npos);
+  std::string Error;
+  EXPECT_TRUE(Builder.verify(Error)) << Error;
+  std::string Text = Builder.print();
+  EXPECT_NE(Text.find("thread_local(localexec)"), std::string::npos);
+  EXPECT_NE(Text.find("preserve_mostcc"), std::string::npos);
+  EXPECT_NE(Text.find("section \".text.entry\""), std::string::npos);
+  EXPECT_NE(Text.find("blockaddress(@entry"), std::string::npos);
 }
 
 TEST(Builder, CAbiPropertiesAndConstants) {
-  void *raw = pllvm_builder_create("c-properties", 12, nullptr, 0);
-  ASSERT_NE(raw, nullptr);
-  Handle i8 = pllvm_builder_integer_type(raw, 8);
-  Handle i32 = pllvm_builder_integer_type(raw, 32);
-  Handle arrayType = pllvm_builder_array_type(raw, i8, 4);
-  Handle fnType = pllvm_builder_function_type(raw, i32, &i32, 1, 0);
-  Handle function = pllvm_builder_function(raw, fnType, "f", 1, 0);
-  Handle block = pllvm_builder_block(raw, function, "entry", 5);
-  Handle argument = pllvm_builder_param(raw, block, i32, "x", 1);
-  ASSERT_NE(argument, InvalidHandle);
-  EXPECT_EQ(pllvm_builder_set_function_calling_conv(raw, function, 14), 1);
-  EXPECT_EQ(pllvm_builder_set_function_dso_local(raw, function, 1), 1);
-  EXPECT_EQ(pllvm_builder_add_return_attr(
-                raw, function, pllvm_builder_attribute_enum(raw, "noundef", 7)),
+  void *Raw = pllvmBuilderCreate("c-properties", 12, nullptr, 0);
+  ASSERT_NE(Raw, nullptr);
+  Handle I8 = pllvmBuilderIntegerType(Raw, 8);
+  Handle I32 = pllvmBuilderIntegerType(Raw, 32);
+  Handle ArrayType = pllvmBuilderArrayType(Raw, I8, 4);
+  Handle FnType = pllvmBuilderFunctionType(Raw, I32, &I32, 1, 0);
+  Handle Function = pllvmBuilderFunction(Raw, FnType, "f", 1, 0);
+  Handle Block = pllvmBuilderBlock(Raw, Function, "entry", 5);
+  Handle Argument = pllvmBuilderParam(Raw, Block, I32, "x", 1);
+  ASSERT_NE(Argument, InvalidHandle);
+  EXPECT_EQ(pllvmBuilderSetFunctionCallingConv(Raw, Function, 14), 1);
+  EXPECT_EQ(pllvmBuilderSetFunctionDsoLocal(Raw, Function, 1), 1);
+  EXPECT_EQ(pllvmBuilderAddReturnAttr(
+                Raw, Function, pllvmBuilderAttributeEnum(Raw, "noundef", 7)),
             1);
+  EXPECT_EQ(pllvmBuilderAddParamAttr(
+                Raw, Function, 0, pllvmBuilderAttributeEnum(Raw, "signext", 7)),
+            1);
+  Handle String = pllvmBuilderConstantString(Raw, ArrayType, "abc", 3);
+  ASSERT_NE(String, InvalidHandle);
+  Handle VectorType = pllvmBuilderVectorType(Raw, I32, 2, 0);
+  Handle Zero = pllvmBuilderConstantZero(Raw, I32);
+  uint64_t Constants[] = {Zero, Zero};
+  EXPECT_NE(pllvmBuilderConstantVector(Raw, VectorType, Constants, 2),
+            InvalidHandle);
+  Handle I8Zero = pllvmBuilderConstantZero(Raw, I8);
+  uint64_t Elements[] = {I8Zero, I8Zero, I8Zero, I8Zero};
+  EXPECT_NE(pllvmBuilderConstantArray(Raw, ArrayType, Elements, 4),
+            InvalidHandle);
+  (void)pllvmBuilderRet(Raw, Block, Argument);
+  Handle MetadataString = pllvmBuilderMetadataString(Raw, "kind", 4);
+  ASSERT_NE(MetadataString, InvalidHandle);
+  Handle Metadata = pllvmBuilderMetadataDistinctNode(Raw, &MetadataString, 1);
+  ASSERT_NE(Metadata, InvalidHandle);
   EXPECT_EQ(
-      pllvm_builder_add_param_attr(
-          raw, function, 0, pllvm_builder_attribute_enum(raw, "signext", 7)),
+      pllvmBuilderAttachValueMetadata(Raw, Function, "pllvm.c", 7, Metadata),
       1);
-  Handle string = pllvm_builder_constant_string(raw, arrayType, "abc", 3);
-  ASSERT_NE(string, InvalidHandle);
-  Handle vectorType = pllvm_builder_vector_type(raw, i32, 2, 0);
-  Handle zero = pllvm_builder_constant_zero(raw, i32);
-  uint64_t constants[] = {zero, zero};
-  EXPECT_NE(pllvm_builder_constant_vector(raw, vectorType, constants, 2),
-            InvalidHandle);
-  Handle i8Zero = pllvm_builder_constant_zero(raw, i8);
-  uint64_t elements[] = {i8Zero, i8Zero, i8Zero, i8Zero};
-  EXPECT_NE(pllvm_builder_constant_array(raw, arrayType, elements, 4),
-            InvalidHandle);
-  (void)pllvm_builder_ret(raw, block, argument);
-  Handle metadataString = pllvm_builder_metadata_string(raw, "kind", 4);
-  ASSERT_NE(metadataString, InvalidHandle);
-  Handle metadata =
-      pllvm_builder_metadata_distinct_node(raw, &metadataString, 1);
-  ASSERT_NE(metadata, InvalidHandle);
-  EXPECT_EQ(pllvm_builder_attach_value_metadata(raw, function, "pllvm.c", 7,
-                                                metadata),
-            1);
-  char error[512] = {};
-  EXPECT_EQ(pllvm_builder_verify(raw), 1)
-      << pllvm_builder_last_error(raw, error, sizeof(error)) << error;
-  pllvm_builder_destroy(raw);
+  char Error[512] = {};
+  EXPECT_EQ(pllvmBuilderVerify(Raw), 1)
+      << pllvmBuilderLastError(Raw, Error, sizeof(Error)) << Error;
+  pllvmBuilderDestroy(Raw);
 }

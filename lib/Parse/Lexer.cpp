@@ -6,55 +6,55 @@
 
 namespace pllvm {
 
-Lexer::Lexer(SourceManager &sourceManager, FileID file,
-             DiagnosticEngine &diagnostics)
-    : SourceManagerRef(sourceManager), File(file), Diagnostics(diagnostics),
-      Buffer(sourceManager.getBuffer(file)) {}
+Lexer::Lexer(SourceManager &SourceManager, FileID File,
+             DiagnosticEngine &Diagnostics)
+    : SourceManagerRef(SourceManager), File(File), Diagnostics(Diagnostics),
+      Buffer(SourceManager.getBuffer(File)) {}
 
-TokenizedBuffer Lexer::tokenize(SourceManager &sourceManager, FileID file,
-                                DiagnosticEngine &diagnostics) {
-  Lexer lexer(sourceManager, file, diagnostics);
-  lexer.run();
-  return TokenizedBuffer(sourceManager, file, std::move(lexer.Tokens));
+TokenizedBuffer Lexer::tokenize(SourceManager &SourceManager, FileID File,
+                                DiagnosticEngine &Diagnostics) {
+  Lexer Lexer(SourceManager, File, Diagnostics);
+  Lexer.run();
+  return TokenizedBuffer(SourceManager, File, std::move(Lexer.Tokens));
 }
 
-bool Lexer::isNameStart(char c) {
-  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' ||
-         c == '$' || c == '.';
+bool Lexer::isNameStart(char C) {
+  return (C >= 'a' && C <= 'z') || (C >= 'A' && C <= 'Z') || C == '_' ||
+         C == '$' || C == '.';
 }
 
-bool Lexer::isNameChar(char c) {
-  return isNameStart(c) || isDigit(c) || c == '-';
+bool Lexer::isNameChar(char C) {
+  return isNameStart(C) || isDigit(C) || C == '-';
 }
 
-bool Lexer::isDigit(char c) { return c >= '0' && c <= '9'; }
+bool Lexer::isDigit(char C) { return C >= '0' && C <= '9'; }
 
-bool Lexer::isHexDigit(char c) {
-  return isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+bool Lexer::isHexDigit(char C) {
+  return isDigit(C) || (C >= 'a' && C <= 'f') || (C >= 'A' && C <= 'F');
 }
 
-bool Lexer::isValidStringEscape(char first, char second) {
-  return (first == '\\' && (second == '\\' || second == '"')) ||
-         (isHexDigit(first) && isHexDigit(second));
+bool Lexer::isValidStringEscape(char First, char Second) {
+  return (First == '\\' && (Second == '\\' || Second == '"')) ||
+         (isHexDigit(First) && isHexDigit(Second));
 }
 
-void Lexer::emit(TokenKind kind, size_t begin, size_t end) {
-  Tokens.push_back(Token{kind, static_cast<uint32_t>(begin),
-                         static_cast<uint32_t>(end - begin)});
-  Position = end;
+void Lexer::emit(TokenKind Kind, size_t Begin, size_t End) {
+  Tokens.push_back(Token{Kind, static_cast<uint32_t>(Begin),
+                         static_cast<uint32_t>(End - Begin)});
+  Position = End;
 }
 
-void Lexer::emitSimple(TokenKind kind) { emit(kind, Position, Position + 1); }
+void Lexer::emitSimple(TokenKind Kind) { emit(Kind, Position, Position + 1); }
 
 void Lexer::skipWhitespaceAndComments() {
   while (!atEnd()) {
-    char c = peek();
-    if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' ||
-        c == '\v') {
+    char C = peek();
+    if (C == ' ' || C == '\t' || C == '\n' || C == '\r' || C == '\f' ||
+        C == '\v') {
       ++Position;
       continue;
     }
-    if (c == ';') {
+    if (C == ';') {
       while (!atEnd() && peek() != '\n')
         ++Position;
       continue;
@@ -62,7 +62,7 @@ void Lexer::skipWhitespaceAndComments() {
     // LLVM's textual IR also permits C-style block comments, and clang uses
     // them in generated operand annotations such as
     // `@llvm.is.fpclass.f64(..., /* (nan) */ i32 3)`.
-    if (c == '/' && peek(1) == '*') {
+    if (C == '/' && peek(1) == '*') {
       Position += 2;
       while (!atEnd() && !(peek() == '*' && peek(1) == '/'))
         ++Position;
@@ -89,8 +89,8 @@ void Lexer::run() {
       Token{TokenKind::Eof, static_cast<uint32_t>(Buffer.size()), 0});
 }
 
-void Lexer::lexName(TokenKind sigilKind, TokenKind nameKind) {
-  size_t begin = Position;
+void Lexer::lexName(TokenKind SigilKind, TokenKind NameKind) {
+  size_t Begin = Position;
   ++Position;
   if (peek() == '"') {
     // Quoted names include the quotes so that the parser can unescape them.
@@ -102,38 +102,38 @@ void Lexer::lexName(TokenKind sigilKind, TokenKind nameKind) {
     }
     if (atEnd()) {
       Diagnostics.report(DiagnosticID::err_unterminated_string,
-                         SourceManagerRef.getLocation(File, begin));
-      emit(nameKind, begin, Position);
+                         SourceManagerRef.getLocation(File, Begin));
+      emit(NameKind, Begin, Position);
       return;
     }
     ++Position;
-    emit(nameKind, begin, Position);
+    emit(NameKind, Begin, Position);
     return;
   }
   if (Position >= Buffer.size() || !isNameChar(peek())) {
-    emit(sigilKind, begin, begin + 1);
+    emit(SigilKind, Begin, Begin + 1);
     return;
   }
   while (!atEnd() && isNameChar(peek()))
     ++Position;
-  emit(nameKind, begin, Position);
+  emit(NameKind, Begin, Position);
 }
 
 void Lexer::lexNumber() {
-  size_t begin = Position;
+  size_t Begin = Position;
   if ((peek() == 'u' || peek() == 's') && peek(1) == '0' &&
       (peek(2) == 'x' || peek(2) == 'X'))
     ++Position;
   if (peek() == '+' || peek() == '-')
     ++Position;
 
-  bool isFloat = false;
+  bool IsFloat = false;
   if (peek() == 'f' && peek(1) == '0' && (peek(2) == 'x' || peek(2) == 'X')) {
     // LLVM 24 spells a hexadecimal float/double bit pattern as f0x....
     Position += 3;
     while (isHexDigit(peek()))
       ++Position;
-    emit(TokenKind::Float, begin, Position);
+    emit(TokenKind::Float, Begin, Position);
     return;
   }
   if (peek() == '0' && (peek(1) == 'x' || peek(1) == 'X')) {
@@ -141,19 +141,19 @@ void Lexer::lexNumber() {
     if ((peek() == 'K' || peek() == 'L' || peek() == 'M' || peek() == 'H' ||
          peek() == 'R') &&
         isHexDigit(peek(1))) {
-      isFloat = true;
+      IsFloat = true;
       ++Position;
     }
     while (isHexDigit(peek()))
       ++Position;
     if (peek() == '.' && peek(1) != '.') {
-      isFloat = true;
+      IsFloat = true;
       ++Position;
       while (isHexDigit(peek()))
         ++Position;
     }
     if (peek() == 'p' || peek() == 'P') {
-      isFloat = true;
+      IsFloat = true;
       ++Position;
       if (peek() == '+' || peek() == '-')
         ++Position;
@@ -164,13 +164,13 @@ void Lexer::lexNumber() {
     while (isDigit(peek()))
       ++Position;
     if (peek() == '.' && peek(1) != '.') {
-      isFloat = true;
+      IsFloat = true;
       ++Position;
       while (isDigit(peek()))
         ++Position;
     }
     if (peek() == 'e' || peek() == 'E') {
-      isFloat = true;
+      IsFloat = true;
       ++Position;
       if (peek() == '+' || peek() == '-')
         ++Position;
@@ -178,86 +178,86 @@ void Lexer::lexNumber() {
         ++Position;
     }
   }
-  emit(isFloat ? TokenKind::Float : TokenKind::Integer, begin, Position);
+  emit(IsFloat ? TokenKind::Float : TokenKind::Integer, Begin, Position);
 }
 
 bool Lexer::lexSpecialFloat() {
-  size_t begin = Position;
-  size_t cursor = Position + 1;
-  size_t labelBegin = cursor;
-  while (cursor < Buffer.size() && isNameChar(Buffer[cursor]))
-    ++cursor;
-  llvm::StringRef label = Buffer.slice(labelBegin, cursor);
-  if (label != "inf" && label != "qnan" && label != "nan" && label != "snan")
+  size_t Begin = Position;
+  size_t Cursor = Position + 1;
+  size_t LabelBegin = Cursor;
+  while (Cursor < Buffer.size() && isNameChar(Buffer[Cursor]))
+    ++Cursor;
+  llvm::StringRef Label = Buffer.slice(LabelBegin, Cursor);
+  if (Label != "inf" && Label != "qnan" && Label != "nan" && Label != "snan")
     return false;
-  size_t end = cursor;
-  if (label == "nan" || label == "snan") {
-    if (cursor >= Buffer.size() || Buffer[cursor] != '(')
+  size_t End = Cursor;
+  if (Label == "nan" || Label == "snan") {
+    if (Cursor >= Buffer.size() || Buffer[Cursor] != '(')
       return false;
-    size_t payloadBegin = cursor + 1;
-    size_t close = payloadBegin;
-    while (close < Buffer.size() && Buffer[close] != ')')
-      ++close;
-    if (close >= Buffer.size()) {
-      emit(TokenKind::Float, begin, Buffer.size());
+    size_t PayloadBegin = Cursor + 1;
+    size_t Close = PayloadBegin;
+    while (Close < Buffer.size() && Buffer[Close] != ')')
+      ++Close;
+    if (Close >= Buffer.size()) {
+      emit(TokenKind::Float, Begin, Buffer.size());
       return true;
     }
-    llvm::StringRef payload = Buffer.slice(payloadBegin, close);
-    if (!payload.consume_front("0x") || payload.empty() ||
-        !llvm::all_of(payload,
-                      [](char character) { return isHexDigit(character); })) {
+    llvm::StringRef Payload = Buffer.slice(PayloadBegin, Close);
+    if (!Payload.consume_front("0x") || Payload.empty() ||
+        !llvm::all_of(Payload,
+                      [](char Character) { return isHexDigit(Character); })) {
       Diagnostics.report(DiagnosticID::err_invalid_float,
-                         SourceManagerRef.getLocation(File, begin),
-                         {Buffer.slice(begin, close + 1).str()});
-      emit(TokenKind::Float, begin, close + 1);
+                         SourceManagerRef.getLocation(File, Begin),
+                         {Buffer.slice(Begin, Close + 1).str()});
+      emit(TokenKind::Float, Begin, Close + 1);
       return true;
     }
-    end = close + 1;
+    End = Close + 1;
   }
-  emit(TokenKind::Float, begin, end);
+  emit(TokenKind::Float, Begin, End);
   return true;
 }
 
-void Lexer::lexString(bool isCString) {
-  size_t begin = Position;
-  if (isCString)
+void Lexer::lexString(bool IsCString) {
+  size_t Begin = Position;
+  if (IsCString)
     ++Position;
   ++Position; // opening quote
 
   while (!atEnd()) {
-    char c = peek();
-    if (c == '"') {
+    char C = peek();
+    if (C == '"') {
       ++Position;
-      emit(isCString ? TokenKind::CString : TokenKind::String, begin, Position);
+      emit(IsCString ? TokenKind::CString : TokenKind::String, Begin, Position);
       return;
     }
-    if (c == '\n') {
+    if (C == '\n') {
       Diagnostics.report(DiagnosticID::err_unterminated_string,
-                         SourceManagerRef.getLocation(File, begin));
-      emit(isCString ? TokenKind::CString : TokenKind::String, begin, Position);
+                         SourceManagerRef.getLocation(File, Begin));
+      emit(IsCString ? TokenKind::CString : TokenKind::String, Begin, Position);
       return;
     }
-    if (c == '\\') {
+    if (C == '\\') {
       if (Position + 1 >= Buffer.size()) {
         ++Position;
         break;
       }
-      char first = peek(1);
-      if (first == '\\' || first == '"') {
+      char First = peek(1);
+      if (First == '\\' || First == '"') {
         Position += 2;
         continue;
       }
-      if (Position + 2 < Buffer.size() && isHexDigit(first) &&
+      if (Position + 2 < Buffer.size() && isHexDigit(First) &&
           isHexDigit(peek(2))) {
         Position += 3;
         continue;
       }
-      std::string escaped;
-      escaped.push_back('\\');
-      escaped.push_back(first);
+      std::string Escaped;
+      Escaped.push_back('\\');
+      Escaped.push_back(First);
       Diagnostics.report(DiagnosticID::err_invalid_escape,
                          SourceManagerRef.getLocation(File, Position),
-                         {escaped});
+                         {Escaped});
       Position += 2;
       continue;
     }
@@ -265,38 +265,38 @@ void Lexer::lexString(bool isCString) {
   }
 
   Diagnostics.report(DiagnosticID::err_unterminated_string,
-                     SourceManagerRef.getLocation(File, begin));
-  emit(isCString ? TokenKind::CString : TokenKind::String, begin, Position);
+                     SourceManagerRef.getLocation(File, Begin));
+  emit(IsCString ? TokenKind::CString : TokenKind::String, Begin, Position);
 }
 
 void Lexer::lexIdentifier() {
-  size_t begin = Position;
+  size_t Begin = Position;
   while (!atEnd() && (isNameChar(peek()) || peek() == '.'))
     ++Position;
-  emit(TokenKind::Identifier, begin, Position);
+  emit(TokenKind::Identifier, Begin, Position);
 }
 
 void Lexer::lexToken() {
-  char c = peek();
-  size_t begin = Position;
+  char C = peek();
+  size_t Begin = Position;
 
-  if (isDigit(c) || ((c == '-' || c == '+') && isDigit(peek(1))) ||
-      ((c == 'u' || c == 's') && peek(1) == '0' &&
+  if (isDigit(C) || ((C == '-' || C == '+') && isDigit(peek(1))) ||
+      ((C == 'u' || C == 's') && peek(1) == '0' &&
        (peek(2) == 'x' || peek(2) == 'X')) ||
-      (c == 'f' && peek(1) == '0' && (peek(2) == 'x' || peek(2) == 'X'))) {
+      (C == 'f' && peek(1) == '0' && (peek(2) == 'x' || peek(2) == 'X'))) {
     lexNumber();
     return;
   }
 
-  if ((c == '+' || c == '-') && lexSpecialFloat())
+  if ((C == '+' || C == '-') && lexSpecialFloat())
     return;
 
-  if (c == 'c' && peek(1) == '"') {
+  if (C == 'c' && peek(1) == '"') {
     lexString(true);
     return;
   }
 
-  switch (c) {
+  switch (C) {
   case '"':
     lexString(false);
     return;
@@ -320,7 +320,7 @@ void Lexer::lexToken() {
       ++Position;
       while (isDigit(peek()))
         ++Position;
-      emit(TokenKind::AttrGroup, begin, Position);
+      emit(TokenKind::AttrGroup, Begin, Position);
     } else {
       emitSimple(TokenKind::Hash);
     }
@@ -436,15 +436,15 @@ void Lexer::lexToken() {
     break;
   }
 
-  if (isNameStart(c) || c == '_') {
+  if (isNameStart(C) || C == '_') {
     lexIdentifier();
     return;
   }
 
-  std::string spelling;
-  spelling.push_back(c);
+  std::string Spelling;
+  Spelling.push_back(C);
   Diagnostics.report(DiagnosticID::err_invalid_character,
-                     SourceManagerRef.getLocation(File, begin), {spelling});
+                     SourceManagerRef.getLocation(File, Begin), {Spelling});
   emitSimple(TokenKind::Underscore);
 }
 

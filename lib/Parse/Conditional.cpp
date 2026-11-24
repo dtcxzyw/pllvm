@@ -30,15 +30,15 @@ class Pruner;
 
 class ConfigRuntime : public meta::Runtime {
 public:
-  ConfigRuntime(Pruner &pruner, uint32_t useIndex, unsigned depth)
-      : P(&pruner), UseIndex(useIndex), Depth(depth) {}
+  ConfigRuntime(Pruner &Pruner, uint32_t UseIndex, unsigned Depth)
+      : P(&Pruner), UseIndex(UseIndex), Depth(Depth) {}
 
-  llvm::Expected<meta::Value> findConstant(llvm::StringRef name) override;
-  llvm::Expected<meta::Value> call(llvm::StringRef callee,
-                                   llvm::ArrayRef<meta::Value> arguments,
-                                   TokenIndex location) override;
-  llvm::Expected<meta::Value> evaluatePredicate(llvm::StringRef expression,
-                                                TokenIndex location) override;
+  llvm::Expected<meta::Value> findConstant(llvm::StringRef Name) override;
+  llvm::Expected<meta::Value> call(llvm::StringRef Callee,
+                                   llvm::ArrayRef<meta::Value> Arguments,
+                                   TokenIndex Location) override;
+  llvm::Expected<meta::Value> evaluatePredicate(llvm::StringRef Expression,
+                                                TokenIndex Location) override;
   bool allowsBuilderCalls() const override { return false; }
 
 private:
@@ -49,159 +49,159 @@ private:
 
 class Pruner {
 public:
-  Pruner(const TokenizedBuffer &tokens, const Config &config,
-         DiagnosticEngine &diagnostics)
-      : Tokens(tokens), ConfigRef(config), Diagnostics(diagnostics) {}
+  Pruner(const TokenizedBuffer &Tokens, const Config &Config,
+         DiagnosticEngine &Diagnostics)
+      : Tokens(Tokens), ConfigRef(Config), Diagnostics(Diagnostics) {}
 
   TokenizedBuffer run() {
     collectConfigFunctions();
     diagnoseMetaIfInMetaBodies();
-    llvm::SmallVector<Token, 0> output;
-    filter(0, static_cast<uint32_t>(Tokens.size() - 1), output);
-    output.push_back(Token{
+    llvm::SmallVector<Token, 0> Output;
+    filter(0, static_cast<uint32_t>(Tokens.size() - 1), Output);
+    Output.push_back(Token{
         TokenKind::Eof,
         static_cast<uint32_t>(
             Tokens.getSourceManager().getBuffer(Tokens.getFileID()).size()),
         0});
     return TokenizedBuffer(
         const_cast<SourceManager &>(Tokens.getSourceManager()),
-        Tokens.getFileID(), std::move(output));
+        Tokens.getFileID(), std::move(Output));
   }
 
 private:
   friend class ConfigRuntime;
 
   void diagnoseMetaIfInMetaBodies() const {
-    auto bodyOpenFor = [&](uint32_t start) -> uint32_t {
-      bool quoteBody = keyword(start, "quote");
-      uint32_t index = start + 1;
-      if (quoteBody) {
-        while (index < Tokens.size() && !at(index, TokenKind::LBrace))
-          ++index;
-        return index < Tokens.size() ? index : UINT32_MAX;
+    auto BodyOpenFor = [&](uint32_t Start) -> uint32_t {
+      bool QuoteBody = keyword(Start, "quote");
+      uint32_t Index = Start + 1;
+      if (QuoteBody) {
+        while (Index < Tokens.size() && !at(Index, TokenKind::LBrace))
+          ++Index;
+        return Index < Tokens.size() ? Index : UINT32_MAX;
       }
       // Skip the name and any parenthesized parameter list. Braces inside
       // parameter types are nested in parentheses.
-      while (index < Tokens.size() && !at(index, TokenKind::LParen) &&
-             !at(index, TokenKind::LBrace))
-        ++index;
-      if (at(index, TokenKind::LParen)) {
-        index = findMatching(index, TokenKind::LParen, TokenKind::RParen);
-        if (index >= Tokens.size())
+      while (Index < Tokens.size() && !at(Index, TokenKind::LParen) &&
+             !at(Index, TokenKind::LBrace))
+        ++Index;
+      if (at(Index, TokenKind::LParen)) {
+        Index = findMatching(Index, TokenKind::LParen, TokenKind::RParen);
+        if (Index >= Tokens.size())
           return UINT32_MAX;
-        ++index;
+        ++Index;
       }
-      while (index < Tokens.size() && !at(index, TokenKind::LBrace))
-        ++index;
-      return index < Tokens.size() ? index : UINT32_MAX;
+      while (Index < Tokens.size() && !at(Index, TokenKind::LBrace))
+        ++Index;
+      return Index < Tokens.size() ? Index : UINT32_MAX;
     };
 
-    llvm::SmallVector<std::pair<uint32_t, uint32_t>, 0> ranges;
-    for (uint32_t i = 0; i + 1 < Tokens.size(); ++i) {
-      bool definition =
-          (keyword(i, "meta") && keyword(i + 1, "define")) ||
-          (keyword(i, "proc_macro") && keyword(i + 1, "define")) ||
-          keyword(i, "macro");
-      if (!definition && !keyword(i, "quote"))
+    llvm::SmallVector<std::pair<uint32_t, uint32_t>, 0> Ranges;
+    for (uint32_t I = 0; I + 1 < Tokens.size(); ++I) {
+      bool Definition =
+          (keyword(I, "meta") && keyword(I + 1, "define")) ||
+          (keyword(I, "proc_macro") && keyword(I + 1, "define")) ||
+          keyword(I, "macro");
+      if (!Definition && !keyword(I, "quote"))
         continue;
-      uint32_t open = bodyOpenFor(i);
-      if (open == UINT32_MAX)
+      uint32_t Open = BodyOpenFor(I);
+      if (Open == UINT32_MAX)
         continue;
-      uint32_t close = findMatching(open, TokenKind::LBrace, TokenKind::RBrace);
-      if (close >= Tokens.size() || close <= open)
+      uint32_t Close = findMatching(Open, TokenKind::LBrace, TokenKind::RBrace);
+      if (Close >= Tokens.size() || Close <= Open)
         continue;
-      ranges.push_back({open + 1, close});
+      Ranges.push_back({Open + 1, Close});
     }
-    llvm::DenseSet<uint32_t> reported;
-    for (const auto &range : ranges) {
-      for (uint32_t i = range.first; i < range.second; ++i) {
-        if (!keyword(i, "meta") || !keyword(i + 1, "if") ||
-            !reported.insert(i).second)
+    llvm::DenseSet<uint32_t> Reported;
+    for (const auto &Range : Ranges) {
+      for (uint32_t I = Range.first; I < Range.second; ++I) {
+        if (!keyword(I, "meta") || !keyword(I + 1, "if") ||
+            !Reported.insert(I).second)
           continue;
         Diagnostics.report(
             DiagnosticID::err_unsupported_construct,
-            Tokens.getLocation(TokenIndex(i)),
+            Tokens.getLocation(TokenIndex(I)),
             {"meta if is not allowed inside meta code; use LLVM branches"});
       }
     }
   }
 
-  bool at(uint32_t index, TokenKind kind) const {
-    return index < Tokens.size() &&
-           Tokens.getToken(TokenIndex(index)).Kind == kind;
+  bool at(uint32_t Index, TokenKind Kind) const {
+    return Index < Tokens.size() &&
+           Tokens.getToken(TokenIndex(Index)).Kind == Kind;
   }
-  bool keyword(uint32_t index, llvm::StringRef text) const {
-    return at(index, TokenKind::Identifier) &&
-           Tokens.getSpelling(TokenIndex(index)) == text;
+  bool keyword(uint32_t Index, llvm::StringRef Text) const {
+    return at(Index, TokenKind::Identifier) &&
+           Tokens.getSpelling(TokenIndex(Index)) == Text;
   }
-  uint32_t findMatching(uint32_t open, TokenKind openKind,
-                        TokenKind closeKind) const {
-    unsigned depth = 0;
-    for (uint32_t i = open; i < Tokens.size(); ++i) {
-      if (at(i, openKind))
-        ++depth;
-      else if (at(i, closeKind)) {
-        if (--depth == 0)
-          return i;
+  uint32_t findMatching(uint32_t Open, TokenKind OpenKind,
+                        TokenKind CloseKind) const {
+    unsigned Depth = 0;
+    for (uint32_t I = Open; I < Tokens.size(); ++I) {
+      if (at(I, OpenKind))
+        ++Depth;
+      else if (at(I, CloseKind)) {
+        if (--Depth == 0)
+          return I;
       }
     }
     return static_cast<uint32_t>(Tokens.size() - 1);
   }
 
-  std::string conditionText(uint32_t begin, uint32_t end) const {
-    std::string result;
-    for (uint32_t i = begin; i < end; ++i) {
-      if (!result.empty())
-        result += ' ';
-      result += Tokens.getSpelling(TokenIndex(i)).str();
+  std::string conditionText(uint32_t Begin, uint32_t End) const {
+    std::string Result;
+    for (uint32_t I = Begin; I < End; ++I) {
+      if (!Result.empty())
+        Result += ' ';
+      Result += Tokens.getSpelling(TokenIndex(I)).str();
     }
-    return result;
+    return Result;
   }
 
-  static bool isTypeSpelling(llvm::StringRef spelling) {
-    if (spelling == "str" || spelling == "ptr" || spelling == "void" ||
-        spelling == "float" || spelling == "double" || spelling == "half" ||
-        spelling == "bfloat" || spelling == "fp128" || spelling == "x86_fp80" ||
-        spelling == "ppc_fp128" || spelling == "type" || spelling == "symbol" ||
-        spelling == "value" || spelling == "code" || spelling == "list")
+  static bool isTypeSpelling(llvm::StringRef Spelling) {
+    if (Spelling == "str" || Spelling == "ptr" || Spelling == "void" ||
+        Spelling == "float" || Spelling == "double" || Spelling == "half" ||
+        Spelling == "bfloat" || Spelling == "fp128" || Spelling == "x86_fp80" ||
+        Spelling == "ppc_fp128" || Spelling == "type" || Spelling == "symbol" ||
+        Spelling == "value" || Spelling == "code" || Spelling == "list")
       return true;
-    if (!spelling.starts_with("i") || spelling.size() < 2)
+    if (!Spelling.starts_with("i") || Spelling.size() < 2)
       return false;
-    for (char c : spelling.drop_front())
-      if (!std::isdigit(static_cast<unsigned char>(c)))
+    for (char C : Spelling.drop_front())
+      if (!std::isdigit(static_cast<unsigned char>(C)))
         return false;
     return true;
   }
 
-  static std::string unquote(llvm::StringRef text) {
-    if (text.size() >= 2 && text.front() == '"' && text.back() == '"')
-      text = text.slice(1, text.size() - 1);
-    std::string result;
-    for (size_t i = 0; i != text.size(); ++i) {
-      if (text[i] != '\\' || i + 1 == text.size()) {
-        result.push_back(text[i]);
+  static std::string unquote(llvm::StringRef Text) {
+    if (Text.size() >= 2 && Text.front() == '"' && Text.back() == '"')
+      Text = Text.slice(1, Text.size() - 1);
+    std::string Result;
+    for (size_t I = 0; I != Text.size(); ++I) {
+      if (Text[I] != '\\' || I + 1 == Text.size()) {
+        Result.push_back(Text[I]);
         continue;
       }
-      char escaped = text[++i];
-      switch (escaped) {
+      char Escaped = Text[++I];
+      switch (Escaped) {
       case 'n':
-        result.push_back('\n');
+        Result.push_back('\n');
         break;
       case 't':
-        result.push_back('\t');
+        Result.push_back('\t');
         break;
       case 'r':
-        result.push_back('\r');
+        Result.push_back('\r');
         break;
       case '0':
-        result.push_back('\0');
+        Result.push_back('\0');
         break;
       default:
-        result.push_back(escaped);
+        Result.push_back(Escaped);
         break;
       }
     }
-    return result;
+    return Result;
   }
 
   static llvm::Error reportedError() {
@@ -209,347 +209,348 @@ private:
                                    "pllvm-config-reported");
   }
 
-  llvm::Expected<meta::Value> evaluateValue(uint32_t begin, uint32_t end,
-                                            uint32_t useIndex);
+  llvm::Expected<meta::Value> evaluateValue(uint32_t Begin, uint32_t End,
+                                            uint32_t UseIndex);
   llvm::Expected<meta::Value>
-  callConfigFunction(llvm::StringRef callee,
-                     llvm::ArrayRef<meta::Value> arguments, TokenIndex location,
-                     uint32_t useIndex, unsigned depth);
+  callConfigFunction(llvm::StringRef Callee,
+                     llvm::ArrayRef<meta::Value> Arguments, TokenIndex Location,
+                     uint32_t UseIndex, unsigned Depth);
   llvm::Expected<meta::Value>
-  evaluateBuiltin(llvm::StringRef name, llvm::ArrayRef<meta::Value> arguments,
-                  SourceLocation location);
-  bool configFunctionImpure(const ConfigFunction &definition) const;
+  evaluateBuiltin(llvm::StringRef Name, llvm::ArrayRef<meta::Value> Arguments,
+                  SourceLocation Location);
+  bool configFunctionImpure(const ConfigFunction &Definition) const;
 
-  bool evaluate(uint32_t begin, uint32_t end, uint32_t useIndex) {
-    bool negate = false;
-    if (begin < end && at(begin, TokenKind::Exclaim)) {
-      negate = true;
-      ++begin;
+  bool evaluate(uint32_t Begin, uint32_t End, uint32_t UseIndex) {
+    bool Negate = false;
+    if (Begin < End && at(Begin, TokenKind::Exclaim)) {
+      Negate = true;
+      ++Begin;
     }
-    if (begin < end && at(begin, TokenKind::GlobalName)) {
-      auto value = evaluateValue(begin, end, useIndex);
-      if (!value) {
-        std::string message = llvm::toString(value.takeError());
-        if (message.find("pllvm-config-reported") != std::string::npos)
-          return negate;
+    if (Begin < End && at(Begin, TokenKind::GlobalName)) {
+      auto Value = evaluateValue(Begin, End, UseIndex);
+      if (!Value) {
+        std::string Message = llvm::toString(Value.takeError());
+        if (Message.find("pllvm-config-reported") != std::string::npos)
+          return Negate;
         Diagnostics.report(DiagnosticID::err_meta_type,
-                           Tokens.getLocation(TokenIndex(begin)), {message});
-        return negate;
+                           Tokens.getLocation(TokenIndex(Begin)), {Message});
+        return Negate;
       }
-      if (value->Kind != meta::ValueKind::Integer) {
+      if (Value->Kind != meta::ValueKind::Integer) {
         Diagnostics.report(DiagnosticID::err_meta_type,
-                           Tokens.getLocation(TokenIndex(begin)),
+                           Tokens.getLocation(TokenIndex(Begin)),
                            {"config condition must evaluate to an integer"});
-        return negate;
+        return Negate;
       }
-      bool result = value->Integer.getBoolValue();
-      return negate ? !result : result;
+      bool Result = Value->Integer.getBoolValue();
+      return Negate ? !Result : Result;
     }
-    bool result = ConfigRef.evaluate(conditionText(begin, end));
-    return negate ? !result : result;
+    bool Result = ConfigRef.evaluate(conditionText(Begin, End));
+    return Negate ? !Result : Result;
   }
 
-  uint32_t endOfLine(uint32_t start, uint32_t end) const {
-    uint32_t line = Tokens.getLine(TokenIndex(start));
-    uint32_t i = start;
-    while (i < end && Tokens.getLine(TokenIndex(i)) == line)
-      ++i;
-    return i;
+  uint32_t endOfLine(uint32_t Start, uint32_t End) const {
+    uint32_t Line = Tokens.getLine(TokenIndex(Start));
+    uint32_t I = Start;
+    while (I < End && Tokens.getLine(TokenIndex(I)) == Line)
+      ++I;
+    return I;
   }
 
-  bool cfgAttribute(uint32_t hash, uint32_t close, bool &hasCfg) const {
-    for (uint32_t j = hash + 1; j < close; ++j) {
-      if (!keyword(j, "cfg"))
+  bool cfgAttribute(uint32_t Hash, uint32_t Close, bool &HasCfg) const {
+    for (uint32_t J = Hash + 1; J < Close; ++J) {
+      if (!keyword(J, "cfg"))
         continue;
-      hasCfg = true;
-      uint32_t open = j + 1;
-      if (open >= close || !at(open, TokenKind::LParen))
+      HasCfg = true;
+      uint32_t Open = J + 1;
+      if (Open >= Close || !at(Open, TokenKind::LParen))
         continue;
-      unsigned depth = 1;
-      std::string predicate;
-      for (uint32_t k = open + 1; k < close; ++k) {
-        const Token &token = Tokens.getToken(TokenIndex(k));
-        if (token.Kind == TokenKind::LParen)
-          ++depth;
-        else if (token.Kind == TokenKind::RParen) {
-          if (--depth == 0)
+      unsigned Depth = 1;
+      std::string Predicate;
+      for (uint32_t K = Open + 1; K < Close; ++K) {
+        const Token &Token = Tokens.getToken(TokenIndex(K));
+        if (Token.Kind == TokenKind::LParen)
+          ++Depth;
+        else if (Token.Kind == TokenKind::RParen) {
+          if (--Depth == 0)
             break;
-        } else if (!predicate.empty()) {
-          predicate += ' ';
+        } else if (!Predicate.empty()) {
+          Predicate += ' ';
         }
-        if (token.Kind != TokenKind::LParen && token.Kind != TokenKind::RParen)
-          predicate += Tokens.getSpelling(TokenIndex(k)).str();
+        if (Token.Kind != TokenKind::LParen && Token.Kind != TokenKind::RParen)
+          Predicate += Tokens.getSpelling(TokenIndex(K)).str();
       }
-      if (!ConfigRef.evaluate(predicate))
+      if (!ConfigRef.evaluate(Predicate))
         return false;
     }
     return true;
   }
 
-  uint32_t skipConstruct(uint32_t start, uint32_t end) const {
-    if (start >= end)
-      return start;
-    if (keyword(start, "import") || keyword(start, "importC") ||
-        keyword(start, "declare") || keyword(start, "global") ||
-        keyword(start, "constant") || keyword(start, "alias") ||
-        keyword(start, "ifunc"))
-      return endOfLine(start, end);
-    uint32_t line = Tokens.getLine(TokenIndex(start));
-    unsigned parens = 0;
-    unsigned brackets = 0;
-    for (uint32_t i = start; i < end; ++i) {
-      TokenKind kind = Tokens.getToken(TokenIndex(i)).Kind;
-      if (i != start && parens == 0 && brackets == 0 &&
-          Tokens.getLine(TokenIndex(i)) > line)
-        return i;
-      if (kind == TokenKind::LParen)
-        ++parens;
-      else if (kind == TokenKind::RParen) {
-        if (parens != 0)
-          --parens;
-      } else if (kind == TokenKind::LBracket)
-        ++brackets;
-      else if (kind == TokenKind::RBracket) {
-        if (brackets != 0)
-          --brackets;
-      } else if (kind == TokenKind::LBrace && parens == 0 && brackets == 0) {
-        uint32_t close = findMatching(i, TokenKind::LBrace, TokenKind::RBrace);
-        return close + 1;
+  uint32_t skipConstruct(uint32_t Start, uint32_t End) const {
+    if (Start >= End)
+      return Start;
+    if (keyword(Start, "import") || keyword(Start, "importC") ||
+        keyword(Start, "declare") || keyword(Start, "global") ||
+        keyword(Start, "constant") || keyword(Start, "alias") ||
+        keyword(Start, "ifunc"))
+      return endOfLine(Start, End);
+    uint32_t Line = Tokens.getLine(TokenIndex(Start));
+    unsigned Parens = 0;
+    unsigned Brackets = 0;
+    for (uint32_t I = Start; I < End; ++I) {
+      TokenKind Kind = Tokens.getToken(TokenIndex(I)).Kind;
+      if (I != Start && Parens == 0 && Brackets == 0 &&
+          Tokens.getLine(TokenIndex(I)) > Line)
+        return I;
+      if (Kind == TokenKind::LParen)
+        ++Parens;
+      else if (Kind == TokenKind::RParen) {
+        if (Parens != 0)
+          --Parens;
+      } else if (Kind == TokenKind::LBracket)
+        ++Brackets;
+      else if (Kind == TokenKind::RBracket) {
+        if (Brackets != 0)
+          --Brackets;
+      } else if (Kind == TokenKind::LBrace && Parens == 0 && Brackets == 0) {
+        uint32_t Close = findMatching(I, TokenKind::LBrace, TokenKind::RBrace);
+        return Close + 1;
       }
     }
-    return end;
+    return End;
   }
 
-  void validateBranch(uint32_t begin, uint32_t end, bool functionBody) {
-    if (begin >= end)
+  void validateBranch(uint32_t Begin, uint32_t End, bool FunctionBody) {
+    if (Begin >= End)
       return;
-    llvm::SmallVector<Token, 0> tokens;
-    auto addSynthetic = [&](llvm::StringRef text, TokenKind kind,
-                            llvm::DenseMap<uint32_t, std::string> &spellings,
-                            uint32_t offset, uint32_t line) {
-      uint32_t index = static_cast<uint32_t>(tokens.size());
-      tokens.push_back(Token{kind, offset, static_cast<uint32_t>(text.size())});
-      spellings[index] = text.str();
-      (void)line;
+    llvm::SmallVector<Token, 0> SyntheticTokens;
+    auto AddSynthetic = [&](llvm::StringRef Text, TokenKind Kind,
+                            llvm::DenseMap<uint32_t, std::string> &Spellings,
+                            uint32_t Offset, uint32_t Line) {
+      uint32_t Index = static_cast<uint32_t>(SyntheticTokens.size());
+      SyntheticTokens.push_back(
+          Token{Kind, Offset, static_cast<uint32_t>(Text.size())});
+      Spellings[Index] = Text.str();
+      (void)Line;
     };
-    llvm::DenseMap<uint32_t, std::string> spellings;
-    llvm::DenseMap<uint32_t, uint32_t> lines;
-    uint32_t offset = Tokens.getToken(TokenIndex(begin)).Offset;
-    uint32_t line = Tokens.getLine(TokenIndex(begin));
-    if (functionBody) {
-      addSynthetic("define", TokenKind::Identifier, spellings, offset, line);
-      addSynthetic("void", TokenKind::Identifier, spellings, offset, line);
-      addSynthetic("@__pllvm_validate_condition", TokenKind::GlobalName,
-                   spellings, offset, line);
-      addSynthetic("(", TokenKind::LParen, spellings, offset, line);
-      addSynthetic(")", TokenKind::RParen, spellings, offset, line);
-      addSynthetic("{", TokenKind::LBrace, spellings, offset, line);
-      addSynthetic("entry", TokenKind::Identifier, spellings, offset, line);
-      addSynthetic(":", TokenKind::Colon, spellings, offset, line);
+    llvm::DenseMap<uint32_t, std::string> Spellings;
+    llvm::DenseMap<uint32_t, uint32_t> Lines;
+    uint32_t Offset = Tokens.getToken(TokenIndex(Begin)).Offset;
+    uint32_t Line = Tokens.getLine(TokenIndex(Begin));
+    if (FunctionBody) {
+      AddSynthetic("define", TokenKind::Identifier, Spellings, Offset, Line);
+      AddSynthetic("void", TokenKind::Identifier, Spellings, Offset, Line);
+      AddSynthetic("@__pllvm_validate_condition", TokenKind::GlobalName,
+                   Spellings, Offset, Line);
+      AddSynthetic("(", TokenKind::LParen, Spellings, Offset, Line);
+      AddSynthetic(")", TokenKind::RParen, Spellings, Offset, Line);
+      AddSynthetic("{", TokenKind::LBrace, Spellings, Offset, Line);
+      AddSynthetic("entry", TokenKind::Identifier, Spellings, Offset, Line);
+      AddSynthetic(":", TokenKind::Colon, Spellings, Offset, Line);
     }
-    uint32_t base = static_cast<uint32_t>(tokens.size());
-    for (uint32_t i = begin; i < end; ++i) {
-      tokens.push_back(Tokens.getToken(TokenIndex(i)));
-      lines[base + i - begin] = Tokens.getLine(TokenIndex(i));
+    uint32_t Base = static_cast<uint32_t>(SyntheticTokens.size());
+    for (uint32_t I = Begin; I < End; ++I) {
+      SyntheticTokens.push_back(Tokens.getToken(TokenIndex(I)));
+      Lines[Base + I - Begin] = Tokens.getLine(TokenIndex(I));
     }
-    if (functionBody) {
-      addSynthetic("}", TokenKind::RBrace, spellings, offset, line);
+    if (FunctionBody) {
+      AddSynthetic("}", TokenKind::RBrace, Spellings, Offset, Line);
     }
-    uint32_t eof = static_cast<uint32_t>(
+    uint32_t Eof = static_cast<uint32_t>(
         Tokens.getSourceManager().getBuffer(Tokens.getFileID()).size());
-    tokens.push_back(Token{TokenKind::Eof, eof, 0});
-    TokenizedBuffer buffer(
+    SyntheticTokens.push_back(Token{TokenKind::Eof, Eof, 0});
+    TokenizedBuffer Buffer(
         const_cast<SourceManager &>(Tokens.getSourceManager()),
-        Tokens.getFileID(), std::move(tokens), std::move(spellings),
-        std::move(lines));
+        Tokens.getFileID(), std::move(SyntheticTokens), std::move(Spellings),
+        std::move(Lines));
     (void)Parser::parseTokens(
         const_cast<SourceManager &>(Tokens.getSourceManager()),
-        std::move(buffer), Diagnostics);
+        std::move(Buffer), Diagnostics);
   }
 
-  void filter(uint32_t begin, uint32_t end,
-              llvm::SmallVectorImpl<Token> &output) {
-    uint32_t i = begin;
-    while (i < end) {
-      if (at(i, TokenKind::Hash) && at(i + 1, TokenKind::LBracket)) {
-        uint32_t runStart = i;
-        uint32_t next = i;
-        bool enabled = true;
-        bool hasCfg = false;
-        while (next + 1 < end && at(next, TokenKind::Hash) &&
-               at(next + 1, TokenKind::LBracket)) {
-          uint32_t close =
-              findMatching(next + 1, TokenKind::LBracket, TokenKind::RBracket);
-          if (!cfgAttribute(next, close, hasCfg))
-            enabled = false;
-          next = close + 1;
+  void filter(uint32_t Begin, uint32_t End,
+              llvm::SmallVectorImpl<Token> &Output) {
+    uint32_t I = Begin;
+    while (I < End) {
+      if (at(I, TokenKind::Hash) && at(I + 1, TokenKind::LBracket)) {
+        uint32_t RunStart = I;
+        uint32_t Next = I;
+        bool Enabled = true;
+        bool HasCfg = false;
+        while (Next + 1 < End && at(Next, TokenKind::Hash) &&
+               at(Next + 1, TokenKind::LBracket)) {
+          uint32_t Close =
+              findMatching(Next + 1, TokenKind::LBracket, TokenKind::RBracket);
+          if (!cfgAttribute(Next, Close, HasCfg))
+            Enabled = false;
+          Next = Close + 1;
         }
-        if (hasCfg) {
-          if (next < end && at(next, TokenKind::LBrace)) {
-            uint32_t groupClose =
-                findMatching(next, TokenKind::LBrace, TokenKind::RBrace);
-            if (enabled)
-              filter(next + 1, groupClose, output);
+        if (HasCfg) {
+          if (Next < End && at(Next, TokenKind::LBrace)) {
+            uint32_t GroupClose =
+                findMatching(Next, TokenKind::LBrace, TokenKind::RBrace);
+            if (Enabled)
+              filter(Next + 1, GroupClose, Output);
             else
-              validateBranch(next + 1, groupClose, FunctionBody);
-            i = groupClose + 1;
+              validateBranch(Next + 1, GroupClose, FunctionBody);
+            I = GroupClose + 1;
             continue;
           }
-          if (!enabled) {
-            uint32_t constructEnd = skipConstruct(next, end);
-            validateBranch(next, constructEnd, FunctionBody);
-            i = constructEnd;
+          if (!Enabled) {
+            uint32_t ConstructEnd = skipConstruct(Next, End);
+            validateBranch(Next, ConstructEnd, FunctionBody);
+            I = ConstructEnd;
             continue;
           }
-          for (uint32_t k = runStart; k < next; ++k)
-            output.push_back(Tokens.getToken(TokenIndex(k)));
-          i = next;
+          for (uint32_t K = RunStart; K < Next; ++K)
+            Output.push_back(Tokens.getToken(TokenIndex(K)));
+          I = Next;
           continue;
         }
       }
-      if (keyword(i, "meta") && keyword(i + 1, "if")) {
-        uint32_t conditionBegin = i + 2;
-        uint32_t open = conditionBegin;
-        while (open < end && !at(open, TokenKind::LBrace))
-          ++open;
-        if (open >= end) {
+      if (keyword(I, "meta") && keyword(I + 1, "if")) {
+        uint32_t ConditionBegin = I + 2;
+        uint32_t Open = ConditionBegin;
+        while (Open < End && !at(Open, TokenKind::LBrace))
+          ++Open;
+        if (Open >= End) {
           Diagnostics.report(DiagnosticID::err_expected_token,
-                             Tokens.getLocation(TokenIndex(i)),
+                             Tokens.getLocation(TokenIndex(I)),
                              {"{", "end of file"});
           return;
         }
-        uint32_t close =
-            findMatching(open, TokenKind::LBrace, TokenKind::RBrace);
-        bool takeThen = evaluate(conditionBegin, open, i);
-        uint32_t elseStart = close + 1;
-        bool hasElse = keyword(elseStart, "else");
-        uint32_t elseClose = elseStart;
-        if (hasElse) {
-          while (elseClose < end && !at(elseClose, TokenKind::LBrace))
-            ++elseClose;
-          if (elseClose < end)
-            elseClose =
-                findMatching(elseClose, TokenKind::LBrace, TokenKind::RBrace);
+        uint32_t Close =
+            findMatching(Open, TokenKind::LBrace, TokenKind::RBrace);
+        bool TakeThen = evaluate(ConditionBegin, Open, I);
+        uint32_t ElseStart = Close + 1;
+        bool HasElse = keyword(ElseStart, "else");
+        uint32_t ElseClose = ElseStart;
+        if (HasElse) {
+          while (ElseClose < End && !at(ElseClose, TokenKind::LBrace))
+            ++ElseClose;
+          if (ElseClose < End)
+            ElseClose =
+                findMatching(ElseClose, TokenKind::LBrace, TokenKind::RBrace);
         }
-        if (takeThen) {
-          if (hasElse)
-            validateBranch(elseStart + 2, elseClose, FunctionBody);
-          filter(open + 1, close, output);
+        if (TakeThen) {
+          if (HasElse)
+            validateBranch(ElseStart + 2, ElseClose, FunctionBody);
+          filter(Open + 1, Close, Output);
         } else {
-          validateBranch(open + 1, close, FunctionBody);
-          if (hasElse)
-            filter(elseStart + 2, elseClose, output);
+          validateBranch(Open + 1, Close, FunctionBody);
+          if (HasElse)
+            filter(ElseStart + 2, ElseClose, Output);
         }
-        i = hasElse ? elseClose + 1 : close + 1;
+        I = HasElse ? ElseClose + 1 : Close + 1;
         continue;
       }
-      if (keyword(i, "define"))
+      if (keyword(I, "define"))
         PendingFunction = true;
-      if (at(i, TokenKind::LBrace)) {
+      if (at(I, TokenKind::LBrace)) {
         ++BraceDepth;
         if (PendingFunction) {
           FunctionBody = true;
           FunctionDepth = BraceDepth;
           PendingFunction = false;
         }
-      } else if (at(i, TokenKind::RBrace)) {
+      } else if (at(I, TokenKind::RBrace)) {
         if (FunctionBody && BraceDepth == FunctionDepth)
           FunctionBody = false;
         if (BraceDepth != 0)
           --BraceDepth;
       }
-      output.push_back(Tokens.getToken(TokenIndex(i)));
-      ++i;
+      Output.push_back(Tokens.getToken(TokenIndex(I)));
+      ++I;
     }
   }
 
-  bool hasCfgAttributeBefore(uint32_t index) const {
-    uint32_t i = index;
-    while (i > 0 && at(i - 1, TokenKind::RBracket)) {
-      uint32_t close = i - 1;
-      uint32_t open = close;
-      unsigned depth = 0;
-      while (open > 0) {
-        --open;
-        if (at(open, TokenKind::RBracket))
-          ++depth;
-        else if (at(open, TokenKind::LBracket)) {
-          if (depth == 0)
+  bool hasCfgAttributeBefore(uint32_t Index) const {
+    uint32_t I = Index;
+    while (I > 0 && at(I - 1, TokenKind::RBracket)) {
+      uint32_t Close = I - 1;
+      uint32_t Open = Close;
+      unsigned Depth = 0;
+      while (Open > 0) {
+        --Open;
+        if (at(Open, TokenKind::RBracket))
+          ++Depth;
+        else if (at(Open, TokenKind::LBracket)) {
+          if (Depth == 0)
             break;
-          --depth;
+          --Depth;
         }
       }
-      if (!at(open, TokenKind::LBracket))
+      if (!at(Open, TokenKind::LBracket))
         return false;
-      for (uint32_t j = open + 1; j < close; ++j)
-        if (keyword(j, "cfg"))
+      for (uint32_t J = Open + 1; J < Close; ++J)
+        if (keyword(J, "cfg"))
           return true;
-      i = open;
-      if (i > 0 && at(i - 1, TokenKind::Hash))
-        --i;
+      I = Open;
+      if (I > 0 && at(I - 1, TokenKind::Hash))
+        --I;
     }
     return false;
   }
 
   void collectConfigFunctions() {
-    unsigned braceDepth = 0;
-    for (uint32_t i = 0; i + 2 < Tokens.size(); ++i) {
-      if (at(i, TokenKind::LBrace)) {
-        ++braceDepth;
+    unsigned BraceDepth = 0;
+    for (uint32_t I = 0; I + 2 < Tokens.size(); ++I) {
+      if (at(I, TokenKind::LBrace)) {
+        ++BraceDepth;
         continue;
       }
-      if (at(i, TokenKind::RBrace)) {
-        if (braceDepth)
-          --braceDepth;
+      if (at(I, TokenKind::RBrace)) {
+        if (BraceDepth)
+          --BraceDepth;
         continue;
       }
-      if (braceDepth != 0 || !keyword(i, "meta") || !keyword(i + 1, "define"))
+      if (BraceDepth != 0 || !keyword(I, "meta") || !keyword(I + 1, "define"))
         continue;
-      if (hasCfgAttributeBefore(i))
+      if (hasCfgAttributeBefore(I))
         continue;
-      uint32_t nameIndex = i + 2;
-      bool returnsBool = false;
-      while (nameIndex < Tokens.size() &&
-             !at(nameIndex, TokenKind::GlobalName)) {
-        if (at(nameIndex, TokenKind::LBrace))
+      uint32_t NameIndex = I + 2;
+      bool ReturnsBool = false;
+      while (NameIndex < Tokens.size() &&
+             !at(NameIndex, TokenKind::GlobalName)) {
+        if (at(NameIndex, TokenKind::LBrace))
           break;
-        if (keyword(nameIndex, "i1"))
-          returnsBool = true;
-        ++nameIndex;
+        if (keyword(NameIndex, "i1"))
+          ReturnsBool = true;
+        ++NameIndex;
       }
-      if (nameIndex >= Tokens.size() || !at(nameIndex, TokenKind::GlobalName))
+      if (NameIndex >= Tokens.size() || !at(NameIndex, TokenKind::GlobalName))
         continue;
-      std::string name = Tokens.getSpelling(TokenIndex(nameIndex)).str();
-      name = name.substr(1);
-      uint32_t openParen = nameIndex;
-      while (openParen < Tokens.size() && !at(openParen, TokenKind::LParen)) {
-        if (at(openParen, TokenKind::LBrace))
+      std::string Name = Tokens.getSpelling(TokenIndex(NameIndex)).str();
+      Name = Name.substr(1);
+      uint32_t OpenParen = NameIndex;
+      while (OpenParen < Tokens.size() && !at(OpenParen, TokenKind::LParen)) {
+        if (at(OpenParen, TokenKind::LBrace))
           break;
-        ++openParen;
+        ++OpenParen;
       }
-      if (openParen >= Tokens.size() || !at(openParen, TokenKind::LParen))
+      if (OpenParen >= Tokens.size() || !at(OpenParen, TokenKind::LParen))
         continue;
-      uint32_t closeParen =
-          findMatching(openParen, TokenKind::LParen, TokenKind::RParen);
-      uint32_t openBrace = closeParen + 1;
-      while (openBrace < Tokens.size() && !at(openBrace, TokenKind::LBrace)) {
-        if (at(openBrace, TokenKind::Semicolon))
+      uint32_t CloseParen =
+          findMatching(OpenParen, TokenKind::LParen, TokenKind::RParen);
+      uint32_t OpenBrace = CloseParen + 1;
+      while (OpenBrace < Tokens.size() && !at(OpenBrace, TokenKind::LBrace)) {
+        if (at(OpenBrace, TokenKind::Semicolon))
           break;
-        ++openBrace;
+        ++OpenBrace;
       }
-      if (openBrace >= Tokens.size() || !at(openBrace, TokenKind::LBrace))
+      if (OpenBrace >= Tokens.size() || !at(OpenBrace, TokenKind::LBrace))
         continue;
-      uint32_t closeBrace =
-          findMatching(openBrace, TokenKind::LBrace, TokenKind::RBrace);
-      ConfigFunction function;
-      function.Name = name;
-      function.ParamsBegin = TokenIndex(openParen + 1);
-      function.ParamsEnd = TokenIndex(closeParen - 1);
-      function.BodyOpen = TokenIndex(openBrace);
-      function.BodyClose = TokenIndex(closeBrace);
-      function.DefinitionIndex = i;
-      function.ReturnsBool = returnsBool;
-      ConfigFunctions[name] = std::move(function);
+      uint32_t CloseBrace =
+          findMatching(OpenBrace, TokenKind::LBrace, TokenKind::RBrace);
+      ConfigFunction Function;
+      Function.Name = Name;
+      Function.ParamsBegin = TokenIndex(OpenParen + 1);
+      Function.ParamsEnd = TokenIndex(CloseParen - 1);
+      Function.BodyOpen = TokenIndex(OpenBrace);
+      Function.BodyClose = TokenIndex(CloseBrace);
+      Function.DefinitionIndex = I;
+      Function.ReturnsBool = ReturnsBool;
+      ConfigFunctions[Name] = std::move(Function);
     }
   }
 
@@ -563,284 +564,284 @@ private:
   unsigned FunctionDepth = 0;
 };
 
-llvm::Expected<meta::Value> Pruner::evaluateValue(uint32_t begin, uint32_t end,
-                                                  uint32_t useIndex) {
-  while (begin < end && at(begin, TokenKind::Identifier) &&
-         isTypeSpelling(Tokens.getSpelling(TokenIndex(begin))))
-    ++begin;
-  if (begin >= end)
+} // namespace
+
+llvm::Expected<meta::Value> Pruner::evaluateValue(uint32_t Begin, uint32_t End,
+                                                  uint32_t UseIndex) {
+  while (Begin < End && at(Begin, TokenKind::Identifier) &&
+         isTypeSpelling(Tokens.getSpelling(TokenIndex(Begin))))
+    ++Begin;
+  if (Begin >= End)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "expected a configuration value");
-  if (at(begin, TokenKind::GlobalName)) {
-    std::string callee = Tokens.getSpelling(TokenIndex(begin)).str();
-    uint32_t index = begin + 1;
-    llvm::SmallVector<meta::Value, 4> arguments;
-    if (index < end && at(index, TokenKind::LParen)) {
-      ++index;
-      while (index < end && !at(index, TokenKind::RParen)) {
-        uint32_t argumentBegin = index;
-        unsigned depth = 0;
-        while (index < end) {
-          if (at(index, TokenKind::LParen)) {
-            ++depth;
-            ++index;
-          } else if (at(index, TokenKind::RParen)) {
-            if (depth == 0)
+  if (at(Begin, TokenKind::GlobalName)) {
+    std::string Callee = Tokens.getSpelling(TokenIndex(Begin)).str();
+    uint32_t Index = Begin + 1;
+    llvm::SmallVector<meta::Value, 4> Arguments;
+    if (Index < End && at(Index, TokenKind::LParen)) {
+      ++Index;
+      while (Index < End && !at(Index, TokenKind::RParen)) {
+        uint32_t ArgumentBegin = Index;
+        unsigned Depth = 0;
+        while (Index < End) {
+          if (at(Index, TokenKind::LParen)) {
+            ++Depth;
+            ++Index;
+          } else if (at(Index, TokenKind::RParen)) {
+            if (Depth == 0)
               break;
-            --depth;
-            ++index;
-          } else if (depth == 0 && at(index, TokenKind::Comma)) {
+            --Depth;
+            ++Index;
+          } else if (Depth == 0 && at(Index, TokenKind::Comma)) {
             break;
           } else {
-            ++index;
+            ++Index;
           }
         }
-        auto argument = evaluateValue(argumentBegin, index, useIndex);
-        if (!argument)
-          return argument;
-        arguments.push_back(std::move(*argument));
-        if (index < end && at(index, TokenKind::Comma))
-          ++index;
+        auto Argument = evaluateValue(ArgumentBegin, Index, UseIndex);
+        if (!Argument)
+          return Argument;
+        Arguments.push_back(std::move(*Argument));
+        if (Index < End && at(Index, TokenKind::Comma))
+          ++Index;
       }
     }
-    return callConfigFunction(callee, arguments, TokenIndex(begin), useIndex,
+    return callConfigFunction(Callee, Arguments, TokenIndex(Begin), UseIndex,
                               0);
   }
-  bool negative = false;
-  if (at(begin, TokenKind::Minus) || at(begin, TokenKind::Plus)) {
-    negative = at(begin, TokenKind::Minus);
-    ++begin;
+  bool Negative = false;
+  if (at(Begin, TokenKind::Minus) || at(Begin, TokenKind::Plus)) {
+    Negative = at(Begin, TokenKind::Minus);
+    ++Begin;
   }
-  if (begin < end && at(begin, TokenKind::Integer)) {
-    uint64_t value = 0;
-    if (Tokens.getSpelling(TokenIndex(begin)).getAsInteger(10, value))
+  if (Begin < End && at(Begin, TokenKind::Integer)) {
+    uint64_t Value = 0;
+    if (Tokens.getSpelling(TokenIndex(Begin)).getAsInteger(10, Value))
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "invalid integer in config condition");
-    llvm::APInt integer(64, value);
-    if (negative)
-      integer = -integer;
-    return meta::Value::integer(integer);
+    llvm::APInt Integer(64, Value);
+    if (Negative)
+      Integer = -Integer;
+    return meta::Value::integer(Integer);
   }
-  if (begin < end &&
-      (at(begin, TokenKind::String) || at(begin, TokenKind::CString)))
+  if (Begin < End &&
+      (at(Begin, TokenKind::String) || at(Begin, TokenKind::CString)))
     return meta::Value::text(meta::ValueKind::String,
-                             unquote(Tokens.getSpelling(TokenIndex(begin))));
-  if (keyword(begin, "true"))
+                             unquote(Tokens.getSpelling(TokenIndex(Begin))));
+  if (keyword(Begin, "true"))
     return meta::Value::integer(llvm::APInt(1, 1));
-  if (keyword(begin, "false"))
+  if (keyword(Begin, "false"))
     return meta::Value::integer(llvm::APInt(1, 0));
   return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                  "unsupported configuration value");
 }
 
 llvm::Expected<meta::Value> Pruner::callConfigFunction(
-    llvm::StringRef callee, llvm::ArrayRef<meta::Value> arguments,
-    TokenIndex location, uint32_t useIndex, unsigned depth) {
-  if (depth > 64)
+    llvm::StringRef Callee, llvm::ArrayRef<meta::Value> Arguments,
+    TokenIndex Location, uint32_t UseIndex, unsigned Depth) {
+  if (Depth > 64)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "recursive config function");
-  SourceLocation sourceLocation = Tokens.getLocation(location);
-  std::string name = callee.str();
-  if (llvm::StringRef(name).starts_with("@"))
-    name.erase(0, 1);
-  if (llvm::StringRef(name).starts_with("pllvm.")) {
-    if (name == "pllvm.cfg" || name == "pllvm.cfg_value" ||
-        name == "pllvm.llvm_version" || name == "pllvm.llvm_version_full" ||
-        name == "pllvm.llvm_version_at_least" ||
-        name == "pllvm.target_triple" || name == "pllvm.target_arch" ||
-        name == "pllvm.target_os" || name == "pllvm.target_env" ||
-        name == "pllvm.target_pointer_width" || name == "pllvm.target_cpu" ||
-        name == "pllvm.target_feature" || name == "pllvm.feature" ||
-        name == "pllvm.target_arch_is" || name == "pllvm.target_os_is" ||
-        name == "pllvm.target_env_is" || name == "pllvm.str_eq")
-      return evaluateBuiltin(name, arguments, sourceLocation);
-    Diagnostics.report(DiagnosticID::err_config_function_impure, sourceLocation,
-                       {name});
+  SourceLocation SourceLocation = Tokens.getLocation(Location);
+  std::string Name = Callee.str();
+  if (llvm::StringRef(Name).starts_with("@"))
+    Name.erase(0, 1);
+  if (llvm::StringRef(Name).starts_with("pllvm.")) {
+    if (Name == "pllvm.cfg" || Name == "pllvm.cfg_value" ||
+        Name == "pllvm.llvm_version" || Name == "pllvm.llvm_version_full" ||
+        Name == "pllvm.llvm_version_at_least" ||
+        Name == "pllvm.target_triple" || Name == "pllvm.target_arch" ||
+        Name == "pllvm.target_os" || Name == "pllvm.target_env" ||
+        Name == "pllvm.target_pointer_width" || Name == "pllvm.target_cpu" ||
+        Name == "pllvm.target_feature" || Name == "pllvm.feature" ||
+        Name == "pllvm.target_arch_is" || Name == "pllvm.target_os_is" ||
+        Name == "pllvm.target_env_is" || Name == "pllvm.str_eq")
+      return evaluateBuiltin(Name, Arguments, SourceLocation);
+    Diagnostics.report(DiagnosticID::err_config_function_impure, SourceLocation,
+                       {Name});
     return reportedError();
   }
-  auto it = ConfigFunctions.find(name);
-  if (it == ConfigFunctions.end()) {
-    Diagnostics.report(DiagnosticID::err_unknown_symbol, sourceLocation,
-                       {name});
+  auto It = ConfigFunctions.find(Name);
+  if (It == ConfigFunctions.end()) {
+    Diagnostics.report(DiagnosticID::err_unknown_symbol, SourceLocation,
+                       {Name});
     return reportedError();
   }
-  const ConfigFunction &definition = it->second;
-  if (!definition.ReturnsBool) {
-    Diagnostics.report(DiagnosticID::err_meta_type, sourceLocation,
-                       {"config function '@" + name + "' must return i1"});
+  const ConfigFunction &Definition = It->second;
+  if (!Definition.ReturnsBool) {
+    Diagnostics.report(DiagnosticID::err_meta_type, SourceLocation,
+                       {"config function '@" + Name + "' must return i1"});
     return reportedError();
   }
-  if (definition.DefinitionIndex >= useIndex) {
-    Diagnostics.report(DiagnosticID::err_config_function_order, sourceLocation,
-                       {name});
+  if (Definition.DefinitionIndex >= UseIndex) {
+    Diagnostics.report(DiagnosticID::err_config_function_order, SourceLocation,
+                       {Name});
     return reportedError();
   }
-  if (configFunctionImpure(definition)) {
-    Diagnostics.report(DiagnosticID::err_config_function_impure, sourceLocation,
-                       {name});
+  if (configFunctionImpure(Definition)) {
+    Diagnostics.report(DiagnosticID::err_config_function_impure, SourceLocation,
+                       {Name});
     return reportedError();
   }
-  meta::FunctionDefinition function;
-  function.Name = definition.Name;
-  function.Tokens = &Tokens;
-  function.ParamsBegin = definition.ParamsBegin;
-  function.ParamsEnd = definition.ParamsEnd;
-  function.BodyOpen = definition.BodyOpen;
-  function.BodyClose = definition.BodyClose;
-  function.ReturnKind = meta::ValueKind::Integer;
-  function.ReturnBits = 1;
-  ConfigRuntime runtime(*this, useIndex, depth + 1);
-  meta::Engine engine(runtime, Diagnostics);
-  return engine.execute(function, arguments);
+  meta::FunctionDefinition Function;
+  Function.Name = Definition.Name;
+  Function.Tokens = &Tokens;
+  Function.ParamsBegin = Definition.ParamsBegin;
+  Function.ParamsEnd = Definition.ParamsEnd;
+  Function.BodyOpen = Definition.BodyOpen;
+  Function.BodyClose = Definition.BodyClose;
+  Function.ReturnKind = meta::ValueKind::Integer;
+  Function.ReturnBits = 1;
+  ConfigRuntime Runtime(*this, UseIndex, Depth + 1);
+  meta::Engine Engine(Runtime, Diagnostics);
+  return Engine.execute(Function, Arguments);
 }
 
 llvm::Expected<meta::Value>
-Pruner::evaluateBuiltin(llvm::StringRef name,
-                        llvm::ArrayRef<meta::Value> arguments,
-                        SourceLocation location) {
-  auto stringArgument = [&](size_t index) -> std::optional<std::string> {
-    if (index >= arguments.size() ||
-        (arguments[index].Kind != meta::ValueKind::String &&
-         arguments[index].Kind != meta::ValueKind::Symbol))
+Pruner::evaluateBuiltin(llvm::StringRef Name,
+                        llvm::ArrayRef<meta::Value> Arguments,
+                        SourceLocation Location) {
+  auto StringArgument = [&](size_t Index) -> std::optional<std::string> {
+    if (Index >= Arguments.size() ||
+        (Arguments[Index].Kind != meta::ValueKind::String &&
+         Arguments[Index].Kind != meta::ValueKind::Symbol))
       return std::nullopt;
-    return unquote(arguments[index].Text);
+    return unquote(Arguments[Index].Text);
   };
-  auto integerArgument = [&](size_t index) -> std::optional<uint64_t> {
-    if (index >= arguments.size() ||
-        arguments[index].Kind != meta::ValueKind::Integer)
+  auto IntegerArgument = [&](size_t Index) -> std::optional<uint64_t> {
+    if (Index >= Arguments.size() ||
+        Arguments[Index].Kind != meta::ValueKind::Integer)
       return std::nullopt;
-    return arguments[index].Integer.getZExtValue();
+    return Arguments[Index].Integer.getZExtValue();
   };
-  auto invalid = [&](llvm::StringRef expected) {
+  auto Invalid = [&](llvm::StringRef Expected) {
     Diagnostics.report(
-        DiagnosticID::err_meta_type, location,
-        {"invalid arguments to '@" + name.str() + "': " + expected.str()});
+        DiagnosticID::err_meta_type, Location,
+        {"invalid arguments to '@" + Name.str() + "': " + Expected.str()});
     return reportedError();
   };
-  auto boolValue = [](bool value) {
-    return meta::Value::integer(llvm::APInt(1, value ? 1 : 0));
+  auto BoolValue = [](bool Value) {
+    return meta::Value::integer(llvm::APInt(1, Value ? 1 : 0));
   };
-  if (name == "pllvm.cfg") {
-    auto value = stringArgument(0);
-    if (!value)
-      return invalid("expected a string");
-    return boolValue(ConfigRef.has(*value));
+  if (Name == "pllvm.cfg") {
+    auto Value = StringArgument(0);
+    if (!Value)
+      return Invalid("expected a string");
+    return BoolValue(ConfigRef.has(*Value));
   }
-  if (name == "pllvm.cfg_value") {
-    auto value = stringArgument(0);
-    if (!value)
-      return invalid("expected a string");
-    auto configured = ConfigRef.get(*value);
+  if (Name == "pllvm.cfg_value") {
+    auto Value = StringArgument(0);
+    if (!Value)
+      return Invalid("expected a string");
+    auto Configured = ConfigRef.get(*Value);
     return meta::Value::text(meta::ValueKind::String,
-                             configured ? configured->str() : std::string());
+                             Configured ? Configured->str() : std::string());
   }
-  if (name == "pllvm.llvm_version")
+  if (Name == "pllvm.llvm_version")
     return meta::Value::integer(llvm::APInt(64, ConfigRef.getLLVMVersion()));
-  if (name == "pllvm.llvm_version_full")
+  if (Name == "pllvm.llvm_version_full")
     return meta::Value::text(meta::ValueKind::String,
                              ConfigRef.getLLVMVersionFull().str());
-  if (name == "pllvm.llvm_version_at_least") {
-    auto version = integerArgument(0);
-    if (!version)
-      return invalid("expected an integer");
-    return boolValue(ConfigRef.getLLVMVersion() >= *version);
+  if (Name == "pllvm.llvm_version_at_least") {
+    auto Version = IntegerArgument(0);
+    if (!Version)
+      return Invalid("expected an integer");
+    return BoolValue(ConfigRef.getLLVMVersion() >= *Version);
   }
-  if (name == "pllvm.target_triple")
+  if (Name == "pllvm.target_triple")
     return meta::Value::text(meta::ValueKind::String,
                              ConfigRef.getTargetTriple().str());
-  if (name == "pllvm.target_arch")
+  if (Name == "pllvm.target_arch")
     return meta::Value::text(meta::ValueKind::String,
                              ConfigRef.getArch().str());
-  if (name == "pllvm.target_os")
+  if (Name == "pllvm.target_os")
     return meta::Value::text(meta::ValueKind::String, ConfigRef.getOS().str());
-  if (name == "pllvm.target_env")
+  if (Name == "pllvm.target_env")
     return meta::Value::text(meta::ValueKind::String,
                              ConfigRef.getEnvironment().str());
-  if (name == "pllvm.target_pointer_width")
+  if (Name == "pllvm.target_pointer_width")
     return meta::Value::integer(llvm::APInt(64, ConfigRef.getPointerWidth()));
-  if (name == "pllvm.target_cpu")
+  if (Name == "pllvm.target_cpu")
     return meta::Value::text(meta::ValueKind::String,
                              ConfigRef.getTargetCPU().str());
-  if (name == "pllvm.target_feature") {
-    auto feature = stringArgument(0);
-    if (!feature)
-      return invalid("expected a string");
-    return boolValue(ConfigRef.hasTargetFeature(*feature));
+  if (Name == "pllvm.target_feature") {
+    auto Feature = StringArgument(0);
+    if (!Feature)
+      return Invalid("expected a string");
+    return BoolValue(ConfigRef.hasTargetFeature(*Feature));
   }
-  if (name == "pllvm.feature") {
-    auto feature = stringArgument(0);
-    if (!feature)
-      return invalid("expected a string");
-    return boolValue(ConfigRef.evaluate("feature(" + *feature + ")"));
+  if (Name == "pllvm.feature") {
+    auto Feature = StringArgument(0);
+    if (!Feature)
+      return Invalid("expected a string");
+    return BoolValue(ConfigRef.evaluate("feature(" + *Feature + ")"));
   }
-  if (name == "pllvm.target_arch_is") {
-    auto value = stringArgument(0);
-    if (!value)
-      return invalid("expected a string");
-    return boolValue(ConfigRef.getArch() == *value);
+  if (Name == "pllvm.target_arch_is") {
+    auto Value = StringArgument(0);
+    if (!Value)
+      return Invalid("expected a string");
+    return BoolValue(ConfigRef.getArch() == *Value);
   }
-  if (name == "pllvm.target_os_is") {
-    auto value = stringArgument(0);
-    if (!value)
-      return invalid("expected a string");
-    return boolValue(ConfigRef.getOS() == *value);
+  if (Name == "pllvm.target_os_is") {
+    auto Value = StringArgument(0);
+    if (!Value)
+      return Invalid("expected a string");
+    return BoolValue(ConfigRef.getOS() == *Value);
   }
-  if (name == "pllvm.target_env_is") {
-    auto value = stringArgument(0);
-    if (!value)
-      return invalid("expected a string");
-    return boolValue(ConfigRef.getEnvironment() == *value);
+  if (Name == "pllvm.target_env_is") {
+    auto Value = StringArgument(0);
+    if (!Value)
+      return Invalid("expected a string");
+    return BoolValue(ConfigRef.getEnvironment() == *Value);
   }
-  if (name == "pllvm.str_eq") {
-    auto lhs = stringArgument(0);
-    auto rhs = stringArgument(1);
-    if (!lhs || !rhs)
-      return invalid("expected two strings");
-    return boolValue(*lhs == *rhs);
+  if (Name == "pllvm.str_eq") {
+    auto Lhs = StringArgument(0);
+    auto Rhs = StringArgument(1);
+    if (!Lhs || !Rhs)
+      return Invalid("expected two strings");
+    return BoolValue(*Lhs == *Rhs);
   }
-  return invalid("unknown predicate");
+  return Invalid("unknown predicate");
 }
 
-bool Pruner::configFunctionImpure(const ConfigFunction &definition) const {
-  for (uint32_t i = definition.BodyOpen.getRawEncoding() + 1;
-       i < definition.BodyClose.getRawEncoding(); ++i) {
-    if (keyword(i, "alloca") || keyword(i, "load") || keyword(i, "store") ||
-        keyword(i, "quote") || keyword(i, "macro") ||
-        keyword(i, "proc_macro") || keyword(i, "template") ||
-        keyword(i, "invoke"))
+bool Pruner::configFunctionImpure(const ConfigFunction &Definition) const {
+  for (uint32_t I = Definition.BodyOpen.getRawEncoding() + 1;
+       I < Definition.BodyClose.getRawEncoding(); ++I) {
+    if (keyword(I, "alloca") || keyword(I, "load") || keyword(I, "store") ||
+        keyword(I, "quote") || keyword(I, "macro") ||
+        keyword(I, "proc_macro") || keyword(I, "template") ||
+        keyword(I, "invoke"))
       return true;
   }
   return false;
 }
 
-llvm::Expected<meta::Value> ConfigRuntime::findConstant(llvm::StringRef name) {
+llvm::Expected<meta::Value> ConfigRuntime::findConstant(llvm::StringRef Name) {
   return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                  "unknown compile-time constant '$" +
-                                     name.str() + "'");
+                                     Name.str() + "'");
 }
 
 llvm::Expected<meta::Value>
-ConfigRuntime::call(llvm::StringRef callee,
-                    llvm::ArrayRef<meta::Value> arguments,
-                    TokenIndex location) {
-  return P->callConfigFunction(callee, arguments, location, UseIndex, Depth);
+ConfigRuntime::call(llvm::StringRef Callee,
+                    llvm::ArrayRef<meta::Value> Arguments,
+                    TokenIndex Location) {
+  return P->callConfigFunction(Callee, Arguments, Location, UseIndex, Depth);
 }
 
 llvm::Expected<meta::Value>
-ConfigRuntime::evaluatePredicate(llvm::StringRef expression,
-                                 TokenIndex location) {
-  (void)location;
+ConfigRuntime::evaluatePredicate(llvm::StringRef Expression,
+                                 TokenIndex Location) {
+  (void)Location;
   return meta::Value::integer(
-      llvm::APInt(1, P->ConfigRef.evaluate(expression) ? 1 : 0));
+      llvm::APInt(1, P->ConfigRef.evaluate(Expression) ? 1 : 0));
 }
 
-} // namespace
-
-TokenizedBuffer pruneConditionalTokens(const TokenizedBuffer &tokens,
-                                       const Config &config,
-                                       DiagnosticEngine &diagnostics) {
-  Pruner pruner(tokens, config, diagnostics);
-  return pruner.run();
+TokenizedBuffer pruneConditionalTokens(const TokenizedBuffer &Tokens,
+                                       const Config &Config,
+                                       DiagnosticEngine &Diagnostics) {
+  Pruner Pruner(Tokens, Config, Diagnostics);
+  return Pruner.run();
 }
 
 } // namespace pllvm

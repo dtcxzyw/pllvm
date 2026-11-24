@@ -6,98 +6,96 @@
 
 using namespace pllvm;
 
-namespace {
-llvm::Expected<Options> parse(llvm::ArrayRef<const char *> args) {
-  return Options::parse(args, "pllvm");
+static llvm::Expected<Options> parse(llvm::ArrayRef<const char *> Args) {
+  return Options::parse(Args, "pllvm");
 }
-} // namespace
 
 TEST(Options, ParsesCompilerFlags) {
-  const char *args[] = {
+  const char *Args[] = {
       "-o",  "out.o", "--target", "aarch64-linux-gnu", "-O2",      "-I",
       "inc", "--cfg", "fast=1",   "--module-path",     "foo.util", "in.pll"};
-  auto parsed = parse(args);
-  ASSERT_TRUE(static_cast<bool>(parsed)) << llvm::toString(parsed.takeError());
-  EXPECT_EQ(parsed->Output, "out.o");
-  EXPECT_EQ(parsed->Target, "aarch64-linux-gnu");
-  EXPECT_EQ(parsed->OptLevel, "2");
-  ASSERT_EQ(parsed->SearchPaths.size(), 1u);
-  EXPECT_EQ(parsed->SearchPaths[0], "inc");
-  ASSERT_EQ(parsed->CFG.size(), 1u);
-  EXPECT_EQ(parsed->CFG[0], "fast=1");
-  EXPECT_EQ(parsed->ModulePath, "foo.util");
-  ASSERT_EQ(parsed->Inputs.size(), 1u);
-  EXPECT_EQ(parsed->Inputs[0], "in.pll");
+  auto Parsed = parse(Args);
+  ASSERT_TRUE(static_cast<bool>(Parsed)) << llvm::toString(Parsed.takeError());
+  EXPECT_EQ(Parsed->Output, "out.o");
+  EXPECT_EQ(Parsed->Target, "aarch64-linux-gnu");
+  EXPECT_EQ(Parsed->OptLevel, "2");
+  ASSERT_EQ(Parsed->SearchPaths.size(), 1u);
+  EXPECT_EQ(Parsed->SearchPaths[0], "inc");
+  ASSERT_EQ(Parsed->CFG.size(), 1u);
+  EXPECT_EQ(Parsed->CFG[0], "fast=1");
+  EXPECT_EQ(Parsed->ModulePath, "foo.util");
+  ASSERT_EQ(Parsed->Inputs.size(), 1u);
+  EXPECT_EQ(Parsed->Inputs[0], "in.pll");
 }
 
 TEST(Options, EmitAndPolicyFlags) {
-  const char *args[] = {"--emit-llvm", "--default-nounwind", "-g",
+  const char *Args[] = {"--emit-llvm", "--default-nounwind", "-g",
                         "--pgo-generate", "in.pll"};
-  auto parsed = parse(args);
-  ASSERT_TRUE(static_cast<bool>(parsed)) << llvm::toString(parsed.takeError());
-  EXPECT_TRUE(parsed->EmitLLVM);
-  EXPECT_TRUE(parsed->DefaultNounwind);
-  EXPECT_TRUE(parsed->DebugInfo);
-  EXPECT_TRUE(parsed->PgoGenerate);
+  auto Parsed = parse(Args);
+  ASSERT_TRUE(static_cast<bool>(Parsed)) << llvm::toString(Parsed.takeError());
+  EXPECT_TRUE(Parsed->EmitLLVM);
+  EXPECT_TRUE(Parsed->DefaultNounwind);
+  EXPECT_TRUE(Parsed->DebugInfo);
+  EXPECT_TRUE(Parsed->PgoGenerate);
 }
 
 TEST(Options, ParsesDocumentedCAndPgoSpellings) {
-  const char *cArgs[] = {"--c-include", "/opt/include", "--c-define",
+  const char *CArgs[] = {"--c-include", "/opt/include", "--c-define",
                          "FEATURE=1", "in.pll"};
-  auto cParsed = parse(cArgs);
-  ASSERT_TRUE(static_cast<bool>(cParsed))
-      << llvm::toString(cParsed.takeError());
-  ASSERT_EQ(cParsed->CIncludePaths.size(), 1u);
-  EXPECT_EQ(cParsed->CIncludePaths[0], "/opt/include");
-  ASSERT_EQ(cParsed->CDefines.size(), 1u);
-  EXPECT_EQ(cParsed->CDefines[0], "FEATURE=1");
+  auto CParsed = parse(CArgs);
+  ASSERT_TRUE(static_cast<bool>(CParsed))
+      << llvm::toString(CParsed.takeError());
+  ASSERT_EQ(CParsed->CIncludePaths.size(), 1u);
+  EXPECT_EQ(CParsed->CIncludePaths[0], "/opt/include");
+  ASSERT_EQ(CParsed->CDefines.size(), 1u);
+  EXPECT_EQ(CParsed->CDefines[0], "FEATURE=1");
 
-  const char *csArgs[] = {"--pgo-kind", "cs", "--pgo-cs", "in.pll"};
-  auto csParsed = parse(csArgs);
-  ASSERT_TRUE(static_cast<bool>(csParsed))
-      << llvm::toString(csParsed.takeError());
-  EXPECT_TRUE(csParsed->PgoGenerate);
-  EXPECT_TRUE(csParsed->PgoContextSensitive);
+  const char *CsArgs[] = {"--pgo-kind", "cs", "--pgo-cs", "in.pll"};
+  auto CsParsed = parse(CsArgs);
+  ASSERT_TRUE(static_cast<bool>(CsParsed))
+      << llvm::toString(CsParsed.takeError());
+  EXPECT_TRUE(CsParsed->PgoGenerate);
+  EXPECT_TRUE(CsParsed->PgoContextSensitive);
 
-  const char *sampleArgs[] = {"--pgo-sample-use", "sample.prof", "in.pll"};
-  auto sampleParsed = parse(sampleArgs);
-  ASSERT_TRUE(static_cast<bool>(sampleParsed))
-      << llvm::toString(sampleParsed.takeError());
-  EXPECT_EQ(sampleParsed->PgoSample, "sample.prof");
+  const char *SampleArgs[] = {"--pgo-sample-use", "sample.prof", "in.pll"};
+  auto SampleParsed = parse(SampleArgs);
+  ASSERT_TRUE(static_cast<bool>(SampleParsed))
+      << llvm::toString(SampleParsed.takeError());
+  EXPECT_EQ(SampleParsed->PgoSample, "sample.prof");
 
-  const char *joinedArgs[] = {"--pgo-use=prof.data", "--pgo-kind=ir",
+  const char *JoinedArgs[] = {"--pgo-use=prof.data", "--pgo-kind=ir",
                               "--default-fast-math=nnan", "--std=c11",
                               "in.pll"};
-  auto joinedParsed = parse(joinedArgs);
-  ASSERT_TRUE(static_cast<bool>(joinedParsed))
-      << llvm::toString(joinedParsed.takeError());
-  EXPECT_EQ(joinedParsed->PgoUse, "prof.data");
-  EXPECT_EQ(joinedParsed->PgoKind, "ir");
-  EXPECT_FALSE(joinedParsed->PgoGenerate);
-  EXPECT_EQ(joinedParsed->DefaultFastMath, "nnan");
-  EXPECT_EQ(joinedParsed->CStandard, "c11");
+  auto JoinedParsed = parse(JoinedArgs);
+  ASSERT_TRUE(static_cast<bool>(JoinedParsed))
+      << llvm::toString(JoinedParsed.takeError());
+  EXPECT_EQ(JoinedParsed->PgoUse, "prof.data");
+  EXPECT_EQ(JoinedParsed->PgoKind, "ir");
+  EXPECT_FALSE(JoinedParsed->PgoGenerate);
+  EXPECT_EQ(JoinedParsed->DefaultFastMath, "nnan");
+  EXPECT_EQ(JoinedParsed->CStandard, "c11");
 }
 
 TEST(Options, RejectsUnknownAndMissingArguments) {
-  const char *unknown[] = {"--not-a-real-option", "in.pll"};
-  auto unknownResult = parse(unknown);
-  EXPECT_FALSE(static_cast<bool>(unknownResult));
-  llvm::consumeError(unknownResult.takeError());
+  const char *Unknown[] = {"--not-a-real-option", "in.pll"};
+  auto UnknownResult = parse(Unknown);
+  EXPECT_FALSE(static_cast<bool>(UnknownResult));
+  llvm::consumeError(UnknownResult.takeError());
 
-  const char *missing[] = {"-o"};
-  auto missingResult = parse(missing);
-  EXPECT_FALSE(static_cast<bool>(missingResult));
-  llvm::consumeError(missingResult.takeError());
+  const char *Missing[] = {"-o"};
+  auto MissingResult = parse(Missing);
+  EXPECT_FALSE(static_cast<bool>(MissingResult));
+  llvm::consumeError(MissingResult.takeError());
 }
 
 TEST(Options, HelpAndVersion) {
-  const char *help[] = {"--help"};
-  auto helpResult = parse(help);
-  ASSERT_TRUE(static_cast<bool>(helpResult));
-  EXPECT_TRUE(helpResult->Help);
+  const char *Help[] = {"--help"};
+  auto HelpResult = parse(Help);
+  ASSERT_TRUE(static_cast<bool>(HelpResult));
+  EXPECT_TRUE(HelpResult->Help);
 
-  const char *version[] = {"--version"};
-  auto versionResult = parse(version);
-  ASSERT_TRUE(static_cast<bool>(versionResult));
-  EXPECT_TRUE(versionResult->Version);
+  const char *Version[] = {"--version"};
+  auto VersionResult = parse(Version);
+  ASSERT_TRUE(static_cast<bool>(VersionResult));
+  EXPECT_TRUE(VersionResult->Version);
 }

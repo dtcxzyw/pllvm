@@ -81,48 +81,48 @@ struct Value {
   /// Width of an integer value; zero means "unspecified".
   unsigned Bits = 0;
 
-  static Value integer(llvm::APInt value) {
-    Value result;
-    result.Kind = ValueKind::Integer;
-    result.Bits = value.getBitWidth();
-    result.Integer = std::move(value);
-    return result;
+  static Value integer(llvm::APInt Value) {
+    struct Value Result;
+    Result.Kind = ValueKind::Integer;
+    Result.Bits = Value.getBitWidth();
+    Result.Integer = std::move(Value);
+    return Result;
   }
-  static Value floating(llvm::APFloat value) {
-    Value result;
-    result.Kind = ValueKind::Float;
-    result.Float = std::move(value);
-    return result;
+  static Value floating(llvm::APFloat Value) {
+    struct Value Result;
+    Result.Kind = ValueKind::Float;
+    Result.Float = std::move(Value);
+    return Result;
   }
-  static Value aggregate(std::vector<Value> elements) {
-    Value result;
-    result.Kind = ValueKind::Aggregate;
-    result.Elements = std::move(elements);
-    return result;
+  static Value aggregate(std::vector<Value> Elements) {
+    Value Result;
+    Result.Kind = ValueKind::Aggregate;
+    Result.Elements = std::move(Elements);
+    return Result;
   }
-  static Value list(std::vector<Value> elements) {
-    Value result;
-    result.Kind = ValueKind::List;
-    result.Elements = std::move(elements);
-    return result;
+  static Value list(std::vector<Value> Elements) {
+    Value Result;
+    Result.Kind = ValueKind::List;
+    Result.Elements = std::move(Elements);
+    return Result;
   }
-  static Value text(ValueKind kind, std::string text) {
-    Value result;
-    result.Kind = kind;
-    result.Text = std::move(text);
-    return result;
+  static Value text(ValueKind Kind, std::string Text) {
+    Value Result;
+    Result.Kind = Kind;
+    Result.Text = std::move(Text);
+    return Result;
   }
-  static Value handle(ValueKind kind, uint64_t handle) {
-    Value result;
-    result.Kind = kind;
-    result.Handle = handle;
-    return result;
+  static Value handle(ValueKind Kind, uint64_t Handle) {
+    Value Result;
+    Result.Kind = Kind;
+    Result.Handle = Handle;
+    return Result;
   }
-  static Value code(std::shared_ptr<const CodeFragment> fragment) {
-    Value result;
-    result.Kind = ValueKind::Code;
-    result.Fragment = std::move(fragment);
-    return result;
+  static Value code(std::shared_ptr<const CodeFragment> Fragment) {
+    Value Result;
+    Result.Kind = ValueKind::Code;
+    Result.Fragment = std::move(Fragment);
+    return Result;
   }
 
   bool isInteger() const { return Kind == ValueKind::Integer; }
@@ -192,29 +192,29 @@ public:
   virtual ~Runtime() = default;
 
   /// Resolves a `$name` constant that is not a parameter.
-  virtual llvm::Expected<Value> findConstant(llvm::StringRef name) = 0;
+  virtual llvm::Expected<Value> findConstant(llvm::StringRef Name) = 0;
 
   /// Resolves a type spelling used as a compile-time value. Macro expansion
   /// returns a textual type; procedural macros return a type handle.
-  virtual llvm::Expected<Value> resolveType(llvm::StringRef spelling,
-                                            TokenIndex location) {
-    (void)spelling;
-    (void)location;
+  virtual llvm::Expected<Value> resolveType(llvm::StringRef Spelling,
+                                            TokenIndex Location) {
+    (void)Spelling;
+    (void)Location;
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "type values are not available here");
   }
 
   /// Calls `@callee`. Builder intrinsics and user meta functions both arrive
   /// here so a single dispatch point implements the documented ABI.
-  virtual llvm::Expected<Value> call(llvm::StringRef callee,
-                                     llvm::ArrayRef<Value> arguments,
-                                     TokenIndex location) = 0;
+  virtual llvm::Expected<Value> call(llvm::StringRef Callee,
+                                     llvm::ArrayRef<Value> Arguments,
+                                     TokenIndex Location) = 0;
 
   /// Evaluates a configuration predicate used as a value. Returns i1.
-  virtual llvm::Expected<Value> evaluatePredicate(llvm::StringRef expression,
-                                                  TokenIndex location) {
-    (void)expression;
-    (void)location;
+  virtual llvm::Expected<Value> evaluatePredicate(llvm::StringRef Expression,
+                                                  TokenIndex Location) {
+    (void)Expression;
+    (void)Location;
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(),
         "configuration predicates are not available in this context");
@@ -229,7 +229,7 @@ public:
 /// meta functions, hygienic macro bodies, and procedural macro bodies.
 class Engine {
 public:
-  Engine(Runtime &runtime, DiagnosticEngine &diagnostics);
+  Engine(Runtime &Runtime, DiagnosticEngine &Diagnostics);
   ~Engine();
 
   Engine(const Engine &) = delete;
@@ -237,8 +237,8 @@ public:
 
   /// Executes a definition with already-evaluated arguments. The number and
   /// kinds of arguments must match the parsed parameters.
-  llvm::Expected<Value> execute(const FunctionDefinition &definition,
-                                llvm::ArrayRef<Value> arguments);
+  llvm::Expected<Value> execute(const FunctionDefinition &Definition,
+                                llvm::ArrayRef<Value> Arguments);
 
 private:
   struct Impl;
@@ -248,15 +248,15 @@ private:
 /// Parses a compile-time parameter list. Exposed so hosts can type-check
 /// invocation arguments before executing a body.
 llvm::Expected<llvm::SmallVector<Parameter, 0>>
-parseParameters(const TokenizedBuffer &tokens, TokenIndex begin, TokenIndex end,
-                bool macroStyle);
+parseParameters(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End,
+                bool MacroStyle);
 
 /// Renders a value as source tokens for quote splicing. Type and symbol values
 /// render their recorded spelling. Returns an empty vector for handles that
 /// have no textual form.
 llvm::Expected<llvm::SmallVector<Token, 0>>
-renderValueTokens(const Value &value, DiagnosticEngine &diagnostics,
-                  TokenIndex location);
+renderValueTokens(const Value &Value, DiagnosticEngine &Diagnostics,
+                  TokenIndex Location);
 
 } // namespace pllvm::meta
 

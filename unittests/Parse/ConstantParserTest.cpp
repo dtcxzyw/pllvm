@@ -16,73 +16,73 @@ struct Parsed {
   std::unique_ptr<TokenizedBuffer> Tokens;
 };
 
-std::unique_ptr<Parsed> parse(llvm::StringRef text) {
-  auto result = std::make_unique<Parsed>();
-  FileID file = result->Source.addBuffer("constant.pll", text);
-  result->Tokens = std::make_unique<TokenizedBuffer>(
-      Lexer::tokenize(result->Source, file, result->Diagnostics));
-  return result;
-}
-
 } // namespace
 
+static std::unique_ptr<Parsed> parse(llvm::StringRef Text) {
+  auto Result = std::make_unique<Parsed>();
+  FileID File = Result->Source.addBuffer("constant.pll", Text);
+  Result->Tokens = std::make_unique<TokenizedBuffer>(
+      Lexer::tokenize(Result->Source, File, Result->Diagnostics));
+  return Result;
+}
+
 TEST(ConstantSyntax, ParsesAggregateConstantsWithTypes) {
-  auto state = parse("{ i32 1, double 2.0 }");
-  ParseTree tree;
-  TokenIndex next;
-  NodeId root = parseConstantNode(tree, *state->Tokens, TokenIndex(0),
-                                  TokenIndex(state->Tokens->size() - 1), next);
-  ASSERT_TRUE(root.isValid());
-  EXPECT_EQ(tree.getNode(root).Flags,
+  auto State = parse("{ i32 1, double 2.0 }");
+  ParseTree Tree;
+  TokenIndex Next;
+  NodeId Root = parseConstantNode(Tree, *State->Tokens, TokenIndex(0),
+                                  TokenIndex(State->Tokens->size() - 1), Next);
+  ASSERT_TRUE(Root.isValid());
+  EXPECT_EQ(Tree.getNode(Root).Flags,
             static_cast<uint16_t>(ConstantNodeKind::Aggregate));
-  auto children = tree.children(root);
-  ASSERT_EQ(children.size(), 4u);
-  EXPECT_EQ(tree.getNodeKind(children.Children[0]), NodeKind::Type);
-  EXPECT_EQ(tree.getNodeKind(children.Children[1]), NodeKind::Constant);
-  EXPECT_EQ(tree.getNodeKind(children.Children[2]), NodeKind::Type);
-  EXPECT_EQ(tree.getNodeKind(children.Children[3]), NodeKind::Constant);
-  EXPECT_GT(next.getRawEncoding(), 0u);
+  auto Children = Tree.children(Root);
+  ASSERT_EQ(Children.size(), 4u);
+  EXPECT_EQ(Tree.getNodeKind(Children.Children[0]), NodeKind::Type);
+  EXPECT_EQ(Tree.getNodeKind(Children.Children[1]), NodeKind::Constant);
+  EXPECT_EQ(Tree.getNodeKind(Children.Children[2]), NodeKind::Type);
+  EXPECT_EQ(Tree.getNodeKind(Children.Children[3]), NodeKind::Constant);
+  EXPECT_GT(Next.getRawEncoding(), 0u);
 }
 
 TEST(ConstantSyntax, ParsesConstantExpressionsAndValues) {
-  auto state = parse("add (i32 1, i32 2)");
-  ParseTree tree;
-  TokenIndex next;
-  NodeId root = parseConstantNode(tree, *state->Tokens, TokenIndex(0),
-                                  TokenIndex(state->Tokens->size() - 1), next);
-  ASSERT_TRUE(root.isValid());
-  EXPECT_EQ(tree.getNode(root).Flags,
+  auto State = parse("add (i32 1, i32 2)");
+  ParseTree Tree;
+  TokenIndex Next;
+  NodeId Root = parseConstantNode(Tree, *State->Tokens, TokenIndex(0),
+                                  TokenIndex(State->Tokens->size() - 1), Next);
+  ASSERT_TRUE(Root.isValid());
+  EXPECT_EQ(Tree.getNode(Root).Flags,
             static_cast<uint16_t>(ConstantNodeKind::Expression));
-  EXPECT_EQ(state->Tokens->getSpelling(tree.getTokenIndex(root)), "add");
-  EXPECT_EQ(tree.children(root).size(), 4u);
+  EXPECT_EQ(State->Tokens->getSpelling(Tree.getTokenIndex(Root)), "add");
+  EXPECT_EQ(Tree.children(Root).size(), 4u);
 
-  ParseTree valueTree;
-  TokenIndex valueNext;
-  NodeId value =
-      parseValueNode(valueTree, *state->Tokens, TokenIndex(0),
-                     TokenIndex(state->Tokens->size() - 1), valueNext);
-  ASSERT_TRUE(value.isValid());
-  EXPECT_EQ(valueTree.getNode(value).Flags,
+  ParseTree ValueTree;
+  TokenIndex ValueNext;
+  NodeId Value =
+      parseValueNode(ValueTree, *State->Tokens, TokenIndex(0),
+                     TokenIndex(State->Tokens->size() - 1), ValueNext);
+  ASSERT_TRUE(Value.isValid());
+  EXPECT_EQ(ValueTree.getNode(Value).Flags,
             static_cast<uint16_t>(ConstantNodeKind::Expression));
 }
 
 TEST(ConstantSyntax, ParsesNamedValuesAndKeywords) {
-  auto state = parse("%value");
-  ParseTree tree;
-  TokenIndex next;
-  NodeId value = parseValueNode(tree, *state->Tokens, TokenIndex(0),
-                                TokenIndex(state->Tokens->size() - 1), next);
-  ASSERT_TRUE(value.isValid());
-  EXPECT_EQ(tree.getNode(value).Flags,
+  auto State = parse("%value");
+  ParseTree Tree;
+  TokenIndex Next;
+  NodeId Value = parseValueNode(Tree, *State->Tokens, TokenIndex(0),
+                                TokenIndex(State->Tokens->size() - 1), Next);
+  ASSERT_TRUE(Value.isValid());
+  EXPECT_EQ(Tree.getNode(Value).Flags,
             static_cast<uint16_t>(ConstantNodeKind::Leaf));
 
-  auto keywordState = parse("zeroinitializer");
-  ParseTree keywordTree;
-  TokenIndex keywordNext;
-  NodeId keyword = parseConstantNode(
-      keywordTree, *keywordState->Tokens, TokenIndex(0),
-      TokenIndex(keywordState->Tokens->size() - 1), keywordNext);
-  ASSERT_TRUE(keyword.isValid());
-  EXPECT_EQ(keywordTree.getNode(keyword).Flags,
+  auto KeywordState = parse("zeroinitializer");
+  ParseTree KeywordTree;
+  TokenIndex KeywordNext;
+  NodeId Keyword = parseConstantNode(
+      KeywordTree, *KeywordState->Tokens, TokenIndex(0),
+      TokenIndex(KeywordState->Tokens->size() - 1), KeywordNext);
+  ASSERT_TRUE(Keyword.isValid());
+  EXPECT_EQ(KeywordTree.getNode(Keyword).Flags,
             static_cast<uint16_t>(ConstantNodeKind::Leaf));
 }

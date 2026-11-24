@@ -32,295 +32,296 @@ enum OptionID : unsigned {
 
 class PlLvmOptTable : public llvm::opt::OptTable {
 public:
-  explicit PlLvmOptTable(const Tables &tables) : OptTable(tables) {}
+  explicit PlLvmOptTable(const Tables &Tables) : OptTable(Tables) {}
 };
-
-const llvm::opt::OptTable &getOptionTable() {
-  static PlLvmOptTable table(optionTables());
-  return table;
-}
-
-llvm::StringRef getValue(const llvm::opt::InputArgList &args,
-                         llvm::opt::OptSpecifier id) {
-  if (const llvm::opt::Arg *arg = args.getLastArg(id))
-    return arg->getValue();
-  return {};
-}
-
-std::string getFlagValue(const llvm::opt::InputArgList &args,
-                         llvm::opt::OptSpecifier id) {
-  std::string value = getValue(args, id).str();
-  if (!value.empty() && value.front() == '=')
-    value.erase(0, 1);
-  return value;
-}
-
-bool hasArg(const llvm::opt::InputArgList &args, llvm::opt::OptSpecifier id) {
-  return args.hasArg(id);
-}
 
 } // namespace
 
-llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
-                                       llvm::StringRef programName) {
-  const llvm::opt::OptTable &table = getOptionTable();
-  llvm::SmallVector<const char *, 32> normalized;
-  normalized.reserve(args.size());
-  for (const char *arg : args) {
+static const llvm::opt::OptTable &getOptionTable() {
+  static PlLvmOptTable Table(optionTables());
+  return Table;
+}
+
+static llvm::StringRef getValue(const llvm::opt::InputArgList &Args,
+                                llvm::opt::OptSpecifier Id) {
+  if (const llvm::opt::Arg *Arg = Args.getLastArg(Id))
+    return Arg->getValue();
+  return {};
+}
+
+static std::string getFlagValue(const llvm::opt::InputArgList &Args,
+                                llvm::opt::OptSpecifier Id) {
+  std::string Value = getValue(Args, Id).str();
+  if (!Value.empty() && Value.front() == '=')
+    Value.erase(0, 1);
+  return Value;
+}
+
+static bool hasArg(const llvm::opt::InputArgList &Args,
+                   llvm::opt::OptSpecifier Id) {
+  return Args.hasArg(Id);
+}
+
+llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
+                                       llvm::StringRef ProgramName) {
+  const llvm::opt::OptTable &Table = getOptionTable();
+  llvm::SmallVector<const char *, 32> Normalized;
+  Normalized.reserve(Args.size());
+  for (const char *Arg : Args) {
     // clang spells bare `-gz` as zlib compression; the option parser needs a
     // value for the joined form.
-    if (llvm::StringRef(arg) == "-gz")
-      normalized.push_back("-gz=zlib");
+    if (llvm::StringRef(Arg) == "-gz")
+      Normalized.push_back("-gz=zlib");
     else
-      normalized.push_back(arg);
+      Normalized.push_back(Arg);
   }
-  unsigned missingIndex = 0;
-  unsigned missingCount = 0;
-  llvm::opt::InputArgList parsed =
-      table.ParseArgs(normalized, missingIndex, missingCount);
-  if (missingCount) {
+  unsigned MissingIndex = 0;
+  unsigned MissingCount = 0;
+  llvm::opt::InputArgList Parsed =
+      Table.ParseArgs(Normalized, MissingIndex, MissingCount);
+  if (MissingCount) {
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(), "%s: missing argument for option '%s'",
-        programName.str().c_str(), normalized[missingIndex]);
+        ProgramName.str().c_str(), Normalized[MissingIndex]);
   }
 
-  for (const llvm::opt::Arg *arg : parsed) {
-    if (arg->getOption().getID() == OPT_UNKNOWN) {
+  for (const llvm::opt::Arg *Arg : Parsed) {
+    if (Arg->getOption().getID() == OPT_UNKNOWN) {
       return llvm::createStringError(
           llvm::inconvertibleErrorCode(), "%s: unknown argument '%s'",
-          programName.str().c_str(), arg->getSpelling().str().c_str());
+          ProgramName.str().c_str(), Arg->getSpelling().str().c_str());
     }
   }
 
-  Options options;
-  options.Help = hasArg(parsed, OPT_help);
-  options.HelpHidden = hasArg(parsed, OPT_help_hidden);
-  options.Version = hasArg(parsed, OPT_version);
-  options.Compile = hasArg(parsed, OPT_compile);
-  options.Demangle = hasArg(parsed, OPT_demangle);
-  options.EmitLLVM = hasArg(parsed, OPT_emit_llvm);
-  options.EmitLLVMText = hasArg(parsed, OPT_emit_llvm_text);
-  options.DumpParseTree = hasArg(parsed, OPT_dump_parse_tree);
-  options.DumpSemIR = hasArg(parsed, OPT_dump_semir);
-  options.EmitAsm = hasArg(parsed, OPT_emit_asm) || hasArg(parsed, OPT_S);
-  options.EmitObj = hasArg(parsed, OPT_emit_obj) || hasArg(parsed, OPT_c);
-  options.Check = hasArg(parsed, OPT_check);
-  options.DebugInfo = hasArg(parsed, OPT_g) || hasArg(parsed, OPT_gdwarf_4) ||
-                      hasArg(parsed, OPT_gdwarf_5) || hasArg(parsed, OPT_gz) ||
-                      hasArg(parsed, OPT_gsplit_dwarf) ||
-                      hasArg(parsed, OPT_gpubnames) ||
-                      hasArg(parsed, OPT_gcodeview);
-  options.DebugLineTablesOnly =
-      hasArg(parsed, OPT_gline_tables_only) || hasArg(parsed, OPT_gmlt);
-  options.SplitDwarfKind = getFlagValue(parsed, OPT_split_dwarf_kind);
-  if (!options.SplitDwarfKind.empty() && options.SplitDwarfKind != "packed" &&
-      options.SplitDwarfKind != "unpacked") {
+  Options Options;
+  Options.Help = hasArg(Parsed, OPT_help);
+  Options.HelpHidden = hasArg(Parsed, OPT_help_hidden);
+  Options.Version = hasArg(Parsed, OPT_version);
+  Options.Compile = hasArg(Parsed, OPT_compile);
+  Options.Demangle = hasArg(Parsed, OPT_demangle);
+  Options.EmitLLVM = hasArg(Parsed, OPT_emit_llvm);
+  Options.EmitLLVMText = hasArg(Parsed, OPT_emit_llvm_text);
+  Options.DumpParseTree = hasArg(Parsed, OPT_dump_parse_tree);
+  Options.DumpSemIR = hasArg(Parsed, OPT_dump_semir);
+  Options.EmitAsm = hasArg(Parsed, OPT_emit_asm) || hasArg(Parsed, OPT_S);
+  Options.EmitObj = hasArg(Parsed, OPT_emit_obj) || hasArg(Parsed, OPT_c);
+  Options.Check = hasArg(Parsed, OPT_check);
+  Options.DebugInfo = hasArg(Parsed, OPT_g) || hasArg(Parsed, OPT_gdwarf_4) ||
+                      hasArg(Parsed, OPT_gdwarf_5) || hasArg(Parsed, OPT_gz) ||
+                      hasArg(Parsed, OPT_gsplit_dwarf) ||
+                      hasArg(Parsed, OPT_gpubnames) ||
+                      hasArg(Parsed, OPT_gcodeview);
+  Options.DebugLineTablesOnly =
+      hasArg(Parsed, OPT_gline_tables_only) || hasArg(Parsed, OPT_gmlt);
+  Options.SplitDwarfKind = getFlagValue(Parsed, OPT_split_dwarf_kind);
+  if (!Options.SplitDwarfKind.empty() && Options.SplitDwarfKind != "packed" &&
+      Options.SplitDwarfKind != "unpacked") {
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "unknown split debug info kind '%s'",
-                                   options.SplitDwarfKind.c_str());
+                                   Options.SplitDwarfKind.c_str());
   }
-  options.SplitDwarf = hasArg(parsed, OPT_split_dwarf) ||
-                       hasArg(parsed, OPT_gsplit_dwarf) ||
-                       options.SplitDwarfKind == "unpacked";
-  if (options.SplitDwarfKind.empty() && options.SplitDwarf)
-    options.SplitDwarfKind = "unpacked";
-  if (options.SplitDwarfKind == "packed")
-    options.DebugInfo = true;
-  options.DebugPubnames = hasArg(parsed, OPT_gpubnames);
-  options.DebugCodeView = hasArg(parsed, OPT_gcodeview);
-  options.DebugCompression = getValue(parsed, OPT_gz).str();
-  if (!options.DebugCompression.empty() &&
-      options.DebugCompression.front() == '=')
-    options.DebugCompression.erase(0, 1);
-  options.DebugCompilationDir =
-      getValue(parsed, OPT_fdebug_compilation_dir).str();
-  options.DefaultNounwind = hasArg(parsed, OPT_default_nounwind);
-  options.DefaultNoundef = hasArg(parsed, OPT_default_noundef);
-  llvm::StringRef templateDepth = getValue(parsed, OPT_template_depth);
-  if (!templateDepth.empty())
-    templateDepth.getAsInteger(10, options.TemplateDepth);
-  options.PgoGenerate = hasArg(parsed, OPT_pgo_generate);
-  options.PgoContextSensitive =
-      hasArg(parsed, OPT_pgo_context_sensitive) || hasArg(parsed, OPT_pgo_cs);
-  options.Verbose = hasArg(parsed, OPT_v);
-  options.Quiet = hasArg(parsed, OPT_quiet);
-  options.Offline = hasArg(parsed, OPT_offline);
-  options.Release = hasArg(parsed, OPT_release);
-  options.Lib = hasArg(parsed, OPT_lib);
-  options.Bin = hasArg(parsed, OPT_bin);
-  options.Build = hasArg(parsed, OPT_build);
-  options.Run = hasArg(parsed, OPT_run);
-  options.Tree = hasArg(parsed, OPT_tree);
-  options.Clean = hasArg(parsed, OPT_clean);
-  options.Vendor = hasArg(parsed, OPT_vendor);
-  options.Fetch = hasArg(parsed, OPT_fetch);
-  options.Update = hasArg(parsed, OPT_update);
+  Options.SplitDwarf = hasArg(Parsed, OPT_split_dwarf) ||
+                       hasArg(Parsed, OPT_gsplit_dwarf) ||
+                       Options.SplitDwarfKind == "unpacked";
+  if (Options.SplitDwarfKind.empty() && Options.SplitDwarf)
+    Options.SplitDwarfKind = "unpacked";
+  if (Options.SplitDwarfKind == "packed")
+    Options.DebugInfo = true;
+  Options.DebugPubnames = hasArg(Parsed, OPT_gpubnames);
+  Options.DebugCodeView = hasArg(Parsed, OPT_gcodeview);
+  Options.DebugCompression = getValue(Parsed, OPT_gz).str();
+  if (!Options.DebugCompression.empty() &&
+      Options.DebugCompression.front() == '=')
+    Options.DebugCompression.erase(0, 1);
+  Options.DebugCompilationDir =
+      getValue(Parsed, OPT_fdebug_compilation_dir).str();
+  Options.DefaultNounwind = hasArg(Parsed, OPT_default_nounwind);
+  Options.DefaultNoundef = hasArg(Parsed, OPT_default_noundef);
+  llvm::StringRef TemplateDepth = getValue(Parsed, OPT_template_depth);
+  if (!TemplateDepth.empty())
+    TemplateDepth.getAsInteger(10, Options.TemplateDepth);
+  Options.PgoGenerate = hasArg(Parsed, OPT_pgo_generate);
+  Options.PgoContextSensitive =
+      hasArg(Parsed, OPT_pgo_context_sensitive) || hasArg(Parsed, OPT_pgo_cs);
+  Options.Verbose = hasArg(Parsed, OPT_v);
+  Options.Quiet = hasArg(Parsed, OPT_quiet);
+  Options.Offline = hasArg(Parsed, OPT_offline);
+  Options.Release = hasArg(Parsed, OPT_release);
+  Options.Lib = hasArg(Parsed, OPT_lib);
+  Options.Bin = hasArg(Parsed, OPT_bin);
+  Options.Build = hasArg(Parsed, OPT_build);
+  Options.Run = hasArg(Parsed, OPT_run);
+  Options.Tree = hasArg(Parsed, OPT_tree);
+  Options.Clean = hasArg(Parsed, OPT_clean);
+  Options.Vendor = hasArg(Parsed, OPT_vendor);
+  Options.Fetch = hasArg(Parsed, OPT_fetch);
+  Options.Update = hasArg(Parsed, OPT_update);
 
-  options.Output = getValue(parsed, OPT_o).str();
-  options.Target = getValue(parsed, OPT_target).str();
-  options.TargetCPU = getValue(parsed, OPT_target_cpu).str();
-  options.TargetFeatures = getValue(parsed, OPT_target_features).str();
-  options.TuneCPU = getValue(parsed, OPT_tune_cpu).str();
-  options.ModulePath = getValue(parsed, OPT_module_path).str();
-  options.OptLevel = getValue(parsed, OPT_opt_level).str();
-  options.CodegenUnits = getValue(parsed, OPT_codegen_units).str();
-  options.LTO = getValue(parsed, OPT_lto).str();
-  options.Strip = getValue(parsed, OPT_strip).str();
-  options.DwarfVersion = getValue(parsed, OPT_dwarf_version).str();
-  if (options.DwarfVersion.empty() && hasArg(parsed, OPT_gdwarf_4))
-    options.DwarfVersion = "4";
-  if (options.DwarfVersion.empty() && hasArg(parsed, OPT_gdwarf_5))
-    options.DwarfVersion = "5";
-  options.DefaultFastMath = getFlagValue(parsed, OPT_default_fast_math);
-  options.PgoUse = getFlagValue(parsed, OPT_pgo_use);
-  options.PgoSample = getFlagValue(parsed, OPT_pgo_sample);
-  if (options.PgoSample.empty())
-    options.PgoSample = getFlagValue(parsed, OPT_pgo_sample_use);
-  options.PgoKind = getFlagValue(parsed, OPT_pgo_kind);
-  if (!options.PgoKind.empty()) {
-    if (options.PgoKind == "ir") {
+  Options.Output = getValue(Parsed, OPT_o).str();
+  Options.Target = getValue(Parsed, OPT_target).str();
+  Options.TargetCPU = getValue(Parsed, OPT_target_cpu).str();
+  Options.TargetFeatures = getValue(Parsed, OPT_target_features).str();
+  Options.TuneCPU = getValue(Parsed, OPT_tune_cpu).str();
+  Options.ModulePath = getValue(Parsed, OPT_module_path).str();
+  Options.OptLevel = getValue(Parsed, OPT_opt_level).str();
+  Options.CodegenUnits = getValue(Parsed, OPT_codegen_units).str();
+  Options.LTO = getValue(Parsed, OPT_lto).str();
+  Options.Strip = getValue(Parsed, OPT_strip).str();
+  Options.DwarfVersion = getValue(Parsed, OPT_dwarf_version).str();
+  if (Options.DwarfVersion.empty() && hasArg(Parsed, OPT_gdwarf_4))
+    Options.DwarfVersion = "4";
+  if (Options.DwarfVersion.empty() && hasArg(Parsed, OPT_gdwarf_5))
+    Options.DwarfVersion = "5";
+  Options.DefaultFastMath = getFlagValue(Parsed, OPT_default_fast_math);
+  Options.PgoUse = getFlagValue(Parsed, OPT_pgo_use);
+  Options.PgoSample = getFlagValue(Parsed, OPT_pgo_sample);
+  if (Options.PgoSample.empty())
+    Options.PgoSample = getFlagValue(Parsed, OPT_pgo_sample_use);
+  Options.PgoKind = getFlagValue(Parsed, OPT_pgo_kind);
+  if (!Options.PgoKind.empty()) {
+    if (Options.PgoKind == "ir") {
       // `--pgo-kind=ir` selects IR profiles. Without an explicit use profile
       // or sample profile it retains the generate shorthand.
-      if (options.PgoUse.empty() && options.PgoSample.empty())
-        options.PgoGenerate = true;
-    } else if (options.PgoKind == "cs") {
-      options.PgoContextSensitive = true;
-      if (options.PgoUse.empty() && options.PgoSample.empty())
-        options.PgoGenerate = true;
-    } else if (options.PgoKind == "sample") {
-      if (options.PgoSample.empty())
+      if (Options.PgoUse.empty() && Options.PgoSample.empty())
+        Options.PgoGenerate = true;
+    } else if (Options.PgoKind == "cs") {
+      Options.PgoContextSensitive = true;
+      if (Options.PgoUse.empty() && Options.PgoSample.empty())
+        Options.PgoGenerate = true;
+    } else if (Options.PgoKind == "sample") {
+      if (Options.PgoSample.empty())
         return llvm::createStringError(
             llvm::inconvertibleErrorCode(),
             "--pgo-kind=sample requires --pgo-sample-use");
     } else {
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "unknown PGO kind '%s'",
-                                     options.PgoKind.c_str());
+                                     Options.PgoKind.c_str());
     }
   }
-  options.Iface = getValue(parsed, OPT_iface).str();
-  options.Pgo = getValue(parsed, OPT_pgo).str();
-  options.NewCommand = getValue(parsed, OPT_new_command).str();
-  options.AddDependency = getValue(parsed, OPT_add).str();
-  options.RemoveDependency = getValue(parsed, OPT_remove).str();
-  options.CStandard = getFlagValue(parsed, OPT_std);
-  options.NoEmitHeader = hasArg(parsed, OPT_no_emit_header);
-  options.Freestanding = hasArg(parsed, OPT_freestanding);
-  options.EmitHeaderPath = getValue(parsed, OPT_emit_header).str();
-  options.EmitHeaderDir = getValue(parsed, OPT_emit_header_dir).str();
-  options.EmitInterfacePath = getValue(parsed, OPT_emit_interface).str();
-  options.CacheDir = getValue(parsed, OPT_cache_dir).str();
-  options.EmitHeaderFlag =
-      !options.EmitHeaderPath.empty() || !options.EmitHeaderDir.empty();
+  Options.Iface = getValue(Parsed, OPT_iface).str();
+  Options.Pgo = getValue(Parsed, OPT_pgo).str();
+  Options.NewCommand = getValue(Parsed, OPT_new_command).str();
+  Options.AddDependency = getValue(Parsed, OPT_add).str();
+  Options.RemoveDependency = getValue(Parsed, OPT_remove).str();
+  Options.CStandard = getFlagValue(Parsed, OPT_std);
+  Options.NoEmitHeader = hasArg(Parsed, OPT_no_emit_header);
+  Options.Freestanding = hasArg(Parsed, OPT_freestanding);
+  Options.EmitHeaderPath = getValue(Parsed, OPT_emit_header).str();
+  Options.EmitHeaderDir = getValue(Parsed, OPT_emit_header_dir).str();
+  Options.EmitInterfacePath = getValue(Parsed, OPT_emit_interface).str();
+  Options.CacheDir = getValue(Parsed, OPT_cache_dir).str();
+  Options.EmitHeaderFlag =
+      !Options.EmitHeaderPath.empty() || !Options.EmitHeaderDir.empty();
 
-  for (const llvm::opt::Arg *arg : parsed) {
-    switch (arg->getOption().getID()) {
+  for (const llvm::opt::Arg *Arg : Parsed) {
+    switch (Arg->getOption().getID()) {
     case OPT_INPUT:
-      options.Inputs.push_back(llvm::StringRef(arg->getValue()).str());
+      Options.Inputs.push_back(llvm::StringRef(Arg->getValue()).str());
       break;
     case OPT_I:
-      options.SearchPaths.push_back(llvm::StringRef(arg->getValue()).str());
+      Options.SearchPaths.push_back(llvm::StringRef(Arg->getValue()).str());
       break;
     case OPT_isystem:
-      options.SystemSearchPaths.push_back(
-          llvm::StringRef(arg->getValue()).str());
+      Options.SystemSearchPaths.push_back(
+          llvm::StringRef(Arg->getValue()).str());
       break;
     case OPT_cfg:
-      options.CFG.push_back(llvm::StringRef(arg->getValue()).str());
+      Options.CFG.push_back(llvm::StringRef(Arg->getValue()).str());
       break;
     case OPT_sanitize:
-      options.Sanitizers.push_back(llvm::StringRef(arg->getValue()).str());
+      Options.Sanitizers.push_back(llvm::StringRef(Arg->getValue()).str());
       break;
     case OPT_dialect:
-      options.Dialect = llvm::StringRef(arg->getValue()).str();
+      Options.Dialect = llvm::StringRef(Arg->getValue()).str();
       break;
     case OPT_package:
-      options.Packages.push_back(llvm::StringRef(arg->getValue()).str());
+      Options.Packages.push_back(llvm::StringRef(Arg->getValue()).str());
       break;
     case OPT_D:
     case OPT_c_define:
-      options.CDefines.push_back(llvm::StringRef(arg->getValue()).str());
+      Options.CDefines.push_back(llvm::StringRef(Arg->getValue()).str());
       break;
     case OPT_c_include:
-      options.CIncludePaths.push_back(llvm::StringRef(arg->getValue()).str());
+      Options.CIncludePaths.push_back(llvm::StringRef(Arg->getValue()).str());
       break;
     case OPT_l:
-      options.LinkLibraries.push_back(llvm::StringRef(arg->getValue()).str());
+      Options.LinkLibraries.push_back(llvm::StringRef(Arg->getValue()).str());
       break;
     case OPT_link_object:
-      options.LinkObjects.push_back(llvm::StringRef(arg->getValue()).str());
+      Options.LinkObjects.push_back(llvm::StringRef(Arg->getValue()).str());
       break;
     case OPT_L:
-      options.LinkSearchPaths.push_back(llvm::StringRef(arg->getValue()).str());
+      Options.LinkSearchPaths.push_back(llvm::StringRef(Arg->getValue()).str());
       break;
     case OPT_path_remap:
     case OPT_ffile_prefix_map:
     case OPT_fdebug_prefix_map:
-      options.PathRemaps.push_back(llvm::StringRef(arg->getValue()).str());
+      Options.PathRemaps.push_back(llvm::StringRef(Arg->getValue()).str());
       break;
     case OPT_O:
-      options.OptLevel = llvm::StringRef(arg->getValue()).str();
+      Options.OptLevel = llvm::StringRef(Arg->getValue()).str();
       break;
     default:
       break;
     }
   }
 
-  unsigned outputModes = 0;
-  outputModes += !options.EmitLLVM ? 0 : 1;
-  outputModes += !options.EmitLLVMText ? 0 : 1;
-  outputModes += !options.EmitAsm ? 0 : 1;
-  outputModes += !(options.EmitObj || options.Compile) ? 0 : 1;
-  if (outputModes > 1)
+  unsigned OutputModes = 0;
+  OutputModes += !Options.EmitLLVM ? 0 : 1;
+  OutputModes += !Options.EmitLLVMText ? 0 : 1;
+  OutputModes += !Options.EmitAsm ? 0 : 1;
+  OutputModes += !(Options.EmitObj || Options.Compile) ? 0 : 1;
+  if (OutputModes > 1)
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(),
         "conflicting output modes: choose one of --emit-llvm, "
         "--emit-llvm-text, --emit-asm, or --emit-obj/--compile");
-  if (options.PgoGenerate &&
-      (!options.PgoUse.empty() || !options.PgoSample.empty()))
+  if (Options.PgoGenerate &&
+      (!Options.PgoUse.empty() || !Options.PgoSample.empty()))
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(),
         "--pgo-generate cannot be combined with --pgo-use or --pgo-sample");
-  if (!options.PgoUse.empty() && !options.PgoSample.empty())
+  if (!Options.PgoUse.empty() && !Options.PgoSample.empty())
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(),
         "--pgo-use and --pgo-sample are mutually exclusive");
 
   // `--` forwards arguments to a program run by the package tool.
-  bool afterDashDash = false;
-  for (size_t i = 0; i != args.size(); ++i) {
-    if (llvm::StringRef(args[i]) == "--") {
-      afterDashDash = true;
+  bool AfterDashDash = false;
+  for (size_t I = 0; I != Args.size(); ++I) {
+    if (llvm::StringRef(Args[I]) == "--") {
+      AfterDashDash = true;
       continue;
     }
-    if (afterDashDash)
-      options.RunArgs.push_back(args[i]);
+    if (AfterDashDash)
+      Options.RunArgs.push_back(Args[I]);
   }
 
-  llvm::StringMap<std::string> cfgValues;
-  for (const std::string &definition : options.CFG) {
-    llvm::StringRef name(definition);
-    llvm::StringRef value = "1";
-    size_t equals = name.find('=');
-    if (equals != llvm::StringRef::npos) {
-      value = name.drop_front(equals + 1);
-      name = name.take_front(equals);
+  llvm::StringMap<std::string> CfgValues;
+  for (const std::string &Definition : Options.CFG) {
+    llvm::StringRef Name(Definition);
+    llvm::StringRef Value = "1";
+    size_t Equals = Name.find('=');
+    if (Equals != llvm::StringRef::npos) {
+      Value = Name.drop_front(Equals + 1);
+      Name = Name.take_front(Equals);
     }
-    if (name == "feature")
+    if (Name == "feature")
       continue;
-    auto inserted = cfgValues.try_emplace(name, value.str());
-    if (!inserted.second && inserted.first->second != value)
+    auto Inserted = CfgValues.try_emplace(Name, Value.str());
+    if (!Inserted.second && Inserted.first->second != Value)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "duplicate --cfg '%s'",
-                                     name.str().c_str());
+                                     Name.str().c_str());
   }
-  return options;
+  return Options;
 }
 
-void printOptionsHelp(llvm::raw_ostream &os, bool showHidden) {
-  const llvm::opt::OptTable &table = getOptionTable();
-  const char *usage = "pllvm [options] <input>";
-  table.printHelp(os, usage, "pllvm", showHidden);
+void printOptionsHelp(llvm::raw_ostream &Os, bool ShowHidden) {
+  const llvm::opt::OptTable &Table = getOptionTable();
+  const char *Usage = "pllvm [options] <input>";
+  Table.printHelp(Os, Usage, "pllvm", ShowHidden);
 }
 
 } // namespace pllvm

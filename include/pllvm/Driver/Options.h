@@ -97,12 +97,12 @@ struct Options {
   llvm::SmallVector<std::string, 0> PathRemaps;
   llvm::SmallVector<std::string, 0> RunArgs;
 
-  static llvm::Expected<Options> parse(llvm::ArrayRef<const char *> args,
-                                       llvm::StringRef programName);
+  static llvm::Expected<Options> parse(llvm::ArrayRef<const char *> Args,
+                                       llvm::StringRef ProgramName);
 };
 
 /// Prints the generated help text for the option table.
-void printOptionsHelp(llvm::raw_ostream &os, bool showHidden);
+void printOptionsHelp(llvm::raw_ostream &Os, bool ShowHidden);
 
 } // namespace pllvm
 

@@ -10,10 +10,10 @@ namespace pllvm::meta {
 /// boxed meta-value handles; builder calls go through the runtime.
 class JITExecutor {
 public:
-  JITExecutor(Runtime &runtime, DiagnosticEngine &diagnostics);
+  JITExecutor(Runtime &Runtime, DiagnosticEngine &Diagnostics);
 
-  llvm::Expected<Value> execute(const FunctionDefinition &definition,
-                                llvm::ArrayRef<Value> arguments);
+  llvm::Expected<Value> execute(const FunctionDefinition &Definition,
+                                llvm::ArrayRef<Value> Arguments);
 
 private:
   Runtime &RuntimeRef;

@@ -35,8 +35,8 @@ struct LoweringOptions {
 
 /// Lowers SemIR to LLVM IR. The returned module is verified.
 llvm::Expected<std::unique_ptr<llvm::Module>>
-lowerToLLVM(semir::Module &module, llvm::LLVMContext &context,
-            const LoweringOptions &options);
+lowerToLLVM(semir::Module &Module, llvm::LLVMContext &Context,
+            const LoweringOptions &Options);
 
 } // namespace pllvm
 

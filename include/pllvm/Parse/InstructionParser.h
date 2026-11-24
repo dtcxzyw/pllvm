@@ -65,43 +65,43 @@ class InstructionParserHost {
 public:
   virtual ~InstructionParserHost() = default;
 
-  virtual semir::TypeId parseTypeRange(TokenIndex begin, TokenIndex end,
-                                       TokenIndex &next) = 0;
-  virtual semir::ValueId parseValueRange(semir::TypeId type, TokenIndex begin,
-                                         TokenIndex end, TokenIndex &next) = 0;
-  virtual semir::ConstantId parseConstantRange(semir::TypeId type,
-                                               TokenIndex begin, TokenIndex end,
-                                               TokenIndex &next) = 0;
-  virtual semir::ConstantId parseTemplateIntExpression(semir::TypeId type,
-                                                       TokenIndex begin,
-                                                       TokenIndex end,
-                                                       TokenIndex &next) = 0;
+  virtual semir::TypeId parseTypeRange(TokenIndex Begin, TokenIndex End,
+                                       TokenIndex &Next) = 0;
+  virtual semir::ValueId parseValueRange(semir::TypeId Type, TokenIndex Begin,
+                                         TokenIndex End, TokenIndex &Next) = 0;
+  virtual semir::ConstantId parseConstantRange(semir::TypeId Type,
+                                               TokenIndex Begin, TokenIndex End,
+                                               TokenIndex &Next) = 0;
+  virtual semir::ConstantId parseTemplateIntExpression(semir::TypeId Type,
+                                                       TokenIndex Begin,
+                                                       TokenIndex End,
+                                                       TokenIndex &Next) = 0;
   virtual void parseAttributeRange(
-      TokenIndex begin, TokenIndex end,
-      llvm::SmallVectorImpl<semir::AttributeId> &attributes) = 0;
-  virtual void reportError(DiagnosticID id, TokenIndex location,
-                           llvm::ArrayRef<std::string> args) = 0;
+      TokenIndex Begin, TokenIndex End,
+      llvm::SmallVectorImpl<semir::AttributeId> &Attributes) = 0;
+  virtual void reportError(DiagnosticID Id, TokenIndex Location,
+                           llvm::ArrayRef<std::string> Args) = 0;
 
-  virtual semir::ValueId lookupValue(llvm::StringRef name, TokenIndex location,
-                                     semir::TypeId expected) = 0;
-  virtual semir::FunctionId findFunction(llvm::StringRef name) = 0;
+  virtual semir::ValueId lookupValue(llvm::StringRef Name, TokenIndex Location,
+                                     semir::TypeId Expected) = 0;
+  virtual semir::FunctionId findFunction(llvm::StringRef Name) = 0;
   virtual semir::FunctionId
-  findOrCreateDeferredFunction(llvm::StringRef name, semir::TypeId returnType,
-                               TokenIndex location) = 0;
-  virtual bool hasTemplate(llvm::StringRef name) = 0;
-  virtual bool templateParamIsType(llvm::StringRef name, size_t index) = 0;
-  virtual semir::TypeId templateParamType(llvm::StringRef name,
-                                          size_t index) = 0;
+  findOrCreateDeferredFunction(llvm::StringRef Name, semir::TypeId ReturnType,
+                               TokenIndex Location) = 0;
+  virtual bool hasTemplate(llvm::StringRef Name) = 0;
+  virtual bool templateParamIsType(llvm::StringRef Name, size_t Index) = 0;
+  virtual semir::TypeId templateParamType(llvm::StringRef Name,
+                                          size_t Index) = 0;
   virtual semir::FunctionId instantiateTemplate(
-      llvm::StringRef name, llvm::ArrayRef<semir::TypeId> typeArgs,
-      llvm::ArrayRef<semir::ConstantId> valueArgs, TokenIndex location) = 0;
-  virtual bool validateInlineAsm(semir::TypeId functionType,
-                                 llvm::StringRef constraints,
-                                 TokenIndex location) = 0;
-  virtual void validateIntrinsicTarget(llvm::StringRef name,
-                                       llvm::StringRef targetCPU,
-                                       llvm::StringRef targetFeatures,
-                                       TokenIndex location) = 0;
+      llvm::StringRef Name, llvm::ArrayRef<semir::TypeId> TypeArgs,
+      llvm::ArrayRef<semir::ConstantId> ValueArgs, TokenIndex Location) = 0;
+  virtual bool validateInlineAsm(semir::TypeId FunctionType,
+                                 llvm::StringRef Constraints,
+                                 TokenIndex Location) = 0;
+  virtual void validateIntrinsicTarget(llvm::StringRef Name,
+                                       llvm::StringRef TargetCpu,
+                                       llvm::StringRef TargetFeatures,
+                                       TokenIndex Location) = 0;
   virtual llvm::StringRef functionTargetCPU() = 0;
   virtual llvm::StringRef functionTargetFeatures() = 0;
   virtual semir::ValueId emitInstruction(const InstructionEmission &) = 0;
@@ -123,13 +123,13 @@ struct InstructionParserContext {
 /// Parses the opcode-specific operand grammar for one instruction.
 class InstructionParser {
 public:
-  explicit InstructionParser(InstructionParserContext &context)
-      : Context(context) {}
+  explicit InstructionParser(InstructionParserContext &Context)
+      : Context(Context) {}
 
-  void parse(NodeId node, semir::BlockId block);
+  void parse(NodeId Node, semir::BlockId Block);
 
 private:
-  void parseBody(NodeId node, semir::BlockId block);
+  void parseBody(NodeId Node, semir::BlockId Block);
   void flush();
   InstructionParserContext &Context;
   InstructionEmission Emission;

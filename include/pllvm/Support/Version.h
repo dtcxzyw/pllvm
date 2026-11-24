@@ -31,11 +31,11 @@ struct DialectFeature {
 
 /// Returns the version information for a dialect construct, or null when the
 /// spelling is a generic LLVM attribute or not version-gated.
-const DialectFeature *findDialectFeature(llvm::StringRef name);
+const DialectFeature *findDialectFeature(llvm::StringRef Name);
 
 /// Returns whether a construct is available in the linked toolchain.
-bool dialectFeatureAvailable(llvm::StringRef name, unsigned linkedMajor,
-                             Channel linkedChannel);
+bool dialectFeatureAvailable(llvm::StringRef Name, unsigned LinkedMajor,
+                             Channel LinkedChannel);
 
 } // namespace pllvm
 

@@ -25,8 +25,10 @@ const DiagnosticInfo DiagnosticInfos[] = {
 #undef PLLVM_DIAG
 };
 
-llvm::StringRef severityName(Severity level) {
-  switch (level) {
+} // namespace
+
+static llvm::StringRef severityName(Severity Level) {
+  switch (Level) {
   case Severity::Note:
     return "note";
   case Severity::Warning:
@@ -39,97 +41,95 @@ llvm::StringRef severityName(Severity level) {
   llvm_unreachable("unknown severity");
 }
 
-std::string formatMessage(llvm::StringRef format,
-                          llvm::ArrayRef<std::string> args) {
-  std::string result;
-  result.reserve(format.size() + 16);
-  for (size_t i = 0; i != format.size(); ++i) {
-    char c = format[i];
-    if (c == '{' && i + 1 < format.size() && format[i + 1] == '{') {
-      result.push_back('{');
-      ++i;
+static std::string formatMessage(llvm::StringRef Format,
+                                 llvm::ArrayRef<std::string> Args) {
+  std::string Result;
+  Result.reserve(Format.size() + 16);
+  for (size_t I = 0; I != Format.size(); ++I) {
+    char C = Format[I];
+    if (C == '{' && I + 1 < Format.size() && Format[I + 1] == '{') {
+      Result.push_back('{');
+      ++I;
       continue;
     }
-    if (c == '}' && i + 1 < format.size() && format[i + 1] == '}') {
-      result.push_back('}');
-      ++i;
+    if (C == '}' && I + 1 < Format.size() && Format[I + 1] == '}') {
+      Result.push_back('}');
+      ++I;
       continue;
     }
-    if (c != '{') {
-      result.push_back(c);
+    if (C != '{') {
+      Result.push_back(C);
       continue;
     }
-    size_t close = format.find('}', i + 1);
-    if (close == llvm::StringRef::npos) {
-      result.push_back(c);
+    size_t Close = Format.find('}', I + 1);
+    if (Close == llvm::StringRef::npos) {
+      Result.push_back(C);
       continue;
     }
-    llvm::StringRef indexText = format.slice(i + 1, close).trim();
-    unsigned index = 0;
-    if (indexText.getAsInteger(10, index) || index >= args.size()) {
-      result.append(format.slice(i, close + 1).str());
+    llvm::StringRef IndexText = Format.slice(I + 1, Close).trim();
+    unsigned Index = 0;
+    if (IndexText.getAsInteger(10, Index) || Index >= Args.size()) {
+      Result.append(Format.slice(I, Close + 1).str());
     } else {
-      result += args[index];
+      Result += Args[Index];
     }
-    i = close;
+    I = Close;
   }
-  return result;
+  return Result;
 }
 
-} // namespace
-
-llvm::StringRef getDiagnosticName(DiagnosticID id) {
-  unsigned index = static_cast<unsigned>(id);
-  if (index >= std::size(DiagnosticInfos))
+llvm::StringRef getDiagnosticName(DiagnosticID Id) {
+  unsigned Index = static_cast<unsigned>(Id);
+  if (Index >= std::size(DiagnosticInfos))
     return "unknown";
-  return DiagnosticInfos[index].Name;
+  return DiagnosticInfos[Index].Name;
 }
 
-llvm::StringRef getDiagnosticMessage(DiagnosticID id) {
-  unsigned index = static_cast<unsigned>(id);
-  if (index >= std::size(DiagnosticInfos))
+llvm::StringRef getDiagnosticMessage(DiagnosticID Id) {
+  unsigned Index = static_cast<unsigned>(Id);
+  if (Index >= std::size(DiagnosticInfos))
     return "unknown diagnostic";
-  return DiagnosticInfos[index].Message;
+  return DiagnosticInfos[Index].Message;
 }
 
-Severity getDiagnosticSeverity(DiagnosticID id) {
-  unsigned index = static_cast<unsigned>(id);
-  if (index >= std::size(DiagnosticInfos))
+Severity getDiagnosticSeverity(DiagnosticID Id) {
+  unsigned Index = static_cast<unsigned>(Id);
+  if (Index >= std::size(DiagnosticInfos))
     return Severity::Error;
-  return DiagnosticInfos[index].Level;
+  return DiagnosticInfos[Index].Level;
 }
 
-DiagnosticBuilder::DiagnosticBuilder(DiagnosticBuilder &&other) noexcept
-    : Engine(other.Engine), Index(other.Index) {
-  other.Engine = nullptr;
+DiagnosticBuilder::DiagnosticBuilder(DiagnosticBuilder &&Other) noexcept
+    : Engine(Other.Engine), Index(Other.Index) {
+  Other.Engine = nullptr;
 }
 
 DiagnosticBuilder &
-DiagnosticBuilder::operator=(DiagnosticBuilder &&other) noexcept {
-  Engine = other.Engine;
-  Index = other.Index;
-  other.Engine = nullptr;
+DiagnosticBuilder::operator=(DiagnosticBuilder &&Other) noexcept {
+  Engine = Other.Engine;
+  Index = Other.Index;
+  Other.Engine = nullptr;
   return *this;
 }
 
-DiagnosticBuilder &DiagnosticBuilder::addNote(SourceLocation location,
-                                              llvm::Twine message) {
+DiagnosticBuilder &DiagnosticBuilder::addNote(SourceLocation Location,
+                                              llvm::Twine Message) {
   if (Engine)
-    Engine->getDiagnostic(Index).Notes.push_back({location, message.str()});
+    Engine->getDiagnostic(Index).Notes.push_back({Location, Message.str()});
   return *this;
 }
 
-DiagnosticBuilder &DiagnosticBuilder::addFixIt(SourceRange range,
-                                               llvm::StringRef replacement) {
+DiagnosticBuilder &DiagnosticBuilder::addFixIt(SourceRange Range,
+                                               llvm::StringRef Replacement) {
   if (Engine)
-    Engine->getDiagnostic(Index).FixIts.push_back({range, replacement.str()});
+    Engine->getDiagnostic(Index).FixIts.push_back({Range, Replacement.str()});
   return *this;
 }
 
-bool DiagnosticEngine::shouldEmit(Severity level) {
-  if (level == Severity::Warning)
+bool DiagnosticEngine::shouldEmit(Severity Level) {
+  if (Level == Severity::Warning)
     ++WarningCount;
-  if (level != Severity::Error && level != Severity::Fatal)
+  if (Level != Severity::Error && Level != Severity::Fatal)
     return true;
   if (ErrorCount >= ErrorLimit) {
     ++SuppressedCount;
@@ -139,35 +139,35 @@ bool DiagnosticEngine::shouldEmit(Severity level) {
   return true;
 }
 
-DiagnosticBuilder DiagnosticEngine::report(DiagnosticID id,
-                                           SourceLocation location) {
-  return report(id, location, {});
+DiagnosticBuilder DiagnosticEngine::report(DiagnosticID Id,
+                                           SourceLocation Location) {
+  return report(Id, Location, {});
 }
 
-DiagnosticBuilder DiagnosticEngine::report(DiagnosticID id,
-                                           SourceLocation location,
-                                           llvm::ArrayRef<std::string> args) {
-  Severity level = getDiagnosticSeverity(id);
-  if (!shouldEmit(level)) {
-    if ((level == Severity::Error || level == Severity::Fatal) &&
+DiagnosticBuilder DiagnosticEngine::report(DiagnosticID Id,
+                                           SourceLocation Location,
+                                           llvm::ArrayRef<std::string> Args) {
+  Severity Level = getDiagnosticSeverity(Id);
+  if (!shouldEmit(Level)) {
+    if ((Level == Severity::Error || Level == Severity::Fatal) &&
         !LimitReported) {
       LimitReported = true;
-      Diagnostic limit;
-      limit.ID = DiagnosticID::err_error_limit;
-      limit.Level = Severity::Error;
-      limit.Location = location;
-      limit.Message = getDiagnosticMessage(DiagnosticID::err_error_limit).str();
-      Diagnostics.push_back(std::move(limit));
+      Diagnostic Limit;
+      Limit.ID = DiagnosticID::err_error_limit;
+      Limit.Level = Severity::Error;
+      Limit.Location = Location;
+      Limit.Message = getDiagnosticMessage(DiagnosticID::err_error_limit).str();
+      Diagnostics.push_back(std::move(Limit));
     }
     return {};
   }
 
-  Diagnostic diagnostic;
-  diagnostic.ID = id;
-  diagnostic.Level = level;
-  diagnostic.Location = location;
-  diagnostic.Message = formatMessage(getDiagnosticMessage(id), args);
-  Diagnostics.push_back(std::move(diagnostic));
+  Diagnostic Diagnostic;
+  Diagnostic.ID = Id;
+  Diagnostic.Level = Level;
+  Diagnostic.Location = Location;
+  Diagnostic.Message = formatMessage(getDiagnosticMessage(Id), Args);
+  Diagnostics.push_back(std::move(Diagnostic));
   Finalized = false;
   return DiagnosticBuilder(*this,
                            static_cast<uint32_t>(Diagnostics.size() - 1));
@@ -176,12 +176,12 @@ DiagnosticBuilder DiagnosticEngine::report(DiagnosticID id,
 void DiagnosticEngine::finalize() {
   if (Finalized)
     return;
-  std::stable_sort(Diagnostics.begin(), Diagnostics.end(),
-                   [](const Diagnostic &lhs, const Diagnostic &rhs) {
-                     if (lhs.Location != rhs.Location)
-                       return lhs.Location < rhs.Location;
-                     return lhs.ID < rhs.ID;
-                   });
+  llvm::stable_sort(Diagnostics,
+                    [](const Diagnostic &Lhs, const Diagnostic &Rhs) {
+                      if (Lhs.Location != Rhs.Location)
+                        return Lhs.Location < Rhs.Location;
+                      return Lhs.ID < Rhs.ID;
+                    });
   Finalized = true;
 }
 
@@ -194,49 +194,49 @@ void DiagnosticEngine::clear() {
   Finalized = false;
 }
 
-void printDiagnostic(llvm::raw_ostream &os, const SourceManager &sourceManager,
-                     const Diagnostic &diagnostic) {
-  if (diagnostic.Location.isValid()) {
-    LineCol lineCol = sourceManager.getLineCol(diagnostic.Location);
-    os << sourceManager.getDisplayName(diagnostic.Location.getFile()) << ':'
-       << lineCol.line << ':' << lineCol.column << ": ";
+void printDiagnostic(llvm::raw_ostream &Os, const SourceManager &SourceManager,
+                     const Diagnostic &Diagnostic) {
+  if (Diagnostic.Location.isValid()) {
+    LineCol LineCol = SourceManager.getLineCol(Diagnostic.Location);
+    Os << SourceManager.getDisplayName(Diagnostic.Location.getFile()) << ':'
+       << LineCol.Line << ':' << LineCol.Column << ": ";
   }
-  os << severityName(diagnostic.Level) << ": " << diagnostic.Message << '\n';
+  Os << severityName(Diagnostic.Level) << ": " << Diagnostic.Message << '\n';
 
-  if (diagnostic.Location.isValid()) {
-    llvm::StringRef line = sourceManager.getLine(diagnostic.Location);
-    LineCol lineCol = sourceManager.getLineCol(diagnostic.Location);
-    os << line << '\n';
-    unsigned column = lineCol.column ? lineCol.column - 1 : 0;
-    for (unsigned i = 0; i != column; ++i)
-      os << (i < line.size() && line[i] == '\t' ? '\t' : ' ');
-    os << "^\n";
+  if (Diagnostic.Location.isValid()) {
+    llvm::StringRef Line = SourceManager.getLine(Diagnostic.Location);
+    LineCol LineCol = SourceManager.getLineCol(Diagnostic.Location);
+    Os << Line << '\n';
+    unsigned Column = LineCol.Column ? LineCol.Column - 1 : 0;
+    for (unsigned I = 0; I != Column; ++I)
+      Os << (I < Line.size() && Line[I] == '\t' ? '\t' : ' ');
+    Os << "^\n";
   }
 
-  for (const Note &note : diagnostic.Notes) {
-    if (note.Location.isValid()) {
-      LineCol lineCol = sourceManager.getLineCol(note.Location);
-      os << sourceManager.getDisplayName(note.Location.getFile()) << ':'
-         << lineCol.line << ':' << lineCol.column << ": ";
+  for (const Note &Note : Diagnostic.Notes) {
+    if (Note.Location.isValid()) {
+      LineCol LineCol = SourceManager.getLineCol(Note.Location);
+      Os << SourceManager.getDisplayName(Note.Location.getFile()) << ':'
+         << LineCol.Line << ':' << LineCol.Column << ": ";
     }
-    os << "note: " << note.Message << '\n';
+    Os << "note: " << Note.Message << '\n';
   }
 
-  for (const FixIt &fixIt : diagnostic.FixIts) {
-    if (!fixIt.Range.isValid())
+  for (const FixIt &FixIt : Diagnostic.FixIts) {
+    if (!FixIt.Range.isValid())
       continue;
-    LineCol lineCol = sourceManager.getLineCol(fixIt.Range.getBegin());
-    os << "fix-it:"
-       << sourceManager.getDisplayName(fixIt.Range.getBegin().getFile()) << ':'
-       << lineCol.line << ':' << lineCol.column << ": \"" << fixIt.Replacement
+    LineCol LineCol = SourceManager.getLineCol(FixIt.Range.getBegin());
+    Os << "fix-it:"
+       << SourceManager.getDisplayName(FixIt.Range.getBegin().getFile()) << ':'
+       << LineCol.Line << ':' << LineCol.Column << ": \"" << FixIt.Replacement
        << "\"\n";
   }
 }
 
-void DiagnosticEngine::print(llvm::raw_ostream &os) {
+void DiagnosticEngine::print(llvm::raw_ostream &Os) {
   finalize();
-  for (const Diagnostic &diagnostic : Diagnostics)
-    printDiagnostic(os, *SourceManagerRef, diagnostic);
+  for (const Diagnostic &Diagnostic : Diagnostics)
+    printDiagnostic(Os, *SourceManagerRef, Diagnostic);
 }
 
 } // namespace pllvm

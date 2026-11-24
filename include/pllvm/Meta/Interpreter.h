@@ -21,16 +21,16 @@ class InterpreterHost {
 public:
   virtual ~InterpreterHost() = default;
   virtual const MetaFunctionDefinition *
-  findMetaFunction(llvm::StringRef name) const = 0;
+  findMetaFunction(llvm::StringRef Name) const = 0;
   virtual std::optional<llvm::APInt>
-  findMetaConstant(llvm::StringRef name) const = 0;
+  findMetaConstant(llvm::StringRef Name) const = 0;
 };
 
 /// Evaluates the pure IR subset used by meta functions without JIT
 /// compilation. Values use arbitrary-precision integers.
 class Interpreter {
 public:
-  Interpreter(InterpreterHost &host, DiagnosticEngine &diagnostics);
+  Interpreter(InterpreterHost &Host, DiagnosticEngine &Diagnostics);
   ~Interpreter();
 
   Interpreter(const Interpreter &) = delete;
@@ -39,7 +39,7 @@ public:
   /// Evaluates a meta function on demand. Results are memoized; recursive
   /// calls report a cycle diagnostic.
   llvm::Expected<llvm::APInt>
-  evaluate(llvm::StringRef name, llvm::ArrayRef<llvm::APInt> arguments = {});
+  evaluate(llvm::StringRef Name, llvm::ArrayRef<llvm::APInt> Arguments = {});
 
 private:
   struct Impl;
