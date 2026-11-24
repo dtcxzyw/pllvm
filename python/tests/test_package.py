@@ -709,3 +709,48 @@ def test_lock_records_renamed_dependency_names(tmp_path):
     assert entries["actual"]["source"] == "path"
     assert entries["actual"]["dependencies"] == []
     cli.ensure_lock(app, document, offline=True)
+
+
+def test_fresh_git_graph_fetches_transitive_packages(tmp_path, monkeypatch):
+    import subprocess
+    import tomlkit
+
+    def make_repo(path, name, manifest_extra=""):
+        path.mkdir()
+        (path / "pllvm.toml").write_text(
+            f"[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"
+            + manifest_extra
+        )
+        subprocess.run(["git", "init"], cwd=path, check=True,
+                       capture_output=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"],
+                       cwd=path, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=path,
+                       check=True)
+        subprocess.run(["git", "add", "."], cwd=path, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=path, check=True,
+                       capture_output=True)
+
+    leaf = tmp_path / "leaf"
+    make_repo(leaf, "leaf")
+    middle = tmp_path / "middle"
+    make_repo(
+        middle, "middle",
+        f"[dependencies]\nleaf = {{ git = \"{leaf}\" }}\n")
+    app = tmp_path / "app"
+    app.mkdir()
+    manifest = app / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        f"[dependencies]\nmiddle = {{ git = \"{middle}\" }}\n"
+    )
+    monkeypatch.setenv("PLLVM_GIT_CACHE", str(tmp_path / "git-cache"))
+    document = cli.load_manifest(manifest)
+    cli.fetch_dependency_graph(app, document, {}, False)
+    cli.write_lockfile(app, document, offline=False)
+    lock = tomlkit.parse((app / "pllvm.lock").read_text())
+    entries = {str(entry["name"]): entry for entry in lock["package"]}
+    assert entries["middle"]["dependencies"] == ["leaf"]
+    assert entries["leaf"]["source"] == "git"
+    assert entries["leaf"]["commit"]
+    cli.ensure_lock(app, document, offline=True)

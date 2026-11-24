@@ -1,0 +1,12 @@
+; RUN: rm -rf %t && mkdir -p %t/dep/src
+; RUN: printf '[package]\nname = "dep"\nversion = "0.1.0"\n[lib]\nname = "dep"\npath = "src/lib.pll"\n' > %t/dep/pllvm.toml
+; RUN: printf 'define i32 @util_value() {\nentry:\n  ret i32 42\n}\n' > %t/dep/src/util.pll
+; RUN: printf 'import dep.util\ndefine i32 @dep_value() {\nentry:\n  %%%%r = call i32 @util_value()\n  ret i32 %%%%r\n}\n' > %t/dep/src/lib.pll
+; RUN: cd %t/dep && %pllvm build
+; RUN: %FileCheck %s --input-file=%t/dep/build/dev/cache/prebuilt/util.plli
+; CHECK: module dep.util
+; RUN: %pllvm new %t/app --bin
+; RUN: printf '\n[dependencies]\ndep = { path = "../dep" }\n' >> %t/app/pllvm.toml
+; RUN: printf '%%s\n' 'import dep.util' '' 'define i32 @main() {' 'entry:' '  %%r = call i32 @util_value()' '  %%ok = icmp eq i32 %%r, 42' '  %%bad = select i1 %%ok, i32 0, i32 1' '  ret i32 %%bad' '}' > %t/app/src/main.pll
+; RUN: cd %t/app && %pllvm build
+; RUN: cd %t/app && %pllvm run

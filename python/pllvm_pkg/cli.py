@@ -577,6 +577,38 @@ def ensure_git_dependency(name: str, spec: dict, root: Path,
 
 
 
+def fetch_dependency_graph(owner_root: Path,
+                          document: tomlkit.TOMLDocument, patches: dict,
+                          offline: bool,
+                          stack: tuple[Path, ...] | None = None) -> None:
+    stack = stack or ()
+    if owner_root in stack:
+        return
+    dependencies = document.get("dependencies", {})
+    if not isinstance(dependencies, dict):
+        return
+    for name, spec in dependencies.items():
+        effective, _ = _effective_dependency(str(name), spec, patches)
+        if not isinstance(effective, dict):
+            continue
+        if "git" in effective:
+            dependency_root = ensure_git_dependency(
+                str(name), effective, owner_root, offline)
+        elif "path" in effective:
+            dependency_root = (owner_root / str(effective["path"])).resolve()
+        else:
+            continue
+        manifest_path = dependency_root / MANIFEST
+        if not manifest_path.exists():
+            continue
+        if dependency_root in stack:
+            raise SystemExit(
+                f"pllvm: dependency cycle at '{dependency_root}'")
+        fetch_dependency_graph(
+            dependency_root, load_manifest(manifest_path), patches, offline,
+            stack + (dependency_root,))
+
+
 def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
     package = document.get("package")
     if not isinstance(package, dict):
@@ -782,6 +814,10 @@ def prepare_dependency_api(package_root: Path, profile: str,
     module_name = str(document.get("package", {}).get("name", package_root.name))
     if "." not in module_name:
         shutil.copy2(interface, source_dir / f"{module_name}.plli")
+    prebuilt = package_output_dir(package_root, profile, target) / "cache" / "prebuilt"
+    if prebuilt.is_dir():
+        for module_interface in sorted(prebuilt.glob("*.plli")):
+            shutil.copy2(module_interface, source_dir / module_interface.name)
     return api_dir
 
 
@@ -1105,8 +1141,7 @@ def precompile_package_modules(root: Path, document: tomlkit.TOMLDocument,
         if library_path is not None and resolved == library_path:
             modules[resolved] = package_name
         else:
-            modules[resolved] = source.stem
-    stem_to_module = {path.stem: module for path, module in modules.items()}
+            modules[resolved] = f"{package_name}.{source.stem}"
     dependencies: dict[Path, set[Path]] = {path: set() for path in modules}
     import_pattern = re.compile(r"^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*)",
                                 re.MULTILINE)
@@ -1229,12 +1264,14 @@ def _build_package(args: argparse.Namespace, state: BuildState,
     else:
         profile = "release" if args.release else "dev"
     profile_config = resolve_profile(document, profile)
-    ensure_lock(root, document, bool(getattr(args, "offline", False)))
     inherited_patches = getattr(args, "patches", None)
     patches = dict(inherited_patches) if isinstance(inherited_patches, dict) else {}
     own_patches = document.get("patch", {})
     if isinstance(own_patches, dict):
         patches.update(own_patches)
+    offline = bool(getattr(args, "offline", False))
+    fetch_dependency_graph(root, document, patches, offline)
+    ensure_lock(root, document, offline)
     output_dir = package_output_dir(root, profile, args.target)
     output_dir.mkdir(parents=True, exist_ok=True)
     dependencies = document.get("dependencies", {})
@@ -1510,6 +1547,8 @@ def _build_package(args: argparse.Namespace, state: BuildState,
             cached_output = artifact / "output"
             if cached_output.exists():
                 shutil.copy2(cached_output, output)
+                for dwo in artifact.glob("*.dwo"):
+                    shutil.copy2(dwo, output.parent / dwo.name)
                 for header in artifact.glob("*.h"):
                     shutil.copy2(header, include_dir / header.name)
                 if is_library:
@@ -1549,6 +1588,9 @@ def _build_package(args: argparse.Namespace, state: BuildState,
             return 1, None, None
         artifact.mkdir(parents=True, exist_ok=True)
         shutil.copy2(output, artifact / "output")
+        dwo = output.with_suffix(".dwo")
+        if dwo.exists():
+            shutil.copy2(dwo, artifact / dwo.name)
         if header.exists():
             shutil.copy2(header, artifact / header.name)
         if is_library:
@@ -1624,16 +1666,26 @@ def command_run(args: argparse.Namespace) -> int:
     if run_args[:1] == ["--"]:
         run_args = run_args[1:]
     environment = os.environ.copy()
-    profile_table = document.get("profile", {})
-    if isinstance(profile_table, dict):
-        selected = profile_table.get(profile, {})
-        if isinstance(selected, dict) and selected.get("pgo-output"):
-            output = Path(str(selected["pgo-output"]))
-            if not output.is_absolute():
-                output = root / output
-            environment.setdefault(
-                "LLVM_PROFILE_FILE", str(output / "default-%p.profraw")
-            )
+    pgo_output = None
+    build_json = package_output_dir(root, profile, None) / "build.json"
+    if build_json.exists():
+        try:
+            metadata = json.loads(build_json.read_text())
+        except (OSError, ValueError):
+            metadata = {}
+        if isinstance(metadata, dict):
+            pgo_output = metadata.get("pgo-output")
+    if not pgo_output:
+        resolved = resolve_profile(document, profile)
+        pgo_output = resolved.get("pgo-output")
+    if pgo_output:
+        output = Path(str(pgo_output))
+        if not output.is_absolute():
+            output = root / output
+        output.mkdir(parents=True, exist_ok=True)
+        environment.setdefault(
+            "LLVM_PROFILE_FILE", str(output / "default-%p.profraw")
+        )
     return subprocess.run([str(binary), *run_args],
                           env=environment).returncode
 
@@ -1786,11 +1838,10 @@ def command_fetch(args: argparse.Namespace) -> int:
                     ("git", "path", "rev", "tag", "branch") if key in entry}
             ensure_git_dependency(name, spec, root, args.offline)
     else:
-        dependencies = document.get("dependencies", {})
-        if isinstance(dependencies, dict):
-            for name, spec in dependencies.items():
-                if isinstance(spec, dict) and "git" in spec:
-                    ensure_git_dependency(str(name), spec, root, args.offline)
+        patches = document.get("patch", {})
+        if not isinstance(patches, dict):
+            patches = {}
+        fetch_dependency_graph(root, document, patches, args.offline)
     if args.offline:
         print("offline: using vendored dependencies")
     return command_lock(args)

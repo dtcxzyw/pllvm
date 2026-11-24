@@ -1,0 +1,7 @@
+; RUN: rm -rf %t && %pllvm new %t/libpkg --lib
+; RUN: printf '\n[profile.dbg]\ninherits = "dev"\ndebug = "line-tables"\nsplit-debuginfo = "unpacked"\n' >> %t/libpkg/pllvm.toml
+; RUN: cd %t/libpkg && env PLLVM_ARTIFACT_CACHE=%t/artifacts %pllvm build --profile dbg
+; RUN: test -f %t/libpkg/build/dbg/libpkg.dwo
+; RUN: rm -rf %t/libpkg/build
+; RUN: cd %t/libpkg && env PLLVM_ARTIFACT_CACHE=%t/artifacts %pllvm build --profile dbg
+; RUN: test -f %t/libpkg/build/dbg/libpkg.dwo
