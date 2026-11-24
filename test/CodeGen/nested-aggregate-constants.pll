@@ -16,6 +16,7 @@
 @structs = global [2 x { i32, i32 }] [{ i32, i32 } { i32 5, i32 6 }, { i32, i32 } { i32 7, i32 8 }]
 @nested = global { i32, [2 x i32] } { i32 9, [2 x i32] [i32 10, i32 11] }
 @vectors = global [2 x <2 x i32>] [<2 x i32> <i32 12, i32 13>, <2 x i32> <i32 14, i32 15>]
+@packed = global [1 x <{ i32, i8 }>] [<{ i32, i8 }> <{ i32 1, i8 2 }>]
 @pointers = global [2 x [2 x ptr]] [[2 x ptr] [ptr @arrays, ptr null], [2 x ptr] [ptr null, ptr @structs]]
 
 define i32 @main() {

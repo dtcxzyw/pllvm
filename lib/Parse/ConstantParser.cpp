@@ -130,7 +130,9 @@ NodeId parseTypeAtom(ParseTree &tree, Cursor &cursor) {
       cursor.at(TokenKind::Less)) {
     TokenKind opener = cursor.peek().Kind;
     if (opener == TokenKind::Less && cursor.peek(1).Kind == TokenKind::LBrace) {
-      cursor.advance(2);
+      // Packed struct type: `<{ ... }>`.  Leave the cursor on the opening
+      // brace so skipBalanced consumes the whole brace list.
+      cursor.advance();
       skipBalanced(cursor, TokenKind::LBrace, TokenKind::RBrace);
       cursor.consume(TokenKind::Greater);
     } else {
