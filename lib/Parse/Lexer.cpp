@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Parse/Lexer.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 
 namespace pllvm {
@@ -180,6 +181,43 @@ void Lexer::lexNumber() {
   emit(isFloat ? TokenKind::Float : TokenKind::Integer, begin, Position);
 }
 
+bool Lexer::lexSpecialFloat() {
+  size_t begin = Position;
+  size_t cursor = Position + 1;
+  size_t labelBegin = cursor;
+  while (cursor < Buffer.size() && isNameChar(Buffer[cursor]))
+    ++cursor;
+  llvm::StringRef label = Buffer.slice(labelBegin, cursor);
+  if (label != "inf" && label != "qnan" && label != "nan" && label != "snan")
+    return false;
+  size_t end = cursor;
+  if (label == "nan" || label == "snan") {
+    if (cursor >= Buffer.size() || Buffer[cursor] != '(')
+      return false;
+    size_t payloadBegin = cursor + 1;
+    size_t close = payloadBegin;
+    while (close < Buffer.size() && Buffer[close] != ')')
+      ++close;
+    if (close >= Buffer.size()) {
+      emit(TokenKind::Float, begin, Buffer.size());
+      return true;
+    }
+    llvm::StringRef payload = Buffer.slice(payloadBegin, close);
+    if (!payload.consume_front("0x") || payload.empty() ||
+        !llvm::all_of(payload,
+                      [](char character) { return isHexDigit(character); })) {
+      Diagnostics.report(DiagnosticID::err_invalid_float,
+                         SourceManagerRef.getLocation(File, begin),
+                         {Buffer.slice(begin, close + 1).str()});
+      emit(TokenKind::Float, begin, close + 1);
+      return true;
+    }
+    end = close + 1;
+  }
+  emit(TokenKind::Float, begin, end);
+  return true;
+}
+
 void Lexer::lexString(bool isCString) {
   size_t begin = Position;
   if (isCString)
@@ -250,23 +288,8 @@ void Lexer::lexToken() {
     return;
   }
 
-  // LLVM prints special float constants as +inf, -inf, +qnan, and so on.
-  if (c == '+' || c == '-') {
-    for (llvm::StringRef spelling : {"inf", "qnan", "snan"}) {
-      bool matches = true;
-      for (size_t i = 0; i != spelling.size(); ++i) {
-        if (peek(i + 1) != spelling[i]) {
-          matches = false;
-          break;
-        }
-      }
-      if (matches && !isNameChar(peek(spelling.size() + 1))) {
-        Position += spelling.size() + 1;
-        emit(TokenKind::Float, begin, Position);
-        return;
-      }
-    }
-  }
+  if ((c == '+' || c == '-') && lexSpecialFloat())
+    return;
 
   if (c == 'c' && peek(1) == '"') {
     lexString(true);

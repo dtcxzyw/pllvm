@@ -32,6 +32,7 @@ private:
   void emitSimple(TokenKind kind);
   void lexName(TokenKind sigilKind, TokenKind nameKind);
   void lexNumber();
+  bool lexSpecialFloat();
   void lexString(bool isCString);
   void lexIdentifier();
 

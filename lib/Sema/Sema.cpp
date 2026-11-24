@@ -12911,41 +12911,115 @@ semir::ConstantId Sema::Impl::parseFloatConstant(semir::TypeId type,
     kind = static_cast<semir::FloatKind>(typeRecord.Data0);
   const llvm::fltSemantics &semantics = getFloatSemantics(kind);
   llvm::APFloat value(semantics);
-  llvm::StringRef digits = spelling;
-  if (digits.starts_with("f0x"))
-    digits = digits.drop_front(1);
-  if (digits.starts_with("0x") && digits.size() > 2 &&
-      (digits[2] == 'K' || digits[2] == 'L' || digits[2] == 'M' ||
-       digits[2] == 'H' || digits[2] == 'R'))
-    digits = digits.drop_front(3);
-  else if (digits.starts_with("0x"))
-    digits = digits.drop_front(2);
-  if ((spelling.starts_with("0x") || spelling.starts_with("f0x")) &&
-      !digits.empty() &&
-      llvm::all_of(digits, [](char c) { return llvm::isHexDigit(c); })) {
-    unsigned bits = llvm::APFloat::semanticsSizeInBits(semantics);
-    llvm::APInt pattern(bits, digits, 16);
-    value = llvm::APFloat(semantics, pattern);
-  } else {
-    llvm::StringRef special = spelling;
-    bool negative = special.starts_with("-");
-    if (negative || special.starts_with("+"))
-      special = special.drop_front();
-    if (special == "inf")
-      value = llvm::APFloat::getInf(semantics, negative);
-    else if (special == "qnan")
-      value = llvm::APFloat::getQNaN(semantics, negative);
-    else if (special == "snan")
-      value = llvm::APFloat::getSNaN(semantics, negative);
-    else {
-      llvm::Expected<llvm::APFloat::opStatus> status =
-          value.convertFromString(spelling, llvm::APFloat::rmNearestTiesToEven);
-      if (!status) {
-        error(DiagnosticID::err_invalid_float, DiagnosticToken,
-              {spelling.str()});
-        llvm::consumeError(status.takeError());
-        value = llvm::APFloat::getZero(semantics);
+  const unsigned bits = llvm::APFloat::semanticsSizeInBits(semantics);
+
+  llvm::StringRef text = spelling;
+  bool negative = text.starts_with("-");
+  if (negative || text.starts_with("+"))
+    text = text.drop_front();
+  auto invalid = [&](llvm::StringRef detail) {
+    error(DiagnosticID::err_invalid_float, DiagnosticToken,
+          {spelling.str() + " (" + detail.str() + ")"});
+    return Module.Constants.addFloat(type, llvm::APFloat::getZero(semantics));
+  };
+  auto payloadValue = [&](llvm::StringRef payload,
+                          bool signaling) -> std::optional<llvm::APFloat> {
+    if (!payload.consume_front("0x") || payload.empty() ||
+        !llvm::all_of(payload, [](char character) {
+          return llvm::isHexDigit(character);
+        }))
+      return std::nullopt;
+    unsigned width = std::max<unsigned>(1, payload.size() * 4);
+    llvm::APInt pattern(width, payload, 16);
+    pattern = pattern.zextOrTrunc(llvm::APFloat::semanticsPrecision(semantics));
+    return signaling ? llvm::APFloat::getSNaN(semantics, negative, &pattern)
+                     : llvm::APFloat::getQNaN(semantics, negative, &pattern);
+  };
+
+  if (text == "inf") {
+    value = llvm::APFloat::getInf(semantics, negative);
+  } else if (text == "qnan") {
+    value = llvm::APFloat::getQNaN(semantics, negative);
+  } else if (text.starts_with("nan(") || text.starts_with("snan(")) {
+    bool signaling = text.starts_with("snan(");
+    size_t open = text.find('(');
+    size_t close = text.rfind(')');
+    if (close == llvm::StringRef::npos || close != text.size() - 1 ||
+        close <= open + 1)
+      return invalid("malformed NaN payload");
+    auto payload = payloadValue(text.slice(open + 1, close), signaling);
+    if (!payload)
+      return invalid("malformed NaN payload");
+    value = *payload;
+  } else if (text.starts_with("f0x")) {
+    llvm::StringRef patternText = text.drop_front(3);
+    if (patternText.empty() || patternText.size() * 4 != bits ||
+        !llvm::all_of(patternText, [](char character) {
+          return llvm::isHexDigit(character);
+        }))
+      return invalid("incorrect bit width");
+    value = llvm::APFloat(semantics, llvm::APInt(bits, patternText, 16));
+  } else if (text.starts_with("0x")) {
+    llvm::StringRef patternText = text.drop_front(2);
+    char prefix = patternText.empty() ? '\0' : patternText.front();
+    if (prefix == 'K' || prefix == 'L' || prefix == 'M' || prefix == 'H' ||
+        prefix == 'R') {
+      patternText = patternText.drop_front();
+      const llvm::fltSemantics *expected = &llvm::APFloat::IEEEdouble();
+      switch (prefix) {
+      case 'K':
+        expected = &llvm::APFloat::x87DoubleExtended();
+        break;
+      case 'L':
+        expected = &llvm::APFloat::IEEEquad();
+        break;
+      case 'M':
+        expected = &llvm::APFloat::PPCDoubleDouble();
+        break;
+      case 'H':
+        expected = &llvm::APFloat::IEEEhalf();
+        break;
+      case 'R':
+        expected = &llvm::APFloat::BFloat();
+        break;
+      default:
+        llvm_unreachable("unhandled floating-point prefix");
       }
+      if (&semantics != expected ||
+          patternText.size() * 4 !=
+              llvm::APFloat::semanticsSizeInBits(*expected) ||
+          !llvm::all_of(patternText, [](char character) {
+            return llvm::isHexDigit(character);
+          }))
+        return invalid("incorrect bit width");
+      value = llvm::APFloat(
+          *expected, llvm::APInt(llvm::APFloat::semanticsSizeInBits(*expected),
+                                 patternText, 16));
+    } else {
+      if (patternText.empty() || patternText.size() > 16 ||
+          !llvm::all_of(patternText, [](char character) {
+            return llvm::isHexDigit(character);
+          }))
+        return invalid("malformed hexadecimal constant");
+      llvm::APFloat parsed(llvm::APFloat::IEEEdouble(),
+                           llvm::APInt(64, patternText, 16));
+      if (&semantics != &llvm::APFloat::IEEEdouble()) {
+        bool ignored = false;
+        parsed.convert(semantics, llvm::APFloat::rmNearestTiesToEven, &ignored);
+      }
+      value = parsed;
+    }
+  } else {
+    llvm::Expected<llvm::APFloat::opStatus> status =
+        value.convertFromString(spelling, llvm::APFloat::rmNearestTiesToEven);
+    if (!status) {
+      error(DiagnosticID::err_invalid_float, DiagnosticToken, {spelling.str()});
+      llvm::consumeError(status.takeError());
+      value = llvm::APFloat::getZero(semantics);
+    } else if (*status & llvm::APFloat::opOverflow) {
+      return invalid("overflow");
+    } else if ((*status & llvm::APFloat::opUnderflow) && value.isZero()) {
+      return invalid("underflow");
     }
   }
   return Module.Constants.addFloat(type, value);

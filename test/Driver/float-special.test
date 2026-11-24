@@ -1,17 +1,29 @@
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: not %pllvm --check %S/../Inputs/float-special-bad-width.pll 2>&1 | %FileCheck %s --check-prefix=BAD
 
 @positive_inf = global double +inf
 @negative_inf = global double -inf
 @positive_nan = global double +qnan
 @negative_nan = global double -qnan
-@signaling_nan = global float +snan
+@payload_nan = global double +nan(0x123)
+@signaling_nan = global float +snan(0x200000)
+@float_bits = global float f0x3F800000
+@double_bits = global double 0x3FF0000000000000
+@x87_bits = global x86_fp80 0xK3FFF8000000000000000
+@half_bits = global half 0xH3C00
 
 ; CHECK: @positive_inf = global double +inf
 ; CHECK: @negative_inf = global double -inf
 ; CHECK: @positive_nan = global double +qnan
 ; CHECK: @negative_nan = global double -qnan
-; CHECK: @signaling_nan = global float +snan
+; CHECK: @payload_nan = global double +nan(
+; CHECK: @signaling_nan = global float +snan(
+; CHECK: @float_bits = global float 1.000000e+00
+; CHECK: @double_bits = global double 1.000000e+00
+; CHECK: @x87_bits = global x86_fp80 1.000000e+00
+; CHECK: @half_bits = global half 1.000000e+00
+; BAD: invalid floating-point literal
 
 define i32 @main() {
 entry:
