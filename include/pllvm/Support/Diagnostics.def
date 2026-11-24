@@ -169,5 +169,6 @@ PLLVM_DIAG(err_config_function_impure, Error,
            "scalar operations")
 PLLVM_DIAG(err_feature_requires_llvm, Error,
            "construct '{0}' requires LLVM {1}, but the linked LLVM is {2}")
+PLLVM_DIAG(err_unterminated_comment, Error, "unterminated block comment")
 
 #undef PLLVM_DIAG

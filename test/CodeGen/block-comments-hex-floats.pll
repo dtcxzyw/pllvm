@@ -1,0 +1,20 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; CHECK: @one_f = global float 1.000000e+00
+; CHECK: @one_d = global double 1.000000e+00
+; CHECK: define {{.*}} @above_2_52(double %x)
+; CHECK: fcmp ogt double %x, f0x4330000000000000
+; CHECK: ret i1
+
+/* Block comments are accepted in LLVM textual IR, including inside
+   instruction operands. */
+@one_f = global float f0x3F800000
+@one_d = global double f0x3FF0000000000000
+
+define i1 @above_2_52(double %x) {
+entry:
+  %r = fcmp ogt double %x, f0x4330000000000000 /* 2^52 */
+  ret i1 %r
+}

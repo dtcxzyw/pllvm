@@ -12864,13 +12864,16 @@ semir::ConstantId Sema::Impl::parseFloatConstant(semir::TypeId type,
   const llvm::fltSemantics &semantics = getFloatSemantics(kind);
   llvm::APFloat value(semantics);
   llvm::StringRef digits = spelling;
+  if (digits.starts_with("f0x"))
+    digits = digits.drop_front(1);
   if (digits.starts_with("0x") && digits.size() > 2 &&
       (digits[2] == 'K' || digits[2] == 'L' || digits[2] == 'M' ||
        digits[2] == 'H' || digits[2] == 'R'))
     digits = digits.drop_front(3);
   else if (digits.starts_with("0x"))
     digits = digits.drop_front(2);
-  if (spelling.starts_with("0x") && !digits.empty() &&
+  if ((spelling.starts_with("0x") || spelling.starts_with("f0x")) &&
+      !digits.empty() &&
       llvm::all_of(digits, [](char c) { return llvm::isHexDigit(c); })) {
     unsigned bits = llvm::APFloat::semanticsSizeInBits(semantics);
     llvm::APInt pattern(bits, digits, 16);

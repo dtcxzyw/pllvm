@@ -58,6 +58,21 @@ void Lexer::skipWhitespaceAndComments() {
         ++Position;
       continue;
     }
+    // LLVM's textual IR also permits C-style block comments, and clang uses
+    // them in generated operand annotations such as
+    // `@llvm.is.fpclass.f64(..., /* (nan) */ i32 3)`.
+    if (c == '/' && peek(1) == '*') {
+      Position += 2;
+      while (!atEnd() && !(peek() == '*' && peek(1) == '/'))
+        ++Position;
+      if (atEnd()) {
+        Diagnostics.report(DiagnosticID::err_unterminated_comment,
+                           SourceManagerRef.getLocation(File, Position));
+        break;
+      }
+      Position += 2;
+      continue;
+    }
     break;
   }
 }
@@ -112,6 +127,14 @@ void Lexer::lexNumber() {
     ++Position;
 
   bool isFloat = false;
+  if (peek() == 'f' && peek(1) == '0' && (peek(2) == 'x' || peek(2) == 'X')) {
+    // LLVM 24 spells a hexadecimal float/double bit pattern as f0x....
+    Position += 3;
+    while (isHexDigit(peek()))
+      ++Position;
+    emit(TokenKind::Float, begin, Position);
+    return;
+  }
   if (peek() == '0' && (peek(1) == 'x' || peek(1) == 'X')) {
     Position += 2;
     if ((peek() == 'K' || peek() == 'L' || peek() == 'M' || peek() == 'H' ||
@@ -221,7 +244,8 @@ void Lexer::lexToken() {
 
   if (isDigit(c) || ((c == '-' || c == '+') && isDigit(peek(1))) ||
       ((c == 'u' || c == 's') && peek(1) == '0' &&
-       (peek(2) == 'x' || peek(2) == 'X'))) {
+       (peek(2) == 'x' || peek(2) == 'X')) ||
+      (c == 'f' && peek(1) == '0' && (peek(2) == 'x' || peek(2) == 'X'))) {
     lexNumber();
     return;
   }
