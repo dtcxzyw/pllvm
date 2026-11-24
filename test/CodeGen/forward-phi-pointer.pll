@@ -1,0 +1,24 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; LLVM pointers are opaque, so a phi declared as ptr may use a GEP result
+; whose internal pointee type differs from the phi's default pointee type.
+; The GEP also appears after the phi in the textual function body.
+
+define ptr @forward_phi(ptr %base, i1 %c) {
+entry:
+  br i1 %c, label %left, label %right
+left:
+  %a = getelementptr [4 x i32], ptr %base, i64 0, i64 1
+  br label %merge
+merge:
+  %p = phi ptr [ %a, %left ], [ %b, %right ]
+  ret ptr %p
+right:
+  %b = getelementptr [4 x i32], ptr %base, i64 0, i64 0
+  br label %merge
+}
+
+; CHECK: phi ptr [
+; CHECK: getelementptr i8, ptr %base

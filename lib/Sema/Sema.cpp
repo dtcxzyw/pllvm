@@ -4126,8 +4126,9 @@ bool Sema::Impl::sameType(semir::TypeId lhs, semir::TypeId rhs) const {
   case semir::TypeKind::Float:
     return left.Data0 == right.Data0;
   case semir::TypeKind::Pointer:
-    return left.Data1 == right.Data1 &&
-           sameType(semir::TypeId(left.Data0), semir::TypeId(right.Data0));
+    // LLVM uses opaque pointers, so pointee types are not part of pointer
+    // identity; two pointers are compatible when their address spaces match.
+    return left.Data1 == right.Data1;
   case semir::TypeKind::Array:
   case semir::TypeKind::Vector:
     return left.Data1 == right.Data1 && left.Flags == right.Flags &&
