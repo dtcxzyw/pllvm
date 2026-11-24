@@ -1,0 +1,12 @@
+; RUN: rm -rf %t.cache && mkdir -p %t.cache
+; RUN: %pllvm --cache-dir %t.cache --emit-llvm-text -I %S/../Inputs %s -o %t.first.ll
+; RUN: %pllvm --cache-dir %t.cache -v --emit-llvm-text -I %S/../Inputs %s -o %t.second.ll 2>&1 | %FileCheck %s
+; CHECK: importC cache hit for 'c_set_a.h, c_set_b.h'
+
+importC ["c_set_a.h", "c_set_b.h"] as c
+
+define i32 @main() {
+entry:
+  %r = call i32 @c.take_point(%c.point zeroinitializer)
+  ret i32 %r
+}

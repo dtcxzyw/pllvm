@@ -154,6 +154,13 @@ struct CImporter::Impl {
                     llvm::ArrayRef<semir::TypeId> logicalParams,
                     llvm::ArrayRef<CAbiInfo> parameterAbi, CAbiInfo returnAbi,
                     llvm::StringRef sourceName);
+  struct CRecordLayout {
+    llvm::SmallVector<semir::TypeId, 0> Fields;
+    bool Packed = false;
+  };
+  void makeStorageFields(uint64_t size, uint64_t align,
+                         llvm::SmallVectorImpl<semir::TypeId> &fields);
+  CRecordLayout buildCRecordLayout(CXType type);
   void importCRecord(CXCursor cursor, llvm::StringRef nameSpace);
   void importCEnum(CXCursor cursor, llvm::StringRef nameSpace);
   void importCTypedef(CXCursor cursor, llvm::StringRef nameSpace);
@@ -162,8 +169,110 @@ struct CImporter::Impl {
                     llvm::StringRef nameSpace);
   void importCDeclarations(CXTranslationUnit unit, llvm::StringRef nameSpace,
                            llvm::StringRef headerPath);
-  void importCHeader(llvm::StringRef header, llvm::StringRef nameSpace);
+  void importCHeaders(llvm::ArrayRef<std::string> headers,
+                      llvm::StringRef nameSpace);
 };
+
+void CImporter::Impl::makeStorageFields(
+    uint64_t size, uint64_t align,
+    llvm::SmallVectorImpl<semir::TypeId> &fields) {
+  if (size == 0)
+    size = 1;
+  semir::TypeId byte = Module.Types.addInteger(8);
+  fields.push_back(Module.Types.addArray(byte, size));
+  if (align <= 1 || (align != 2 && align != 4 && align != 8 && align != 16))
+    return;
+  semir::TypeId unit =
+      Module.Types.addInteger(static_cast<unsigned>(align * 8));
+  fields.push_back(Module.Types.addArray(unit, 0));
+}
+
+CImporter::Impl::CRecordLayout
+CImporter::Impl::buildCRecordLayout(CXType type) {
+  CRecordLayout layout;
+  long long sizeValue = clang_Type_getSizeOf(type);
+  long long alignValue = clang_Type_getAlignOf(type);
+  uint64_t size = static_cast<uint64_t>(sizeValue > 0 ? sizeValue : 0);
+  uint64_t align = static_cast<uint64_t>(alignValue > 0 ? alignValue : 1);
+  struct Field {
+    semir::TypeId Type;
+    uint64_t Offset = 0;
+    uint64_t Size = 0;
+    uint64_t Align = 1;
+    bool BitField = false;
+  };
+  llvm::SmallVector<Field, 0> fields;
+  struct Context {
+    CImporter::Impl *Self;
+    llvm::SmallVectorImpl<Field> *Fields;
+  };
+  Context context{this, &fields};
+  auto typedVisitor = [](CXCursor cursor, CXClientData data) {
+    Context &context = *static_cast<Context *>(data);
+    Field field;
+    CXType fieldType = clang_getCursorType(cursor);
+    field.Type = context.Self->convertCType(fieldType);
+    long long fieldSize = clang_Type_getSizeOf(fieldType);
+    long long fieldAlign = clang_Type_getAlignOf(fieldType);
+    field.Size = static_cast<uint64_t>(fieldSize > 0 ? fieldSize : 0);
+    field.Align = static_cast<uint64_t>(fieldAlign > 0 ? fieldAlign : 1);
+    long long offset = clang_Cursor_getOffsetOfField(cursor);
+    field.Offset = static_cast<uint64_t>(offset > 0 ? offset : 0) / 8;
+    field.BitField = clang_Cursor_isBitField(cursor) != 0;
+    context.Fields->push_back(field);
+    return CXVisit_Continue;
+  };
+  clang_Type_visitFields(type, typedVisitor, &context);
+
+  bool isUnion =
+      clang_getCursorKind(clang_getTypeDeclaration(type)) == CXCursor_UnionDecl;
+  bool hasBitField = false;
+  bool hasFlexible = false;
+  for (const Field &field : fields) {
+    hasBitField |= field.BitField;
+    if (field.Size == 0)
+      hasFlexible = true;
+  }
+  if (isUnion || hasBitField || fields.empty() || size == 0 || hasFlexible) {
+    makeStorageFields(size, align, layout.Fields);
+    layout.Packed = false;
+    return layout;
+  }
+
+  auto alignUp = [](uint64_t value, uint64_t alignment) {
+    if (alignment <= 1)
+      return value;
+    return (value + alignment - 1) / alignment * alignment;
+  };
+  uint64_t packedOffset = 0;
+  uint64_t naturalOffset = 0;
+  uint64_t maxAlign = 1;
+  bool packedMatches = true;
+  bool naturalMatches = true;
+  uint64_t packedSize = 0;
+  uint64_t naturalSize = 0;
+  for (const Field &field : fields) {
+    packedMatches &= field.Offset == packedOffset;
+    naturalOffset = alignUp(naturalOffset, field.Align);
+    naturalMatches &= field.Offset == naturalOffset;
+    packedOffset += field.Size;
+    naturalOffset += field.Size;
+    packedSize = packedOffset;
+    naturalSize = naturalOffset;
+    maxAlign = std::max(maxAlign, field.Align);
+  }
+  naturalSize = alignUp(naturalSize, maxAlign);
+  if (packedMatches && size == packedSize && align == 1) {
+    layout.Packed = true;
+  } else if (!(naturalMatches && size == naturalSize && align == maxAlign)) {
+    makeStorageFields(size, align, layout.Fields);
+    layout.Packed = false;
+    return layout;
+  }
+  for (const Field &field : fields)
+    layout.Fields.push_back(field.Type);
+  return layout;
+}
 
 semir::TypeId CImporter::Impl::convertCType(CXType type) {
   type = clang_getCanonicalType(type);
@@ -199,14 +308,36 @@ semir::TypeId CImporter::Impl::convertCType(CXType type) {
     return Module.Types.addFloat(semir::FloatKind::Float);
   case CXType_Double:
     return Module.Types.addFloat(semir::FloatKind::Double);
-  case CXType_LongDouble:
-    return Module.Types.addFloat(semir::FloatKind::X86_FP80);
+  case CXType_LongDouble: {
+    llvm::Triple triple(Options.TargetTriple.empty()
+                            ? llvm::sys::getDefaultTargetTriple()
+                            : Options.TargetTriple);
+    if (triple.isX86())
+      return Module.Types.addFloat(semir::FloatKind::X86_FP80);
+    if (triple.isPPC())
+      return Module.Types.addFloat(semir::FloatKind::PPC_FP128);
+    return Module.Types.addFloat(semir::FloatKind::FP128);
+  }
   case CXType_Pointer:
   case CXType_BlockPointer:
   case CXType_MemberPointer:
     return Module.Types.addPointer(Module.VoidType, 0);
-  case CXType_Enum:
-    return Module.Types.addInteger(32);
+  case CXType_Enum: {
+    CXString spelling = clang_getTypeSpelling(type);
+    std::string name = clang_getCString(spelling);
+    clang_disposeString(spelling);
+    std::string key = CRecordNamespace + ":" + name;
+    auto existing = CRecordTypes.find(key);
+    if (existing != CRecordTypes.end())
+      return existing->second;
+    CXCursor declaration = clang_getTypeDeclaration(type);
+    CXType underlying = clang_getEnumDeclIntegerType(declaration);
+    semir::TypeId result = underlying.kind == CXType_Invalid
+                               ? Module.Types.addInteger(32)
+                               : convertCType(underlying);
+    CRecordTypes[key] = result;
+    return result;
+  }
   case CXType_Elaborated:
     return convertCType(clang_Type_getNamedType(type));
   case CXType_Attributed:
@@ -239,7 +370,6 @@ semir::TypeId CImporter::Impl::convertCType(CXType type) {
                                     clang_isFunctionTypeVariadic(type) != 0);
   }
   case CXType_Record: {
-    CXCursor declaration = clang_getTypeDeclaration(type);
     CXString spelling = clang_getTypeSpelling(type);
     std::string name = clang_getCString(spelling);
     clang_disposeString(spelling);
@@ -249,34 +379,9 @@ semir::TypeId CImporter::Impl::convertCType(CXType type) {
     auto existing = CRecordTypes.find(key);
     if (existing != CRecordTypes.end())
       return existing->second;
-    long long size = clang_Type_getSizeOf(type);
-    bool isUnion = clang_getCursorKind(declaration) == CXCursor_UnionDecl;
-    bool hasBitField = false;
-    llvm::SmallVector<semir::TypeId, 0> fields;
-    struct FieldContext {
-      CImporter::Impl *Self;
-      llvm::SmallVector<semir::TypeId, 0> *Fields;
-      bool *HasBitField;
-    } fieldContext{this, &fields, &hasBitField};
-    auto fieldVisitor = [](CXCursor cursor, CXClientData data) {
-      FieldContext &context = *static_cast<FieldContext *>(data);
-      if (clang_Cursor_isBitField(cursor))
-        *context.HasBitField = true;
-      semir::TypeId field =
-          context.Self->convertCType(clang_getCursorType(cursor));
-      context.Fields->push_back(field);
-      return CXVisit_Continue;
-    };
-    clang_Type_visitFields(type, fieldVisitor, &fieldContext);
-    if (isUnion || hasBitField || fields.empty() || size <= 0) {
-      semir::TypeId byte = Module.Types.addInteger(8);
-      semir::TypeId bytes = Module.Types.addArray(
-          byte, size > 0 ? static_cast<uint64_t>(size) : 1);
-      fields.clear();
-      fields.push_back(bytes);
-    }
+    CRecordLayout layout = buildCRecordLayout(type);
     semir::TypeId record =
-        Module.Types.addStruct(fields, false, semir::NameId());
+        Module.Types.addStruct(layout.Fields, layout.Packed, semir::NameId());
     CRecordTypes[key] = record;
     return record;
   }
@@ -432,12 +537,19 @@ CAbiTarget CImporter::Impl::cAbiTarget() const {
   if (target.empty())
     target = llvm::sys::getDefaultTargetTriple();
   llvm::Triple triple(target);
-  if (triple.isX86())
-    return CAbiTarget::X86_64;
+  if (triple.isX86()) {
+    if (!triple.isArch64Bit())
+      return CAbiTarget::X86_32;
+    return triple.isOSWindows() ? CAbiTarget::Win64 : CAbiTarget::X86_64;
+  }
   if (triple.isAArch64())
     return CAbiTarget::AArch64;
+  if (triple.isARM())
+    return CAbiTarget::ARM32;
   if (triple.isRISCV())
-    return CAbiTarget::RISCV64;
+    return triple.isArch64Bit() ? CAbiTarget::RISCV64 : CAbiTarget::RISCV32;
+  if (triple.isPPC() && triple.isArch64Bit())
+    return CAbiTarget::PPC64;
   return CAbiTarget::Other;
 }
 
@@ -594,6 +706,42 @@ CAbiInfo CImporter::Impl::classifyCAggregate(CXType type, bool isReturn,
     info.AbiReturn = Module.Types.addStruct(types, false, semir::NameId());
   };
 
+  auto setIntegerParts = [&](uint64_t size, unsigned unitBits) {
+    unsigned unitBytes = unitBits / 8;
+    if (unitBytes == 0)
+      unitBytes = 1;
+    uint64_t offset = 0;
+    while (offset < size) {
+      uint64_t bytes = std::min<uint64_t>(unitBytes, size - offset);
+      unsigned bits = static_cast<unsigned>(bytes * 8);
+      semir::TypeId part = Module.Types.addInteger(bits);
+      info.ParamParts.push_back(CAbiPart{part, offset});
+      if (isReturn)
+        info.ReturnParts.push_back(CAbiPart{part, offset});
+      offset += bytes;
+    }
+    info.StorageSize = std::max<uint64_t>(info.StorageSize, size);
+    if (isReturn)
+      addStructReturn();
+  };
+
+  auto setWordParts = [&](uint64_t size, unsigned unitBits) {
+    unsigned unitBytes = unitBits / 8;
+    if (unitBytes == 0)
+      unitBytes = 1;
+    uint64_t offset = 0;
+    while (offset < size) {
+      semir::TypeId part = Module.Types.addInteger(unitBits);
+      info.ParamParts.push_back(CAbiPart{part, offset});
+      if (isReturn)
+        info.ReturnParts.push_back(CAbiPart{part, offset});
+      offset += unitBytes;
+    }
+    info.StorageSize = std::max<uint64_t>(info.StorageSize, size);
+    if (isReturn)
+      addStructReturn();
+  };
+
   CAbiTarget target = cAbiTarget();
   if (target == CAbiTarget::X86_64) {
     CAbiClassInfo classes;
@@ -641,8 +789,102 @@ CAbiInfo CImporter::Impl::classifyCAggregate(CXType type, bool isReturn,
     return info;
   }
 
+  if (target == CAbiTarget::Win64) {
+    bool direct =
+        info.Size == 1 || info.Size == 2 || info.Size == 4 || info.Size == 8;
+    if (direct)
+      setIntegerCoercion(info.Size);
+    else
+      setMemoryAbi();
+    return info;
+  }
+
+  if (target == CAbiTarget::X86_32) {
+    if (isReturn) {
+      setMemoryAbi();
+      return info;
+    }
+    if (info.Size == 4 || info.Size == 8)
+      setIntegerParts(info.Size, 32);
+    else
+      setMemoryAbi();
+    return info;
+  }
+
   llvm::SmallVector<CAbiLeaf, 8> leaves;
   bool leavesSupported = collectCAbiLeaves(canonical, 0, leaves);
+  if (target == CAbiTarget::ARM32) {
+    if (leavesSupported && !leaves.empty() && leaves.size() <= 4) {
+      bool homogeneous = true;
+      CXType element = clang_getCanonicalType(leaves[0].Type);
+      bool floating =
+          element.kind == CXType_Float || element.kind == CXType_Double;
+      for (const CAbiLeaf &leaf : leaves) {
+        CXType leafType = clang_getCanonicalType(leaf.Type);
+        if (!clang_equalTypes(leafType, element) ||
+            leaf.Type.kind != element.kind)
+          homogeneous = false;
+      }
+      uint64_t elementSize = static_cast<uint64_t>(
+          std::max<long long>(0, clang_Type_getSizeOf(element)));
+      if (floating && homogeneous && elementSize != 0 &&
+          info.Size == elementSize * leaves.size()) {
+        info.ParamParts.push_back(CAbiPart{info.LogicalType, 0});
+        info.StorageSize =
+            std::max<uint64_t>(info.StorageSize, elementSize * leaves.size());
+        if (isReturn)
+          info.AbiReturn = info.LogicalType;
+        return info;
+      }
+    }
+    if (isReturn) {
+      if (info.Size <= 4)
+        setWordParts(info.Size, 32);
+      else
+        setMemoryAbi();
+      return info;
+    }
+    if (info.Size <= 8)
+      setWordParts(info.Size, 32);
+    else
+      setMemoryAbi();
+    return info;
+  }
+
+  if (target == CAbiTarget::PPC64) {
+    if (leavesSupported && !leaves.empty() && info.Size <= 16) {
+      bool homogeneous = true;
+      CXType element = clang_getCanonicalType(leaves[0].Type);
+      bool floating =
+          element.kind == CXType_Float || element.kind == CXType_Double;
+      for (const CAbiLeaf &leaf : leaves) {
+        CXType leafType = clang_getCanonicalType(leaf.Type);
+        if (!clang_equalTypes(leafType, element) ||
+            leaf.Type.kind != element.kind)
+          homogeneous = false;
+      }
+      uint64_t elementSize = static_cast<uint64_t>(
+          std::max<long long>(0, clang_Type_getSizeOf(element)));
+      if (floating && homogeneous && elementSize != 0 &&
+          info.Size == elementSize * leaves.size()) {
+        semir::TypeId elementType = convertCType(element);
+        semir::TypeId array = Module.Types.addArray(elementType, leaves.size());
+        info.ParamParts.push_back(CAbiPart{array, 0});
+        info.ReturnParts.push_back(CAbiPart{array, 0});
+        info.StorageSize =
+            std::max<uint64_t>(info.StorageSize, elementSize * leaves.size());
+        if (isReturn)
+          info.AbiReturn = array;
+        return info;
+      }
+    }
+    if (info.Size > 16)
+      setMemoryAbi();
+    else
+      setIntegerCoercion(info.Size);
+    return info;
+  }
+
   if (target == CAbiTarget::AArch64) {
     if (leavesSupported && !leaves.empty() && leaves.size() <= 4) {
       bool homogeneous = true;
@@ -678,15 +920,16 @@ CAbiInfo CImporter::Impl::classifyCAggregate(CXType type, bool isReturn,
     return info;
   }
 
-  if (target == CAbiTarget::RISCV64) {
+  if (target == CAbiTarget::RISCV64 || target == CAbiTarget::RISCV32) {
     bool hasFloating = false;
     for (const CAbiLeaf &leaf : leaves) {
       CXType leafType = clang_getCanonicalType(leaf.Type);
       hasFloating |=
           leafType.kind == CXType_Float || leafType.kind == CXType_Double;
     }
+    uint64_t registerBytes = target == CAbiTarget::RISCV64 ? 16 : 8;
     if (leavesSupported && !leaves.empty() && leaves.size() <= 2 &&
-        hasFloating && info.Size <= 16) {
+        hasFloating && info.Size <= registerBytes) {
       for (const CAbiLeaf &leaf : leaves) {
         CAbiPart part{convertCType(leaf.Type), leaf.Offset};
         info.ParamParts.push_back(part);
@@ -697,11 +940,14 @@ CAbiInfo CImporter::Impl::classifyCAggregate(CXType type, bool isReturn,
       addStructReturn();
       return info;
     }
-    if (info.Size > 16) {
+    if (info.Size > registerBytes) {
       setMemoryAbi();
       return info;
     }
-    setIntegerCoercion(info.Size);
+    if (target == CAbiTarget::RISCV32)
+      setIntegerParts(info.Size, 32);
+    else
+      setIntegerCoercion(info.Size);
     return info;
   }
 
@@ -964,16 +1210,21 @@ CImporter::Impl::makeCAbiExtensionAttribute(semir::TypeId type) {
   llvm::StringRef name;
   switch (cAbiTarget()) {
   case CAbiTarget::RISCV64:
+  case CAbiTarget::RISCV32:
     if (record.Data0 == 1)
       name = "zeroext";
     else if (record.Data0 > 1 && record.Data0 < 32)
       name = "signext";
     break;
   case CAbiTarget::X86_64:
+  case CAbiTarget::Win64:
+  case CAbiTarget::X86_32:
     if (record.Data0 == 1)
       name = "zeroext";
     break;
   case CAbiTarget::AArch64:
+  case CAbiTarget::ARM32:
+  case CAbiTarget::PPC64:
   case CAbiTarget::Other:
     break;
   }
@@ -994,7 +1245,15 @@ CImporter::Impl::makeCImportExtensionAttribute(CXType type, bool parameter) {
     if (target == CAbiTarget::RISCV64)
       name = isSigned ? "signext" : "zeroext";
   };
+  std::string tripleName = Options.TargetTriple;
+  if (tripleName.empty())
+    tripleName = llvm::sys::getDefaultTargetTriple();
+  llvm::Triple triple(tripleName);
   switch (type.kind) {
+  case CXType_Vector:
+    if (parameter && target == CAbiTarget::X86_32 && triple.isOSWindows())
+      name = "inreg";
+    break;
   case CXType_Bool:
     if (target == CAbiTarget::RISCV64 ||
         (target == CAbiTarget::X86_64 && !parameter))
@@ -1493,36 +1752,16 @@ void CImporter::Impl::importCRecord(CXCursor cursor,
     return;
   FilledCRecordTypes.insert(named.getRawEncoding());
 
-  bool isUnion = clang_getCursorKind(cursor) == CXCursor_UnionDecl;
-  bool hasBitField = false;
-  llvm::SmallVector<semir::TypeId, 0> fields;
-  struct FieldContext {
-    CImporter::Impl *Self;
-    llvm::SmallVector<semir::TypeId, 0> *Fields;
-    bool *HasBitField;
-  } fieldContext{this, &fields, &hasBitField};
-  auto fieldVisitor = [](CXCursor field, CXClientData data) {
-    FieldContext &context = *static_cast<FieldContext *>(data);
-    if (clang_Cursor_isBitField(field))
-      *context.HasBitField = true;
-    context.Fields->push_back(
-        context.Self->convertCType(clang_getCursorType(field)));
-    return CXVisit_Continue;
-  };
-  clang_Type_visitFields(type, fieldVisitor, &fieldContext);
-  long long size = clang_Type_getSizeOf(type);
-  if (isUnion || hasBitField || fields.empty() || size <= 0) {
-    semir::TypeId byte = Module.Types.addInteger(8);
-    fields.clear();
-    fields.push_back(Module.Types.addArray(
-        byte, size > 0 ? static_cast<uint64_t>(size) : 1));
-  }
-  Module.Types.setStructBody(named, fields, false);
+  CRecordLayout layout = buildCRecordLayout(clang_getCursorType(cursor));
+  Module.Types.setStructBody(named, layout.Fields, layout.Packed);
   Module.Types.setStructOpaque(named, false);
 }
 
 void CImporter::Impl::importCEnum(CXCursor cursor, llvm::StringRef nameSpace) {
-  semir::TypeId type = Module.Types.addInteger(32);
+  CXType underlying = clang_getEnumDeclIntegerType(cursor);
+  semir::TypeId type = underlying.kind == CXType_Invalid
+                           ? Module.Types.addInteger(32)
+                           : convertCType(underlying);
   CXString spelling = clang_getTypeSpelling(clang_getCursorType(cursor));
   std::string key = CRecordNamespace + ":" + clang_getCString(spelling);
   clang_disposeString(spelling);
@@ -1548,8 +1787,9 @@ void CImporter::Impl::importCEnum(CXCursor cursor, llvm::StringRef nameSpace) {
     if (name.empty())
       return CXChildVisit_Continue;
     int64_t value = clang_getEnumConstantDeclValue(constant);
+    unsigned bits = context.Self->Module.Types.get(context.Type).Data0;
     semir::ConstantId id = context.Self->Module.Constants.addInteger(
-        context.Type, llvm::APInt(32, static_cast<uint64_t>(value), true));
+        context.Type, llvm::APInt(bits, static_cast<uint64_t>(value), true));
     context.Self->Hooks.addConstant(context.NameSpace.str() + "." + name,
                                     context.Type, id);
     return CXChildVisit_Continue;
@@ -1620,6 +1860,9 @@ void CImporter::Impl::importCMacro(CXTranslationUnit unit, CXCursor cursor,
     if (tokens)
       clang_disposeTokens(unit, tokens, count);
     SkippedMacros.insert(qualified);
+    if (!llvm::StringRef(name).starts_with("__"))
+      Diagnostics.report(DiagnosticID::warn_c_macro_skipped, SourceLocation(),
+                         {qualified});
     return;
   }
   llvm::SmallVector<std::string, 8> spellings;
@@ -1760,8 +2003,13 @@ void CImporter::Impl::importCMacro(CXTranslationUnit unit, CXCursor cursor,
   };
   parseExpression = [&]() -> std::optional<int64_t> { return binary(0); };
   auto value = parseExpression();
-  if (!value || position != spellings.size())
+  if (!value || position != spellings.size()) {
+    SkippedMacros.insert(qualified);
+    if (!llvm::StringRef(name).starts_with("__"))
+      Diagnostics.report(DiagnosticID::warn_c_macro_skipped, SourceLocation(),
+                         {qualified});
     return;
+  }
   CMacroIntegers[name] = *value;
   semir::TypeId type = Module.Types.addInteger(
       *value >= -2147483648LL && *value <= 2147483647LL ? 32 : 64);
@@ -1807,11 +2055,14 @@ void CImporter::Impl::importCDeclarations(CXTranslationUnit unit,
   clang_visitChildren(clang_getTranslationUnitCursor(unit), visitor, &context);
 }
 
-void CImporter::Impl::importCHeader(llvm::StringRef header,
-                                    llvm::StringRef nameSpace) {
-  llvm::SmallString<256> headerPath(header);
-  if (!llvm::sys::path::is_absolute(headerPath)) {
-    bool found = false;
+void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> headers,
+                                     llvm::StringRef nameSpace) {
+  if (headers.empty())
+    return;
+  auto resolveHeader = [&](llvm::StringRef header) {
+    llvm::SmallString<256> headerPath(header);
+    if (llvm::sys::path::is_absolute(headerPath))
+      return llvm::SmallString<256>(headerPath);
     llvm::SmallVector<llvm::StringRef, 16> directories;
     directories.push_back(Options.SourceDirectory);
     for (const std::string &path : Options.IncludePaths)
@@ -1826,15 +2077,19 @@ void CImporter::Impl::importCHeader(llvm::StringRef header,
         continue;
       llvm::SmallString<256> candidate(directory);
       llvm::sys::path::append(candidate, header);
-      if (llvm::sys::fs::exists(candidate)) {
-        headerPath = candidate;
-        found = true;
-        break;
-      }
+      if (llvm::sys::fs::exists(candidate))
+        return llvm::SmallString<256>(candidate);
     }
-    if (!found)
-      headerPath = header;
-  }
+    return llvm::SmallString<256>(header);
+  };
+  llvm::SmallVector<llvm::SmallString<256>, 0> resolved;
+  for (const std::string &header : headers)
+    resolved.push_back(resolveHeader(header));
+  llvm::SmallString<256> headerPath =
+      resolved.size() == 1 ? resolved.front() : resolved.front();
+  std::string headerText = headers.front();
+  for (size_t i = 1; i != headers.size(); ++i)
+    headerText += ", " + headers[i];
 
   CXIndex index = clang_createIndex(0, 0);
   llvm::SmallVector<std::string, 8> argumentStorage;
@@ -1876,19 +2131,56 @@ void CImporter::Impl::importCHeader(llvm::StringRef header,
     mix(clang_getCString(version));
     clang_disposeString(version);
   }
-  mix(headerPath);
-  auto headerBuffer = llvm::MemoryBuffer::getFile(headerPath);
-  if (headerBuffer)
-    mix((*headerBuffer)->getBuffer());
+  mix(std::to_string(resolved.size()));
+  for (const llvm::SmallString<256> &path : resolved) {
+    mix(path);
+    auto headerBuffer = llvm::MemoryBuffer::getFile(path);
+    if (headerBuffer)
+      mix((*headerBuffer)->getBuffer());
+  }
   for (const std::string &argument : argumentStorage)
     mix(argument);
 
   llvm::SmallString<256> cachePath;
+  llvm::SmallString<256> umbrellaPath;
+  bool removeUmbrella = false;
+  std::string umbrellaSource;
+  llvm::SmallString<256> parsePath = headerPath;
+  if (resolved.size() > 1) {
+    umbrellaSource = "";
+    for (const llvm::SmallString<256> &path : resolved) {
+      umbrellaSource += "#include \"";
+      llvm::SmallString<256> slashed(path);
+      llvm::sys::path::native(slashed, llvm::sys::path::Style::posix);
+      umbrellaSource += slashed.str().str();
+      umbrellaSource += "\"\n";
+    }
+  }
   if (!Options.CacheDir.empty()) {
     cachePath = Options.CacheDir;
     llvm::sys::path::append(cachePath, "importC");
     llvm::sys::fs::create_directories(cachePath);
     llvm::sys::path::append(cachePath, llvm::utohexstr(cacheKey) + ".pch");
+    if (!umbrellaSource.empty()) {
+      umbrellaPath = cachePath;
+      llvm::sys::path::replace_extension(umbrellaPath, ".h");
+      std::error_code ec;
+      llvm::raw_fd_ostream stream(umbrellaPath, ec, llvm::sys::fs::OF_None);
+      if (!ec)
+        stream << umbrellaSource;
+      else
+        llvm::consumeError(llvm::errorCodeToError(ec));
+      parsePath = umbrellaPath;
+    }
+  } else if (!umbrellaSource.empty()) {
+    int fd = -1;
+    if (!llvm::sys::fs::createTemporaryFile("pllvm-importc", "h", fd,
+                                            umbrellaPath)) {
+      llvm::raw_fd_ostream stream(fd, true);
+      stream << umbrellaSource;
+      removeUmbrella = true;
+      parsePath = umbrellaPath;
+    }
   }
 
   llvm::SmallString<256> dependencyPath(cachePath);
@@ -1964,26 +2256,26 @@ void CImporter::Impl::importCHeader(llvm::StringRef header,
     if (unit) {
       cacheHit = true;
       if (Options.Verbose)
-        llvm::errs() << "pllvm: importC cache hit for '" << header << "'\n";
+        llvm::errs() << "pllvm: importC cache hit for '" << headerText << "'\n";
     }
   }
   if (!unit) {
     unit = clang_parseTranslationUnit(
-        index, headerPath.c_str(), arguments.data(),
+        index, parsePath.c_str(), arguments.data(),
         static_cast<int>(arguments.size()), nullptr, 0,
         CXTranslationUnit_DetailedPreprocessingRecord);
     if (Options.Verbose && !cachePath.empty())
-      llvm::errs() << "pllvm: importC cache miss for '" << header << "'\n";
+      llvm::errs() << "pllvm: importC cache miss for '" << headerText << "'\n";
   }
   if (!unit) {
     Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
-                       {"cannot parse C header '" + header.str() + "'"});
+                       {"cannot parse C header '" + headerText + "'"});
     clang_disposeIndex(index);
     return;
   }
 
   CRecordNamespace = nameSpace.str();
-  importCDeclarations(unit, nameSpace, headerPath);
+  importCDeclarations(unit, nameSpace, headerText);
 
   struct ImportContext {
     CImporter::Impl *Self;
@@ -2167,7 +2459,7 @@ void CImporter::Impl::importCHeader(llvm::StringRef header,
     int saved = clang_saveTranslationUnit(unit, cachePath.c_str(),
                                           clang_defaultSaveOptions(unit));
     if (saved != CXError_Success && Options.Verbose)
-      llvm::errs() << "pllvm: cannot write importC cache for '" << header
+      llvm::errs() << "pllvm: cannot write importC cache for '" << headerText
                    << "'\n";
     if (saved == CXError_Success) {
       std::error_code error;
@@ -2182,6 +2474,145 @@ void CImporter::Impl::importCHeader(llvm::StringRef header,
   }
   clang_disposeTranslationUnit(unit);
   clang_disposeIndex(index);
+  if (removeUmbrella)
+    llvm::sys::fs::remove(umbrellaPath);
+}
+
+uint64_t CImporter::headerSetFingerprint(const CImportOptions &options,
+                                         llvm::ArrayRef<std::string> headers) {
+  if (headers.empty())
+    return 0;
+  auto resolveHeader = [&](llvm::StringRef header) {
+    llvm::SmallString<256> headerPath(header);
+    if (llvm::sys::path::is_absolute(headerPath))
+      return llvm::SmallString<256>(headerPath);
+    llvm::SmallVector<llvm::StringRef, 16> directories;
+    directories.push_back(options.SourceDirectory);
+    for (const std::string &path : options.IncludePaths)
+      directories.push_back(path);
+    for (const std::string &path : options.SystemIncludePaths)
+      directories.push_back(path);
+    directories.push_back("/usr/local/include");
+    directories.push_back("/usr/include/x86_64-linux-gnu");
+    directories.push_back("/usr/include");
+    for (llvm::StringRef directory : directories) {
+      if (directory.empty())
+        continue;
+      llvm::SmallString<256> candidate(directory);
+      llvm::sys::path::append(candidate, header);
+      if (llvm::sys::fs::exists(candidate))
+        return llvm::SmallString<256>(candidate);
+    }
+    return llvm::SmallString<256>(header);
+  };
+  llvm::SmallVector<llvm::SmallString<256>, 0> resolved;
+  for (const std::string &header : headers)
+    resolved.push_back(resolveHeader(header));
+
+  llvm::SmallVector<std::string, 8> argumentStorage;
+  argumentStorage.push_back("-x");
+  argumentStorage.push_back("c-header");
+  std::string targetTriple = options.TargetTriple;
+  if (targetTriple.empty())
+    targetTriple = llvm::sys::getDefaultTargetTriple();
+  argumentStorage.push_back("-target");
+  argumentStorage.push_back(targetTriple);
+  for (const std::string &path : options.IncludePaths)
+    argumentStorage.push_back("-I" + path);
+  for (const std::string &path : options.SystemIncludePaths)
+    argumentStorage.push_back("-isystem" + path);
+  argumentStorage.push_back("-isystem/usr/local/include");
+  argumentStorage.push_back("-isystem/usr/include/x86_64-linux-gnu");
+  argumentStorage.push_back("-isystem/usr/include");
+  for (const std::string &define : options.Defines)
+    argumentStorage.push_back("-D" + define);
+  if (!options.Standard.empty())
+    argumentStorage.push_back("-std=" + options.Standard);
+  llvm::SmallVector<const char *, 16> arguments;
+  for (const std::string &argument : argumentStorage)
+    arguments.push_back(argument.c_str());
+
+  llvm::SmallString<256> umbrellaPath;
+  bool removeUmbrella = false;
+  std::string umbrellaSource;
+  for (const llvm::SmallString<256> &path : resolved) {
+    umbrellaSource += "#include \"";
+    llvm::SmallString<256> slashed(path);
+    llvm::sys::path::native(slashed, llvm::sys::path::Style::posix);
+    umbrellaSource += slashed.str().str();
+    umbrellaSource += "\"\n";
+  }
+  int fd = -1;
+  if (llvm::sys::fs::createTemporaryFile("pllvm-importc-fp", "h", fd,
+                                         umbrellaPath))
+    return 0;
+  {
+    llvm::raw_fd_ostream stream(fd, true);
+    stream << umbrellaSource;
+  }
+  removeUmbrella = true;
+  CXIndex index = clang_createIndex(0, 0);
+  CXTranslationUnit unit =
+      clang_parseTranslationUnit(index, umbrellaPath.c_str(), arguments.data(),
+                                 static_cast<int>(arguments.size()), nullptr, 0,
+                                 CXTranslationUnit_DetailedPreprocessingRecord);
+  if (!unit) {
+    clang_disposeIndex(index);
+    llvm::sys::fs::remove(umbrellaPath);
+    return 0;
+  }
+  uint64_t hash = 1469598103934665603ull;
+  auto mix = [&](llvm::StringRef value) {
+    hash ^= value.size();
+    hash *= 1099511628211ull;
+    for (char c : value) {
+      hash ^= static_cast<unsigned char>(c);
+      hash *= 1099511628211ull;
+    }
+  };
+  struct Dependency {
+    std::string Path;
+    uint64_t Hash;
+  };
+  llvm::SmallVector<Dependency, 32> dependencies;
+  auto visitor = [](CXFile file, CXSourceLocation *, unsigned,
+                    CXClientData data) {
+    auto &dependencies =
+        *static_cast<llvm::SmallVectorImpl<Dependency> *>(data);
+    CXString name = clang_getFileName(file);
+    llvm::StringRef path = clang_getCString(name);
+    if (!path.empty()) {
+      std::string owned = path.str();
+      if (auto buffer = llvm::MemoryBuffer::getFile(owned))
+        dependencies.push_back(
+            {owned, hashHeaderContents((*buffer)->getBuffer())});
+    }
+    clang_disposeString(name);
+  };
+  clang_getInclusions(unit, visitor, &dependencies);
+  llvm::sort(dependencies, [](const Dependency &a, const Dependency &b) {
+    return a.Path < b.Path;
+  });
+  dependencies.erase(std::unique(dependencies.begin(), dependencies.end(),
+                                 [](const Dependency &a, const Dependency &b) {
+                                   return a.Path == b.Path;
+                                 }),
+                     dependencies.end());
+  for (const Dependency &dependency : dependencies) {
+    mix(dependency.Path);
+    mix(llvm::utohexstr(dependency.Hash));
+  }
+  mix(pllvm::version());
+  CXString clangVersion = clang_getClangVersion();
+  mix(clang_getCString(clangVersion));
+  clang_disposeString(clangVersion);
+  for (const std::string &argument : argumentStorage)
+    mix(argument);
+  clang_disposeTranslationUnit(unit);
+  clang_disposeIndex(index);
+  if (removeUmbrella)
+    llvm::sys::fs::remove(umbrellaPath);
+  return hash;
 }
 
 CImporter::CImporter(semir::Module &module, CImportOptions options,
@@ -2197,7 +2628,13 @@ bool CImporter::isSkippedMacro(llvm::StringRef qualifiedName) const {
 
 void CImporter::importHeader(llvm::StringRef header,
                              llvm::StringRef nameSpace) {
-  Implementation->importCHeader(header, nameSpace);
+  std::string owned = header.str();
+  Implementation->importCHeaders(owned, nameSpace);
+}
+
+void CImporter::importHeaders(llvm::ArrayRef<std::string> headers,
+                              llvm::StringRef nameSpace) {
+  Implementation->importCHeaders(headers, nameSpace);
 }
 
 bool CImporter::isCAbiAggregate(semir::TypeId type) const {

@@ -1,0 +1,30 @@
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK-DAG: %c.packed_pair = type <{ i8, i32 }>
+; CHECK-DAG: %c.bits = type { [4 x i8], [0 x i32] }
+; CHECK-DAG: %c.number_union = type { [8 x i8], [0 x i64] }
+; CHECK-DAG: %c.normal_pair = type { i8, i32 }
+; CHECK-DAG: @e = global i64 0
+; CHECK-DAG: declare x86_fp80 @ld_identity(x86_fp80)
+
+importC "c_layout.h" as c
+
+@p = global %c.packed_pair zeroinitializer
+@b = global %c.bits zeroinitializer
+@u = global %c.number_union zeroinitializer
+@n = global %c.normal_pair zeroinitializer
+@e = global %c.big_enum zeroinitializer
+
+define i32 @read_bits() {
+entry:
+  %slot = getelementptr %c.bits, ptr @b, i64 0, i32 0
+  %storage = load i32, ptr %slot
+  %masked = and i32 %storage, 1
+  ret i32 %masked
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @read_bits()
+  ret i32 0
+}

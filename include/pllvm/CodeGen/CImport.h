@@ -44,7 +44,17 @@ public:
   virtual void applyFunctionDefaults(semir::Function &function) = 0;
 };
 
-enum class CAbiTarget { X86_64, AArch64, RISCV64, Other };
+enum class CAbiTarget {
+  X86_64,
+  Win64,
+  X86_32,
+  AArch64,
+  ARM32,
+  RISCV64,
+  RISCV32,
+  PPC64,
+  Other
+};
 
 struct CAbiPart {
   semir::TypeId Type;
@@ -79,6 +89,17 @@ public:
 
   /// Imports one header under nameSpace. Reports diagnostics on failure.
   void importHeader(llvm::StringRef header, llvm::StringRef nameSpace);
+
+  /// Imports a header set as one translation unit under nameSpace. Later
+  /// headers see declarations from earlier ones, and the cache is keyed by the
+  /// whole set.
+  void importHeaders(llvm::ArrayRef<std::string> headers,
+                     llvm::StringRef nameSpace);
+
+  /// Computes a fingerprint of a header set and its transitive includes under
+  /// the import options. Returns zero when the headers cannot be parsed.
+  static uint64_t headerSetFingerprint(const CImportOptions &options,
+                                       llvm::ArrayRef<std::string> headers);
 
   /// Returns whether a function-like or unevaluable C macro was skipped.
   bool isSkippedMacro(llvm::StringRef qualifiedName) const;

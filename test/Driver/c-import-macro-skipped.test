@@ -1,0 +1,9 @@
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: warning: C macro 'c.UNEVALUABLE' cannot be evaluated and was skipped
+
+importC "c_macro_bad.h" as c
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

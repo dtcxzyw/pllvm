@@ -1,0 +1,10 @@
+; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: declare fp128 @ld_identity(fp128)
+
+importC "c_layout.h" as c
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

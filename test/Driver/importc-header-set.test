@@ -1,0 +1,14 @@
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: %c.point = type { i32, i32 }
+; CHECK: declare i32 @take_point(i64)
+
+importC ["c_set_a.h", "c_set_b.h"] as c
+
+@p = global %c.point zeroinitializer
+
+define i32 @main() {
+entry:
+  %r = call i32 @c.take_point(%c.point zeroinitializer)
+  ret i32 %r
+}

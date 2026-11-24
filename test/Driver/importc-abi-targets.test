@@ -1,0 +1,34 @@
+; RUN: %pllvm --target x86_64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.x64.ll
+; RUN: %FileCheck %s --check-prefix=X64 --input-file=%t.x64.ll
+; RUN: %pllvm --target i386-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.i386.ll
+; RUN: %FileCheck %s --check-prefix=I386 --input-file=%t.i386.ll
+; RUN: %pllvm --target x86_64-pc-windows-msvc --emit-llvm-text -I %S/../Inputs %s -o %t.win64.ll
+; RUN: %FileCheck %s --check-prefix=WIN64 --input-file=%t.win64.ll
+; RUN: %pllvm --target armv7-unknown-linux-gnueabihf --emit-llvm-text -I %S/../Inputs %s -o %t.arm.ll
+; RUN: %FileCheck %s --check-prefix=ARM --input-file=%t.arm.ll
+; RUN: %pllvm --target riscv32-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.rv32.ll
+; RUN: %FileCheck %s --check-prefix=RV32 --input-file=%t.rv32.ll
+; RUN: %pllvm --target powerpc64le-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.ppc.ll
+; RUN: %FileCheck %s --check-prefix=PPC --input-file=%t.ppc.ll
+
+; X64: declare i64 @make_pair(i64)
+; X64: declare i24 @make_triple(i24)
+; I386: declare void @make_pair(ptr {{.*}}, i32, i32)
+; I386: declare void @make_triple(ptr {{.*}}, ptr {{.*}})
+; WIN64: declare i64 @make_pair(i64)
+; WIN64: declare void @make_triple(ptr {{.*}}, ptr {{.*}})
+; ARM: declare void @make_pair(ptr {{.*}}, i32, i32)
+; ARM: declare i32 @make_triple(i32)
+; ARM: declare %c.floats @make_floats(%c.floats)
+; RV32: declare {{.*}} @make_pair(i32, i32)
+; RV32: declare i24 @make_triple(i24)
+; PPC: declare i64 @make_pair(i64)
+; PPC: declare i24 @make_triple(i24)
+; PPC: declare [4 x float] @make_floats([4 x float])
+
+importC "c_abi_targets.h" as c
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
