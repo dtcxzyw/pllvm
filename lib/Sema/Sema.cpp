@@ -12927,12 +12927,25 @@ semir::ConstantId Sema::Impl::parseFloatConstant(semir::TypeId type,
     llvm::APInt pattern(bits, digits, 16);
     value = llvm::APFloat(semantics, pattern);
   } else {
-    llvm::Expected<llvm::APFloat::opStatus> status =
-        value.convertFromString(spelling, llvm::APFloat::rmNearestTiesToEven);
-    if (!status) {
-      error(DiagnosticID::err_invalid_float, DiagnosticToken, {spelling.str()});
-      llvm::consumeError(status.takeError());
-      value = llvm::APFloat::getZero(semantics);
+    llvm::StringRef special = spelling;
+    bool negative = special.starts_with("-");
+    if (negative || special.starts_with("+"))
+      special = special.drop_front();
+    if (special == "inf")
+      value = llvm::APFloat::getInf(semantics, negative);
+    else if (special == "qnan")
+      value = llvm::APFloat::getQNaN(semantics, negative);
+    else if (special == "snan")
+      value = llvm::APFloat::getSNaN(semantics, negative);
+    else {
+      llvm::Expected<llvm::APFloat::opStatus> status =
+          value.convertFromString(spelling, llvm::APFloat::rmNearestTiesToEven);
+      if (!status) {
+        error(DiagnosticID::err_invalid_float, DiagnosticToken,
+              {spelling.str()});
+        llvm::consumeError(status.takeError());
+        value = llvm::APFloat::getZero(semantics);
+      }
     }
   }
   return Module.Constants.addFloat(type, value);

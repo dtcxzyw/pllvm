@@ -1,0 +1,19 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+@positive_inf = global double +inf
+@negative_inf = global double -inf
+@positive_nan = global double +qnan
+@negative_nan = global double -qnan
+@signaling_nan = global float +snan
+
+; CHECK: @positive_inf = global double +inf
+; CHECK: @negative_inf = global double -inf
+; CHECK: @positive_nan = global double +qnan
+; CHECK: @negative_nan = global double -qnan
+; CHECK: @signaling_nan = global float +snan
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

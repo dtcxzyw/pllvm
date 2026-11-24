@@ -250,12 +250,22 @@ void Lexer::lexToken() {
     return;
   }
 
-  // LLVM prints infinite float constants as +inf or -inf.
-  if ((c == '+' || c == '-') && peek(1) == 'i' && peek(2) == 'n' &&
-      peek(3) == 'f' && !isNameChar(peek(4))) {
-    Position += 4;
-    emit(TokenKind::Float, begin, Position);
-    return;
+  // LLVM prints special float constants as +inf, -inf, +qnan, and so on.
+  if (c == '+' || c == '-') {
+    for (llvm::StringRef spelling : {"inf", "qnan", "snan"}) {
+      bool matches = true;
+      for (size_t i = 0; i != spelling.size(); ++i) {
+        if (peek(i + 1) != spelling[i]) {
+          matches = false;
+          break;
+        }
+      }
+      if (matches && !isNameChar(peek(spelling.size() + 1))) {
+        Position += spelling.size() + 1;
+        emit(TokenKind::Float, begin, Position);
+        return;
+      }
+    }
   }
 
   if (c == 'c' && peek(1) == '"') {
