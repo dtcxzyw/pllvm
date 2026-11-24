@@ -143,10 +143,14 @@ entry:
 ```
 
 `#[cfg]` accepts predicates for `--cfg` flags, LLVM version comparisons,
-target properties, and target features. Conditions support `!`, `&&`, `||`,
-and parentheses; `&&` binds more tightly than `||`. Multiple attributes on one
-unit are combined with AND. For alternatives, use `meta if` / `else`, or call a
-pure config function.
+target properties, target features, and package features. Conditions support
+`!`, `&&`, `||`, and parentheses; `&&` binds more tightly than `||`. Multiple
+attributes on one unit are combined with AND. For alternatives, use
+`meta if` / `else`, or call a pure config function.
+
+Package features are set by the package tool from `[features]` and tested with
+`#[cfg(feature = "name")]` (or `#[cfg(!feature = "name")]`). The same test is
+available to config functions as `@pllvm.feature("name")`.
 
 ```llvm
 meta if @use_fast_path() {

@@ -166,7 +166,7 @@ bool Config::evaluate(llvm::StringRef expression) const {
         auto right = parseValue();
         if (!right)
           return false;
-        if (*left == "target_feature") {
+        if (*left == "target_feature" || *left == "feature") {
           bool enabled = Self.hasFeature(*right);
           return op == "==" || op == "=" ? enabled : !enabled;
         }
@@ -237,7 +237,7 @@ bool Config::evaluate(llvm::StringRef expression) const {
           return std::to_string(Self.getPointerWidth());
         if (name == "target_cpu")
           return Self.getTargetCPU().str();
-        if (name == "target_feature")
+        if (name == "target_feature" || name == "feature")
           return Self.hasFeature(first) ? "true" : "false";
         if (name == "str_eq" && args->size() == 2)
           return (*args)[0] == (*args)[1] ? "true" : "false";
@@ -268,7 +268,7 @@ bool Config::evaluate(llvm::StringRef expression) const {
         return std::to_string(Self.getPointerWidth());
       if (name == "target_cpu")
         return Self.getTargetCPU().str();
-      if (name == "target_feature")
+      if (name == "target_feature" || name == "feature")
         return name;
       return Self.has(lower) ? "true" : "false";
     }
@@ -318,9 +318,9 @@ bool Config::evaluateAtom(llvm::StringRef expression) const {
       actual = Environment;
     else if (lhs == "target_pointer_width")
       actual = PointerWidth == 64 ? "64" : "32";
-    else if (lhs == "target_feature") {
+    else if (lhs == "target_feature" || lhs == "feature") {
       bool enabled = hasFeature(rhs);
-      return op == "==" ? enabled : !enabled;
+      return op == "==" || op == "=" ? enabled : !enabled;
     } else {
       auto value = get(lhs);
       if (!value)

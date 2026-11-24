@@ -1,0 +1,45 @@
+; RUN: %pllvm --cfg feature=fast %s -o %t.fast
+; RUN: sh -c '%t.fast; test $? -eq 0'
+; RUN: %pllvm %s -o %t.slow
+; RUN: sh -c '%t.slow; test $? -eq 1'
+
+meta define i1 @use_fast() {
+entry:
+  ret i1 @pllvm.feature("fast")
+}
+
+meta if @use_fast() {
+define i32 @choose() {
+entry:
+  ret i32 1
+}
+} else {
+define i32 @choose() {
+entry:
+  ret i32 0
+}
+}
+
+#[cfg(feature = "fast")] {
+define i32 @attribute_value() {
+entry:
+  ret i32 1
+}
+}
+
+#[cfg(!feature = "fast")] {
+define i32 @attribute_value() {
+entry:
+  ret i32 0
+}
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @choose()
+  %a = call i32 @attribute_value()
+  %sum = add i32 %r, %a
+  %ok = icmp eq i32 %sum, 2
+  %bad = select i1 %ok, i32 0, i32 1
+  ret i32 %bad
+}

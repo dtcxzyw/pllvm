@@ -104,6 +104,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
   options.DumpSemIR = hasArg(parsed, OPT_dump_semir);
   options.EmitAsm = hasArg(parsed, OPT_emit_asm) || hasArg(parsed, OPT_S);
   options.EmitObj = hasArg(parsed, OPT_emit_obj) || hasArg(parsed, OPT_c);
+  options.Check = hasArg(parsed, OPT_check);
   options.DebugInfo = hasArg(parsed, OPT_g) || hasArg(parsed, OPT_gdwarf_4) ||
                       hasArg(parsed, OPT_gdwarf_5) || hasArg(parsed, OPT_gz) ||
                       hasArg(parsed, OPT_gsplit_dwarf) ||
@@ -249,6 +250,9 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
     case OPT_link_object:
       options.LinkObjects.push_back(llvm::StringRef(arg->getValue()).str());
       break;
+    case OPT_L:
+      options.LinkSearchPaths.push_back(llvm::StringRef(arg->getValue()).str());
+      break;
     case OPT_path_remap:
     case OPT_ffile_prefix_map:
     case OPT_fdebug_prefix_map:
@@ -302,6 +306,8 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
       value = name.drop_front(equals + 1);
       name = name.take_front(equals);
     }
+    if (name == "feature")
+      continue;
     auto inserted = cfgValues.try_emplace(name, value.str());
     if (!inserted.second && inserted.first->second != value)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),

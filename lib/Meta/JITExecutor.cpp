@@ -581,7 +581,7 @@ std::optional<builder::Handle> Compiler::operand(Cursor &cursor) {
     bool predicate = name == "cfg" || name == "llvm_version" ||
                      name == "target_arch" || name == "target_os" ||
                      name == "target_env" || name == "target_pointer_width" ||
-                     name == "target_feature";
+                     name == "target_feature" || name == "feature";
     if (predicate) {
       TokenIndex begin = cursor.getIndex();
       unsigned depth = 0;

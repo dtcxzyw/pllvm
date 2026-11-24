@@ -135,7 +135,9 @@ const $PAGE_SIZE = i64 @page_size()
 
 Configuration functions are pure `meta define i1` functions used by `meta if`.
 They may use configuration predicates, scalar operations, and calls to other
-config functions.
+config functions. Package features use the same builtin vocabulary as
+`#[cfg(feature = "name")]`: `@pllvm.feature("name")` returns whether the
+feature is active.
 
 ## Expansion order
 

@@ -7404,7 +7404,8 @@ Sema::Impl::callCompileTime(llvm::StringRef callee,
                   "pllvm.llvm_version_full", "pllvm.llvm_version_at_least",
                   "pllvm.target_triple", "pllvm.target_arch", "pllvm.target_os",
                   "pllvm.target_env", "pllvm.target_pointer_width",
-                  "pllvm.target_cpu", "pllvm.target_feature", "pllvm.str_eq"},
+                  "pllvm.target_cpu", "pllvm.target_feature", "pllvm.feature",
+                  "pllvm.str_eq"},
                  true)
           .Default(false);
   if (configBuiltin) {
@@ -7457,6 +7458,9 @@ Sema::Impl::callCompileTime(llvm::StringRef callee,
     if (name == "pllvm.target_feature")
       return boolValue(
           ConfigData.evaluate("target_feature(" + stringArg(0).str() + ")"));
+    if (name == "pllvm.feature")
+      return boolValue(
+          ConfigData.evaluate("feature(" + stringArg(0).str() + ")"));
     if (name == "pllvm.str_eq")
       return boolValue(args.size() >= 2 &&
                        args[0].Kind == meta::ValueKind::String &&

@@ -486,6 +486,8 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> objects,
     arguments.push_back(object);
   arguments.push_back("-o");
   arguments.push_back(output.str());
+  for (const std::string &path : settings.SearchPaths)
+    arguments.push_back("-L" + path);
   for (const std::string &library : settings.Libraries)
     arguments.push_back("-l" + library);
   if (settings.PgoGenerate) {

@@ -50,6 +50,8 @@ def std : JoinedOrSeparate<["-", "--"], "std">, MetaVarName<"<standard>">,
           HelpText<"C standard used by importC">;
 def l : JoinedOrSeparate<["-"], "l">, MetaVarName<"<library>">,
         HelpText<"Link against a library">;
+def L : JoinedOrSeparate<["-"], "L">, MetaVarName<"<dir>">,
+        HelpText<"Add a library search path">;
 def link_object : Separate<["--"], "link-object">, MetaVarName<"<file>">,
                   HelpText<"Include an object file when linking">;
 
@@ -65,6 +67,8 @@ def emit_asm : Flag<["--"], "emit-asm">,
                HelpText<"Emit target assembly instead of an object">;
 def emit_obj : Flag<["--"], "emit-obj">,
                HelpText<"Emit a native object file (default)">;
+def check : Flag<["--"], "check">,
+            HelpText<"Check sources without generating code">;
 def emit_header : Separate<["--"], "emit-header">, MetaVarName<"<file>">,
                   HelpText<"Write generated C API headers">;
 def no_emit_header : Flag<["--"], "no-emit-header">,

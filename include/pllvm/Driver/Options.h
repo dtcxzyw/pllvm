@@ -25,6 +25,7 @@ struct Options {
   bool DumpSemIR = false;
   bool EmitAsm = false;
   bool EmitObj = false;
+  bool Check = false;
   bool EmitHeader = false;
   bool NoEmitHeader = false;
   bool Freestanding = false;
@@ -80,6 +81,7 @@ struct Options {
   std::string CStandard;
   llvm::SmallVector<std::string, 0> LinkLibraries;
   llvm::SmallVector<std::string, 0> LinkObjects;
+  llvm::SmallVector<std::string, 0> LinkSearchPaths;
   std::string EmitHeaderPath;
   std::string EmitHeaderDir;
   std::string EmitInterfacePath;

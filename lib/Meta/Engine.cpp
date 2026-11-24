@@ -807,7 +807,7 @@ struct Engine::Impl {
       return false;
     return llvm::StringSwitch<bool>(cursor.spelling(offset))
         .Cases({"cfg", "llvm_version", "target_arch", "target_os", "target_env",
-                "target_pointer_width", "target_feature"},
+                "target_pointer_width", "target_feature", "feature"},
                true)
         .Default(false);
   }

@@ -27,6 +27,11 @@ public:
   }
   void define(llvm::StringRef name, llvm::StringRef value = "1");
 
+  /// Enables a package feature tested by `#[cfg(feature = "...")]`.
+  void defineFeature(llvm::StringRef feature) {
+    Features.push_back(feature.str());
+  }
+
   bool has(llvm::StringRef name) const;
   std::optional<llvm::StringRef> get(llvm::StringRef name) const;
 

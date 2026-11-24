@@ -214,6 +214,7 @@ codegen::LinkSettings makeLinkSettings(const Options &options) {
   settings.Verbose = options.Verbose;
   settings.ExtraObjects = options.LinkObjects;
   settings.Libraries = options.LinkLibraries;
+  settings.SearchPaths = options.LinkSearchPaths;
   settings.Freestanding = options.Freestanding;
   return settings;
 }
@@ -1092,11 +1093,16 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   config.setTargetFeatures(expandedFeatures);
   for (const std::string &definition : OptionsRef.CFG) {
     size_t equals = definition.find('=');
-    if (equals == std::string::npos)
+    if (equals == std::string::npos) {
       config.define(definition);
+      continue;
+    }
+    llvm::StringRef name = llvm::StringRef(definition).take_front(equals);
+    llvm::StringRef value = llvm::StringRef(definition).drop_front(equals + 1);
+    if (name == "feature")
+      config.defineFeature(value);
     else
-      config.define(llvm::StringRef(definition).take_front(equals),
-                    llvm::StringRef(definition).drop_front(equals + 1));
+      config.define(name, value);
   }
   TokenizedBuffer tokens = Lexer::tokenize(SourceManagerRef, file, Diagnostics);
   tokens = pruneConditionalTokens(tokens, config, Diagnostics);
@@ -1661,8 +1667,8 @@ int compileProgram(const Options &options, llvm::StringRef input) {
       (*machineOrErr)->createDataLayout().getStringRepresentation();
   std::string interfaceDataLayout = dataLayout;
   std::string output = defaultOutputPath(input, options);
-  bool link = !options.EmitLLVM && !options.EmitLLVMText && !options.EmitAsm &&
-              !options.EmitObj && !options.Compile;
+  bool link = !options.Check && !options.EmitLLVM && !options.EmitLLVMText &&
+              !options.EmitAsm && !options.EmitObj && !options.Compile;
   ModuleCompiler compiler(options, sourceManager, diagnostics,
                           std::move(dataLayout), output, link);
   std::string modulePath = options.ModulePath;
@@ -1678,7 +1684,8 @@ int compileProgram(const Options &options, llvm::StringRef input) {
       input = interfaceInput;
     }
   }
-  ModuleUnit *mainUnit = compiler.compile(input, modulePath, false);
+  ModuleUnit *mainUnit =
+      compiler.compile(input, modulePath, false, options.Check);
   if (!mainUnit || diagnostics.hasErrors()) {
     diagnostics.print(llvm::errs());
     return 1;
@@ -1815,6 +1822,9 @@ int compileProgram(const Options &options, llvm::StringRef input) {
                           interfaceDataLayout,
                           mainUnit->Interface->Configuration, interfaceStream);
   }
+
+  if (options.Check)
+    return 0;
 
   llvm::SmallVector<std::string, 0> objects;
   llvm::SmallVector<std::string, 0> temporaryObjects;

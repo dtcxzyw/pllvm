@@ -650,9 +650,9 @@ llvm::Expected<meta::Value> Pruner::callConfigFunction(
         name == "pllvm.target_triple" || name == "pllvm.target_arch" ||
         name == "pllvm.target_os" || name == "pllvm.target_env" ||
         name == "pllvm.target_pointer_width" || name == "pllvm.target_cpu" ||
-        name == "pllvm.target_feature" || name == "pllvm.target_arch_is" ||
-        name == "pllvm.target_os_is" || name == "pllvm.target_env_is" ||
-        name == "pllvm.str_eq")
+        name == "pllvm.target_feature" || name == "pllvm.feature" ||
+        name == "pllvm.target_arch_is" || name == "pllvm.target_os_is" ||
+        name == "pllvm.target_env_is" || name == "pllvm.str_eq")
       return evaluateBuiltin(name, arguments, sourceLocation);
     Diagnostics.report(DiagnosticID::err_config_function_impure, sourceLocation,
                        {name});
@@ -766,6 +766,12 @@ Pruner::evaluateBuiltin(llvm::StringRef name,
     if (!feature)
       return invalid("expected a string");
     return boolValue(ConfigRef.hasTargetFeature(*feature));
+  }
+  if (name == "pllvm.feature") {
+    auto feature = stringArgument(0);
+    if (!feature)
+      return invalid("expected a string");
+    return boolValue(ConfigRef.evaluate("feature(" + *feature + ")"));
   }
   if (name == "pllvm.target_arch_is") {
     auto value = stringArgument(0);
