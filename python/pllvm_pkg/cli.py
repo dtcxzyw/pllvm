@@ -1706,34 +1706,10 @@ def command_add(args: argparse.Namespace) -> int:
     manifest_path = find_manifest(Path.cwd())
     document = load_manifest(manifest_path)
     dependencies = document.setdefault("dependencies", tomlkit.table())
-    references = [key for key in ("rev", "tag", "branch")
-                  if getattr(args, key, None)]
-    if len(references) > 1:
-        raise SystemExit(
-            "pllvm: --rev, --tag, and --branch are mutually exclusive")
-    if args.path and args.git:
-        table = tomlkit.inline_table()
-        table["git"] = args.git
-        table["path"] = args.path
-        for key in references:
-            table[key] = getattr(args, key)
-        dependencies[args.name] = table
-    elif args.path:
-        if references:
-            raise SystemExit(
-                "pllvm: a path dependency cannot specify a git reference")
-        dependencies[args.name] = {"path": args.path}
-    elif args.git:
-        table = tomlkit.inline_table()
-        table["git"] = args.git
-        for key in references:
-            table[key] = getattr(args, key)
-        dependencies[args.name] = table
-    else:
-        if references:
-            raise SystemExit(
-                "pllvm: --rev, --tag, and --branch require --git")
-        dependencies[args.name] = args.version or "*"
+    table = tomlkit.inline_table()
+    table["git"] = args.git
+    table["tag"] = args.tag
+    dependencies[args.name] = table
     validate_manifest(document, manifest_path.parent)
     save_manifest(manifest_path, document)
     print(f"added dependency '{args.name}'")
@@ -1889,14 +1865,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--offline", action="store_true")
     run.add_argument("args", nargs=argparse.REMAINDER)
     run.set_defaults(func=command_run)
-    add = subcommands.add_parser("add", help="add a dependency")
+    add = subcommands.add_parser(
+        "add", help="add a git dependency pinned to a tag")
     add.add_argument("name")
-    add.add_argument("version", nargs="?")
-    add.add_argument("--path")
-    add.add_argument("--git")
-    add.add_argument("--rev")
-    add.add_argument("--tag")
-    add.add_argument("--branch")
+    add.add_argument("--git", required=True)
+    add.add_argument("--tag", required=True)
     add.set_defaults(func=command_add)
     remove = subcommands.add_parser("remove", help="remove a dependency")
     remove.add_argument("name")

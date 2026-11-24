@@ -62,7 +62,7 @@ The package tool is the normal entry point for applications:
 
 ```
 pllvm new <name> [--lib|--bin]
-pllvm add <name> --git <url> [--rev|--tag|--branch] [--path <subdir>]
+pllvm add <name> --git <url> --tag <tag>
 pllvm remove <name>
 pllvm fetch [--offline]
 pllvm update [name]

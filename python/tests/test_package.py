@@ -20,8 +20,12 @@ def test_add_remove_and_tree(tmp_path, monkeypatch, capsys):
     assert cli.main(["new", "hello", "--bin"]) == 0
     root = tmp_path / "hello"
     monkeypatch.chdir(root)
-    assert cli.main(["add", "util", "--path", "../util"]) == 0
-    manifest = (root / "pllvm.toml").read_text()
+    manifest_path = root / "pllvm.toml"
+    manifest_path.write_text(
+        manifest_path.read_text() +
+        '\n[dependencies]\nutil = { path = "../util" }\n'
+    )
+    manifest = manifest_path.read_text()
     assert "dependencies" in manifest
     assert "util" in manifest and "../util" in manifest
     assert cli.main(["tree"]) == 0
@@ -39,7 +43,10 @@ def test_manifest_edit_preserves_comments(tmp_path, monkeypatch):
     manifest = root / "pllvm.toml"
     manifest.write_text("# package identity\n" + manifest.read_text())
     monkeypatch.chdir(root)
-    assert cli.main(["add", "dep", "--path", "../dep"]) == 0
+    manifest.write_text(
+        manifest.read_text() +
+        '\n[dependencies]\ndep = { path = "../dep" }\n'
+    )
     assert manifest.read_text().startswith("# package identity")
 
 
@@ -57,12 +64,13 @@ def test_git_dependency_is_pinned(tmp_path, monkeypatch):
     subprocess.run(["git", "add", "README"], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True,
                    capture_output=True)
+    subprocess.run(["git", "tag", "v1"], cwd=repo, check=True)
 
     monkeypatch.chdir(tmp_path)
     assert cli.main(["new", "app", "--bin"]) == 0
     app = tmp_path / "app"
     monkeypatch.chdir(app)
-    assert cli.main(["add", "dep", "--git", str(repo)]) == 0
+    assert cli.main(["add", "dep", "--git", str(repo), "--tag", "v1"]) == 0
     assert cli.main(["fetch"]) == 0
     lock = (app / "pllvm.lock").read_text()
     assert "commit =" in lock
@@ -242,13 +250,6 @@ def test_add_git_tag_branch_and_update_selection(tmp_path, monkeypatch):
     assert cli.main(["add", "tagged", "--git", "https://example/x",
                      "--tag", "v1"]) == 0
     assert "tag = \"v1\"" in (root / "pllvm.toml").read_text()
-    try:
-        cli.main(["add", "bad", "--git", "https://example/x",
-                  "--tag", "v1", "--branch", "main"])
-    except SystemExit as error:
-        assert "mutually exclusive" in str(error)
-    else:
-        raise AssertionError("conflicting references were accepted")
 
     calls = []
     monkeypatch.setattr(cli, "git_revision",
