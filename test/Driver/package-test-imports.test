@@ -1,0 +1,8 @@
+; RUN: rm -rf %t && mkdir -p %t/app/src %t/app/tests
+; RUN: printf '[package]\nname = "mylib"\nversion = "0.1.0"\n\n[[bin]]\nname = "mylib"\npath = "src/main.pll"\n' > %t/app/pllvm.toml
+; RUN: printf 'define i32 @root_value() {\nentry:\n  ret i32 5\n}\n' > %t/app/src/lib.pll
+; RUN: printf 'define i32 @util_value() {\nentry:\n  ret i32 7\n}\n' > %t/app/src/util.pll
+; RUN: printf 'define i32 @main() {\nentry:\n  ret i32 0\n}\n' > %t/app/src/main.pll
+; RUN: printf '%%s\n' 'import mylib' 'import util' '' 'define i32 @main() {' 'entry:' '  %a = call i32 @root_value()' '  %b = call i32 @util_value()' '  %result = add i32 %a, %b' '  %ok = icmp eq i32 %result, 12' '  %bad = select i1 %ok, i32 0, i32 1' '  ret i32 %bad' '}' > %t/app/tests/check.pll
+; RUN: cd %t/app && %pllvm test | %FileCheck %s
+; CHECK: running check

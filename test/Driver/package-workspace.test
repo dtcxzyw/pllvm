@@ -1,0 +1,18 @@
+; RUN: rm -rf %t && mkdir -p %t/ws/crates/a/src %t/ws/crates/b/src
+; RUN: printf '[workspace]\nmembers = ["crates/*"]\ndefault-members = ["crates/a"]\n' > %t/ws/pllvm.toml
+; RUN: printf '[package]\nname = "a"\nversion = "0.1.0"\n\n[[bin]]\nname = "a"\npath = "src/main.pll"\n' > %t/ws/crates/a/pllvm.toml
+; RUN: printf 'define i32 @main() {\nentry:\n  ret i32 0\n}\n' > %t/ws/crates/a/src/main.pll
+; RUN: printf '[package]\nname = "b"\nversion = "0.1.0"\n\n[[bin]]\nname = "b"\npath = "src/main.pll"\n\n[dependencies]\na = { path = "../a" }\n' > %t/ws/crates/b/pllvm.toml
+; RUN: printf 'define i32 @main() {\nentry:\n  ret i32 0\n}\n' > %t/ws/crates/b/src/main.pll
+; RUN: cd %t/ws && %pllvm build --workspace
+; RUN: test -x %t/ws/build/dev/a/a
+; RUN: test -x %t/ws/build/dev/b/b
+; RUN: test -f %t/ws/pllvm.lock
+; RUN: cd %t/ws && %pllvm build -p b
+; RUN: cd %t/ws && %pllvm metadata --no-deps | %FileCheck %s
+; RUN: cd %t/ws && not %pllvm build -p missing 2>&1 | %FileCheck %s --check-prefix=MISSING
+; CHECK-DAG: "name": "a"
+; CHECK-DAG: "name": "b"
+; CHECK-DAG: "workspace_members"
+; CHECK-DAG: "target_directory"
+; MISSING: no workspace package named 'missing'

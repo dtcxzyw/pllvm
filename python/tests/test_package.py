@@ -755,3 +755,151 @@ def test_fresh_git_graph_fetches_transitive_packages(tmp_path, monkeypatch):
     assert entries["leaf"]["source"] == "git"
     assert entries["leaf"]["commit"]
     cli.ensure_lock(app, document, offline=True)
+
+
+def test_feature_resolution_optional_and_dependency_features(tmp_path):
+    import tomlkit
+
+    manifest = tmp_path / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\n"
+        "imp = { path = \"../imp\" }\n"
+        "opt = { path = \"../opt\", optional = true }\n"
+        "[features]\n"
+        "default = []\n"
+        "fast = [\"opt\", \"imp/fancy\"]\n"
+    )
+    document = cli.load_manifest(manifest)
+    selection = cli.resolve_features(document, ["fast"])
+    assert "fast" in selection.active
+    assert "opt" in selection.enabled_dependencies
+    assert "imp" in selection.enabled_dependencies
+    assert selection.dep_features["imp"] == {"fancy"}
+
+    default = cli.resolve_features(document, [])
+    assert "opt" not in default.enabled_dependencies
+    try:
+        cli.resolve_features(document, ["missing"])
+    except SystemExit as error:
+        assert "unknown feature" in str(error)
+    else:
+        raise AssertionError("unknown feature was accepted")
+
+
+def test_explicit_feature_disables_optional_implicit_feature(tmp_path):
+    manifest = tmp_path / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\nopt = { path = \"../opt\", optional = true }\n"
+        "[features]\ndefault = [\"dep:opt\"]\n"
+    )
+    document = cli.load_manifest(manifest)
+    selection = cli.resolve_features(document, [])
+    assert "opt" not in selection.active
+    assert "opt" in selection.enabled_dependencies
+
+
+def test_target_discovery_and_required_features(tmp_path):
+    root = tmp_path / "app"
+    (root / "src").mkdir(parents=True)
+    (root / "tests").mkdir()
+    (root / "benches").mkdir()
+    (root / "examples").mkdir()
+    (root / "src" / "main.pll").write_text("")
+    (root / "tests" / "smoke.pll").write_text("")
+    (root / "tests" / "helper.pll").write_text("")
+    (root / "benches" / "speed.pll").write_text("")
+    (root / "examples" / "demo.pll").write_text("")
+    manifest = root / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[[test]]\nname = \"gated\"\npath = \"tests/helper.pll\"\n"
+        "required-features = [\"extra\"]\n"
+        "[[example]]\nname = \"named\"\npath = \"examples/demo.pll\"\n"
+        "[features]\nextra = []\n"
+    )
+    document = cli.load_manifest(manifest)
+    targets = cli.collect_targets(document, root)
+    kinds = {(target.kind, target.name) for target in targets}
+    assert ("bin", "app") in kinds
+    assert ("test", "gated") in kinds
+    assert ("test", "smoke") in kinds
+    assert ("bench", "speed") in kinds
+    assert ("example", "named") in kinds
+    selection = cli.resolve_features(document, [])
+    selected, missing = cli._filter_required_features(
+        [target for target in targets if target.kind == "test"], selection.active)
+    assert [target.name for target in selected] == ["smoke"]
+    assert missing == ["extra"]
+
+
+def test_workspace_members_lock_and_output(tmp_path, monkeypatch):
+    root = tmp_path / "ws"
+    (root / "crates" / "a" / "src").mkdir(parents=True)
+    (root / "crates" / "b" / "src").mkdir(parents=True)
+    (root / "pllvm.toml").write_text(
+        "[workspace]\nmembers = [\"crates/*\"]\n"
+        "default-members = [\"crates/a\"]\n"
+    )
+    for name in ("a", "b"):
+        (root / "crates" / name / "pllvm.toml").write_text(
+            f"[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n")
+    document = cli.load_manifest(root / "pllvm.toml")
+    members = cli.workspace_members(root, document)
+    assert [member.name for member in members] == ["a", "b"]
+    assert [member.name for member in cli.workspace_default_members(
+        root, document)] == ["a"]
+    assert cli.package_output_dir(
+        root / "crates" / "a", "dev", None) == root / "build" / "dev" / "a"
+    args = cli.build_parser().parse_args(["build"])
+    workspace, selected = cli.workspace_selection(root / "crates" / "b", args)
+    assert workspace == root
+    assert selected == [(root / "crates" / "b").resolve()]
+    args = cli.build_parser().parse_args(["build", "--workspace"])
+    workspace, selected = cli.workspace_selection(root, args)
+    assert workspace == root
+    assert [member.name for member in selected] == ["a", "b"]
+
+
+def test_workspace_lock_document_normalizes_external_paths(tmp_path):
+    root = tmp_path / "ws"
+    member = root / "crates" / "a"
+    external = tmp_path / "external"
+    member.mkdir(parents=True)
+    external.mkdir()
+    (root / "pllvm.toml").write_text(
+        "[workspace]\nmembers = [\"crates/a\"]\n"
+    )
+    (member / "pllvm.toml").write_text(
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\n"
+        "[dependencies]\next = { path = \"../../../external\" }\n"
+    )
+    document = cli._workspace_lock_document(root)
+    assert document["dependencies"]["ext"]["path"] == str(
+        external.resolve())
+
+
+def test_profile_package_override():
+    import tomlkit
+
+    document = tomlkit.parse(
+        "[profile.release]\nopt-level = 2\n"
+        "[profile.release.package.a]\nopt-level = 3\nlto = \"thin\"\n"
+    )
+    plain = cli.resolve_profile(document, "release")
+    overridden = cli.resolve_profile(document, "release", "a")
+    assert plain["opt-level"] == 2
+    assert overridden["opt-level"] == 3
+    assert overridden["lto"] == "thin"
+
+
+def test_add_optional_dependency(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["new", "app", "--bin"]) == 0
+    root = tmp_path / "app"
+    monkeypatch.chdir(root)
+    assert cli.main(["add", "extra", "--git", "https://example/x",
+                     "--tag", "v1", "--optional"]) == 0
+    text = (root / "pllvm.toml").read_text()
+    assert "optional = true" in text

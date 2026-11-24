@@ -19,13 +19,20 @@ myapp/
   src/
     lib.pll
     main.pll
-    util.pll
+    bin/tool.pll
+  tests/
+    smoke.pll
+  benches/
+    speed.pll
+  examples/
+    demo.pll
   build/              # build artifacts
 ```
 
-`pllvm.toml` declares metadata, dependencies, targets, build hooks, and
-profiles. `pllvm.lock` pins git commits for reproducible builds. The package has
-at most one library and any number of binaries.
+`pllvm.toml` declares metadata, dependencies, targets, build hooks, features,
+and profiles. `pllvm.lock` pins git commits for reproducible builds. The
+package has at most one library and any number of binaries, tests, benchmarks,
+and examples.
 
 ## Manifest
 
@@ -34,6 +41,7 @@ at most one library and any number of binaries.
 name = "myapp"
 version = "0.1.0"
 dialect = "24"
+default-run = "myapp"
 
 [lib]
 path = "src/lib.pll"
@@ -42,13 +50,40 @@ path = "src/lib.pll"
 name = "myapp"
 path = "src/main.pll"
 
+[[test]]
+name = "smoke"
+path = "tests/smoke.pll"
+required-features = ["integration"]
+
+[[bench]]
+name = "speed"
+path = "benches/speed.pll"
+
+[[example]]
+name = "demo"
+path = "examples/demo.pll"
+
 [dependencies]
-foo = { git = "https://github.com/example/foo", rev = "3f2a1c9" }
-bar = { git = "https://github.com/example/bar", tag = "v0.2.0", path = "pllvm" }
+foo = { git = "https://github.com/example/foo", tag = "v1" }
 local = { path = "../local" }
+
+[build-dependencies]
+generator = { path = "../generator" }
 
 [build]
 script = "build.py"
+libs = ["m"]
+link-search = ["native/lib"]
+
+[features]
+default = ["std"]
+std = []
+integration = ["dep:test-helper"]
+
+[dependencies.test-helper]
+git = "https://github.com/example/test-helper"
+tag = "v1"
+optional = true
 
 [c]
 include-dirs = ["include", "/usr/local/include"]
@@ -68,7 +103,10 @@ default-fast-math = ["nnan", "ninf", "contract"]
 - `[package].name` is the package identity. Dependency keys must match the
   dependency's package name unless renamed with `package = "actual-name"`.
 - `dialect` is the LLVM major version; it defaults to the compiler's version.
-- `[lib].path` and `[[bin]].path` are module files relative to the package root.
+- `default-run` selects the binary for `pllvm run` when several exist.
+- `[lib].path` and target `path` fields are module files relative to the package
+  root. Omitted paths use `src/lib.pll`, `src/main.pll`, `src/bin/<name>.pll`,
+  `tests/<name>.pll`, `benches/<name>.pll`, and `examples/<name>.pll`.
 - `[c]` configures `importC`: include directories, system include directories,
   defines, and the C standard.
 - `[codegen]` sets the compiler-wide defaults described in
@@ -81,10 +119,75 @@ default-fast-math = ["nnan", "ninf", "contract"]
 - `[profile.*]` configures build profiles; `dev` is the default.
 
 `[build] libs` lists native libraries to pass to the linker for the default
-build, for example `libs = ["m", "pthread"]`. Modules under `src/**/*.pll`
-that are not the `[lib]` or a `[[bin]]` source are precompiled and linked into
-the package binaries as support objects; a custom `[build].script` may instead
-compile and link them explicitly.
+build, for example `libs = ["m", "pthread"]`. `[build] link-search` adds `-L`
+directories. Modules under `src/**/*.pll` that are not the `[lib]` or a
+`[[bin]]` source are precompiled and linked into the package binaries as
+support objects. A custom `[build].script` may instead compile and link them
+explicitly.
+
+## Targets
+
+Every target is a module: a library target becomes an object and interface,
+while binaries, tests, benchmarks, and examples become executables. Running a
+test or benchmark means running the executables; a zero exit status passes.
+
+Targets are explicit or discovered:
+
+- Binaries come from `[[bin]]`, `src/bin/*.pll`, and `src/main.pll`.
+- Tests come from `[[test]]`, `tests/*.pll`, and `tests/*/main.pll`.
+- Benchmarks come from `[[bench]]`, `benches/*.pll`, and `benches/*/main.pll`.
+- Examples come from `[[example]]`, `examples/*.pll`, and
+  `examples/*/main.pll`.
+
+Other `.pll` files under `tests/`, `benches/`, and `examples/` are support
+modules and are compiled into the matching target group. An explicit target
+replaces the discovered target for the same source path.
+
+`required-features` skips a target unless all listed features are active.
+Selecting that target by name reports the missing features. Target output lives
+under `build/<profile>/<package>` for a workspace, or `build/<profile>` for a
+standalone package: binaries at the root, tests under `tests/`, benchmarks under
+`benches/`, and examples under `examples/`.
+
+## Features
+
+`[features]` defines conditional compilation features. A feature value may be
+another feature, `dep:<name>` to enable an optional dependency without creating
+an implicit feature, `<dependency>/<feature>` to enable a dependency feature,
+or `<dependency>?/<feature>` to enable it only when the dependency is already
+enabled. Optional dependencies create an implicit feature with their name
+unless a `dep:<name>` entry suppresses it.
+
+`default` is enabled unless `--no-default-features` is passed.
+`--features a,b` adds features; `--all-features` enables every declared and
+implicit feature. Features are unified per package across the dependency graph,
+so two parents requesting different features produce one build with both.
+
+Active features are passed as `--cfg feature=<name>` to the compiler. Source
+code tests them with `#[cfg(feature = "name")]` or with a config function:
+
+```llvm
+meta define i1 @use_fast() {
+entry:
+  ret i1 @pllvm.feature("fast")
+}
+
+meta if @use_fast() {
+define i32 @value() {
+entry:
+  ret i32 1
+}
+} else {
+define i32 @value() {
+entry:
+  ret i32 0
+}
+}
+```
+
+Dependencies may set `optional = true`, `features = [...]`, and
+`default-features = false`. Build scripts receive the resolved features through
+the usual compiler flags and `ctx.cfgs`.
 
 ## Dependencies
 
@@ -99,20 +202,52 @@ local = { path = "../local" }
 ```
 
 `rev`, `tag`, and `branch` are mutually exclusive. `rev` is preferred for
-reproducibility; tags and branches are resolved to a commit and locked. Git
-submodules are not followed automatically; declare them as dependencies. The
-same package name may appear only once in the resolved graph; align revisions or
-use `[patch]` to override a transitive dependency with a local path.
+reproducibility; tags and branches are resolved to a commit and locked.
+`pllvm add <name> --git <url> --tag <tag>` writes a tagged git dependency;
+`--optional` marks it optional. Git submodules are not followed automatically;
+declare them as dependencies. The same package name may appear only once in the
+resolved graph; align revisions or use `[patch]` to override a transitive
+dependency with a local path.
 
-`pllvm.lock` pins every git dependency to a commit. `pllvm fetch` fetches the
-locked commits, `pllvm update` re-resolves tags or branches, and `--offline`
-uses only cached repositories and artifacts. `pllvm vendor` copies locked
-sources into `vendor/`.
+`pllvm.lock` pins every git dependency to a commit and records transitive
+edges. `pllvm fetch` fetches the locked commits, `pllvm update` re-resolves tags
+or branches, and `--offline` uses only cached repositories and artifacts.
+`pllvm vendor` copies locked sources into `vendor/` and writes
+`vendor/.pllvm-vendor.toml`; `pllvm vendor --check` fails if a vendored package
+is missing, at the wrong commit, or out of date with the lockfile.
+
+`[build-dependencies]` are ordinary packages built for the host before the
+build script runs. Each one is exposed as `PLLVM_BUILD_DEP_<NAME>_DIR` (package
+root), `PLLVM_BUILD_DEP_<NAME>_BUILD` (artifact directory), and
+`ctx.build_dependencies`. Build dependencies cannot be optional.
+
+## Workspaces
+
+A manifest may contain `[workspace]` instead of, or in addition to, a package:
+
+```toml
+[workspace]
+members = ["crates/*", "tools/cli"]
+exclude = ["crates/experimental"]
+default-members = ["crates/app"]
+```
+
+Members share one `pllvm.lock`, one `vendor/` directory, and one `build/`
+directory. Artifacts live under `build/<profile>/<package>`. Running a package
+command at the workspace root selects `default-members` (or every member when
+there are no default members). Running inside a member selects that member.
+`--workspace`/`--all` selects every member and `-p <name>` selects named
+packages. `pllvm new` inside a workspace adds the new package to `members`.
+Workspace-level `[profile.*]` tables apply to members, and
+`[profile.<profile>.package.<name>]` overrides settings for one package.
+
+`pllvm metadata` prints workspace members, targets, dependencies, features, and
+the shared target directory as JSON.
 
 ## Build profiles
 
-Built-in profiles are `dev` and `release`; arbitrary profiles inherit from a
-base:
+Built-in profiles are `dev`, `release`, and `bench`; arbitrary profiles inherit
+from a base:
 
 ```toml
 [profile.fast]
@@ -131,25 +266,27 @@ PGO profiles add `pgo`, `pgo-kind`, `pgo-profile`, and `pgo-output`; see
 `packed`, `unpacked`) and `debug-info-format` (`dwarf`, `codeview`).
 
 `pllvm build --profile fast` selects a profile; `--release` is shorthand for
-`--profile release`. The profile is part of the build cache key, and
-dependencies build with the same profile and target as the requested package.
-Within a package, modules are precompiled in import order and in parallel;
-dependencies contribute their interfaces and built library objects rather than
-being recompiled.
+`--profile release`. `pllvm bench` uses the `bench` profile unless overridden.
+The profile is part of the build cache key, and dependencies build with the same
+profile and target as the requested package. Within a package, modules are
+precompiled in import order and in parallel; dependencies contribute their
+interfaces and built library objects rather than being recompiled.
 
 ## Build pipeline
 
-1. Read `pllvm.toml` and load or create `pllvm.lock`.
+1. Read `pllvm.toml` and load or create the workspace lockfile.
 2. Fetch git dependencies and check out the locked commits.
 3. Read dependency manifests and build the package graph.
-4. Reject cycles and duplicate package names with different revisions.
-5. Build dependencies in topological order with the requested profile and
-   target.
+4. Resolve features for the whole graph and reject cycles or duplicate package
+   names with different revisions.
+5. Build dependencies and build dependencies in topological order with the
+   requested profile and target.
 6. Run a dependency's `build.py` if present, then its default build.
 7. Compile the current package's modules to interfaces and objects.
-8. Link binaries through the clang driver with dependency objects.
-9. Cache artifacts by package, commit, profile, target, compiler version, and
-   dependency interface versions.
+8. Link binaries, tests, benchmarks, and examples through the clang driver with
+   dependency objects and support objects.
+9. Cache artifacts by package, commit, profile, features, target, compiler
+   version, and dependency interface versions.
 
 Independent packages build in parallel. Within a package, modules may compile in
 parallel after their imports' interfaces exist.
@@ -162,6 +299,9 @@ the manifest build at the call site with the cfgs and flags set so far.
 
 ```python
 def build(ctx):
+    ctx.rerun_if_changed("tools/tables.txt")
+    ctx.rerun_if_env_changed("TABLES_MODE")
+    ctx.link_search("native/lib")
     ctx.run(["python3", "tools/gen_tables.py", "--out", ctx.out_dir])
     ctx.compile("generated/tables.pll", module="generated.tables")
     ctx.cfgs.append("generated-tables")
@@ -169,26 +309,45 @@ def build(ctx):
 ```
 
 The context exposes `api_version`, `package`, `profile`, `target`, `out_dir`,
-`cfgs`, `env`, `run`, `compile`, `link`, `default_build`, `extra_objects`, and
-`extra_libs`. Scripts run in the package root with user privileges and are not
-sandboxed; building an untrusted dependency runs its Python. The default build
-does not require Python.
+`cfgs`, `env`, `run`, `compile`, `link`, `link_search`, `rerun_if_changed`,
+`rerun_if_env_changed`, `default_build`, `extra_objects`, `extra_libs`, and
+`build_dependencies`. Scripts run in the package root with user privileges and
+are not sandboxed; building an untrusted dependency runs its Python.
+
+Build scripts are cached when their tracked inputs are unchanged. If a script
+declares no `rerun_if_changed` paths, any package file change reruns it.
+`rerun_if_env_changed` records environment values. Exported environment
+variables include `PLLVM_MANIFEST_DIR`, `PLLVM_PKG_*`, `PLLVM_OUT_DIR`,
+`PLLVM_PROFILE`, `PLLVM_TARGET`, `PLLVM_HOST`, `PLLVM_OPT_LEVEL`,
+`PLLVM_DEBUG`, `PLLVM_NUM_JOBS`, and `PLLVM`. The default build does not
+require Python.
 
 ## Commands
 
 ```
 pllvm new <name> [--lib|--bin]
-pllvm add <name> --git <url> --tag <tag>
+pllvm add <name> --git <url> --tag <tag> [--optional]
 pllvm remove <name>
 pllvm fetch [--offline]
 pllvm update [name]
 pllvm build [--profile <name>] [--target <triple>] [-j N]
-pllvm run [--profile <name>] [-- args]
+            [--bin NAME|--bins|--lib|--tests|--benches|--examples|--all-targets]
+            [--features LIST|--all-features|--no-default-features]
+            [-p NAME|--workspace]
+pllvm check [same target and workspace options]
+pllvm run [--profile <name>] [--bin NAME|--example NAME] [-p NAME] [-- args]
+pllvm test [NAME] [--no-run] [--features LIST] [-p NAME|--workspace] [-- args]
+pllvm bench [NAME] [--no-run] [--features LIST] [-p NAME|--workspace] [-- args]
+pllvm metadata [--no-deps]
 pllvm tree
 pllvm clean
-pllvm vendor
+pllvm vendor [--check]
 pllvm iface dump <module>
 ```
 
-`pllvm tree` prints the resolved dependency graph. `pllvm clean` removes build
-artifacts; `pllvm vendor` copies locked sources for offline builds.
+`pllvm build` compiles the selected targets and links them. `pllvm check`
+performs the same selection without generating code. `pllvm test` and
+`pllvm bench` build their targets and run them, passing remaining arguments
+after `--`. `pllvm tree` prints the resolved dependency graph. `pllvm clean`
+removes the shared build directory; `pllvm vendor` copies locked sources for
+offline builds.

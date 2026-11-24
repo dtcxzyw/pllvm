@@ -21,7 +21,8 @@ bool isPackageCommand(llvm::StringRef argument) {
   return argument == "new" || argument == "build" || argument == "run" ||
          argument == "add" || argument == "remove" || argument == "tree" ||
          argument == "clean" || argument == "vendor" || argument == "fetch" ||
-         argument == "update";
+         argument == "update" || argument == "test" || argument == "bench" ||
+         argument == "check" || argument == "metadata";
 }
 
 int runPackageCommand(int argc, char **argv) {

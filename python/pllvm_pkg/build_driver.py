@@ -27,6 +27,10 @@ class BuildContext:
         self.env = dict(data["env"])
         self.extra_objects: list[str] = []
         self.extra_libs: list[str] = []
+        self.link_search_paths: list[str] = []
+        self.rerun_paths: list[str] = []
+        self.rerun_env: list[str] = []
+        self.build_dependencies: dict[str, str] = {}
         self.default_called = False
         self._root = Path(data["root"])
         self._flags = [str(item) for item in data["flags"]]
@@ -89,13 +93,23 @@ class BuildContext:
         self.run(command)
         return destination
 
+    def link_search(self, path: str) -> None:
+        self.link_search_paths.append(path)
+
+    def rerun_if_changed(self, path: str) -> None:
+        self.rerun_paths.append(path)
+
+    def rerun_if_env_changed(self, name: str) -> None:
+        self.rerun_env.append(name)
+
     def default_build(self) -> None:
         if self.default_called:
             return
         for target in self.targets:
             name = str(target["name"])
             source = self._root / str(target["source"])
-            output = self.out_dir / name
+            output = self.out_dir / str(target.get("output", name))
+            output.parent.mkdir(parents=True, exist_ok=True)
             include_dir = self.out_dir / "include"
             include_dir.mkdir(parents=True, exist_ok=True)
             interface = self.out_dir / "cache" / f"{name}.plli"
@@ -117,6 +131,8 @@ class BuildContext:
                     command.extend(["--link-object", str(object_path)])
                 for library in self.extra_libs:
                     command.extend(["-l", str(library)])
+                for path in self.link_search_paths:
+                    command.extend(["-L", str(path)])
             self.run(command)
             if not output.exists():
                 raise SystemExit(
@@ -162,10 +178,14 @@ def main() -> int:
         "cfgs": context.cfgs,
         "extra_objects": context.extra_objects,
         "extra_libs": context.extra_libs,
+        "link_search_paths": context.link_search_paths,
+        "rerun_paths": context.rerun_paths,
+        "rerun_env": context.rerun_env,
         "default_called": context.default_called,
         "built": context.built,
         "headers": context.headers,
         "interfaces": context.interfaces,
+        "build_dependencies": context.build_dependencies,
     }))
     return 0
 

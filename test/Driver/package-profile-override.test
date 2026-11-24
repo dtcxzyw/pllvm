@@ -1,0 +1,10 @@
+; RUN: rm -rf %t && mkdir -p %t/ws/crates/a/src %t/ws/crates/b/src
+; RUN: printf '[workspace]\nmembers = ["crates/*"]\n\n[profile.release]\nopt-level = 2\n\n[profile.release.package.a]\nopt-level = 3\n' > %t/ws/pllvm.toml
+; RUN: printf '[package]\nname = "a"\nversion = "0.1.0"\n\n[[bin]]\nname = "a"\npath = "src/main.pll"\n' > %t/ws/crates/a/pllvm.toml
+; RUN: printf 'define i32 @main() {\nentry:\n  ret i32 0\n}\n' > %t/ws/crates/a/src/main.pll
+; RUN: printf '[package]\nname = "b"\nversion = "0.1.0"\n\n[[bin]]\nname = "b"\npath = "src/main.pll"\n' > %t/ws/crates/b/pllvm.toml
+; RUN: printf 'define i32 @main() {\nentry:\n  ret i32 0\n}\n' > %t/ws/crates/b/src/main.pll
+; RUN: rm -rf %t.cache
+; RUN: cd %t/ws && env PLLVM_ARTIFACT_CACHE=%t.cache %pllvm build --release --workspace 2>&1 | %FileCheck %s
+; CHECK-DAG: --module-path a {{.*}} -O3
+; CHECK-DAG: --module-path b {{.*}} -O2

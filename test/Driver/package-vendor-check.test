@@ -1,0 +1,14 @@
+; RUN: rm -rf %t && mkdir -p %t/dep/src
+; RUN: printf '[package]\nname = "dep"\nversion = "0.1.0"\n' > %t/dep/pllvm.toml
+; RUN: %pllvm new %t/app --bin
+; RUN: printf '\n[dependencies]\ndep = { path = "../dep" }\n' >> %t/app/pllvm.toml
+; RUN: cd %t/app && %pllvm vendor | %FileCheck %s --check-prefix=VENDOR
+; RUN: test -f %t/app/vendor/dep/pllvm.toml
+; RUN: cd %t/app && %pllvm vendor --check | %FileCheck %s --check-prefix=CHECK
+; RUN: rm -rf %t/app/vendor/dep
+; RUN: cd %t/app && not %pllvm vendor --check 2>&1 | %FileCheck %s --check-prefix=MISSING
+; RUN: cd %t/app && %pllvm vendor
+; RUN: cd %t/app && %pllvm vendor --check
+; VENDOR: vendored dep
+; CHECK: vendor directory is up to date
+; MISSING: vendored package 'dep' is missing

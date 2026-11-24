@@ -34,6 +34,7 @@ Linking is delegated to clang.
 | `--c-include <dir>` | Additional C header search directory for `importC`. |
 | `-std <standard>` | C standard used by `importC`. |
 | `-l <library>` | Link against a library. |
+| `-L <dir>` | Add a library search directory. |
 | `--default-nounwind` / `--default-noundef` | Enable the opt-in attribute defaults. |
 | `--default-fast-math=<flags>` | Set the compiler-wide fast-math default. |
 | `-g`, `-gline-tables-only`, `-gdwarf-4`, `-gdwarf-5` | Debug info options. |
@@ -47,6 +48,7 @@ Linking is delegated to clang.
 | `--lto <full\|thin>` | Emit bitcode and link with LTO. |
 | `--strip <debug\|all>` | Strip debug or all symbols. |
 | `--emit-header <file>` / `--emit-header-dir <dir>` | Write generated C headers. |
+| `--check` | Parse and type-check without generating code or writing an output. |
 | `--cache-dir <dir>` | Cache interfaces and objects. |
 | `--pgo-kind` (`ir`, `cs`, or `sample`), `--pgo-cs` | PGO kind and context sensitivity. |
 | `--pgo-sample-use <file>` | Sample profile; alias for `--pgo-sample`. |
@@ -62,24 +64,37 @@ The package tool is the normal entry point for applications:
 
 ```
 pllvm new <name> [--lib|--bin]
-pllvm add <name> --git <url> --tag <tag>
+pllvm add <name> --git <url> --tag <tag> [--optional]
 pllvm remove <name>
 pllvm fetch [--offline]
 pllvm update [name]
-pllvm build [--profile <name>] [--target <triple>] [-j N]
-pllvm run [--profile <name>] [-- args]
+pllvm build [target selection] [--features LIST] [--profile <name>] [--target <triple>] [-j N]
+pllvm check [target selection] [--features LIST] [--profile <name>] [--target <triple>]
+pllvm run [--bin NAME|--example NAME] [--features LIST] [--profile <name>] [-- args]
+pllvm test [NAME] [--no-run] [--features LIST] [--profile <name>] [-- args]
+pllvm bench [NAME] [--no-run] [--features LIST] [--profile <name>] [-- args]
+pllvm metadata [--no-deps]
 pllvm tree
 pllvm clean
-pllvm vendor
+pllvm vendor [--check]
 pllvm iface dump <module>
 pllvm pgo merge <profraw...>
 pllvm pgo show <profile>
 ```
 
-`pllvm build` compiles the package's modules, builds dependencies in topological
-order, and links binaries through clang. `pllvm run` builds and executes the
-default binary. `pllvm tree` prints the resolved dependency graph.
-`pllvm vendor` copies locked sources for offline builds.
+`pllvm build` compiles the selected library, binary, test, benchmark, and
+example targets, builds dependencies in topological order, and links
+executables through clang. Target selection uses `--bin`, `--bins`, `--lib`,
+`--test`, `--bench`, `--example`, `--tests`, `--benches`, `--examples`, and
+`--all-targets`. `pllvm check` runs the same selection with the compiler's
+`--check` mode, which validates sources without generating code. `pllvm run`
+builds and executes one binary or example. `pllvm test` and `pllvm bench` build
+and run every selected target; the exit status is the target's exit status.
+`pllvm tree` prints the resolved dependency graph. `pllvm vendor` copies locked
+sources for offline builds, and `vendor --check` verifies that the vendor
+directory matches the lockfile. `pllvm metadata` prints a Cargo-compatible JSON
+description of the package or workspace. `-p <name>` and `--workspace` select
+packages in a workspace.
 
 ## Targets and linking
 

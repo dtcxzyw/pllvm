@@ -21,6 +21,175 @@ MANIFEST = "pllvm.toml"
 LOCKFILE = "pllvm.lock"
 
 
+
+
+_WORKSPACE_CACHE: dict[Path, Path | None] = {}
+_PACKAGE_NAME_CACHE: dict[Path, str] = {}
+
+
+def workspace_table(document) -> dict | None:
+    table = document.get("workspace")
+    return table if isinstance(table, dict) else None
+
+
+def find_workspace_root(start: Path) -> Path | None:
+    current = start.resolve()
+    key = current
+    if key in _WORKSPACE_CACHE:
+        return _WORKSPACE_CACHE[key]
+    found: Path | None = None
+    cursor = current
+    while True:
+        manifest = cursor / MANIFEST
+        if manifest.exists():
+            try:
+                document = load_manifest(manifest)
+            except (OSError, SystemExit):
+                document = None
+            if document is not None and workspace_table(document) is not None:
+                found = cursor
+        if cursor.parent == cursor:
+            break
+        cursor = cursor.parent
+    _WORKSPACE_CACHE[key] = found
+    return found
+
+
+def _workspace_patterns(root: Path, values) -> list[Path]:
+    paths: list[Path] = []
+    if isinstance(values, str):
+        values = [values]
+    if not isinstance(values, list):
+        return paths
+    for value in values:
+        pattern = str(value)
+        candidate = (root / pattern)
+        matches = [candidate] if candidate.exists() else []
+        if not matches:
+            try:
+                matches = sorted(root.glob(pattern))
+            except (OSError, ValueError):
+                matches = []
+        for match in matches:
+            resolved = match.resolve()
+            if (resolved / MANIFEST).exists() and resolved not in paths:
+                paths.append(resolved)
+    return paths
+
+
+def workspace_members(root: Path, document=None) -> list[Path]:
+    root = root.resolve()
+    if document is None:
+        document = load_manifest(root / MANIFEST)
+    table = workspace_table(document)
+    if table is None:
+        return [root] if (root / MANIFEST).exists() else []
+    members = _workspace_patterns(root, table.get("members", []))
+    package = document.get("package")
+    if isinstance(package, dict) and root not in members:
+        members.insert(0, root)
+    excluded = set(_workspace_patterns(root, table.get("exclude", [])))
+    return [member for member in members if member not in excluded]
+
+
+def workspace_default_members(root: Path, document=None) -> list[Path]:
+    root = root.resolve()
+    if document is None:
+        document = load_manifest(root / MANIFEST)
+    table = workspace_table(document)
+    if table is None:
+        return [root]
+    selected = _workspace_patterns(root, table.get("default-members", []))
+    if selected:
+        members = set(workspace_members(root, document))
+        return [member for member in selected if member in members]
+    return workspace_members(root, document)
+
+
+def workspace_root_for_package(root: Path) -> Path | None:
+    root = root.resolve()
+    workspace = find_workspace_root(root)
+    if workspace is None:
+        return None
+    if workspace == root:
+        return workspace
+    document = load_manifest(workspace / MANIFEST)
+    return workspace if root in set(workspace_members(workspace, document)) else None
+
+
+def lock_root(root: Path) -> Path:
+    return workspace_root_for_package(root) or root.resolve()
+
+
+def vendor_root(root: Path) -> Path:
+    return lock_root(root)
+
+
+def package_name_for(root: Path) -> str:
+    root = root.resolve()
+    cached = _PACKAGE_NAME_CACHE.get(root)
+    if cached is not None:
+        return cached
+    manifest = root / MANIFEST
+    if manifest.exists():
+        document = load_manifest(manifest)
+        name = str(document.get("package", {}).get("name", root.name))
+    else:
+        name = root.name
+    _PACKAGE_NAME_CACHE[root] = name
+    return name
+
+
+def package_is_workspace_member(root: Path) -> bool:
+    root = root.resolve()
+    workspace = find_workspace_root(root)
+    if workspace is None:
+        return False
+    document = load_manifest(workspace / MANIFEST)
+    return root in set(workspace_members(workspace, document))
+
+
+def _workspace_lock_document(root: Path) -> tomlkit.TOMLDocument:
+    document = tomlkit.document()
+    dependencies = tomlkit.table()
+    patches = tomlkit.table()
+    root_document = load_manifest(root / MANIFEST)
+    root_patches = root_document.get("patch", {})
+    if isinstance(root_patches, dict):
+        for name, spec in root_patches.items():
+            patches[str(name)] = spec
+    for member in workspace_members(root):
+        manifest = member / MANIFEST
+        if not manifest.exists():
+            continue
+        member_document = load_manifest(manifest)
+        member_dependencies = member_document.get("dependencies", {})
+        if isinstance(member_dependencies, dict):
+            for name, spec in member_dependencies.items():
+                effective = spec
+                if isinstance(spec, dict) and "path" in spec and "git" not in spec:
+                    resolved = (member / str(spec["path"])).resolve()
+                    if package_is_workspace_member(resolved):
+                        continue
+                    effective = tomlkit.inline_table()
+                    for key, value in spec.items():
+                        effective[key] = value
+                    effective["path"] = str(resolved)
+                existing = dependencies.get(str(name))
+                if existing is not None and dict(existing) != dict(effective):
+                    raise SystemExit(
+                        f"pllvm: workspace members require dependency "
+                        f"'{name}' with different sources")
+                dependencies[str(name)] = effective
+        member_patches = member_document.get("patch", {})
+        if isinstance(member_patches, dict):
+            for name, spec in member_patches.items():
+                patches[str(name)] = spec
+    document["dependencies"] = dependencies
+    document["patch"] = patches
+    return document
+
+
 def compiler() -> str:
     return os.environ.get("PLLVM_COMPILER", "pllvm")
 
@@ -50,7 +219,7 @@ def command_new(args: argparse.Namespace) -> int:
         raise SystemExit(f"pllvm: '{root}' already exists and is not empty")
     (root / "src").mkdir(parents=True, exist_ok=True)
     name = args.name or root.name
-    is_lib = args.lib
+    is_lib = bool(getattr(args, "new_lib", getattr(args, "lib", False)))
     document = tomlkit.document()
     package = tomlkit.table()
     package["name"] = name
@@ -90,12 +259,32 @@ def command_new(args: argparse.Namespace) -> int:
             "  ret i32 0\n"
             "}\n"
         )
+    workspace = find_workspace_root(root.parent.resolve())
+    if workspace is not None and workspace != root.resolve():
+        workspace_manifest = workspace / MANIFEST
+        workspace_document = load_manifest(workspace_manifest)
+        table = workspace_document.get("workspace")
+        if isinstance(table, dict) and root.resolve() not in set(
+                workspace_members(workspace, workspace_document)):
+            members = table.get("members")
+            if members is None:
+                members = tomlkit.array()
+                table["members"] = members
+            if not isinstance(members, list):
+                members = tomlkit.array()
+                table["members"] = members
+            relative = root.resolve().relative_to(workspace).as_posix()
+            if relative not in members:
+                members.append(relative)
+            save_manifest(workspace_manifest, workspace_document)
+    _WORKSPACE_CACHE.clear()
+    _PACKAGE_NAME_CACHE.clear()
     print(f"created {root} ({'library' if is_lib else 'binary'} '{name}')")
     return 0
 
 
 def load_lock_commits(root: Path) -> dict[str, str]:
-    lock_path = root / LOCKFILE
+    lock_path = lock_root(root) / LOCKFILE
     if not lock_path.exists():
         return {}
     document = tomlkit.parse(lock_path.read_text())
@@ -110,6 +299,15 @@ def load_lock_commits(root: Path) -> dict[str, str]:
 
 
 def package_output_dir(root: Path, profile: str, target: str | None) -> Path:
+    workspace = workspace_root_for_package(root)
+    if workspace is not None:
+        directory = workspace / "build" / profile
+        if target:
+            safe = "".join(
+                character if character.isalnum() or character in "-_."
+                else "_" for character in target)
+            directory = directory / safe
+        return directory / package_name_for(root)
     directory = root / "build" / profile
     if target:
         safe = "".join(
@@ -136,7 +334,7 @@ def _dependency_search_roots(document: tomlkit.TOMLDocument,
         if "path" in effective and "git" not in effective:
             candidate = (root / str(effective["path"])).resolve()
         elif "git" in effective:
-            candidate = root / "vendor" / str(name)
+            candidate = vendor_root(root) / "vendor" / str(name)
             if effective.get("path"):
                 candidate = candidate / str(effective["path"])
         else:
@@ -184,7 +382,7 @@ def _hash_dependency_tree(digest, manifest_path: Path,
         if "path" in effective and "git" not in effective:
             child = (root / str(effective["path"])).resolve()
         elif "git" in effective:
-            candidate = root / "vendor" / str(name)
+            candidate = vendor_root(root) / "vendor" / str(name)
             if effective.get("path"):
                 candidate = candidate / str(effective["path"])
             if candidate.exists():
@@ -199,7 +397,7 @@ def artifact_cache_path(root: Path, profile: str, target: str | None,
                         profile_config: dict | None = None) -> Path:
     digest = hashlib.sha256()
     digest.update((root / MANIFEST).read_bytes())
-    lock = root / LOCKFILE
+    lock = lock_root(root) / LOCKFILE
     if lock.exists():
         digest.update(lock.read_bytes())
     digest.update(source.read_bytes())
@@ -249,7 +447,7 @@ def load_lock_entries(root: Path) -> dict[str, dict]:
 
 def ensure_lock(root: Path, document: tomlkit.TOMLDocument,
                 offline: bool) -> None:
-    lock_path = root / LOCKFILE
+    lock_path = lock_root(root) / LOCKFILE
     if not lock_path.exists():
         write_lockfile(root, document, offline)
         return
@@ -267,7 +465,7 @@ def ensure_lock(root: Path, document: tomlkit.TOMLDocument,
     if not isinstance(patches, dict):
         patches = {}
 
-    def compare(name: str, spec, actual: str) -> None:
+    def compare(name: str, spec, actual: str, owner_root: Path) -> None:
         entry = entries.get(actual)
         if entry is None:
             raise SystemExit(
@@ -282,8 +480,11 @@ def ensure_lock(root: Path, document: tomlkit.TOMLDocument,
         if not isinstance(spec, dict):
             return
         if "path" in spec and "git" not in spec:
-            if str(entry.get("source", "")) != "path" or str(
-                    entry.get("path", "")) != str(spec["path"]):
+            requested = str(spec["path"])
+            locked = str(entry.get("path", ""))
+            if os.path.isabs(locked):
+                requested = str((owner_root / requested).resolve())
+            if str(entry.get("source", "")) != "path" or locked != requested:
                 raise SystemExit(
                     f"pllvm: path dependency '{name}' no longer matches "
                     f"{LOCKFILE}; run 'pllvm update'")
@@ -316,11 +517,15 @@ def ensure_lock(root: Path, document: tomlkit.TOMLDocument,
         for name, spec in dependencies.items():
             effective, actual = _effective_dependency(str(name), spec, patches)
             if isinstance(effective, str):
-                compare(str(name), effective, actual)
+                compare(str(name), effective, actual, owner_root)
                 continue
             if not isinstance(effective, dict):
                 continue
-            compare(str(name), effective, actual)
+            if "path" in effective and "git" not in effective:
+                target = (owner_root / str(effective["path"])).resolve()
+                if package_is_workspace_member(target):
+                    continue
+            compare(str(name), effective, actual, owner_root)
             entry = entries.get(actual)
             if entry is None:
                 continue
@@ -328,7 +533,7 @@ def ensure_lock(root: Path, document: tomlkit.TOMLDocument,
             if "path" in effective and "git" not in effective:
                 dependency_root = (owner_root / str(effective["path"])).resolve()
             elif "git" in effective:
-                candidate = owner_root / "vendor" / str(name)
+                candidate = vendor_root(owner_root) / "vendor" / str(name)
                 if effective.get("path"):
                     candidate = candidate / str(effective["path"])
                 if candidate.exists():
@@ -351,6 +556,11 @@ def write_lockfile(root: Path, document: tomlkit.TOMLDocument,
                    offline: bool, refresh: bool = False,
                    update_name: str | None = None,
                    patches: dict | None = None) -> None:
+    workspace = workspace_root_for_package(root)
+    if workspace is not None:
+        root = workspace
+        document = _workspace_lock_document(workspace)
+        patches = None
     dependencies = document.get("dependencies", {})
     old_commits = load_lock_commits(root)
     if patches is None:
@@ -410,7 +620,7 @@ def write_lockfile(root: Path, document: tomlkit.TOMLDocument,
                     or spec.get("branch")
                 )
             entry["commit"] = commit
-            package_root = owner_root / "vendor" / name
+            package_root = vendor_root(owner_root) / "vendor" / name
             if spec.get("path"):
                 package_root = package_root / str(spec["path"])
         else:
@@ -452,7 +662,7 @@ def write_lockfile(root: Path, document: tomlkit.TOMLDocument,
             if actual in seen:
                 candidate = package_root
                 if isinstance(effective, dict) and "git" in effective:
-                    candidate = candidate / "vendor" / actual
+                    candidate = vendor_root(package_root) / "vendor" / actual
                 if isinstance(effective, dict) and effective.get("path"):
                     candidate = candidate / str(effective["path"])
                 candidate = candidate.resolve()
@@ -526,7 +736,7 @@ def git_cache_path(url: str) -> Path:
 
 def ensure_git_dependency(name: str, spec: dict, root: Path,
                           offline: bool) -> Path:
-    target = root / "vendor" / name
+    target = vendor_root(root) / "vendor" / name
     subdir = spec.get("path")
     package_root = target / str(subdir) if subdir else target
     commits = load_lock_commits(root)
@@ -631,12 +841,14 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
         if not isinstance(lib, dict):
             raise SystemExit("pllvm: [lib] must be a table")
         entries.append(lib)
-    bins = document.get("bin", [])
-    if isinstance(bins, dict):
-        bins = [bins]
-    if not isinstance(bins, list):
-        raise SystemExit("pllvm: [[bin]] must be an array of tables")
-    entries.extend(bins)
+    for table in ("bin", "test", "bench", "example"):
+        entries_list = document.get(table, [])
+        if isinstance(entries_list, dict):
+            entries_list = [entries_list]
+        if not isinstance(entries_list, list):
+            raise SystemExit(
+                f"pllvm: [[{table}]] must be an array of tables")
+        entries.extend(entries_list)
     for entry in entries:
         if not isinstance(entry, dict):
             raise SystemExit("pllvm: target entries must be tables")
@@ -644,8 +856,12 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
         if target in targets:
             raise SystemExit(f"pllvm: duplicate target name '{target}'")
         targets.add(target)
-        if "path" not in entry:
-            raise SystemExit(f"pllvm: target '{target}' has no path")
+        if "path" in entry and not str(entry["path"]).strip():
+            raise SystemExit(f"pllvm: target '{target}' has an empty path")
+        required = entry.get("required-features", [])
+        if not isinstance(required, (str, list)):
+            raise SystemExit(
+                f"pllvm: target '{target}' required-features must be a list")
     source_dir = root / "src"
     if source_dir.is_dir():
         stems: dict[str, Path] = {}
@@ -682,6 +898,28 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
             if not str(spec.get("git", "")).strip():
                 raise SystemExit(
                     f"pllvm: dependency '{dep}' has an empty git URL")
+        if "optional" in spec and not isinstance(spec["optional"], bool):
+            raise SystemExit(
+                f"pllvm: dependency '{dep}' optional must be a boolean")
+        if "default-features" in spec and not isinstance(
+                spec["default-features"], bool):
+            raise SystemExit(
+                f"pllvm: dependency '{dep}' default-features must be a "
+                "boolean")
+        if "features" in spec and not isinstance(spec["features"], list):
+            raise SystemExit(
+                f"pllvm: dependency '{dep}' features must be a list")
+    build_dependencies = document.get("build-dependencies", {})
+    if not isinstance(build_dependencies, dict):
+        raise SystemExit("pllvm: [build-dependencies] must be a table")
+    for dep, spec in build_dependencies.items():
+        if not isinstance(spec, dict):
+            raise SystemExit(
+                f"pllvm: build dependency '{dep}' must be a table")
+        if spec.get("optional") is True:
+            raise SystemExit(
+                f"pllvm: build dependency '{dep}' cannot be optional")
+    _feature_table(document)
     codegen = document.get("codegen", {})
     if isinstance(codegen, dict):
         for key in ("target-cpu", "tune-cpu"):
@@ -718,6 +956,12 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
             raise SystemExit("pllvm: [build] must be a table")
         if "script" in build and not isinstance(build["script"], str):
             raise SystemExit("pllvm: [build].script must be a string")
+        for key in ("libs", "link-search"):
+            value = build.get(key, [])
+            if isinstance(value, str):
+                continue
+            if not isinstance(value, list):
+                raise SystemExit(f"pllvm: [build].{key} must be an array")
     profile = document.get("profile", {})
     if profile and not isinstance(profile, dict):
         raise SystemExit("pllvm: [profile] must be a table")
@@ -756,7 +1000,7 @@ def _dependency_root(owner_root: Path, name: str, spec: dict,
         return ensure_git_dependency(name, spec, owner_root, offline)
     if "path" in spec:
         requested = (owner_root / str(spec["path"])).resolve()
-        vendored = (owner_root / "vendor" / name).resolve()
+        vendored = (vendor_root(owner_root) / "vendor" / name).resolve()
         if not requested.exists() and vendored.exists():
             return vendored
         return requested
@@ -779,7 +1023,7 @@ def _effective_dependency(name: str, spec, patches: dict) -> tuple[object, str]:
 
 
 def _lock_packages(root: Path) -> list[dict]:
-    lock_path = root / LOCKFILE
+    lock_path = lock_root(root) / LOCKFILE
     if not lock_path.exists():
         return []
     document = tomlkit.parse(lock_path.read_text())
@@ -823,7 +1067,9 @@ def prepare_dependency_api(package_root: Path, profile: str,
 
 def dependency_library_objects(root: Path, profile: str,
                                target: str | None, patches: dict,
-                               stack: tuple[Path, ...] | None = None) -> list[str]:
+                               stack: tuple[Path, ...] | None = None,
+                               enabled: dict[Path, set[str]] | None = None
+                               ) -> list[str]:
     stack = stack or ()
     if root in stack:
         return []
@@ -836,14 +1082,17 @@ def dependency_library_objects(root: Path, profile: str,
     dependencies = document.get("dependencies", {})
     if not isinstance(dependencies, dict):
         return objects
+    allowed = enabled.get(root.resolve()) if enabled else None
     for name, spec in dependencies.items():
+        if allowed is not None and str(name) not in allowed:
+            continue
         effective, _ = _effective_dependency(str(name), spec, patches)
         if not isinstance(effective, dict):
             continue
         if "path" in effective and "git" not in effective:
             dependency_root = (root / str(effective["path"])).resolve()
         elif "git" in effective:
-            dependency_root = root / "vendor" / str(name)
+            dependency_root = vendor_root(root) / "vendor" / str(name)
             if effective.get("path"):
                 dependency_root = dependency_root / str(effective["path"])
         else:
@@ -852,16 +1101,17 @@ def dependency_library_objects(root: Path, profile: str,
             continue
         objects.extend(
             dependency_library_objects(dependency_root, profile, target,
-                                       patches, stack))
+                                       patches, stack, enabled))
         dependency_document = load_manifest(dependency_root / MANIFEST)
-        lib = dependency_document.get("lib")
-        if isinstance(lib, dict):
-            lib_name = str(lib.get("name", dependency_document.get(
-                "package", {}).get("name", dependency_root.name)))
-            output = package_output_dir(dependency_root, profile, target) / lib_name
+        libraries = collect_targets(
+            dependency_document, dependency_root, kinds=("lib",))
+        if libraries:
+            library = libraries[0]
+            output = package_output_dir(
+                dependency_root, profile, target) / library.name
             if output.exists():
                 objects.append(str(output))
-            lib_stem = Path(str(lib.get("path", "lib.pll"))).stem
+            lib_stem = library.source.stem
             prebuilt = (package_output_dir(dependency_root, profile, target) /
                         "cache" / "prebuilt")
             if prebuilt.is_dir():
@@ -875,7 +1125,8 @@ def dependency_library_objects(root: Path, profile: str,
 def dependency_flags(document: tomlkit.TOMLDocument, root: Path,
                      profile: str, target: str | None = None,
                      offline: bool = False,
-                     patches: dict | None = None) -> list[str]:
+                     patches: dict | None = None,
+                     enabled: dict[Path, set[str]] | None = None) -> list[str]:
     flags: list[str] = []
     root_patches = patches if patches is not None else document.get("patch", {})
     if not isinstance(root_patches, dict):
@@ -907,7 +1158,10 @@ def dependency_flags(document: tomlkit.TOMLDocument, root: Path,
         dependencies = owner_document.get("dependencies", {})
         if not isinstance(dependencies, dict):
             return
+        allowed = enabled.get(owner_root.resolve()) if enabled else None
         for name, spec in dependencies.items():
+            if allowed is not None and str(name) not in allowed:
+                continue
             effective, actual = _effective_dependency(str(name), spec,
                                                       patches)
             if isinstance(effective, str):
@@ -942,13 +1196,39 @@ def dependency_flags(document: tomlkit.TOMLDocument, root: Path,
     return flags
 
 
-def resolve_profile(document: tomlkit.TOMLDocument, name: str) -> dict:
-    table = document.get("profile", {})
-    if not isinstance(table, dict):
-        table = {}
+def _merge_profile_tables(base: dict, override: dict) -> dict:
+    result = dict(base)
+    for key, value in override.items():
+        if (key == "package" and isinstance(value, dict)
+                and isinstance(result.get(key), dict)):
+            packages = dict(result[key])
+            packages.update(value)
+            result[key] = packages
+        else:
+            result[key] = value
+    return result
+
+
+def resolve_profile(document: tomlkit.TOMLDocument, name: str,
+                    package_name: str | None = None,
+                    workspace_document=None) -> dict:
+    table: dict = {}
+    if workspace_document is not None:
+        workspace_profiles = workspace_document.get("profile", {})
+        if isinstance(workspace_profiles, dict):
+            for profile, raw in workspace_profiles.items():
+                if isinstance(raw, dict):
+                    table[str(profile)] = dict(raw)
+    own_profiles = document.get("profile", {})
+    if isinstance(own_profiles, dict):
+        for profile, raw in own_profiles.items():
+            if isinstance(raw, dict):
+                table[str(profile)] = _merge_profile_tables(
+                    table.get(str(profile), {}), raw)
     builtins = {
         "dev": {"opt-level": 0, "debug": False},
         "release": {"opt-level": 2, "debug": False},
+        "bench": {"opt-level": 3, "debug": False},
     }
     active: set[str] = set()
 
@@ -966,8 +1246,15 @@ def resolve_profile(document: tomlkit.TOMLDocument, name: str) -> dict:
         if parent is not None:
             result.update(resolve(str(parent)))
         for key, value in raw.items():
-            if key != "inherits":
+            if key not in ("inherits", "package"):
                 result[key] = value
+        overrides = raw.get("package", {})
+        if package_name and isinstance(overrides, dict):
+            override = overrides.get(package_name)
+            if isinstance(override, dict):
+                for key, value in override.items():
+                    if key != "inherits":
+                        result[key] = value
         active.remove(profile)
         return result
 
@@ -987,6 +1274,10 @@ class BuildContext:
         self.env = env
         self.extra_objects: list[str] = []
         self.extra_libs: list[str] = []
+        self.link_search_paths: list[str] = []
+        self.rerun_paths: list[str] = []
+        self.rerun_env: list[str] = []
+        self.build_dependencies: dict[str, str] = {}
         self.default_called = False
         self._root = root
         self._flags = flags
@@ -1047,6 +1338,15 @@ class BuildContext:
         self.run(command)
         return destination
 
+    def link_search(self, path: str) -> None:
+        self.link_search_paths.append(path)
+
+    def rerun_if_changed(self, path: str) -> None:
+        self.rerun_paths.append(path)
+
+    def rerun_if_env_changed(self, name: str) -> None:
+        self.rerun_env.append(name)
+
     def default_build(self) -> None:
         self.default_called = True
 
@@ -1078,6 +1378,112 @@ def resolve_build_python(selected: str | None) -> str:
     return candidate
 
 
+def _hash_file(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return "<missing>"
+
+
+def _hash_path(path: Path) -> str:
+    if path.is_dir():
+        digest = hashlib.sha256()
+        _hash_tree(digest, path)
+        return digest.hexdigest()
+    return _hash_file(path)
+
+
+def _default_build_inputs(root: Path) -> list[Path]:
+    inputs: list[Path] = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(root)
+        if relative.parts and relative.parts[0] in ("build", "vendor", ".git"):
+            continue
+        inputs.append(path)
+    return inputs
+
+
+def _build_script_cache_path(output_dir: Path) -> Path:
+    return output_dir / "build-script.json"
+
+
+def load_build_script_cache(script: Path, root: Path,
+                            output_dir: Path) -> dict | None:
+    path = _build_script_cache_path(output_dir)
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if str(data.get("script")) != str(script):
+        return None
+    for item in data.get("inputs", []):
+        candidate = Path(str(item["path"]))
+        if _hash_path(candidate) != item.get("hash"):
+            return None
+    for item in data.get("env", []):
+        if os.environ.get(str(item["name"]), "<unset>") != item.get("value"):
+            return None
+    result = data.get("result", {})
+    for object_path in result.get("extra_objects", []):
+        if not Path(str(object_path)).exists():
+            return None
+    return result
+
+
+def save_build_script_cache(script: Path, root: Path, output_dir: Path,
+                            context: BuildContext, result: dict) -> None:
+    tracked = (list(context.rerun_paths)
+               if context.rerun_paths else
+               [str(path) for path in _default_build_inputs(root)])
+    seen: set[str] = set()
+    inputs = []
+    for item in [str(root / MANIFEST), str(root / LOCKFILE), str(script),
+                 *tracked]:
+        path = Path(item)
+        if not path.is_absolute():
+            path = root / path
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        inputs.append({"path": key, "hash": _hash_path(path)})
+    environment = [
+        {"name": name, "value": os.environ.get(name, "<unset>")}
+        for name in context.rerun_env
+    ]
+    _build_script_cache_path(output_dir).write_text(json.dumps({
+        "script": str(script),
+        "inputs": inputs,
+        "env": environment,
+        "result": result,
+    }, indent=2))
+
+
+def apply_build_script_result(context: BuildContext, data: dict) -> None:
+    context.cfgs[:] = [str(item) for item in data["cfgs"]]
+    context.extra_objects.extend(str(item) for item in data["extra_objects"])
+    context.extra_libs.extend(str(item) for item in data["extra_libs"])
+    context.link_search_paths.extend(
+        str(item) for item in data.get("link_search_paths", []))
+    context.rerun_paths.extend(
+        str(item) for item in data.get("rerun_paths", []))
+    context.rerun_env.extend(str(item) for item in data.get("rerun_env", []))
+    context.default_called = bool(data["default_called"])
+    context.built = {str(key): str(value)
+                     for key, value in data.get("built", {}).items()}
+    context.headers = {str(key): str(value)
+                       for key, value in data.get("headers", {}).items()}
+    context.interfaces = {str(key): str(value)
+                          for key, value in data.get("interfaces", {}).items()}
+    context.build_dependencies = {
+        str(key): str(value)
+        for key, value in data.get("build_dependencies", {}).items()}
+
+
 def run_build_script(script: Path, context: BuildContext,
                      python: str | None = None) -> None:
     interpreter = resolve_build_python(python)
@@ -1104,16 +1510,7 @@ def run_build_script(script: Path, context: BuildContext,
         if result.returncode != 0:
             raise SystemExit(result.returncode)
         data = json.loads(result_path.read_text())
-    context.cfgs[:] = [str(item) for item in data["cfgs"]]
-    context.extra_objects.extend(str(item) for item in data["extra_objects"])
-    context.extra_libs.extend(str(item) for item in data["extra_libs"])
-    context.default_called = bool(data["default_called"])
-    context.built = {str(key): str(value)
-                     for key, value in data.get("built", {}).items()}
-    context.headers = {str(key): str(value)
-                       for key, value in data.get("headers", {}).items()}
-    context.interfaces = {str(key): str(value)
-                          for key, value in data.get("interfaces", {}).items()}
+    apply_build_script_result(context, data)
 
 
 class BuildState:
@@ -1123,25 +1520,541 @@ class BuildState:
         self.building: dict[Path, threading.Event] = {}
         self.failed: dict[Path, BaseException] = {}
         self.packages: dict[str, Path] = {}
+        self.feature_plans: dict[Path, FeatureSelection] | None = None
 
 
-def precompile_package_modules(root: Path, document: tomlkit.TOMLDocument,
-                               package_name: str, flags: list[str],
-                               cache_dir: Path, jobs: int) -> int:
-    sources = sorted((root / "src").rglob("*.pll"))
-    if len(sources) < 2:
-        return 0
-    lib = document.get("lib")
-    library_path = None
-    if isinstance(lib, dict):
-        library_path = (root / str(lib["path"])).resolve()
-    modules: dict[Path, str] = {}
-    for source in sources:
-        resolved = source.resolve()
-        if library_path is not None and resolved == library_path:
-            modules[resolved] = package_name
+class FeatureSelection:
+    def __init__(self) -> None:
+        self.active: set[str] = set()
+        self.dep_features: dict[str, set[str]] = {}
+        self.enabled_dependencies: set[str] = set()
+
+
+def _feature_table(document) -> dict[str, list[str]]:
+    table = document.get("features", {})
+    if not isinstance(table, dict):
+        raise SystemExit("pllvm: [features] must be a table")
+    result: dict[str, list[str]] = {}
+    for name, entries in table.items():
+        if not isinstance(entries, list) or any(
+                not isinstance(entry, str) for entry in entries):
+            raise SystemExit(
+                f"pllvm: feature '{name}' must be an array of strings")
+        result[str(name)] = [str(entry) for entry in entries]
+    return result
+
+
+def _optional_dependencies(document) -> dict[str, dict]:
+    dependencies = document.get("dependencies", {})
+    if not isinstance(dependencies, dict):
+        return {}
+    optional: dict[str, dict] = {}
+    for name, spec in dependencies.items():
+        if isinstance(spec, dict) and spec.get("optional") is True:
+            optional[str(name)] = spec
+    return optional
+
+
+def _implicit_features(declared: dict[str, list[str]],
+                       optional: dict[str, dict]) -> set[str]:
+    explicit = set()
+    for entries in declared.values():
+        for entry in entries:
+            if entry.startswith("dep:"):
+                explicit.add(entry[4:])
+    return {name for name in optional if name not in explicit
+            and name not in declared}
+
+
+def _split_feature_list(values) -> list[str]:
+    if values is None:
+        return []
+    if isinstance(values, str):
+        values = [values]
+    result: list[str] = []
+    for value in values:
+        for part in str(value).replace(",", " ").split():
+            if part:
+                result.append(part)
+    return result
+
+
+def resolve_features(document, requested=None, all_features: bool = False,
+                     no_default_features: bool = False) -> FeatureSelection:
+    declared = _feature_table(document)
+    optional = _optional_dependencies(document)
+    implicit = _implicit_features(declared, optional)
+    available = set(declared) | implicit
+    dependencies = document.get("dependencies", {})
+    if not isinstance(dependencies, dict):
+        dependencies = {}
+    selection = FeatureSelection()
+    selection.enabled_dependencies = {
+        name for name, spec in dependencies.items()
+        if not (isinstance(spec, dict) and spec.get("optional") is True)
+    }
+
+    queue: list[str] = []
+
+    def enable_dependency(name: str) -> None:
+        if name not in optional and name not in dependencies:
+            raise SystemExit(
+                f"pllvm: feature refers to unknown dependency '{name}'")
+        selection.enabled_dependencies.add(name)
+
+    def activate(feature: str) -> None:
+        if feature in selection.active:
+            return
+        if feature not in available:
+            raise SystemExit(f"pllvm: unknown feature '{feature}'")
+        selection.active.add(feature)
+        if feature in implicit:
+            selection.enabled_dependencies.add(feature)
+        queue.extend(declared.get(feature, []))
+
+    def request(token: str) -> None:
+        if token.startswith("dep:"):
+            enable_dependency(token[4:])
+            return
+        if "/" in token:
+            dependency, feature = token.split("/", 1)
+            weak = dependency.endswith("?")
+            if weak:
+                dependency = dependency[:-1]
+            if dependency not in dependencies:
+                raise SystemExit(
+                    f"pllvm: feature '{token}' refers to unknown dependency "
+                    f"'{dependency}'")
+            if weak and dependency not in selection.enabled_dependencies:
+                return
+            enable_dependency(dependency)
+            if feature:
+                selection.dep_features.setdefault(dependency, set()).add(
+                    feature)
+            return
+        activate(token)
+
+    if all_features:
+        for feature in sorted(available):
+            queue.append(feature)
+    elif not no_default_features and "default" in declared:
+        queue.append("default")
+    for token in _split_feature_list(requested):
+        request(token)
+    while queue:
+        token = queue.pop(0)
+        request(token)
+    for name in available:
+        if name in selection.active and name in implicit:
+            selection.enabled_dependencies.add(name)
+    return selection
+
+
+def dependency_feature_requests(spec, selection: FeatureSelection,
+                                name: str) -> tuple[list[str], bool]:
+    requested = set(selection.dep_features.get(name, set()))
+    configured = spec.get("features", []) if isinstance(spec, dict) else []
+    requested.update(_split_feature_list(configured))
+    defaults = True
+    if isinstance(spec, dict):
+        defaults = bool(spec.get("default-features", True))
+    return sorted(requested), defaults
+
+
+def _plan_feature_requests(requests: dict[Path, dict],
+                           patches: dict, offline: bool
+                           ) -> dict[Path, FeatureSelection]:
+    plans: dict[Path, FeatureSelection] = {}
+    queue = list(requests)
+    while queue:
+        package_root = queue.pop(0)
+        request = requests[package_root]
+        manifest_path = package_root / MANIFEST
+        if not manifest_path.exists():
+            raise SystemExit(
+                f"pllvm: package '{package_root}' has no {MANIFEST}")
+        package_document = load_manifest(manifest_path)
+        selection = resolve_features(
+            package_document, sorted(request["features"]), request["all"],
+            not request["defaults"])
+        plans[package_root] = selection
+        tables = []
+        for table in ("dependencies", "build-dependencies"):
+            entries = package_document.get(table, {})
+            if isinstance(entries, dict):
+                tables.append(entries)
+        for entries in tables:
+            for name, spec in entries.items():
+                effective, _ = _effective_dependency(str(name), spec, patches)
+                if not isinstance(effective, dict):
+                    continue
+                if effective.get("optional") is True and (
+                        str(name) not in selection.enabled_dependencies):
+                    continue
+                dependency_root = _dependency_root(
+                    package_root, str(name), effective, offline).resolve()
+                features, defaults = dependency_feature_requests(
+                    effective, selection, str(name))
+                entry = requests.get(dependency_root)
+                if entry is None:
+                    entry = {"features": set(), "all": False,
+                             "defaults": False}
+                    requests[dependency_root] = entry
+                added = False
+                for feature in features:
+                    if feature not in entry["features"]:
+                        entry["features"].add(feature)
+                        added = True
+                if defaults and not entry["defaults"]:
+                    entry["defaults"] = True
+                    added = True
+                if added and dependency_root not in queue:
+                    queue.append(dependency_root)
+    return plans
+
+
+def plan_feature_graph(root: Path, document, patches: dict, offline: bool,
+                       requested=None, all_features: bool = False,
+                       no_default_features: bool = False
+                       ) -> dict[Path, FeatureSelection]:
+    """Resolve features for the whole graph, unioning requests per package."""
+    requests: dict[Path, dict] = {
+        root.resolve(): {
+            "features": set(_split_feature_list(requested)),
+            "all": all_features,
+            "defaults": not no_default_features,
+        }
+    }
+    return _plan_feature_requests(requests, patches, offline)
+
+
+def plan_workspace_features(members: list[Path], patches: dict,
+                            offline: bool, requested=None,
+                            all_features: bool = False,
+                            no_default_features: bool = False
+                            ) -> dict[Path, FeatureSelection]:
+    requests: dict[Path, dict] = {}
+    for member in members:
+        requests[member.resolve()] = {
+            "features": set(_split_feature_list(requested)),
+            "all": all_features,
+            "defaults": not no_default_features,
+        }
+    return _plan_feature_requests(requests, patches, offline)
+
+
+def _feature_cfgs(selection: FeatureSelection) -> list[str]:
+    return [f"feature={name}" for name in sorted(selection.active)]
+
+
+TARGET_KINDS = ("lib", "bin", "test", "bench", "example")
+TARGET_TABLE = {
+    "bin": "bin",
+    "test": "test",
+    "bench": "bench",
+    "example": "example",
+}
+DEFAULT_TARGET_DIR = {
+    "bin": "src/bin",
+    "test": "tests",
+    "bench": "benches",
+    "example": "examples",
+}
+
+
+class Target:
+    __slots__ = ("name", "kind", "source", "required_features")
+
+    def __init__(self, name: str, kind: str, source: Path,
+                 required_features: tuple[str, ...] = ()) -> None:
+        self.name = name
+        self.kind = kind
+        self.source = source
+        self.required_features = required_features
+
+    @property
+    def is_library(self) -> bool:
+        return self.kind == "lib"
+
+    def __repr__(self) -> str:
+        return f"Target({self.kind}:{self.name})"
+
+
+def _target_entries(document, table: str) -> list[dict]:
+    entries = document.get(table, [])
+    if isinstance(entries, dict):
+        entries = [entries]
+    if not isinstance(entries, list):
+        raise SystemExit(f"pllvm: [[{table}]] must be an array of tables")
+    return [entry for entry in entries if isinstance(entry, dict)]
+
+
+def _default_target_path(root: Path, kind: str, name: str) -> Path | None:
+    if kind == "lib":
+        candidate = root / "src" / "lib.pll"
+        return candidate if candidate.exists() else None
+    directory = DEFAULT_TARGET_DIR[kind]
+    candidate = root / directory / f"{name}.pll"
+    if candidate.exists():
+        return candidate
+    candidate = root / directory / name / "main.pll"
+    if candidate.exists():
+        return candidate
+    return None
+
+
+def _discover_targets(root: Path, kind: str, package_name: str) -> list[Target]:
+    targets: list[Target] = []
+    if kind == "bin":
+        main = root / "src" / "main.pll"
+        if main.exists():
+            targets.append(Target(package_name, "bin", main))
+        binary_dir = root / "src" / "bin"
+        if binary_dir.is_dir():
+            for source in sorted(binary_dir.glob("*.pll")):
+                targets.append(Target(source.stem, "bin", source))
+        return targets
+    directory = root / DEFAULT_TARGET_DIR[kind]
+    if not directory.is_dir():
+        return targets
+    for source in sorted(directory.glob("*.pll")):
+        targets.append(Target(source.stem, kind, source))
+    for entry in sorted(directory.iterdir()):
+        if not entry.is_dir():
+            continue
+        main = entry / "main.pll"
+        if main.exists():
+            targets.append(Target(entry.name, kind, main))
+    return targets
+
+
+def collect_targets(document, root: Path, include_auto: bool = True,
+                    kinds: tuple[str, ...] = TARGET_KINDS) -> list[Target]:
+    """Return the manifest's targets, including auto-discovered ones."""
+    package = document.get("package", {})
+    package_name = str(package.get("name", root.name))
+    targets: list[Target] = []
+    if "lib" in kinds:
+        lib = document.get("lib")
+        if isinstance(lib, dict):
+            name = str(lib.get("name", package_name))
+            path = lib.get("path")
+            source = (root / str(path)) if path else _default_target_path(
+                root, "lib", package_name)
+            if source is not None:
+                targets.append(Target(name, "lib", source))
+        elif include_auto:
+            source = root / "src" / "lib.pll"
+            if source.exists():
+                targets.append(Target(package_name, "lib", source))
+    for kind in kinds:
+        table = TARGET_TABLE.get(kind)
+        if table is None:
+            continue
+        entries = _target_entries(document, table)
+        explicit_sources: set[Path] = set()
+        explicit_names: set[str] = set()
+        for entry in entries:
+            path = entry.get("path")
+            name = entry.get("name")
+            if name is None:
+                name = Path(str(path)).stem if path else package_name
+            name = str(name)
+            source = (root / str(path)) if path else _default_target_path(
+                root, kind, name)
+            if source is None:
+                raise SystemExit(
+                    f"pllvm: {kind} target '{name}' has no source file")
+            required = entry.get("required-features", [])
+            if isinstance(required, str):
+                required = [required]
+            if not isinstance(required, list):
+                raise SystemExit(
+                    f"pllvm: target '{name}' required-features must be a list")
+            explicit_sources.add(source.resolve())
+            explicit_names.add(name)
+            targets.append(Target(name, kind, source,
+                                  tuple(str(item) for item in required)))
+        if include_auto:
+            for target in _discover_targets(root, kind, package_name):
+                if target.source.resolve() in explicit_sources:
+                    continue
+                if target.name in explicit_names:
+                    continue
+                targets.append(target)
+    seen: dict[str, Target] = {}
+    for target in targets:
+        key = f"{target.kind}:{target.name}"
+        if key in seen:
+            raise SystemExit(
+                f"pllvm: duplicate {target.kind} target name '{target.name}'")
+        seen[key] = target
+    return targets
+
+
+def _kind_enabled(args, document, kind: str) -> bool:
+    if kind == "lib":
+        if getattr(args, "lib", False) or getattr(args, "all_targets", False):
+            return True
+        if (getattr(args, "tests", False) or getattr(args, "benches", False)
+                or getattr(args, "examples", False)):
+            return True
+        if getattr(args, "bin", None) or getattr(args, "bins", False):
+            return False
+        return getattr(args, "command", "") in ("build", "check")
+    if kind == "bin":
+        if getattr(args, "bin", None) or getattr(args, "bins", False):
+            return True
+        if getattr(args, "all_targets", False):
+            return True
+        if (getattr(args, "test_name", None)
+                or getattr(args, "bench_name", None)
+                or getattr(args, "example", None)):
+            return False
+        if getattr(args, "command", "") in ("build", "check", "run"):
+            return not (getattr(args, "tests", False)
+                        or getattr(args, "benches", False)
+                        or getattr(args, "examples", False))
+        return False
+    flag = {"test": "tests", "bench": "benches",
+            "example": "examples"}[kind]
+    named = {"test": "test_name", "bench": "bench_name",
+             "example": "example"}[kind]
+    return bool(getattr(args, flag, False)
+                or getattr(args, named, None)
+                or getattr(args, "all_targets", False))
+
+
+def select_targets(args, document, root: Path) -> list[Target]:
+    command = getattr(args, "command", "")
+    all_targets = collect_targets(document, root)
+    if command in ("test", "bench"):
+        kind = "test" if command == "test" else "bench"
+        name = getattr(args, "name", None)
+        if name:
+            selected = []
+            for target in all_targets:
+                if target.kind == kind and target.name == name:
+                    selected = [target]
+                    break
+            if not selected:
+                raise SystemExit(f"pllvm: no {kind} target named '{name}'")
         else:
-            modules[resolved] = f"{package_name}.{source.stem}"
+            selected = [target for target in all_targets
+                        if target.kind == kind]
+        lib = [target for target in all_targets if target.kind == "lib"]
+        return lib + selected
+    selected = [target for target in all_targets
+                if _kind_enabled(args, document, target.kind)]
+    requested_bin = getattr(args, "bin", None)
+    if requested_bin:
+        selected = [target for target in selected
+                    if target.kind != "bin" or target.name == requested_bin]
+        if not any(target.kind == "bin" and target.name == requested_bin
+                   for target in selected):
+            raise SystemExit(f"pllvm: no bin target named '{requested_bin}'")
+    requested_test = getattr(args, "test_name", None)
+    if requested_test:
+        selected = [target for target in selected
+                    if target.kind != "test" or target.name == requested_test]
+    requested_bench = getattr(args, "bench_name", None)
+    if requested_bench:
+        selected = [target for target in selected
+                    if target.kind != "bench"
+                    or target.name == requested_bench]
+    requested_example = getattr(args, "example", None)
+    if requested_example:
+        selected = [target for target in selected
+                    if target.kind != "example"
+                    or target.name == requested_example]
+    if (command in ("build", "check") and not selected
+            and not (getattr(args, "tests", False)
+                     or getattr(args, "benches", False))):
+        raise SystemExit("pllvm: manifest has no selected targets")
+    return selected
+
+
+def target_output_path(output_dir: Path, target: Target) -> Path:
+    if target.kind in ("lib", "bin"):
+        return output_dir / target.name
+    directory = {"test": "tests", "bench": "benches",
+                 "example": "examples"}[target.kind]
+    return output_dir / directory / target.name
+
+
+def _filter_required_features(targets: list[Target],
+                              features: set[str]) -> tuple[list[Target],
+                                                            list[str]]:
+    selected: list[Target] = []
+    missing: list[str] = []
+    for target in targets:
+        absent = [feature for feature in target.required_features
+                  if feature not in features]
+        if absent:
+            missing.extend(absent)
+            continue
+        selected.append(target)
+    return selected, missing
+
+
+def _module_name(package_name: str, root: Path, source: Path,
+                 base: Path, flat_stem: bool) -> str:
+    try:
+        relative = source.relative_to(base)
+    except ValueError:
+        relative = Path(source.name)
+    if flat_stem:
+        return f"{package_name}.{relative.stem}"
+    parts = list(relative.with_suffix("").parts)
+    return ".".join([package_name, *parts])
+
+
+def _support_sources(root: Path, targets: list[Target],
+                     kind: str) -> list[Path]:
+    if kind in ("lib", "bin"):
+        entry_kinds = ("lib", "bin")
+        base = root / "src"
+        flat = True
+    else:
+        entry_kinds = (kind,)
+        base = root / DEFAULT_TARGET_DIR[kind]
+        flat = False
+    target_paths = {target.source.resolve()
+                    for target in targets if target.kind in entry_kinds}
+    if not base.is_dir():
+        return []
+    sources = []
+    for source in sorted(base.rglob("*.pll")):
+        if source.resolve() in target_paths:
+            continue
+        sources.append(source)
+    return sources
+
+
+def precompile_sources(root: Path, package_name: str, sources: list[Path],
+                       base: Path, flags: list[str], cache_dir: Path,
+                       jobs: int, flat_stem: bool = True,
+                       package_mapping: str | None = None) -> int:
+    if not sources:
+        return 0
+    modules: dict[Path, str] = {}
+    inverse: dict[str, Path] = {}
+    for source in sources:
+        key = _module_name(package_name, root, source, base, flat_stem)
+        if key in inverse:
+            raise SystemExit(
+                f"pllvm: duplicate module name '{key}' for "
+                f"'{source}'")
+        inverse[key] = source.resolve()
+        modules[source.resolve()] = key
+    stems: dict[str, Path] = {}
+    for path in modules:
+        existing = stems.get(path.stem)
+        if existing is not None:
+            raise SystemExit(
+                f"pllvm: duplicate module stem '{path.stem}' in "
+                f"'{existing}' and '{path}'")
+        stems[path.stem] = path
     dependencies: dict[Path, set[Path]] = {path: set() for path in modules}
     import_pattern = re.compile(r"^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*)",
                                 re.MULTILINE)
@@ -1176,11 +2089,14 @@ def precompile_package_modules(root: Path, document: tomlkit.TOMLDocument,
             module = modules[path]
             object_path = prebuilt / f"{path.stem}.o"
             interface_path = prebuilt / f"{path.stem}.plli"
-            commands.append([
+            command = [
                 compiler(), str(path), "--module-path", module,
                 "--emit-obj", "-o", str(object_path), "--emit-interface",
                 str(interface_path), "--cache-dir", str(cache_dir), *flags,
-            ])
+            ]
+            if package_mapping:
+                command.extend(["--package", package_mapping])
+            commands.append(command)
         with concurrent.futures.ThreadPoolExecutor(
                 max_workers=max(1, min(int(jobs), len(commands)))) as executor:
             results = list(executor.map(
@@ -1198,9 +2114,95 @@ def precompile_package_modules(root: Path, document: tomlkit.TOMLDocument,
     return 0
 
 
+def prepare_package_api(root: Path, profile: str,
+                        target: str | None) -> Path | None:
+    """Expose the package's own precompiled interfaces to its test targets."""
+    cache = package_output_dir(root, profile, target) / "cache"
+    prebuilt = cache / "prebuilt"
+    if not prebuilt.is_dir():
+        return None
+    api_dir = package_output_dir(root, profile, target) / "api"
+    source_dir = api_dir / "src"
+    shutil.rmtree(api_dir, ignore_errors=True)
+    source_dir.mkdir(parents=True, exist_ok=True)
+    for interface in sorted(prebuilt.glob("*.plli")):
+        shutil.copy2(interface, source_dir / interface.name)
+    document = load_manifest(root / MANIFEST)
+    libraries = collect_targets(document, root, kinds=("lib",))
+    if libraries:
+        name = libraries[0].name
+        source = package_output_dir(root, profile, target) / "cache" / f"{name}.plli"
+        if source.exists():
+            shutil.copy2(source, source_dir / "lib.plli")
+            shutil.copy2(source, api_dir / "lib.plli")
+            if name != "lib":
+                shutil.copy2(source, source_dir / f"{name}.plli")
+    return api_dir if any(source_dir.iterdir()) else None
+
+
+def workspace_selection(start: Path, args) -> tuple[Path | None, list[Path]]:
+    manifest = find_manifest(start)
+    root = manifest.parent.resolve()
+    workspace = workspace_root_for_package(root)
+    if workspace is None:
+        return None, [root]
+    document = load_manifest(workspace / MANIFEST)
+    requested = [str(name) for name in getattr(args, "package", []) or []]
+    members = workspace_members(workspace, document)
+    if requested:
+        selected = []
+        for name in requested:
+            match = [member for member in members
+                     if package_name_for(member) == name]
+            if not match:
+                raise SystemExit(
+                    f"pllvm: no workspace package named '{name}'")
+            for member in match:
+                if member not in selected:
+                    selected.append(member)
+        return workspace, selected
+    if getattr(args, "workspace", False):
+        return workspace, members
+    if root == workspace:
+        return workspace, workspace_default_members(workspace, document)
+    return workspace, [root]
+
+
 def command_build(args: argparse.Namespace) -> int:
     root_override = getattr(args, "root", None)
     start = Path(root_override) if root_override else Path.cwd()
+    if not getattr(args, "single_package", False):
+        workspace, members = workspace_selection(start, args)
+        if workspace is not None and (
+                len(members) != 1 or members[0] != start.resolve()):
+            union = _workspace_lock_document(workspace)
+            patches = union.get("patch", {})
+            if not isinstance(patches, dict):
+                patches = {}
+            offline = bool(getattr(args, "offline", False))
+            fetch_dependency_graph(workspace, union, patches, offline)
+            ensure_lock(workspace, union, offline)
+            state = getattr(args, "build_state", None) or BuildState()
+            if state.feature_plans is None:
+                with state.lock:
+                    if state.feature_plans is None:
+                        state.feature_plans = plan_workspace_features(
+                            members, patches, offline,
+                            getattr(args, "features", None),
+                            bool(getattr(args, "all_features", False)),
+                            bool(getattr(args, "no_default_features", False)))
+            status = 0
+            for member in members:
+                nested = argparse.Namespace(**vars(args))
+                nested.root = member
+                nested.single_package = True
+                nested.package = []
+                nested.workspace = False
+                nested.build_state = state
+                nested.build_stack = (workspace,)
+                if command_build(nested) != 0:
+                    status = 1
+            return status
     root = find_manifest(start).parent
     stack = tuple(getattr(args, "build_stack", ()))
     if root in stack:
@@ -1243,6 +2245,43 @@ def command_build(args: argparse.Namespace) -> int:
     return result
 
 
+def _build_environment(document, root: Path, profile: str,
+                       profile_config: dict, target: str | None,
+                       jobs: int) -> dict[str, str]:
+    package = document.get("package", {})
+    if not isinstance(package, dict):
+        package = {}
+    environment = dict(os.environ)
+    values = {
+        "PLLVM_MANIFEST_DIR": str(root),
+        "PLLVM_PKG_NAME": str(package.get("name", root.name)),
+        "PLLVM_PKG_VERSION": str(package.get("version", "0.0.0")),
+        "PLLVM_PKG_AUTHORS": str(package.get("authors", "")),
+        "PLLVM_PKG_DESCRIPTION": str(package.get("description", "")),
+        "PLLVM_PKG_HOMEPAGE": str(package.get("homepage", "")),
+        "PLLVM_PKG_REPOSITORY": str(package.get("repository", "")),
+        "PLLVM_PKG_LICENSE": str(package.get("license", "")),
+        "PLLVM_PKG_LICENSE_FILE": str(package.get("license-file", "")),
+        "PLLVM_PKG_DIALECT": str(package.get("dialect", "")),
+        "PLLVM_OUT_DIR": "",
+        "PLLVM_TARGET": target or "",
+        "PLLVM_HOST": "",
+        "PLLVM_PROFILE": profile,
+        "PLLVM_OPT_LEVEL": str(profile_config.get("opt-level", "")),
+        "PLLVM_DEBUG": str(profile_config.get("debug", "")),
+        "PLLVM_NUM_JOBS": str(jobs),
+        "PLLVM": compiler(),
+    }
+    environment.update(values)
+    return environment
+
+
+def _target_key(target: Target) -> str:
+    if target.kind in ("lib", "bin"):
+        return target.name
+    return f"{target.kind}/{target.name}"
+
+
 def _build_package(args: argparse.Namespace, state: BuildState,
                    root: Path) -> int:
     manifest_path = root / MANIFEST
@@ -1263,49 +2302,116 @@ def _build_package(args: argparse.Namespace, state: BuildState,
         profile = str(requested_profile)
     else:
         profile = "release" if args.release else "dev"
-    profile_config = resolve_profile(document, profile)
+    workspace = workspace_root_for_package(root)
+    workspace_document = None
+    if workspace is not None and workspace != root.resolve():
+        workspace_document = load_manifest(workspace / MANIFEST)
+    profile_config = resolve_profile(
+        document, profile, package_name, workspace_document)
     inherited_patches = getattr(args, "patches", None)
     patches = dict(inherited_patches) if isinstance(inherited_patches, dict) else {}
+    if workspace_document is not None:
+        workspace_patches = workspace_document.get("patch", {})
+        if isinstance(workspace_patches, dict):
+            patches.update(workspace_patches)
     own_patches = document.get("patch", {})
     if isinstance(own_patches, dict):
         patches.update(own_patches)
     offline = bool(getattr(args, "offline", False))
     fetch_dependency_graph(root, document, patches, offline)
     ensure_lock(root, document, offline)
+
+    with state.lock:
+        plans = state.feature_plans
+    if plans is None or root.resolve() not in plans:
+        plans = plan_feature_graph(
+            root, document, patches, offline, getattr(args, "features", None),
+            bool(getattr(args, "all_features", False)),
+            bool(getattr(args, "no_default_features", False)))
+        with state.lock:
+            state.feature_plans = plans
+    selection = plans.get(root.resolve())
+    if selection is None:
+        selection = resolve_features(
+            document, getattr(args, "features", None),
+            bool(getattr(args, "all_features", False)),
+            bool(getattr(args, "no_default_features", False)))
+    enabled_by_root = {path: plan.enabled_dependencies
+                       for path, plan in plans.items()}
+
     output_dir = package_output_dir(root, profile, args.target)
     output_dir.mkdir(parents=True, exist_ok=True)
-    dependencies = document.get("dependencies", {})
-    dependency_roots: list[Path] = []
-    if isinstance(dependencies, dict):
+    jobs = getattr(args, "jobs", None) or min(32, os.cpu_count() or 1)
+
+    def dependency_roots(table: str, feature_aware: bool) -> list[Path]:
+        roots: list[Path] = []
+        dependencies = document.get(table, {})
+        if not isinstance(dependencies, dict):
+            return roots
         for name, spec in dependencies.items():
             effective, _ = _effective_dependency(str(name), spec, patches)
             if not isinstance(effective, dict):
                 continue
+            if feature_aware and effective.get("optional") is True and (
+                    str(name) not in selection.enabled_dependencies):
+                continue
             if "git" in effective:
                 dependency_root = ensure_git_dependency(
-                    str(name), effective, root,
-                    bool(getattr(args, "offline", False)))
+                    str(name), effective, root, offline)
             elif "path" in effective:
                 dependency_root = (root / str(effective["path"])).resolve()
             else:
                 raise SystemExit(
-                    f"pllvm: dependency '{name}' is not a path or git source"
-                )
+                    f"pllvm: dependency '{name}' is not a path or git source")
             if not (dependency_root / MANIFEST).exists():
                 raise SystemExit(
                     f"pllvm: dependency '{name}' has no {MANIFEST} in "
-                    f"'{dependency_root}'"
-                )
-            if dependency_root not in dependency_roots:
-                dependency_roots.append(dependency_root)
+                    f"'{dependency_root}'")
+            if dependency_root not in roots:
+                roots.append(dependency_root)
+        return roots
+
+    dependencies_roots = dependency_roots("dependencies", True)
+    build_roots = dependency_roots("build-dependencies", False)
+    all_roots = list(dict.fromkeys(dependencies_roots + build_roots))
     stack = tuple(getattr(args, "build_stack", ()))
-    jobs = getattr(args, "jobs", None) or min(32, os.cpu_count() or 1)
-    if dependency_roots:
+    if all_roots:
         with concurrent.futures.ThreadPoolExecutor(
                 max_workers=max(1, int(jobs))) as executor:
             futures = []
-            for dependency_root in dependency_roots:
+            for dependency_root in all_roots:
+                dep_document = load_manifest(dependency_root / MANIFEST)
+                dep_name = str(dep_document.get("package", {}).get(
+                    "name", dependency_root.name))
+                spec = None
+                spec_key = dep_name
+                for table in ("dependencies", "build-dependencies"):
+                    entries = document.get(table, {})
+                    if not isinstance(entries, dict):
+                        continue
+                    for name, candidate in entries.items():
+                        effective, _ = _effective_dependency(
+                            str(name), candidate, patches)
+                        if not isinstance(effective, dict):
+                            continue
+                        try:
+                            candidate_root = _dependency_root(
+                                root, str(name), effective, offline).resolve()
+                        except SystemExit:
+                            continue
+                        if candidate_root == dependency_root.resolve():
+                            spec = effective
+                            spec_key = str(name)
+                            break
+                    if spec is not None:
+                        break
+                features: list[str] = []
+                defaults = True
+                if isinstance(spec, dict):
+                    features, defaults = dependency_feature_requests(
+                        spec, selection, spec_key)
                 nested = argparse.Namespace(
+                    command="build",
                     release=args.release,
                     profile=getattr(args, "profile", None),
                     target=getattr(args, "target", None),
@@ -1316,17 +2422,22 @@ def _build_package(args: argparse.Namespace, state: BuildState,
                     build_stack=stack + (root,),
                     build_state=state,
                     patches=patches,
+                    features=features,
+                    all_features=False,
+                    no_default_features=not defaults,
+                    single_package=True,
                 )
                 futures.append(executor.submit(command_build, nested))
             for future in futures:
                 if future.result() != 0:
                     return 1
-    for dependency_root in dependency_roots:
+    for dependency_root in dependencies_roots:
         prepare_dependency_api(dependency_root, profile, args.target)
-    flags = dependency_flags(document, root, profile, args.target,
-                             bool(getattr(args, "offline", False)), patches)
+    flags = dependency_flags(
+        document, root, profile, args.target, offline, patches,
+        enabled_by_root)
     for object_path in dependency_library_objects(
-            root, profile, args.target, patches):
+            root, profile, args.target, patches, None, enabled_by_root):
         flags.extend(["--link-object", object_path])
     dialect = package.get("dialect")
     if dialect is not None:
@@ -1368,6 +2479,8 @@ def _build_package(args: argparse.Namespace, state: BuildState,
         if c_config.get("standard"):
             flags.extend(["-std", str(c_config["standard"])])
     flags.extend(["--cfg", f"profile={profile}"])
+    for cfg in _feature_cfgs(selection):
+        flags.extend(["--cfg", cfg])
     profile_cfgs = profile_config.get("cfg", {})
     if isinstance(profile_cfgs, dict):
         for key, value in profile_cfgs.items():
@@ -1429,24 +2542,54 @@ def _build_package(args: argparse.Namespace, state: BuildState,
         flags.extend(["--target", args.target])
     cache_dir = output_dir / "cache"
     flags.extend(["--cache-dir", str(cache_dir)])
-    targets: list[tuple[str, Path, bool]] = []
-    lib = document.get("lib")
-    if isinstance(lib, dict):
-        targets.append((str(lib.get("name", package_name)),
-                        root / str(lib["path"]), True))
-    bins = document.get("bin", [])
-    if isinstance(bins, dict):
-        bins = [bins]
-    for entry in bins:
-        if isinstance(entry, dict):
-            targets.append((str(entry.get("name", package_name)),
-                            root / str(entry["path"]), False))
+
+    build_config = document.get("build", {})
+    if isinstance(build_config, dict):
+        libraries = build_config.get("libs", [])
+        if isinstance(libraries, str):
+            libraries = [libraries]
+        for library in libraries:
+            flags.extend(["-l", str(library)])
+        for directory in build_config.get("link-search", []):
+            path = Path(str(directory))
+            if not path.is_absolute():
+                path = root / path
+            flags.extend(["-L", str(path)])
+
+    all_targets = collect_targets(document, root)
+    targets = select_targets(args, document, root)
+    has_explicit_request = bool(
+        getattr(args, "bin", None) or getattr(args, "test_name", None)
+        or getattr(args, "bench_name", None)
+        or getattr(args, "example", None))
+    eligible: list[Target] = []
+    for target in targets:
+        absent = [feature for feature in target.required_features
+                  if feature not in selection.active]
+        if absent:
+            if has_explicit_request:
+                raise SystemExit(
+                    f"pllvm: target '{target.name}' requires features: "
+                    + ", ".join(absent))
+            continue
+        eligible.append(target)
+    targets = eligible
+
     include_dir = output_dir / "include"
     include_dir.mkdir(parents=True, exist_ok=True)
-    for _, source, _ in targets:
-        if not source.exists():
-            raise SystemExit(f"pllvm: source file '{source}' not found")
-    build_config = document.get("build", {})
+    for target in all_targets:
+        if target.kind in ("lib", "bin") and not target.source.exists():
+            raise SystemExit(
+                f"pllvm: source file '{target.source}' not found")
+    for target in targets:
+        if not target.source.exists():
+            if target.kind in ("lib", "bin"):
+                raise SystemExit(
+                    f"pllvm: source file '{target.source}' not found")
+            if has_explicit_request:
+                raise SystemExit(
+                    f"pllvm: source file '{target.source}' not found")
+
     script_name = "build.py"
     if isinstance(build_config, dict) and build_config.get("script"):
         script_name = str(build_config["script"])
@@ -1456,38 +2599,72 @@ def _build_package(args: argparse.Namespace, state: BuildState,
     if configured_script and not build_script.exists():
         raise SystemExit(
             f"pllvm: configured build script '{build_script}' not found")
+    environment = _build_environment(
+        document, root, profile, profile_config, args.target, jobs)
+    environment["PLLVM_OUT_DIR"] = str(output_dir)
+    build_dependency_dirs: dict[str, str] = {}
+    for build_root in build_roots:
+        dep_name = package_name_for(build_root)
+        build_dependency_dirs[dep_name] = str(build_root)
+        key = "".join(character if character.isalnum() else "_"
+                      for character in dep_name).upper()
+        environment[f"PLLVM_BUILD_DEP_{key}_DIR"] = str(build_root)
+        environment[f"PLLVM_BUILD_DEP_{key}_BUILD"] = str(
+            package_output_dir(build_root, profile, args.target))
+    context_cfgs = [f"profile={profile}"]
+    if isinstance(profile_cfgs, dict):
+        context_cfgs.extend(
+            f"{key}={'true' if value else 'false'}"
+            if isinstance(value, bool) else f"{key}={value}"
+            for key, value in profile_cfgs.items())
+    context_cfgs.extend(_feature_cfgs(selection))
     if build_script.exists():
-        print(f"running build script {build_script}")
-        environment = dict(os.environ)
-        environment["PLLVM_OUT_DIR"] = str(output_dir)
-        environment["PLLVM_PROFILE"] = profile
-        environment["PLLVM_TARGET"] = args.target or ""
-        context_cfgs = [f"profile={profile}"]
-        if isinstance(profile_cfgs, dict):
-            context_cfgs.extend(
-                f"{key}={'true' if value else 'false'}"
-                if isinstance(value, bool) else f"{key}={value}"
-                for key, value in profile_cfgs.items())
         context = BuildContext(root, package_name, profile, args.target,
                                output_dir, context_cfgs, environment, flags)
+        context.build_dependencies = build_dependency_dirs
         context.targets = [
             {
-                "name": name,
-                "source": str(source.relative_to(root)),
+                "name": target.name,
+                "kind": target.kind,
+                "source": str(target.source.relative_to(root)),
                 "module": (
-                    package_name if is_library
-                    else (package_name if name == package_name else name)),
-                "library": is_library,
+                    package_name if target.is_library
+                    else (target.name if target.kind == "bin"
+                          else f"{package_name}.{target.source.stem}")),
+                "library": target.is_library,
+                "output": str(target_output_path(
+                    output_dir, target).relative_to(output_dir)),
             }
-            for name, source, is_library in targets
+            for target in targets
         ]
-        run_build_script(build_script, context,
-                         getattr(args, "python", None))
+        interpreter = resolve_build_python(getattr(args, "python", None))
+        cached = load_build_script_cache(build_script, root, output_dir)
+        if cached is not None:
+            print(f"build script {build_script} is up to date")
+            apply_build_script_result(context, cached)
+        else:
+            print(f"running build script {build_script}")
+            run_build_script(build_script, context, interpreter)
+            save_build_script_cache(build_script, root, output_dir, context, {
+                "cfgs": context.cfgs,
+                "extra_objects": context.extra_objects,
+                "extra_libs": context.extra_libs,
+                "link_search_paths": context.link_search_paths,
+                "rerun_paths": context.rerun_paths,
+                "rerun_env": context.rerun_env,
+                "default_called": context.default_called,
+                "built": context.built,
+                "headers": context.headers,
+                "interfaces": context.interfaces,
+                "build_dependencies": context.build_dependencies,
+            })
         for cfg in context.cfgs:
             if cfg not in context_cfgs:
                 flags.extend(["--cfg", cfg])
         for library in context.extra_libs:
             flags.extend(["-l", str(library)])
+        for directory in context.link_search_paths:
+            flags.extend(["-L", str(directory)])
         for path in context.extra_objects:
             flags.extend(["--link-object", str(path)])
         if context.default_called:
@@ -1512,49 +2689,85 @@ def _build_package(args: argparse.Namespace, state: BuildState,
             (output_dir / "build.json").write_text(
                 json.dumps(metadata, indent=2))
             return 0
-        if not context.default_called:
-            build_custom = {
-                "targets": {str(Path(path).stem): str(path)
-                            for path in context.extra_objects},
-            }
-            (output_dir / "build.json").write_text(
-                json.dumps(build_custom, indent=2))
-            return 0
+        build_custom = {
+            "targets": {str(Path(path).stem): str(path)
+                        for path in context.extra_objects},
+        }
+        (output_dir / "build.json").write_text(
+            json.dumps(build_custom, indent=2))
+        return 0
     if not targets:
-        raise SystemExit("pllvm: manifest has no [[bin]] or [lib]")
-    build_config = document.get("build", {})
-    if isinstance(build_config, dict):
-        libraries = build_config.get("libs", [])
-        if isinstance(libraries, str):
-            libraries = [libraries]
-        for library in libraries:
-            flags.extend(["-l", str(library)])
-    precompile_status = precompile_package_modules(
-        root, document, package_name, flags, output_dir / "cache", jobs)
+        if (getattr(args, "command", "") in ("test", "bench")
+                or getattr(args, "tests", False)
+                or getattr(args, "benches", False)):
+            return 0
+        raise SystemExit("pllvm: manifest has no selected targets")
+
+    check_mode = bool(getattr(args, "check", False))
+    check_flags = ["--check"] if check_mode else []
+    src_sources = _support_sources(root, all_targets, "lib")
+    precompile_status = precompile_sources(
+        root, package_name, src_sources, root / "src",
+        flags + check_flags, cache_dir, jobs)
     if precompile_status != 0:
         return precompile_status
-    prebuilt = output_dir / "cache" / "prebuilt"
-    target_stems = {source.stem for _, source, _ in targets}
-    for object_path in sorted(prebuilt.glob("*.o")):
-        if object_path.stem not in target_stems:
-            flags.extend(["--link-object", str(object_path)])
+    support_objects: dict[str, list[str]] = {
+        "lib": [], "bin": [], "test": [], "bench": [], "example": []}
+    src_target_stems = {target.source.stem for target in all_targets
+                       if target.kind in ("lib", "bin")}
+    support_objects["lib"] = [
+        str(path) for path in sorted((cache_dir / "prebuilt").glob("*.o"))
+        if path.stem not in src_target_stems]
+    support_objects["bin"] = list(support_objects["lib"])
+    for kind in ("test", "bench", "example"):
+        sources = _support_sources(root, all_targets, kind)
+        status = precompile_sources(
+            root, package_name, sources, root / DEFAULT_TARGET_DIR[kind],
+            flags + check_flags, cache_dir / f"prebuilt-{kind}s", jobs,
+            flat_stem=False)
+        if status != 0:
+            return status
+        kind_stems = {target.source.stem for target in all_targets
+                      if target.kind == kind}
+        if kind == "test":
+            support_objects[kind] = [
+                str(path) for path in sorted(
+                    (cache_dir / "prebuilt-tests").glob("*.o"))
+                if path.stem not in kind_stems]
+        else:
+            support_objects[kind] = support_objects["lib"] + [
+                str(path) for path in sorted(
+                    (cache_dir / f"prebuilt-{kind}s").glob("*.o"))
+                if path.stem not in kind_stems]
+
     custom_headers = False
-    for _, source, _ in targets:
+    for target in targets:
         try:
-            if "#[c_header" in source.read_text():
+            if "#[c_header" in target.source.read_text():
                 custom_headers = True
         except OSError:
             pass
 
-    def build_target(target: tuple[str, Path, bool]):
-        name, source, is_library = target
+    def build_target(target: Target, group_flags: list[str]):
+        name = target.name
+        source = target.source
+        is_library = target.is_library
+        module_path = (
+            package_name if is_library
+            else (name if target.kind == "bin"
+                  else f"{package_name}.{source.stem}"))
+        output = target_output_path(output_dir, target)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        if check_mode:
+            command = [compiler(), str(source), "--check", "--module-path",
+                       module_path, *group_flags]
+            print(" ".join(command), flush=True)
+            result = subprocess.run(command)
+            return result.returncode, output, None
         before = {path: path.stat().st_mtime_ns
                   for path in include_dir.glob("*.h")}
-        output = output_dir / name
-        cache_dir = output_dir / "cache"
-        module_path = package_name if is_library else name
         artifact = artifact_cache_path(root, profile, args.target, name,
-                                       source, flags, profile_config)
+                                       source, group_flags, profile_config)
         if artifact.is_dir():
             cached_output = artifact / "output"
             if cached_output.exists():
@@ -1575,7 +2788,7 @@ def _build_package(args: argparse.Namespace, state: BuildState,
         command = [
             compiler(), str(source), "--module-path", module_path,
             "-o", str(output), "--emit-header-dir", str(include_dir),
-            "--cache-dir", str(cache_dir), *flags,
+            "--cache-dir", str(cache_dir), *group_flags,
         ]
         if is_library:
             command.insert(2, "--emit-obj")
@@ -1611,29 +2824,59 @@ def _build_package(args: argparse.Namespace, state: BuildState,
                 shutil.copy2(interface, artifact / f"{name}.plli")
         return 0, output, header
 
-    results = []
-    if len(targets) > 1 and not custom_headers:
-        with concurrent.futures.ThreadPoolExecutor(
-                max_workers=min(len(targets), int(jobs))) as executor:
-            results = list(executor.map(build_target, targets))
-    else:
-        results = [build_target(target) for target in targets]
     built: dict[str, Path] = {}
     headers: dict[str, Path] = {}
     interfaces: dict[str, Path] = {}
-    for (name, _, is_library), (status, output, header) in zip(targets, results):
-        if status != 0:
-            return status
-        built[name] = output
-        headers[name] = header
-        if is_library:
-            interfaces[name] = output_dir / "cache" / f"{name}.plli"
-    if built:
+    library_output: Path | None = None
+    package_api: Path | None = None
+    for kind in TARGET_KINDS:
+        group = [target for target in targets if target.kind == kind]
+        if not group:
+            continue
+        group_flags = list(flags)
+        if kind == "bin":
+            for path in support_objects["bin"]:
+                group_flags.extend(["--link-object", path])
+        elif kind in ("test", "bench", "example"):
+            if package_api is None:
+                package_api = prepare_package_api(root, profile, args.target)
+            if package_api is not None:
+                group_flags.extend(["--package", f"{package_name}={package_api}"])
+                group_flags.extend(["-I", str(package_api / "src")])
+            if library_output is not None:
+                group_flags.extend(
+                    ["--link-object", str(library_output)])
+            for path in support_objects["lib"]:
+                group_flags.extend(["--link-object", path])
+            for path in support_objects[kind]:
+                if path in support_objects["lib"]:
+                    continue
+                group_flags.extend(["--link-object", path])
+        results = []
+        if len(group) > 1 and not custom_headers:
+            with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=min(len(group), int(jobs))) as executor:
+                results = list(executor.map(
+                    lambda target: build_target(target, group_flags), group))
+        else:
+            results = [build_target(target, group_flags) for target in group]
+        for target, (status, output, header) in zip(group, results):
+            if status != 0:
+                return status
+            if kind == "lib":
+                library_output = output
+            key = _target_key(target)
+            built[key] = output
+            if header is not None:
+                headers[key] = header
+            if target.is_library:
+                interfaces[key] = output_dir / "cache" / f"{target.name}.plli"
+    if built and not check_mode:
         metadata = {
-            "targets": {name: str(path) for name, path in built.items()},
-            "headers": {name: str(path) for name, path in headers.items()},
+            "targets": {key: str(path) for key, path in built.items()},
+            "headers": {key: str(path) for key, path in headers.items()},
             "interfaces": {
-                name: str(path) for name, path in interfaces.items()
+                key: str(path) for key, path in interfaces.items()
             },
         }
         pgo_output = profile_config.get("pgo-output")
@@ -1656,22 +2899,59 @@ def _build_package(args: argparse.Namespace, state: BuildState,
 
 
 def command_run(args: argparse.Namespace) -> int:
-    build_args = argparse.Namespace(
-        release=args.release, profile=args.profile, target=None,
-        offline=args.offline, python=getattr(args, "python", None)
-    )
-    manifest_path = find_manifest(Path.cwd())
-    root = manifest_path.parent
+    workspace, members = workspace_selection(Path.cwd(), args)
+    if workspace is not None:
+        if len(members) != 1:
+            raise SystemExit(
+                "pllvm: select one package with -p to run a binary")
+        root = members[0]
+        manifest_path = root / MANIFEST
+    else:
+        manifest_path = find_manifest(Path.cwd())
+        root = manifest_path.parent
     document = load_manifest(manifest_path)
+    build_args = argparse.Namespace(
+        command="run",
+        release=args.release,
+        profile=args.profile,
+        target=args.target,
+        offline=args.offline,
+        python=getattr(args, "python", None),
+        jobs=getattr(args, "jobs", None),
+        bin=None if args.example else args.bin,
+        bins=False,
+        lib=False,
+        tests=False,
+        benches=False,
+        examples=bool(args.example),
+        example=args.example,
+        all_targets=False,
+        check=False,
+        features=args.features,
+        all_features=args.all_features,
+        no_default_features=args.no_default_features,
+        test_name=None,
+        bench_name=None,
+        build_state=BuildState(),
+        package=getattr(args, "package", []),
+        workspace=getattr(args, "workspace", False),
+        single_package=False,
+    )
     if command_build(build_args) != 0:
         return 1
     package_name = str(document.get("package", {}).get("name", root.name))
-    bins = document.get("bin", [])
-    if isinstance(bins, dict):
-        bins = [bins]
-    name = args.bin or (str(bins[0].get("name", package_name)) if bins else package_name)
     profile = args.profile or ("release" if args.release else "dev")
-    binary = package_output_dir(root, profile, None) / name
+    if args.example:
+        name = args.example
+        binary = package_output_dir(root, profile, args.target) / "examples" / name
+    else:
+        bins = document.get("bin", [])
+        if isinstance(bins, dict):
+            bins = [bins]
+        default_run = document.get("package", {}).get("default-run")
+        name = args.bin or str(default_run or (
+            bins[0].get("name", package_name) if bins else package_name))
+        binary = package_output_dir(root, profile, args.target) / name
     if not binary.exists():
         raise SystemExit(f"pllvm: binary '{binary}' was not built")
     run_args = list(args.args)
@@ -1679,7 +2959,7 @@ def command_run(args: argparse.Namespace) -> int:
         run_args = run_args[1:]
     environment = os.environ.copy()
     pgo_output = None
-    build_json = package_output_dir(root, profile, None) / "build.json"
+    build_json = package_output_dir(root, profile, args.target) / "build.json"
     if build_json.exists():
         try:
             metadata = json.loads(build_json.read_text())
@@ -1688,7 +2968,7 @@ def command_run(args: argparse.Namespace) -> int:
         if isinstance(metadata, dict):
             pgo_output = metadata.get("pgo-output")
     if not pgo_output:
-        resolved = resolve_profile(document, profile)
+        resolved = resolve_profile(document, profile, package_name)
         pgo_output = resolved.get("pgo-output")
     if pgo_output:
         output = Path(str(pgo_output))
@@ -1702,6 +2982,297 @@ def command_run(args: argparse.Namespace) -> int:
                           env=environment).returncode
 
 
+def _run_target_command(args: argparse.Namespace, kind: str) -> int:
+    workspace, members = workspace_selection(Path.cwd(), args)
+    if workspace is None:
+        members = [find_manifest(Path.cwd()).parent]
+    default_profile = "bench" if kind == "bench" and not args.release else None
+    build_args = argparse.Namespace(
+        command="build",
+        release=args.release,
+        profile=args.profile or default_profile,
+        target=args.target,
+        offline=args.offline,
+        python=getattr(args, "python", None),
+        jobs=getattr(args, "jobs", None),
+        bin=None,
+        bins=False,
+        lib=True,
+        tests=(kind == "test"),
+        benches=(kind == "bench"),
+        examples=False,
+        example=None,
+        all_targets=False,
+        check=False,
+        features=args.features,
+        all_features=args.all_features,
+        no_default_features=args.no_default_features,
+        test_name=None,
+        bench_name=None,
+        build_state=BuildState(),
+        package=getattr(args, "package", []),
+        workspace=getattr(args, "workspace", False),
+        single_package=False,
+    )
+    if command_build(build_args) != 0:
+        return 1
+    if getattr(args, "no_run", False):
+        return 0
+    name = getattr(args, "name", None)
+    profile = (args.profile or default_profile
+               or ("release" if args.release else "dev"))
+    run_args = list(args.args)
+    if run_args[:1] == ["--"]:
+        run_args = run_args[1:]
+    any_target = False
+    selected_members = members or []
+    for package_root in selected_members:
+        manifest_path = package_root / MANIFEST
+        if not manifest_path.exists():
+            continue
+        document = load_manifest(manifest_path)
+        selected = [target for target in collect_targets(
+            document, package_root, kinds=(kind,))
+            if name is None or target.name == name]
+        if name and not selected:
+            continue
+        for target in selected:
+            binary = target_output_path(
+                package_output_dir(package_root, profile, args.target), target)
+            if not binary.exists():
+                continue
+            any_target = True
+            print(f"running {target.name}", flush=True)
+            result = subprocess.run([str(binary), *run_args])
+            if result.returncode != 0:
+                return result.returncode
+    if name and not any_target:
+        raise SystemExit(f"pllvm: no {kind} target named '{name}'")
+    return 0
+
+
+def command_test(args: argparse.Namespace) -> int:
+    return _run_target_command(args, "test")
+
+
+def command_bench(args: argparse.Namespace) -> int:
+    return _run_target_command(args, "bench")
+
+
+def command_check(args: argparse.Namespace) -> int:
+    build_args = argparse.Namespace(
+        command="check",
+        check=True,
+        release=args.release,
+        profile=args.profile,
+        target=args.target,
+        offline=args.offline,
+        python=getattr(args, "python", None),
+        jobs=getattr(args, "jobs", None),
+        bin=args.bin,
+        bins=args.bins,
+        lib=args.lib,
+        tests=args.tests,
+        benches=args.benches,
+        examples=args.examples,
+        example=None,
+        all_targets=args.all_targets,
+        features=args.features,
+        all_features=args.all_features,
+        no_default_features=args.no_default_features,
+        test_name=None,
+        bench_name=None,
+        build_state=BuildState(),
+        package=getattr(args, "package", []),
+        workspace=getattr(args, "workspace", False),
+        single_package=False,
+    )
+    return command_build(build_args)
+
+
+def _package_id(document, root: Path) -> str:
+    package = document.get("package", {})
+    name = str(package.get("name", root.name))
+    version = str(package.get("version", "0.0.0"))
+    return f"{name} {version} (path+file://{root})"
+
+
+def _cargo_target_kind(kind: str) -> str:
+    return "lib" if kind == "lib" else kind
+
+
+def _metadata_target(target: Target) -> dict:
+    return {
+        "kind": ["lib"] if target.is_library else [target.kind],
+        "crate_types": ["lib"] if target.is_library else ["bin"],
+        "name": target.name,
+        "src_path": str(target.source),
+        "edition": None,
+        "doc": True,
+        "doctest": False,
+        "test": True,
+    }
+
+
+def command_metadata(args: argparse.Namespace) -> int:
+    if getattr(args, "format_version", 1) != 1:
+        raise SystemExit("pllvm: only metadata format version 1 is supported")
+    manifest_path = find_manifest(Path.cwd())
+    start_root = manifest_path.parent.resolve()
+    workspace = workspace_root_for_package(start_root)
+    if workspace is not None:
+        workspace_root = workspace
+        document = load_manifest(workspace_root / MANIFEST)
+        members = workspace_members(workspace_root, document)
+        default_members = workspace_default_members(workspace_root, document)
+    else:
+        workspace_root = start_root
+        document = load_manifest(manifest_path)
+        members = [start_root]
+        default_members = [start_root]
+
+    packages: list[dict] = []
+    package_documents: dict[Path, object] = {}
+    ids: dict[Path, str] = {}
+    queue = list(members)
+    seen: set[Path] = set()
+    while queue:
+        package_root = queue.pop(0).resolve()
+        if package_root in seen:
+            continue
+        seen.add(package_root)
+        path = package_root / MANIFEST
+        if not path.exists():
+            continue
+        package_document = load_manifest(path)
+        package_documents[package_root] = package_document
+        package = package_document.get("package", {})
+        package_id = _package_id(package_document, package_root)
+        ids[package_root] = package_id
+        targets = [_metadata_target(target)
+                   for target in collect_targets(package_document, package_root)]
+        features = _feature_table(package_document)
+        packages.append({
+            "name": str(package.get("name", package_root.name)),
+            "version": str(package.get("version", "0.0.0")),
+            "id": package_id,
+            "license": package.get("license"),
+            "license_file": package.get("license-file"),
+            "description": package.get("description"),
+            "source": None,
+            "dependencies": [],
+            "targets": targets,
+            "features": features,
+            "manifest_path": str(path),
+            "metadata": None,
+            "publish": None,
+        })
+        if getattr(args, "no_deps", False) and package_root not in members:
+            continue
+        dependencies = package_document.get("dependencies", {})
+        patches = package_document.get("patch", {})
+        if not isinstance(patches, dict):
+            patches = {}
+        if not isinstance(dependencies, dict):
+            continue
+        for name, spec in dependencies.items():
+            effective, actual = _effective_dependency(str(name), spec, patches)
+            if not isinstance(effective, dict):
+                continue
+            try:
+                dependency_root = _dependency_root(
+                    package_root, str(name), effective,
+                    bool(getattr(args, "offline", False))).resolve()
+            except SystemExit:
+                continue
+            dep_manifest = dependency_root / MANIFEST
+            if not dep_manifest.exists():
+                continue
+            if getattr(args, "no_deps", False) and (
+                    dependency_root not in members):
+                continue
+            queue.append(dependency_root)
+
+    package_by_id = {package["id"]: package for package in packages}
+    dependency_entries: dict[str, list[dict]] = {key: [] for key in ids.values()}
+    nodes: dict[str, dict] = {}
+    for package_root, package_id in ids.items():
+        package_document = package_documents[package_root]
+        selection = resolve_features(
+            package_document,
+            getattr(args, "features", None)
+            if package_root == start_root else None,
+            bool(getattr(args, "all_features", False))
+            if package_root == start_root else False,
+            bool(getattr(args, "no_default_features", False))
+            if package_root == start_root else False)
+        nodes[package_id] = {
+            "id": package_id,
+            "dependencies": [],
+            "deps": [],
+            "features": sorted(selection.active),
+        }
+        if getattr(args, "no_deps", False) and package_root not in members:
+            continue
+        dependencies = package_document.get("dependencies", {})
+        patches = package_document.get("patch", {})
+        if not isinstance(patches, dict):
+            patches = {}
+        if not isinstance(dependencies, dict):
+            continue
+        for name, spec in dependencies.items():
+            effective, actual = _effective_dependency(str(name), spec, patches)
+            if not isinstance(effective, dict):
+                continue
+            try:
+                dependency_root = _dependency_root(
+                    package_root, str(name), effective,
+                    bool(getattr(args, "offline", False))).resolve()
+            except SystemExit:
+                continue
+            dependency_id = ids.get(dependency_root)
+            if dependency_id is None:
+                continue
+            dependency_entries[package_id].append({
+                "name": actual,
+                "source": None,
+                "req": "*",
+                "kind": None,
+                "rename": None if actual == str(name) else str(name),
+                "optional": bool(effective.get("optional", False)),
+                "uses_default_features": bool(
+                    effective.get("default-features", True)),
+                "features": list(effective.get("features", [])),
+                "target": None,
+                "registry": None,
+            })
+            nodes[package_id]["dependencies"].append(dependency_id)
+            nodes[package_id]["deps"].append({
+                "name": str(name),
+                "pkg": dependency_id,
+                "dep_kinds": [{"kind": None, "target": None}],
+            })
+    for package in packages:
+        package["dependencies"] = dependency_entries.get(package["id"], [])
+    member_ids = [ids[member] for member in members if member in ids]
+    default_ids = [ids[member] for member in default_members if member in ids]
+    output = {
+        "packages": packages,
+        "workspace_members": member_ids,
+        "workspace_default_members": default_ids,
+        "resolve": {
+            "nodes": list(nodes.values()),
+            "root": default_ids[0] if default_ids else None,
+        },
+        "target_directory": str(workspace_root / "build"),
+        "version": 1,
+        "workspace_root": str(workspace_root),
+        "metadata": None,
+    }
+    print(json.dumps(output, indent=2))
+    return 0
+
+
 def command_add(args: argparse.Namespace) -> int:
     manifest_path = find_manifest(Path.cwd())
     document = load_manifest(manifest_path)
@@ -1709,6 +3280,8 @@ def command_add(args: argparse.Namespace) -> int:
     table = tomlkit.inline_table()
     table["git"] = args.git
     table["tag"] = args.tag
+    if getattr(args, "optional", False):
+        table["optional"] = True
     dependencies[args.name] = table
     validate_manifest(document, manifest_path.parent)
     save_manifest(manifest_path, document)
@@ -1731,7 +3304,14 @@ def command_remove(args: argparse.Namespace) -> int:
 def command_tree(args: argparse.Namespace) -> int:
     manifest_path = find_manifest(Path.cwd())
     root = manifest_path.parent
-    document = load_manifest(manifest_path)
+    workspace = workspace_root_for_package(root)
+    roots: list[Path] = []
+    if workspace is not None:
+        document = load_manifest(workspace / MANIFEST)
+        roots = workspace_members(workspace, document)
+        root = workspace
+    else:
+        roots = [root]
     visited: set[Path] = set()
 
     def visit(package_root: Path, package_document, depth: int) -> None:
@@ -1753,7 +3333,7 @@ def command_tree(args: argparse.Namespace) -> int:
             if "path" in spec:
                 dependency_root = (package_root / str(spec["path"])).resolve()
             elif "git" in spec:
-                dependency_root = package_root / "vendor" / dependency
+                dependency_root = vendor_root(package_root) / "vendor" / dependency
                 if spec.get("path"):
                     dependency_root = dependency_root / str(spec["path"])
             else:
@@ -1766,41 +3346,120 @@ def command_tree(args: argparse.Namespace) -> int:
             else:
                 print(f"{'  ' * (depth + 1)}{dependency} {dependency_root}")
 
-    visit(root, document, 0)
+    if workspace is not None:
+        print(f"workspace {root}")
+        for member in roots:
+            visit(member, load_manifest(member / MANIFEST), 1)
+    else:
+        visit(root, load_manifest(manifest_path), 0)
     return 0
 
 
 def command_clean(args: argparse.Namespace) -> int:
     manifest_path = find_manifest(Path.cwd())
-    build = manifest_path.parent / "build"
+    build = lock_root(manifest_path.parent) / "build"
     if build.exists():
         shutil.rmtree(build)
     print("removed build directory")
     return 0
 
 
+def _vendor_manifest_path(root: Path) -> Path:
+    return vendor_root(root) / "vendor" / ".pllvm-vendor.toml"
+
+
+def _verify_vendor(root: Path) -> None:
+    manifest_path = _vendor_manifest_path(root)
+    lock = lock_root(root) / LOCKFILE
+    if not manifest_path.exists():
+        raise SystemExit(
+            "pllvm: vendor directory has no .pllvm-vendor.toml; "
+            "run 'pllvm vendor'")
+    document = tomlkit.parse(manifest_path.read_text())
+    expected = document.get("lock-sha256")
+    if expected is not None and lock.exists():
+        actual = hashlib.sha256(lock.read_bytes()).hexdigest()
+        if str(expected) != actual:
+            raise SystemExit(
+                "pllvm: vendor directory is out of date with pllvm.lock; "
+                "run 'pllvm vendor'")
+    entries = document.get("package", [])
+    if isinstance(entries, dict):
+        entries = [entries]
+    if not isinstance(entries, list):
+        return
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name", ""))
+        relative = str(entry.get("path", name))
+        target = vendor_root(root) / "vendor" / relative
+        if not target.exists():
+            raise SystemExit(
+                f"pllvm: vendored package '{name}' is missing at '{target}'; "
+                "run 'pllvm vendor'")
+        commit = entry.get("commit")
+        if commit and (target / ".git").is_dir():
+            result = subprocess.run(
+                ["git", "-C", str(target), "rev-parse", "HEAD"],
+                capture_output=True, text=True, check=False)
+            if result.returncode != 0 or result.stdout.strip() != str(commit):
+                raise SystemExit(
+                    f"pllvm: vendored package '{name}' is not at commit "
+                    f"'{commit}'; run 'pllvm vendor'")
+    print("vendor directory is up to date")
+
+
 def command_vendor(args: argparse.Namespace) -> int:
     manifest_path = find_manifest(Path.cwd())
     root = manifest_path.parent
-    document = load_manifest(manifest_path)
+    if getattr(args, "check", False):
+        _verify_vendor(root)
+        return 0
+    workspace = workspace_root_for_package(root)
+    if workspace is not None:
+        root = workspace
+        document = _workspace_lock_document(workspace)
+    else:
+        document = load_manifest(manifest_path)
     dependencies = document.get("dependencies", {})
-    vendor = root / "vendor"
+    vendor = vendor_root(root) / "vendor"
     vendor.mkdir(exist_ok=True)
+    entries = []
     if isinstance(dependencies, dict):
         for name, spec in dependencies.items():
-            if isinstance(spec, dict) and "path" in spec:
+            if isinstance(spec, dict) and "path" in spec and "git" not in spec:
                 source = (root / str(spec["path"])).resolve()
                 target = vendor / name
                 if target.exists():
                     shutil.rmtree(target)
                 shutil.copytree(source, target)
+                entries.append({"name": str(name), "path": str(name)})
                 print(f"vendored {name} from {source}")
             elif isinstance(spec, dict) and "git" in spec:
                 ensure_git_dependency(
                     str(name), spec, root,
                     bool(getattr(args, "offline", False)))
+                entry = {"name": str(name), "path": str(name)}
+                commits = load_lock_commits(root)
+                if str(name) in commits:
+                    entry["commit"] = commits[str(name)]
+                entries.append(entry)
                 print(f"vendored {name} from {spec['git']}")
-    return command_lock(args)
+    status = command_lock(args)
+    lock = lock_root(root) / LOCKFILE
+    manifest = tomlkit.document()
+    if lock.exists():
+        manifest["lock-sha256"] = hashlib.sha256(lock.read_bytes()).hexdigest()
+    packages = tomlkit.array()
+    for entry in entries:
+        table = tomlkit.inline_table()
+        for key, value in entry.items():
+            table[key] = value
+        packages.append(table)
+    manifest["package"] = packages
+    _vendor_manifest_path(root).write_text(tomlkit.dumps(manifest))
+    return status
 
 
 def command_lock(args: argparse.Namespace, refresh: bool = False) -> int:
@@ -1816,7 +3475,12 @@ def command_lock(args: argparse.Namespace, refresh: bool = False) -> int:
 def command_fetch(args: argparse.Namespace) -> int:
     manifest_path = find_manifest(Path.cwd())
     root = manifest_path.parent
-    document = load_manifest(manifest_path)
+    workspace = workspace_root_for_package(root)
+    if workspace is not None:
+        root = workspace
+        document = _workspace_lock_document(workspace)
+    else:
+        document = load_manifest(manifest_path)
     entries = load_lock_entries(root)
     if entries:
         for name, entry in entries.items():
@@ -1840,15 +3504,49 @@ def command_update(args: argparse.Namespace) -> int:
     return command_lock(args, refresh=True)
 
 
+def _add_feature_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--features")
+    parser.add_argument("--all-features", action="store_true")
+    parser.add_argument("--no-default-features", action="store_true")
+
+
+def _add_target_selection(parser: argparse.ArgumentParser,
+                          allow_select: bool = True) -> None:
+    if allow_select:
+        parser.add_argument("--bin")
+        parser.add_argument("--bins", action="store_true")
+        parser.add_argument("--lib", action="store_true")
+        parser.add_argument("--test", dest="test_name")
+        parser.add_argument("--bench", "--bench-target", dest="bench_name")
+        parser.add_argument("--example")
+    else:
+        for name, dest in (
+                ("--bin", "bin"), ("--bins", "bins"), ("--lib", "lib"),
+                ("--test", "test_name"), ("--bench", "bench_name"),
+                ("--example", "example")):
+            parser.add_argument(name, dest=dest, default=None)
+    parser.add_argument("--tests", action="store_true")
+    parser.add_argument("--benches", action="store_true")
+    parser.add_argument("--examples", action="store_true")
+    parser.add_argument("--all-targets", action="store_true")
+
+
+def _add_workspace_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("-p", "--package", action="append", default=[])
+    parser.add_argument("--workspace", "--all", dest="workspace",
+                        action="store_true")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pllvm")
     subcommands = parser.add_subparsers(dest="command", required=True)
     new = subcommands.add_parser("new", help="create a package")
     new.add_argument("path")
     new.add_argument("--name")
-    new.add_argument("--lib", action="store_true")
-    new.add_argument("--bin", action="store_true")
-    new.set_defaults(func=command_new)
+    new.add_argument("--lib", action="store_true", dest="new_lib")
+    new.add_argument("--bin", action="store_true", dest="new_bin")
+    new.add_argument("--vcs", choices=["none"], default="none")
+    new.set_defaults(func=command_new, lib=False)
     build = subcommands.add_parser("build", help="build the current package")
     build.add_argument("--release", action="store_true")
     build.add_argument("--profile")
@@ -1856,20 +3554,74 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--target")
     build.add_argument("--python")
     build.add_argument("--offline", action="store_true")
-    build.set_defaults(func=command_build)
+    _add_target_selection(build)
+    _add_feature_options(build)
+    _add_workspace_options(build)
+    build.set_defaults(func=command_build, check=False)
+    check = subcommands.add_parser("check", help="type-check the package")
+    check.add_argument("--release", action="store_true")
+    check.add_argument("--profile")
+    check.add_argument("-j", "--jobs", type=int)
+    check.add_argument("--target")
+    check.add_argument("--python")
+    check.add_argument("--offline", action="store_true")
+    _add_target_selection(check)
+    _add_feature_options(check)
+    _add_workspace_options(check)
+    check.set_defaults(func=command_check)
     run = subcommands.add_parser("run", help="build and run the package")
     run.add_argument("--release", action="store_true")
     run.add_argument("--profile")
+    run.add_argument("-j", "--jobs", type=int)
+    run.add_argument("--target")
     run.add_argument("--bin")
+    run.add_argument("--example")
     run.add_argument("--python")
     run.add_argument("--offline", action="store_true")
+    _add_feature_options(run)
+    _add_workspace_options(run)
     run.add_argument("args", nargs=argparse.REMAINDER)
     run.set_defaults(func=command_run)
+    test = subcommands.add_parser("test", help="build and run tests")
+    test.add_argument("name", nargs="?")
+    test.add_argument("--release", action="store_true")
+    test.add_argument("--profile")
+    test.add_argument("-j", "--jobs", type=int)
+    test.add_argument("--target")
+    test.add_argument("--python")
+    test.add_argument("--offline", action="store_true")
+    test.add_argument("--no-run", action="store_true")
+    _add_feature_options(test)
+    _add_workspace_options(test)
+    test.add_argument("args", nargs=argparse.REMAINDER)
+    test.set_defaults(func=command_test)
+    bench = subcommands.add_parser("bench", help="build and run benchmarks")
+    bench.add_argument("name", nargs="?")
+    bench.add_argument("--release", action="store_true")
+    bench.add_argument("--profile")
+    bench.add_argument("-j", "--jobs", type=int)
+    bench.add_argument("--target")
+    bench.add_argument("--python")
+    bench.add_argument("--offline", action="store_true")
+    bench.add_argument("--no-run", action="store_true")
+    _add_feature_options(bench)
+    _add_workspace_options(bench)
+    bench.add_argument("args", nargs=argparse.REMAINDER)
+    bench.set_defaults(func=command_bench)
+    metadata = subcommands.add_parser(
+        "metadata", help="print package metadata as JSON")
+    metadata.add_argument("--no-deps", action="store_true")
+    metadata.add_argument("--format-version", type=int, default=1)
+    metadata.add_argument("--offline", action="store_true")
+    _add_feature_options(metadata)
+    _add_workspace_options(metadata)
+    metadata.set_defaults(func=command_metadata)
     add = subcommands.add_parser(
         "add", help="add a git dependency pinned to a tag")
     add.add_argument("name")
     add.add_argument("--git", required=True)
     add.add_argument("--tag", required=True)
+    add.add_argument("--optional", action="store_true")
     add.set_defaults(func=command_add)
     remove = subcommands.add_parser("remove", help="remove a dependency")
     remove.add_argument("name")
@@ -1880,6 +3632,7 @@ def build_parser() -> argparse.ArgumentParser:
     clean.set_defaults(func=command_clean)
     vendor = subcommands.add_parser("vendor", help="vendor dependencies")
     vendor.add_argument("--offline", action="store_true")
+    vendor.add_argument("--check", action="store_true")
     vendor.set_defaults(func=command_vendor)
     fetch = subcommands.add_parser("fetch", help="fetch dependencies")
     fetch.add_argument("--offline", action="store_true")

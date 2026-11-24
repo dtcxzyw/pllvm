@@ -1,0 +1,11 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: printf 'from pathlib import Path\n\ndef build(ctx):\n    ctx.rerun_if_changed("input.txt")\n    ctx.default_build()\n' > %t/app/build.py
+; RUN: printf '\n[build]\nscript = "build.py"\n' >> %t/app/pllvm.toml
+; RUN: printf 'one\n' > %t/app/input.txt
+; RUN: cd %t/app && %pllvm build 2>&1 | %FileCheck %s --check-prefix=FIRST
+; RUN: cd %t/app && %pllvm build 2>&1 | %FileCheck %s --check-prefix=CACHED
+; RUN: printf 'two\n' >> %t/app/input.txt
+; RUN: cd %t/app && %pllvm build 2>&1 | %FileCheck %s --check-prefix=FIRST
+; FIRST: running build script
+; FIRST-NOT: is up to date
+; CACHED: is up to date
