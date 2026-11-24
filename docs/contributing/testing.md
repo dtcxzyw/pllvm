@@ -9,8 +9,6 @@
 - Execution tests compile and run generated programs on the host target.
 - Meta tests exercise JIT-compiled meta functions, macro expansion, procedural
   macro construction, and reflection.
-- Differential tests compare ABI and behavior with clang-generated C for calling
-  conventions, layout, atomics, and floating point.
 - Fuzzing targets the parser, macro expansion, template instantiation, and
   builder operand handling.
 - Regression tests accompany every fixed bug with a minimal source test.
@@ -85,13 +83,9 @@ and ABI tests compare against clang for each target.
 
 Source features are gated by the dialect version, which equals the LLVM major
 version. The merge gate runs against the pinned LLVM nightly revision;
-release-line CI runs against the pinned LLVM release branch. `test/Driver/llvm-
-differential.test` also assembles and disassembles emitted IR with a previous
-LLVM installation and compares the canonical modules. Point
-`PLLVM_PREVIOUS_LLVM_DIR` at that installation when configuring CMake; the test
-is skipped when no previous `llvm-as` and `llvm-dis` are available. Set
-`PLLVM_PREVIOUS_LLVM_VERSION=23` when running `setup.sh` to install that version
-alongside the primary toolchain.
+release-line CI runs against the pinned LLVM release branch. Textual IR is
+tested only against the pinned development LLVM version; pllvm does not
+maintain compatibility tests for older LLVM releases.
 
 ## Debug and PGO tests
 

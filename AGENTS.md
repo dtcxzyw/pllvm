@@ -112,6 +112,11 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
   - Coding Standards: https://github.com/llvm/llvm-project/blob/main/llvm/docs/CodingStandards.md
   - Programmer's Manual: https://github.com/llvm/llvm-project/blob/main/llvm/docs/ProgrammersManual.md
   - Language Reference: https://github.com/llvm/llvm-project/blob/main/llvm/docs/LangRef.md
+- Textual IR is defined only against the pinned development LLVM major version.
+  Do not add cross-version IR compatibility paths, tests, or setup steps for
+  older LLVM releases.
+- When the pinned LLVM version marks a construct deprecated but still accepts
+  it, pllvm rejects it instead of implementing compatibility behavior.
 - Before reading any online documentation, download the Markdown source files
   into `work/docs/` and read the local copy. Prefer the raw Markdown sources
   from the tracked GitHub branch over rendered HTML pages.

@@ -16,15 +16,6 @@ if(EXISTS "${LLVM_PREFIX}/bin/llvm-as" AND EXISTS "${LLVM_PREFIX}/bin/llvm-dis")
   set(PLLVM_LLVM_AS_EXECUTABLE "${LLVM_PREFIX}/bin/llvm-as")
   set(PLLVM_LLVM_DIS_EXECUTABLE "${LLVM_PREFIX}/bin/llvm-dis")
 endif()
-set(PLLVM_PREVIOUS_LLVM_DIR "/usr/lib/llvm-23" CACHE PATH
-  "Previous LLVM installation used for version differential tests")
-if(EXISTS "${PLLVM_PREVIOUS_LLVM_DIR}/bin/llvm-as"
-   AND EXISTS "${PLLVM_PREVIOUS_LLVM_DIR}/bin/llvm-dis")
-  set(PLLVM_PREVIOUS_LLVM_AS_EXECUTABLE
-    "${PLLVM_PREVIOUS_LLVM_DIR}/bin/llvm-as")
-  set(PLLVM_PREVIOUS_LLVM_DIS_EXECUTABLE
-    "${PLLVM_PREVIOUS_LLVM_DIR}/bin/llvm-dis")
-endif()
 if(PLLVM_LIT_EXECUTABLE)
   set(PLLVM_TOOL "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/pllvm${CMAKE_EXECUTABLE_SUFFIX}")
   set(PLLVM_BINARY_DIR "${CMAKE_BINARY_DIR}")

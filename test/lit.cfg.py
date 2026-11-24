@@ -20,12 +20,6 @@ if config.pllvm_not:
 config.substitutions.append(("%llvm-dwarfdump", config.pllvm_dwarfdump))
 config.substitutions.append(("%llvm-readobj", config.pllvm_readobj))
 config.substitutions.append(("%llvm-profdata", config.pllvm_profdata))
-if config.pllvm_previous_llvm_as and config.pllvm_previous_llvm_dis:
-    config.available_features.add("previous-llvm")
-    config.substitutions.append(("%llvm-as-prev", config.pllvm_previous_llvm_as))
-    config.substitutions.append(
-        ("%llvm-dis-prev", config.pllvm_previous_llvm_dis)
-    )
 if config.pllvm_llvm_as and config.pllvm_llvm_dis:
     config.substitutions.append(("%llvm-as", config.pllvm_llvm_as))
     config.substitutions.append(("%llvm-dis", config.pllvm_llvm_dis))
