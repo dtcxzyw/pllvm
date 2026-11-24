@@ -12,18 +12,23 @@
 ; RUN: %FileCheck %s --check-prefix=PPC --input-file=%t.ppc.ll
 
 ; X64: declare i64 @make_pair(i64)
+; X64: declare x86_fp80 @ld_identity(x86_fp80)
 ; X64: declare i24 @make_triple(i24)
 ; I386: declare void @make_pair(ptr {{.*}}, i32, i32)
+; I386: declare x86_fp80 @ld_identity(x86_fp80)
 ; I386: declare void @make_triple(ptr {{.*}}, ptr {{.*}})
 ; WIN64: declare i64 @make_pair(i64)
 ; WIN64: declare double @ld_identity(double)
 ; WIN64: declare void @make_triple(ptr {{.*}}, ptr {{.*}})
 ; ARM: declare void @make_pair(ptr {{.*}}, i32, i32)
+; ARM: declare double @ld_identity(double)
 ; ARM: declare i32 @make_triple(i32)
 ; ARM: declare %c.floats @make_floats(%c.floats)
 ; RV32: declare {{.*}} @make_pair(i32, i32)
+; RV32: declare fp128 @ld_identity(fp128)
 ; RV32: declare i24 @make_triple(i24)
 ; PPC: declare i64 @make_pair(i64)
+; PPC: declare ppc_fp128 @ld_identity(ppc_fp128)
 ; PPC: declare i24 @make_triple(i24)
 ; PPC: declare [4 x float] @make_floats([4 x float])
 
