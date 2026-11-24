@@ -1,0 +1,20 @@
+; RUN: %pllvm --target-cpu x86-64-v3 --emit-llvm-text %s -o %t.cpu.ll
+; RUN: %FileCheck %s --check-prefix=CPU --input-file=%t.cpu.ll
+; RUN: %pllvm --target-features +avx2 --emit-llvm-text %s -o %t.features.ll
+; RUN: %FileCheck %s --check-prefix=FEATURES --input-file=%t.features.ll
+
+; CPU: @g = global i32 1
+; FEATURES: @g = global i32 1
+
+#[cfg(target_feature = "avx2")] {
+  @g = global i32 1
+}
+
+#[cfg(!target_feature = "avx2")] {
+  @g = global i32 2
+}
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

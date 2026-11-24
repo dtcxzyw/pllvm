@@ -60,7 +60,7 @@ private:
   std::string Arch;
   std::string OS;
   std::string Environment;
-  llvm::SmallVector<llvm::StringRef, 0> Features;
+  llvm::SmallVector<std::string, 0> Features;
   unsigned PointerWidth = 64;
   unsigned LLVMVersion = 24;
 };

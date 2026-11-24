@@ -111,8 +111,20 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> args,
                       hasArg(parsed, OPT_gcodeview);
   options.DebugLineTablesOnly =
       hasArg(parsed, OPT_gline_tables_only) || hasArg(parsed, OPT_gmlt);
-  options.SplitDwarf =
-      hasArg(parsed, OPT_split_dwarf) || hasArg(parsed, OPT_gsplit_dwarf);
+  options.SplitDwarfKind = getFlagValue(parsed, OPT_split_dwarf_kind);
+  if (!options.SplitDwarfKind.empty() && options.SplitDwarfKind != "packed" &&
+      options.SplitDwarfKind != "unpacked") {
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "unknown split debug info kind '%s'",
+                                   options.SplitDwarfKind.c_str());
+  }
+  options.SplitDwarf = hasArg(parsed, OPT_split_dwarf) ||
+                       hasArg(parsed, OPT_gsplit_dwarf) ||
+                       options.SplitDwarfKind == "unpacked";
+  if (options.SplitDwarfKind.empty() && options.SplitDwarf)
+    options.SplitDwarfKind = "unpacked";
+  if (options.SplitDwarfKind == "packed")
+    options.DebugInfo = true;
   options.DebugPubnames = hasArg(parsed, OPT_gpubnames);
   options.DebugCodeView = hasArg(parsed, OPT_gcodeview);
   options.DebugCompression = getValue(parsed, OPT_gz).str();

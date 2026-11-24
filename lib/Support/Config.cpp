@@ -35,7 +35,7 @@ void Config::setTargetFeatures(llvm::StringRef features) {
   for (llvm::StringRef part : parts) {
     part = part.trim();
     if (!part.empty())
-      Features.push_back(part);
+      Features.push_back(part.str());
   }
 }
 
@@ -53,7 +53,7 @@ std::optional<llvm::StringRef> Config::get(llvm::StringRef name) const {
 }
 
 bool Config::hasFeature(llvm::StringRef feature) const {
-  for (llvm::StringRef candidate : Features) {
+  for (const std::string &candidate : Features) {
     if (candidate == feature || candidate == ("+" + feature).str())
       return true;
   }
@@ -166,6 +166,10 @@ bool Config::evaluate(llvm::StringRef expression) const {
         auto right = parseValue();
         if (!right)
           return false;
+        if (*left == "target_feature") {
+          bool enabled = Self.hasFeature(*right);
+          return op == "==" || op == "=" ? enabled : !enabled;
+        }
         if (op == "==" || op == "=")
           return *left == *right;
         if (op == "!=")
@@ -264,6 +268,8 @@ bool Config::evaluate(llvm::StringRef expression) const {
         return std::to_string(Self.getPointerWidth());
       if (name == "target_cpu")
         return Self.getTargetCPU().str();
+      if (name == "target_feature")
+        return name;
       return Self.has(lower) ? "true" : "false";
     }
   };

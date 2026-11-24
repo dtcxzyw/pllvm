@@ -105,19 +105,24 @@ constexpr const char TimeSource[] =
     R"pllvm(; SPDX-License-Identifier: Apache-2.0
 ; Declarations-only subset of <time.h>. No wrappers and exact C names.
 #[cfg(target_pointer_width = "64")]
-declare i64 @time(ptr)
+%time_t = type i64
 #[cfg(target_pointer_width = "32")]
-declare i32 @time(ptr)
+%time_t = type i32
 #[cfg(target_pointer_width = "64")]
-declare i64 @clock()
+%clock_t = type i64
 #[cfg(target_pointer_width = "32")]
-declare i32 @clock()
+%clock_t = type i32
 #[cfg(target_os = "windows")]
-declare i32 @clock()
+%clock_t = type i32
 #[cfg(target_pointer_width = "64")]
-declare double @difftime(i64, i64)
+declare %time_t @time(ptr)
 #[cfg(target_pointer_width = "32")]
-declare double @difftime(i32, i32)
+declare %time_t @time(ptr)
+declare %clock_t @clock()
+#[cfg(target_pointer_width = "64")]
+declare double @difftime(%time_t, %time_t)
+#[cfg(target_pointer_width = "32")]
+declare double @difftime(%time_t, %time_t)
 )pllvm";
 
 constexpr const char ErrnoSource[] =
@@ -136,6 +141,10 @@ constexpr const char PosixSource[] =
     R"pllvm(; SPDX-License-Identifier: Apache-2.0
 ; Declarations-only subset of POSIX <unistd.h>. No wrappers.
 #[cfg(target_pointer_width = "64")]
+%ssize_t = type i64
+#[cfg(target_pointer_width = "32")]
+%ssize_t = type i32
+#[cfg(target_pointer_width = "64")]
 %iovec = type { ptr, i64 }
 #[cfg(target_pointer_width = "32")]
 %iovec = type { ptr, i32 }
@@ -143,47 +152,22 @@ constexpr const char PosixSource[] =
 %timespec = type { i64, i64 }
 #[cfg(target_pointer_width = "32")]
 %timespec = type { i32, i32 }
-#[cfg(target_pointer_width = "64")]
-declare i64 @read(i32, ptr, i64)
-#[cfg(target_pointer_width = "32")]
-declare i32 @read(i32, ptr, i32)
-#[cfg(target_pointer_width = "64")]
-declare i64 @write(i32, ptr, i64)
-#[cfg(target_pointer_width = "32")]
-declare i32 @write(i32, ptr, i32)
+declare %ssize_t @read(i32, ptr, %ssize_t)
+declare %ssize_t @write(i32, ptr, %ssize_t)
 declare i32 @close(i32)
-#[cfg(target_pointer_width = "64")]
-declare i64 @lseek(i32, i64, i32)
-#[cfg(target_pointer_width = "32")]
-declare i32 @lseek(i32, i32, i32)
+declare %ssize_t @lseek(i32, %ssize_t, i32)
 declare i32 @dup(i32)
 declare i32 @dup2(i32, i32)
 declare i32 @pipe(ptr)
 declare i32 @getpid()
 #[cfg(target_os == "linux" || target_os == "darwin")]
-#[cfg(target_pointer_width = "64")]
-declare i64 @pread(i32, ptr, i64, i64)
+declare %ssize_t @pread(i32, ptr, %ssize_t, %ssize_t)
 #[cfg(target_os == "linux" || target_os == "darwin")]
-#[cfg(target_pointer_width = "32")]
-declare i32 @pread(i32, ptr, i32, i32)
+declare %ssize_t @pwrite(i32, ptr, %ssize_t, %ssize_t)
 #[cfg(target_os == "linux" || target_os == "darwin")]
-#[cfg(target_pointer_width = "64")]
-declare i64 @pwrite(i32, ptr, i64, i64)
+declare %ssize_t @readv(i32, ptr, i32)
 #[cfg(target_os == "linux" || target_os == "darwin")]
-#[cfg(target_pointer_width = "32")]
-declare i32 @pwrite(i32, ptr, i32, i32)
-#[cfg(target_os == "linux" || target_os == "darwin")]
-#[cfg(target_pointer_width = "64")]
-declare i64 @readv(i32, ptr, i32)
-#[cfg(target_os == "linux" || target_os == "darwin")]
-#[cfg(target_pointer_width = "32")]
-declare i32 @readv(i32, ptr, i32)
-#[cfg(target_os == "linux" || target_os == "darwin")]
-#[cfg(target_pointer_width = "64")]
-declare i64 @writev(i32, ptr, i32)
-#[cfg(target_os == "linux" || target_os == "darwin")]
-#[cfg(target_pointer_width = "32")]
-declare i32 @writev(i32, ptr, i32)
+declare %ssize_t @writev(i32, ptr, i32)
 #[cfg(target_os == "linux" || target_os == "darwin")]
 declare i32 @nanosleep(ptr, ptr)
 )pllvm";

@@ -1,0 +1,18 @@
+; RUN: rm -rf %t.dir %t.cache && mkdir -p %t.dir && cp %S/../Inputs/c_header_leaf.h %t.dir/leaf.h
+; RUN: sed 's/c_header_leaf.h/leaf.h/' %S/../Inputs/c_header_dep_a.h > %t.dir/dep.h
+; RUN: %pllvm --cache-dir %t.cache --emit-llvm-text -I %t.dir %s -o %t.first.ll
+; RUN: %FileCheck %s --check-prefix=FIRST --input-file=%t.first.ll
+; RUN: printf '// SPDX-License-Identifier: Apache-2.0\nstruct leaf_point {\n  long long x;\n};\n' > %t.dir/leaf.h
+; RUN: %pllvm --cache-dir %t.cache --emit-llvm-text -I %t.dir %s -o %t.second.ll
+; RUN: %FileCheck %s --check-prefix=SECOND --input-file=%t.second.ll
+; FIRST: %c.leaf_point = type { i32 }
+; SECOND: %c.leaf_point = type { i64 }
+
+importC "dep.h" as c
+
+@g = global %c.leaf_point zeroinitializer
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

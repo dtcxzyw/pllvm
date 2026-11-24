@@ -1,0 +1,13 @@
+; RUN: rm -f %t.unpacked.o %t.unpacked.dwo %t.packed.o %t.packed.dwo
+; RUN: %pllvm --emit-obj -g --split-dwarf-kind unpacked %s -o %t.unpacked.o
+; RUN: test -f %t.unpacked.dwo
+; RUN: %pllvm --emit-obj -g --split-dwarf-kind packed %s -o %t.packed.o
+; RUN: test -f %t.packed.o
+; RUN: test ! -f %t.packed.dwo
+; RUN: not %pllvm --emit-obj -g --split-dwarf-kind invalid %s -o %t.bad.o 2>&1 | %FileCheck %s --check-prefix=BAD
+; BAD: unknown split debug info kind 'invalid'
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

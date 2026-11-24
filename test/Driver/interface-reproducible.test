@@ -1,0 +1,9 @@
+; RUN: %pllvm --emit-obj --emit-interface %t.plli -fdebug-compilation-dir /absolute/build %s -o %t.o
+; RUN: %FileCheck %s --input-file=%t.plli
+; CHECK-NOT: /absolute/build
+; CHECK: pllvm-interface 10
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

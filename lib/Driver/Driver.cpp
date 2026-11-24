@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Driver/Driver.h"
 
+#include "pllvm/CodeGen/CImport.h"
 #include "pllvm/CodeGen/CodeGen.h"
 #include "pllvm/CodeGen/ExportHeader.h"
 #include "pllvm/Driver/LibcPackage.h"
@@ -20,6 +21,10 @@
 #include "pllvm/Support/Version.h"
 #include "pllvm/Syntax/ParseTreeDump.h"
 
+#include "clang/Basic/Diagnostic.h"
+#include "clang/Basic/DiagnosticOptions.h"
+#include "clang/Basic/TargetInfo.h"
+#include "clang/Basic/TargetOptions.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/Hashing.h"
 #include "llvm/ADT/SmallString.h"
@@ -46,6 +51,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace pllvm::driver {
 
@@ -65,6 +71,35 @@ std::string defaultOutputPath(llvm::StringRef input, const Options &options) {
   if (options.EmitObj || options.Compile)
     return (path + ".o").str();
   return "a.out";
+}
+
+void collectImportCHeaders(const ParsedFile &parsed,
+                           llvm::SmallVectorImpl<std::string> &headers) {
+  for (NodeId item : parsed.Items) {
+    if (parsed.Tree.getNodeKind(item) != NodeKind::MetaImportC)
+      continue;
+    TokenIndex start = parsed.Tree.getTokenIndex(item);
+    TokenIndex end = parsed.Tree.getEndTokenIndex(item);
+    bool sawHeader = false;
+    for (TokenIndex index = start;
+         index.getRawEncoding() <= end.getRawEncoding();
+         index = TokenIndex(index.getRawEncoding() + 1)) {
+      const Token &token = parsed.Tokens.getToken(index);
+      if (token.Kind == TokenKind::Identifier &&
+          parsed.Tokens.getSpelling(index) == "as")
+        break;
+      if (token.Kind != TokenKind::String)
+        continue;
+      llvm::StringRef spelling = parsed.Tokens.getSpelling(index);
+      if (spelling.size() >= 2 && spelling.front() == '"' &&
+          spelling.back() == '"')
+        spelling = spelling.slice(1, spelling.size() - 1);
+      headers.push_back(spelling.str());
+      sawHeader = true;
+    }
+    if (!sawHeader)
+      continue;
+  }
 }
 
 codegen::TargetSettings makeTargetSettings(const Options &options) {
@@ -94,17 +129,74 @@ codegen::EmissionSettings makeEmissionSettings(const Options &options) {
                             options.Strip != "false" && options.Strip != "none";
   settings.SplitDwarf =
       options.SplitDwarf && settings.Kind == codegen::OutputKind::Object;
+  if (options.SplitDwarfKind == "packed")
+    settings.SplitDwarf = false;
+  settings.DebugInfo = options.DebugInfo;
   settings.PgoGenerate = options.PgoGenerate;
   settings.PgoContextSensitive = options.PgoContextSensitive;
   settings.PgoUse = options.PgoUse;
   settings.PgoSample = options.PgoSample;
   settings.DwarfVersion = options.DwarfVersion;
-  settings.DebugInfo = options.DebugInfo;
   settings.DebugLineTablesOnly = options.DebugLineTablesOnly;
   settings.DebugCodeView = options.DebugCodeView;
   settings.Sanitizers.assign(options.Sanitizers.begin(),
                              options.Sanitizers.end());
   return settings;
+}
+
+std::string expandTargetFeatures(llvm::StringRef tripleName,
+                                 llvm::StringRef cpu,
+                                 llvm::StringRef features) {
+  llvm::SmallVector<llvm::StringRef, 8> parts;
+  features.split(parts, ',');
+  std::vector<std::string> explicitFeatures;
+  std::vector<std::string> featureVector;
+  for (llvm::StringRef part : parts) {
+    part = part.trim();
+    if (part.empty())
+      continue;
+    std::string text = part.str();
+    explicitFeatures.push_back(text);
+    featureVector.push_back(text);
+  }
+  clang::DiagnosticOptions diagnosticOptions;
+  clang::DiagnosticsEngine diagnostics(new clang::DiagnosticIDs(),
+                                       diagnosticOptions,
+                                       new clang::IgnoringDiagConsumer());
+  clang::TargetOptions targetOptions;
+  targetOptions.Triple = tripleName.str();
+  targetOptions.CPU = cpu.str();
+  targetOptions.Features = featureVector;
+  std::unique_ptr<clang::TargetInfo> target(
+      clang::TargetInfo::CreateTargetInfo(diagnostics, targetOptions));
+  if (!target)
+    return features.str();
+  llvm::StringMap<bool> featureMap;
+  target->initFeatureMap(featureMap, diagnostics, cpu, featureVector);
+  std::string expanded;
+  for (const auto &entry : featureMap) {
+    if (!entry.second)
+      continue;
+    if (!expanded.empty())
+      expanded += ",";
+    expanded += entry.first().str();
+  }
+  for (const std::string &feature : explicitFeatures) {
+    llvm::SmallVector<llvm::StringRef, 32> expandedParts;
+    llvm::StringRef(expanded).split(expandedParts, ',');
+    bool present = false;
+    for (llvm::StringRef candidate : expandedParts)
+      if (candidate == feature) {
+        present = true;
+        break;
+      }
+    if (!present) {
+      if (!expanded.empty())
+        expanded += ",";
+      expanded += feature;
+    }
+  }
+  return expanded;
 }
 
 codegen::LinkSettings makeLinkSettings(const Options &options) {
@@ -573,10 +665,10 @@ std::string ModuleCompiler::cacheConfiguration() const {
     configuration += ";codeview";
   if (OptionsRef.SplitDwarf)
     configuration += ";split-dwarf";
+  if (!OptionsRef.SplitDwarfKind.empty())
+    configuration += ";split-debuginfo=" + OptionsRef.SplitDwarfKind;
   if (!OptionsRef.DebugCompression.empty())
     configuration += ";debug-compression=" + OptionsRef.DebugCompression;
-  if (!OptionsRef.DebugCompilationDir.empty())
-    configuration += ";debug-compilation-dir=" + OptionsRef.DebugCompilationDir;
   if (!OptionsRef.DwarfVersion.empty())
     configuration += ";dwarf-version=" + OptionsRef.DwarfVersion;
   if (OptionsRef.DefaultNounwind)
@@ -607,8 +699,6 @@ std::string ModuleCompiler::cacheConfiguration() const {
     configuration +=
         ";debug-compilation-dir=" +
         llvm::utohexstr(llvm::hash_value(OptionsRef.DebugCompilationDir));
-  if (!OptionsRef.DefaultFastMath.empty())
-    configuration += ";fast-math=" + OptionsRef.DefaultFastMath;
   return configuration;
 }
 
@@ -995,8 +1085,9 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   if (targetTriple.empty())
     targetTriple = llvm::sys::getDefaultTargetTriple();
   config.setTarget(targetTriple);
-  config.setTargetFeatures(OptionsRef.TargetFeatures);
   config.setTargetCPU(OptionsRef.TargetCPU);
+  config.setTargetFeatures(expandTargetFeatures(
+      targetTriple, OptionsRef.TargetCPU, OptionsRef.TargetFeatures));
   for (const std::string &definition : OptionsRef.CFG) {
     size_t equals = definition.find('=');
     if (equals == std::string::npos)
@@ -1108,6 +1199,31 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef path,
   if (Diagnostics.hasErrors())
     return nullptr;
   unit.Parsed = std::make_unique<ParsedFile>(std::move(parsed));
+
+  if (!OptionsRef.CacheDir.empty()) {
+    llvm::SmallVector<std::string, 0> cHeaders;
+    collectImportCHeaders(*unit.Parsed, cHeaders);
+    if (!cHeaders.empty()) {
+      codegen::CImportOptions cOptions;
+      cOptions.TargetTriple = targetTriple;
+      llvm::SmallString<256> cSourcePath(canonical);
+      llvm::sys::path::remove_filename(cSourcePath);
+      cOptions.SourceDirectory = cSourcePath.str().str();
+      cOptions.IncludePaths.assign(OptionsRef.SearchPaths.begin(),
+                                   OptionsRef.SearchPaths.end());
+      cOptions.IncludePaths.append(OptionsRef.CIncludePaths.begin(),
+                                   OptionsRef.CIncludePaths.end());
+      cOptions.SystemIncludePaths.assign(OptionsRef.SystemSearchPaths.begin(),
+                                         OptionsRef.SystemSearchPaths.end());
+      cOptions.Defines.assign(OptionsRef.CDefines.begin(),
+                              OptionsRef.CDefines.end());
+      cOptions.Standard = OptionsRef.CStandard;
+      uint64_t cHash =
+          codegen::CImporter::headerSetFingerprint(cOptions, cHeaders);
+      if (cHash != 0)
+        cacheSourceHash = llvm::hash_combine(cacheSourceHash, cHash);
+    }
+  }
 
   llvm::SmallVector<ImportedModule, 0> interfaces;
   std::string currentPackage = packageNameFor(modulePathText, canonical);

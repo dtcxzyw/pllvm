@@ -121,6 +121,9 @@ def dwarf_version : Separate<["--"], "dwarf-version">,
                     HelpText<"DWARF version for debug info">;
 def split_dwarf : Flag<["--"], "split-dwarf">,
                   HelpText<"Emit split DWARF debug info">;
+def split_dwarf_kind : Separate<["--"], "split-dwarf-kind">,
+                       MetaVarName<"<kind>">,
+                       HelpText<"Split debug info kind: packed or unpacked">;
 def path_remap : Separate<["--"], "path-remap">,
                  MetaVarName<"<from=to>">,
                  HelpText<"Remap source path prefixes in diagnostics and debug info">;

@@ -67,6 +67,7 @@ struct Options {
   std::string LTO;
   std::string Strip;
   std::string DwarfVersion;
+  std::string SplitDwarfKind;
   std::string DefaultFastMath;
   std::string PgoUse;
   std::string PgoSample;
