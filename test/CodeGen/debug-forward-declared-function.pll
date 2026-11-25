@@ -1,0 +1,20 @@
+; RUN: %pllvm --emit-llvm-text -g %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; A forward declaration must not supply the debug line of the definition.
+; CHECK: define i32 @f(i32 %x) !dbg ![[SUB:[0-9]+]] {
+; CHECK: ![[SUB]] = distinct !DISubprogram(name: "f", {{.*}}, line: 11,
+; CHECK: !DILocation(line: 13, {{.*}}scope: ![[SUB]])
+
+declare i32 @f(i32)
+
+define i32 @f(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @f(i32 0)
+  ret i32 %r
+}

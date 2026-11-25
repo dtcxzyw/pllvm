@@ -12360,6 +12360,8 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
       Existing.AddressSpace = 0;
       Existing.IsDeclaration = !IsDefinition;
       Existing.IsExternal = !IsDefinition;
+      Existing.DebugLine = Function.DebugLine;
+      Existing.DebugColumn = Function.DebugColumn;
       Existing.Params.clear();
       Existing.ParamNames.clear();
       Existing.ParamAttributes.clear();
