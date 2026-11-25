@@ -535,7 +535,9 @@ void ParserImpl::parseAttributeRange(TokenIndex Start, TokenIndex End,
                           uint32_t ChildFirst) {
     if (!FirstAttribute.isValid()) {
       FirstAttribute = Begin;
-      FirstChild = static_cast<uint32_t>(Tree.size());
+      // Start the attribute list at the first attribute's subtree, which may
+      // already contain the type argument of a typed attribute.
+      FirstChild = ChildFirst;
     }
     LastAttribute = Finish;
     Tree.addNode(NodeKind::Attribute, Begin, Finish, ChildFirst);

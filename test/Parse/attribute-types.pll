@@ -1,0 +1,15 @@
+; RUN: %pllvm --emit-llvm-text %s -o - | %FileCheck %s
+
+; Aggregate type arguments of byval, sret, and range attributes must survive
+; parsing even when the attribute is the first one in the list.
+declare void @byval_struct(ptr byval({ i32, i8 }))
+declare void @byval_array(ptr byval([4 x i8]))
+declare void @sret_array(ptr sret([4 x i8]))
+declare void @byval_vector(ptr byval(<4 x i8>))
+declare range(i32 0, 10) i32 @ranged()
+
+; CHECK: declare void @byval_struct(ptr byval({ i32, i8 }))
+; CHECK: declare void @byval_array(ptr byval([4 x i8]))
+; CHECK: declare void @sret_array(ptr sret([4 x i8]))
+; CHECK: declare void @byval_vector(ptr byval(<4 x i8>))
+; CHECK: declare range(i32 0, 10) i32 @ranged()

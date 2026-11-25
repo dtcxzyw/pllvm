@@ -8,6 +8,8 @@ entry:
   ret i32 %x
 }
 
+declare range(i32 0, 10) i32 @g()
+
 ; TREE: FunctionDefinition 'define'
 ; TREE-NEXT: Type 'i32'
 ; TREE-NEXT: AttributeList 'noundef'
@@ -17,3 +19,9 @@ entry:
 ; TREE-NEXT: ParameterList
 ; TREE-NEXT: Parameter 'i32'
 ; TREE-NEXT: Type 'i32'
+; TREE: FunctionDecl 'declare'
+; TREE-NEXT: Type 'i32'
+; TREE-NEXT: AttributeList 'range'
+; TREE-NEXT: Attribute 'range'
+; TREE-NEXT: Type 'i32'
+; TREE-NEXT: ParameterList
