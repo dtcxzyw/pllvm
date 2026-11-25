@@ -254,6 +254,49 @@ TEST_F(InterpreterTest, EvaluatesHexadecimalFloatLiterals) {
   EXPECT_EQ(*Value, 1u);
 }
 
+TEST_F(InterpreterTest, ComputesLayoutAwareGetelementptrOffsets) {
+  Source = "meta define i64 @array_alias() {\n"
+           "entry:\n"
+           "  %slot = alloca [4 x i64]\n"
+           "  %p = getelementptr [4 x i64], ptr %slot, i64 0, i64 1\n"
+           "  %q = getelementptr i8, ptr %slot, i64 8\n"
+           "  store i64 42, ptr %q\n"
+           "  %v = load i64, ptr %p\n"
+           "  ret i64 %v\n"
+           "}\n"
+           "meta define i64 @struct_alias() {\n"
+           "entry:\n"
+           "  %slot = alloca { i8, i64 }\n"
+           "  %p = getelementptr { i8, i64 }, ptr %slot, i64 0, i64 1\n"
+           "  %q = getelementptr i8, ptr %slot, i64 8\n"
+           "  store i64 42, ptr %q\n"
+           "  %v = load i64, ptr %p\n"
+           "  ret i64 %v\n"
+           "}\n"
+           "meta define i64 @packed_alias() {\n"
+           "entry:\n"
+           "  %slot = alloca <{ i8, i64 }>\n"
+           "  %p = getelementptr <{ i8, i64 }>, ptr %slot, i64 0, i64 1\n"
+           "  %q = getelementptr i8, ptr %slot, i64 1\n"
+           "  store i64 42, ptr %q\n"
+           "  %v = load i64, ptr %p\n"
+           "  ret i64 %v\n"
+           "}\n";
+  Host.Functions["array_alias"] = define("array_alias");
+  Host.Functions["struct_alias"] = define("struct_alias");
+  Host.Functions["packed_alias"] = define("packed_alias");
+  meta::Interpreter Interpreter(Host, Diagnostics);
+  auto Array = Interpreter.evaluate("array_alias");
+  ASSERT_TRUE(static_cast<bool>(Array)) << llvm::toString(Array.takeError());
+  EXPECT_EQ(*Array, 42u);
+  auto Struct = Interpreter.evaluate("struct_alias");
+  ASSERT_TRUE(static_cast<bool>(Struct)) << llvm::toString(Struct.takeError());
+  EXPECT_EQ(*Struct, 42u);
+  auto Packed = Interpreter.evaluate("packed_alias");
+  ASSERT_TRUE(static_cast<bool>(Packed)) << llvm::toString(Packed.takeError());
+  EXPECT_EQ(*Packed, 42u);
+}
+
 TEST_F(InterpreterTest, ReportsRecursiveMetaFunctions) {
   Source = "meta define i64 @loop() {\n"
            "entry:\n"

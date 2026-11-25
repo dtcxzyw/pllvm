@@ -15,6 +15,8 @@
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -44,12 +46,127 @@ struct TypeInfo {
   enum class Kind { Integer, Float, Void, Aggregate } Kind = Kind::Integer;
   unsigned Bits = 64;
   semir::FloatKind FloatKind = semir::FloatKind::Double;
+  /// True when the element layout is known, i.e. the type was spelled as an
+  /// explicit aggregate rather than a named type.
+  bool Complete = false;
+  bool Packed = false;
+  uint64_t ArrayCount = 0;
+  std::vector<TypeInfo> Elements;
 
   bool isInteger() const { return Kind == Kind::Integer; }
   bool isFloat() const { return Kind == Kind::Float; }
   bool isVoid() const { return Kind == Kind::Void; }
   bool isAggregate() const { return Kind == Kind::Aggregate; }
 };
+
+} // namespace
+
+static uint64_t alignTo(uint64_t Value, uint64_t Alignment) {
+  return (Value + Alignment - 1) / Alignment * Alignment;
+}
+
+static std::optional<uint64_t> typeAlign(const TypeInfo &Type) {
+  switch (Type.Kind) {
+  case TypeInfo::Kind::Void:
+    return 1;
+  case TypeInfo::Kind::Integer: {
+    uint64_t Size = (Type.Bits + 7) / 8;
+    uint64_t Alignment = 1;
+    while (Alignment < Size)
+      Alignment <<= 1;
+    return Alignment;
+  }
+  case TypeInfo::Kind::Float:
+    switch (Type.FloatKind) {
+    case semir::FloatKind::Half:
+    case semir::FloatKind::BFloat:
+      return 2;
+    case semir::FloatKind::Float:
+      return 4;
+    case semir::FloatKind::Double:
+      return 8;
+    case semir::FloatKind::X86_FP80:
+    case semir::FloatKind::FP128:
+    case semir::FloatKind::PPC_FP128:
+      return 16;
+    }
+    return std::nullopt;
+  case TypeInfo::Kind::Aggregate:
+    if (!Type.Complete)
+      return std::nullopt;
+    if (Type.Packed)
+      return 1;
+    if (Type.ArrayCount != 0 && Type.Elements.size() == 1)
+      return typeAlign(Type.Elements[0]);
+    {
+      uint64_t Alignment = 1;
+      for (const TypeInfo &Element : Type.Elements) {
+        auto ElementAlign = typeAlign(Element);
+        if (!ElementAlign)
+          return std::nullopt;
+        Alignment = std::max(Alignment, *ElementAlign);
+      }
+      return Alignment;
+    }
+  }
+  return std::nullopt;
+}
+
+static std::optional<uint64_t> typeSize(const TypeInfo &Type) {
+  switch (Type.Kind) {
+  case TypeInfo::Kind::Void:
+    return 0;
+  case TypeInfo::Kind::Integer:
+    return (Type.Bits + 7) / 8;
+  case TypeInfo::Kind::Float:
+    switch (Type.FloatKind) {
+    case semir::FloatKind::Half:
+    case semir::FloatKind::BFloat:
+      return 2;
+    case semir::FloatKind::Float:
+      return 4;
+    case semir::FloatKind::Double:
+      return 8;
+    case semir::FloatKind::X86_FP80:
+    case semir::FloatKind::FP128:
+    case semir::FloatKind::PPC_FP128:
+      return 16;
+    }
+    return std::nullopt;
+  case TypeInfo::Kind::Aggregate:
+    if (!Type.Complete)
+      return std::nullopt;
+    if (Type.ArrayCount != 0 && Type.Elements.size() == 1) {
+      auto ElementSize = typeSize(Type.Elements[0]);
+      auto ElementAlign = typeAlign(Type.Elements[0]);
+      if (!ElementSize || !ElementAlign)
+        return std::nullopt;
+      return Type.ArrayCount * alignTo(*ElementSize, *ElementAlign);
+    }
+    {
+      uint64_t Size = 0;
+      for (const TypeInfo &Element : Type.Elements) {
+        auto ElementSize = typeSize(Element);
+        auto ElementAlign = typeAlign(Element);
+        if (!ElementSize || !ElementAlign)
+          return std::nullopt;
+        if (!Type.Packed)
+          Size = alignTo(Size, *ElementAlign);
+        Size += *ElementSize;
+      }
+      if (!Type.Packed) {
+        auto Alignment = typeAlign(Type);
+        if (!Alignment)
+          return std::nullopt;
+        Size = alignTo(Size, *Alignment);
+      }
+      return Size;
+    }
+  }
+  return std::nullopt;
+}
+
+namespace {
 
 struct Value {
   enum class Kind { Integer, Float, Aggregate } Kind = Kind::Integer;
@@ -973,6 +1090,11 @@ struct Interpreter::Impl {
           continue;
         }
         if (Opcode == "getelementptr") {
+          while (Cursor.at(TokenKind::Identifier) &&
+                 (Cursor.spelling() == "inbounds" ||
+                  Cursor.spelling() == "nusw" || Cursor.spelling() == "nuw" ||
+                  Cursor.spelling() == "nsw"))
+            Cursor.advance();
           TypeInfo SourceType;
           if (!parseType(Cursor, SourceType))
             return errorAt("expected a gep source type", Location);
@@ -984,6 +1106,8 @@ struct Interpreter::Impl {
           if (!Pointer)
             return Pointer.takeError();
           uint64_t Offset = 0;
+          bool FirstIndex = true;
+          const TypeInfo *Current = &SourceType;
           while (Cursor.consume(TokenKind::Comma)) {
             TypeInfo IndexType;
             if (!parseType(Cursor, IndexType))
@@ -992,8 +1116,61 @@ struct Interpreter::Impl {
                                     NextAddress, Location);
             if (!Index)
               return Index.takeError();
-            if (Index->Kind == Value::Kind::Integer)
-              Offset += Index->Integer.getZExtValue();
+            if (Index->Kind != Value::Kind::Integer)
+              return errorAt("getelementptr index must be an integer",
+                             Location);
+            uint64_t IndexValue = Index->Integer.getZExtValue();
+            if (FirstIndex) {
+              auto Size = typeSize(*Current);
+              if (!Size)
+                return errorAt(
+                    "cannot compute getelementptr offset for this type",
+                    Location);
+              Offset += IndexValue * *Size;
+              FirstIndex = false;
+              continue;
+            }
+            if (!Current->Complete)
+              return errorAt(
+                  "cannot compute getelementptr offset for this type",
+                  Location);
+            if (Current->ArrayCount != 0 && Current->Elements.size() == 1) {
+              auto Size = typeSize(Current->Elements[0]);
+              if (!Size)
+                return errorAt(
+                    "cannot compute getelementptr offset for this type",
+                    Location);
+              Offset += IndexValue * *Size;
+              Current = &Current->Elements[0];
+              continue;
+            }
+            if (IndexValue >= Current->Elements.size()) {
+              if (Current->Elements.empty() && IndexValue == 0)
+                continue;
+              return errorAt("getelementptr index out of range", Location);
+            }
+            uint64_t FieldOffset = 0;
+            for (uint64_t Field = 0; Field != IndexValue; ++Field) {
+              auto Size = typeSize(Current->Elements[Field]);
+              auto Alignment = typeAlign(Current->Elements[Field]);
+              if (!Size || !Alignment)
+                return errorAt(
+                    "cannot compute getelementptr offset for this type",
+                    Location);
+              if (!Current->Packed)
+                FieldOffset = alignTo(FieldOffset, *Alignment);
+              FieldOffset += *Size;
+            }
+            if (!Current->Packed) {
+              auto Alignment = typeAlign(Current->Elements[IndexValue]);
+              if (!Alignment)
+                return errorAt(
+                    "cannot compute getelementptr offset for this type",
+                    Location);
+              FieldOffset = alignTo(FieldOffset, *Alignment);
+            }
+            Offset += FieldOffset;
+            Current = &Current->Elements[IndexValue];
           }
           uint64_t Address = Pointer->Kind == Value::Kind::Integer
                                  ? Pointer->Integer.getZExtValue()
@@ -1258,10 +1435,71 @@ struct Interpreter::Impl {
       }
       return true;
     }
-    if (Cursor.at(TokenKind::LBrace) || Cursor.at(TokenKind::LBracket) ||
-        Cursor.at(TokenKind::Less)) {
-      skipBalancedType(Cursor);
+    if (Cursor.at(TokenKind::LBrace)) {
       Type.Kind = TypeInfo::Kind::Aggregate;
+      Type.Complete = true;
+      Cursor.advance();
+      while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
+        TypeInfo Element;
+        if (!parseType(Cursor, Element))
+          break;
+        Type.Elements.push_back(std::move(Element));
+        if (!Cursor.consume(TokenKind::Comma))
+          break;
+      }
+      Cursor.consume(TokenKind::RBrace);
+      return true;
+    }
+    if (Cursor.at(TokenKind::LBracket)) {
+      Type.Kind = TypeInfo::Kind::Aggregate;
+      Type.Complete = true;
+      Cursor.advance();
+      if (Cursor.at(TokenKind::Integer)) {
+        Cursor.spelling().getAsInteger(10, Type.ArrayCount);
+        Cursor.advance();
+      }
+      (void)Cursor.consumeKeyword("x");
+      TypeInfo Element;
+      if (parseType(Cursor, Element))
+        Type.Elements.push_back(std::move(Element));
+      else
+        Type.Complete = false;
+      Cursor.consume(TokenKind::RBracket);
+      return true;
+    }
+    if (Cursor.at(TokenKind::Less)) {
+      Type.Kind = TypeInfo::Kind::Aggregate;
+      if (Cursor.peek(1).Kind == TokenKind::LBrace) {
+        Type.Complete = true;
+        Type.Packed = true;
+        Cursor.advance(2);
+        while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
+          TypeInfo Element;
+          if (!parseType(Cursor, Element))
+            break;
+          Type.Elements.push_back(std::move(Element));
+          if (!Cursor.consume(TokenKind::Comma))
+            break;
+        }
+        Cursor.consume(TokenKind::RBrace);
+        Cursor.consume(TokenKind::Greater);
+        return true;
+      }
+      if (Cursor.peek(1).Kind == TokenKind::Integer) {
+        Type.Complete = true;
+        Cursor.advance();
+        Cursor.spelling().getAsInteger(10, Type.ArrayCount);
+        Cursor.advance();
+        (void)Cursor.consumeKeyword("x");
+        TypeInfo Element;
+        if (parseType(Cursor, Element))
+          Type.Elements.push_back(std::move(Element));
+        else
+          Type.Complete = false;
+        Cursor.consume(TokenKind::Greater);
+        return true;
+      }
+      skipBalancedType(Cursor);
       return true;
     }
     if (!Cursor.at(TokenKind::Identifier))
