@@ -2,7 +2,8 @@
 
 ; LLVM IR instructions are whitespace-separated, not line-separated.  An
 ; instruction may continue on the next line after its case list, landingpad
-; clauses, or an invoke destination.
+; clauses, an invoke destination, or an atomicrmw operation or compare
+; predicate.
 
 declare i32 @g(i32)
 declare i32 @personality()
@@ -29,6 +30,26 @@ lpad:
           cleanup
           catch ptr null
   resume { ptr, i32 } %lp
+}
+
+define i32 @opcode_word(i32 %x, ptr %p) {
+entry:
+  %a = atomicrmw
+        add ptr %p, i32 1 seq_cst
+  %c = icmp
+        eq i32 %a, 0
+  %f = fcmp
+        oeq double 0.0, 1.0
+  %z = zext i1 %c to i32
+  ret i32 %z
+}
+
+define void @separate_instructions(ptr %p) {
+entry:
+  %a = atomicrmw add ptr %p, i32 1 seq_cst
+  %b = add i32 1, 2
+  %c = icmp eq i32 %b, 3
+  ret void
 }
 
 attributes #1 = { nounwind }

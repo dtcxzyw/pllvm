@@ -108,7 +108,7 @@ private:
   uint32_t lineOf(TokenIndex Index) const { return Tokens.getLine(Index); }
 
   bool atItemStart(TokenIndex Index) const;
-  bool continuesInstruction(TokenIndex Index) const;
+  bool continuesInstruction(TokenIndex Start, TokenIndex Index) const;
   void skipToNextItem();
 
   TokenIndex findMatching(TokenKind Open, TokenKind Close,
@@ -189,7 +189,8 @@ bool ParserImpl::atItemStart(TokenIndex Index) const {
   }
 }
 
-bool ParserImpl::continuesInstruction(TokenIndex Index) const {
+bool ParserImpl::continuesInstruction(TokenIndex Start,
+                                      TokenIndex Index) const {
   const Token &Token = Tokens.getToken(Index);
   bool HasNext = Index.getRawEncoding() + 1 < Tokens.size();
   TokenKind Next =
@@ -215,28 +216,69 @@ bool ParserImpl::continuesInstruction(TokenIndex Index) const {
   case TokenKind::Hash:
     // Debug records and conditional-compilation attributes start new units.
     return false;
-  case TokenKind::Identifier:
+  case TokenKind::Identifier: {
     if (isTypeKeywordToken(Index) ||
         isKnownAttributeName(Tokens.getSpelling(Index)))
       return true;
     // Remaining instruction words can only be a continuation of the previous
     // line: clause keywords, fast-math and instruction flags, and atomics
     // details.  A different word starts a new instruction.
-    return llvm::StringSwitch<bool>(Tokens.getSpelling(Index))
-        .Cases({"to",        "unwind",    "cleanup",    "catch",
-                "filter",    "within",    "from",       "label",
-                "caller",    "none",      "inrange",    "vscale",
-                "x",         "splat",     "syncscope",  "align",
-                "addrspace", "weak",      "atomic",     "volatile",
-                "seq_cst",   "acquire",   "release",    "acq_rel",
-                "unordered", "monotonic", "fast",       "nnan",
-                "ninf",      "nsz",       "arcp",       "contract",
-                "afn",       "reassoc",   "nuw",        "nsw",
-                "nusw",      "exact",     "inbounds",   "nneg",
-                "disjoint",  "samesign",  "sideeffect", "inteldialect",
-                "alignstack"},
-               true)
-        .Default(false);
+    if (llvm::StringSwitch<bool>(Tokens.getSpelling(Index))
+            .Cases({"to",        "unwind",    "cleanup",    "catch",
+                    "filter",    "within",    "from",       "label",
+                    "caller",    "none",      "inrange",    "vscale",
+                    "x",         "splat",     "syncscope",  "align",
+                    "addrspace", "weak",      "atomic",     "volatile",
+                    "seq_cst",   "acquire",   "release",    "acq_rel",
+                    "unordered", "monotonic", "fast",       "nnan",
+                    "ninf",      "nsz",       "arcp",       "contract",
+                    "afn",       "reassoc",   "nuw",        "nsw",
+                    "nusw",      "exact",     "inbounds",   "nneg",
+                    "disjoint",  "samesign",  "sideeffect", "inteldialect",
+                    "alignstack"},
+                   true)
+            .Default(false))
+      return true;
+
+    // Some instruction words are also opcodes or flags, as in
+    // `atomicrmw\n  add ...` and `icmp\n  eq ...`.  Continue when the word
+    // occupies the operation or predicate slot of the current instruction.
+    TokenCursor Scan(Tokens, Start);
+    while (Scan.at(TokenKind::Hash) &&
+           Scan.peek(1).Kind == TokenKind::LBracket) {
+      TokenIndex Close =
+          findMatching(TokenKind::LBracket, TokenKind::RBracket,
+                       TokenIndex(Scan.getIndex().getRawEncoding() + 1));
+      Scan.advancePast(Close);
+    }
+    if (Scan.at(TokenKind::LocalName) && Scan.peek(1).Kind == TokenKind::Equal)
+      Scan.advance(2);
+    if (Scan.atKeyword("tail") || Scan.atKeyword("musttail") ||
+        Scan.atKeyword("notail"))
+      Scan.advance();
+    llvm::StringRef Opcode = Scan.spelling();
+    if (Scan.at(TokenKind::Identifier)) {
+      Scan.advance();
+      while (!Scan.isAtEnd() && Scan.getIndex() < Index) {
+        llvm::StringRef Word = Scan.spelling();
+        bool Modifier = (Opcode == "atomicrmw" &&
+                         (Word == "volatile" || Word == "elementwise")) ||
+                        (Opcode == "icmp" && Word == "samesign") ||
+                        (Opcode == "fcmp" &&
+                         llvm::StringSwitch<bool>(Word)
+                             .Cases({"fast", "nnan", "ninf", "nsz", "arcp",
+                                     "contract", "afn", "reassoc"},
+                                    true)
+                             .Default(false));
+        if (!Modifier)
+          break;
+        Scan.advance();
+      }
+      if (Scan.getIndex() == Index)
+        return true;
+    }
+    return false;
+  }
   default:
     return true;
   }
@@ -1363,7 +1405,7 @@ void ParserImpl::parseDeclaration(bool IsDefinition) {
       // first token on a line can begin one.
       if (Depth == 0 && Body.getIndex() != InstructionStart &&
           lineOf(Body.getIndex()) > PreviousLine &&
-          !continuesInstruction(Body.getIndex()))
+          !continuesInstruction(InstructionStart, Body.getIndex()))
         break;
       if (Kind == TokenKind::LParen || Kind == TokenKind::LBracket ||
           Kind == TokenKind::LBrace || Kind == TokenKind::Less) {
