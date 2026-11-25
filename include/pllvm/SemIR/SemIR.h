@@ -386,6 +386,8 @@ struct Function {
   uint32_t AddressSpace = 0;
   /// Explicit minimum function alignment in bytes, zero when unspecified.
   uint64_t Alignment = 0;
+  /// Explicit preferred function alignment in bytes, zero when unspecified.
+  uint64_t PreferredAlignment = 0;
   NameId Section;
   NameId Partition;
   NameId Comdat;

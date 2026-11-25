@@ -12496,6 +12496,24 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
         Stored.Alignment = Module.Attributes.get(Attr).Value;
       continue;
     }
+    if (Cursor.atKeyword("prefalign") &&
+        Cursor.peek(1).Kind == TokenKind::LParen) {
+      // Preferred alignment is a function property in LLVM, not an attribute.
+      TokenIndex Location = Cursor.getIndex();
+      Cursor.advance(2);
+      uint64_t Value = 0;
+      bool Parsed = Cursor.at(TokenKind::Integer) &&
+                    !Cursor.spelling().getAsInteger(10, Value);
+      if (Cursor.at(TokenKind::Integer))
+        Cursor.advance();
+      Cursor.consume(TokenKind::RParen);
+      if (!Parsed || !isValidAlignment(Value))
+        error(DiagnosticID::err_invalid_attribute, Location,
+              {"preferred alignment must be a non-zero power of two"});
+      else
+        Stored.PreferredAlignment = Value;
+      continue;
+    }
     if (Cursor.at(TokenKind::AttrGroup) || Cursor.at(TokenKind::String) ||
         (Cursor.at(TokenKind::Identifier) &&
          isAttributeKeyword(Cursor.spelling()))) {

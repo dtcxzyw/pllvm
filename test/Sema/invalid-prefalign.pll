@@ -1,0 +1,11 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; CHECK: error: invalid attribute: preferred alignment must be a non-zero power of two
+; CHECK: error: invalid attribute: preferred alignment must be a non-zero power of two
+
+declare void @f() prefalign(3)
+
+define void @g() prefalign(0) {
+entry:
+  ret void
+}

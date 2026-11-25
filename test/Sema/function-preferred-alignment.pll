@@ -1,0 +1,21 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Preferred alignment is a function property in LLVM and keeps its
+; prefalign(N) spelling. It can appear on declarations and definitions and
+; combines with a minimum align.
+; CHECK: declare void @f() prefalign(8)
+; CHECK: define void @g() prefalign(16) {
+; CHECK: define void @h() align 8 prefalign(16) {
+
+declare void @f() prefalign(8)
+
+define void @g() prefalign(16) {
+entry:
+  ret void
+}
+
+define void @h() align 8 prefalign(16) {
+entry:
+  ret void
+}
