@@ -127,6 +127,8 @@ PLLVM_DIAG(warn_import_placement, Warning,
 PLLVM_DIAG(warn_import_unused, Warning, "unused import '{0}'")
 PLLVM_DIAG(warn_c_macro_skipped, Warning,
            "C macro '{0}' cannot be evaluated and was skipped")
+PLLVM_DIAG(warn_c_abi_fallback, Warning,
+           "C ABI fallback for '{0}': {1}")
 PLLVM_DIAG(note_previous_definition, Note,
            "previous definition of '{0}' is here")
 PLLVM_DIAG(note_declared_here, Note, "'{0}' declared here")

@@ -160,7 +160,7 @@ TEST_F(CImportTest, ClassifiesAArch64HomogeneousAggregates) {
   EXPECT_TRUE(ReturnAbi.AlignStack);
   ASSERT_EQ(ReturnAbi.ParamParts.size(), 1u);
   EXPECT_EQ(Module.Types.get(ReturnAbi.ParamParts[0].Type).Kind,
-            semir::TypeKind::Array);
+            semir::TypeKind::Struct);
 }
 
 } // namespace
@@ -176,7 +176,7 @@ TEST_F(CImportTest, ReportsMalformedHeaders) {
   EXPECT_TRUE(Diagnostics.hasErrors());
 }
 
-TEST_F(CImportTest, SkipsUnsupportedAggregateAbi) {
+TEST_F(CImportTest, ImportsPreviouslySkippedLongDoubleAggregate) {
   semir::Module Module;
   TestHooks Hooks;
   codegen::CImportOptions Options;
@@ -188,6 +188,6 @@ struct Wide consume(struct Wide value);
   codegen::CImporter Importer(Module, Options, Hooks, Diagnostics);
   Importer.importHeader(Header, "c");
   EXPECT_TRUE(Hooks.Types.count("c.Wide"));
-  EXPECT_FALSE(Hooks.Functions.count("consume"));
-  EXPECT_FALSE(Hooks.Functions.count("c.consume"));
+  EXPECT_TRUE(Hooks.Functions.count("consume"));
+  EXPECT_TRUE(Hooks.Functions.count("c.consume"));
 }

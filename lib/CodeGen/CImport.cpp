@@ -3,20 +3,53 @@
 
 #include "pllvm/Support/Version.h"
 
-#include "clang-c/Index.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/Decl.h"
+#include "clang/AST/RecordLayout.h"
+#include "clang/AST/Type.h"
+#include "clang/Basic/Diagnostic.h"
+#include "clang/Basic/DiagnosticIDs.h"
+#include "clang/Basic/DiagnosticOptions.h"
+#include "clang/Basic/FileManager.h"
+#include "clang/Basic/LangStandard.h"
+#include "clang/Basic/SourceManager.h"
+#include "clang/Basic/TargetInfo.h"
+#include "clang/Basic/Version.h"
+#include "clang/CodeGen/CGFunctionInfo.h"
+#include "clang/CodeGen/CodeGenABITypes.h"
+#include "clang/CodeGen/ModuleBuilder.h"
+#include "clang/Frontend/ASTUnit.h"
+#include "clang/Frontend/CompilerInvocation.h"
+#include "clang/Frontend/FrontendOptions.h"
+#include "clang/Lex/HeaderSearchOptions.h"
+#include "clang/Lex/Lexer.h"
+#include "clang/Lex/MacroInfo.h"
+#include "clang/Lex/PreprocessingRecord.h"
+#include "clang/Lex/Preprocessor.h"
+#include "clang/Lex/PreprocessorOptions.h"
+#include "clang/Serialization/PCHContainerOperations.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
+#include "llvm/IR/DataLayout.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/IR/Type.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/VirtualFileSystem.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Host.h"
 #include "llvm/TargetParser/Triple.h"
 
 #include <algorithm>
 #include <functional>
+#include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -84,6 +117,63 @@ static std::string decodeCStringLiteral(llvm::StringRef Text) {
   return Result;
 }
 
+namespace {
+
+/// Forwards clang diagnostics into the pllvm diagnostic engine. C import is
+/// best-effort: declarations that cannot be represented are reported by the
+/// importer and skipped, not treated as fatal compiler errors.
+class ImportDiagnosticConsumer : public clang::DiagnosticConsumer {
+public:
+  ImportDiagnosticConsumer(DiagnosticEngine &Diagnostics,
+                           llvm::StringRef Prefix)
+      : Diagnostics(Diagnostics), Prefix(Prefix.str()) {}
+
+  void HandleDiagnostic(clang::DiagnosticsEngine::Level Level,
+                        const clang::Diagnostic &Info) override {
+    if (Level < clang::DiagnosticsEngine::Error)
+      return;
+    llvm::SmallString<256> Message;
+    Info.FormatDiagnostic(Message);
+    Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
+                       {Prefix + Message.str().str()});
+    HadError = true;
+  }
+
+  bool hadError() const { return HadError; }
+  void clearError() { HadError = false; }
+
+private:
+  DiagnosticEngine &Diagnostics;
+  std::string Prefix;
+  bool HadError = false;
+};
+
+struct NullCImportHooks : CImportHooks {
+  bool hasFunction(llvm::StringRef) const override { return false; }
+  void addFunction(llvm::StringRef, semir::FunctionId) override {}
+  bool hasGlobal(llvm::StringRef) const override { return false; }
+  void addGlobal(llvm::StringRef, semir::GlobalId) override {}
+  bool hasConstant(llvm::StringRef) const override { return false; }
+  void addConstant(llvm::StringRef, semir::TypeId, semir::ConstantId) override {
+  }
+  void addNamedType(llvm::StringRef, semir::TypeId) override {}
+  void applyFunctionDefaults(semir::Function &) override {}
+};
+
+struct ParsedUnit {
+  std::unique_ptr<clang::ASTUnit> Unit;
+  std::unique_ptr<llvm::LLVMContext> Context;
+  std::unique_ptr<clang::CodeGenerator> CodeGen;
+  clang::CodeGen::CodeGenModule *CGM = nullptr;
+  llvm::IntrusiveRefCntPtr<clang::DiagnosticsEngine> Diagnostics;
+  std::shared_ptr<clang::PCHContainerOperations> PCHContainerOps;
+  std::shared_ptr<clang::CompilerInvocation> Invocation;
+
+  ~ParsedUnit() = default;
+};
+
+} // namespace
+
 struct CImporter::Impl {
   Impl(semir::Module &Module, CImportOptions CImportOpts, CImportHooks &Hooks,
        DiagnosticEngine &Diagnostics)
@@ -98,51 +188,97 @@ struct CImporter::Impl {
 
   semir::Module &Module;
   CImportOptions Options;
-  llvm::StringSet<> SkippedMacros;
   CImportHooks &Hooks;
   DiagnosticEngine &Diagnostics;
   unsigned PointerWidth = 64;
   llvm::Triple TargetTriple;
-  llvm::StringMap<semir::TypeId> CRecordTypes;
-  llvm::DenseSet<uint32_t> FilledCRecordTypes;
+  clang::ASTContext *AST = nullptr;
+  ParsedUnit *Parsed = nullptr;
+
+  llvm::StringSet<> SkippedMacros;
   llvm::StringMap<int64_t> CMacroIntegers;
   std::string CRecordNamespace;
+
+  llvm::DenseMap<const clang::RecordDecl *, llvm::StringMap<semir::TypeId>>
+      RecordTypes;
+  llvm::DenseMap<const clang::EnumDecl *, llvm::StringMap<semir::TypeId>>
+      EnumTypes;
+  llvm::DenseSet<const clang::RecordDecl *> FilledRecords;
 
   uint64_t getTypeSize(semir::TypeId Type) const {
     return semir::getTypeSize(Module, Type, PointerWidth);
   }
 
-  semir::TypeId convertCType(CXType Type);
-  enum class CAbiClass : uint8_t { None, Integer, SSE, Memory };
-  struct CAbiClassInfo {
-    llvm::SmallVector<CAbiClass, 2> Classes;
-    llvm::SmallVector<unsigned, 2> FloatCounts;
-    llvm::SmallVector<unsigned, 2> DoubleCounts;
-    llvm::SmallVector<uint64_t, 2> Coverage;
-    bool Unsupported = false;
+  semir::TypeId convertCType(clang::QualType Type);
+  semir::TypeId convertLLVMType(llvm::Type *Type);
+  struct CRecordLayout {
+    llvm::SmallVector<semir::TypeId, 0> Fields;
+    bool Packed = false;
   };
-  void classifyCAbi(CXType Type, uint64_t Offset, CAbiClassInfo &Info);
-  struct CAbiLeaf {
-    CXType Type;
-    uint64_t Offset = 0;
-    uint64_t Size = 0;
-  };
-  bool collectCAbiLeaves(CXType Type, uint64_t Offset,
-                         llvm::SmallVectorImpl<CAbiLeaf> &Leaves,
-                         unsigned Depth = 0);
-  CAbiInfo classifyCAggregate(CXType Type, bool IsReturn,
-                              semir::TypeId Logical = semir::TypeId());
+  CRecordLayout buildCRecordLayout(clang::RecordDecl *Decl);
+  void makeStorageFields(uint64_t Size, uint64_t Align,
+                         llvm::SmallVectorImpl<semir::TypeId> &Fields);
+  semir::TypeId getRecordType(clang::RecordDecl *Decl);
+  semir::TypeId getEnumType(clang::EnumDecl *Decl);
+  void fillRecordType(clang::RecordDecl *Decl, semir::TypeId Type);
+
   bool isCAbiAggregate(semir::TypeId Type) const;
-  bool buildCAbiSource(semir::TypeId ReturnType,
-                       llvm::ArrayRef<semir::TypeId> Params,
-                       std::string &Source, std::string &Error);
   bool classifyCAbiSignature(semir::TypeId ReturnType,
                              llvm::ArrayRef<semir::TypeId> Params,
                              CAbiInfo &ReturnAbi,
                              llvm::SmallVectorImpl<CAbiInfo> &ParameterAbi);
+  bool classifyFunctionAbi(clang::FunctionDecl *Function,
+                           semir::TypeId LogicalReturn,
+                           llvm::ArrayRef<semir::TypeId> LogicalParams,
+                           CAbiInfo &ReturnAbi,
+                           llvm::SmallVectorImpl<CAbiInfo> &ParameterAbi);
+  bool classifyValue(const clang::CodeGen::ABIArgInfo &Info, bool IsReturn,
+                     clang::QualType CType, semir::TypeId Logical,
+                     CAbiInfo &Result);
+  bool fillCoercedParts(llvm::Type *Coerced, semir::TypeId Logical,
+                        CAbiInfo &Result, bool IsReturn);
+  bool sameShape(semir::TypeId A, semir::TypeId B) const;
+  bool isHFA(semir::TypeId Type, unsigned &Members) const;
+  void warnFallback(llvm::StringRef Name, llvm::StringRef Reason) {
+    Diagnostics.report(DiagnosticID::warn_c_abi_fallback, SourceLocation(),
+                       {Name.str(), Reason.str()});
+  }
+
+  std::unique_ptr<ParsedUnit>
+  parseTranslationUnit(llvm::StringRef Path, llvm::StringRef DiagnosticPrefix,
+                       bool DetailedRecord, bool ForExport);
+  std::unique_ptr<ParsedUnit>
+  parseExportSource(llvm::StringRef Source,
+                    llvm::StringRef DiagnosticPrefix = "C ABI classifier: ");
+  bool collectLayouts(llvm::StringRef Source, CImportLayouts &Layouts);
+  void initializeCodeGen(ParsedUnit &Parsed);
+  std::shared_ptr<clang::CompilerInvocation>
+  makeInvocation(llvm::StringRef Path, bool DetailedRecord);
+  bool loadCachedUnit(ParsedUnit &Parsed, llvm::StringRef CachePath,
+                      clang::CompilerInvocation &Invocation);
+  bool saveCachedUnit(ParsedUnit &Parsed, llvm::StringRef CachePath);
+  llvm::SmallVector<std::pair<std::string, uint64_t>, 16>
+  collectDependencies(ParsedUnit &Parsed);
+  bool dependenciesMatch(llvm::StringRef DependencyPath);
+  void writeDependencyFile(ParsedUnit &Parsed, llvm::StringRef DependencyPath);
+
+  void importCRecord(clang::RecordDecl *Decl, llvm::StringRef NameSpace);
+  void importCEnum(clang::EnumDecl *Decl, llvm::StringRef NameSpace);
+  void importCTypedef(clang::TypedefNameDecl *Decl, llvm::StringRef NameSpace);
+  void importCVar(clang::VarDecl *Decl, llvm::StringRef NameSpace);
+  void importCMacro(clang::MacroInfo *Info, llvm::StringRef Name,
+                    llvm::StringRef NameSpace);
+  void importCDeclarations(llvm::StringRef NameSpace,
+                           llvm::StringRef HeaderPath);
+  void importCFunction(clang::FunctionDecl *Decl, llvm::StringRef NameSpace);
+  void importCHeaders(llvm::ArrayRef<std::string> Headers,
+                      llvm::StringRef NameSpace);
+
   semir::AttributeId makeCAbiExtensionAttribute(semir::TypeId Type);
-  semir::AttributeId makeCImportExtensionAttribute(CXType Type, bool Parameter);
+  void addABIAttributes(semir::Function &Function, const CAbiInfo &ReturnAbi,
+                        llvm::ArrayRef<CAbiInfo> ParameterAbi);
   void addTargetExtensionAttributes(semir::Function &Function);
+
   void createCExportWrapper(semir::FunctionId SourceId,
                             llvm::ArrayRef<CAbiInfo> ParameterAbi,
                             CAbiInfo ReturnAbi);
@@ -151,23 +287,9 @@ struct CImporter::Impl {
                     llvm::ArrayRef<semir::TypeId> LogicalParams,
                     llvm::ArrayRef<CAbiInfo> ParameterAbi, CAbiInfo ReturnAbi,
                     llvm::StringRef SourceName);
-  struct CRecordLayout {
-    llvm::SmallVector<semir::TypeId, 0> Fields;
-    bool Packed = false;
-  };
-  void makeStorageFields(uint64_t Size, uint64_t Align,
-                         llvm::SmallVectorImpl<semir::TypeId> &Fields);
-  CRecordLayout buildCRecordLayout(CXType Type);
-  void importCRecord(CXCursor Cursor, llvm::StringRef NameSpace);
-  void importCEnum(CXCursor Cursor, llvm::StringRef NameSpace);
-  void importCTypedef(CXCursor Cursor, llvm::StringRef NameSpace);
-  void importCVar(CXCursor Cursor, llvm::StringRef NameSpace);
-  void importCMacro(CXTranslationUnit Unit, CXCursor Cursor,
-                    llvm::StringRef NameSpace);
-  void importCDeclarations(CXTranslationUnit Unit, llvm::StringRef NameSpace,
-                           llvm::StringRef HeaderPath);
-  void importCHeaders(llvm::ArrayRef<std::string> Headers,
-                      llvm::StringRef NameSpace);
+  bool buildCAbiSource(semir::TypeId ReturnType,
+                       llvm::ArrayRef<semir::TypeId> Params,
+                       std::string &Source, std::string &Error);
 };
 
 void CImporter::Impl::makeStorageFields(
@@ -184,13 +306,179 @@ void CImporter::Impl::makeStorageFields(
   Fields.push_back(Module.Types.addArray(Unit, 0));
 }
 
+semir::TypeId CImporter::Impl::convertLLVMType(llvm::Type *Type) {
+  if (Type->isVoidTy())
+    return Module.VoidType;
+  if (auto *Int = llvm::dyn_cast<llvm::IntegerType>(Type))
+    return Module.Types.addInteger(Int->getBitWidth());
+  if (Type->isHalfTy())
+    return Module.Types.addFloat(semir::FloatKind::Half);
+  if (Type->isBFloatTy())
+    return Module.Types.addFloat(semir::FloatKind::BFloat);
+  if (Type->isFloatTy())
+    return Module.Types.addFloat(semir::FloatKind::Float);
+  if (Type->isDoubleTy())
+    return Module.Types.addFloat(semir::FloatKind::Double);
+  if (Type->isX86_FP80Ty())
+    return Module.Types.addFloat(semir::FloatKind::X86_FP80);
+  if (Type->isFP128Ty())
+    return Module.Types.addFloat(semir::FloatKind::FP128);
+  if (Type->isPPC_FP128Ty())
+    return Module.Types.addFloat(semir::FloatKind::PPC_FP128);
+  if (Type->isPointerTy())
+    return Module.Types.addPointer(0);
+  if (auto *Array = llvm::dyn_cast<llvm::ArrayType>(Type))
+    return Module.Types.addArray(convertLLVMType(Array->getElementType()),
+                                 Array->getNumElements());
+  if (auto *Vector = llvm::dyn_cast<llvm::VectorType>(Type)) {
+    llvm::ElementCount Count = Vector->getElementCount();
+    return Module.Types.addVector(convertLLVMType(Vector->getElementType()),
+                                  Count.getKnownMinValue(), Count.isScalable());
+  }
+  if (auto *Struct = llvm::dyn_cast<llvm::StructType>(Type)) {
+    llvm::SmallVector<semir::TypeId, 0> Fields;
+    for (llvm::Type *Element : Struct->elements())
+      Fields.push_back(convertLLVMType(Element));
+    return Module.Types.addStruct(Fields, Struct->isPacked(), semir::NameId());
+  }
+  return semir::TypeId();
+}
+
+semir::TypeId CImporter::Impl::getRecordType(clang::RecordDecl *Decl) {
+  llvm::StringMap<semir::TypeId> &ByNamespace = RecordTypes[Decl];
+  auto Existing = ByNamespace.find(CRecordNamespace);
+  if (Existing != ByNamespace.end())
+    return Existing->second;
+  std::string Name = Decl->getNameAsString();
+  semir::NameId QualifiedName;
+  if (!Name.empty())
+    QualifiedName = Module.Names.add(CRecordNamespace + "." + Name);
+  semir::TypeId Type = Module.Types.addNamedStruct(QualifiedName);
+  ByNamespace[CRecordNamespace] = Type;
+  if (!Name.empty())
+    Hooks.addNamedType(CRecordNamespace + "." + Name, Type);
+  return Type;
+}
+
+semir::TypeId CImporter::Impl::getEnumType(clang::EnumDecl *Decl) {
+  llvm::StringMap<semir::TypeId> &ByNamespace = EnumTypes[Decl];
+  auto Existing = ByNamespace.find(CRecordNamespace);
+  clang::QualType Underlying = Decl->getIntegerType();
+  semir::TypeId Type = Underlying.isNull() ? Module.Types.addInteger(32)
+                                           : convertCType(Underlying);
+  if (Existing != ByNamespace.end())
+    return Existing->second;
+  ByNamespace[CRecordNamespace] = Type;
+  std::string Name = Decl->getNameAsString();
+  if (!Name.empty())
+    Hooks.addNamedType(CRecordNamespace + "." + Name, Type);
+  return Type;
+}
+
+void CImporter::Impl::fillRecordType(clang::RecordDecl *Decl,
+                                     semir::TypeId Type) {
+  if (!Decl->isCompleteDefinition() || FilledRecords.contains(Decl))
+    return;
+  FilledRecords.insert(Decl);
+  CRecordLayout Layout = buildCRecordLayout(Decl);
+  Module.Types.setStructBody(Type, Layout.Fields, Layout.Packed);
+  Module.Types.setStructOpaque(Type, false);
+}
+
+semir::TypeId CImporter::Impl::convertCType(clang::QualType Type) {
+  Type = Type.getCanonicalType();
+  if (Type.isNull())
+    return Module.Types.addInteger(32);
+  if (Type->isVoidType())
+    return Module.VoidType;
+  if (Type->isBooleanType())
+    return Module.Types.addInteger(1);
+  if (Type->isIntegerType()) {
+    if (Type->isEnumeralType()) {
+      auto *Enum = llvm::cast<clang::EnumType>(Type)->getDecl();
+      return getEnumType(Enum);
+    }
+    unsigned Width = AST->getIntWidth(Type);
+    if (Width == 0)
+      Width = static_cast<unsigned>(
+          AST->getTypeSizeInChars(Type).getQuantity() * 8);
+    return Module.Types.addInteger(Width);
+  }
+  if (Type->isRealFloatingType()) {
+    const llvm::fltSemantics *Semantics = nullptr;
+    if (Type->isSpecificBuiltinType(clang::BuiltinType::Half))
+      return Module.Types.addFloat(semir::FloatKind::Half);
+    if (Type->isSpecificBuiltinType(clang::BuiltinType::BFloat16))
+      return Module.Types.addFloat(semir::FloatKind::BFloat);
+    if (Type->isSpecificBuiltinType(clang::BuiltinType::Float))
+      return Module.Types.addFloat(semir::FloatKind::Float);
+    if (Type->isSpecificBuiltinType(clang::BuiltinType::Double))
+      return Module.Types.addFloat(semir::FloatKind::Double);
+    if (Type->isSpecificBuiltinType(clang::BuiltinType::Float128))
+      return Module.Types.addFloat(semir::FloatKind::FP128);
+    if (Type->isSpecificBuiltinType(clang::BuiltinType::LongDouble))
+      Semantics = &AST->getTargetInfo().getLongDoubleFormat();
+    else if (Type->isSpecificBuiltinType(clang::BuiltinType::Ibm128))
+      Semantics = &AST->getTargetInfo().getIbm128Format();
+    if (Semantics == &llvm::APFloat::x87DoubleExtended())
+      return Module.Types.addFloat(semir::FloatKind::X86_FP80);
+    if (Semantics == &llvm::APFloat::IEEEquad())
+      return Module.Types.addFloat(semir::FloatKind::FP128);
+    if (Semantics == &llvm::APFloat::PPCDoubleDouble())
+      return Module.Types.addFloat(semir::FloatKind::PPC_FP128);
+    return Module.Types.addFloat(
+        Type->isSpecificBuiltinType(clang::BuiltinType::LongDouble)
+            ? semir::FloatKind::Double
+            : semir::FloatKind::Float);
+  }
+  if (Type->isPointerType() || Type->isBlockPointerType() ||
+      Type->isMemberPointerType() || Type->isObjCObjectPointerType())
+    return Module.Types.addPointer(0);
+  if (auto *Record = Type->getAs<clang::RecordType>()) {
+    clang::RecordDecl *Decl = Record->getDecl();
+    if (Decl->getName().empty()) {
+      CRecordLayout Layout = buildCRecordLayout(Decl);
+      return Module.Types.addStruct(Layout.Fields, Layout.Packed,
+                                    semir::NameId());
+    }
+    semir::TypeId Named = getRecordType(Decl);
+    fillRecordType(Decl, Named);
+    return Named;
+  }
+  if (auto *Enum = Type->getAs<clang::EnumType>())
+    return getEnumType(Enum->getDecl());
+  if (auto *Array = Type->getAsArrayTypeUnsafe()) {
+    if (auto *Constant = llvm::dyn_cast<clang::ConstantArrayType>(Array))
+      return Module.Types.addArray(convertCType(Constant->getElementType()),
+                                   Constant->getSize().getZExtValue());
+    return Module.Types.addPointer(0);
+  }
+  if (auto *Vector = Type->getAs<clang::VectorType>()) {
+    return Module.Types.addVector(convertCType(Vector->getElementType()),
+                                  Vector->getNumElements(), false);
+  }
+  if (auto *Function = Type->getAs<clang::FunctionProtoType>()) {
+    llvm::SmallVector<semir::TypeId, 0> Params;
+    for (clang::QualType Param : Function->getParamTypes())
+      Params.push_back(convertCType(Param));
+    return Module.Types.addFunction(convertCType(Function->getReturnType()),
+                                    Params, Function->isVariadic());
+  }
+  if (Type->isFunctionType()) {
+    auto *Function = Type->castAs<clang::FunctionProtoType>();
+    return Module.Types.addFunction(convertCType(Function->getReturnType()), {},
+                                    true);
+  }
+  return Module.Types.addInteger(32);
+}
+
 CImporter::Impl::CRecordLayout
-CImporter::Impl::buildCRecordLayout(CXType Type) {
+CImporter::Impl::buildCRecordLayout(clang::RecordDecl *Decl) {
   CRecordLayout Layout;
-  long long SizeValue = clang_Type_getSizeOf(Type);
-  long long AlignValue = clang_Type_getAlignOf(Type);
-  uint64_t Size = static_cast<uint64_t>(SizeValue > 0 ? SizeValue : 0);
-  uint64_t Align = static_cast<uint64_t>(AlignValue > 0 ? AlignValue : 1);
+  const clang::ASTRecordLayout &RecordLayout =
+      AST->getASTRecordLayout(Decl->getDefinition());
+  uint64_t Size = RecordLayout.getSize().getQuantity();
+  uint64_t Align = RecordLayout.getAlignment().getQuantity();
   struct Field {
     semir::TypeId Type;
     uint64_t Offset = 0;
@@ -199,30 +487,17 @@ CImporter::Impl::buildCRecordLayout(CXType Type) {
     bool BitField = false;
   };
   llvm::SmallVector<Field, 0> Fields;
-  struct Context {
-    CImporter::Impl *Self;
-    llvm::SmallVectorImpl<Field> *Fields;
-  };
-  Context FieldsContext{this, &Fields};
-  auto TypedVisitor = [](CXCursor Cursor, CXClientData Data) {
-    Context &VisitContext = *static_cast<Context *>(Data);
+  for (clang::FieldDecl *FieldDecl : Decl->fields()) {
+    clang::QualType FieldType = FieldDecl->getType();
     Field Field;
-    CXType FieldType = clang_getCursorType(Cursor);
-    Field.Type = VisitContext.Self->convertCType(FieldType);
-    long long FieldSize = clang_Type_getSizeOf(FieldType);
-    long long FieldAlign = clang_Type_getAlignOf(FieldType);
-    Field.Size = static_cast<uint64_t>(FieldSize > 0 ? FieldSize : 0);
-    Field.Align = static_cast<uint64_t>(FieldAlign > 0 ? FieldAlign : 1);
-    long long Offset = clang_Cursor_getOffsetOfField(Cursor);
-    Field.Offset = static_cast<uint64_t>(Offset > 0 ? Offset : 0) / 8;
-    Field.BitField = clang_Cursor_isBitField(Cursor) != 0;
-    VisitContext.Fields->push_back(Field);
-    return CXVisit_Continue;
-  };
-  clang_Type_visitFields(Type, TypedVisitor, &FieldsContext);
-
-  bool IsUnion =
-      clang_getCursorKind(clang_getTypeDeclaration(Type)) == CXCursor_UnionDecl;
+    Field.Type = convertCType(FieldType);
+    Field.Size = AST->getTypeSizeInChars(FieldType).getQuantity();
+    Field.Align = AST->getTypeAlignInChars(FieldType).getQuantity();
+    Field.Offset = RecordLayout.getFieldOffset(FieldDecl->getFieldIndex()) / 8;
+    Field.BitField = FieldDecl->isBitField();
+    Fields.push_back(Field);
+  }
+  bool IsUnion = Decl->isUnion();
   bool HasBitField = false;
   bool HasFlexible = false;
   for (const Field &Field : Fields) {
@@ -271,672 +546,128 @@ CImporter::Impl::buildCRecordLayout(CXType Type) {
   return Layout;
 }
 
-semir::TypeId CImporter::Impl::convertCType(CXType Type) {
-  Type = clang_getCanonicalType(Type);
-  switch (Type.kind) {
-  case CXType_Void:
-    return Module.VoidType;
-  case CXType_Bool:
-    return Module.Types.addInteger(1);
-  case CXType_Char_S:
-  case CXType_Char_U:
-  case CXType_SChar:
-  case CXType_UChar:
-    return Module.Types.addInteger(8);
-  case CXType_Short:
-  case CXType_UShort:
-  case CXType_Char16:
-    return Module.Types.addInteger(16);
-  case CXType_Int:
-  case CXType_UInt:
-  case CXType_Char32:
-    return Module.Types.addInteger(32);
-  case CXType_Long:
-  case CXType_ULong:
-  case CXType_LongLong:
-  case CXType_ULongLong:
-  case CXType_Int128:
-  case CXType_UInt128: {
-    long long Size = clang_Type_getSizeOf(Type);
-    return Module.Types.addInteger(Size > 0 ? static_cast<unsigned>(Size * 8)
-                                            : 64);
-  }
-  case CXType_Float:
-    return Module.Types.addFloat(semir::FloatKind::Float);
-  case CXType_Double:
-    return Module.Types.addFloat(semir::FloatKind::Double);
-  case CXType_LongDouble: {
-    llvm::Triple Triple(Options.TargetTriple.empty()
-                            ? llvm::sys::getDefaultTargetTriple()
-                            : Options.TargetTriple);
-    long long Size = clang_Type_getSizeOf(Type);
-    if (Size == 8)
-      return Module.Types.addFloat(semir::FloatKind::Double);
-    if (Triple.isPPC())
-      return Module.Types.addFloat(semir::FloatKind::PPC_FP128);
-    if (Triple.isX86())
-      return Module.Types.addFloat(semir::FloatKind::X86_FP80);
-    return Module.Types.addFloat(semir::FloatKind::FP128);
-  }
-  case CXType_Pointer:
-  case CXType_BlockPointer:
-  case CXType_MemberPointer:
-    return Module.Types.addPointer(0);
-  case CXType_Enum: {
-    CXString Spelling = clang_getTypeSpelling(Type);
-    std::string Name = clang_getCString(Spelling);
-    clang_disposeString(Spelling);
-    std::string Key = CRecordNamespace + ":" + Name;
-    auto Existing = CRecordTypes.find(Key);
-    if (Existing != CRecordTypes.end())
-      return Existing->second;
-    CXCursor Declaration = clang_getTypeDeclaration(Type);
-    CXType Underlying = clang_getEnumDeclIntegerType(Declaration);
-    semir::TypeId Result = Underlying.kind == CXType_Invalid
-                               ? Module.Types.addInteger(32)
-                               : convertCType(Underlying);
-    CRecordTypes[Key] = Result;
-    return Result;
-  }
-  case CXType_Elaborated:
-    return convertCType(clang_Type_getNamedType(Type));
-  case CXType_Attributed:
-    return convertCType(clang_Type_getModifiedType(Type));
-  case CXType_ConstantArray: {
-    CXType Element = clang_getArrayElementType(Type);
-    long long Count = clang_getArraySize(Type);
-    return Count > 0 ? Module.Types.addArray(convertCType(Element),
-                                             static_cast<uint64_t>(Count))
-                     : Module.Types.addPointer(0);
-  }
-  case CXType_IncompleteArray:
-  case CXType_VariableArray:
-    return Module.Types.addPointer(0);
-  case CXType_Vector: {
-    CXType Element = clang_getElementType(Type);
-    long long Count = clang_getNumElements(Type);
-    return Count > 0
-               ? Module.Types.addVector(convertCType(Element),
-                                        static_cast<uint64_t>(Count), false)
-               : Module.Types.addInteger(32);
-  }
-  case CXType_FunctionProto: {
-    semir::TypeId Result = convertCType(clang_getResultType(Type));
-    llvm::SmallVector<semir::TypeId, 0> Parameters;
-    int ArgumentCount = clang_getNumArgTypes(Type);
-    for (int I = 0; I < ArgumentCount; ++I)
-      Parameters.push_back(convertCType(clang_getArgType(Type, I)));
-    return Module.Types.addFunction(Result, Parameters,
-                                    clang_isFunctionTypeVariadic(Type) != 0);
-  }
-  case CXType_Record: {
-    CXString Spelling = clang_getTypeSpelling(Type);
-    std::string Name = clang_getCString(Spelling);
-    clang_disposeString(Spelling);
-    if (Name.empty())
-      Name = "anonymous";
-    std::string Key = CRecordNamespace + ":" + Name;
-    auto Existing = CRecordTypes.find(Key);
-    if (Existing != CRecordTypes.end())
-      return Existing->second;
-    CRecordLayout Layout = buildCRecordLayout(Type);
-    semir::TypeId Record =
-        Module.Types.addStruct(Layout.Fields, Layout.Packed, semir::NameId());
-    CRecordTypes[Key] = Record;
-    return Record;
-  }
-  default:
-    return Module.Types.addInteger(32);
-  }
-}
+} // namespace pllvm::codegen
 
-void CImporter::Impl::classifyCAbi(CXType Type, uint64_t Offset,
-                                   CAbiClassInfo &Info) {
-  Type = clang_getCanonicalType(Type);
-  uint64_t Size =
-      static_cast<uint64_t>(std::max<long long>(0, clang_Type_getSizeOf(Type)));
-  size_t First = static_cast<size_t>(Offset / 8);
-  size_t Last =
-      static_cast<size_t>((Offset + std::max<uint64_t>(Size, 1) - 1) / 8);
-  if (Info.Classes.size() <= Last) {
-    Info.Classes.resize(Last + 1, CAbiClass::None);
-    Info.FloatCounts.resize(Last + 1, 0);
-    Info.DoubleCounts.resize(Last + 1, 0);
-    Info.Coverage.resize(Last + 1, 0);
-  }
-  auto Cover = [&]() {
-    for (size_t I = First; I <= Last; ++I) {
-      uint64_t ChunkStart = I * 8;
-      uint64_t End = std::min<uint64_t>(Offset + std::max<uint64_t>(Size, 1),
-                                        ChunkStart + 8);
-      if (End > ChunkStart)
-        Info.Coverage[I] =
-            std::max<uint64_t>(Info.Coverage[I], End - ChunkStart);
-    }
-  };
-  auto Merge = [](CAbiClass Lhs, CAbiClass Rhs) {
-    if (Lhs == CAbiClass::Memory || Rhs == CAbiClass::Memory)
-      return CAbiClass::Memory;
-    if (Lhs == CAbiClass::None)
-      return Rhs;
-    if (Rhs == CAbiClass::None)
-      return Lhs;
-    if (Lhs == CAbiClass::Integer || Rhs == CAbiClass::Integer)
-      return CAbiClass::Integer;
-    return CAbiClass::SSE;
-  };
-  switch (Type.kind) {
-  case CXType_Float:
-  case CXType_Double: {
-    Cover();
-    for (size_t I = First; I <= Last; ++I)
-      Info.Classes[I] = Merge(Info.Classes[I], CAbiClass::SSE);
-    if (Type.kind == CXType_Float)
-      ++Info.FloatCounts[First];
-    else
-      ++Info.DoubleCounts[First];
-    return;
-  }
-  case CXType_LongDouble:
-  case CXType_Complex:
-  case CXType_Float128:
-    Info.Unsupported = true;
-    return;
-  case CXType_Record: {
-    CXCursor Declaration = clang_getTypeDeclaration(Type);
-    bool IsUnion = clang_getCursorKind(Declaration) == CXCursor_UnionDecl;
-    struct Context {
-      CImporter::Impl *Self;
-      uint64_t Offset;
-      bool IsUnion;
-      CAbiClassInfo *Info;
-    } CAbiContext{this, Offset, IsUnion, &Info};
-    auto Visitor = [](CXCursor Cursor, CXClientData Data) {
-      Context &VisitContext = *static_cast<Context *>(Data);
-      uint64_t FieldOffset = VisitContext.Offset;
-      if (!VisitContext.IsUnion) {
-        long long Bits = clang_Cursor_getOffsetOfField(Cursor);
-        if (Bits < 0) {
-          VisitContext.Info->Unsupported = true;
-          return CXVisit_Continue;
-        }
-        FieldOffset += static_cast<uint64_t>(Bits) / 8;
-      }
-      if (clang_Cursor_isBitField(Cursor)) {
-        size_t Index = static_cast<size_t>(FieldOffset / 8);
-        if (VisitContext.Info->Classes.size() <= Index) {
-          VisitContext.Info->Classes.resize(Index + 1, CAbiClass::None);
-          VisitContext.Info->FloatCounts.resize(Index + 1, 0);
-          VisitContext.Info->DoubleCounts.resize(Index + 1, 0);
-          VisitContext.Info->Coverage.resize(Index + 1, 0);
-        }
-        VisitContext.Info->Coverage[Index] = 8;
-        VisitContext.Info->Classes[Index] = CAbiClass::Integer;
-        return CXVisit_Continue;
-      }
-      VisitContext.Self->classifyCAbi(clang_getCursorType(Cursor), FieldOffset,
-                                      *VisitContext.Info);
-      return CXVisit_Continue;
-    };
-    clang_Type_visitFields(Type, Visitor, &CAbiContext);
-    return;
-  }
-  case CXType_ConstantArray:
-  case CXType_IncompleteArray:
-  case CXType_VariableArray: {
-    CXType Element = clang_getArrayElementType(Type);
-    long long Count = clang_getArraySize(Type);
-    uint64_t ElementSize = static_cast<uint64_t>(
-        std::max<long long>(0, clang_Type_getSizeOf(Element)));
-    if (Count < 0 || ElementSize == 0) {
-      Info.Unsupported = true;
-      return;
-    }
-    for (long long I = 0; I < Count; ++I)
-      classifyCAbi(Element, Offset + static_cast<uint64_t>(I) * ElementSize,
-                   Info);
-    return;
-  }
-  case CXType_Elaborated:
-    classifyCAbi(clang_Type_getNamedType(Type), Offset, Info);
-    return;
-  case CXType_Attributed:
-    classifyCAbi(clang_Type_getModifiedType(Type), Offset, Info);
-    return;
-  case CXType_Pointer:
-  case CXType_BlockPointer:
-  case CXType_MemberPointer:
-  case CXType_Enum:
-  case CXType_Bool:
-  case CXType_Char_S:
-  case CXType_Char_U:
-  case CXType_SChar:
-  case CXType_UChar:
-  case CXType_Short:
-  case CXType_UShort:
-  case CXType_Int:
-  case CXType_UInt:
-  case CXType_Long:
-  case CXType_ULong:
-  case CXType_LongLong:
-  case CXType_ULongLong:
-  case CXType_Int128:
-  case CXType_UInt128:
-    Cover();
-    for (size_t I = First; I <= Last; ++I)
-      Info.Classes[I] = Merge(Info.Classes[I], CAbiClass::Integer);
-    return;
-  default:
-    Info.Unsupported = true;
-    return;
-  }
-}
+namespace pllvm::codegen {
 
-bool CImporter::Impl::collectCAbiLeaves(CXType Type, uint64_t Offset,
-                                        llvm::SmallVectorImpl<CAbiLeaf> &Leaves,
-                                        unsigned Depth) {
-  if (Depth > 32)
-    return false;
-  Type = clang_getCanonicalType(Type);
-  uint64_t Size =
-      static_cast<uint64_t>(std::max<long long>(0, clang_Type_getSizeOf(Type)));
-  auto AddLeaf = [&](CXType Leaf) {
-    CAbiLeaf Entry;
-    Entry.Type = Leaf;
-    Entry.Offset = Offset;
-    Entry.Size = static_cast<uint64_t>(
-        std::max<long long>(0, clang_Type_getSizeOf(Leaf)));
-    Leaves.push_back(Entry);
-  };
-  switch (Type.kind) {
-  case CXType_Float:
-  case CXType_Double:
-  case CXType_Int:
-  case CXType_UInt:
-  case CXType_Short:
-  case CXType_UShort:
-  case CXType_Long:
-  case CXType_ULong:
-  case CXType_LongLong:
-  case CXType_ULongLong:
-  case CXType_Int128:
-  case CXType_UInt128:
-  case CXType_Char_S:
-  case CXType_Char_U:
-  case CXType_SChar:
-  case CXType_UChar:
-  case CXType_Bool:
-  case CXType_Enum:
-  case CXType_Pointer:
-  case CXType_BlockPointer:
-  case CXType_MemberPointer:
-    AddLeaf(Type);
-    return true;
-  case CXType_Record: {
-    CXCursor Declaration = clang_getTypeDeclaration(Type);
-    if (clang_getCursorKind(Declaration) == CXCursor_UnionDecl)
-      return false;
-    struct Context {
-      CImporter::Impl *Self;
-      uint64_t Offset;
-      llvm::SmallVectorImpl<CAbiLeaf> *Leaves;
-      bool Supported;
-    } LeavesContext{this, Offset, &Leaves, true};
-    auto Visitor = [](CXCursor Cursor, CXClientData Data) {
-      Context &VisitContext = *static_cast<Context *>(Data);
-      if (clang_Cursor_isBitField(Cursor)) {
-        VisitContext.Supported = false;
-        return CXVisit_Continue;
-      }
-      long long Bits = clang_Cursor_getOffsetOfField(Cursor);
-      if (Bits < 0) {
-        VisitContext.Supported = false;
-        return CXVisit_Continue;
-      }
-      if (!VisitContext.Self->collectCAbiLeaves(
-              clang_getCursorType(Cursor),
-              VisitContext.Offset + static_cast<uint64_t>(Bits) / 8,
-              *VisitContext.Leaves, 0))
-        VisitContext.Supported = false;
-      return CXVisit_Continue;
-    };
-    clang_Type_visitFields(Type, Visitor, &LeavesContext);
-    return LeavesContext.Supported;
-  }
-  case CXType_ConstantArray:
-  case CXType_IncompleteArray:
-  case CXType_VariableArray: {
-    CXType Element = clang_getArrayElementType(Type);
-    long long Count = clang_getArraySize(Type);
-    uint64_t ElementSize = static_cast<uint64_t>(
-        std::max<long long>(0, clang_Type_getSizeOf(Element)));
-    if (Count < 0 || ElementSize == 0)
-      return false;
-    for (long long I = 0; I < Count; ++I)
-      if (!collectCAbiLeaves(Element,
-                             Offset + static_cast<uint64_t>(I) * ElementSize,
-                             Leaves, Depth + 1))
-        return false;
-    return true;
-  }
-  case CXType_Elaborated:
-    return collectCAbiLeaves(clang_Type_getNamedType(Type), Offset, Leaves,
-                             Depth + 1);
-  case CXType_Attributed:
-    return collectCAbiLeaves(clang_Type_getModifiedType(Type), Offset, Leaves,
-                             Depth + 1);
-  default:
-    (void)Size;
-    return false;
-  }
-}
+std::shared_ptr<clang::CompilerInvocation>
+CImporter::Impl::makeInvocation(llvm::StringRef Path, bool DetailedRecord) {
+  auto Invocation = std::make_shared<clang::CompilerInvocation>();
+  auto &FrontendOpts = Invocation->getFrontendOpts();
+  FrontendOpts.Inputs.emplace_back(
+      Path, clang::InputKind(clang::Language::C, clang::InputKind::Source,
+                             false, clang::InputKind::HeaderUnit_None, true));
+  FrontendOpts.ProgramAction = clang::frontend::ParseSyntaxOnly;
 
-CAbiInfo CImporter::Impl::classifyCAggregate(CXType Type, bool IsReturn,
-                                             semir::TypeId Logical) {
-  CAbiInfo Info;
-  Info.LogicalType = Logical.isValid() ? Logical : convertCType(Type);
-  CXType Canonical = clang_getCanonicalType(Type);
-  if (Canonical.kind != CXType_Record && Canonical.kind != CXType_Complex)
-    return Info;
-  Info.Aggregate = true;
-  Info.Size = static_cast<uint64_t>(
-      std::max<long long>(0, clang_Type_getSizeOf(Canonical)));
-  Info.Align = static_cast<uint64_t>(
-      std::max<long long>(1, clang_Type_getAlignOf(Canonical)));
-  if (Info.Size == 0) {
-    Info.Supported = false;
-    return Info;
-  }
-  Info.StorageSize = Info.Size;
+  auto &LangOpts = Invocation->getLangOpts();
+  std::vector<std::string> Includes;
+  clang::LangStandard::Kind Standard = clang::LangStandard::lang_gnu17;
+  if (Options.Standard == "c99")
+    Standard = clang::LangStandard::lang_c99;
+  else if (Options.Standard == "gnu99")
+    Standard = clang::LangStandard::lang_gnu99;
+  else if (Options.Standard == "c11")
+    Standard = clang::LangStandard::lang_c11;
+  else if (Options.Standard == "gnu11")
+    Standard = clang::LangStandard::lang_gnu11;
+  else if (Options.Standard == "c17" || Options.Standard == "c18")
+    Standard = clang::LangStandard::lang_c17;
+  else if (Options.Standard == "gnu17" || Options.Standard == "gnu18")
+    Standard = clang::LangStandard::lang_gnu17;
+  clang::LangOptions::setLangDefaults(LangOpts, clang::Language::C,
+                                      TargetTriple, Includes, Standard);
 
-  auto SetMemoryAbi = [&]() {
-    if (IsReturn) {
-      Info.SRet = true;
-      Info.AbiReturn = Module.VoidType;
-    } else {
-      Info.ByVal = true;
-    }
-  };
-  auto SetIntegerCoercion = [&](uint64_t Size) {
-    semir::TypeId Part;
-    if (Size <= 8) {
-      Part = Module.Types.addInteger(static_cast<unsigned>(Size * 8));
-    } else {
-      semir::TypeId I64 = Module.Types.addInteger(64);
-      Part = Module.Types.addArray(I64, 2);
-      Info.StorageSize = std::max<uint64_t>(Info.StorageSize, 16);
-    }
-    Info.ParamParts.push_back(CAbiPart{Part, 0});
-    if (IsReturn) {
-      Info.ReturnParts.push_back(CAbiPart{Part, 0});
-      Info.AbiReturn = Part;
-    }
-  };
-  auto AddStructReturn = [&]() {
-    if (!IsReturn)
-      return;
-    if (Info.ReturnParts.size() == 1) {
-      Info.AbiReturn = Info.ReturnParts[0].Type;
-      return;
-    }
-    llvm::SmallVector<semir::TypeId, 2> Types;
-    for (const CAbiPart &Part : Info.ReturnParts)
-      Types.push_back(Part.Type);
-    Info.AbiReturn = Module.Types.addStruct(Types, false, semir::NameId());
-  };
-
-  auto SetIntegerParts = [&](uint64_t Size, unsigned UnitBits) {
-    unsigned UnitBytes = UnitBits / 8;
-    if (UnitBytes == 0)
-      UnitBytes = 1;
-    uint64_t Offset = 0;
-    while (Offset < Size) {
-      uint64_t Bytes = std::min<uint64_t>(UnitBytes, Size - Offset);
-      unsigned Bits = static_cast<unsigned>(Bytes * 8);
-      semir::TypeId Part = Module.Types.addInteger(Bits);
-      Info.ParamParts.push_back(CAbiPart{Part, Offset});
-      if (IsReturn)
-        Info.ReturnParts.push_back(CAbiPart{Part, Offset});
-      Offset += Bytes;
-    }
-    Info.StorageSize = std::max<uint64_t>(Info.StorageSize, Size);
-    if (IsReturn)
-      AddStructReturn();
-  };
-
-  auto SetWordParts = [&](uint64_t Size, unsigned UnitBits) {
-    unsigned UnitBytes = UnitBits / 8;
-    if (UnitBytes == 0)
-      UnitBytes = 1;
-    uint64_t Offset = 0;
-    while (Offset < Size) {
-      semir::TypeId Part = Module.Types.addInteger(UnitBits);
-      Info.ParamParts.push_back(CAbiPart{Part, Offset});
-      if (IsReturn)
-        Info.ReturnParts.push_back(CAbiPart{Part, Offset});
-      Offset += UnitBytes;
-    }
-    Info.StorageSize = std::max<uint64_t>(Info.StorageSize, Size);
-    if (IsReturn)
-      AddStructReturn();
-  };
-
-  if (TargetTriple.isX86() && TargetTriple.isArch64Bit() &&
-      !TargetTriple.isOSWindows()) {
-    CAbiClassInfo Classes;
-    classifyCAbi(Canonical, 0, Classes);
-    if (Classes.Unsupported || Classes.Classes.empty()) {
-      Info.Supported = false;
-      return Info;
-    }
-    for (size_t I = 0; I != Classes.Classes.size(); ++I) {
-      if (Classes.Classes[I] == CAbiClass::Memory ||
-          Classes.Classes[I] == CAbiClass::None) {
-        Info.Supported = false;
-        return Info;
-      }
-    }
-    if (Info.Size > 16) {
-      SetMemoryAbi();
-      return Info;
-    }
-
-    semir::TypeId FloatType = Module.Types.addFloat(semir::FloatKind::Float);
-    semir::TypeId DoubleType = Module.Types.addFloat(semir::FloatKind::Double);
-    auto ChunkType = [&](size_t Index) -> semir::TypeId {
-      CAbiClass Kind = Classes.Classes[Index];
-      if (Kind == CAbiClass::Integer) {
-        uint64_t Bytes = Info.Size - Index * 8;
-        if (Classes.Classes.size() > 1 && Classes.Coverage[Index] != 0)
-          Bytes = std::min<uint64_t>(Bytes, Classes.Coverage[Index]);
-        unsigned Bits = static_cast<unsigned>(
-            std::max<uint64_t>(8, std::min<uint64_t>(64, Bytes * 8)));
-        return Module.Types.addInteger(Bits);
-      }
-      if (Classes.DoubleCounts[Index] != 0)
-        return DoubleType;
-      if (Classes.FloatCounts[Index] >= 2)
-        return Module.Types.addVector(FloatType, 2, false);
-      return FloatType;
-    };
-    for (size_t I = 0; I != Classes.Classes.size(); ++I) {
-      CAbiPart Part{ChunkType(I), I * 8};
-      Info.ParamParts.push_back(Part);
-      Info.ReturnParts.push_back(Part);
-    }
-    AddStructReturn();
-    return Info;
-  }
-
-  if (TargetTriple.isX86() && TargetTriple.isArch64Bit() &&
-      TargetTriple.isOSWindows()) {
-    bool Direct =
-        Info.Size == 1 || Info.Size == 2 || Info.Size == 4 || Info.Size == 8;
-    if (Direct)
-      SetIntegerCoercion(Info.Size);
-    else
-      SetMemoryAbi();
-    return Info;
-  }
-
-  if (TargetTriple.isX86() && !TargetTriple.isArch64Bit()) {
-    if (IsReturn) {
-      SetMemoryAbi();
-      return Info;
-    }
-    if (Info.Size == 4 || Info.Size == 8)
-      SetIntegerParts(Info.Size, 32);
-    else
-      SetMemoryAbi();
-    return Info;
-  }
-
-  llvm::SmallVector<CAbiLeaf, 8> Leaves;
-  bool LeavesSupported = collectCAbiLeaves(Canonical, 0, Leaves);
-  if (TargetTriple.isARM()) {
-    if (LeavesSupported && !Leaves.empty() && Leaves.size() <= 4) {
-      bool Homogeneous = true;
-      CXType Element = clang_getCanonicalType(Leaves[0].Type);
-      bool Floating =
-          Element.kind == CXType_Float || Element.kind == CXType_Double;
-      for (const CAbiLeaf &Leaf : Leaves) {
-        CXType LeafType = clang_getCanonicalType(Leaf.Type);
-        if (!clang_equalTypes(LeafType, Element) ||
-            Leaf.Type.kind != Element.kind)
-          Homogeneous = false;
-      }
-      uint64_t ElementSize = static_cast<uint64_t>(
-          std::max<long long>(0, clang_Type_getSizeOf(Element)));
-      if (Floating && Homogeneous && ElementSize != 0 &&
-          Info.Size == ElementSize * Leaves.size()) {
-        Info.ParamParts.push_back(CAbiPart{Info.LogicalType, 0});
-        Info.StorageSize =
-            std::max<uint64_t>(Info.StorageSize, ElementSize * Leaves.size());
-        if (IsReturn)
-          Info.AbiReturn = Info.LogicalType;
-        return Info;
-      }
-    }
-    if (IsReturn) {
-      if (Info.Size <= 4)
-        SetWordParts(Info.Size, 32);
-      else
-        SetMemoryAbi();
-      return Info;
-    }
-    if (Info.Size <= 8)
-      SetWordParts(Info.Size, 32);
-    else
-      SetMemoryAbi();
-    return Info;
-  }
-
-  if (TargetTriple.isPPC() && TargetTriple.isArch64Bit()) {
-    if (LeavesSupported && !Leaves.empty() && Info.Size <= 16) {
-      bool Homogeneous = true;
-      CXType Element = clang_getCanonicalType(Leaves[0].Type);
-      bool Floating =
-          Element.kind == CXType_Float || Element.kind == CXType_Double;
-      for (const CAbiLeaf &Leaf : Leaves) {
-        CXType LeafType = clang_getCanonicalType(Leaf.Type);
-        if (!clang_equalTypes(LeafType, Element) ||
-            Leaf.Type.kind != Element.kind)
-          Homogeneous = false;
-      }
-      uint64_t ElementSize = static_cast<uint64_t>(
-          std::max<long long>(0, clang_Type_getSizeOf(Element)));
-      if (Floating && Homogeneous && ElementSize != 0 &&
-          Info.Size == ElementSize * Leaves.size()) {
-        semir::TypeId ElementType = convertCType(Element);
-        semir::TypeId Array = Module.Types.addArray(ElementType, Leaves.size());
-        Info.ParamParts.push_back(CAbiPart{Array, 0});
-        Info.ReturnParts.push_back(CAbiPart{Array, 0});
-        Info.StorageSize =
-            std::max<uint64_t>(Info.StorageSize, ElementSize * Leaves.size());
-        if (IsReturn)
-          Info.AbiReturn = Array;
-        return Info;
-      }
-    }
-    if (Info.Size > 16)
-      SetMemoryAbi();
-    else
-      SetIntegerCoercion(Info.Size);
-    return Info;
-  }
-
-  if (TargetTriple.isAArch64()) {
-    if (LeavesSupported && !Leaves.empty() && Leaves.size() <= 4) {
-      bool Homogeneous = true;
-      CXType Element = clang_getCanonicalType(Leaves[0].Type);
-      bool Floating =
-          Element.kind == CXType_Float || Element.kind == CXType_Double;
-      for (const CAbiLeaf &Leaf : Leaves) {
-        CXType LeafType = clang_getCanonicalType(Leaf.Type);
-        if (!clang_equalTypes(LeafType, Element) ||
-            Leaf.Type.kind != Element.kind)
-          Homogeneous = false;
-      }
-      uint64_t ElementSize = static_cast<uint64_t>(
-          std::max<long long>(0, clang_Type_getSizeOf(Element)));
-      if (Floating && Homogeneous && ElementSize != 0 &&
-          Info.Size == ElementSize * Leaves.size()) {
-        semir::TypeId ElementType = convertCType(Element);
-        semir::TypeId Array = Module.Types.addArray(ElementType, Leaves.size());
-        Info.ParamParts.push_back(CAbiPart{Array, 0});
-        Info.StorageSize =
-            std::max<uint64_t>(Info.StorageSize, ElementSize * Leaves.size());
-        Info.AlignStack = true;
-        if (IsReturn)
-          Info.AbiReturn = Info.LogicalType;
-        return Info;
-      }
-    }
-    if (Info.Size > 16) {
-      SetMemoryAbi();
-      return Info;
-    }
-    SetIntegerCoercion(Info.Size);
-    return Info;
-  }
-
+  auto &TargetOpts = Invocation->getTargetOpts();
+  TargetOpts.Triple = TargetTriple.str();
   if (TargetTriple.isRISCV()) {
-    bool HasFloating = false;
-    for (const CAbiLeaf &Leaf : Leaves) {
-      CXType LeafType = clang_getCanonicalType(Leaf.Type);
-      HasFloating |=
-          LeafType.kind == CXType_Float || LeafType.kind == CXType_Double;
-    }
-    uint64_t RegisterBytes = TargetTriple.isArch64Bit() ? 16 : 8;
-    if (LeavesSupported && !Leaves.empty() && Leaves.size() <= 2 &&
-        HasFloating && Info.Size <= RegisterBytes) {
-      for (const CAbiLeaf &Leaf : Leaves) {
-        CAbiPart Part{convertCType(Leaf.Type), Leaf.Offset};
-        Info.ParamParts.push_back(Part);
-        Info.ReturnParts.push_back(Part);
-        Info.StorageSize =
-            std::max<uint64_t>(Info.StorageSize, Leaf.Offset + Leaf.Size);
-      }
-      AddStructReturn();
-      return Info;
-    }
-    if (Info.Size > RegisterBytes) {
-      SetMemoryAbi();
-      return Info;
-    }
-    if (!TargetTriple.isArch64Bit())
-      SetIntegerParts(Info.Size, 32);
-    else
-      SetIntegerCoercion(Info.Size);
-    return Info;
+    TargetOpts.ABI = TargetTriple.isArch64Bit() ? "lp64d" : "ilp32d";
+    TargetOpts.Features.push_back("+f");
+    TargetOpts.Features.push_back("+d");
   }
 
-  if (Info.Size > 16) {
-    SetMemoryAbi();
-    return Info;
+  auto &HeaderSearch = Invocation->getHeaderSearchOpts();
+  llvm::SmallString<256> ClangPath(PLLVM_CLANG_PATH);
+  llvm::SmallString<256> ClangBin(llvm::sys::path::parent_path(ClangPath));
+  llvm::SmallString<256> ClangPrefix(llvm::sys::path::parent_path(ClangBin));
+  llvm::SmallString<256> ResourceDir(ClangPrefix);
+  llvm::sys::path::append(ResourceDir, "lib", "clang",
+                          CLANG_VERSION_MAJOR_STRING, "include");
+  HeaderSearch.ResourceDir = ResourceDir.str();
+  HeaderSearch.AddPath(ResourceDir, clang::frontend::System, false, false);
+  if (!Options.SourceDirectory.empty())
+    HeaderSearch.AddPath(Options.SourceDirectory, clang::frontend::Quoted,
+                         false, false);
+  for (const std::string &Path : Options.IncludePaths)
+    HeaderSearch.AddPath(Path, clang::frontend::Angled, false, false);
+  for (const std::string &Path : Options.SystemIncludePaths)
+    HeaderSearch.AddPath(Path, clang::frontend::System, false, false);
+  HeaderSearch.AddPath("/usr/local/include", clang::frontend::System, false,
+                       false);
+  HeaderSearch.AddPath("/usr/include/x86_64-linux-gnu", clang::frontend::System,
+                       false, false);
+  HeaderSearch.AddPath("/usr/include", clang::frontend::System, false, false);
+
+  Invocation->getCodeGenOpts().setSmallIntABICompat(
+      clang::CodeGenOptions::SmallIntABICompatKind::Platform);
+  auto &PreprocessorOpts = Invocation->getPreprocessorOpts();
+  PreprocessorOpts.DetailedRecord = DetailedRecord;
+  for (const std::string &Define : Options.Defines)
+    PreprocessorOpts.addMacroDef(Define);
+  return Invocation;
+}
+
+std::unique_ptr<ParsedUnit>
+CImporter::Impl::parseTranslationUnit(llvm::StringRef Path,
+                                      llvm::StringRef DiagnosticPrefix,
+                                      bool DetailedRecord, bool ForExport) {
+  (void)ForExport;
+  auto Result = std::make_unique<ParsedUnit>();
+  auto DiagOpts = std::make_shared<clang::DiagnosticOptions>();
+  Result->Diagnostics = new clang::DiagnosticsEngine(
+      new clang::DiagnosticIDs(), *DiagOpts,
+      new ImportDiagnosticConsumer(Diagnostics, DiagnosticPrefix), true);
+  Result->PCHContainerOps = std::make_shared<clang::PCHContainerOperations>();
+  Result->Invocation = makeInvocation(Path, DetailedRecord);
+  auto Invocation = Result->Invocation;
+  auto FileMgr = llvm::IntrusiveRefCntPtr<clang::FileManager>(
+      new clang::FileManager(clang::FileSystemOptions()));
+  Result->Unit = clang::ASTUnit::LoadFromCompilerInvocation(
+      Invocation, Result->PCHContainerOps, DiagOpts, Result->Diagnostics,
+      FileMgr, /*OnlyLocalDecls=*/false, clang::CaptureDiagsKind::None);
+  if (!Result->Unit)
+    return nullptr;
+  initializeCodeGen(*Result);
+  return Result;
+}
+
+void CImporter::Impl::initializeCodeGen(ParsedUnit &Parsed) {
+  Parsed.Context = std::make_unique<llvm::LLVMContext>();
+  Parsed.CodeGen = clang::CreateLLVMCodeGen(
+      Parsed.Unit->getDiagnostics(), "pllvm-c-import",
+      Parsed.Unit->getFileManager().getVirtualFileSystemPtr(),
+      Parsed.Invocation->getHeaderSearchOpts(),
+      Parsed.Invocation->getPreprocessorOpts(),
+      Parsed.Invocation->getCodeGenOpts(), *Parsed.Context);
+  if (!Parsed.CodeGen)
+    return;
+  Parsed.CodeGen->Initialize(Parsed.Unit->getASTContext());
+  Parsed.CGM = &Parsed.CodeGen->CGM();
+}
+
+std::unique_ptr<ParsedUnit>
+CImporter::Impl::parseExportSource(llvm::StringRef Source,
+                                   llvm::StringRef DiagnosticPrefix) {
+  int Fd = -1;
+  llvm::SmallString<256> Path;
+  if (llvm::sys::fs::createTemporaryFile("pllvm-export", "c", Fd, Path))
+    return nullptr;
+  {
+    llvm::raw_fd_ostream Stream(Fd, true);
+    Stream << Source;
   }
-  SetIntegerCoercion(Info.Size);
-  return Info;
+  auto Result = parseTranslationUnit(Path, DiagnosticPrefix, false, true);
+  llvm::sys::fs::remove(Path);
+  return Result;
 }
 
 bool CImporter::Impl::isCAbiAggregate(semir::TypeId Type) const {
@@ -944,6 +675,924 @@ bool CImporter::Impl::isCAbiAggregate(semir::TypeId Type) const {
   return Kind == semir::TypeKind::Struct || Kind == semir::TypeKind::Array ||
          Kind == semir::TypeKind::Vector;
 }
+
+bool CImporter::Impl::collectLayouts(llvm::StringRef Source,
+                                     CImportLayouts &Layouts) {
+  std::unique_ptr<ParsedUnit> Unit =
+      parseExportSource(Source, "C API declaration error: ");
+  if (!Unit)
+    return false;
+  Parsed = Unit.get();
+  AST = &Unit->Unit->getASTContext();
+  for (clang::Decl *Decl : AST->getTranslationUnitDecl()->decls()) {
+    if (auto *Record = llvm::dyn_cast<clang::RecordDecl>(Decl)) {
+      std::string Name = Record->getNameAsString();
+      if (Name.empty())
+        continue;
+      CImportLayoutRecord Info;
+      Info.Name = Name;
+      Info.Union = Record->isUnion();
+      if (Record->isCompleteDefinition()) {
+        const clang::ASTRecordLayout &Layout = AST->getASTRecordLayout(Record);
+        Info.Size = Layout.getSize().getQuantity();
+        Info.Align = Layout.getAlignment().getQuantity();
+        for (clang::FieldDecl *Field : Record->fields()) {
+          CImportLayoutField Entry;
+          Entry.Name = Field->getNameAsString();
+          Entry.OffsetBits = Layout.getFieldOffset(Field->getFieldIndex());
+          if (Field->isBitField())
+            Entry.BitWidth = static_cast<int>(Field->getBitWidthValue());
+          Info.Fields.push_back(std::move(Entry));
+        }
+      }
+      Layouts.Records.push_back(std::move(Info));
+    } else if (auto *Enum = llvm::dyn_cast<clang::EnumDecl>(Decl)) {
+      std::string Name = Enum->getNameAsString();
+      if (Name.empty())
+        continue;
+      CImportLayoutEnum Info;
+      Info.Name = Name;
+      clang::QualType Type = Enum->getIntegerType();
+      if (!Type.isNull()) {
+        Info.Size = AST->getTypeSizeInChars(Type).getQuantity();
+        Info.Align = AST->getTypeAlignInChars(Type).getQuantity();
+      }
+      for (clang::EnumConstantDecl *Constant : Enum->enumerators()) {
+        CImportLayoutEnumMember Member;
+        Member.Name = Constant->getNameAsString();
+        Member.Value = Constant->getInitVal().getSExtValue();
+        Info.Members.push_back(std::move(Member));
+      }
+      Layouts.Enums.push_back(std::move(Info));
+    } else if (auto *Typedef = llvm::dyn_cast<clang::TypedefNameDecl>(Decl)) {
+      std::string Name = Typedef->getNameAsString();
+      if (Name.empty())
+        continue;
+      CImportLayoutTypedef Info;
+      Info.Name = Name;
+      clang::QualType Type = Typedef->getUnderlyingType();
+      Info.Size = AST->getTypeSizeInChars(Type).getQuantity();
+      Info.Align = AST->getTypeAlignInChars(Type).getQuantity();
+      Layouts.Typedefs.push_back(std::move(Info));
+    }
+  }
+  Parsed = nullptr;
+  AST = nullptr;
+  return true;
+}
+
+bool CImporter::Impl::classifyValue(const clang::CodeGen::ABIArgInfo &Info,
+                                    bool IsReturn, clang::QualType CType,
+                                    semir::TypeId Logical, CAbiInfo &Result) {
+  (void)CType;
+  Result = CAbiInfo();
+  Result.LogicalType = Logical;
+  if (Logical.isValid() &&
+      Module.Types.get(Logical).Kind != semir::TypeKind::Void) {
+    Result.Size = getTypeSize(Logical);
+    Result.Align = AST ? AST->getTypeAlignInChars(CType).getQuantity() : 1;
+  } else {
+    Result.Size = 0;
+    Result.Align = 1;
+  }
+  Result.StorageSize = Result.Size;
+  Result.Aggregate = Logical.isValid() && isCAbiAggregate(Logical);
+  if (Info.isIgnore()) {
+    Result.Ignored = true;
+    return true;
+  }
+  if (Info.isExtend()) {
+    Result.SignExt = Info.isSignExt();
+    Result.ZeroExt = Info.isZeroExt();
+    Result.InReg = Info.getInReg();
+    if (!IsReturn && CType->isBooleanType() && TargetTriple.isX86() &&
+        TargetTriple.isArch64Bit() && !TargetTriple.isOSWindows()) {
+      Result.SignExt = false;
+      Result.ZeroExt = false;
+    }
+    return true;
+  }
+  if (Info.isIndirect() || Info.isIndirectAliased()) {
+    Result.InReg = Info.getInReg();
+    Result.Indirect = true;
+    Result.SRet = IsReturn;
+    Result.ByVal = Info.isIndirect();
+    Result.Align = Info.getIndirectAlign().getQuantity();
+    Result.StorageSize = std::max(Result.StorageSize, Result.Size);
+    return true;
+  }
+  if (Info.isInAlloca())
+    return false;
+  if (Info.isExpand()) {
+    auto *Record = CType->getAs<clang::RecordType>();
+    if (!Record)
+      return false;
+    const clang::ASTRecordLayout &Layout =
+        AST->getASTRecordLayout(Record->getDecl()->getDefinition());
+    llvm::SmallVectorImpl<CAbiPart> &Parts =
+        IsReturn ? Result.ReturnParts : Result.ParamParts;
+    for (clang::FieldDecl *Field : Record->getDecl()->fields()) {
+      Parts.push_back(
+          CAbiPart{convertCType(Field->getType()),
+                   static_cast<uint64_t>(
+                       Layout.getFieldOffset(Field->getFieldIndex()) / 8)});
+    }
+    Result.AbiReturn = Logical;
+    return true;
+  }
+  if (Info.isDirect() || Info.isTargetSpecific() || Info.isCoerceAndExpand()) {
+    if (Info.isDirect() || Info.isTargetSpecific())
+      Result.InReg = Info.getInReg();
+    llvm::Type *Coerced = Info.getCoerceToType();
+    if (!Coerced) {
+      if (Result.Aggregate) {
+        llvm::SmallVectorImpl<CAbiPart> &Parts =
+            IsReturn ? Result.ReturnParts : Result.ParamParts;
+        Parts.push_back(CAbiPart{Logical, 0});
+        Result.AbiReturn = Logical;
+        if (IsReturn)
+          Result.ParamParts = Result.ReturnParts;
+      }
+      return true;
+    }
+    if (TargetTriple.isAArch64() && Result.Aggregate) {
+      unsigned Members = 0;
+      if (isHFA(Logical, Members) && Members <= 4)
+        Result.AlignStack = true;
+    }
+    bool OK = fillCoercedParts(Coerced, Logical, Result, IsReturn);
+    if (OK && IsReturn)
+      Result.ParamParts = Result.ReturnParts;
+    return OK;
+  }
+  return false;
+}
+
+bool CImporter::Impl::isHFA(semir::TypeId Type, unsigned &Members) const {
+  const semir::Type &Record = Module.Types.get(Type);
+  if (Record.Kind == semir::TypeKind::Float) {
+    Members = 1;
+    return true;
+  }
+  if (Record.Kind == semir::TypeKind::Array) {
+    unsigned ElementMembers = 0;
+    if (!isHFA(semir::TypeId(Record.Data0), ElementMembers))
+      return false;
+    Members = static_cast<unsigned>(Record.Data1) * ElementMembers;
+    return Members <= 4;
+  }
+  if (Record.Kind != semir::TypeKind::Struct)
+    return false;
+  unsigned Count = 0;
+  for (semir::TypeId Field :
+       Module.Types.getTypeList(Record.Data0, Record.Data1)) {
+    unsigned FieldMembers = 0;
+    if (!isHFA(Field, FieldMembers))
+      return false;
+    Count += FieldMembers;
+  }
+  Members = Count;
+  return Count <= 4;
+}
+
+bool CImporter::Impl::sameShape(semir::TypeId A, semir::TypeId B) const {
+  if (A == B)
+    return true;
+  const semir::Type &TA = Module.Types.get(A);
+  const semir::Type &TB = Module.Types.get(B);
+  if (TA.Kind != TB.Kind)
+    return false;
+  if (TA.Kind == semir::TypeKind::Struct) {
+    if (TA.Data1 != TB.Data1)
+      return false;
+    auto FieldsA = Module.Types.getTypeList(TA.Data0, TA.Data1);
+    auto FieldsB = Module.Types.getTypeList(TB.Data0, TB.Data1);
+    for (size_t I = 0; I != FieldsA.size(); ++I)
+      if (!sameShape(FieldsA[I], FieldsB[I]))
+        return false;
+    return true;
+  }
+  if (TA.Kind == semir::TypeKind::Array)
+    return TA.Data1 == TB.Data1 &&
+           sameShape(semir::TypeId(TA.Data0), semir::TypeId(TB.Data0));
+  if (TA.Kind == semir::TypeKind::Vector)
+    return TA.Data1 == TB.Data1 &&
+           sameShape(semir::TypeId(TA.Data0), semir::TypeId(TB.Data0));
+  if (TA.Kind == semir::TypeKind::Pointer)
+    return true;
+  return true;
+}
+
+bool CImporter::Impl::fillCoercedParts(llvm::Type *Coerced,
+                                       semir::TypeId Logical, CAbiInfo &Result,
+                                       bool IsReturn) {
+  (void)Logical;
+  semir::TypeId CoercedType = convertLLVMType(Coerced);
+  if (!CoercedType.isValid())
+    return false;
+  if (IsReturn)
+    Result.AbiReturn = CoercedType;
+  llvm::SmallVectorImpl<CAbiPart> &Parts =
+      IsReturn ? Result.ReturnParts : Result.ParamParts;
+  llvm::DataLayout DataLayout(AST->getTargetInfo().getDataLayoutString());
+  if (auto *Struct = llvm::dyn_cast<llvm::StructType>(Coerced)) {
+    unsigned HFAMembers = 0;
+    if (TargetTriple.isRISCV() &&
+        Module.Types.get(Logical).Kind == semir::TypeKind::Struct &&
+        isHFA(Logical, HFAMembers)) {
+      llvm::ArrayRef<semir::TypeId> Fields = Module.Types.getTypeList(
+          Module.Types.get(Logical).Data0, Module.Types.get(Logical).Data1);
+      if (Fields.size() == 1) {
+        if (IsReturn)
+          Result.AbiReturn = Fields.front();
+        Parts.push_back(CAbiPart{Fields.front(), 0});
+        return true;
+      }
+      if (IsReturn)
+        Result.AbiReturn = CoercedType;
+      const llvm::StructLayout *Layout = DataLayout.getStructLayout(Struct);
+      for (unsigned I = 0; I != Fields.size() && I != Struct->getNumElements();
+           ++I)
+        Parts.push_back(CAbiPart{Fields[I], Layout->getElementOffset(I)});
+      return true;
+    }
+    if (!TargetTriple.isRISCV() && sameShape(Logical, CoercedType)) {
+      if (IsReturn)
+        Result.AbiReturn = Logical;
+      Parts.push_back(CAbiPart{Logical, 0});
+      return true;
+    }
+    const llvm::StructLayout *Layout = DataLayout.getStructLayout(Struct);
+    for (unsigned I = 0; I != Struct->getNumElements(); ++I) {
+      semir::TypeId Element = convertLLVMType(Struct->getElementType(I));
+      if (!Element.isValid())
+        return false;
+      Parts.push_back(CAbiPart{Element, Layout->getElementOffset(I)});
+    }
+  } else {
+    Parts.push_back(CAbiPart{CoercedType, 0});
+  }
+  Result.StorageSize = std::max(Result.StorageSize, getTypeSize(CoercedType));
+  if (IsReturn)
+    Result.ParamParts = Result.ReturnParts;
+  return true;
+}
+
+bool CImporter::Impl::classifyFunctionAbi(
+    clang::FunctionDecl *Function, semir::TypeId LogicalReturn,
+    llvm::ArrayRef<semir::TypeId> LogicalParams, CAbiInfo &ReturnAbi,
+    llvm::SmallVectorImpl<CAbiInfo> &ParameterAbi) {
+  if (!Parsed || !Parsed->CGM || !AST)
+    return false;
+  auto *Proto = Function->getType()->getAs<clang::FunctionProtoType>();
+  if (!Proto)
+    return false;
+  clang::CanQual<clang::FunctionProtoType> FunctionType =
+      AST->getCanonicalType(Function->getType())
+          .getAs<clang::FunctionProtoType>();
+  const clang::CodeGen::CGFunctionInfo &FI =
+      clang::CodeGen::arrangeFreeFunctionType(*Parsed->CGM, FunctionType);
+  ReturnAbi = CAbiInfo();
+  ReturnAbi.LogicalType = LogicalReturn;
+  if (!classifyValue(FI.getReturnInfo(), true, Proto->getReturnType(),
+                     LogicalReturn, ReturnAbi))
+    return false;
+  ParameterAbi.clear();
+  ParameterAbi.resize(LogicalParams.size());
+  for (unsigned I = 0; I != FI.arg_size() && I != LogicalParams.size(); ++I) {
+    clang::QualType CType = Proto->getParamType(I);
+    if (!classifyValue(FI.arguments()[I].info, false, CType, LogicalParams[I],
+                       ParameterAbi[I]))
+      return false;
+  }
+  return ParameterAbi.size() == FI.arg_size();
+}
+
+} // namespace pllvm::codegen
+
+namespace pllvm::codegen {
+
+void CImporter::Impl::importCRecord(clang::RecordDecl *Decl,
+                                    llvm::StringRef NameSpace) {
+  if (Decl->getName().empty())
+    return;
+  CRecordNamespace = NameSpace.str();
+  semir::TypeId Type = getRecordType(Decl);
+  if (Decl->isCompleteDefinition())
+    fillRecordType(Decl, Type);
+  else
+    Module.Types.setStructOpaque(Type, true);
+}
+
+void CImporter::Impl::importCEnum(clang::EnumDecl *Decl,
+                                  llvm::StringRef NameSpace) {
+  CRecordNamespace = NameSpace.str();
+  semir::TypeId Type = getEnumType(Decl);
+  unsigned Bits = Module.Types.get(Type).Kind == semir::TypeKind::Integer
+                      ? Module.Types.get(Type).Data0
+                      : 32;
+  for (clang::EnumConstantDecl *Constant : Decl->enumerators()) {
+    std::string Name = Constant->getNameAsString();
+    if (Name.empty())
+      continue;
+    llvm::APInt Value = Constant->getInitVal();
+    semir::ConstantId Id =
+        Module.Constants.addInteger(Type, Value.sextOrTrunc(Bits));
+    Hooks.addConstant(NameSpace.str() + "." + Name, Type, Id);
+  }
+}
+
+void CImporter::Impl::importCTypedef(clang::TypedefNameDecl *Decl,
+                                     llvm::StringRef NameSpace) {
+  std::string Name = Decl->getNameAsString();
+  if (Name.empty())
+    return;
+  CRecordNamespace = NameSpace.str();
+  semir::TypeId Type = convertCType(Decl->getUnderlyingType());
+  Hooks.addNamedType(NameSpace.str() + "." + Name, Type);
+}
+
+void CImporter::Impl::importCVar(clang::VarDecl *Decl,
+                                 llvm::StringRef NameSpace) {
+  if (!Decl->hasGlobalStorage())
+    return;
+  if (Decl->getFormalLinkage() == clang::Linkage::Internal ||
+      Decl->getFormalLinkage() == clang::Linkage::None)
+    return;
+  std::string Name = Decl->getNameAsString();
+  if (Name.empty())
+    return;
+  std::string Qualified =
+      NameSpace.empty() ? Name : (NameSpace + "." + Name).str();
+  if (Hooks.hasGlobal(Qualified))
+    return;
+  CRecordNamespace = NameSpace.str();
+  semir::Global Global;
+  Global.Name = Module.Names.add(Name);
+  Global.Type = convertCType(Decl->getType());
+  Global.Link = semir::Linkage::External;
+  Global.IsDeclaration = true;
+  Global.IsConstant = Decl->getType().isConstQualified();
+  semir::GlobalId Id(static_cast<uint32_t>(Module.Globals.size()));
+  Module.Globals.push_back(Global);
+  Hooks.addGlobal(Qualified, Id);
+}
+
+void CImporter::Impl::importCMacro(clang::MacroInfo *Info, llvm::StringRef Name,
+                                   llvm::StringRef NameSpace) {
+  std::string Qualified =
+      NameSpace.empty() ? Name.str() : (NameSpace + "." + Name).str();
+  if (Info->isFunctionLike()) {
+    SkippedMacros.insert(Qualified);
+    return;
+  }
+  if (Hooks.hasConstant(Qualified))
+    return;
+  llvm::SmallVector<std::string, 8> Spellings;
+  clang::SourceManager &SourceManager = Parsed->Unit->getSourceManager();
+  const clang::LangOptions &LangOpts = Parsed->Unit->getLangOpts();
+  for (const clang::Token &Token : Info->tokens())
+    Spellings.push_back(
+        clang::Lexer::getSpelling(Token, SourceManager, LangOpts));
+  if (Spellings.empty()) {
+    SkippedMacros.insert(Qualified);
+    if (!Name.starts_with("__"))
+      Diagnostics.report(DiagnosticID::warn_c_macro_skipped, SourceLocation(),
+                         {Qualified});
+    return;
+  }
+
+  if (Spellings.size() == 1 &&
+      llvm::StringRef(Spellings[0]).starts_with("\"")) {
+    std::string Bytes = decodeCStringLiteral(Spellings[0]);
+    Bytes.push_back('\0');
+    semir::TypeId Byte = Module.Types.addInteger(8);
+    semir::TypeId Type = Module.Types.addArray(Byte, Bytes.size());
+    semir::ConstantId Value = Module.Constants.addString(Type, Bytes);
+    Hooks.addConstant(Qualified, Type, Value);
+    return;
+  }
+
+  size_t Position = 0;
+  std::function<std::optional<int64_t>()> ParseExpression;
+  std::function<std::optional<int64_t>()> ParsePrimary;
+  std::function<std::optional<int64_t>()> ParseUnary;
+  ParsePrimary = [&]() -> std::optional<int64_t> {
+    if (Position >= Spellings.size())
+      return std::nullopt;
+    const std::string &Text = Spellings[Position];
+    if (Text == "(") {
+      ++Position;
+      auto Value = ParseExpression();
+      if (!Value || Position >= Spellings.size() || Spellings[Position] != ")")
+        return std::nullopt;
+      ++Position;
+      return Value;
+    }
+    if (llvm::StringRef(Text).starts_with("'") &&
+        llvm::StringRef(Text).ends_with("'")) {
+      ++Position;
+      std::string Decoded = decodeCStringLiteral(Text);
+      if (Decoded.empty())
+        return std::nullopt;
+      return static_cast<int64_t>(static_cast<unsigned char>(Decoded.front()));
+    }
+    bool IdentifierStart = (Text[0] >= 'a' && Text[0] <= 'z') ||
+                           (Text[0] >= 'A' && Text[0] <= 'Z') || Text[0] == '_';
+    if (IdentifierStart) {
+      auto It = CMacroIntegers.find(Text);
+      if (It == CMacroIntegers.end())
+        return std::nullopt;
+      ++Position;
+      return It->second;
+    }
+    std::string Number = Text;
+    while (!Number.empty() && (Number.back() == 'u' || Number.back() == 'U' ||
+                               Number.back() == 'l' || Number.back() == 'L'))
+      Number.pop_back();
+    uint64_t Value = 0;
+    if (Number.empty() || llvm::StringRef(Number).getAsInteger(0, Value))
+      return std::nullopt;
+    ++Position;
+    return static_cast<int64_t>(Value);
+  };
+  ParseUnary = [&]() -> std::optional<int64_t> {
+    if (Position < Spellings.size()) {
+      const std::string &Text = Spellings[Position];
+      if (Text == "-" || Text == "+" || Text == "~" || Text == "!") {
+        ++Position;
+        auto Value = ParseUnary();
+        if (!Value)
+          return std::nullopt;
+        if (Text == "-")
+          return -*Value;
+        if (Text == "+")
+          return *Value;
+        if (Text == "~")
+          return ~*Value;
+        return *Value == 0 ? 1 : 0;
+      }
+    }
+    return ParsePrimary();
+  };
+  std::function<std::optional<int64_t>(int)> Binary;
+  Binary = [&](int MinPrecedence) -> std::optional<int64_t> {
+    auto Lhs = ParseUnary();
+    if (!Lhs)
+      return std::nullopt;
+    while (Position < Spellings.size()) {
+      const std::string &Op = Spellings[Position];
+      int Precedence = 0;
+      if (Op == "*" || Op == "/" || Op == "%")
+        Precedence = 5;
+      else if (Op == "+" || Op == "-")
+        Precedence = 4;
+      else if (Op == "<<" || Op == ">>")
+        Precedence = 3;
+      else if (Op == "&")
+        Precedence = 2;
+      else if (Op == "^")
+        Precedence = 1;
+      else if (Op == "|")
+        Precedence = 0;
+      else
+        break;
+      if (Precedence < MinPrecedence)
+        break;
+      ++Position;
+      auto Rhs = Binary(Precedence + 1);
+      if (!Rhs)
+        return std::nullopt;
+      if (Op == "*")
+        *Lhs *= *Rhs;
+      else if (Op == "/") {
+        if (*Rhs == 0)
+          return std::nullopt;
+        *Lhs /= *Rhs;
+      } else if (Op == "%") {
+        if (*Rhs == 0)
+          return std::nullopt;
+        *Lhs %= *Rhs;
+      } else if (Op == "+")
+        *Lhs += *Rhs;
+      else if (Op == "-")
+        *Lhs -= *Rhs;
+      else if (Op == "<<")
+        *Lhs <<= *Rhs;
+      else if (Op == ">>")
+        *Lhs >>= *Rhs;
+      else if (Op == "&")
+        *Lhs &= *Rhs;
+      else if (Op == "^")
+        *Lhs ^= *Rhs;
+      else if (Op == "|")
+        *Lhs |= *Rhs;
+    }
+    return Lhs;
+  };
+  ParseExpression = [&]() -> std::optional<int64_t> { return Binary(0); };
+  auto Value = ParseExpression();
+  if (!Value || Position != Spellings.size()) {
+    SkippedMacros.insert(Qualified);
+    if (!Name.starts_with("__"))
+      Diagnostics.report(DiagnosticID::warn_c_macro_skipped, SourceLocation(),
+                         {Qualified});
+    return;
+  }
+  CMacroIntegers[Name] = *Value;
+  semir::TypeId Type = Module.Types.addInteger(
+      *Value >= -2147483648LL && *Value <= 2147483647LL ? 32 : 64);
+  semir::ConstantId Id = Module.Constants.addInteger(
+      Type, llvm::APInt(Module.Types.get(Type).Data0,
+                        static_cast<uint64_t>(*Value), true));
+  Hooks.addConstant(Qualified, Type, Id);
+}
+
+void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
+                                      llvm::StringRef NameSpace) {
+  if (Decl->getFormalLinkage() == clang::Linkage::Internal ||
+      Decl->getFormalLinkage() == clang::Linkage::None)
+    return;
+  std::string FunctionName = Decl->getNameAsString();
+  if (FunctionName.empty())
+    return;
+  std::string QualifiedName =
+      NameSpace.empty() ? FunctionName : (NameSpace + "." + FunctionName).str();
+  if (Hooks.hasFunction(QualifiedName))
+    return;
+
+  CRecordNamespace = NameSpace.str();
+  semir::TypeId LogicalReturn = convertCType(Decl->getReturnType());
+  llvm::SmallVector<semir::TypeId, 0> LogicalParams;
+  for (clang::ParmVarDecl *Param : Decl->parameters())
+    LogicalParams.push_back(convertCType(Param->getType()));
+  bool VarArg = Decl->isVariadic();
+
+  CAbiInfo ReturnAbi;
+  llvm::SmallVector<CAbiInfo, 0> ParameterAbi;
+  bool Supported = classifyFunctionAbi(Decl, LogicalReturn, LogicalParams,
+                                       ReturnAbi, ParameterAbi);
+  if (!Supported) {
+    warnFallback(FunctionName,
+                 "aggregate classification is unavailable; importing the "
+                 "logical signature");
+    semir::TypeId LogicalType =
+        Module.Types.addFunction(LogicalReturn, LogicalParams, VarArg);
+    semir::Function Logical;
+    Logical.Name = Module.Names.add(FunctionName);
+    Logical.Type = LogicalType;
+    Logical.IsDeclaration = true;
+    Logical.IsExternal = true;
+    semir::FunctionId LogicalId(static_cast<uint32_t>(Module.Functions.size()));
+    Module.Functions.push_back(Logical);
+    semir::Function &Stored = Module.Functions[LogicalId.getRawEncoding()];
+    Stored.ParamAttributes.resize(LogicalParams.size());
+    Hooks.applyFunctionDefaults(Stored);
+    if (!NameSpace.empty())
+      Hooks.addFunction(QualifiedName, LogicalId);
+    else if (!Hooks.hasFunction(FunctionName))
+      Hooks.addFunction(FunctionName, LogicalId);
+    return;
+  }
+
+  bool Aggregate = ReturnAbi.Aggregate || ReturnAbi.SRet || ReturnAbi.Ignored;
+  for (const CAbiInfo &Info : ParameterAbi)
+    Aggregate |= Info.Aggregate || Info.Indirect || Info.Ignored;
+
+  llvm::SmallVector<semir::TypeId, 0> AbiParams;
+  if (ReturnAbi.SRet)
+    AbiParams.push_back(Module.Types.addPointer(0));
+  for (const CAbiInfo &Info : ParameterAbi) {
+    if (Info.Ignored)
+      continue;
+    if (Info.Indirect) {
+      AbiParams.push_back(Module.Types.addPointer(0));
+    } else if (Info.Aggregate) {
+      for (const CAbiPart &Part : Info.ParamParts)
+        AbiParams.push_back(Part.Type);
+    } else {
+      AbiParams.push_back(Info.LogicalType);
+    }
+  }
+  semir::TypeId AbiReturn =
+      ReturnAbi.SRet || ReturnAbi.Ignored
+          ? Module.VoidType
+          : (ReturnAbi.Aggregate ? ReturnAbi.AbiReturn : ReturnAbi.LogicalType);
+  semir::TypeId RealType =
+      Module.Types.addFunction(AbiReturn, AbiParams, VarArg);
+  semir::Function Real;
+  Real.Name = Module.Names.add(FunctionName);
+  Real.Type = RealType;
+  Real.IsDeclaration = true;
+  Real.IsExternal = true;
+  semir::FunctionId RealId(static_cast<uint32_t>(Module.Functions.size()));
+  Module.Functions.push_back(Real);
+  semir::Function &StoredReal = Module.Functions[RealId.getRawEncoding()];
+  addABIAttributes(StoredReal, ReturnAbi, ParameterAbi);
+  Hooks.applyFunctionDefaults(StoredReal);
+
+  semir::FunctionId Exposed = RealId;
+  if (Aggregate) {
+    Exposed = createCAbiWrapper(RealId, RealType, LogicalParams, ParameterAbi,
+                                ReturnAbi, FunctionName);
+  } else if (!Hooks.hasFunction(FunctionName)) {
+    Hooks.addFunction(FunctionName, RealId);
+  }
+  if (!NameSpace.empty())
+    Hooks.addFunction(QualifiedName, Exposed);
+}
+
+void CImporter::Impl::importCDeclarations(llvm::StringRef NameSpace,
+                                          llvm::StringRef HeaderPath) {
+  (void)HeaderPath;
+  clang::TranslationUnitDecl *TranslationUnit =
+      Parsed->Unit->getASTContext().getTranslationUnitDecl();
+  for (clang::Decl *Decl : TranslationUnit->decls()) {
+    if (auto *Record = llvm::dyn_cast<clang::RecordDecl>(Decl))
+      importCRecord(Record, NameSpace);
+    else if (auto *Enum = llvm::dyn_cast<clang::EnumDecl>(Decl))
+      importCEnum(Enum, NameSpace);
+    else if (auto *Typedef = llvm::dyn_cast<clang::TypedefNameDecl>(Decl))
+      importCTypedef(Typedef, NameSpace);
+  }
+  for (clang::Decl *Decl : TranslationUnit->decls()) {
+    if (auto *Var = llvm::dyn_cast<clang::VarDecl>(Decl))
+      importCVar(Var, NameSpace);
+    else if (auto *Function = llvm::dyn_cast<clang::FunctionDecl>(Decl))
+      importCFunction(Function, NameSpace);
+  }
+
+  clang::Preprocessor &Preprocessor = Parsed->Unit->getPreprocessor();
+  if (clang::PreprocessingRecord *Record =
+          Preprocessor.getPreprocessingRecord()) {
+    for (clang::PreprocessedEntity *Entity : *Record) {
+      auto *Macro = llvm::dyn_cast<clang::MacroDefinitionRecord>(Entity);
+      if (!Macro)
+        continue;
+      const clang::IdentifierInfo *Name = Macro->getName();
+      if (!Name)
+        continue;
+      if (clang::MacroInfo *Info = Preprocessor.getMacroInfo(Name))
+        importCMacro(Info, Name->getName(), NameSpace);
+    }
+  }
+}
+
+} // namespace pllvm::codegen
+
+namespace pllvm::codegen {
+
+llvm::SmallVector<std::pair<std::string, uint64_t>, 16>
+CImporter::Impl::collectDependencies(ParsedUnit &Parsed) {
+  llvm::SmallVector<std::pair<std::string, uint64_t>, 16> Dependencies;
+  clang::SourceManager &SourceManager = Parsed.Unit->getSourceManager();
+  for (auto It = SourceManager.fileinfo_begin();
+       It != SourceManager.fileinfo_end(); ++It) {
+    std::string Path = It->first.getName().str();
+    if (auto Buffer = llvm::MemoryBuffer::getFile(Path))
+      Dependencies.push_back(
+          {Path, hashHeaderContents((*Buffer)->getBuffer())});
+  }
+  llvm::sort(Dependencies,
+             [](const auto &A, const auto &B) { return A.first < B.first; });
+  Dependencies.erase(llvm::unique(Dependencies,
+                                  [](const auto &A, const auto &B) {
+                                    return A.first == B.first;
+                                  }),
+                     Dependencies.end());
+  return Dependencies;
+}
+
+bool CImporter::Impl::dependenciesMatch(llvm::StringRef DependencyPath) {
+  auto Buffer = llvm::MemoryBuffer::getFile(DependencyPath);
+  if (!Buffer)
+    return false;
+  llvm::SmallVector<llvm::StringRef, 32> Lines;
+  (*Buffer)->getBuffer().split(Lines, '\n');
+  if (Lines.empty() || Lines.front() != "pllvm.importC.deps.v1")
+    return false;
+  for (llvm::StringRef Line : llvm::ArrayRef(Lines).drop_front()) {
+    Line = Line.rtrim();
+    if (Line.empty())
+      continue;
+    auto Separator = Line.find('\t');
+    if (Separator == llvm::StringRef::npos)
+      return false;
+    uint64_t Expected = 0;
+    if (Line.take_front(Separator).getAsInteger(16, Expected))
+      return false;
+    auto File = llvm::MemoryBuffer::getFile(Line.drop_front(Separator + 1));
+    if (!File || hashHeaderContents((*File)->getBuffer()) != Expected)
+      return false;
+  }
+  return true;
+}
+
+void CImporter::Impl::writeDependencyFile(ParsedUnit &Parsed,
+                                          llvm::StringRef DependencyPath) {
+  std::error_code Error;
+  llvm::raw_fd_ostream Stream(DependencyPath, Error);
+  if (Error)
+    return;
+  Stream << "pllvm.importC.deps.v1\n";
+  for (const auto &Dependency : collectDependencies(Parsed))
+    Stream << llvm::utohexstr(Dependency.second) << '\t' << Dependency.first
+           << '\n';
+}
+
+bool CImporter::Impl::saveCachedUnit(ParsedUnit &Parsed,
+                                     llvm::StringRef CachePath) {
+  return !Parsed.Unit->Save(CachePath);
+}
+
+bool CImporter::Impl::loadCachedUnit(ParsedUnit &Parsed,
+                                     llvm::StringRef CachePath,
+                                     clang::CompilerInvocation &Invocation) {
+  Parsed.PCHContainerOps = std::make_shared<clang::PCHContainerOperations>();
+  auto *Reader = Parsed.PCHContainerOps->getReaderOrNull("raw");
+  if (!Reader)
+    return false;
+  auto DiagOpts = std::make_shared<clang::DiagnosticOptions>();
+  Parsed.Diagnostics = new clang::DiagnosticsEngine(
+      new clang::DiagnosticIDs(), *DiagOpts,
+      new ImportDiagnosticConsumer(Diagnostics, "C header: "), true);
+  Parsed.Invocation = std::make_shared<clang::CompilerInvocation>(Invocation);
+  Parsed.Unit = clang::ASTUnit::LoadFromASTFile(
+      CachePath, *Reader, clang::ASTUnit::LoadEverything,
+      llvm::vfs::getRealFileSystem(), DiagOpts, Parsed.Diagnostics,
+      clang::FileSystemOptions(), Invocation.getHeaderSearchOpts(),
+      &Invocation.getLangOpts(), /*OnlyLocalDecls=*/false,
+      clang::CaptureDiagsKind::None);
+  if (!Parsed.Unit)
+    return false;
+  initializeCodeGen(Parsed);
+  return true;
+}
+
+void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
+                                     llvm::StringRef NameSpace) {
+  if (Headers.empty())
+    return;
+  auto ResolveHeader = [&](llvm::StringRef Header) {
+    llvm::SmallString<256> HeaderPath(Header);
+    if (llvm::sys::path::is_absolute(HeaderPath))
+      return llvm::SmallString<256>(HeaderPath);
+    llvm::SmallVector<llvm::StringRef, 16> Directories;
+    Directories.push_back(Options.SourceDirectory);
+    for (const std::string &Path : Options.IncludePaths)
+      Directories.push_back(Path);
+    for (const std::string &Path : Options.SystemIncludePaths)
+      Directories.push_back(Path);
+    Directories.push_back("/usr/local/include");
+    Directories.push_back("/usr/include/x86_64-linux-gnu");
+    Directories.push_back("/usr/include");
+    for (llvm::StringRef Directory : Directories) {
+      if (Directory.empty())
+        continue;
+      llvm::SmallString<256> Candidate(Directory);
+      llvm::sys::path::append(Candidate, Header);
+      if (llvm::sys::fs::exists(Candidate))
+        return llvm::SmallString<256>(Candidate);
+    }
+    return llvm::SmallString<256>(Header);
+  };
+  llvm::SmallVector<llvm::SmallString<256>, 0> Resolved;
+  for (const std::string &Header : Headers)
+    Resolved.push_back(ResolveHeader(Header));
+  llvm::SmallString<256> HeaderPath = Resolved.front();
+  std::string HeaderText = Headers.front();
+  for (size_t I = 1; I != Headers.size(); ++I)
+    HeaderText += ", " + Headers[I];
+
+  llvm::SmallVector<std::string, 8> ArgumentStorage;
+  ArgumentStorage.push_back("-x");
+  ArgumentStorage.push_back("c-header");
+  std::string TargetTriple = Options.TargetTriple;
+  if (TargetTriple.empty())
+    TargetTriple = llvm::sys::getDefaultTargetTriple();
+  ArgumentStorage.push_back("-target");
+  ArgumentStorage.push_back(TargetTriple);
+  for (const std::string &Path : Options.IncludePaths)
+    ArgumentStorage.push_back("-I" + Path);
+  for (const std::string &Path : Options.SystemIncludePaths)
+    ArgumentStorage.push_back("-isystem" + Path);
+  ArgumentStorage.push_back("-isystem/usr/local/include");
+  ArgumentStorage.push_back("-isystem/usr/include/x86_64-linux-gnu");
+  ArgumentStorage.push_back("-isystem/usr/include");
+  for (const std::string &Define : Options.Defines)
+    ArgumentStorage.push_back("-D" + Define);
+  if (!Options.Standard.empty())
+    ArgumentStorage.push_back("-std=" + Options.Standard);
+
+  uint64_t CacheKey = 1469598103934665603ull;
+  auto Mix = [&](llvm::StringRef Value) {
+    CacheKey ^= Value.size();
+    CacheKey *= 1099511628211ull;
+    for (char C : Value) {
+      CacheKey ^= static_cast<unsigned char>(C);
+      CacheKey *= 1099511628211ull;
+    }
+  };
+  Mix("pllvm.importC.v3");
+  Mix(pllvm::version());
+  Mix(clang::getClangFullVersion());
+  Mix(std::to_string(Resolved.size()));
+  for (const llvm::SmallString<256> &Path : Resolved) {
+    Mix(Path);
+    if (auto HeaderBuffer = llvm::MemoryBuffer::getFile(Path))
+      Mix((*HeaderBuffer)->getBuffer());
+  }
+  for (const std::string &Argument : ArgumentStorage)
+    Mix(Argument);
+
+  llvm::SmallString<256> CachePath;
+  llvm::SmallString<256> UmbrellaPath;
+  bool RemoveUmbrella = false;
+  std::string UmbrellaSource;
+  llvm::SmallString<256> ParsePath = HeaderPath;
+  if (Resolved.size() > 1) {
+    for (const llvm::SmallString<256> &Path : Resolved) {
+      UmbrellaSource += "#include \"";
+      llvm::SmallString<256> Slashed(Path);
+      llvm::sys::path::native(Slashed, llvm::sys::path::Style::posix);
+      UmbrellaSource += Slashed.str().str();
+      UmbrellaSource += "\"\n";
+    }
+  }
+  if (!Options.CacheDir.empty()) {
+    CachePath = Options.CacheDir;
+    llvm::sys::path::append(CachePath, "importC");
+    llvm::sys::fs::create_directories(CachePath);
+    llvm::sys::path::append(CachePath, llvm::utohexstr(CacheKey) + ".pch");
+    if (!UmbrellaSource.empty()) {
+      UmbrellaPath = CachePath;
+      llvm::sys::path::replace_extension(UmbrellaPath, ".h");
+      std::error_code Ec;
+      llvm::raw_fd_ostream Stream(UmbrellaPath, Ec, llvm::sys::fs::OF_None);
+      if (!Ec)
+        Stream << UmbrellaSource;
+      ParsePath = UmbrellaPath;
+    }
+  } else if (!UmbrellaSource.empty()) {
+    int Fd = -1;
+    if (!llvm::sys::fs::createTemporaryFile("pllvm-importc", "h", Fd,
+                                            UmbrellaPath)) {
+      llvm::raw_fd_ostream Stream(Fd, true);
+      Stream << UmbrellaSource;
+      RemoveUmbrella = true;
+      ParsePath = UmbrellaPath;
+    }
+  }
+
+  llvm::SmallString<256> DependencyPath(CachePath);
+  DependencyPath += ".deps";
+
+  bool CacheHit = false;
+  std::unique_ptr<ParsedUnit> ParsedUnit;
+  if (!CachePath.empty() && llvm::sys::fs::exists(CachePath) &&
+      llvm::sys::fs::exists(DependencyPath) &&
+      dependenciesMatch(DependencyPath)) {
+    ParsedUnit = std::make_unique<struct ParsedUnit>();
+    auto Invocation = makeInvocation(ParsePath, true);
+    if (loadCachedUnit(*ParsedUnit, CachePath, *Invocation)) {
+      CacheHit = true;
+      if (Options.Verbose)
+        llvm::errs() << "pllvm: importC cache hit for '" << HeaderText << "'\n";
+    } else {
+      ParsedUnit.reset();
+    }
+  }
+  if (!ParsedUnit) {
+    ParsedUnit = parseTranslationUnit(ParsePath, "C header: ", true, false);
+    if (Options.Verbose && !CachePath.empty())
+      llvm::errs() << "pllvm: importC cache miss for '" << HeaderText << "'\n";
+  }
+  if (!ParsedUnit) {
+    Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
+                       {"cannot parse C header '" + HeaderText + "'"});
+    if (RemoveUmbrella)
+      llvm::sys::fs::remove(UmbrellaPath);
+    return;
+  }
+
+  Parsed = ParsedUnit.get();
+  AST = &ParsedUnit->Unit->getASTContext();
+  importCDeclarations(NameSpace, HeaderText);
+  CRecordNamespace.clear();
+  Parsed = nullptr;
+  AST = nullptr;
+
+  if (!CacheHit && !CachePath.empty())
+    saveCachedUnit(*ParsedUnit, CachePath);
+  if (!CacheHit && !CachePath.empty())
+    writeDependencyFile(*ParsedUnit, DependencyPath);
+  if (RemoveUmbrella)
+    llvm::sys::fs::remove(UmbrellaPath);
+}
+
+} // namespace pllvm::codegen
+
+namespace pllvm::codegen {
 
 bool CImporter::Impl::buildCAbiSource(semir::TypeId ReturnType,
                                       llvm::ArrayRef<semir::TypeId> Params,
@@ -1079,215 +1728,6 @@ bool CImporter::Impl::buildCAbiSource(semir::TypeId ReturnType,
   return true;
 }
 
-bool CImporter::Impl::classifyCAbiSignature(
-    semir::TypeId ReturnType, llvm::ArrayRef<semir::TypeId> Params,
-    CAbiInfo &ReturnAbi, llvm::SmallVectorImpl<CAbiInfo> &ParameterAbi) {
-  llvm::SmallVector<semir::TypeId, 0> LogicalParams(Params.begin(),
-                                                    Params.end());
-  ReturnAbi = CAbiInfo();
-  ReturnAbi.LogicalType = ReturnType;
-  ParameterAbi.clear();
-  ParameterAbi.resize(LogicalParams.size());
-  for (size_t I = 0; I != LogicalParams.size(); ++I)
-    ParameterAbi[I].LogicalType = LogicalParams[I];
-  bool Aggregate = isCAbiAggregate(ReturnType);
-  for (semir::TypeId Param : LogicalParams)
-    Aggregate |= isCAbiAggregate(Param);
-  if (!Aggregate)
-    return true;
-
-  std::string Source;
-  std::string Error;
-  if (!buildCAbiSource(ReturnType, LogicalParams, Source, Error)) {
-    Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
-                       {"cannot export C ABI signature: " + Error});
-    return false;
-  }
-
-  std::string Triple = Options.TargetTriple;
-  if (Triple.empty())
-    Triple = llvm::sys::getDefaultTargetTriple();
-  std::string Target = "-target";
-  llvm::SmallVector<const char *, 8> Arguments;
-  Arguments.push_back("-x");
-  Arguments.push_back("c-header");
-  Arguments.push_back(Target.c_str());
-  Arguments.push_back(Triple.c_str());
-  Arguments.push_back("-std=c11");
-
-  CXIndex Index = clang_createIndex(0, 0);
-  CXUnsavedFile Unsaved{"pllvm_c_export.c", Source.c_str(), Source.size()};
-  CXTranslationUnit Unit = clang_parseTranslationUnit(
-      Index, Unsaved.Filename, Arguments.data(),
-      static_cast<int>(Arguments.size()), &Unsaved, 1, CXTranslationUnit_None);
-  if (!Unit) {
-    clang_disposeIndex(Index);
-    Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
-                       {"cannot classify the C ABI of an exported function"});
-    return false;
-  }
-
-  struct Context {
-    CXCursor Function;
-  } FunctionContext;
-  FunctionContext.Function = clang_getNullCursor();
-  auto Visitor = [](CXCursor Cursor, CXCursor, CXClientData Data) {
-    Context &VisitContext = *static_cast<Context *>(Data);
-    if (clang_getCursorKind(Cursor) != CXCursor_FunctionDecl)
-      return CXChildVisit_Continue;
-    CXString Spelling = clang_getCursorSpelling(Cursor);
-    bool Match =
-        llvm::StringRef(clang_getCString(Spelling)) == "__pllvm_export_abi";
-    clang_disposeString(Spelling);
-    if (!Match)
-      return CXChildVisit_Continue;
-    VisitContext.Function = Cursor;
-    return CXChildVisit_Break;
-  };
-  clang_visitChildren(clang_getTranslationUnitCursor(Unit), Visitor,
-                      &FunctionContext);
-
-  bool Supported = !clang_Cursor_isNull(FunctionContext.Function);
-  if (Supported) {
-    CXType FunctionType = clang_getCursorType(FunctionContext.Function);
-    ReturnAbi =
-        classifyCAggregate(clang_getResultType(FunctionType), true, ReturnType);
-    Supported &= ReturnAbi.Supported;
-    int ArgumentCount = clang_getNumArgTypes(FunctionType);
-    Supported &= ArgumentCount == static_cast<int>(LogicalParams.size());
-    for (int I = 0; Supported && I < ArgumentCount; ++I) {
-      ParameterAbi[I] = classifyCAggregate(clang_getArgType(FunctionType, I),
-                                           false, LogicalParams[I]);
-      Supported &= ParameterAbi[I].Supported;
-    }
-  }
-  if (!Supported) {
-    Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
-                       {"unsupported C ABI for an exported aggregate"});
-  }
-
-  unsigned DiagnosticCount = clang_getNumDiagnostics(Unit);
-  for (unsigned I = 0; I != DiagnosticCount; ++I) {
-    CXDiagnostic Diagnostic = clang_getDiagnostic(Unit, I);
-    if (clang_getDiagnosticSeverity(Diagnostic) >= CXDiagnostic_Error) {
-      CXString Message = clang_getDiagnosticSpelling(Diagnostic);
-      Diagnostics.report(
-          DiagnosticID::err_c_abi, SourceLocation(),
-          {std::string("C ABI classifier: ") + clang_getCString(Message)});
-      clang_disposeString(Message);
-    }
-    clang_disposeDiagnostic(Diagnostic);
-  }
-  clang_disposeTranslationUnit(Unit);
-  clang_disposeIndex(Index);
-  return Supported;
-}
-
-semir::AttributeId
-CImporter::Impl::makeCAbiExtensionAttribute(semir::TypeId Type) {
-  const semir::Type &Record = Module.Types.get(Type);
-  if (Record.Kind != semir::TypeKind::Integer)
-    return semir::AttributeId();
-  llvm::StringRef Name;
-  if (TargetTriple.isRISCV()) {
-    if (Record.Data0 == 1)
-      Name = "zeroext";
-    else if (Record.Data0 > 1 && Record.Data0 < 32)
-      Name = "signext";
-  } else if (TargetTriple.isX86() && Record.Data0 == 1) {
-    Name = "zeroext";
-  }
-  if (Name.empty())
-    return semir::AttributeId();
-  semir::Attribute Attribute;
-  Attribute.Kind = semir::AttributeKind::Enum;
-  Attribute.Name = Module.Names.add(Name);
-  return Module.Attributes.add(Attribute);
-}
-
-semir::AttributeId
-CImporter::Impl::makeCImportExtensionAttribute(CXType Type, bool Parameter) {
-  Type = clang_getCanonicalType(Type);
-  llvm::StringRef Name;
-  auto SignedInteger = [&](bool IsSigned) {
-    if (TargetTriple.isRISCV() && TargetTriple.isArch64Bit())
-      Name = IsSigned ? "signext" : "zeroext";
-  };
-  switch (Type.kind) {
-  case CXType_Vector:
-    if (Parameter && TargetTriple.isX86() && !TargetTriple.isArch64Bit() &&
-        TargetTriple.isOSWindows())
-      Name = "inreg";
-    break;
-  case CXType_Bool:
-    if ((TargetTriple.isRISCV() && TargetTriple.isArch64Bit()) ||
-        (TargetTriple.isX86() && TargetTriple.isArch64Bit() &&
-         !TargetTriple.isOSWindows() && !Parameter))
-      Name = "zeroext";
-    break;
-  case CXType_Char_S:
-  case CXType_SChar:
-  case CXType_Short:
-    SignedInteger(true);
-    break;
-  case CXType_Char_U:
-  case CXType_UChar:
-  case CXType_UShort:
-    SignedInteger(false);
-    break;
-  default:
-    break;
-  }
-  if (Name.empty())
-    return semir::AttributeId();
-  semir::Attribute Attribute;
-  Attribute.Kind = semir::AttributeKind::Enum;
-  Attribute.Name = Module.Names.add(Name);
-  return Module.Attributes.add(Attribute);
-}
-
-void CImporter::Impl::addTargetExtensionAttributes(semir::Function &Function) {
-  if (Function.IsDeclaration || Function.HasCExport)
-    return;
-  auto HasExtension = [&](llvm::ArrayRef<semir::AttributeId> Attrs) {
-    for (semir::AttributeId Id : Attrs) {
-      llvm::StringRef Name = Module.Names.get(Module.Attributes.get(Id).Name);
-      if (Name == "signext" || Name == "zeroext")
-        return true;
-    }
-    return false;
-  };
-  auto Add = [&](llvm::SmallVectorImpl<semir::AttributeId> &Attrs,
-                 semir::TypeId Type, bool Parameter) {
-    const semir::Type &Record = Module.Types.get(Type);
-    if (Record.Kind != semir::TypeKind::Integer || HasExtension(Attrs))
-      return;
-    llvm::StringRef Name;
-    if (TargetTriple.isRISCV() && TargetTriple.isArch64Bit()) {
-      if (Record.Data0 == 1)
-        Name = "zeroext";
-      else if (Record.Data0 > 1 && Record.Data0 < 32)
-        Name = "signext";
-    } else if (TargetTriple.isX86() && TargetTriple.isArch64Bit() &&
-               !TargetTriple.isOSWindows() && !Parameter && Record.Data0 == 1) {
-      Name = "zeroext";
-    }
-    if (Name.empty())
-      return;
-    semir::Attribute Attribute;
-    Attribute.Kind = semir::AttributeKind::Enum;
-    Attribute.Name = Module.Names.add(Name);
-    Attrs.push_back(Module.Attributes.add(Attribute));
-  };
-  const semir::Type &FunctionType = Module.Types.get(Function.Type);
-  Add(Function.ReturnAttributes, semir::TypeId(FunctionType.Data0), false);
-  Function.ParamAttributes.resize(Function.Params.size());
-  for (size_t I = 0; I != Function.Params.size(); ++I) {
-    semir::TypeId Type = Module.Values.get(Function.Params[I]).Type;
-    Add(Function.ParamAttributes[I], Type, true);
-  }
-}
-
 void CImporter::Impl::createCExportWrapper(
     semir::FunctionId SourceId, llvm::ArrayRef<CAbiInfo> ParameterAbi,
     CAbiInfo ReturnAbi) {
@@ -1319,16 +1759,21 @@ void CImporter::Impl::createCExportWrapper(
   if (ReturnAbi.SRet)
     AbiParams.push_back(Module.Types.addPointer(0));
   for (const CAbiInfo &Info : ParameterAbi) {
-    if (!Info.Aggregate)
-      AbiParams.push_back(Info.LogicalType);
-    else if (Info.ByVal)
+    if (Info.Ignored)
+      continue;
+    if (Info.Indirect) {
       AbiParams.push_back(Module.Types.addPointer(0));
-    else
+    } else if (!Info.Aggregate) {
+      AbiParams.push_back(Info.LogicalType);
+    } else {
       for (const CAbiPart &Part : Info.ParamParts)
         AbiParams.push_back(Part.Type);
+    }
   }
   semir::TypeId AbiReturn =
-      ReturnAbi.Aggregate ? ReturnAbi.AbiReturn : ReturnAbi.LogicalType;
+      ReturnAbi.SRet || ReturnAbi.Ignored
+          ? Module.VoidType
+          : (ReturnAbi.Aggregate ? ReturnAbi.AbiReturn : ReturnAbi.LogicalType);
   semir::TypeId AbiType =
       Module.Types.addFunction(AbiReturn, AbiParams, VarArg);
 
@@ -1424,39 +1869,65 @@ void CImporter::Impl::createCExportWrapper(
     ++AbiIndex;
   }
   for (const CAbiInfo &Info : ParameterAbi) {
-    if (Info.Aggregate && Info.ByVal) {
-      AddAttribute(AbiIndex, semir::AttributeKind::Type, "byval",
-                   Info.LogicalType, 0);
-      AddAttribute(AbiIndex, semir::AttributeKind::Integer, "align",
-                   semir::TypeId(), Info.Align);
+    if (Info.Ignored)
+      continue;
+    if (Info.Indirect) {
+      if (Info.ByVal) {
+        AddAttribute(AbiIndex, semir::AttributeKind::Type, "byval",
+                     Info.LogicalType, 0);
+        AddAttribute(AbiIndex, semir::AttributeKind::Integer, "align",
+                     semir::TypeId(), Info.Align);
+      }
+      ++AbiIndex;
+      continue;
     }
-    if (Info.AlignStack)
-      AddAttribute(AbiIndex, semir::AttributeKind::Integer, "alignstack",
-                   semir::TypeId(), 8);
-    if (!Info.Aggregate) {
-      semir::AttributeId Extension =
-          makeCAbiExtensionAttribute(Info.LogicalType);
-      if (Extension.isValid() && AbiIndex < Stored.ParamAttributes.size())
-        Stored.ParamAttributes[AbiIndex].push_back(Extension);
+    if (Info.Aggregate) {
+      if (Info.InReg)
+        AddAttribute(AbiIndex, semir::AttributeKind::Enum, "inreg",
+                     semir::TypeId(), 0);
+      if (Info.AlignStack)
+        AddAttribute(AbiIndex, semir::AttributeKind::Integer, "alignstack",
+                     semir::TypeId(), 8);
+      AbiIndex += Info.ParamParts.size();
+      continue;
     }
-    AbiIndex += Info.Aggregate && !Info.ByVal ? Info.ParamParts.size() : 1;
+    if (Info.InReg)
+      AddAttribute(AbiIndex, semir::AttributeKind::Enum, "inreg",
+                   semir::TypeId(), 0);
+    if (Info.SignExt)
+      AddAttribute(AbiIndex, semir::AttributeKind::Enum, "signext",
+                   semir::TypeId(), 0);
+    if (Info.ZeroExt)
+      AddAttribute(AbiIndex, semir::AttributeKind::Enum, "zeroext",
+                   semir::TypeId(), 0);
+    ++AbiIndex;
   }
-  if (!ReturnAbi.Aggregate) {
-    semir::AttributeId Extension =
-        makeCAbiExtensionAttribute(ReturnAbi.LogicalType);
-    if (Extension.isValid())
-      Stored.ReturnAttributes.push_back(Extension);
+  if (!ReturnAbi.Aggregate && !ReturnAbi.SRet && !ReturnAbi.Ignored) {
+    auto AddReturnAttribute = [&](llvm::StringRef Name) {
+      semir::Attribute Attribute;
+      Attribute.Kind = semir::AttributeKind::Enum;
+      Attribute.Name = Module.Names.add(Name);
+      Stored.ReturnAttributes.push_back(Module.Attributes.add(Attribute));
+    };
+    if (ReturnAbi.InReg)
+      AddReturnAttribute("inreg");
+    if (ReturnAbi.SignExt)
+      AddReturnAttribute("signext");
+    if (ReturnAbi.ZeroExt)
+      AddReturnAttribute("zeroext");
   }
 
   llvm::SmallVector<semir::ValueId, 8> CallArguments;
   AbiIndex = ReturnAbi.SRet ? 1 : 0;
   for (size_t I = 0; I != LogicalParams.size(); ++I) {
     const CAbiInfo &Info = ParameterAbi[I];
+    if (Info.Ignored)
+      continue;
     if (!Info.Aggregate) {
       CallArguments.push_back(Stored.Params[AbiIndex++]);
       continue;
     }
-    if (Info.ByVal) {
+    if (Info.Indirect) {
       CallArguments.push_back(Load(Info.LogicalType, Stored.Params[AbiIndex]));
       ++AbiIndex;
       continue;
@@ -1612,6 +2083,8 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
         ReturnAbi.LogicalType, ReturnAbi.Align, ReturnAbi.StorageSize));
   for (size_t I = 0; I != LogicalParams.size(); ++I) {
     const CAbiInfo &Abi = ParameterAbi[I];
+    if (Abi.Ignored)
+      continue;
     if (!Abi.Aggregate) {
       CallArguments.push_back(Stored.Params[I]);
       continue;
@@ -1619,7 +2092,7 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
     semir::ValueId Memory =
         MakeAggregateAlloca(Abi.LogicalType, Abi.Align, Abi.StorageSize);
     Store(Stored.Params[I], Memory);
-    if (Abi.ByVal) {
+    if (Abi.Indirect) {
       CallArguments.push_back(Memory);
       continue;
     }
@@ -1638,7 +2111,9 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
   CallOperands.push_back(CalleeValue);
   CallOperands.append(CallArguments.begin(), CallArguments.end());
   semir::TypeId CallReturn =
-      ReturnAbi.Aggregate ? ReturnAbi.AbiReturn : ReturnAbi.LogicalType;
+      ReturnAbi.SRet || ReturnAbi.Ignored
+          ? Module.VoidType
+          : (ReturnAbi.Aggregate ? ReturnAbi.AbiReturn : ReturnAbi.LogicalType);
   auto Call = AddInstruction(semir::Opcode::Call, CallReturn, CallOperands);
   Module.Insts.getExtra(Call.first).Extra0 = RealType.getRawEncoding();
   Module.Insts.getExtra(Call.first).Extra1 =
@@ -1683,905 +2158,199 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
   return WrapperId;
 }
 
-void CImporter::Impl::importCRecord(CXCursor Cursor,
-                                    llvm::StringRef NameSpace) {
-  CXType Type = clang_getCursorType(Cursor);
-  CXString Spelling = clang_getTypeSpelling(Type);
-  std::string Key = CRecordNamespace + ":" + clang_getCString(Spelling);
-  clang_disposeString(Spelling);
-  std::string Name = [&] {
-    CXString Value = clang_getCursorSpelling(Cursor);
-    std::string Result = clang_getCString(Value);
-    clang_disposeString(Value);
-    return Result;
-  }();
+semir::AttributeId
+CImporter::Impl::makeCAbiExtensionAttribute(semir::TypeId Type) {
+  const semir::Type &Record = Module.Types.get(Type);
+  if (Record.Kind != semir::TypeKind::Integer)
+    return semir::AttributeId();
+  llvm::StringRef Name;
+  if (TargetTriple.isRISCV()) {
+    if (Record.Data0 == 1)
+      Name = "zeroext";
+    else if (Record.Data0 > 1 && Record.Data0 < 32)
+      Name = "signext";
+  } else if (TargetTriple.isX86() && Record.Data0 == 1) {
+    Name = "zeroext";
+  }
   if (Name.empty())
-    return;
-  auto Existing = CRecordTypes.find(Key);
-  semir::TypeId Named;
-  if (Existing == CRecordTypes.end()) {
-    std::string QualifiedName = NameSpace.str() + "." + Name;
-    semir::NameId Qualified = Module.Names.add(QualifiedName);
-    Named = Module.Types.addNamedStruct(Qualified);
-    CRecordTypes[Key] = Named;
-  } else {
-    Named = Existing->second;
-  }
-  Hooks.addNamedType(NameSpace.str() + "." + Name, Named);
-  if (!clang_isCursorDefinition(Cursor)) {
-    if (Existing == CRecordTypes.end())
-      Module.Types.setStructOpaque(Named, true);
-    return;
-  }
-  if (FilledCRecordTypes.contains(Named.getRawEncoding()))
-    return;
-  FilledCRecordTypes.insert(Named.getRawEncoding());
-
-  CRecordLayout Layout = buildCRecordLayout(clang_getCursorType(Cursor));
-  Module.Types.setStructBody(Named, Layout.Fields, Layout.Packed);
-  Module.Types.setStructOpaque(Named, false);
+    return semir::AttributeId();
+  semir::Attribute Attribute;
+  Attribute.Kind = semir::AttributeKind::Enum;
+  Attribute.Name = Module.Names.add(Name);
+  return Module.Attributes.add(Attribute);
 }
 
-void CImporter::Impl::importCEnum(CXCursor Cursor, llvm::StringRef NameSpace) {
-  CXType Underlying = clang_getEnumDeclIntegerType(Cursor);
-  semir::TypeId Type = Underlying.kind == CXType_Invalid
-                           ? Module.Types.addInteger(32)
-                           : convertCType(Underlying);
-  CXString Spelling = clang_getTypeSpelling(clang_getCursorType(Cursor));
-  std::string Key = CRecordNamespace + ":" + clang_getCString(Spelling);
-  clang_disposeString(Spelling);
-  CRecordTypes[Key] = Type;
-  CXString NameValue = clang_getCursorSpelling(Cursor);
-  std::string Name = clang_getCString(NameValue);
-  clang_disposeString(NameValue);
-  if (!Name.empty())
-    Hooks.addNamedType(NameSpace.str() + "." + Name, Type);
-
-  struct Context {
-    CImporter::Impl *Self;
-    llvm::StringRef NameSpace;
-    semir::TypeId Type;
-  } EnumContext{this, NameSpace, Type};
-  auto Visitor = [](CXCursor Constant, CXCursor, CXClientData Data) {
-    Context &VisitContext = *static_cast<Context *>(Data);
-    if (clang_getCursorKind(Constant) != CXCursor_EnumConstantDecl)
-      return CXChildVisit_Continue;
-    CXString Spelling = clang_getCursorSpelling(Constant);
-    std::string Name = clang_getCString(Spelling);
-    clang_disposeString(Spelling);
-    if (Name.empty())
-      return CXChildVisit_Continue;
-    int64_t Value = clang_getEnumConstantDeclValue(Constant);
-    unsigned Bits =
-        VisitContext.Self->Module.Types.get(VisitContext.Type).Data0;
-    semir::ConstantId Id = VisitContext.Self->Module.Constants.addInteger(
-        VisitContext.Type,
-        llvm::APInt(Bits, static_cast<uint64_t>(Value), true));
-    VisitContext.Self->Hooks.addConstant(
-        VisitContext.NameSpace.str() + "." + Name, VisitContext.Type, Id);
-    return CXChildVisit_Continue;
+void CImporter::Impl::addABIAttributes(semir::Function &Function,
+                                       const CAbiInfo &ReturnAbi,
+                                       llvm::ArrayRef<CAbiInfo> ParameterAbi) {
+  auto Add = [&](llvm::SmallVectorImpl<semir::AttributeId> &Attrs,
+                 llvm::StringRef Name) {
+    semir::Attribute Attribute;
+    Attribute.Kind = semir::AttributeKind::Enum;
+    Attribute.Name = Module.Names.add(Name);
+    Attrs.push_back(Module.Attributes.add(Attribute));
   };
-  clang_visitChildren(Cursor, Visitor, &EnumContext);
-}
-
-void CImporter::Impl::importCTypedef(CXCursor Cursor,
-                                     llvm::StringRef NameSpace) {
-  CXString NameValue = clang_getCursorSpelling(Cursor);
-  std::string Name = clang_getCString(NameValue);
-  clang_disposeString(NameValue);
-  if (Name.empty())
-    return;
-  CXType Underlying = clang_getTypedefDeclUnderlyingType(Cursor);
-  semir::TypeId Type = convertCType(Underlying);
-  Hooks.addNamedType(NameSpace.str() + "." + Name, Type);
-  CXString Spelling = clang_getTypeSpelling(clang_getCursorType(Cursor));
-  CRecordTypes[CRecordNamespace + ":" + clang_getCString(Spelling)] = Type;
-  clang_disposeString(Spelling);
-}
-
-void CImporter::Impl::importCVar(CXCursor Cursor, llvm::StringRef NameSpace) {
-  if (!clang_Cursor_hasVarDeclGlobalStorage(Cursor))
-    return;
-  CXLinkageKind Linkage = clang_getCursorLinkage(Cursor);
-  if (Linkage == CXLinkage_Internal || Linkage == CXLinkage_NoLinkage)
-    return;
-  CXString NameValue = clang_getCursorSpelling(Cursor);
-  std::string Name = clang_getCString(NameValue);
-  clang_disposeString(NameValue);
-  if (Name.empty())
-    return;
-  std::string Qualified = NameSpace.str() + "." + Name;
-  if (Hooks.hasGlobal(Qualified))
-    return;
-  CXType Type = clang_getCursorType(Cursor);
-  semir::Global Global;
-  Global.Name = Module.Names.add(Name);
-  Global.Type = convertCType(Type);
-  Global.Link = semir::Linkage::External;
-  Global.IsDeclaration = true;
-  Global.IsConstant = clang_isConstQualifiedType(Type) != 0;
-  semir::GlobalId Id(static_cast<uint32_t>(Module.Globals.size()));
-  Module.Globals.push_back(Global);
-  Hooks.addGlobal(Qualified, Id);
-}
-
-void CImporter::Impl::importCMacro(CXTranslationUnit Unit, CXCursor Cursor,
-                                   llvm::StringRef NameSpace) {
-  CXString NameValue = clang_getCursorSpelling(Cursor);
-  std::string Name = clang_getCString(NameValue);
-  clang_disposeString(NameValue);
-  if (Name.empty())
-    return;
-  std::string Qualified = NameSpace.str() + "." + Name;
-  if (clang_Cursor_isMacroFunctionLike(Cursor)) {
-    SkippedMacros.insert(Qualified);
-    return;
+  const semir::Type &FunctionType = Module.Types.get(Function.Type);
+  size_t NumParams =
+      Module.Types.getTypeList(FunctionType.Data1, FunctionType.Data2).size();
+  Function.ParamAttributes.resize(NumParams);
+  size_t AbiIndex = 0;
+  if (ReturnAbi.SRet) {
+    semir::Attribute Sret;
+    Sret.Kind = semir::AttributeKind::Type;
+    Sret.Name = Module.Names.add("sret");
+    Sret.Type = ReturnAbi.LogicalType;
+    Function.ParamAttributes[AbiIndex].push_back(Module.Attributes.add(Sret));
+    semir::Attribute Align;
+    Align.Kind = semir::AttributeKind::Integer;
+    Align.Name = Module.Names.add("align");
+    Align.Value = ReturnAbi.Align;
+    Function.ParamAttributes[AbiIndex].push_back(Module.Attributes.add(Align));
+    ++AbiIndex;
   }
-  if (Hooks.hasConstant(Qualified))
-    return;
-  CXSourceRange Range = clang_getCursorExtent(Cursor);
-  CXToken *Tokens = nullptr;
-  unsigned Count = 0;
-  clang_tokenize(Unit, Range, &Tokens, &Count);
-  if (!Tokens || Count < 2) {
-    if (Tokens)
-      clang_disposeTokens(Unit, Tokens, Count);
-    SkippedMacros.insert(Qualified);
-    if (!llvm::StringRef(Name).starts_with("__"))
-      Diagnostics.report(DiagnosticID::warn_c_macro_skipped, SourceLocation(),
-                         {Qualified});
-    return;
-  }
-  llvm::SmallVector<std::string, 8> Spellings;
-  for (unsigned I = 1; I < Count; ++I) {
-    CXString Spelling = clang_getTokenSpelling(Unit, Tokens[I]);
-    Spellings.push_back(clang_getCString(Spelling));
-    clang_disposeString(Spelling);
-  }
-  clang_disposeTokens(Unit, Tokens, Count);
-
-  if (Spellings.size() == 1 &&
-      llvm::StringRef(Spellings[0]).starts_with("\"")) {
-    std::string Bytes = decodeCStringLiteral(Spellings[0]);
-    Bytes.push_back('\0');
-    semir::TypeId Byte = Module.Types.addInteger(8);
-    semir::TypeId Type = Module.Types.addArray(Byte, Bytes.size());
-    semir::ConstantId Value = Module.Constants.addString(Type, Bytes);
-    Hooks.addConstant(Qualified, Type, Value);
-    return;
-  }
-
-  size_t Position = 0;
-  std::function<std::optional<int64_t>()> ParseExpression;
-  std::function<std::optional<int64_t>()> ParsePrimary;
-  std::function<std::optional<int64_t>()> ParseUnary;
-  ParsePrimary = [&]() -> std::optional<int64_t> {
-    if (Position >= Spellings.size())
-      return std::nullopt;
-    const std::string &Text = Spellings[Position];
-    if (Text == "(") {
-      ++Position;
-      auto Value = ParseExpression();
-      if (!Value || Position >= Spellings.size() || Spellings[Position] != ")")
-        return std::nullopt;
-      ++Position;
-      return Value;
-    }
-    if (llvm::StringRef(Text).starts_with("'") &&
-        llvm::StringRef(Text).ends_with("'")) {
-      ++Position;
-      std::string Decoded = decodeCStringLiteral(Text);
-      if (Decoded.empty())
-        return std::nullopt;
-      return static_cast<int64_t>(static_cast<unsigned char>(Decoded.front()));
-    }
-    bool IdentifierStart = (Text[0] >= 'a' && Text[0] <= 'z') ||
-                           (Text[0] >= 'A' && Text[0] <= 'Z') || Text[0] == '_';
-    if (IdentifierStart) {
-      auto It = CMacroIntegers.find(Text);
-      if (It == CMacroIntegers.end())
-        return std::nullopt;
-      ++Position;
-      return It->second;
-    }
-    std::string Number = Text;
-    while (!Number.empty() && (Number.back() == 'u' || Number.back() == 'U' ||
-                               Number.back() == 'l' || Number.back() == 'L'))
-      Number.pop_back();
-    uint64_t Value = 0;
-    if (Number.empty() || llvm::StringRef(Number).getAsInteger(0, Value))
-      return std::nullopt;
-    ++Position;
-    return static_cast<int64_t>(Value);
-  };
-  ParseUnary = [&]() -> std::optional<int64_t> {
-    if (Position < Spellings.size()) {
-      const std::string &Text = Spellings[Position];
-      if (Text == "-" || Text == "+" || Text == "~" || Text == "!") {
-        ++Position;
-        auto Value = ParseUnary();
-        if (!Value)
-          return std::nullopt;
-        if (Text == "-")
-          return -*Value;
-        if (Text == "+")
-          return *Value;
-        if (Text == "~")
-          return ~*Value;
-        return *Value == 0 ? 1 : 0;
-      }
-    }
-    return ParsePrimary();
-  };
-  std::function<std::optional<int64_t>(int)> Binary;
-  Binary = [&](int MinPrecedence) -> std::optional<int64_t> {
-    auto Lhs = ParseUnary();
-    if (!Lhs)
-      return std::nullopt;
-    while (Position < Spellings.size()) {
-      const std::string &Op = Spellings[Position];
-      int Precedence = 0;
-      if (Op == "*" || Op == "/" || Op == "%")
-        Precedence = 5;
-      else if (Op == "+" || Op == "-")
-        Precedence = 4;
-      else if (Op == "<<" || Op == ">>")
-        Precedence = 3;
-      else if (Op == "&")
-        Precedence = 2;
-      else if (Op == "^")
-        Precedence = 1;
-      else if (Op == "|")
-        Precedence = 0;
-      else
-        break;
-      if (Precedence < MinPrecedence)
-        break;
-      ++Position;
-      auto Rhs = Binary(Precedence + 1);
-      if (!Rhs)
-        return std::nullopt;
-      if (Op == "*")
-        *Lhs *= *Rhs;
-      else if (Op == "/") {
-        if (*Rhs == 0)
-          return std::nullopt;
-        *Lhs /= *Rhs;
-      } else if (Op == "%") {
-        if (*Rhs == 0)
-          return std::nullopt;
-        *Lhs %= *Rhs;
-      } else if (Op == "+")
-        *Lhs += *Rhs;
-      else if (Op == "-")
-        *Lhs -= *Rhs;
-      else if (Op == "<<")
-        *Lhs <<= *Rhs;
-      else if (Op == ">>")
-        *Lhs >>= *Rhs;
-      else if (Op == "&")
-        *Lhs &= *Rhs;
-      else if (Op == "^")
-        *Lhs ^= *Rhs;
-      else if (Op == "|")
-        *Lhs |= *Rhs;
-    }
-    return Lhs;
-  };
-  ParseExpression = [&]() -> std::optional<int64_t> { return Binary(0); };
-  auto Value = ParseExpression();
-  if (!Value || Position != Spellings.size()) {
-    SkippedMacros.insert(Qualified);
-    if (!llvm::StringRef(Name).starts_with("__"))
-      Diagnostics.report(DiagnosticID::warn_c_macro_skipped, SourceLocation(),
-                         {Qualified});
-    return;
-  }
-  CMacroIntegers[Name] = *Value;
-  semir::TypeId Type = Module.Types.addInteger(
-      *Value >= -2147483648LL && *Value <= 2147483647LL ? 32 : 64);
-  semir::ConstantId Id = Module.Constants.addInteger(
-      Type, llvm::APInt(Module.Types.get(Type).Data0,
-                        static_cast<uint64_t>(*Value), true));
-  Hooks.addConstant(Qualified, Type, Id);
-}
-
-void CImporter::Impl::importCDeclarations(CXTranslationUnit Unit,
-                                          llvm::StringRef NameSpace,
-                                          llvm::StringRef HeaderPath) {
-  struct Context {
-    CImporter::Impl *Self;
-    CXTranslationUnit Unit;
-    llvm::StringRef NameSpace;
-    llvm::StringRef Header;
-  } TranslationState{this, Unit, NameSpace, HeaderPath};
-  auto Visitor = [](CXCursor Cursor, CXCursor, CXClientData Data) {
-    Context &VisitContext = *static_cast<Context *>(Data);
-    switch (clang_getCursorKind(Cursor)) {
-    case CXCursor_StructDecl:
-    case CXCursor_UnionDecl:
-      VisitContext.Self->importCRecord(Cursor, VisitContext.NameSpace);
-      break;
-    case CXCursor_EnumDecl:
-      VisitContext.Self->importCEnum(Cursor, VisitContext.NameSpace);
-      break;
-    case CXCursor_TypedefDecl:
-      VisitContext.Self->importCTypedef(Cursor, VisitContext.NameSpace);
-      break;
-    case CXCursor_VarDecl:
-      VisitContext.Self->importCVar(Cursor, VisitContext.NameSpace);
-      break;
-    case CXCursor_MacroDefinition:
-      VisitContext.Self->importCMacro(VisitContext.Unit, Cursor,
-                                      VisitContext.NameSpace);
-      break;
-    default:
-      break;
-    }
-    return CXChildVisit_Continue;
-  };
-  clang_visitChildren(clang_getTranslationUnitCursor(Unit), Visitor,
-                      &TranslationState);
-}
-
-void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
-                                     llvm::StringRef NameSpace) {
-  if (Headers.empty())
-    return;
-  auto ResolveHeader = [&](llvm::StringRef Header) {
-    llvm::SmallString<256> HeaderPath(Header);
-    if (llvm::sys::path::is_absolute(HeaderPath))
-      return llvm::SmallString<256>(HeaderPath);
-    llvm::SmallVector<llvm::StringRef, 16> Directories;
-    Directories.push_back(Options.SourceDirectory);
-    for (const std::string &Path : Options.IncludePaths)
-      Directories.push_back(Path);
-    for (const std::string &Path : Options.SystemIncludePaths)
-      Directories.push_back(Path);
-    Directories.push_back("/usr/local/include");
-    Directories.push_back("/usr/include/x86_64-linux-gnu");
-    Directories.push_back("/usr/include");
-    for (llvm::StringRef Directory : Directories) {
-      if (Directory.empty())
-        continue;
-      llvm::SmallString<256> Candidate(Directory);
-      llvm::sys::path::append(Candidate, Header);
-      if (llvm::sys::fs::exists(Candidate))
-        return llvm::SmallString<256>(Candidate);
-    }
-    return llvm::SmallString<256>(Header);
-  };
-  llvm::SmallVector<llvm::SmallString<256>, 0> Resolved;
-  for (const std::string &Header : Headers)
-    Resolved.push_back(ResolveHeader(Header));
-  llvm::SmallString<256> HeaderPath =
-      Resolved.size() == 1 ? Resolved.front() : Resolved.front();
-  std::string HeaderText = Headers.front();
-  for (size_t I = 1; I != Headers.size(); ++I)
-    HeaderText += ", " + Headers[I];
-
-  CXIndex Index = clang_createIndex(0, 0);
-  llvm::SmallVector<std::string, 8> ArgumentStorage;
-  ArgumentStorage.push_back("-x");
-  ArgumentStorage.push_back("c-header");
-  std::string TargetTriple = Options.TargetTriple;
-  if (TargetTriple.empty())
-    TargetTriple = llvm::sys::getDefaultTargetTriple();
-  ArgumentStorage.push_back("-target");
-  ArgumentStorage.push_back(TargetTriple);
-  for (const std::string &Path : Options.IncludePaths)
-    ArgumentStorage.push_back("-I" + Path);
-  for (const std::string &Path : Options.SystemIncludePaths)
-    ArgumentStorage.push_back("-isystem" + Path);
-  ArgumentStorage.push_back("-isystem/usr/local/include");
-  ArgumentStorage.push_back("-isystem/usr/include/x86_64-linux-gnu");
-  ArgumentStorage.push_back("-isystem/usr/include");
-  for (const std::string &Define : Options.Defines)
-    ArgumentStorage.push_back("-D" + Define);
-  if (!Options.Standard.empty())
-    ArgumentStorage.push_back("-std=" + Options.Standard);
-  llvm::SmallVector<const char *, 16> Arguments;
-  for (const std::string &Argument : ArgumentStorage)
-    Arguments.push_back(Argument.c_str());
-
-  uint64_t CacheKey = 1469598103934665603ull;
-  auto Mix = [&](llvm::StringRef Value) {
-    CacheKey ^= Value.size();
-    CacheKey *= 1099511628211ull;
-    for (char C : Value) {
-      CacheKey ^= static_cast<unsigned char>(C);
-      CacheKey *= 1099511628211ull;
-    }
-  };
-  Mix("pllvm.importC.v2");
-  Mix(pllvm::version());
-  {
-    CXString Version = clang_getClangVersion();
-    Mix(clang_getCString(Version));
-    clang_disposeString(Version);
-  }
-  Mix(std::to_string(Resolved.size()));
-  for (const llvm::SmallString<256> &Path : Resolved) {
-    Mix(Path);
-    auto HeaderBuffer = llvm::MemoryBuffer::getFile(Path);
-    if (HeaderBuffer)
-      Mix((*HeaderBuffer)->getBuffer());
-  }
-  for (const std::string &Argument : ArgumentStorage)
-    Mix(Argument);
-
-  llvm::SmallString<256> CachePath;
-  llvm::SmallString<256> UmbrellaPath;
-  bool RemoveUmbrella = false;
-  std::string UmbrellaSource;
-  llvm::SmallString<256> ParsePath = HeaderPath;
-  if (Resolved.size() > 1) {
-    UmbrellaSource = "";
-    for (const llvm::SmallString<256> &Path : Resolved) {
-      UmbrellaSource += "#include \"";
-      llvm::SmallString<256> Slashed(Path);
-      llvm::sys::path::native(Slashed, llvm::sys::path::Style::posix);
-      UmbrellaSource += Slashed.str().str();
-      UmbrellaSource += "\"\n";
-    }
-  }
-  if (!Options.CacheDir.empty()) {
-    CachePath = Options.CacheDir;
-    llvm::sys::path::append(CachePath, "importC");
-    llvm::sys::fs::create_directories(CachePath);
-    llvm::sys::path::append(CachePath, llvm::utohexstr(CacheKey) + ".pch");
-    if (!UmbrellaSource.empty()) {
-      UmbrellaPath = CachePath;
-      llvm::sys::path::replace_extension(UmbrellaPath, ".h");
-      std::error_code Ec;
-      llvm::raw_fd_ostream Stream(UmbrellaPath, Ec, llvm::sys::fs::OF_None);
-      if (!Ec)
-        Stream << UmbrellaSource;
-      else
-        llvm::consumeError(llvm::errorCodeToError(Ec));
-      ParsePath = UmbrellaPath;
-    }
-  } else if (!UmbrellaSource.empty()) {
-    int Fd = -1;
-    if (!llvm::sys::fs::createTemporaryFile("pllvm-importc", "h", Fd,
-                                            UmbrellaPath)) {
-      llvm::raw_fd_ostream Stream(Fd, true);
-      Stream << UmbrellaSource;
-      RemoveUmbrella = true;
-      ParsePath = UmbrellaPath;
-    }
-  }
-
-  llvm::SmallString<256> DependencyPath(CachePath);
-  DependencyPath += ".deps";
-
-  struct HeaderDependency {
-    std::string Path;
-    uint64_t Hash = 0;
-  };
-  auto CollectDependencies = [](CXTranslationUnit Unit) {
-    llvm::SmallVector<HeaderDependency, 16> Dependencies;
-    auto Visitor = [](CXFile File, CXSourceLocation *, unsigned,
-                      CXClientData Data) {
-      auto *Dependencies =
-          static_cast<llvm::SmallVectorImpl<HeaderDependency> *>(Data);
-      CXString Name = clang_getFileName(File);
-      llvm::StringRef Path = clang_getCString(Name);
-      if (!Path.empty()) {
-        std::string Owned = Path.str();
-        if (auto Buffer = llvm::MemoryBuffer::getFile(Owned))
-          Dependencies->push_back(
-              {Owned, hashHeaderContents((*Buffer)->getBuffer())});
-      }
-      clang_disposeString(Name);
-    };
-    clang_getInclusions(Unit, Visitor, &Dependencies);
-    llvm::sort(Dependencies,
-               [](const HeaderDependency &A, const HeaderDependency &B) {
-                 return A.Path < B.Path;
-               });
-    Dependencies.erase(
-        llvm::unique(Dependencies,
-                     [](const HeaderDependency &A, const HeaderDependency &B) {
-                       return A.Path == B.Path;
-                     }),
-        Dependencies.end());
-    return Dependencies;
-  };
-  auto DependenciesMatch = [&]() {
-    auto Buffer = llvm::MemoryBuffer::getFile(DependencyPath);
-    if (!Buffer)
-      return false;
-    llvm::SmallVector<llvm::StringRef, 32> Lines;
-    (*Buffer)->getBuffer().split(Lines, '\n');
-    if (Lines.empty() || Lines.front() != "pllvm.importC.deps.v1")
-      return false;
-    for (llvm::StringRef Line : llvm::ArrayRef(Lines).drop_front()) {
-      Line = Line.rtrim();
-      if (Line.empty())
-        continue;
-      auto Separator = Line.find('\t');
-      if (Separator == llvm::StringRef::npos)
-        return false;
-      uint64_t Expected = 0;
-      if (Line.take_front(Separator).getAsInteger(16, Expected))
-        return false;
-      auto File = llvm::MemoryBuffer::getFile(Line.drop_front(Separator + 1));
-      if (!File || hashHeaderContents((*File)->getBuffer()) != Expected)
-        return false;
-    }
-    return true;
-  };
-
-  CXTranslationUnit Unit = nullptr;
-  bool CacheHit = false;
-  if (!CachePath.empty() && llvm::sys::fs::exists(CachePath) &&
-      llvm::sys::fs::exists(DependencyPath)) {
-    Unit = clang_createTranslationUnit(Index, CachePath.c_str());
-    if (Unit && !DependenciesMatch()) {
-      clang_disposeTranslationUnit(Unit);
-      Unit = nullptr;
-    }
-    if (Unit) {
-      CacheHit = true;
-      if (Options.Verbose)
-        llvm::errs() << "pllvm: importC cache hit for '" << HeaderText << "'\n";
-    }
-  }
-  if (!Unit) {
-    Unit = clang_parseTranslationUnit(
-        Index, ParsePath.c_str(), Arguments.data(),
-        static_cast<int>(Arguments.size()), nullptr, 0,
-        CXTranslationUnit_DetailedPreprocessingRecord);
-    if (Options.Verbose && !CachePath.empty())
-      llvm::errs() << "pllvm: importC cache miss for '" << HeaderText << "'\n";
-  }
-  if (!Unit) {
-    Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
-                       {"cannot parse C header '" + HeaderText + "'"});
-    clang_disposeIndex(Index);
-    return;
-  }
-
-  CRecordNamespace = NameSpace.str();
-  importCDeclarations(Unit, NameSpace, HeaderText);
-
-  struct ImportContext {
-    CImporter::Impl *Self;
-    llvm::StringRef NameSpace;
-  } ImportState{this, NameSpace};
-
-  auto Visitor = [](CXCursor Cursor, CXCursor, CXClientData Data) {
-    ImportContext &VisitContext = *static_cast<ImportContext *>(Data);
-    if (clang_getCursorKind(Cursor) != CXCursor_FunctionDecl)
-      return CXChildVisit_Continue;
-    CXLinkageKind Linkage = clang_getCursorLinkage(Cursor);
-    if (Linkage == CXLinkage_Internal || Linkage == CXLinkage_NoLinkage)
-      return CXChildVisit_Continue;
-    CXString Name = clang_getCursorSpelling(Cursor);
-    std::string FunctionName = clang_getCString(Name);
-    clang_disposeString(Name);
-    if (FunctionName.empty())
-      return CXChildVisit_Continue;
-
-    CXType FunctionType = clang_getCursorType(Cursor);
-    int ArgumentCount = clang_getNumArgTypes(FunctionType);
-    bool VarArg = clang_isFunctionTypeVariadic(FunctionType) != 0;
-    CAbiInfo ReturnAbi = VisitContext.Self->classifyCAggregate(
-        clang_getResultType(FunctionType), true);
-    llvm::SmallVector<CAbiInfo, 0> ParameterAbi;
-    llvm::SmallVector<semir::TypeId, 0> LogicalParams;
-    bool Aggregate = ReturnAbi.Aggregate;
-    bool Supported = ReturnAbi.Supported;
-    for (int I = 0; I < ArgumentCount; ++I) {
-      CAbiInfo Info = VisitContext.Self->classifyCAggregate(
-          clang_getArgType(FunctionType, I), false);
-      Aggregate |= Info.Aggregate;
-      Supported &= Info.Supported;
-      LogicalParams.push_back(Info.LogicalType);
-      ParameterAbi.push_back(Info);
-    }
-    if (!Supported || (Aggregate && VarArg)) {
-      VisitContext.Self->Diagnostics.report(
-          DiagnosticID::warn_unused, SourceLocation(),
-          {"skipping C function '" + FunctionName +
-           "': unsupported or variadic aggregate ABI"});
-      return CXChildVisit_Continue;
-    }
-    std::string SourceName = FunctionName;
-    std::string QualifiedName =
-        VisitContext.NameSpace.empty()
-            ? SourceName
-            : (VisitContext.NameSpace + "." + SourceName).str();
-    if (VisitContext.Self->Hooks.hasFunction(QualifiedName))
-      return CXChildVisit_Continue;
-
-    llvm::SmallVector<semir::TypeId, 0> AbiParams;
-    if (ReturnAbi.SRet)
-      AbiParams.push_back(VisitContext.Self->Module.Types.addPointer(0));
-    for (const CAbiInfo &Info : ParameterAbi) {
-      if (!Info.Aggregate)
-        AbiParams.push_back(Info.LogicalType);
-      else if (Info.ByVal)
-        AbiParams.push_back(VisitContext.Self->Module.Types.addPointer(0));
-      else
-        for (const CAbiPart &Part : Info.ParamParts)
-          AbiParams.push_back(Part.Type);
-    }
-    semir::TypeId AbiReturn =
-        ReturnAbi.Aggregate ? ReturnAbi.AbiReturn : ReturnAbi.LogicalType;
-    semir::TypeId RealType = VisitContext.Self->Module.Types.addFunction(
-        AbiReturn, AbiParams, VarArg);
-
-    semir::Function Real;
-    Real.Name = VisitContext.Self->Module.Names.add(FunctionName);
-    Real.Type = RealType;
-    Real.IsDeclaration = true;
-    Real.IsExternal = true;
-    semir::FunctionId RealId(
-        static_cast<uint32_t>(VisitContext.Self->Module.Functions.size()));
-    VisitContext.Self->Module.Functions.push_back(Real);
-    semir::Function &StoredReal =
-        VisitContext.Self->Module.Functions[RealId.getRawEncoding()];
-    StoredReal.ParamAttributes.resize(AbiParams.size());
-    size_t AbiIndex = 0;
-    auto AddAttr = [&](size_t Index, semir::Attribute Attribute) {
-      if (Index < StoredReal.ParamAttributes.size())
-        StoredReal.ParamAttributes[Index].push_back(
-            VisitContext.Self->Module.Attributes.add(Attribute));
-    };
-    if (ReturnAbi.SRet) {
-      semir::Attribute Sret;
-      Sret.Kind = semir::AttributeKind::Type;
-      Sret.Name = VisitContext.Self->Module.Names.add("sret");
-      Sret.Type = ReturnAbi.LogicalType;
-      AddAttr(AbiIndex, Sret);
-      semir::Attribute Align;
-      Align.Kind = semir::AttributeKind::Integer;
-      Align.Name = VisitContext.Self->Module.Names.add("align");
-      Align.Value = ReturnAbi.Align;
-      AddAttr(AbiIndex, Align);
-      ++AbiIndex;
-    }
-    for (size_t I = 0; I != ParameterAbi.size(); ++I) {
-      const CAbiInfo &Info = ParameterAbi[I];
-      if (Info.Aggregate && Info.ByVal) {
+  for (const CAbiInfo &Info : ParameterAbi) {
+    if (Info.Ignored)
+      continue;
+    if (Info.Indirect) {
+      if (Info.ByVal) {
         semir::Attribute Byval;
         Byval.Kind = semir::AttributeKind::Type;
-        Byval.Name = VisitContext.Self->Module.Names.add("byval");
+        Byval.Name = Module.Names.add("byval");
         Byval.Type = Info.LogicalType;
-        AddAttr(AbiIndex, Byval);
+        Function.ParamAttributes[AbiIndex].push_back(
+            Module.Attributes.add(Byval));
         semir::Attribute Align;
         Align.Kind = semir::AttributeKind::Integer;
-        Align.Name = VisitContext.Self->Module.Names.add("align");
+        Align.Name = Module.Names.add("align");
         Align.Value = Info.Align;
-        AddAttr(AbiIndex, Align);
+        Function.ParamAttributes[AbiIndex].push_back(
+            Module.Attributes.add(Align));
       }
+      ++AbiIndex;
+      continue;
+    }
+    if (Info.Aggregate) {
+      if (Info.InReg)
+        Add(Function.ParamAttributes[AbiIndex], "inreg");
       if (Info.AlignStack) {
-        semir::Attribute AlignStack;
-        AlignStack.Kind = semir::AttributeKind::Integer;
-        AlignStack.Name = VisitContext.Self->Module.Names.add("alignstack");
-        AlignStack.Value = 8;
-        AddAttr(AbiIndex, AlignStack);
+        semir::Attribute Align;
+        Align.Kind = semir::AttributeKind::Integer;
+        Align.Name = Module.Names.add("alignstack");
+        Align.Value = 8;
+        Function.ParamAttributes[AbiIndex].push_back(
+            Module.Attributes.add(Align));
       }
-      if (Info.Aggregate && !Info.ByVal)
-        AbiIndex += Info.ParamParts.size();
-      else
-        ++AbiIndex;
+      AbiIndex += Info.ParamParts.size();
+      continue;
     }
-
-    if (!ReturnAbi.Aggregate) {
-      semir::AttributeId Extension =
-          VisitContext.Self->makeCImportExtensionAttribute(
-              clang_getResultType(FunctionType), false);
-      if (Extension.isValid())
-        StoredReal.ReturnAttributes.push_back(Extension);
-    }
-    size_t ExtensionIndex = ReturnAbi.SRet ? 1 : 0;
-    for (int I = 0; I != ArgumentCount; ++I) {
-      const CAbiInfo &Info = ParameterAbi[I];
-      if (!Info.Aggregate) {
-        semir::AttributeId Extension =
-            VisitContext.Self->makeCImportExtensionAttribute(
-                clang_getArgType(FunctionType, I), true);
-        if (Extension.isValid() &&
-            ExtensionIndex < StoredReal.ParamAttributes.size())
-          StoredReal.ParamAttributes[ExtensionIndex].push_back(Extension);
-        ++ExtensionIndex;
-      } else if (Info.ByVal) {
-        ++ExtensionIndex;
-      } else {
-        ExtensionIndex += Info.ParamParts.size();
-      }
-    }
-    VisitContext.Self->Hooks.applyFunctionDefaults(StoredReal);
-    semir::FunctionId Exposed = RealId;
-    if (Aggregate)
-      Exposed = VisitContext.Self->createCAbiWrapper(
-          RealId, RealType, LogicalParams, ParameterAbi, ReturnAbi, SourceName);
-    else if (!VisitContext.Self->Hooks.hasFunction(SourceName))
-      VisitContext.Self->Hooks.addFunction(SourceName, RealId);
-    if (!VisitContext.NameSpace.empty())
-      VisitContext.Self->Hooks.addFunction(QualifiedName, Exposed);
-    return CXChildVisit_Continue;
-  };
-
-  clang_visitChildren(clang_getTranslationUnitCursor(Unit), Visitor,
-                      &ImportState);
-  CRecordNamespace.clear();
-  bool HadError = false;
-  unsigned DiagnosticCount = clang_getNumDiagnostics(Unit);
-  for (unsigned I = 0; I < DiagnosticCount; ++I) {
-    CXDiagnostic Diagnostic = clang_getDiagnostic(Unit, I);
-    if (clang_getDiagnosticSeverity(Diagnostic) >= CXDiagnostic_Error) {
-      HadError = true;
-      CXString Message = clang_getDiagnosticSpelling(Diagnostic);
-      Diagnostics.report(
-          DiagnosticID::err_c_abi, SourceLocation(),
-          {std::string("C header: ") + clang_getCString(Message)});
-      clang_disposeString(Message);
-    }
-    clang_disposeDiagnostic(Diagnostic);
+    if (Info.InReg)
+      Add(Function.ParamAttributes[AbiIndex], "inreg");
+    if (Info.SignExt)
+      Add(Function.ParamAttributes[AbiIndex], "signext");
+    if (Info.ZeroExt)
+      Add(Function.ParamAttributes[AbiIndex], "zeroext");
+    ++AbiIndex;
   }
-  if (!CacheHit && !HadError && !CachePath.empty()) {
-    int Saved = clang_saveTranslationUnit(Unit, CachePath.c_str(),
-                                          clang_defaultSaveOptions(Unit));
-    if (Saved != CXError_Success && Options.Verbose)
-      llvm::errs() << "pllvm: cannot write importC cache for '" << HeaderText
-                   << "'\n";
-    if (Saved == CXError_Success) {
-      std::error_code Error;
-      llvm::raw_fd_ostream Stream(DependencyPath, Error);
-      if (!Error) {
-        Stream << "pllvm.importC.deps.v1\n";
-        for (const HeaderDependency &Dependency : CollectDependencies(Unit))
-          Stream << llvm::utohexstr(Dependency.Hash) << '\t' << Dependency.Path
-                 << '\n';
-      }
-    }
+  if (!ReturnAbi.Aggregate && !ReturnAbi.SRet && !ReturnAbi.Ignored) {
+    if (ReturnAbi.InReg)
+      Add(Function.ReturnAttributes, "inreg");
+    if (ReturnAbi.SignExt)
+      Add(Function.ReturnAttributes, "signext");
+    if (ReturnAbi.ZeroExt)
+      Add(Function.ReturnAttributes, "zeroext");
   }
-  clang_disposeTranslationUnit(Unit);
-  clang_disposeIndex(Index);
-  if (RemoveUmbrella)
-    llvm::sys::fs::remove(UmbrellaPath);
 }
 
-uint64_t CImporter::headerSetFingerprint(const CImportOptions &Options,
-                                         llvm::ArrayRef<std::string> Headers) {
-  if (Headers.empty())
-    return 0;
-  auto ResolveHeader = [&](llvm::StringRef Header) {
-    llvm::SmallString<256> HeaderPath(Header);
-    if (llvm::sys::path::is_absolute(HeaderPath))
-      return llvm::SmallString<256>(HeaderPath);
-    llvm::SmallVector<llvm::StringRef, 16> Directories;
-    Directories.push_back(Options.SourceDirectory);
-    for (const std::string &Path : Options.IncludePaths)
-      Directories.push_back(Path);
-    for (const std::string &Path : Options.SystemIncludePaths)
-      Directories.push_back(Path);
-    Directories.push_back("/usr/local/include");
-    Directories.push_back("/usr/include/x86_64-linux-gnu");
-    Directories.push_back("/usr/include");
-    for (llvm::StringRef Directory : Directories) {
-      if (Directory.empty())
-        continue;
-      llvm::SmallString<256> Candidate(Directory);
-      llvm::sys::path::append(Candidate, Header);
-      if (llvm::sys::fs::exists(Candidate))
-        return llvm::SmallString<256>(Candidate);
+void CImporter::Impl::addTargetExtensionAttributes(semir::Function &Function) {
+  if (Function.IsDeclaration || Function.HasCExport)
+    return;
+  auto Add = [&](llvm::SmallVectorImpl<semir::AttributeId> &Attrs,
+                 semir::TypeId Type, bool Parameter) {
+    for (semir::AttributeId Id : Attrs) {
+      llvm::StringRef Name = Module.Names.get(Module.Attributes.get(Id).Name);
+      if (Name == "signext" || Name == "zeroext")
+        return;
     }
-    return llvm::SmallString<256>(Header);
+    const semir::Type &Record = Module.Types.get(Type);
+    if (Record.Kind != semir::TypeKind::Integer)
+      return;
+    llvm::StringRef Name;
+    if (TargetTriple.isRISCV() && TargetTriple.isArch64Bit()) {
+      if (Record.Data0 == 1)
+        Name = "zeroext";
+      else if (Record.Data0 > 1 && Record.Data0 < 32)
+        Name = "signext";
+    } else if (TargetTriple.isX86() && TargetTriple.isArch64Bit() &&
+               !TargetTriple.isOSWindows() && !Parameter && Record.Data0 == 1) {
+      Name = "zeroext";
+    }
+    if (Name.empty())
+      return;
+    semir::Attribute Attribute;
+    Attribute.Kind = semir::AttributeKind::Enum;
+    Attribute.Name = Module.Names.add(Name);
+    Attrs.push_back(Module.Attributes.add(Attribute));
   };
-  llvm::SmallVector<llvm::SmallString<256>, 0> Resolved;
-  for (const std::string &Header : Headers)
-    Resolved.push_back(ResolveHeader(Header));
+  const semir::Type &FunctionType = Module.Types.get(Function.Type);
+  Add(Function.ReturnAttributes, semir::TypeId(FunctionType.Data0), false);
+  Function.ParamAttributes.resize(Function.Params.size());
+  for (size_t I = 0; I != Function.Params.size(); ++I)
+    Add(Function.ParamAttributes[I], Module.Values.get(Function.Params[I]).Type,
+        true);
+}
 
-  llvm::SmallVector<std::string, 8> ArgumentStorage;
-  ArgumentStorage.push_back("-x");
-  ArgumentStorage.push_back("c-header");
-  std::string TargetTriple = Options.TargetTriple;
-  if (TargetTriple.empty())
-    TargetTriple = llvm::sys::getDefaultTargetTriple();
-  ArgumentStorage.push_back("-target");
-  ArgumentStorage.push_back(TargetTriple);
-  for (const std::string &Path : Options.IncludePaths)
-    ArgumentStorage.push_back("-I" + Path);
-  for (const std::string &Path : Options.SystemIncludePaths)
-    ArgumentStorage.push_back("-isystem" + Path);
-  ArgumentStorage.push_back("-isystem/usr/local/include");
-  ArgumentStorage.push_back("-isystem/usr/include/x86_64-linux-gnu");
-  ArgumentStorage.push_back("-isystem/usr/include");
-  for (const std::string &Define : Options.Defines)
-    ArgumentStorage.push_back("-D" + Define);
-  if (!Options.Standard.empty())
-    ArgumentStorage.push_back("-std=" + Options.Standard);
-  llvm::SmallVector<const char *, 16> Arguments;
-  for (const std::string &Argument : ArgumentStorage)
-    Arguments.push_back(Argument.c_str());
+bool CImporter::Impl::classifyCAbiSignature(
+    semir::TypeId ReturnType, llvm::ArrayRef<semir::TypeId> Params,
+    CAbiInfo &ReturnAbi, llvm::SmallVectorImpl<CAbiInfo> &ParameterAbi) {
+  llvm::SmallVector<semir::TypeId, 0> LogicalParams(Params.begin(),
+                                                    Params.end());
+  bool Aggregate = isCAbiAggregate(ReturnType);
+  for (semir::TypeId Param : LogicalParams)
+    Aggregate |= isCAbiAggregate(Param);
+  if (!Aggregate)
+    return true;
 
-  llvm::SmallString<256> UmbrellaPath;
-  bool RemoveUmbrella = false;
-  std::string UmbrellaSource;
-  for (const llvm::SmallString<256> &Path : Resolved) {
-    UmbrellaSource += "#include \"";
-    llvm::SmallString<256> Slashed(Path);
-    llvm::sys::path::native(Slashed, llvm::sys::path::Style::posix);
-    UmbrellaSource += Slashed.str().str();
-    UmbrellaSource += "\"\n";
+  std::string Source;
+  std::string Error;
+  if (!buildCAbiSource(ReturnType, Params, Source, Error)) {
+    Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
+                       {"cannot export C ABI signature: " + Error});
+    return false;
   }
-  int Fd = -1;
-  if (llvm::sys::fs::createTemporaryFile("pllvm-importc-fp", "h", Fd,
-                                         UmbrellaPath))
-    return 0;
-  {
-    llvm::raw_fd_ostream Stream(Fd, true);
-    Stream << UmbrellaSource;
-  }
-  RemoveUmbrella = true;
-  CXIndex Index = clang_createIndex(0, 0);
-  CXTranslationUnit Unit =
-      clang_parseTranslationUnit(Index, UmbrellaPath.c_str(), Arguments.data(),
-                                 static_cast<int>(Arguments.size()), nullptr, 0,
-                                 CXTranslationUnit_DetailedPreprocessingRecord);
+  std::unique_ptr<ParsedUnit> Unit = parseExportSource(Source);
   if (!Unit) {
-    clang_disposeIndex(Index);
-    llvm::sys::fs::remove(UmbrellaPath);
-    return 0;
+    Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
+                       {"cannot classify the C ABI of an exported function"});
+    return false;
   }
-  uint64_t Hash = 1469598103934665603ull;
-  auto Mix = [&](llvm::StringRef Value) {
-    Hash ^= Value.size();
-    Hash *= 1099511628211ull;
-    for (char C : Value) {
-      Hash ^= static_cast<unsigned char>(C);
-      Hash *= 1099511628211ull;
+  Parsed = Unit.get();
+  AST = &Unit->Unit->getASTContext();
+  clang::FunctionDecl *Function = nullptr;
+  for (clang::Decl *Decl : AST->getTranslationUnitDecl()->decls()) {
+    auto *Candidate = llvm::dyn_cast<clang::FunctionDecl>(Decl);
+    if (Candidate && Candidate->getNameAsString() == "__pllvm_export_abi") {
+      Function = Candidate;
+      break;
     }
-  };
-  struct Dependency {
-    std::string Path;
-    uint64_t Hash;
-  };
-  llvm::SmallVector<Dependency, 32> Dependencies;
-  auto Visitor = [](CXFile File, CXSourceLocation *, unsigned,
-                    CXClientData Data) {
-    auto &Dependencies =
-        *static_cast<llvm::SmallVectorImpl<Dependency> *>(Data);
-    CXString Name = clang_getFileName(File);
-    llvm::StringRef Path = clang_getCString(Name);
-    if (!Path.empty()) {
-      std::string Owned = Path.str();
-      if (auto Buffer = llvm::MemoryBuffer::getFile(Owned))
-        Dependencies.push_back(
-            {Owned, hashHeaderContents((*Buffer)->getBuffer())});
-    }
-    clang_disposeString(Name);
-  };
-  clang_getInclusions(Unit, Visitor, &Dependencies);
-  llvm::sort(Dependencies, [](const Dependency &A, const Dependency &B) {
-    return A.Path < B.Path;
-  });
-  Dependencies.erase(llvm::unique(Dependencies,
-                                  [](const Dependency &A, const Dependency &B) {
-                                    return A.Path == B.Path;
-                                  }),
-                     Dependencies.end());
-  for (const Dependency &Dependency : Dependencies) {
-    Mix(Dependency.Path);
-    Mix(llvm::utohexstr(Dependency.Hash));
   }
-  Mix(pllvm::version());
-  CXString ClangVersion = clang_getClangVersion();
-  Mix(clang_getCString(ClangVersion));
-  clang_disposeString(ClangVersion);
-  for (const std::string &Argument : ArgumentStorage)
-    Mix(Argument);
-  clang_disposeTranslationUnit(Unit);
-  clang_disposeIndex(Index);
-  if (RemoveUmbrella)
-    llvm::sys::fs::remove(UmbrellaPath);
-  return Hash;
+  bool Supported = Function != nullptr;
+  if (Supported)
+    Supported = classifyFunctionAbi(Function, ReturnType, LogicalParams,
+                                    ReturnAbi, ParameterAbi);
+  Parsed = nullptr;
+  AST = nullptr;
+  if (!Supported) {
+    warnFallback("exported aggregate",
+                 "the target ABI has no representable lowering; leaving the "
+                 "source signature unchanged");
+    return false;
+  }
+  return true;
 }
+
+} // namespace pllvm::codegen
+
+namespace pllvm::codegen {
 
 CImporter::CImporter(semir::Module &Module, CImportOptions Options,
                      CImportHooks &Hooks, DiagnosticEngine &Diagnostics)
@@ -2626,8 +2395,99 @@ semir::AttributeId CImporter::makeCAbiExtensionAttribute(semir::TypeId Type) {
   return Implementation->makeCAbiExtensionAttribute(Type);
 }
 
+bool CImporter::queryLayouts(llvm::StringRef Source, CImportLayouts &Layouts) {
+  return Implementation->collectLayouts(Source, Layouts);
+}
+
 void CImporter::addTargetExtensionAttributes(semir::Function &Function) {
   Implementation->addTargetExtensionAttributes(Function);
+}
+
+uint64_t CImporter::headerSetFingerprint(const CImportOptions &Options,
+                                         llvm::ArrayRef<std::string> Headers) {
+  if (Headers.empty())
+    return 0;
+  auto ResolveHeader = [&](llvm::StringRef Header) {
+    llvm::SmallString<256> HeaderPath(Header);
+    if (llvm::sys::path::is_absolute(HeaderPath))
+      return HeaderPath;
+    llvm::SmallVector<llvm::StringRef, 16> Directories;
+    Directories.push_back(Options.SourceDirectory);
+    for (const std::string &Path : Options.IncludePaths)
+      Directories.push_back(Path);
+    for (const std::string &Path : Options.SystemIncludePaths)
+      Directories.push_back(Path);
+    Directories.push_back("/usr/local/include");
+    Directories.push_back("/usr/include/x86_64-linux-gnu");
+    Directories.push_back("/usr/include");
+    for (llvm::StringRef Directory : Directories) {
+      if (Directory.empty())
+        continue;
+      llvm::SmallString<256> Candidate(Directory);
+      llvm::sys::path::append(Candidate, Header);
+      if (llvm::sys::fs::exists(Candidate))
+        return Candidate;
+    }
+    return HeaderPath;
+  };
+  llvm::SmallVector<llvm::SmallString<256>, 0> Resolved;
+  for (const std::string &Header : Headers)
+    Resolved.push_back(ResolveHeader(Header));
+
+  llvm::SmallString<256> UmbrellaPath;
+  std::string UmbrellaSource;
+  for (const llvm::SmallString<256> &Path : Resolved) {
+    UmbrellaSource += "#include \"";
+    llvm::SmallString<256> Slashed(Path);
+    llvm::sys::path::native(Slashed, llvm::sys::path::Style::posix);
+    UmbrellaSource += Slashed.str().str();
+    UmbrellaSource += "\"\n";
+  }
+  int Fd = -1;
+  if (llvm::sys::fs::createTemporaryFile("pllvm-importc-fp", "h", Fd,
+                                         UmbrellaPath))
+    return 0;
+  {
+    llvm::raw_fd_ostream Stream(Fd, true);
+    Stream << UmbrellaSource;
+  }
+
+  semir::Module Module;
+  NullCImportHooks Hooks;
+  SourceManager SourceManagerRef;
+  DiagnosticEngine Diagnostics(SourceManagerRef);
+  Impl Compiler(Module, Options, Hooks, Diagnostics);
+  std::unique_ptr<ParsedUnit> Unit =
+      Compiler.parseTranslationUnit(UmbrellaPath, "", true, false);
+  if (!Unit) {
+    llvm::sys::fs::remove(UmbrellaPath);
+    return 0;
+  }
+  uint64_t Hash = 1469598103934665603ull;
+  auto Mix = [&](llvm::StringRef Value) {
+    Hash ^= Value.size();
+    Hash *= 1099511628211ull;
+    for (char C : Value) {
+      Hash ^= static_cast<unsigned char>(C);
+      Hash *= 1099511628211ull;
+    }
+  };
+  for (const auto &Dependency : Compiler.collectDependencies(*Unit)) {
+    Mix(Dependency.first);
+    Mix(llvm::utohexstr(Dependency.second));
+  }
+  Mix(pllvm::version());
+  Mix(clang::getClangFullVersion());
+  Mix(Options.TargetTriple);
+  for (const std::string &Path : Options.IncludePaths)
+    Mix(Path);
+  for (const std::string &Path : Options.SystemIncludePaths)
+    Mix(Path);
+  for (const std::string &Define : Options.Defines)
+    Mix(Define);
+  Mix(Options.Standard);
+  llvm::sys::fs::remove(UmbrellaPath);
+  return Hash;
 }
 
 } // namespace pllvm::codegen

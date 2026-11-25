@@ -58,8 +58,8 @@ lowering. Use a wrapper if a C-facing function needs different target settings.
 
 ## Importing C headers
 
-`importC` parses C headers with libclang and lowers declarations with clang's
-target ABI information:
+`importC` parses C headers with clang's C++ frontend and lowers declarations
+with clang's target ABI information:
 
 ```llvm
 importC "stdio.h" as stdio

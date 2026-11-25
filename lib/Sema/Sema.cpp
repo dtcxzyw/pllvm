@@ -21,7 +21,6 @@
 #include "pllvm/Syntax/Attributes.h"
 #include "llvm/ADT/ScopeExit.h"
 
-#include "clang-c/Index.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticIDs.h"
 #include "clang/Basic/DiagnosticOptions.h"
@@ -3321,91 +3320,23 @@ void Sema::Impl::validateCApi() {
   for (const std::string &Declaration : Module.CDeclarations)
     Source += Declaration + "\n";
 
-  std::string Triple = Options.TargetTriple;
-  if (Triple.empty())
-    Triple = llvm::sys::getDefaultTargetTriple();
-  llvm::SmallVector<const char *, 8> Arguments;
-  Arguments.push_back("-x");
-  Arguments.push_back("c-header");
-  Arguments.push_back("-target");
-  Arguments.push_back(Triple.c_str());
-  Arguments.push_back("-std=c11");
-  std::string SourceDirectory = Options.SourceDirectory;
-  if (!SourceDirectory.empty()) {
-    Arguments.push_back("-I");
-    Arguments.push_back(SourceDirectory.c_str());
-  }
-
-  CXIndex Index = clang_createIndex(0, 0);
-  CXUnsavedFile Unsaved{"pllvm_c_api.h", Source.c_str(), Source.size()};
-  CXTranslationUnit Unit = clang_parseTranslationUnit(
-      Index, Unsaved.Filename, Arguments.data(),
-      static_cast<int>(Arguments.size()), &Unsaved, 1, CXTranslationUnit_None);
-  if (!Unit) {
-    clang_disposeIndex(Index);
-    Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
-                       {"cannot validate the C API declarations"});
+  codegen::CImportLayouts Layouts;
+  if (!getCImporter().queryLayouts(Source, Layouts))
     return;
-  }
 
-  llvm::StringMap<CXCursor> Records;
-  llvm::StringMap<CXCursor> Unions;
-  llvm::StringMap<CXCursor> Enums;
-  llvm::StringMap<CXCursor> Typedefs;
-  struct VisitorContext {
-    llvm::StringMap<CXCursor> *Records;
-    llvm::StringMap<CXCursor> *Unions;
-    llvm::StringMap<CXCursor> *Enums;
-    llvm::StringMap<CXCursor> *Typedefs;
-  } VisitorState{&Records, &Unions, &Enums, &Typedefs};
-  auto Visitor = [](CXCursor Cursor, CXCursor, CXClientData Data) {
-    VisitorContext &Context = *static_cast<VisitorContext *>(Data);
-    llvm::StringMap<CXCursor> *Target = nullptr;
-    switch (clang_getCursorKind(Cursor)) {
-    case CXCursor_StructDecl:
-      Target = Context.Records;
-      break;
-    case CXCursor_UnionDecl:
-      Target = Context.Unions;
-      break;
-    case CXCursor_EnumDecl:
-      Target = Context.Enums;
-      break;
-    case CXCursor_TypedefDecl:
-      Target = Context.Typedefs;
-      break;
-    default:
-      return CXChildVisit_Continue;
-    }
-    CXString Spelling = clang_getCursorSpelling(Cursor);
-    std::string Name = clang_getCString(Spelling);
-    clang_disposeString(Spelling);
-    if (!Name.empty() && !Target->count(Name))
-      (*Target)[Name] = Cursor;
-    return CXChildVisit_Continue;
-  };
-  clang_visitChildren(clang_getTranslationUnitCursor(Unit), Visitor,
-                      &VisitorState);
-
-  bool HadError = false;
-  unsigned DiagnosticCount = clang_getNumDiagnostics(Unit);
-  for (unsigned I = 0; I != DiagnosticCount; ++I) {
-    CXDiagnostic Diagnostic = clang_getDiagnostic(Unit, I);
-    if (clang_getDiagnosticSeverity(Diagnostic) >= CXDiagnostic_Error) {
-      CXString Message = clang_getDiagnosticSpelling(Diagnostic);
-      Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
-                         {std::string("C API declaration error: ") +
-                          clang_getCString(Message)});
-      clang_disposeString(Message);
-      HadError = true;
-    }
-    clang_disposeDiagnostic(Diagnostic);
+  llvm::StringMap<const codegen::CImportLayoutRecord *> Records;
+  llvm::StringMap<const codegen::CImportLayoutRecord *> Unions;
+  llvm::StringMap<const codegen::CImportLayoutEnum *> Enums;
+  llvm::StringMap<const codegen::CImportLayoutTypedef *> Typedefs;
+  for (const codegen::CImportLayoutRecord &Info : Layouts.Records) {
+    llvm::StringMap<const codegen::CImportLayoutRecord *> &Table =
+        Info.Union ? Unions : Records;
+    Table.try_emplace(Info.Name, &Info);
   }
-  if (HadError) {
-    clang_disposeTranslationUnit(Unit);
-    clang_disposeIndex(Index);
-    return;
-  }
+  for (const codegen::CImportLayoutEnum &Info : Layouts.Enums)
+    Enums.try_emplace(Info.Name, &Info);
+  for (const codegen::CImportLayoutTypedef &Info : Layouts.Typedefs)
+    Typedefs.try_emplace(Info.Name, &Info);
 
   llvm::LLVMContext Context;
   llvm::DataLayout DataLayout(Options.DataLayout);
@@ -3438,13 +3369,14 @@ void Sema::Impl::validateCApi() {
   };
 
   for (const CRecordInfo &Info : CRecords) {
-    llvm::StringMap<CXCursor> &Table = Info.Union ? Unions : Records;
+    const auto &Table = Info.Union ? Unions : Records;
     auto Found = Table.find(Info.Name);
     if (Found == Table.end()) {
       error(DiagnosticID::err_c_abi, Info.Node,
             {"cannot find C declaration for '" + Info.Name + "'"});
       continue;
     }
+    const codegen::CImportLayoutRecord &CLayout = *Found->second;
     semir::TypeId Type = TargetType(Info.Target);
     if (!Type.isValid()) {
       error(DiagnosticID::err_c_abi, Info.Node,
@@ -3461,16 +3393,9 @@ void Sema::Impl::validateCApi() {
              "': " + Message});
       continue;
     }
-    CXType Ctype = clang_getCursorType(Found->second);
-    long long Csize = clang_Type_getSizeOf(Ctype);
-    long long Calign = clang_Type_getAlignOf(Ctype);
-    if (Csize < 0 || Calign < 0) {
-      error(DiagnosticID::err_c_abi, Info.Node,
-            {"cannot determine the C layout of '" + Info.Name + "'"});
-      continue;
-    }
-    if (static_cast<uint64_t>(Csize) != Size ||
-        static_cast<uint64_t>(Calign) != Align) {
+    uint64_t Csize = CLayout.Size;
+    uint64_t Calign = CLayout.Align;
+    if (Csize != Size || Calign != Align) {
       error(DiagnosticID::err_c_abi, Info.Node,
             {std::string("C declaration '") + Info.Name + "' has size " +
              llvm::Twine(Csize).str() + " and alignment " +
@@ -3479,73 +3404,37 @@ void Sema::Impl::validateCApi() {
              llvm::Twine(Align).str()});
       continue;
     }
-
-    struct FieldContext {
-      bool HasBitField = false;
-      unsigned Count = 0;
-      llvm::SmallVector<long long, 0> Offsets{};
-      llvm::SmallVector<int, 0> Widths{};
-      std::string Error;
-    } FieldState;
-    auto FieldVisitor = [](CXCursor Field, CXClientData Data) {
-      FieldContext &Context = *static_cast<FieldContext *>(Data);
-      ++Context.Count;
-      Context.Offsets.push_back(clang_Cursor_getOffsetOfField(Field));
-      if (clang_Cursor_isBitField(Field)) {
-        Context.HasBitField = true;
-        int Width = clang_getFieldDeclBitWidth(Field);
-        Context.Widths.push_back(Width);
-        long long FieldSize = clang_Type_getSizeOf(clang_getCursorType(Field));
-        if (Width <= 0 || FieldSize < 0 ||
-            static_cast<unsigned long long>(Width) >
-                static_cast<unsigned long long>(FieldSize) * 8) {
-          CXString Spelling = clang_getCursorSpelling(Field);
-          Context.Error = "invalid bitfield width for C field '" +
-                          std::string(clang_getCString(Spelling)) + "'";
-          clang_disposeString(Spelling);
-          return CXVisit_Break;
-        }
-      } else {
-        Context.Widths.push_back(-1);
-      }
-      return CXVisit_Continue;
-    };
-    clang_Type_visitFields(Ctype, FieldVisitor, &FieldState);
-    if (!FieldState.Error.empty()) {
-      error(DiagnosticID::err_c_abi, Info.Node, {FieldState.Error});
-      continue;
-    }
-    if (FieldState.Count != Info.Fields.size()) {
+    if (CLayout.Fields.size() != Info.Fields.size()) {
       error(DiagnosticID::err_c_abi, Info.Node,
             {std::string("C declaration '") + Info.Name + "' has " +
-             llvm::Twine(FieldState.Count).str() + " fields, but " +
+             llvm::Twine(CLayout.Fields.size()).str() + " fields, but " +
              llvm::Twine(Info.Fields.size()).str() + " were declared"});
       continue;
     }
     if (Info.Union) {
       bool Mismatch = false;
-      for (long long Offset : FieldState.Offsets)
-        Mismatch |= Offset != 0;
+      for (const codegen::CImportLayoutField &Field : CLayout.Fields)
+        Mismatch |= Field.OffsetBits != 0;
       if (Mismatch)
         error(DiagnosticID::err_c_abi, Info.Node,
               {std::string("C union field offset mismatch in '") + Info.Name +
                "'"});
       continue;
     }
-    if (FieldState.HasBitField) {
+    bool HasBitField = false;
+    for (const codegen::CImportLayoutField &Field : CLayout.Fields)
+      HasBitField |= Field.BitWidth >= 0;
+    if (HasBitField) {
       bool Mismatch = false;
       for (size_t I = 0; I != Info.Fields.size(); ++I) {
         if (!Info.Fields[I].BitWidth)
           continue;
-        if (FieldState.Widths[I] < 0 ||
-            *Info.Fields[I].BitWidth !=
-                static_cast<unsigned>(FieldState.Widths[I]))
+        const codegen::CImportLayoutField &Field = CLayout.Fields[I];
+        if (Field.BitWidth < 0 ||
+            *Info.Fields[I].BitWidth != static_cast<unsigned>(Field.BitWidth))
           Mismatch = true;
-        long long Offset = FieldState.Offsets[I];
-        long long Width = FieldState.Widths[I];
-        if (Offset < 0 || Width < 0 || Csize < 0 ||
-            static_cast<unsigned long long>(Offset + Width) >
-                static_cast<unsigned long long>(Csize) * 8)
+        if (Field.OffsetBits + static_cast<uint64_t>(Field.BitWidth) >
+            Csize * 8)
           Mismatch = true;
       }
       if (Mismatch)
@@ -3558,8 +3447,7 @@ void Sema::Impl::validateCApi() {
       bool Mismatch = false;
       for (size_t I = 0; I != Info.Fields.size(); ++I) {
         uint64_t Expected = StructLayout->getElementOffset(I) * 8;
-        if (FieldState.Offsets[I] < 0 ||
-            static_cast<uint64_t>(FieldState.Offsets[I]) != Expected) {
+        if (CLayout.Fields[I].OffsetBits != Expected) {
           Mismatch = true;
           break;
         }
@@ -3590,39 +3478,22 @@ void Sema::Impl::validateCApi() {
             {"cannot validate C enum '" + Info.Name + "'"});
       continue;
     }
-    CXType Ctype = clang_getCursorType(Found->second);
-    long long Csize = clang_Type_getSizeOf(Ctype);
-    long long Calign = clang_Type_getAlignOf(Ctype);
-    if (Csize < 0 || Calign < 0 || static_cast<uint64_t>(Csize) != Size ||
-        static_cast<uint64_t>(Calign) != Align) {
+    const codegen::CImportLayoutEnum &CLayout = *Found->second;
+    if (CLayout.Size != Size || CLayout.Align != Align) {
       error(DiagnosticID::err_c_abi, Info.Node,
             {std::string("C enum '") + Info.Name +
              "' layout does not match the pllvm type"});
       continue;
     }
-    unsigned Count = 0;
-    struct EnumContext {
-      unsigned *Count;
-      bool Mismatch = false;
-      llvm::ArrayRef<CEnumMember> Members;
-    } EnumState{&Count, false, Info.Members};
-    auto EnumVisitor = [](CXCursor Cursor, CXCursor, CXClientData Data) {
-      EnumContext &Context = *static_cast<EnumContext *>(Data);
-      if (clang_getCursorKind(Cursor) != CXCursor_EnumConstantDecl)
-        return CXChildVisit_Continue;
-      if (*Context.Count >= Context.Members.size()) {
-        Context.Mismatch = true;
-        return CXChildVisit_Break;
-      }
-      const CEnumMember &Member = Context.Members[*Context.Count];
-      if (Member.Value &&
-          clang_getEnumConstantDeclValue(Cursor) != *Member.Value)
-        Context.Mismatch = true;
-      ++*Context.Count;
-      return CXChildVisit_Continue;
-    };
-    clang_visitChildren(Found->second, EnumVisitor, &EnumState);
-    if (EnumState.Mismatch || Count != Info.Members.size())
+    bool Mismatch = CLayout.Members.size() != Info.Members.size();
+    for (size_t I = 0; !Mismatch && I != Info.Members.size(); ++I) {
+      const codegen::CImportLayoutEnumMember &Member = CLayout.Members[I];
+      if (Member.Name != Info.Members[I].Name)
+        Mismatch = true;
+      if (Info.Members[I].Value && *Info.Members[I].Value != Member.Value)
+        Mismatch = true;
+    }
+    if (Mismatch)
       error(DiagnosticID::err_c_abi, Info.Node,
             {std::string("C enum '") + Info.Name +
              "' values do not match the annotation"});
@@ -3646,19 +3517,13 @@ void Sema::Impl::validateCApi() {
             {"cannot validate C typedef '" + Info.Name + "'"});
       continue;
     }
-    CXType Ctype = clang_getCursorType(Found->second);
-    long long Csize = clang_Type_getSizeOf(Ctype);
-    long long Calign = clang_Type_getAlignOf(Ctype);
-    if (Csize < 0 || Calign < 0 || static_cast<uint64_t>(Csize) != Size ||
-        static_cast<uint64_t>(Calign) != Align) {
+    const codegen::CImportLayoutTypedef &CLayout = *Found->second;
+    if (CLayout.Size != Size || CLayout.Align != Align) {
       error(DiagnosticID::err_c_abi, Info.Node,
             {std::string("C typedef '") + Info.Name +
              "' layout does not match the pllvm type"});
     }
   }
-
-  clang_disposeTranslationUnit(Unit);
-  clang_disposeIndex(Index);
 }
 
 void Sema::Impl::resolveDeferredFunctions() {

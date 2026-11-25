@@ -16,7 +16,7 @@
 ; RISCV: define float @sum_f2(float %arg0, float %arg1)
 ; RISCV: define { double, double } @make_d2(double %arg0, double %arg1)
 ; RISCV: define double @sum_d2(double %arg0, double %arg1)
-; RISCV: define { i32, double } @make_m(i32 %arg0, double %arg1)
+; RISCV: define { i32, double } @make_m(i32 signext %arg0, double %arg1)
 ; RISCV: define double @sum_m(i32 %arg0, double %arg1)
 ; RISCV: define [2 x i64] @make_f3(float %arg0, float %arg1, float %arg2)
 ; RISCV: define float @sum_f3([2 x i64] %arg0)

@@ -215,20 +215,6 @@ if(PLLVM_ENABLE_UBSAN)
   add_link_options(-fsanitize=undefined)
 endif()
 
-# Clang's C API is an exported shared-library target. Prefer it so imported
-# locations and transitive dependencies come from the Clang package instead of
-# a name-based search that can pick a static component library on Windows.
-if(TARGET libclang)
-  set(PLLVM_LIBCLANG_TARGET libclang)
-else()
-  find_library(PLLVM_LIBCLANG_LIBRARY NAMES libclang clang
-    HINTS "${LLVM_PREFIX}/lib" "${LLVM_LIBRARY_DIRS}")
-  if(NOT PLLVM_LIBCLANG_LIBRARY)
-    message(FATAL_ERROR "libclang not found")
-  endif()
-  set(PLLVM_LIBCLANG_TARGET "${PLLVM_LIBCLANG_LIBRARY}")
-endif()
-
 enable_testing()
 
 add_subdirectory(lib)

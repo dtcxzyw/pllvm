@@ -56,6 +56,11 @@ struct CAbiInfo {
   bool Supported = true;
   bool SRet = false;
   bool ByVal = false;
+  bool Indirect = false;
+  bool Ignored = false;
+  bool InReg = false;
+  bool SignExt = false;
+  bool ZeroExt = false;
   bool AlignStack = false;
   uint64_t Size = 0;
   uint64_t Align = 0;
@@ -64,7 +69,45 @@ struct CAbiInfo {
   llvm::SmallVector<CAbiPart, 0> ReturnParts;
 };
 
-/// Parses C headers through libclang, converts declarations into SemIR, and
+struct CImportLayoutField {
+  std::string Name;
+  uint64_t OffsetBits = 0;
+  int BitWidth = -1;
+};
+
+struct CImportLayoutRecord {
+  std::string Name;
+  bool Union = false;
+  uint64_t Size = 0;
+  uint64_t Align = 0;
+  llvm::SmallVector<CImportLayoutField, 0> Fields;
+};
+
+struct CImportLayoutEnumMember {
+  std::string Name;
+  int64_t Value = 0;
+};
+
+struct CImportLayoutEnum {
+  std::string Name;
+  uint64_t Size = 0;
+  uint64_t Align = 0;
+  llvm::SmallVector<CImportLayoutEnumMember, 0> Members;
+};
+
+struct CImportLayoutTypedef {
+  std::string Name;
+  uint64_t Size = 0;
+  uint64_t Align = 0;
+};
+
+struct CImportLayouts {
+  llvm::SmallVector<CImportLayoutRecord, 0> Records;
+  llvm::SmallVector<CImportLayoutEnum, 0> Enums;
+  llvm::SmallVector<CImportLayoutTypedef, 0> Typedefs;
+};
+
+/// Parses C headers through clang, converts declarations into SemIR, and
 /// classifies C aggregate ABIs for the configured target.
 class CImporter {
 public:
@@ -112,6 +155,10 @@ public:
 
   /// Adds target ABI extension attributes to a parsed function.
   void addTargetExtensionAttributes(semir::Function &Function);
+
+  /// Parses a synthetic C declaration source and returns record, enum, and
+  /// typedef layouts for validating C export signatures.
+  bool queryLayouts(llvm::StringRef Source, CImportLayouts &Layouts);
 
 private:
   struct Impl;
