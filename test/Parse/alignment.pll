@@ -1,0 +1,14 @@
+; RUN: %pllvm --check %s
+
+; A written alignment of zero is rejected, but an absent alignment is still
+; valid and must not be confused with it.
+define void @f(ptr %p) {
+entry:
+  %a = alloca i32
+  %b = alloca i32, align 8
+  %c = load i32, ptr %p
+  %d = load i32, ptr %p, align 4
+  store i32 %c, ptr %p
+  store i32 %c, ptr %p, align 4
+  ret void
+}

@@ -54,6 +54,7 @@ struct InstructionEmission {
   uint16_t CallingConv = 0;
   uint8_t TailCallKind = 0;
   uint32_t Alignment = 0;
+  bool HasAlignment = false;
   uint32_t CallAddressSpace = ~0u;
   uint32_t Extra0 = 0;
   uint32_t Extra1 = 0;

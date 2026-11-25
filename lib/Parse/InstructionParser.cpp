@@ -563,6 +563,20 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
 
   llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> PendingRanges;
   llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> PendingTypeRanges;
+  auto ParseAlignment = [&](uint32_t &Alignment, bool &HasAlignment) {
+    TokenIndex Location = Cursor.getIndex();
+    uint64_t Value = 0;
+    Cursor.spelling().getAsInteger(10, Value);
+    Cursor.advance();
+    HasAlignment = true;
+    if (Value == 0) {
+      Context.Host.reportError(
+          DiagnosticID::err_invalid_instruction, Location,
+          {"alignment must be a positive power of two, not 0"});
+      return;
+    }
+    Alignment = static_cast<uint32_t>(Value);
+  };
   auto ParseInstructionType = [&](TokenCursor &Cursor) -> semir::TypeId {
     TokenIndex Begin = Cursor.getIndex();
     TokenIndex Next;
@@ -1352,15 +1366,13 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     semir::TypeId AllocatedType = ParseInstructionType(Cursor);
     llvm::SmallVector<semir::ValueId, 0> Operands;
     uint32_t ExtraAlignment = 0;
+    bool HasAlignment = false;
     unsigned AddressSpace = 0;
     bool FirstOperand = true;
     while (Cursor.consume(TokenKind::Comma)) {
       if (Cursor.atKeyword("align")) {
         Cursor.advance();
-        uint64_t Alignment = 0;
-        Cursor.spelling().getAsInteger(10, Alignment);
-        ExtraAlignment = static_cast<uint32_t>(Alignment);
-        Cursor.advance();
+        ParseAlignment(ExtraAlignment, HasAlignment);
       } else if (Cursor.atKeyword("addrspace")) {
         Cursor.advance();
         expect(Cursor, TokenKind::LParen, "(");
@@ -1384,6 +1396,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
         Add(semir::Opcode::Alloca, Pointer, Operands, Flags);
     Inst.Extra0 = AllocatedType.getRawEncoding();
     Inst.Alignment = ExtraAlignment;
+    Inst.HasAlignment = HasAlignment;
     return;
   }
   if (OpcodeName == "fence") {
@@ -1407,13 +1420,11 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     uint32_t Scope = ParseSyncScope(Cursor);
     uint16_t Ordering = parseAtomicOrdering(Cursor);
     uint32_t Alignment = 0;
+    bool HasAlignment = false;
     if (Cursor.consume(TokenKind::Comma)) {
       if (Cursor.atKeyword("align")) {
         Cursor.advance();
-        uint64_t Parsed = 0;
-        Cursor.spelling().getAsInteger(10, Parsed);
-        Alignment = static_cast<uint32_t>(Parsed);
-        Cursor.advance();
+        ParseAlignment(Alignment, HasAlignment);
       }
     }
     InstructionEmission &Added = Add(semir::Opcode::AtomicRMW, Value.first,
@@ -1422,6 +1433,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     Added.Predicate = Ordering;
     Added.Extra1 = Scope;
     Added.Alignment = Alignment;
+    Added.HasAlignment = HasAlignment;
     return;
   }
   if (OpcodeName == "cmpxchg") {
@@ -1449,13 +1461,11 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
         Cursor.atKeyword("release") || Cursor.atKeyword("acq_rel"))
       Failure = parseAtomicOrdering(Cursor);
     uint32_t Alignment = 0;
+    bool HasAlignment = false;
     if (Cursor.consume(TokenKind::Comma)) {
       if (Cursor.atKeyword("align")) {
         Cursor.advance();
-        uint64_t Parsed = 0;
-        Cursor.spelling().getAsInteger(10, Parsed);
-        Alignment = static_cast<uint32_t>(Parsed);
-        Cursor.advance();
+        ParseAlignment(Alignment, HasAlignment);
       }
     }
     semir::TypeId ResultType = Context.Module.Types.addStruct(
@@ -1471,6 +1481,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     Added.Extra1 = Weak ? 1 : 0;
     Added.Extra2 = Scope;
     Added.Alignment = Alignment;
+    Added.HasAlignment = HasAlignment;
     return;
   }
 
@@ -1488,13 +1499,11 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
       Ordering = parseAtomicOrdering(Cursor);
     }
     uint32_t Alignment = 0;
+    bool HasAlignment = false;
     while (Cursor.consume(TokenKind::Comma)) {
       if (Cursor.atKeyword("align")) {
         Cursor.advance();
-        uint64_t Parsed = 0;
-        Cursor.spelling().getAsInteger(10, Parsed);
-        Alignment = static_cast<uint32_t>(Parsed);
-        Cursor.advance();
+        ParseAlignment(Alignment, HasAlignment);
       } else if (Cursor.atKeyword("!dbg")) {
         Cursor.advance(2);
       } else {
@@ -1504,6 +1513,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     InstructionEmission &Inst =
         Add(semir::Opcode::Load, ResultType, {Pointer}, Flags);
     Inst.Alignment = Alignment;
+    Inst.HasAlignment = HasAlignment;
     Inst.Predicate = Ordering;
     Inst.Extra1 = Scope;
     return;
@@ -1522,13 +1532,11 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
       Ordering = parseAtomicOrdering(Cursor);
     }
     uint32_t Alignment = 0;
+    bool HasAlignment = false;
     while (Cursor.consume(TokenKind::Comma)) {
       if (Cursor.atKeyword("align")) {
         Cursor.advance();
-        uint64_t Parsed = 0;
-        Cursor.spelling().getAsInteger(10, Parsed);
-        Alignment = static_cast<uint32_t>(Parsed);
-        Cursor.advance();
+        ParseAlignment(Alignment, HasAlignment);
       } else if (Cursor.atKeyword("!dbg")) {
         Cursor.advance(2);
       } else {
@@ -1539,6 +1547,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
         Add(semir::Opcode::Store, Context.Module.VoidType,
             {Typed.second, Pointer}, Flags);
     Inst.Alignment = Alignment;
+    Inst.HasAlignment = HasAlignment;
     Inst.Predicate = Ordering;
     Inst.Extra1 = Scope;
     return;
