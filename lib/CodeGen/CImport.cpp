@@ -92,7 +92,8 @@ struct CImporter::Impl {
     std::string Triple = Options.TargetTriple;
     if (Triple.empty())
       Triple = llvm::sys::getDefaultTargetTriple();
-    PointerWidth = llvm::Triple(Triple).isArch64Bit() ? 64 : 32;
+    TargetTriple = llvm::Triple(Triple);
+    PointerWidth = TargetTriple.isArch64Bit() ? 64 : 32;
   }
 
   semir::Module &Module;
@@ -101,6 +102,7 @@ struct CImporter::Impl {
   CImportHooks &Hooks;
   DiagnosticEngine &Diagnostics;
   unsigned PointerWidth = 64;
+  llvm::Triple TargetTriple;
   llvm::StringMap<semir::TypeId> CRecordTypes;
   llvm::DenseSet<uint32_t> FilledCRecordTypes;
   llvm::StringMap<int64_t> CMacroIntegers;
@@ -120,7 +122,6 @@ struct CImporter::Impl {
     bool Unsupported = false;
   };
   void classifyCAbi(CXType Type, uint64_t Offset, CAbiClassInfo &Info);
-  CAbiTarget cAbiTarget() const;
   struct CAbiLeaf {
     CXType Type;
     uint64_t Offset = 0;
@@ -531,27 +532,6 @@ void CImporter::Impl::classifyCAbi(CXType Type, uint64_t Offset,
   }
 }
 
-CAbiTarget CImporter::Impl::cAbiTarget() const {
-  std::string Target = Options.TargetTriple;
-  if (Target.empty())
-    Target = llvm::sys::getDefaultTargetTriple();
-  llvm::Triple Triple(Target);
-  if (Triple.isX86()) {
-    if (!Triple.isArch64Bit())
-      return CAbiTarget::X86_32;
-    return Triple.isOSWindows() ? CAbiTarget::Win64 : CAbiTarget::X86_64;
-  }
-  if (Triple.isAArch64())
-    return CAbiTarget::AArch64;
-  if (Triple.isARM())
-    return CAbiTarget::ARM32;
-  if (Triple.isRISCV())
-    return Triple.isArch64Bit() ? CAbiTarget::RISCV64 : CAbiTarget::RISCV32;
-  if (Triple.isPPC() && Triple.isArch64Bit())
-    return CAbiTarget::PPC64;
-  return CAbiTarget::Other;
-}
-
 bool CImporter::Impl::collectCAbiLeaves(CXType Type, uint64_t Offset,
                                         llvm::SmallVectorImpl<CAbiLeaf> &Leaves,
                                         unsigned Depth) {
@@ -741,8 +721,8 @@ CAbiInfo CImporter::Impl::classifyCAggregate(CXType Type, bool IsReturn,
       AddStructReturn();
   };
 
-  CAbiTarget Target = cAbiTarget();
-  if (Target == CAbiTarget::X86_64) {
+  if (TargetTriple.isX86() && TargetTriple.isArch64Bit() &&
+      !TargetTriple.isOSWindows()) {
     CAbiClassInfo Classes;
     classifyCAbi(Canonical, 0, Classes);
     if (Classes.Unsupported || Classes.Classes.empty()) {
@@ -788,7 +768,8 @@ CAbiInfo CImporter::Impl::classifyCAggregate(CXType Type, bool IsReturn,
     return Info;
   }
 
-  if (Target == CAbiTarget::Win64) {
+  if (TargetTriple.isX86() && TargetTriple.isArch64Bit() &&
+      TargetTriple.isOSWindows()) {
     bool Direct =
         Info.Size == 1 || Info.Size == 2 || Info.Size == 4 || Info.Size == 8;
     if (Direct)
@@ -798,7 +779,7 @@ CAbiInfo CImporter::Impl::classifyCAggregate(CXType Type, bool IsReturn,
     return Info;
   }
 
-  if (Target == CAbiTarget::X86_32) {
+  if (TargetTriple.isX86() && !TargetTriple.isArch64Bit()) {
     if (IsReturn) {
       SetMemoryAbi();
       return Info;
@@ -812,7 +793,7 @@ CAbiInfo CImporter::Impl::classifyCAggregate(CXType Type, bool IsReturn,
 
   llvm::SmallVector<CAbiLeaf, 8> Leaves;
   bool LeavesSupported = collectCAbiLeaves(Canonical, 0, Leaves);
-  if (Target == CAbiTarget::ARM32) {
+  if (TargetTriple.isARM()) {
     if (LeavesSupported && !Leaves.empty() && Leaves.size() <= 4) {
       bool Homogeneous = true;
       CXType Element = clang_getCanonicalType(Leaves[0].Type);
@@ -850,7 +831,7 @@ CAbiInfo CImporter::Impl::classifyCAggregate(CXType Type, bool IsReturn,
     return Info;
   }
 
-  if (Target == CAbiTarget::PPC64) {
+  if (TargetTriple.isPPC() && TargetTriple.isArch64Bit()) {
     if (LeavesSupported && !Leaves.empty() && Info.Size <= 16) {
       bool Homogeneous = true;
       CXType Element = clang_getCanonicalType(Leaves[0].Type);
@@ -884,7 +865,7 @@ CAbiInfo CImporter::Impl::classifyCAggregate(CXType Type, bool IsReturn,
     return Info;
   }
 
-  if (Target == CAbiTarget::AArch64) {
+  if (TargetTriple.isAArch64()) {
     if (LeavesSupported && !Leaves.empty() && Leaves.size() <= 4) {
       bool Homogeneous = true;
       CXType Element = clang_getCanonicalType(Leaves[0].Type);
@@ -919,14 +900,14 @@ CAbiInfo CImporter::Impl::classifyCAggregate(CXType Type, bool IsReturn,
     return Info;
   }
 
-  if (Target == CAbiTarget::RISCV64 || Target == CAbiTarget::RISCV32) {
+  if (TargetTriple.isRISCV()) {
     bool HasFloating = false;
     for (const CAbiLeaf &Leaf : Leaves) {
       CXType LeafType = clang_getCanonicalType(Leaf.Type);
       HasFloating |=
           LeafType.kind == CXType_Float || LeafType.kind == CXType_Double;
     }
-    uint64_t RegisterBytes = Target == CAbiTarget::RISCV64 ? 16 : 8;
+    uint64_t RegisterBytes = TargetTriple.isArch64Bit() ? 16 : 8;
     if (LeavesSupported && !Leaves.empty() && Leaves.size() <= 2 &&
         HasFloating && Info.Size <= RegisterBytes) {
       for (const CAbiLeaf &Leaf : Leaves) {
@@ -943,7 +924,7 @@ CAbiInfo CImporter::Impl::classifyCAggregate(CXType Type, bool IsReturn,
       SetMemoryAbi();
       return Info;
     }
-    if (Target == CAbiTarget::RISCV32)
+    if (!TargetTriple.isArch64Bit())
       SetIntegerParts(Info.Size, 32);
     else
       SetIntegerCoercion(Info.Size);
@@ -1208,25 +1189,13 @@ CImporter::Impl::makeCAbiExtensionAttribute(semir::TypeId Type) {
   if (Record.Kind != semir::TypeKind::Integer)
     return semir::AttributeId();
   llvm::StringRef Name;
-  switch (cAbiTarget()) {
-  case CAbiTarget::RISCV64:
-  case CAbiTarget::RISCV32:
+  if (TargetTriple.isRISCV()) {
     if (Record.Data0 == 1)
       Name = "zeroext";
     else if (Record.Data0 > 1 && Record.Data0 < 32)
       Name = "signext";
-    break;
-  case CAbiTarget::X86_64:
-  case CAbiTarget::Win64:
-  case CAbiTarget::X86_32:
-    if (Record.Data0 == 1)
-      Name = "zeroext";
-    break;
-  case CAbiTarget::AArch64:
-  case CAbiTarget::ARM32:
-  case CAbiTarget::PPC64:
-  case CAbiTarget::Other:
-    break;
+  } else if (TargetTriple.isX86() && Record.Data0 == 1) {
+    Name = "zeroext";
   }
   if (Name.empty())
     return semir::AttributeId();
@@ -1239,24 +1208,21 @@ CImporter::Impl::makeCAbiExtensionAttribute(semir::TypeId Type) {
 semir::AttributeId
 CImporter::Impl::makeCImportExtensionAttribute(CXType Type, bool Parameter) {
   Type = clang_getCanonicalType(Type);
-  CAbiTarget Target = cAbiTarget();
   llvm::StringRef Name;
   auto SignedInteger = [&](bool IsSigned) {
-    if (Target == CAbiTarget::RISCV64)
+    if (TargetTriple.isRISCV() && TargetTriple.isArch64Bit())
       Name = IsSigned ? "signext" : "zeroext";
   };
-  std::string TripleName = Options.TargetTriple;
-  if (TripleName.empty())
-    TripleName = llvm::sys::getDefaultTargetTriple();
-  llvm::Triple Triple(TripleName);
   switch (Type.kind) {
   case CXType_Vector:
-    if (Parameter && Target == CAbiTarget::X86_32 && Triple.isOSWindows())
+    if (Parameter && TargetTriple.isX86() && !TargetTriple.isArch64Bit() &&
+        TargetTriple.isOSWindows())
       Name = "inreg";
     break;
   case CXType_Bool:
-    if (Target == CAbiTarget::RISCV64 ||
-        (Target == CAbiTarget::X86_64 && !Parameter))
+    if ((TargetTriple.isRISCV() && TargetTriple.isArch64Bit()) ||
+        (TargetTriple.isX86() && TargetTriple.isArch64Bit() &&
+         !TargetTriple.isOSWindows() && !Parameter))
       Name = "zeroext";
     break;
   case CXType_Char_S:
@@ -1283,7 +1249,6 @@ CImporter::Impl::makeCImportExtensionAttribute(CXType Type, bool Parameter) {
 void CImporter::Impl::addTargetExtensionAttributes(semir::Function &Function) {
   if (Function.IsDeclaration || Function.HasCExport)
     return;
-  CAbiTarget Target = cAbiTarget();
   auto HasExtension = [&](llvm::ArrayRef<semir::AttributeId> Attrs) {
     for (semir::AttributeId Id : Attrs) {
       llvm::StringRef Name = Module.Names.get(Module.Attributes.get(Id).Name);
@@ -1298,13 +1263,13 @@ void CImporter::Impl::addTargetExtensionAttributes(semir::Function &Function) {
     if (Record.Kind != semir::TypeKind::Integer || HasExtension(Attrs))
       return;
     llvm::StringRef Name;
-    if (Target == CAbiTarget::RISCV64) {
+    if (TargetTriple.isRISCV() && TargetTriple.isArch64Bit()) {
       if (Record.Data0 == 1)
         Name = "zeroext";
       else if (Record.Data0 > 1 && Record.Data0 < 32)
         Name = "signext";
-    } else if (Target == CAbiTarget::X86_64 && !Parameter &&
-               Record.Data0 == 1) {
+    } else if (TargetTriple.isX86() && TargetTriple.isArch64Bit() &&
+               !TargetTriple.isOSWindows() && !Parameter && Record.Data0 == 1) {
       Name = "zeroext";
     }
     if (Name.empty())

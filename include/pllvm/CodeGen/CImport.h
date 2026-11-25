@@ -44,18 +44,6 @@ public:
   virtual void applyFunctionDefaults(semir::Function &Function) = 0;
 };
 
-enum class CAbiTarget {
-  X86_64,
-  Win64,
-  X86_32,
-  AArch64,
-  ARM32,
-  RISCV64,
-  RISCV32,
-  PPC64,
-  Other
-};
-
 struct CAbiPart {
   semir::TypeId Type;
   uint64_t Offset = 0;
