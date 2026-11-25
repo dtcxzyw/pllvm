@@ -12634,8 +12634,13 @@ void Sema::Impl::applyDefaultAttributes(semir::Function &Function,
   Function.NoDefaultAttributes = NoDefaults;
   if (!Function.IsDeclaration) {
     if (Options.OptLevel == "0") {
-      Add("optnone");
-      Add("noinline");
+      // alwaysinline and noinline are mutually exclusive, and clang keeps
+      // alwaysinline functions optimizable at -O0 so the always inliner can
+      // still process them.
+      if (!Find("alwaysinline")) {
+        Add("optnone");
+        Add("noinline");
+      }
     } else if (Options.OptLevel == "s") {
       Add("optsize");
     } else if (Options.OptLevel == "z") {

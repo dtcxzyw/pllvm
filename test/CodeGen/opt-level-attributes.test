@@ -5,11 +5,18 @@
 ; RUN: %pllvm -Oz --emit-llvm-text %s -o %tz.ll
 ; RUN: %FileCheck %s --check-prefix=OZ --input-file=%tz.ll
 ; O0: define i32 @f(i32 %x) #0
+; O0: define internal i32 @g(i32 %x) [[GATTR:#[0-9]+]]
 ; O0: attributes #0 = { noinline optnone }
+; O0: attributes [[GATTR]] = { alwaysinline }
 ; OS: attributes #0 = { optsize }
 ; OZ: attributes #0 = { minsize }
 
 define i32 @f(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+define internal i32 @g(i32 %x) alwaysinline {
 entry:
   ret i32 %x
 }
