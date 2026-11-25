@@ -55,6 +55,9 @@ There is no `export` keyword. Visibility follows LLVM linkage:
 - `internal` and `private` definitions are module-local and absent from the
   interface.
 - `declare` statements are local references and are not re-exported.
+- A `linkonce_odr` definition marked `alwaysinline` is carried in the module
+  interface. Importers emit a local copy and inline its calls, so the defining
+  module's object is not needed at link time.
 - Imported names are not re-exported.
 - All top-level meta items are visible to importers. There is no separate
   visibility keyword for meta items.

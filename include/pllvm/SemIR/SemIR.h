@@ -849,6 +849,13 @@ struct Module {
   llvm::SmallVector<ExportedType, 0> ExportedTypes;
   llvm::SmallVector<ExportedConstant, 0> ExportedConstants;
   llvm::SmallVector<MetaItem, 0> MetaItems;
+  /// Source text of `alwaysinline` definitions, so importing modules can emit
+  /// and inline a local copy.
+  struct InlineFunction {
+    NameId Name;
+    std::string Text;
+  };
+  llvm::SmallVector<InlineFunction, 0> InlineFunctions;
   llvm::SmallVector<NameId, 0> ModuleAsm;
   llvm::SmallVector<std::string, 0> ImportPaths;
   TypeId VoidType;

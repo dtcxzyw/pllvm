@@ -2,7 +2,7 @@
 ; RUN: %FileCheck %s --input-file=%t.plli
 
 ; Pointers are encoded by address space only; there is no pointee type.
-; CHECK: pllvm-interface 11
+; CHECK: pllvm-interface 12
 ; CHECK: mangling 3
 ; CHECK: global p p0
 

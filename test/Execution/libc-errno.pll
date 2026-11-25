@@ -1,0 +1,18 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+import pllvm.libc.errno
+
+define i32 @main() {
+entry:
+  call void @errno_set(i32 11)
+  %v = call i32 @errno_get()
+  %ok = icmp eq i32 %v, 11
+  %p = call ptr @errno_ptr()
+  store i32 22, ptr %p
+  %w = call i32 @errno_get()
+  %ok2 = icmp eq i32 %w, 22
+  %both = and i1 %ok, %ok2
+  %r = select i1 %both, i32 0, i32 1
+  ret i32 %r
+}

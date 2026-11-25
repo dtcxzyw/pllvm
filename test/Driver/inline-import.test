@@ -1,0 +1,20 @@
+; RUN: %pllvm --emit-llvm-text --package helpers=%S/../Inputs/inline_import_helper %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm -O0 --emit-obj --package helpers=%S/../Inputs/inline_import_helper %s -o %t.o
+; RUN: %llvm-readobj --symbols %t.o | %FileCheck %s --check-prefix=SYM --implicit-check-not=twice --implicit-check-not=call_external
+; CHECK: define linkonce_odr i32 @call_external(i32 %x) #{{[0-9]+}} {
+; CHECK: call i32 @external(i32 %x)
+; CHECK: define linkonce_odr i32 @twice(i32 %x) #{{[0-9]+}} {
+; CHECK: add i32 %x, %x
+; CHECK: attributes #{{[0-9]+}} = { alwaysinline }
+; SYM: Name: main
+
+import helpers::{twice, call_external}
+
+define i32 @main() {
+entry:
+  %a = call i32 @twice(i32 3)
+  %b = call i32 @call_external(i32 4)
+  %r = add i32 %a, %b
+  ret i32 %r
+}

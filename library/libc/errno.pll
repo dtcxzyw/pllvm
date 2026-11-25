@@ -1,9 +1,49 @@
 ; SPDX-License-Identifier: Apache-2.0
-; Declarations-only errno access. errno is a macro in C, so the underlying
-; accessor is declared instead of assuming a public data symbol.
+; errno is a macro in C, so the underlying accessor is declared instead of
+; assuming a public data symbol. The helpers below are linkonce_odr and
+; alwaysinline: the module interface carries their source, and each importing
+; module emits an inlined copy.
 #[cfg(target_os = "linux")]
 declare ptr @__errno_location()
 #[cfg(target_os = "darwin")]
 declare ptr @__error()
 #[cfg(target_os = "windows")]
 declare ptr @_errno()
+
+; Returns a pointer to the thread-local errno value.
+define linkonce_odr ptr @errno_ptr() alwaysinline {
+entry:
+#[cfg(target_os = "linux")]
+  %p = call ptr @__errno_location()
+#[cfg(target_os = "darwin")]
+  %p = call ptr @__error()
+#[cfg(target_os = "windows")]
+  %p = call ptr @_errno()
+  ret ptr %p
+}
+
+; Reads the current errno value.
+define linkonce_odr i32 @errno_get() alwaysinline {
+entry:
+#[cfg(target_os = "linux")]
+  %p = call ptr @__errno_location()
+#[cfg(target_os = "darwin")]
+  %p = call ptr @__error()
+#[cfg(target_os = "windows")]
+  %p = call ptr @_errno()
+  %v = load i32, ptr %p
+  ret i32 %v
+}
+
+; Replaces the current errno value.
+define linkonce_odr void @errno_set(i32 %value) alwaysinline {
+entry:
+#[cfg(target_os = "linux")]
+  %p = call ptr @__errno_location()
+#[cfg(target_os = "darwin")]
+  %p = call ptr @__error()
+#[cfg(target_os = "windows")]
+  %p = call ptr @_errno()
+  store i32 %value, ptr %p
+  ret void
+}

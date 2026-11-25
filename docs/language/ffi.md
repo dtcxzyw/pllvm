@@ -198,9 +198,9 @@ consumers. The package build installs headers under
 
 ## The bundled libc package
 
-The toolchain ships `pllvm.libc`, an opt-in, declarations-only subset of libc
-organized by C header or area. It adds no wrappers and keeps exact C symbol
-names.
+The toolchain ships `pllvm.libc`, an opt-in subset of libc organized by C
+header or area. It keeps exact C symbol names and adds no runtime wrappers.
+The errno area additionally provides always-inline helper templates.
 
 - `pllvm.libc.string` provides `memmove`, `memset`, `memcmp`, and `memchr`.
   `memcpy` is excluded because overlap is undefined, and there are no `str*`
@@ -213,7 +213,17 @@ names.
   `cos`, `pow`, `floor`, `fabs`, and `copysign`.
 - `pllvm.libc.time` provides `time`, `clock`, `difftime`, and related types.
 - `pllvm.libc.errno` provides platform-selected access through
-  `__errno_location` on Linux and `__error` on Darwin.
+  `__errno_location` on Linux, `__error` on Darwin, and `_errno` on Windows.
+  The `errno_ptr`, `errno_get`, and `errno_set` helpers are `linkonce_odr`
+  definitions marked `alwaysinline`. The module interface carries their
+  source, so every importing module emits and inlines its own copy:
+
+  ```llvm
+  import pllvm.libc.errno
+
+  call void @errno_set(i32 22)
+  %value = call i32 @errno_get()
+  ```
 - `pllvm.libc.posix` provides `read`, `write`, `pread`, `pwrite`, `readv`,
   `writev`, `close`, `lseek`, `dup`, `dup2`, `pipe`, `getpid`, and
   `nanosleep`.

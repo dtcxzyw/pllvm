@@ -992,6 +992,12 @@ struct Sema::Impl : codegen::CImportHooks,
     TokenIndex BodyOpen;
     TokenIndex BodyEnd;
     bool HasBody = false;
+    /// Source file for an imported inline definition; null for local code.
+    ParsedFile *File = nullptr;
+    /// Module that defined an imported inline function, used to resolve
+    /// declarations the body references.
+    const semir::Module *SourceModule = nullptr;
+    llvm::StringMap<semir::MetadataId> MetadataDefs;
     llvm::SmallVector<std::string, 0> ParamNames;
   };
 
@@ -1294,6 +1300,7 @@ struct Sema::Impl : codegen::CImportHooks,
   void prepareProcMacros();
   void prepareMetaFunctions();
   void importMetaDefinitions();
+  void importInlineDefinitions();
   void parseMetaFunction(NodeId Node);
   std::optional<llvm::APInt>
   evaluateMetaFunction(llvm::StringRef Name, llvm::ArrayRef<llvm::APInt> Args,
@@ -1409,6 +1416,7 @@ struct Sema::Impl : codegen::CImportHooks,
   std::string parseString(TokenCursor &Cursor);
   std::string sourceText(const TokenizedBuffer &Tokens, TokenIndex Begin,
                          TokenIndex End);
+  std::string definitionSourceText(const ParsedFile &File, NodeId Node);
   std::string templateSourceText(const TemplateDef &Definition);
   bool isCompileTimeOnlyType(semir::TypeId Type) const;
   llvm::Expected<meta::Value> evaluateInlineMetaBlock(TokenIndex Open,
@@ -1973,6 +1981,7 @@ void Sema::Impl::run() {
   collectCDeclarations();
   importCHeaders();
   importDeclarations();
+  importInlineDefinitions();
   prepareFastMathDefault();
   prepareTemplates();
   prepareProcMacros();
@@ -2010,13 +2019,34 @@ void Sema::Impl::run() {
   }
   validateCApi();
   for (FunctionInfo &Info : FunctionInfos) {
-    if (Info.HasBody)
-      parseFunctionBody(Info);
+    if (!Info.HasBody)
+      continue;
+    ParsedFile *SavedFile = ActiveFile;
+    if (Info.File)
+      ActiveFile = Info.File;
+    const semir::Module *SavedModule = ActiveTemplateModule;
+    if (Info.SourceModule)
+      ActiveTemplateModule = Info.SourceModule;
+    bool HasMetadata = !Info.MetadataDefs.empty();
+    llvm::StringMap<semir::MetadataId> SavedMetadataDefs;
+    if (HasMetadata) {
+      SavedMetadataDefs.swap(MetadataDefs);
+      MetadataDefs = Info.MetadataDefs;
+    }
+    parseFunctionBody(Info);
+    if (HasMetadata)
+      MetadataDefs.swap(SavedMetadataDefs);
+    ActiveTemplateModule = SavedModule;
+    ActiveFile = SavedFile;
   }
   if (Options.DefaultNounwind) {
     for (const FunctionInfo &Info : FunctionInfos) {
       if (!Info.HasBody || !Info.ID.isValid())
         continue;
+      ParsedFile *SavedFile = ActiveFile;
+      if (Info.File)
+        ActiveFile = Info.File;
+      llvm::scope_exit RestoreFile([&] { ActiveFile = SavedFile; });
       const semir::Function &Function =
           Module.Functions[Info.ID.getRawEncoding()];
       if (Function.MayUnwind)
@@ -2260,6 +2290,33 @@ void Sema::Impl::run() {
         sourceText(*Definition.Tokens, Definition.Begin, Definition.End);
     Module.MetaItems.push_back(std::move(Item));
   }
+  for (const FunctionInfo &Info : FunctionInfos) {
+    if (!Info.HasBody || !Info.Node.isValid() || !Info.ID.isValid())
+      continue;
+    const semir::Function &Function =
+        Module.Functions[Info.ID.getRawEncoding()];
+    if (Function.IsImported || Function.IsDeclaration ||
+        Function.Link != semir::Linkage::LinkOnceODR)
+      continue;
+    bool AlwaysInline = false;
+    for (semir::AttributeId Id : Function.Attributes)
+      if (Module.Names.get(Module.Attributes.get(Id).Name) == "alwaysinline") {
+        AlwaysInline = true;
+        break;
+      }
+    if (!AlwaysInline)
+      continue;
+    const ParsedFile &File = Info.File ? *Info.File : Parsed;
+    semir::Module::InlineFunction Inline;
+    Inline.Name = Function.Name;
+    Inline.Text = definitionSourceText(File, Info.Node);
+    Module.InlineFunctions.push_back(std::move(Inline));
+  }
+  llvm::sort(
+      Module.InlineFunctions, [&](const semir::Module::InlineFunction &Left,
+                                  const semir::Module::InlineFunction &Right) {
+        return Module.Names.get(Left.Name) < Module.Names.get(Right.Name);
+      });
 }
 
 void Sema::Impl::prepareTypes() {
@@ -3678,6 +3735,10 @@ void Sema::Impl::preinstantiateTemplates() {
   for (const FunctionInfo &Info : FunctionInfos) {
     if (!Info.HasBody || !Info.ID.isValid())
       continue;
+    ParsedFile *SavedFile = ActiveFile;
+    if (Info.File)
+      ActiveFile = Info.File;
+    llvm::scope_exit RestoreFile([&] { ActiveFile = SavedFile; });
     uint32_t Begin = Info.BodyOpen.getRawEncoding() + 1;
     uint32_t End = Info.BodyEnd.getRawEncoding();
     for (uint32_t I = Begin; I < End; ++I) {
@@ -4681,6 +4742,9 @@ void Sema::Impl::importDeclarations() {
     llvm::DenseMap<uint32_t, semir::TypeId> TypeCache;
     llvm::DenseMap<uint32_t, semir::ConstantId> ConstantCache;
     const semir::Module &Source = *Import.Module;
+    llvm::StringSet<> InlineNames;
+    for (const semir::Module::InlineFunction &Inline : Source.InlineFunctions)
+      InlineNames.insert(Source.Names.get(Inline.Name));
     auto ImportAttribute = [&](semir::AttributeId Id) {
       const semir::Attribute &Attribute = Source.Attributes.get(Id);
       semir::Attribute Copy;
@@ -4824,6 +4888,12 @@ void Sema::Impl::importDeclarations() {
       llvm::StringRef Name = Source.Names.get(Function.Name);
       if (Name.empty())
         continue;
+      if (InlineNames.contains(Name)) {
+        for (const auto &Selected : Import.Selected)
+          if (Selected.first == Name)
+            SelectedNames.insert(Name);
+        continue;
+      }
       llvm::StringRef LocalName = Name;
       if (!Import.Selected.empty()) {
         LocalName = {};
@@ -10312,8 +10382,6 @@ void Sema::Impl::prepareMetaFunctions() {
 
 void Sema::Impl::importMetaDefinitions() {
   for (ImportedModule &Import : Options.ImportedModules) {
-    if (!Import.Meta)
-      continue;
     auto ExposedName = [&](llvm::StringRef SourceName) {
       if (Import.Selected.empty())
         return SourceName;
@@ -10323,48 +10391,50 @@ void Sema::Impl::importMetaDefinitions() {
                                                          : Selected.second);
       return llvm::StringRef();
     };
-    for (const auto &Entry : Import.Meta->MetaFunctions) {
-      llvm::StringRef LocalName = ExposedName(Entry.getKey());
-      if (LocalName.empty())
-        continue;
-      if (Import.Selected.empty())
-        Import.ExposedNames.push_back(LocalName.str());
-      MetaFunctionDef Definition = Entry.getValue();
-      Definition.Name = LocalName.str();
-      MetaFunctions.try_emplace(LocalName, std::move(Definition));
-      if (!Import.Path.empty()) {
-        std::string Qualified = Import.Path + "." + Entry.getKey().str();
-        MetaFunctionDef QualifiedDefinition = Entry.getValue();
-        QualifiedDefinition.Name = Qualified;
-        MetaFunctions.try_emplace(Qualified, std::move(QualifiedDefinition));
+    if (Import.Meta) {
+      for (const auto &Entry : Import.Meta->MetaFunctions) {
+        llvm::StringRef LocalName = ExposedName(Entry.getKey());
+        if (LocalName.empty())
+          continue;
+        if (Import.Selected.empty())
+          Import.ExposedNames.push_back(LocalName.str());
+        MetaFunctionDef Definition = Entry.getValue();
+        Definition.Name = LocalName.str();
+        MetaFunctions.try_emplace(LocalName, std::move(Definition));
+        if (!Import.Path.empty()) {
+          std::string Qualified = Import.Path + "." + Entry.getKey().str();
+          MetaFunctionDef QualifiedDefinition = Entry.getValue();
+          QualifiedDefinition.Name = Qualified;
+          MetaFunctions.try_emplace(Qualified, std::move(QualifiedDefinition));
+        }
+        if (!Import.Alias.empty()) {
+          std::string Qualified = Import.Alias + "." + Entry.getKey().str();
+          MetaFunctionDef QualifiedDefinition = Entry.getValue();
+          QualifiedDefinition.Name = Qualified;
+          MetaFunctions.try_emplace(Qualified, std::move(QualifiedDefinition));
+        }
       }
-      if (!Import.Alias.empty()) {
-        std::string Qualified = Import.Alias + "." + Entry.getKey().str();
-        MetaFunctionDef QualifiedDefinition = Entry.getValue();
-        QualifiedDefinition.Name = Qualified;
-        MetaFunctions.try_emplace(Qualified, std::move(QualifiedDefinition));
-      }
-    }
-    for (const auto &Entry : Import.Meta->ProcMacros) {
-      llvm::StringRef LocalName = ExposedName(Entry.getKey());
-      if (LocalName.empty())
-        continue;
-      if (Import.Selected.empty())
-        Import.ExposedNames.push_back(LocalName.str());
-      ProcMacroDef Definition = Entry.getValue();
-      Definition.Name = LocalName.str();
-      ProcMacros.try_emplace(LocalName, std::move(Definition));
-      if (!Import.Path.empty()) {
-        std::string Qualified = Import.Path + "." + Entry.getKey().str();
-        ProcMacroDef QualifiedDefinition = Entry.getValue();
-        QualifiedDefinition.Name = Qualified;
-        ProcMacros.try_emplace(Qualified, std::move(QualifiedDefinition));
-      }
-      if (!Import.Alias.empty()) {
-        std::string Qualified = Import.Alias + "." + Entry.getKey().str();
-        ProcMacroDef QualifiedDefinition = Entry.getValue();
-        QualifiedDefinition.Name = Qualified;
-        ProcMacros.try_emplace(Qualified, std::move(QualifiedDefinition));
+      for (const auto &Entry : Import.Meta->ProcMacros) {
+        llvm::StringRef LocalName = ExposedName(Entry.getKey());
+        if (LocalName.empty())
+          continue;
+        if (Import.Selected.empty())
+          Import.ExposedNames.push_back(LocalName.str());
+        ProcMacroDef Definition = Entry.getValue();
+        Definition.Name = LocalName.str();
+        ProcMacros.try_emplace(LocalName, std::move(Definition));
+        if (!Import.Path.empty()) {
+          std::string Qualified = Import.Path + "." + Entry.getKey().str();
+          ProcMacroDef QualifiedDefinition = Entry.getValue();
+          QualifiedDefinition.Name = Qualified;
+          ProcMacros.try_emplace(Qualified, std::move(QualifiedDefinition));
+        }
+        if (!Import.Alias.empty()) {
+          std::string Qualified = Import.Alias + "." + Entry.getKey().str();
+          ProcMacroDef QualifiedDefinition = Entry.getValue();
+          QualifiedDefinition.Name = Qualified;
+          ProcMacros.try_emplace(Qualified, std::move(QualifiedDefinition));
+        }
       }
     }
     if (Import.Module) {
@@ -10446,6 +10516,104 @@ void Sema::Impl::importMetaDefinitions() {
         if (!Import.Alias.empty())
           InsertTemplate(Import.Alias + "." + SourceName.str());
       }
+    }
+  }
+}
+
+void Sema::Impl::importInlineDefinitions() {
+  for (ImportedModule &Import : Options.ImportedModules) {
+    if (!Import.Module || Import.Module->InlineFunctions.empty())
+      continue;
+    const semir::Module &Source = *Import.Module;
+    for (const semir::Module::InlineFunction &Inline : Source.InlineFunctions) {
+      llvm::StringRef Name = Source.Names.get(Inline.Name);
+      if (Name.empty() || Inline.Text.empty())
+        continue;
+      std::string LocalName;
+      if (Import.Selected.empty()) {
+        LocalName = Name.str();
+      } else {
+        for (const auto &Selected : Import.Selected)
+          if (Selected.first == Name)
+            LocalName =
+                Selected.second.empty() ? Selected.first : Selected.second;
+        if (LocalName.empty())
+          continue;
+      }
+
+      FileID File = SourceManagerRef.addBuffer(
+          ("<inline>." + Source.ModulePath + "." + Name).str(), Inline.Text);
+      TokenizedBuffer Tokens =
+          Lexer::tokenize(SourceManagerRef, File, Diagnostics);
+      auto ParsedInline = std::make_unique<ParsedFile>(Parser::parseTokens(
+          SourceManagerRef, std::move(Tokens), Diagnostics));
+      NodeId FunctionNode;
+      for (NodeId Node : ParsedInline->Items)
+        if (ParsedInline->Tree.getNodeKind(Node) ==
+            NodeKind::FunctionDefinition) {
+          FunctionNode = Node;
+          break;
+        }
+      if (!FunctionNode.isValid()) {
+        Diagnostics.report(DiagnosticID::err_invalid_interface, Import.Location,
+                           {Name.str(), "malformed inline function"});
+        continue;
+      }
+
+      ParsedFile *SavedFile = ActiveFile;
+      const semir::Module *SavedModule = ActiveTemplateModule;
+      llvm::StringMap<semir::MetadataId> SavedMetadataDefs;
+
+      ActiveFile = ParsedInline.get();
+      SavedMetadataDefs.swap(MetadataDefs);
+      prepareMetadata();
+
+      ActiveTemplateModule = Import.Module;
+      FunctionInfo Info;
+      Info.Node = FunctionNode;
+      Info.HasBody = true;
+      Info.File = ParsedInline.get();
+      Info.SourceModule = Import.Module;
+      parseFunctionHeader(FunctionNode, Info);
+      Info.MetadataDefs = std::move(MetadataDefs);
+      MetadataDefs.swap(SavedMetadataDefs);
+      ActiveTemplateModule = SavedModule;
+      ActiveFile = SavedFile;
+      if (!Info.ID.isValid())
+        continue;
+
+      // Imported copies live in every module that calls the helper.  The
+      // linkonce_odr linkage keeps a single copy after linking, and the body
+      // is available in this module for the always inliner.
+      semir::Function &Function = Module.Functions[Info.ID.getRawEncoding()];
+      Function.Link = semir::Linkage::LinkOnceODR;
+      Function.IsDeclaration = false;
+      Function.IsExternal = false;
+      Function.IsImported = true;
+      ImportedSymbols.insert(Name);
+
+      auto RegisterName = [&](llvm::StringRef Key) {
+        if (Key.empty())
+          return;
+        auto Existing = FunctionNames.find(Key);
+        if (Existing != FunctionNames.end()) {
+          if (Existing->second != Info.ID)
+            Diagnostics.report(DiagnosticID::err_import_collision,
+                               Import.Location, {Key.str()});
+          return;
+        }
+        FunctionNames.try_emplace(Key, Info.ID);
+      };
+      RegisterName(LocalName);
+      if (!Import.Path.empty())
+        RegisterName(Import.Path + "." + Name.str());
+      if (!Import.Alias.empty())
+        RegisterName(Import.Alias + "." + Name.str());
+      if (Import.Selected.empty())
+        Import.ExposedNames.push_back(Name.str());
+
+      ImportedFiles.push_back(std::move(ParsedInline));
+      FunctionInfos.push_back(std::move(Info));
     }
   }
 }
@@ -14542,9 +14710,14 @@ std::string Sema::Impl::sourceText(const TokenizedBuffer &Tokens,
 }
 
 std::string Sema::Impl::templateSourceText(const TemplateDef &Definition) {
-  const ParsedFile &File = Definition.File ? *Definition.File : Parsed;
+  return definitionSourceText(Definition.File ? *Definition.File : Parsed,
+                              Definition.Node);
+}
+
+std::string Sema::Impl::definitionSourceText(const ParsedFile &File,
+                                             NodeId Node) {
   const TokenizedBuffer &Tokens = File.Tokens;
-  TokenIndex Begin = File.Tree.getTokenIndex(Definition.Node);
+  TokenIndex Begin = File.Tree.getTokenIndex(Node);
   uint32_t Position = Begin.getRawEncoding();
   while (Position >= 2) {
     uint32_t Close = Position - 1;
@@ -14567,7 +14740,7 @@ std::string Sema::Impl::templateSourceText(const TemplateDef &Definition) {
     Begin = TokenIndex(Open - 1);
     Position = Open - 1;
   }
-  TokenIndex End = File.Tree.getEndTokenIndex(Definition.Node);
+  TokenIndex End = File.Tree.getEndTokenIndex(Node);
   std::string Text;
   for (NodeId Item : File.Items) {
     NodeKind Kind = File.Tree.getNodeKind(Item);

@@ -1,0 +1,27 @@
+; RUN: %pllvm --target i686-pc-linux-gnu --emit-llvm-text %s -o %t.linux.ll
+; RUN: %FileCheck %s --check-prefix=LINUX --input-file=%t.linux.ll
+; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-llvm-text %s -o %t.aarch64.ll
+; RUN: %FileCheck %s --check-prefix=LINUX --input-file=%t.aarch64.ll
+; RUN: %pllvm --target x86_64-apple-darwin --emit-llvm-text %s -o %t.darwin.ll
+; RUN: %FileCheck %s --check-prefix=DARWIN --input-file=%t.darwin.ll
+; RUN: %pllvm --target x86_64-pc-windows-msvc --emit-llvm-text %s -o %t.win.ll
+; RUN: %FileCheck %s --check-prefix=WINDOWS --input-file=%t.win.ll
+
+; The helper template carries one cfg-selected accessor for the target.
+; LINUX: %{{[0-9]+}} = call ptr @__errno_location()
+; LINUX-NOT: call ptr @__error()
+; LINUX-NOT: call ptr @_errno()
+; DARWIN: %{{[0-9]+}} = call ptr @__error()
+; DARWIN-NOT: call ptr @__errno_location()
+; DARWIN-NOT: call ptr @_errno()
+; WINDOWS: %{{[0-9]+}} = call ptr @_errno()
+; WINDOWS-NOT: call ptr @__errno_location()
+; WINDOWS-NOT: call ptr @__error()
+
+import pllvm.libc.errno
+
+define ptr @errno_addr() {
+entry:
+  %p = call ptr @errno_ptr()
+  ret ptr %p
+}

@@ -1,0 +1,19 @@
+; RUN: %pllvm -O0 --emit-obj %s -o %t.o
+; RUN: %llvm-readobj --symbols %t.o | %FileCheck %s --check-prefix=SYM --implicit-check-not=errno_get --implicit-check-not=errno_ptr --implicit-check-not=errno_set
+; RUN: %pllvm -O0 --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: define linkonce_odr i32 @{{.*}}errno_get{{.*}}() #[[ATTR:[0-9]+]] {
+; CHECK: attributes #[[ATTR]] = { alwaysinline }
+; SYM: Name: main
+
+import pllvm.libc.errno
+
+define i32 @main() {
+entry:
+  call void @errno_set(i32 1)
+  %v = call i32 @errno_get()
+  %p = call ptr @errno_ptr()
+  %w = load i32, ptr %p
+  %r = add i32 %v, %w
+  ret i32 %r
+}

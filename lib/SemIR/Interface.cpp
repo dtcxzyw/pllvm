@@ -420,6 +420,9 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
        << hexEncode(Item.Text) << " " << (Item.HasFastMathDefaults ? 1 : 0)
        << " " << Item.FastMathFlags << "\n";
   }
+  for (const semir::Module::InlineFunction &Inline : Module.InlineFunctions)
+    Os << "inline " << Module.Names.get(Inline.Name) << " "
+       << hexEncode(Inline.Text) << "\n";
   for (const ExportedConstant &Constant : Module.ExportedConstants) {
     Os << "constant " << Module.Names.get(Constant.Name) << " "
        << typeText(Module, Constant.Type) << " "
@@ -1256,6 +1259,23 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
         Item.OriginLine = static_cast<uint32_t>(Line);
     }
     NewModule->MetaItems.push_back(std::move(Item));
+  }
+
+  for (llvm::StringRef Line : Lines) {
+    if (!Line.starts_with("inline "))
+      continue;
+    Line = Line.drop_front(7);
+    size_t Space = Line.find(' ');
+    if (Space == llvm::StringRef::npos)
+      continue;
+    llvm::StringRef Name = Line.take_front(Space);
+    llvm::StringRef Encoded = Line.drop_front(Space + 1);
+    Module::InlineFunction Inline;
+    Inline.Name = NewModule->Names.add(Name);
+    if (!Encoded.empty() && !hexDecode(Encoded, Inline.Text))
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "malformed inline function text");
+    NewModule->InlineFunctions.push_back(std::move(Inline));
   }
 
   for (llvm::StringRef Line : Lines) {
