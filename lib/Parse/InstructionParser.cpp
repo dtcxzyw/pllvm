@@ -7,6 +7,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/BinaryFormat/Dwarf.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <functional>
@@ -703,10 +704,9 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     Cursor.spelling().getAsInteger(10, Value);
     Cursor.advance();
     HasAlignment = true;
-    if (Value == 0) {
-      Context.Host.reportError(
-          DiagnosticID::err_invalid_instruction, Location,
-          {"alignment must be a positive power of two, not 0"});
+    if (Value == 0 || !llvm::isPowerOf2_64(Value)) {
+      Context.Host.reportError(DiagnosticID::err_invalid_instruction, Location,
+                               {"alignment must be a positive power of two"});
       return;
     }
     Alignment = static_cast<uint32_t>(Value);

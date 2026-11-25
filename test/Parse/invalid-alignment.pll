@@ -1,5 +1,5 @@
 ; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
-; CHECK-COUNT-5: alignment must be a positive power of two
+; CHECK-COUNT-6: alignment must be a positive power of two
 
 define void @f(ptr %p) {
 entry:
@@ -8,5 +8,6 @@ entry:
   store i32 0, ptr %p, align 0
   %c = atomicrmw add ptr %p, i32 1 seq_cst, align 0
   %d = cmpxchg ptr %p, i32 0, i32 1 seq_cst seq_cst, align 0
+  %e = alloca i32, align 3
   ret void
 }
