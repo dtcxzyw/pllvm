@@ -1,0 +1,86 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+; LLVM 24 spells floating-point bit patterns as f0x followed by exactly as
+; many hexadecimal digits as the declared type needs. The legacy 0x hex float
+; value form must keep working as well.
+; CHECK-DAG: define i32 @f0x_double_ok()
+; CHECK-DAG: define i32 @f0x_float_ok()
+; CHECK-DAG: define i32 @f0x_half_ok()
+; CHECK-DAG: define i32 @f0x_bfloat_ok()
+; CHECK-DAG: define i32 @f0x_negative_ok()
+; CHECK-DAG: define i32 @hex_value_ok()
+
+macro @check_f0x_double($name: symbol) -> code {
+entry:
+  %v = fadd double f0x3ff0000000000000, 0.0
+  %ok = fcmp oeq double %v, 1.0
+  %r = zext i1 %ok to i32
+  quote { define i32 $name() { entry: ret i32 $r } }
+}
+
+macro @check_f0x_float($name: symbol) -> code {
+entry:
+  %v = fadd float f0x3f800000, 0.0
+  %ok = fcmp oeq float %v, 1.0
+  %r = zext i1 %ok to i32
+  quote { define i32 $name() { entry: ret i32 $r } }
+}
+
+macro @check_f0x_half($name: symbol) -> code {
+entry:
+  %v = fadd half f0x3c00, 0.0
+  %ok = fcmp oeq half %v, 1.0
+  %r = zext i1 %ok to i32
+  quote { define i32 $name() { entry: ret i32 $r } }
+}
+
+macro @check_f0x_bfloat($name: symbol) -> code {
+entry:
+  %v = fadd bfloat f0x3f80, 0.0
+  %ok = fcmp oeq bfloat %v, 1.0
+  %r = zext i1 %ok to i32
+  quote { define i32 $name() { entry: ret i32 $r } }
+}
+
+macro @check_f0x_negative($name: symbol) -> code {
+entry:
+  %v = fadd double -f0x3ff0000000000000, 0.0
+  %ok = fcmp oeq double %v, -1.0
+  %r = zext i1 %ok to i32
+  quote { define i32 $name() { entry: ret i32 $r } }
+}
+
+macro @check_hex_value($name: symbol) -> code {
+entry:
+  %v = fadd double 0x1.fp3, 0.0
+  %ok = fcmp oeq double %v, 15.5
+  %r = zext i1 %ok to i32
+  quote { define i32 $name() { entry: ret i32 $r } }
+}
+
+@check_f0x_double!(symbol @f0x_double_ok)
+@check_f0x_float!(symbol @f0x_float_ok)
+@check_f0x_half!(symbol @f0x_half_ok)
+@check_f0x_bfloat!(symbol @f0x_bfloat_ok)
+@check_f0x_negative!(symbol @f0x_negative_ok)
+@check_hex_value!(symbol @hex_value_ok)
+
+define i32 @main() {
+entry:
+  %a = call i32 @f0x_double_ok()
+  %b = call i32 @f0x_float_ok()
+  %c = call i32 @f0x_half_ok()
+  %d = call i32 @f0x_bfloat_ok()
+  %e = call i32 @f0x_negative_ok()
+  %f = call i32 @hex_value_ok()
+  %ab = and i32 %a, %b
+  %cd = and i32 %c, %d
+  %ef = and i32 %e, %f
+  %all = and i32 %ab, %cd
+  %all2 = and i32 %all, %ef
+  %status = xor i32 %all2, 1
+  ret i32 %status
+}

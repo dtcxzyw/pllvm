@@ -6,6 +6,7 @@
 #include "pllvm/Meta/ValueABI.h"
 
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/IR/InstrTypes.h"
 #include "llvm/IR/Instruction.h"
@@ -555,16 +556,27 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
     return boxConstant(Value::integer(std::move(Integer)));
   }
   if (Cursor.at(TokenKind::Float)) {
-    double Value = 0.0;
-    if (Cursor.spelling().getAsDouble(Value))
-      return std::nullopt;
+    llvm::StringRef Spelling = Cursor.spelling();
     Cursor.advance();
-    llvm::APFloat Floating(Value);
-    bool LosesInfo = false;
-    Floating.convert(floatSemanticsForKind(FloatType),
-                     llvm::APFloat::rmNearestTiesToEven, &LosesInfo);
-    Floating.convert(llvm::APFloat::IEEEdouble(),
-                     llvm::APFloat::rmNearestTiesToEven, &LosesInfo);
+    llvm::APFloat Floating(llvm::APFloat::IEEEdouble());
+    if (Spelling.starts_with("f0x") || Spelling.starts_with("f0X")) {
+      llvm::StringRef Digits = Spelling.drop_front(3);
+      const llvm::fltSemantics &Semantics = floatSemanticsForKind(FloatType);
+      unsigned Width = llvm::APFloat::semanticsSizeInBits(Semantics);
+      if (Digits.size() * 4 != Width ||
+          !llvm::all_of(Digits, [](char C) { return llvm::isHexDigit(C); }))
+        return std::nullopt;
+      llvm::APFloat Pattern(Semantics, llvm::APInt(Width, Digits, 16));
+      bool LosesInfo = false;
+      Pattern.convert(llvm::APFloat::IEEEdouble(),
+                      llvm::APFloat::rmNearestTiesToEven, &LosesInfo);
+      Floating = Pattern;
+    } else {
+      double Value = 0.0;
+      if (Spelling.getAsDouble(Value))
+        return std::nullopt;
+      Floating = llvm::APFloat(Value);
+    }
     if (Negative)
       Floating.changeSign();
     return boxConstant(Value::floating(std::move(Floating)));

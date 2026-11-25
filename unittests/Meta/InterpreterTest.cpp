@@ -224,6 +224,36 @@ TEST_F(InterpreterTest, EvaluatesCastsAcrossFormats) {
   EXPECT_EQ(*Value, 1u);
 }
 
+TEST_F(InterpreterTest, EvaluatesHexadecimalFloatLiterals) {
+  Source = "meta define i64 @hex() {\n"
+           "entry:\n"
+           "  %d = fadd double f0x3ff0000000000000, 0.0\n"
+           "  %ok1 = fcmp oeq double %d, 1.0\n"
+           "  %f = fadd float f0x3f800000, 0.0\n"
+           "  %ok2 = fcmp oeq float %f, 1.0\n"
+           "  %h = fadd half f0x3c00, 0.0\n"
+           "  %ok3 = fcmp oeq half %h, 1.0\n"
+           "  %b = fadd bfloat f0x3f80, 0.0\n"
+           "  %ok4 = fcmp oeq bfloat %b, 1.0\n"
+           "  %n = fadd double -f0x3ff0000000000000, 0.0\n"
+           "  %ok5 = fcmp oeq double %n, -1.0\n"
+           "  %x = fadd double 0x1.fp3, 0.0\n"
+           "  %ok6 = fcmp oeq double %x, 15.5\n"
+           "  %a1 = and i1 %ok1, %ok2\n"
+           "  %a2 = and i1 %ok3, %ok4\n"
+           "  %a3 = and i1 %ok5, %ok6\n"
+           "  %a12 = and i1 %a1, %a2\n"
+           "  %all = and i1 %a12, %a3\n"
+           "  %r = zext i1 %all to i64\n"
+           "  ret i64 %r\n"
+           "}\n";
+  Host.Functions["hex"] = define("hex");
+  meta::Interpreter Interpreter(Host, Diagnostics);
+  auto Value = Interpreter.evaluate("hex");
+  ASSERT_TRUE(static_cast<bool>(Value)) << llvm::toString(Value.takeError());
+  EXPECT_EQ(*Value, 1u);
+}
+
 TEST_F(InterpreterTest, ReportsRecursiveMetaFunctions) {
   Source = "meta define i64 @loop() {\n"
            "entry:\n"

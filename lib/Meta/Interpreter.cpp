@@ -1324,13 +1324,23 @@ struct Interpreter::Impl {
                                            const llvm::fltSemantics &Semantics,
                                            TokenIndex Location) {
     llvm::APFloat Value(Semantics);
-    if (Spelling.starts_with("0x") && Spelling.size() > 2 &&
-        llvm::all_of(Spelling.drop_front(2),
-                     [](char C) { return llvm::isHexDigit(C); })) {
+    if (Spelling.starts_with("f0x") || Spelling.starts_with("f0X")) {
+      llvm::StringRef Digits = Spelling.drop_front(3);
       unsigned Bits = llvm::APFloat::semanticsSizeInBits(Semantics);
-      llvm::APInt Pattern(Bits, Spelling.drop_front(2), 16);
-      Value = llvm::APFloat(Semantics, Pattern);
+      if (Digits.size() * 4 != Bits ||
+          !llvm::all_of(Digits, [](char C) { return llvm::isHexDigit(C); }))
+        return errorAt("invalid floating-point meta value", Location);
+      Value = llvm::APFloat(Semantics, llvm::APInt(Bits, Digits, 16));
       return Value;
+    }
+    if (Spelling.starts_with("0x") && Spelling.size() > 2) {
+      llvm::StringRef Pattern = Spelling.drop_front(2);
+      unsigned Bits = llvm::APFloat::semanticsSizeInBits(Semantics);
+      if (Pattern.size() * 4 == Bits &&
+          llvm::all_of(Pattern, [](char C) { return llvm::isHexDigit(C); })) {
+        Value = llvm::APFloat(Semantics, llvm::APInt(Bits, Pattern, 16));
+        return Value;
+      }
     }
     llvm::Expected<llvm::APFloat::opStatus> Status =
         Value.convertFromString(Spelling, llvm::APFloat::rmNearestTiesToEven);
