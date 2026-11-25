@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Meta/Interpreter.h"
 
+#include "Layout.h"
+
 #include "pllvm/SemIR/SemIR.h"
 #include "pllvm/Support/SourceManager.h"
 
@@ -42,129 +44,9 @@ struct ParsedFunction {
   llvm::SmallVector<unsigned, 0> ParameterTypes;
 };
 
-struct TypeInfo {
-  enum class Kind { Integer, Float, Void, Aggregate } Kind = Kind::Integer;
-  unsigned Bits = 64;
-  semir::FloatKind FloatKind = semir::FloatKind::Double;
-  /// True when the element layout is known, i.e. the type was spelled as an
-  /// explicit aggregate rather than a named type.
-  bool Complete = false;
-  bool Packed = false;
-  uint64_t ArrayCount = 0;
-  std::vector<TypeInfo> Elements;
-
-  bool isInteger() const { return Kind == Kind::Integer; }
-  bool isFloat() const { return Kind == Kind::Float; }
-  bool isVoid() const { return Kind == Kind::Void; }
-  bool isAggregate() const { return Kind == Kind::Aggregate; }
-};
+using TypeInfo = MetaType;
 
 } // namespace
-
-static uint64_t alignTo(uint64_t Value, uint64_t Alignment) {
-  return (Value + Alignment - 1) / Alignment * Alignment;
-}
-
-static std::optional<uint64_t> typeAlign(const TypeInfo &Type) {
-  switch (Type.Kind) {
-  case TypeInfo::Kind::Void:
-    return 1;
-  case TypeInfo::Kind::Integer: {
-    uint64_t Size = (Type.Bits + 7) / 8;
-    uint64_t Alignment = 1;
-    while (Alignment < Size)
-      Alignment <<= 1;
-    return Alignment;
-  }
-  case TypeInfo::Kind::Float:
-    switch (Type.FloatKind) {
-    case semir::FloatKind::Half:
-    case semir::FloatKind::BFloat:
-      return 2;
-    case semir::FloatKind::Float:
-      return 4;
-    case semir::FloatKind::Double:
-      return 8;
-    case semir::FloatKind::X86_FP80:
-    case semir::FloatKind::FP128:
-    case semir::FloatKind::PPC_FP128:
-      return 16;
-    }
-    return std::nullopt;
-  case TypeInfo::Kind::Aggregate:
-    if (!Type.Complete)
-      return std::nullopt;
-    if (Type.Packed)
-      return 1;
-    if (Type.ArrayCount != 0 && Type.Elements.size() == 1)
-      return typeAlign(Type.Elements[0]);
-    {
-      uint64_t Alignment = 1;
-      for (const TypeInfo &Element : Type.Elements) {
-        auto ElementAlign = typeAlign(Element);
-        if (!ElementAlign)
-          return std::nullopt;
-        Alignment = std::max(Alignment, *ElementAlign);
-      }
-      return Alignment;
-    }
-  }
-  return std::nullopt;
-}
-
-static std::optional<uint64_t> typeSize(const TypeInfo &Type) {
-  switch (Type.Kind) {
-  case TypeInfo::Kind::Void:
-    return 0;
-  case TypeInfo::Kind::Integer:
-    return (Type.Bits + 7) / 8;
-  case TypeInfo::Kind::Float:
-    switch (Type.FloatKind) {
-    case semir::FloatKind::Half:
-    case semir::FloatKind::BFloat:
-      return 2;
-    case semir::FloatKind::Float:
-      return 4;
-    case semir::FloatKind::Double:
-      return 8;
-    case semir::FloatKind::X86_FP80:
-    case semir::FloatKind::FP128:
-    case semir::FloatKind::PPC_FP128:
-      return 16;
-    }
-    return std::nullopt;
-  case TypeInfo::Kind::Aggregate:
-    if (!Type.Complete)
-      return std::nullopt;
-    if (Type.ArrayCount != 0 && Type.Elements.size() == 1) {
-      auto ElementSize = typeSize(Type.Elements[0]);
-      auto ElementAlign = typeAlign(Type.Elements[0]);
-      if (!ElementSize || !ElementAlign)
-        return std::nullopt;
-      return Type.ArrayCount * alignTo(*ElementSize, *ElementAlign);
-    }
-    {
-      uint64_t Size = 0;
-      for (const TypeInfo &Element : Type.Elements) {
-        auto ElementSize = typeSize(Element);
-        auto ElementAlign = typeAlign(Element);
-        if (!ElementSize || !ElementAlign)
-          return std::nullopt;
-        if (!Type.Packed)
-          Size = alignTo(Size, *ElementAlign);
-        Size += *ElementSize;
-      }
-      if (!Type.Packed) {
-        auto Alignment = typeAlign(Type);
-        if (!Alignment)
-          return std::nullopt;
-        Size = alignTo(Size, *Alignment);
-      }
-      return Size;
-    }
-  }
-  return std::nullopt;
-}
 
 namespace {
 
@@ -1149,27 +1031,12 @@ struct Interpreter::Impl {
                 continue;
               return errorAt("getelementptr index out of range", Location);
             }
-            uint64_t FieldOffset = 0;
-            for (uint64_t Field = 0; Field != IndexValue; ++Field) {
-              auto Size = typeSize(Current->Elements[Field]);
-              auto Alignment = typeAlign(Current->Elements[Field]);
-              if (!Size || !Alignment)
-                return errorAt(
-                    "cannot compute getelementptr offset for this type",
-                    Location);
-              if (!Current->Packed)
-                FieldOffset = alignTo(FieldOffset, *Alignment);
-              FieldOffset += *Size;
-            }
-            if (!Current->Packed) {
-              auto Alignment = typeAlign(Current->Elements[IndexValue]);
-              if (!Alignment)
-                return errorAt(
-                    "cannot compute getelementptr offset for this type",
-                    Location);
-              FieldOffset = alignTo(FieldOffset, *Alignment);
-            }
-            Offset += FieldOffset;
+            auto FieldOffset = structFieldOffset(*Current, IndexValue);
+            if (!FieldOffset)
+              return errorAt(
+                  "cannot compute getelementptr offset for this type",
+                  Location);
+            Offset += *FieldOffset;
             Current = &Current->Elements[IndexValue];
           }
           uint64_t Address = Pointer->Kind == Value::Kind::Integer
@@ -1500,6 +1367,11 @@ struct Interpreter::Impl {
         return true;
       }
       skipBalancedType(Cursor);
+      return true;
+    }
+    if (Cursor.at(TokenKind::LocalName)) {
+      Type.Kind = TypeInfo::Kind::Aggregate;
+      Cursor.advance();
       return true;
     }
     if (!Cursor.at(TokenKind::Identifier))

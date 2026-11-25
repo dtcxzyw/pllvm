@@ -1,0 +1,19 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: cannot compute getelementptr offset for this type
+
+%T = type { i8, i64 }
+
+macro @gep_named() -> code {
+entry:
+  %p = getelementptr %T, ptr null, i64 0, i64 1
+  %v = ptrtoint ptr %p to i64
+  quote { store i64 $v, ptr @out }
+}
+
+@out = global i64 0
+
+define i32 @main() {
+entry:
+  @gep_named!()
+  ret i32 0
+}

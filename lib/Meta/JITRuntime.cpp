@@ -570,6 +570,37 @@ uint64_t pllvmMetaJitShuffle(uint64_t FirstHandle, uint64_t SecondHandle,
   return box(Value::list(std::move(Result)));
 }
 
+uint64_t pllvmMetaJitGep(uint64_t BaseHandle, const uint64_t *Indices,
+                         const uint64_t *Scales, size_t Count,
+                         uint64_t ConstantOffset) {
+  Value *Base = get(BaseHandle);
+  if (!Base) {
+    setError("invalid getelementptr base");
+    return 0;
+  }
+  uint64_t Address = 0;
+  if (Base->Kind == ValueKind::Integer)
+    Address = Base->Integer.getZExtValue();
+  else if (Base->Kind != ValueKind::Null) {
+    setError("getelementptr base must be an integer address");
+    return 0;
+  }
+  uint64_t Offset = ConstantOffset;
+  if (Count != 0 && !Scales) {
+    setError("invalid getelementptr scales");
+    return 0;
+  }
+  for (size_t I = 0; I != Count; ++I) {
+    Value *Index = get(Indices ? Indices[I] : 0);
+    if (!Index || Index->Kind != ValueKind::Integer) {
+      setError("invalid getelementptr index");
+      return 0;
+    }
+    Offset += Index->Integer.getZExtValue() * Scales[I];
+  }
+  return box(Value::integer(llvm::APInt(64, Address + Offset)));
+}
+
 uint64_t pllvmMetaJitCall(uint64_t RuntimeHandle, const char *Callee,
                           size_t Length, const uint64_t *Arguments,
                           size_t Count, uint64_t Location) {
@@ -669,6 +700,7 @@ void registerJITRuntimeSymbols(llvm::orc::LLJIT &Jit) {
   Add("pllvm_meta_jit_insert", &pllvmMetaJitInsert);
   Add("pllvm_meta_jit_extract", &pllvmMetaJitExtract);
   Add("pllvm_meta_jit_shuffle", &pllvmMetaJitShuffle);
+  Add("pllvm_meta_jit_gep", &pllvmMetaJitGep);
   Add("pllvm_meta_jit_call", &pllvmMetaJitCall);
   Add("pllvm_meta_jit_lookup", &pllvmMetaJitLookup);
   Add("pllvm_meta_jit_type", &pllvmMetaJitType);

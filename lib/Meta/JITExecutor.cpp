@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Meta/JITExecutor.h"
 
+#include "Layout.h"
+
 #include "pllvm/IR/Builder.h"
 #include "pllvm/Meta/JIT.h"
 #include "pllvm/Meta/ValueABI.h"
 
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
@@ -224,6 +227,155 @@ static void readScalarType(TokenCursor &Cursor, unsigned &IntegerBits,
   skipType(Cursor);
 }
 
+static semir::FloatKind semirFloatKind(unsigned Kind) {
+  switch (static_cast<FloatKind>(Kind)) {
+  case FloatKind::Half:
+    return semir::FloatKind::Half;
+  case FloatKind::BFloat:
+    return semir::FloatKind::BFloat;
+  case FloatKind::Float:
+    return semir::FloatKind::Float;
+  case FloatKind::Double:
+    return semir::FloatKind::Double;
+  case FloatKind::X86_FP80:
+    return semir::FloatKind::X86_FP80;
+  case FloatKind::FP128:
+    return semir::FloatKind::FP128;
+  case FloatKind::PPC_FP128:
+    return semir::FloatKind::PPC_FP128;
+  }
+  llvm_unreachable("unknown meta floating-point kind");
+}
+
+/// Parses a type spelling into the layout description shared with the
+/// interpreter.
+static bool parseMetaType(TokenCursor &Cursor, MetaType &Type) {
+  Type = MetaType();
+  if (Cursor.atEnd())
+    return false;
+  if (Cursor.atKeyword("void")) {
+    Type.Kind = MetaType::Kind::Void;
+    Cursor.advance();
+    return true;
+  }
+  if (Cursor.atKeyword("ptr")) {
+    Type.Kind = MetaType::Kind::Integer;
+    Type.Bits = 64;
+    Cursor.advance();
+    if (Cursor.consumeKeyword("addrspace")) {
+      Cursor.consume(TokenKind::LParen);
+      Cursor.advance();
+      Cursor.consume(TokenKind::RParen);
+    }
+    return true;
+  }
+  if (Cursor.at(TokenKind::LBrace)) {
+    Type.Kind = MetaType::Kind::Aggregate;
+    Type.Complete = true;
+    Cursor.advance();
+    while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
+      MetaType Element;
+      if (!parseMetaType(Cursor, Element))
+        break;
+      Type.Elements.push_back(std::move(Element));
+      if (!Cursor.consume(TokenKind::Comma))
+        break;
+    }
+    Cursor.consume(TokenKind::RBrace);
+    return true;
+  }
+  if (Cursor.at(TokenKind::LBracket)) {
+    Type.Kind = MetaType::Kind::Aggregate;
+    Type.Complete = true;
+    Cursor.advance();
+    if (Cursor.at(TokenKind::Integer)) {
+      Cursor.spelling().getAsInteger(10, Type.ArrayCount);
+      Cursor.advance();
+    }
+    (void)Cursor.consumeKeyword("x");
+    MetaType Element;
+    if (parseMetaType(Cursor, Element))
+      Type.Elements.push_back(std::move(Element));
+    else
+      Type.Complete = false;
+    Cursor.consume(TokenKind::RBracket);
+    return true;
+  }
+  if (Cursor.at(TokenKind::Less)) {
+    Type.Kind = MetaType::Kind::Aggregate;
+    if (Cursor.peek(1).Kind == TokenKind::LBrace) {
+      Type.Complete = true;
+      Type.Packed = true;
+      Cursor.advance(2);
+      while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
+        MetaType Element;
+        if (!parseMetaType(Cursor, Element))
+          break;
+        Type.Elements.push_back(std::move(Element));
+        if (!Cursor.consume(TokenKind::Comma))
+          break;
+      }
+      Cursor.consume(TokenKind::RBrace);
+      Cursor.consume(TokenKind::Greater);
+      return true;
+    }
+    if (Cursor.peek(1).Kind == TokenKind::Integer) {
+      Type.Complete = true;
+      Cursor.advance();
+      Cursor.spelling().getAsInteger(10, Type.ArrayCount);
+      Cursor.advance();
+      (void)Cursor.consumeKeyword("x");
+      MetaType Element;
+      if (parseMetaType(Cursor, Element))
+        Type.Elements.push_back(std::move(Element));
+      else
+        Type.Complete = false;
+      Cursor.consume(TokenKind::Greater);
+      return true;
+    }
+    skipBalanced(Cursor, TokenKind::Less, TokenKind::Greater);
+    return true;
+  }
+  if (Cursor.at(TokenKind::LocalName)) {
+    Type.Kind = MetaType::Kind::Aggregate;
+    Cursor.advance();
+    return true;
+  }
+  if (!Cursor.at(TokenKind::Identifier))
+    return false;
+  unsigned FloatType = static_cast<unsigned>(FloatKind::Double);
+  if (integerTypeBits(Cursor.spelling(), Type.Bits)) {
+    Type.Kind = MetaType::Kind::Integer;
+    Cursor.advance();
+    return true;
+  }
+  if (floatKindForName(Cursor.spelling(), FloatType)) {
+    Type.Kind = MetaType::Kind::Float;
+    Type.FloatKind = semirFloatKind(FloatType);
+    Type.Bits =
+        llvm::APFloat::semanticsSizeInBits(floatSemanticsForKind(FloatType));
+    Cursor.advance();
+    return true;
+  }
+  Type.Kind = MetaType::Kind::Aggregate;
+  Cursor.advance();
+  if (Cursor.at(TokenKind::LParen))
+    skipBalanced(Cursor, TokenKind::LParen, TokenKind::RParen);
+  return true;
+}
+
+/// Reads a constant integer index, which structure getelementptr requires.
+static bool readConstantIndex(TokenCursor &Cursor, uint64_t &Value) {
+  if (!Cursor.at(TokenKind::Integer))
+    return false;
+  llvm::APInt Integer;
+  if (!parseIntegerLiteral(Cursor.spelling(), 64, Integer))
+    return false;
+  Cursor.advance();
+  Value = Integer.getZExtValue();
+  return true;
+}
+
 static std::string tokenText(const TokenizedBuffer &Tokens, TokenIndex Begin,
                              TokenIndex End) {
   std::string Text;
@@ -271,6 +423,10 @@ private:
   builder::Handle emitExtract(builder::Handle Aggregate, unsigned Index);
   builder::Handle emitShuffle(builder::Handle First, builder::Handle Second,
                               builder::Handle Mask);
+  builder::Handle emitGep(builder::Handle Base,
+                          llvm::ArrayRef<builder::Handle> Indices,
+                          llvm::ArrayRef<uint64_t> Scales,
+                          uint64_t ConstantOffset);
   bool parseVectorType(TokenCursor &Cursor, uint64_t &Count, bool &IsFloat,
                        unsigned &Bits);
   builder::Handle zeroVector(uint64_t Count, bool IsFloat, unsigned Bits);
@@ -300,6 +456,9 @@ private:
   llvm::StringMap<builder::Handle> Values;
   llvm::StringMap<builder::Handle> Blocks;
   llvm::StringMap<builder::Handle> Declarations;
+  /// Values that are real LLVM pointers (currently alloca results) rather than
+  /// boxed meta value handles.
+  llvm::DenseSet<builder::Handle> RawPointers;
   builder::Handle Current = builder::InvalidHandle;
   const FunctionDefinition *CurrentDefinition = nullptr;
   unsigned StringCounter = 0;
@@ -432,6 +591,39 @@ builder::Handle Compiler::emitShuffle(builder::Handle First,
                                       builder::Handle Mask) {
   return emitHostCall("pllvm_meta_jit_shuffle", I64, {I64, I64, I64},
                       {First, Second, Mask});
+}
+
+builder::Handle Compiler::emitGep(builder::Handle Base,
+                                  llvm::ArrayRef<builder::Handle> Indices,
+                                  llvm::ArrayRef<uint64_t> Scales,
+                                  uint64_t ConstantOffset) {
+  builder::Handle IndicesArray = builder::InvalidHandle;
+  builder::Handle ScalesArray = builder::InvalidHandle;
+  if (!Indices.empty()) {
+    builder::Handle Count = Builder.constantInteger(I64, Indices.size());
+    IndicesArray = Builder.createAlloca(Current, I64, Count);
+    ScalesArray = Builder.createAlloca(Current, I64, Count);
+    if (IndicesArray == builder::InvalidHandle ||
+        ScalesArray == builder::InvalidHandle)
+      return builder::InvalidHandle;
+    for (size_t I = 0; I != Indices.size(); ++I) {
+      builder::Handle Index = Builder.constantInteger(I64, I);
+      builder::Handle IndexSlot =
+          Builder.gep(Current, I64, IndicesArray, {Index});
+      Builder.store(Current, Indices[I], IndexSlot);
+      builder::Handle ScaleSlot =
+          Builder.gep(Current, I64, ScalesArray, {Index});
+      builder::Handle Scale = Builder.constantInteger(I64, Scales[I]);
+      Builder.store(Current, Scale, ScaleSlot);
+    }
+  } else {
+    IndicesArray = Builder.constantNull(Ptr);
+    ScalesArray = Builder.constantNull(Ptr);
+  }
+  builder::Handle Count = Builder.constantInteger(I64, Indices.size());
+  builder::Handle Constant = Builder.constantInteger(I64, ConstantOffset);
+  return emitHostCall("pllvm_meta_jit_gep", I64, {I64, Ptr, Ptr, I64, I64},
+                      {Base, IndicesArray, ScalesArray, Count, Constant});
 }
 
 bool Compiler::parseVectorType(TokenCursor &Cursor, uint64_t &Count,
@@ -1105,6 +1297,8 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         if (Body.at(TokenKind::Identifier))
           skipType(Body);
         Value = Builder.createAlloca(Current, I64);
+        if (Value != builder::InvalidHandle)
+          RawPointers.insert(Value);
       } else if (Opcode == "load") {
         if (Body.at(TokenKind::Identifier))
           skipType(Body);
@@ -1375,6 +1569,94 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
             break;
         }
         Value = Builder.phi(Current, I64, Incoming, IncomingBlocks);
+      } else if (Opcode == "getelementptr") {
+        while (Body.at(TokenKind::Identifier) &&
+               (Body.spelling() == "inbounds" || Body.spelling() == "nusw" ||
+                Body.spelling() == "nuw" || Body.spelling() == "nsw"))
+          Body.advance();
+        MetaType SourceType;
+        if (!parseMetaType(Body, SourceType))
+          return llvm::createStringError(
+              llvm::inconvertibleErrorCode(),
+              "expected a getelementptr source type");
+        auto SourceSize = typeSize(SourceType);
+        if (!SourceSize)
+          return llvm::createStringError(
+              llvm::inconvertibleErrorCode(),
+              "cannot compute getelementptr offset for this type");
+        if (!Body.consume(TokenKind::Comma))
+          return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                         "malformed getelementptr");
+        auto Base = operand(Body);
+        if (!Base)
+          return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                         "malformed getelementptr base");
+        if (RawPointers.contains(*Base))
+          return llvm::createStringError(
+              llvm::inconvertibleErrorCode(),
+              "getelementptr over an alloca pointer is not supported by the "
+              "meta JIT");
+        llvm::SmallVector<builder::Handle, 4> Indices;
+        llvm::SmallVector<uint64_t, 4> Scales;
+        uint64_t ConstantOffset = 0;
+        bool FirstIndex = true;
+        const MetaType *Current = &SourceType;
+        while (Body.consume(TokenKind::Comma)) {
+          unsigned IndexBits = 0;
+          unsigned IndexFloat = static_cast<unsigned>(FloatKind::Double);
+          readScalarType(Body, IndexBits, IndexFloat);
+          if (FirstIndex) {
+            auto Index = operand(Body, IndexBits, IndexFloat);
+            if (!Index)
+              return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                             "malformed getelementptr index");
+            Indices.push_back(*Index);
+            Scales.push_back(*SourceSize);
+            FirstIndex = false;
+            continue;
+          }
+          if (!Current->Complete)
+            return llvm::createStringError(
+                llvm::inconvertibleErrorCode(),
+                "cannot compute getelementptr offset for this type");
+          if (Current->ArrayCount != 0 && Current->Elements.size() == 1) {
+            auto ElementSize = typeSize(Current->Elements[0]);
+            if (!ElementSize)
+              return llvm::createStringError(
+                  llvm::inconvertibleErrorCode(),
+                  "cannot compute getelementptr offset for this type");
+            auto Index = operand(Body, IndexBits, IndexFloat);
+            if (!Index)
+              return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                             "malformed getelementptr index");
+            Indices.push_back(*Index);
+            Scales.push_back(*ElementSize);
+            Current = &Current->Elements[0];
+            continue;
+          }
+          uint64_t IndexValue = 0;
+          if (!readConstantIndex(Body, IndexValue))
+            return llvm::createStringError(
+                llvm::inconvertibleErrorCode(),
+                "getelementptr structure index must be a constant integer");
+          if (IndexValue >= Current->Elements.size()) {
+            if (Current->Elements.empty() && IndexValue == 0)
+              continue;
+            return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                           "getelementptr index out of range");
+          }
+          auto FieldOffset = structFieldOffset(*Current, IndexValue);
+          if (!FieldOffset)
+            return llvm::createStringError(
+                llvm::inconvertibleErrorCode(),
+                "cannot compute getelementptr offset for this type");
+          ConstantOffset += *FieldOffset;
+          Current = &Current->Elements[IndexValue];
+        }
+        Value = emitGep(*Base, Indices, Scales, ConstantOffset);
+        if (Value == builder::InvalidHandle)
+          return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                         "cannot emit getelementptr");
       } else if (Opcode == "trunc" || Opcode == "zext" || Opcode == "sext" ||
                  Opcode == "fptosi" || Opcode == "fptoui" ||
                  Opcode == "sitofp" || Opcode == "uitofp" ||

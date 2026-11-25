@@ -1,0 +1,61 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+; CHECK-DAG: store i64 16, ptr @scalar
+; CHECK-DAG: store i64 16, ptr @array
+; CHECK-DAG: store i64 40, ptr @array_first
+; CHECK-DAG: store i64 8, ptr @struct
+; CHECK-DAG: store i64 1, ptr @packed
+
+@scalar = global i64 0
+@array = global i64 0
+@array_first = global i64 0
+@struct = global i64 0
+@packed = global i64 0
+
+macro @gep_scalar() -> code {
+entry:
+  %p = getelementptr inbounds i32, ptr null, i64 4
+  %v = ptrtoint ptr %p to i64
+  quote { store i64 $v, ptr @scalar }
+}
+
+macro @gep_array($index: i64) -> code {
+entry:
+  %p = getelementptr nusw [4 x i64], ptr null, i64 0, i64 $index
+  %v = ptrtoint ptr %p to i64
+  quote { store i64 $v, ptr @array }
+}
+
+macro @gep_array_first() -> code {
+entry:
+  %p = getelementptr [4 x i64], ptr null, i64 1, i64 1
+  %v = ptrtoint ptr %p to i64
+  quote { store i64 $v, ptr @array_first }
+}
+
+macro @gep_struct() -> code {
+entry:
+  %p = getelementptr { i8, i64 }, ptr null, i64 0, i64 1
+  %v = ptrtoint ptr %p to i64
+  quote { store i64 $v, ptr @struct }
+}
+
+macro @gep_packed() -> code {
+entry:
+  %p = getelementptr <{ i8, i64 }>, ptr null, i64 0, i64 1
+  %v = ptrtoint ptr %p to i64
+  quote { store i64 $v, ptr @packed }
+}
+
+define i32 @main() {
+entry:
+  @gep_scalar!()
+  @gep_array!(2)
+  @gep_array_first!()
+  @gep_struct!()
+  @gep_packed!()
+  ret i32 0
+}
