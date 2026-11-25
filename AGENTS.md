@@ -147,6 +147,11 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 - Report user errors through the diagnostic engine with stable IDs, source
   locations, notes, and fix-its where possible.
 - Fatal invariants use `llvm_unreachable`; exceptions are forbidden.
+- Frontend validation exists to keep lowering safe, not to reimplement the
+  LLVM verifier. Reject input only when the parser, Sema, or IR builder cannot
+  construct LLVM IR, such as an operand shape that would assert during
+  construction. When the IR can be built, emit it and let `llvm::verifyModule`
+  report semantic errors instead of duplicating verifier rules in the parser.
 
 ### Command-line options
 
