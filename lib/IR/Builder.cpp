@@ -3611,6 +3611,27 @@ Handle Builder::phi(Handle BlockHandle, Handle TypeHandle,
   return P->addValue(Phi);
 }
 
+bool Builder::setPhiIncoming(Handle PhiHandle, unsigned Index,
+                             Handle ValueHandle) {
+  llvm::PHINode *Phi =
+      llvm::dyn_cast_or_null<llvm::PHINode>(P->value(PhiHandle));
+  llvm::Value *Value = P->value(ValueHandle);
+  if (!Phi || !Value) {
+    P->setError("setPhiIncoming requires a phi and a value");
+    return false;
+  }
+  if (Index >= Phi->getNumIncomingValues()) {
+    P->setError("phi incoming index out of range");
+    return false;
+  }
+  if (Value->getType() != Phi->getType()) {
+    P->setError("phi incoming value type mismatch");
+    return false;
+  }
+  Phi->setIncomingValue(Index, Value);
+  return true;
+}
+
 Handle Builder::switchInst(Handle BlockHandle, Handle Condition,
                            Handle DefaultBlock,
                            llvm::ArrayRef<Handle> CaseValues,

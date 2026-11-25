@@ -379,6 +379,9 @@ public:
                 Handle FalseValue);
   Handle phi(Handle Block, Handle Type, llvm::ArrayRef<Handle> IncomingValues,
              llvm::ArrayRef<Handle> IncomingBlocks);
+  /// Replaces one incoming value of a phi node. Used by the compile-time JIT
+  /// to resolve forward references in loop headers.
+  bool setPhiIncoming(Handle Phi, unsigned Index, Handle Value);
   Handle switchInst(Handle Block, Handle Condition, Handle DefaultBlock,
                     llvm::ArrayRef<Handle> CaseValues,
                     llvm::ArrayRef<Handle> CaseBlocks);

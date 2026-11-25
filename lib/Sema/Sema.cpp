@@ -7659,7 +7659,7 @@ Sema::Impl::callCompileTime(llvm::StringRef Callee,
                   "pllvm.target_triple", "pllvm.target_arch", "pllvm.target_os",
                   "pllvm.target_env", "pllvm.target_pointer_width",
                   "pllvm.target_cpu", "pllvm.target_feature", "pllvm.feature",
-                  "pllvm.str_eq"},
+                  "pllvm.str_eq", "pllvm.str_concat", "pllvm.int_to_str"},
                  true)
           .Default(false);
   if (ConfigBuiltin) {
@@ -7720,6 +7720,25 @@ Sema::Impl::callCompileTime(llvm::StringRef Callee,
                        Args[0].Kind == meta::ValueKind::String &&
                        Args[1].Kind == meta::ValueKind::String &&
                        Args[0].Text == Args[1].Text);
+    if (Name == "pllvm.str_concat") {
+      auto IsText = [](const meta::Value &Value) {
+        return Value.Kind == meta::ValueKind::String ||
+               Value.Kind == meta::ValueKind::Symbol;
+      };
+      if (Args.size() < 2 || !IsText(Args[0]) || !IsText(Args[1]))
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "str_concat expects two strings");
+      return meta::Value::text(meta::ValueKind::String,
+                               Args[0].Text + Args[1].Text);
+    }
+    if (Name == "pllvm.int_to_str") {
+      if (Args.empty() || Args[0].Kind != meta::ValueKind::Integer)
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "int_to_str expects an integer");
+      llvm::SmallString<32> Text;
+      Args[0].Integer.toString(Text, 10, /*Signed=*/true);
+      return meta::Value::text(meta::ValueKind::String, Text.str().str());
+    }
   }
   if (MetaFunctions.count(Name))
     return evaluateMetaFunctionValue(Name, Args, Location);

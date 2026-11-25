@@ -105,6 +105,42 @@ capture the caller's SSA handles at the call site; `symbol` arguments are
 plain names. The generated result becomes available to later instructions in
 the same block.
 
+A proc macro can also loop and name each generated instruction. The loop
+counter and the accumulator are compile-time values, and the loop incoming
+edges may reference instructions defined later in the body:
+
+```llvm
+proc_macro define void @gen_chain(value $start, value $step, i64 $count,
+                                  symbol $prefix) {
+entry:
+  $bb = call block @pllvm.current_block()
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %loop ]
+  %acc = phi i64 [ $start, %entry ], [ %sum, %loop ]
+  %index = call str @pllvm.int_to_str(%i)
+  %name = call str @pllvm.str_concat($prefix, %index)
+  %sum = call value @pllvm.add($bb, $acc, $step, %name)
+  %next = add i64 %i, 1
+  %done = icmp eq i64 %next, $count
+  br i1 %done, label %exit, label %loop
+exit:
+  ret void
+}
+
+define i32 @sum4(i32 %start) {
+entry:
+  %step = add i32 1, 0
+  @gen_chain!(value %start, value %step, i64 4, symbol %sum)
+  %last = add i32 %sum3, 0
+  ret i32 %last
+}
+```
+
+`@pllvm.str_concat` concatenates strings or symbols, and
+`@pllvm.int_to_str` formats an integer, so the generated results are named
+`sum0` through `sum3`.
+
 Procedural macros use the function-like invocation `@name!(...)` only. There are
 no attribute or derive forms. Builder intrinsics mirror LLVM IR: modules,
 functions, globals, types, constants, blocks, instructions, attributes, and

@@ -1,0 +1,54 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+; The loop unrolls into a chain of adds named sum0..sum3.  The incoming
+; values of the loop phi refer to instructions later in the body.
+; CHECK: define i32 @sum4(i32 %[[START:[a-z0-9]+]])
+; CHECK: %[[V0:[0-9]+]] = add i32 %[[START]], 1
+; CHECK: %[[V1:[0-9]+]] = add i32 %[[V0]], 1
+; CHECK: %[[V2:[0-9]+]] = add i32 %[[V1]], 1
+; CHECK: %[[V3:[0-9]+]] = add i32 %[[V2]], 1
+; CHECK: add i32 %[[V0]], 0
+; CHECK: add i32 %[[V3]], 0
+
+proc_macro define void @gen_chain(value $start, value $step, i64 $count,
+                                  symbol $prefix) {
+entry:
+  $bb = call block @pllvm.current_block()
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %loop ]
+  %acc = phi i64 [ $start, %entry ], [ %sum, %loop ]
+  %index = call str @pllvm.int_to_str(%i)
+  %name = call str @pllvm.str_concat($prefix, %index)
+  %sum = call value @pllvm.add($bb, $acc, $step, %name)
+  %next = add i64 %i, 1
+  %done = icmp eq i64 %next, $count
+  br i1 %done, label %exit, label %loop
+exit:
+  ret void
+}
+
+define i32 @sum4(i32 %start) {
+entry:
+  %step = add i32 1, 0
+  @gen_chain!(value %start, value %step, i64 4, symbol %sum)
+  %first = add i32 %sum0, 0
+  %second = add i32 %sum1, 0
+  %third = add i32 %sum2, 0
+  %last = add i32 %sum3, 0
+  %partial = add i32 %first, %last
+  %rest = add i32 %second, %third
+  %r = add i32 %partial, %rest
+  ret i32 %r
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @sum4(i32 1)
+  %ok = icmp eq i32 %r, 14
+  %ret = select i1 %ok, i32 0, i32 1
+  ret i32 %ret
+}

@@ -463,6 +463,12 @@ private:
   llvm::StringMap<builder::Handle> Values;
   llvm::StringMap<builder::Handle> Blocks;
   llvm::StringMap<builder::Handle> Declarations;
+  struct DeferredPhiIncoming {
+    builder::Handle Phi;
+    unsigned Index;
+    std::string Name;
+  };
+  llvm::SmallVector<DeferredPhiIncoming, 0> DeferredPhiIncomings;
   /// Values that are real LLVM pointers (currently alloca results) rather than
   /// boxed meta value handles.
   llvm::DenseSet<builder::Handle> RawPointers;
@@ -1555,10 +1561,23 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         readScalarType(Body, PhiBits, PhiFloat);
         llvm::SmallVector<builder::Handle, 4> Incoming;
         llvm::SmallVector<builder::Handle, 4> IncomingBlocks;
+        llvm::SmallVector<std::pair<unsigned, std::string>, 4> Deferred;
         while (Body.consume(TokenKind::LBracket)) {
-          auto IncomingValue = operand(Body, PhiBits, PhiFloat);
-          if (!IncomingValue || !Body.consume(TokenKind::Comma) ||
-              !Body.at(TokenKind::LocalName))
+          builder::Handle IncomingValue = builder::InvalidHandle;
+          std::string DeferredName;
+          if ((Body.at(TokenKind::LocalName) || Body.at(TokenKind::MetaName)) &&
+              !Values.count(stripSigil(Body.spelling()))) {
+            DeferredName = stripSigil(Body.spelling());
+            Body.advance();
+            IncomingValue = Builder.constantInteger(I64, 0);
+          } else {
+            auto Operand = operand(Body, PhiBits, PhiFloat);
+            if (!Operand)
+              return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                             "malformed phi");
+            IncomingValue = *Operand;
+          }
+          if (!Body.consume(TokenKind::Comma) || !Body.at(TokenKind::LocalName))
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            "malformed phi");
           std::string Label = stripSigil(Body.spelling());
@@ -1570,12 +1589,22 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
           if (Block == Blocks.end())
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            "unknown phi block");
-          Incoming.push_back(*IncomingValue);
+          Incoming.push_back(IncomingValue);
           IncomingBlocks.push_back(Block->second);
+          if (!DeferredName.empty())
+            Deferred.push_back({Incoming.size() - 1, DeferredName});
           if (!Body.consume(TokenKind::Comma))
             break;
         }
-        Value = Builder.phi(Current, I64, Incoming, IncomingBlocks);
+        builder::Handle Phi =
+            Builder.phi(Current, I64, Incoming, IncomingBlocks);
+        if (Phi == builder::InvalidHandle)
+          return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                         "cannot create phi");
+        for (auto &Entry : Deferred)
+          DeferredPhiIncomings.push_back(
+              {Phi, Entry.first, std::move(Entry.second)});
+        Value = Phi;
       } else if (Opcode == "getelementptr") {
         while (Body.at(TokenKind::Identifier) &&
                (Body.spelling() == "inbounds" || Body.spelling() == "nusw" ||
@@ -1863,6 +1892,17 @@ llvm::Expected<Value> Compiler::compile(const FunctionDefinition &Definition,
   if (!*Compiled)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "meta function has no return");
+  for (const DeferredPhiIncoming &Deferred : DeferredPhiIncomings) {
+    auto Found = Values.find(Deferred.Name);
+    if (Found == Values.end())
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "unresolved phi incoming value '" +
+                                         Deferred.Name + "'");
+    if (!Builder.setPhiIncoming(Deferred.Phi, Deferred.Index, Found->second))
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "cannot resolve phi incoming value '" +
+                                         Deferred.Name + "'");
+  }
   std::string Error;
   if (!Builder.verify(Error))
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
