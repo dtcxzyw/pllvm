@@ -151,17 +151,6 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
       hasArg(Parsed, OPT_pgo_context_sensitive) || hasArg(Parsed, OPT_pgo_cs);
   Options.Verbose = hasArg(Parsed, OPT_v);
   Options.Quiet = hasArg(Parsed, OPT_quiet);
-  Options.Offline = hasArg(Parsed, OPT_offline);
-  Options.Release = hasArg(Parsed, OPT_release);
-  Options.Lib = hasArg(Parsed, OPT_lib);
-  Options.Bin = hasArg(Parsed, OPT_bin);
-  Options.Build = hasArg(Parsed, OPT_build);
-  Options.Run = hasArg(Parsed, OPT_run);
-  Options.Tree = hasArg(Parsed, OPT_tree);
-  Options.Clean = hasArg(Parsed, OPT_clean);
-  Options.Vendor = hasArg(Parsed, OPT_vendor);
-  Options.Fetch = hasArg(Parsed, OPT_fetch);
-  Options.Update = hasArg(Parsed, OPT_update);
 
   Options.Output = getValue(Parsed, OPT_o).str();
   Options.Target = getValue(Parsed, OPT_target).str();
@@ -207,9 +196,6 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
   }
   Options.Iface = getValue(Parsed, OPT_iface).str();
   Options.Pgo = getValue(Parsed, OPT_pgo).str();
-  Options.NewCommand = getValue(Parsed, OPT_new_command).str();
-  Options.AddDependency = getValue(Parsed, OPT_add).str();
-  Options.RemoveDependency = getValue(Parsed, OPT_remove).str();
   Options.CStandard = getFlagValue(Parsed, OPT_std);
   Options.NoEmitHeader = hasArg(Parsed, OPT_no_emit_header);
   Options.Freestanding = hasArg(Parsed, OPT_freestanding);

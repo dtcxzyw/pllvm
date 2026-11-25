@@ -43,17 +43,6 @@ struct Options {
   bool PgoContextSensitive = false;
   bool Verbose = false;
   bool Quiet = false;
-  bool Offline = false;
-  bool Release = false;
-  bool Lib = false;
-  bool Bin = false;
-  bool Build = false;
-  bool Run = false;
-  bool Tree = false;
-  bool Clean = false;
-  bool Vendor = false;
-  bool Fetch = false;
-  bool Update = false;
   bool EmitHeaderFlag = false;
 
   std::string Output;
@@ -75,9 +64,6 @@ struct Options {
   std::string PgoKind;
   std::string Iface;
   std::string Pgo;
-  std::string NewCommand;
-  std::string AddDependency;
-  std::string RemoveDependency;
   std::string CStandard;
   llvm::SmallVector<std::string, 0> LinkLibraries;
   llvm::SmallVector<std::string, 0> LinkObjects;

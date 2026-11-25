@@ -165,21 +165,3 @@ def pgo_cs : Flag<["--"], "pgo-cs">,
 
 def v : Flag<["-"], "v">, HelpText<"Print commands and version">;
 def quiet : Flag<["-", "--"], "quiet">, HelpText<"Suppress informational output">;
-def offline : Flag<["--"], "offline">,
-              HelpText<"Do not access the network">;
-def release : Flag<["--"], "release">, HelpText<"Build with the release profile">;
-def lib : Flag<["--"], "lib">, HelpText<"Create a library package">;
-def bin : Flag<["--"], "bin">, HelpText<"Create a binary package">;
-def new_command : Separate<["--"], "new">, MetaVarName<"<path>">,
-                  HelpText<"Create a new package">;
-def add : Separate<["--"], "add">, MetaVarName<"<dependency>">,
-          HelpText<"Add a package dependency">;
-def remove : Separate<["--"], "remove">, MetaVarName<"<dependency>">,
-             HelpText<"Remove a package dependency">;
-def build : Flag<["--"], "build">, HelpText<"Build the current package">;
-def run : Flag<["--"], "run">, HelpText<"Build and run the current package">;
-def tree : Flag<["--"], "tree">, HelpText<"Print the dependency tree">;
-def clean : Flag<["--"], "clean">, HelpText<"Remove build artifacts">;
-def vendor : Flag<["--"], "vendor">, HelpText<"Vendor all dependencies">;
-def fetch : Flag<["--"], "fetch">, HelpText<"Fetch dependencies">;
-def update : Flag<["--"], "update">, HelpText<"Update the lockfile">;
