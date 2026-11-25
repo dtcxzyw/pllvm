@@ -985,6 +985,8 @@ Lowering::getAttributeList(const semir::Function &Function) {
 void Lowering::applyAttributes(const semir::Function &Function,
                                llvm::Function *LlvmFn) {
   LlvmFn->setAttributes(getAttributeList(Function));
+  if (Function.Alignment)
+    LlvmFn->setAlignment(llvm::Align(Function.Alignment));
   if (!Function.Section.isValid())
     return;
   // Sections are attached in lowerFunction because they are not attributes.

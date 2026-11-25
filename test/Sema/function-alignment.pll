@@ -1,0 +1,14 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Function alignment is a property of the function in LLVM, not an
+; attribute, and must be emitted as `align N` after the argument list.
+; CHECK: declare void @f() align 4
+; CHECK: define void @g() align 16 {
+
+declare void @f() align 4
+
+define void @g() align(16) {
+entry:
+  ret void
+}

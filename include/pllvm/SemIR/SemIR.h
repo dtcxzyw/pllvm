@@ -384,6 +384,8 @@ struct Function {
   llvm::SmallVector<AttributeId, 0> Attributes;
   llvm::SmallVector<AttributeId, 0> ReturnAttributes;
   uint32_t AddressSpace = 0;
+  /// Explicit minimum function alignment in bytes, zero when unspecified.
+  uint64_t Alignment = 0;
   NameId Section;
   NameId Partition;
   NameId Comdat;

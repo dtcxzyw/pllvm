@@ -12487,6 +12487,15 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
       Stored.FastMathFlags = Flags;
       continue;
     }
+    if (Cursor.atKeyword("align") &&
+        (Cursor.peek(1).Kind == TokenKind::Integer ||
+         Cursor.peek(1).Kind == TokenKind::LParen)) {
+      // Function alignment is a function property in LLVM, not an attribute.
+      semir::AttributeId Attr = parseSingleAttribute(Cursor);
+      if (Attr.isValid())
+        Stored.Alignment = Module.Attributes.get(Attr).Value;
+      continue;
+    }
     if (Cursor.at(TokenKind::AttrGroup) || Cursor.at(TokenKind::String) ||
         (Cursor.at(TokenKind::Identifier) &&
          isAttributeKeyword(Cursor.spelling()))) {
@@ -12584,6 +12593,18 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
       continue;
     }
     Cursor.advance();
+  }
+
+  // Function alignment is a function property in LLVM, not an attribute, so
+  // move it out of the attribute list before lowering.
+  for (size_t I = 0; I != Stored.Attributes.size();) {
+    const semir::Attribute &Attr = Module.Attributes.get(Stored.Attributes[I]);
+    if (Attr.Kind != semir::AttributeKind::Alignment) {
+      ++I;
+      continue;
+    }
+    Stored.Alignment = Attr.Value;
+    Stored.Attributes.erase(Stored.Attributes.begin() + I);
   }
 
   if (Stored.DLLStorage != semir::DLLStorageClass::Default) {
