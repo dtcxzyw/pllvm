@@ -2220,6 +2220,7 @@ ExpandedTokens Expander::run() {
                          Tokens.getLocation(TokenIndex(I)), {Name.str()});
   }
   llvm::SmallVector<Token, 0> Output;
+  Output.reserve(Tokens.size());
   llvm::DenseMap<uint32_t, std::string> Synthetic;
   llvm::DenseMap<uint32_t, uint32_t> Lines;
   llvm::DenseMap<uint32_t, SourceLocation> Locations;
@@ -2332,8 +2333,12 @@ ExpandedTokens Expander::run() {
     uint32_t Position = static_cast<uint32_t>(Output.size() - 1);
     OldToNew[I] = Position;
     OldToNewEnd[I] = Position;
+    // Source tokens recover their spelling, line, and location from the
+    // source buffer.  Only carry forward entries that were synthesized by an
+    // earlier expansion pass.
+    if (Tokens.hasSyntheticSpelling(TokenIndex(I)))
+      Synthetic[Position] = spelling(I);
     Lines[Position] = Tokens.getLine(TokenIndex(I));
-    Synthetic[Position] = spelling(I);
     if (Tokens.hasSyntheticLocation(TokenIndex(I)))
       Locations[Position] = Tokens.getLocation(TokenIndex(I));
   }
@@ -2419,17 +2424,54 @@ llvm::StringRef ExpansionRuntime::dataLayout() const {
 uint64_t macroJITCallCount() { return MacroExecutionCount.load(); }
 void resetMacroJITCallCount() { MacroExecutionCount.store(0); }
 
-ExpandedTokens expandHygienicMacros(const TokenizedBuffer &Tokens,
+ExpandedTokens expandHygienicMacros(TokenizedBuffer Tokens,
                                     DiagnosticEngine &Diagnostics,
                                     llvm::ArrayRef<MacroOrigin> Origins,
                                     llvm::StringRef DataLayout) {
+  // Expansion only runs when a macro definition or invocation is present.
+  // Returning the moved-in buffer avoids copying every token and building
+  // spelling and line maps for the common case.
+  bool HasMacroWork = false;
+  for (uint32_t I = 0; I + 1 < Tokens.size(); ++I) {
+    const Token &Current = Tokens.getToken(TokenIndex(I));
+    if (Current.Kind == TokenKind::Identifier) {
+      llvm::StringRef Spelling = Tokens.getSpelling(TokenIndex(I));
+      if (Spelling == "macro") {
+        HasMacroWork = true;
+        break;
+      }
+      if (Spelling == "meta" &&
+          Tokens.getToken(TokenIndex(I + 1)).Kind == TokenKind::Identifier &&
+          Tokens.getSpelling(TokenIndex(I + 1)) == "define") {
+        HasMacroWork = true;
+        break;
+      }
+    }
+    if (Current.Kind == TokenKind::GlobalName &&
+        Tokens.getToken(TokenIndex(I + 1)).Kind == TokenKind::Exclaim) {
+      HasMacroWork = true;
+      break;
+    }
+    if (Current.Kind == TokenKind::LocalName) {
+      llvm::StringRef Name = Tokens.getSpelling(TokenIndex(I));
+      if (Name.starts_with("%__pllvm_") && !isGeneratedMacroName(Name)) {
+        // The expander owns the reserved-name diagnostic, so take the slow
+        // path even though no macro expansion will happen.
+        HasMacroWork = true;
+        break;
+      }
+    }
+  }
+  if (!HasMacroWork)
+    return ExpandedTokens{std::move(Tokens), {}};
+
   llvm::StringMap<MacroDefinition> Macros;
   llvm::StringMap<MetaDefinition> MetaFunctions;
-  TokenizedBuffer Current = Tokens;
+  const TokenizedBuffer *Current = &Tokens;
   std::optional<ExpandedTokens> Last;
   llvm::SmallVector<MacroInsertion, 0> Inherited;
   for (unsigned Pass = 0; Pass != 256; ++Pass) {
-    Expander Expander(Current, Diagnostics, Macros, MetaFunctions, Origins,
+    Expander Expander(*Current, Diagnostics, Macros, MetaFunctions, Origins,
                       Inherited, DataLayout);
     ExpandedTokens Next = Expander.run();
     if (!Expander.didExpand()) {
@@ -2439,12 +2481,14 @@ ExpandedTokens expandHygienicMacros(const TokenizedBuffer &Tokens,
     }
     Inherited = Next.Insertions;
     Last = std::move(Next);
-    Current = Last->Tokens;
+    Current = &Last->Tokens;
   }
   Diagnostics.report(DiagnosticID::err_macro_invalid,
                      Tokens.getLocation(TokenIndex(0)),
                      {"macro expansion exceeds 256 passes"});
-  return ExpandedTokens{std::move(Current), {}};
+  if (Last)
+    return ExpandedTokens{std::move(Last->Tokens), {}};
+  return ExpandedTokens{std::move(Tokens), {}};
 }
 
 } // namespace pllvm

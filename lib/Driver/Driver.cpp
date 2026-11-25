@@ -1116,7 +1116,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
       Config.define(Name, Value);
   }
   TokenizedBuffer Tokens = Lexer::tokenize(SourceManagerRef, File, Diagnostics);
-  Tokens = pruneConditionalTokens(Tokens, Config, Diagnostics);
+  Tokens = pruneConditionalTokens(std::move(Tokens), Config, Diagnostics);
   bool CacheDependencies = !OptsRef.EmitLLVM && !OptsRef.EmitLLVMText &&
                            !OptsRef.EmitAsm && !OptsRef.EmitObj &&
                            !OptsRef.Compile && OptsRef.LTO.empty();
@@ -1207,10 +1207,11 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
           SourceManagerRef.getDisplayName(File), Combined);
       Tokens = Lexer::tokenize(SourceManagerRef, CombinedFile, Diagnostics);
     }
-    ExpandedHolder =
-        expandHygienicMacros(Tokens, Diagnostics, Origins, DataLayout);
+    ExpandedHolder = expandHygienicMacros(std::move(Tokens), Diagnostics,
+                                          Origins, DataLayout);
   } else {
-    ExpandedHolder = expandHygienicMacros(Tokens, Diagnostics, {}, DataLayout);
+    ExpandedHolder =
+        expandHygienicMacros(std::move(Tokens), Diagnostics, {}, DataLayout);
   }
   ExpandedTokens Expanded = std::move(*ExpandedHolder);
   ParsedFile Parsed =

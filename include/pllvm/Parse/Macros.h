@@ -45,7 +45,7 @@ struct MacroOrigin {
   std::string Display;
 };
 
-ExpandedTokens expandHygienicMacros(const TokenizedBuffer &Tokens,
+ExpandedTokens expandHygienicMacros(TokenizedBuffer Tokens,
                                     DiagnosticEngine &Diagnostics,
                                     llvm::ArrayRef<MacroOrigin> Origins = {},
                                     llvm::StringRef DataLayout = {});

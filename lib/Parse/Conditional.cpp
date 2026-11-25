@@ -57,6 +57,7 @@ public:
     collectConfigFunctions();
     diagnoseMetaIfInMetaBodies();
     llvm::SmallVector<Token, 0> Output;
+    Output.reserve(Tokens.size());
     filter(0, static_cast<uint32_t>(Tokens.size() - 1), Output);
     Output.push_back(Token{
         TokenKind::Eof,
@@ -837,9 +838,30 @@ ConfigRuntime::evaluatePredicate(llvm::StringRef Expression,
       llvm::APInt(1, P->ConfigRef.evaluate(Expression) ? 1 : 0));
 }
 
-TokenizedBuffer pruneConditionalTokens(const TokenizedBuffer &Tokens,
+TokenizedBuffer pruneConditionalTokens(TokenizedBuffer Tokens,
                                        const Config &Config,
                                        DiagnosticEngine &Diagnostics) {
+  // The pruner rewrites `meta if` and `#[cfg]` guarded items; leave the
+  // buffer in place when neither is present.
+  bool HasConditional = false;
+  for (uint32_t I = 0; I + 1 < Tokens.size(); ++I) {
+    TokenKind Kind = Tokens.getToken(TokenIndex(I)).Kind;
+    if (Kind == TokenKind::Hash &&
+        Tokens.getToken(TokenIndex(I + 1)).Kind == TokenKind::LBracket) {
+      HasConditional = true;
+      break;
+    }
+    if (Kind != TokenKind::Identifier ||
+        Tokens.getSpelling(TokenIndex(I)) != "meta")
+      continue;
+    if (Tokens.getToken(TokenIndex(I + 1)).Kind == TokenKind::Identifier &&
+        Tokens.getSpelling(TokenIndex(I + 1)) == "if") {
+      HasConditional = true;
+      break;
+    }
+  }
+  if (!HasConditional)
+    return Tokens;
   Pruner Pruner(Tokens, Config, Diagnostics);
   return Pruner.run();
 }
