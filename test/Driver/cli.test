@@ -7,3 +7,13 @@
 ; OBJECT: Format: elf64-x86-64
 ; RUN: %not %pllvm --build 2>&1 | %FileCheck %s --check-prefix=OLD-FLAG
 ; OLD-FLAG: unknown argument '--build'
+; RUN: %not %pllvm demangle 2>&1 | %FileCheck %s --check-prefix=NOARG-DEMANGLE
+; RUN: %not %pllvm iface 2>&1 | %FileCheck %s --check-prefix=NOARG-IFACE
+; RUN: %not %pllvm iface bogus 2>&1 | %FileCheck %s --check-prefix=BAD-IFACE
+; RUN: %not %pllvm pgo 2>&1 | %FileCheck %s --check-prefix=NOARG-PGO
+; RUN: %not %pllvm compile 2>&1 | %FileCheck %s --check-prefix=NOARG-COMPILE
+; NOARG-DEMANGLE: pllvm: demangle requires a symbol
+; NOARG-IFACE: pllvm: iface requires a command (dump)
+; BAD-IFACE: pllvm: unknown iface command 'bogus'
+; NOARG-PGO: pllvm: pgo requires a command (merge or show)
+; NOARG-COMPILE: pllvm: compile requires an input file

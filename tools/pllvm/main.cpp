@@ -58,6 +58,10 @@ int main(int argc, char **argv) {
   llvm::InitLLVM Init(argc, argv);
   if (argc > 1 && isPackageCommand(argv[1]))
     return runPackageCommand(argc, argv);
+  if (argc == 2 && llvm::StringRef(argv[1]) == "compile") {
+    llvm::errs() << "pllvm: compile requires an input file\n";
+    return 1;
+  }
   if (argc > 2 && llvm::StringRef(argv[1]) == "compile") {
     std::vector<const char *> Forwarded = {"--compile"};
     for (int I = 2; I < argc; ++I)
@@ -69,11 +73,29 @@ int main(int argc, char **argv) {
     }
     return pllvm::driver::run(*OptionsOrErr);
   }
-  if (argc > 2 && llvm::StringRef(argv[1]) == "demangle") {
+  if (llvm::StringRef(argv[1]) == "demangle") {
+    if (argc < 3) {
+      llvm::errs() << "pllvm: demangle requires a symbol\n";
+      return 1;
+    }
     llvm::outs() << pllvm::demangle(argv[2]) << '\n';
     return 0;
   }
-  if (argc > 2 && llvm::StringRef(argv[1]) == "iface" &&
+  if (llvm::StringRef(argv[1]) == "iface") {
+    if (argc < 3) {
+      llvm::errs() << "pllvm: iface requires a command (dump)\n";
+      return 1;
+    }
+    if (llvm::StringRef(argv[2]) != "dump") {
+      llvm::errs() << "pllvm: unknown iface command '" << argv[2] << "'\n";
+      return 1;
+    }
+    if (argc < 4) {
+      llvm::errs() << "pllvm: iface dump requires a module path\n";
+      return 1;
+    }
+  }
+  if (llvm::StringRef(argv[1]) == "iface" &&
       llvm::StringRef(argv[2]) == "dump" && argc > 3) {
     std::vector<const char *> Forwarded = {"--iface", "dump", argv[3]};
     for (int I = 4; I < argc; ++I)
@@ -85,7 +107,11 @@ int main(int argc, char **argv) {
     }
     return pllvm::driver::run(*OptionsOrErr);
   }
-  if (argc > 2 && llvm::StringRef(argv[1]) == "pgo") {
+  if (llvm::StringRef(argv[1]) == "pgo") {
+    if (argc < 3) {
+      llvm::errs() << "pllvm: pgo requires a command (merge or show)\n";
+      return 1;
+    }
     std::vector<const char *> Forwarded;
     Forwarded.push_back("--pgo");
     Forwarded.push_back(argv[2]);
