@@ -1,0 +1,11 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; CHECK: error: invalid reference: undefined metadata '!99'
+; CHECK: error: invalid reference: undefined metadata '!98'
+
+!1 = !{!99}
+
+define void @f() !foo !98 {
+entry:
+  ret void
+}

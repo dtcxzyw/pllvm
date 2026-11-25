@@ -11014,8 +11014,18 @@ void Sema::Impl::prepareMetadata() {
     if (!Cursor.at(TokenKind::MetadataName))
       continue;
     std::string Name = Cursor.spelling().str();
-    if (MetadataDefs.count(Name))
+    if (MetadataDefs.count(Name)) {
+      if (Kind == NodeKind::NamedMetadata) {
+        // LLVM allows a named metadata node to be introduced by several
+        // blocks and concatenates their operands.
+        Pending Entry;
+        Entry.Item = Item;
+        Entry.Name = Name;
+        Entry.Named = true;
+        PendingEntries.push_back(std::move(Entry));
+      }
       continue;
+    }
     semir::MetadataId Id(static_cast<uint32_t>(Module.Metadata.size()));
     semir::Metadata Placeholder;
     Placeholder.Kind = semir::MetadataKind::Node;
@@ -11091,10 +11101,13 @@ void Sema::Impl::prepareMetadata() {
     }
     if (Cursor.at(TokenKind::MetadataName)) {
       std::string Name = Cursor.spelling().str();
+      TokenIndex Location = Cursor.getIndex();
       Cursor.advance();
       auto Found = MetadataDefs.find(Name);
       if (Found != MetadataDefs.end())
         return Found->second;
+      error(DiagnosticID::err_invalid_reference, Location,
+            {"undefined metadata '" + Name + "'"});
       semir::Metadata Node;
       Node.Kind = semir::MetadataKind::Node;
       return Module.Metadata.add(Node);
@@ -11510,7 +11523,11 @@ void Sema::Impl::prepareMetadata() {
           break;
       }
       Cursor.consume(TokenKind::RBrace);
-      Module.Metadata.get(Id) = std::move(Node);
+      semir::Metadata &Existing = Module.Metadata.get(Id);
+      if (Existing.Kind == semir::MetadataKind::Named)
+        Existing.Operands.append(Node.Operands.begin(), Node.Operands.end());
+      else
+        Existing = std::move(Node);
       return;
     }
     // Constructor-like metadata nodes are parsed in the second pass so that
@@ -13592,7 +13609,8 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(TokenCursor &Cursor,
     std::string Name = Cursor.spelling().str();
     TokenIndex Location = Cursor.getIndex();
     Cursor.advance();
-    if (Cursor.at(TokenKind::LParen)) {
+    bool InlinePayload = Cursor.at(TokenKind::LParen);
+    if (InlinePayload) {
       llvm::StringRef Base = llvm::StringRef(Name).drop_front();
       if (Base == "DIExpression") {
         semir::Metadata Node;
@@ -13634,10 +13652,14 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(TokenCursor &Cursor,
     auto Found = MetadataDefs.find(Name);
     if (Found != MetadataDefs.end())
       return Found->second;
+    if (InlinePayload)
+      error(DiagnosticID::err_unsupported_construct, Location,
+            {"inline metadata node " + Name});
+    else
+      error(DiagnosticID::err_invalid_reference, Location,
+            {"undefined metadata '" + Name + "'"});
     semir::Metadata Node;
     Node.Kind = semir::MetadataKind::Node;
-    Node.Name = Module.Names.add(llvm::StringRef(Name).drop_front());
-    (void)Location;
     return Module.Metadata.add(Node);
   }
   if (Cursor.at(TokenKind::Exclaim) &&

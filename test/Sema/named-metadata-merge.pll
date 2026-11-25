@@ -1,0 +1,13 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Repeated named metadata blocks concatenate their operands, as in LLVM.
+; CHECK: !llvm.module.flags = !{![[FIRST:[0-9]+]], ![[SECOND:[0-9]+]]}
+; CHECK-DAG: ![[FIRST]] = !{i32 2, !"one", i32 1}
+; CHECK-DAG: ![[SECOND]] = !{i32 2, !"two", i32 1}
+
+!llvm.module.flags = !{!0}
+!llvm.module.flags = !{!1}
+
+!0 = !{i32 2, !"one", i32 1}
+!1 = !{i32 2, !"two", i32 1}
