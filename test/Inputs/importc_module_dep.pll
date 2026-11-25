@@ -1,0 +1,11 @@
+importC "h.h" as c
+
+define i32 @dep_add(i32 %x) {
+entry:
+  %p = insertvalue %c.CachePair poison, i32 %x, 0
+  %q = insertvalue %c.CachePair %p, i32 1, 1
+  %a = extractvalue %c.CachePair %q, 0
+  %b = extractvalue %c.CachePair %q, 1
+  %r = add i32 %a, %b
+  ret i32 %r
+}

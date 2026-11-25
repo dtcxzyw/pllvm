@@ -1,0 +1,19 @@
+; The interface fingerprint of a module that imports C headers must depend only
+; on stable inputs. The generated umbrella header has a random temporary name,
+; and hashing it used to give the module a new cache key on every run.
+; RUN: rm -rf %t.dir && mkdir -p %t.dir
+; RUN: cp %S/../Inputs/c_cache.h %t.dir/h.h
+; RUN: cp %S/../Inputs/importc_module_dep.pll %t.dir/dep.pll
+; RUN: %pllvm -I %t.dir %s --cache-dir %t.dir/cache -o %t.dir/first
+; RUN: %pllvm -I %t.dir -v %s --cache-dir %t.dir/cache -o %t.dir/second 2>&1 | %FileCheck %s
+; RUN: sh -c 'test "$(find %t.dir/cache -name "*.plli" | wc -l)" -eq 1'
+
+; CHECK: cache hit for {{.*}}dep.pll
+
+import dep
+
+define i32 @main() {
+entry:
+  %r = call i32 @dep_add(i32 1)
+  ret i32 %r
+}

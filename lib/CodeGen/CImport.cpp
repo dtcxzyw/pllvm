@@ -125,18 +125,21 @@ namespace {
 class ImportDiagnosticConsumer : public clang::DiagnosticConsumer {
 public:
   ImportDiagnosticConsumer(DiagnosticEngine &Diagnostics,
-                           llvm::StringRef Prefix)
-      : Diagnostics(Diagnostics), Prefix(Prefix.str()) {}
+                           llvm::StringRef Prefix, bool ReportErrors = true)
+      : Diagnostics(Diagnostics), Prefix(Prefix.str()),
+        ReportErrors(ReportErrors) {}
 
   void HandleDiagnostic(clang::DiagnosticsEngine::Level Level,
                         const clang::Diagnostic &Info) override {
     if (Level < clang::DiagnosticsEngine::Error)
       return;
+    HadError = true;
+    if (!ReportErrors)
+      return;
     llvm::SmallString<256> Message;
     Info.FormatDiagnostic(Message);
     Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
                        {Prefix + Message.str().str()});
-    HadError = true;
   }
 
   bool hadError() const { return HadError; }
@@ -145,6 +148,7 @@ public:
 private:
   DiagnosticEngine &Diagnostics;
   std::string Prefix;
+  bool ReportErrors;
   bool HadError = false;
 };
 
@@ -1415,7 +1419,9 @@ bool CImporter::Impl::loadCachedUnit(ParsedUnit &Parsed,
   auto DiagOpts = std::make_shared<clang::DiagnosticOptions>();
   Parsed.Diagnostics = new clang::DiagnosticsEngine(
       new clang::DiagnosticIDs(), *DiagOpts,
-      new ImportDiagnosticConsumer(Diagnostics, "C header: "), true);
+      new ImportDiagnosticConsumer(Diagnostics, "C header: ",
+                                   /*ReportErrors=*/false),
+      true);
   Parsed.Invocation = std::make_shared<clang::CompilerInvocation>(Invocation);
   Parsed.Unit = clang::ASTUnit::LoadFromASTFile(
       CachePath, *Reader, clang::ASTUnit::LoadEverything,
@@ -1508,6 +1514,7 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
   llvm::SmallString<256> CachePath;
   llvm::SmallString<256> UmbrellaPath;
   bool RemoveUmbrella = false;
+  bool UmbrellaRewritten = false;
   std::string UmbrellaSource;
   llvm::SmallString<256> ParsePath = HeaderPath;
   if (Resolved.size() > 1) {
@@ -1527,10 +1534,19 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
     if (!UmbrellaSource.empty()) {
       UmbrellaPath = CachePath;
       llvm::sys::path::replace_extension(UmbrellaPath, ".h");
-      std::error_code Ec;
-      llvm::raw_fd_ostream Stream(UmbrellaPath, Ec, llvm::sys::fs::OF_None);
-      if (!Ec)
-        Stream << UmbrellaSource;
+      // Clang's PCH reader rejects an input file whose modification time
+      // changed, so keep the generated umbrella byte- and timestamp-stable
+      // across runs. Rewriting it on every run made the cache depend on how
+      // long the previous compilation took.
+      auto ExistingUmbrella = llvm::MemoryBuffer::getFile(UmbrellaPath);
+      if (!ExistingUmbrella ||
+          (*ExistingUmbrella)->getBuffer() != UmbrellaSource) {
+        std::error_code Ec;
+        llvm::raw_fd_ostream Stream(UmbrellaPath, Ec, llvm::sys::fs::OF_None);
+        if (!Ec)
+          Stream << UmbrellaSource;
+        UmbrellaRewritten = true;
+      }
       ParsePath = UmbrellaPath;
     }
   } else if (!UmbrellaSource.empty()) {
@@ -1549,7 +1565,8 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
 
   bool CacheHit = false;
   std::unique_ptr<ParsedUnit> ParsedUnit;
-  if (!CachePath.empty() && llvm::sys::fs::exists(CachePath) &&
+  if (!UmbrellaRewritten && !CachePath.empty() &&
+      llvm::sys::fs::exists(CachePath) &&
       llvm::sys::fs::exists(DependencyPath) &&
       dependenciesMatch(DependencyPath)) {
     ParsedUnit = std::make_unique<struct ParsedUnit>();
@@ -2472,7 +2489,17 @@ uint64_t CImporter::headerSetFingerprint(const CImportOptions &Options,
       Hash *= 1099511628211ull;
     }
   };
+  clang::SourceManager &SourceManager = Unit->Unit->getSourceManager();
+  llvm::StringRef MainFile;
+  if (auto Main =
+          SourceManager.getFileEntryRefForID(SourceManager.getMainFileID()))
+    MainFile = Main->getName();
   for (const auto &Dependency : Compiler.collectDependencies(*Unit)) {
+    // The umbrella that names the header set is a transient file with a
+    // random name. The headers it includes are hashed through their own
+    // entries, so hashing the umbrella would make the fingerprint unstable.
+    if (Dependency.first == MainFile)
+      continue;
     Mix(Dependency.first);
     Mix(llvm::utohexstr(Dependency.second));
   }
