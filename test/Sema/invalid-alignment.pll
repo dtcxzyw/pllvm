@@ -3,8 +3,8 @@
 ; LLVM requires every explicit alignment to be a non-zero power of two.
 ; CHECK: error: invalid attribute: alignment must be a non-zero power of two
 ; CHECK: error: invalid attribute: stack alignment must be a non-zero power of two
-; CHECK-DAG: error: invalid attribute: alignment must be a non-zero power of two
-; CHECK-DAG: error: invalid attribute: alignment must be a non-zero power of two
+; CHECK: error: invalid attribute: alignment must be a non-zero power of two
+; CHECK: error: invalid instruction: alignment must be a positive power of two
 
 declare void @f(ptr align(3) %p)
 
