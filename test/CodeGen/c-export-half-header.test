@@ -1,0 +1,11 @@
+; RUN: %not %pllvm --emit-llvm-text --emit-header %t.h %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: C export does not support this floating-point type
+
+; half has no portable C spelling here, so the header must be rejected instead
+; of declaring the function as double.
+
+#[c_export]
+define half @h(half %x) {
+entry:
+  ret half %x
+}

@@ -1,0 +1,27 @@
+; RUN: %pllvm --emit-llvm-text --emit-header %t.h %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.h
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; x86_fp80 is C long double; float and double keep their natural spelling.
+
+; CHECK: long double ext(long double x);
+; CHECK: float single(float x);
+; CHECK: double dbl(double x);
+
+#[c_export]
+define x86_fp80 @ext(x86_fp80 %x) {
+entry:
+  ret x86_fp80 %x
+}
+
+#[c_export]
+define float @single(float %x) {
+entry:
+  ret float %x
+}
+
+#[c_export]
+define double @dbl(double %x) {
+entry:
+  ret double %x
+}

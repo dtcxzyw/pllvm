@@ -1,0 +1,8 @@
+; RUN: %not %pllvm --emit-llvm-text --emit-header %t.h %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: C export does not support this floating-point type
+
+; The rejection must propagate out of array element types, not only out of
+; direct function signatures.
+
+#[c_global]
+@halves = global [2 x half] zeroinitializer
