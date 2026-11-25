@@ -1414,6 +1414,15 @@ void ParserImpl::parseDeclaration(bool IsDefinition) {
       InstructionStart = PendingAttributes;
       PendingAttributes = TokenIndex();
     }
+    if (!InBlock) {
+      // LLVM's entry block does not need a label.  Start a block at the first
+      // instruction; Sema recognizes that its token is not followed by a
+      // colon and gives it a fresh block name.
+      BlockLabel = InstructionStart;
+      BlockStart = InstructionStart;
+      BlockFirstChild = static_cast<uint32_t>(Tree.size());
+      InBlock = true;
+    }
     NodeKind Kind = isTerminator(InstructionStart, InstructionEnd)
                         ? NodeKind::Terminator
                         : NodeKind::Instruction;

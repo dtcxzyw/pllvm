@@ -12850,12 +12850,22 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
   // Pre-register blocks so forward branches and phi nodes resolve.
   llvm::DenseSet<uint32_t> DuplicateBlocks;
   llvm::StringMap<NodeId> FirstBlockForLabel;
+  auto BlockLabelName = [&](NodeId Block) -> std::string {
+    TokenIndex LabelIndex = this->syntax().Tree.getTokenIndex(Block);
+    bool HasLabel =
+        LabelIndex.getRawEncoding() + 1 < this->syntax().Tokens.size() &&
+        this->syntax()
+                .Tokens.getToken(TokenIndex(LabelIndex.getRawEncoding() + 1))
+                .Kind == TokenKind::Colon;
+    if (!HasLabel)
+      return {};
+    return stripSigil(this->syntax().Tokens.getSpelling(LabelIndex));
+  };
   for (NodeId Child : this->syntax().Tree.children(Item)) {
     if (this->syntax().Tree.getNodeKind(Child) != NodeKind::BasicBlock)
       continue;
     TokenIndex LabelIndex = this->syntax().Tree.getTokenIndex(Child);
-    std::string Label =
-        stripSigil(this->syntax().Tokens.getSpelling(LabelIndex));
+    std::string Label = BlockLabelName(Child);
     auto Inserted = FirstBlockForLabel.try_emplace(Label, Child);
     if (!Inserted.second) {
       error(DiagnosticID::err_duplicate_definition, LabelIndex, {Label});
@@ -12878,9 +12888,7 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
     if (this->syntax().Tree.getNodeKind(Child) != NodeKind::BasicBlock ||
         DuplicateBlocks.contains(Child.getRawEncoding()))
       continue;
-    TokenIndex LabelIndex = this->syntax().Tree.getTokenIndex(Child);
-    std::string Label =
-        stripSigil(this->syntax().Tokens.getSpelling(LabelIndex));
+    std::string Label = BlockLabelName(Child);
     auto BlockIt = NamedBlocks.find(Label);
     if (BlockIt == NamedBlocks.end())
       continue;
@@ -12928,7 +12936,8 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
         SawTerminator = true;
     }
     if (!SawTerminator && !HasPendingProcMacro) {
-      error(DiagnosticID::err_expected_terminator, Child, {Label});
+      error(DiagnosticID::err_expected_terminator, Child,
+            {Label.empty() ? "entry" : Label});
     } else if (HasPendingProcMacro) {
       PendingBlockChecks.push_back({Block, Child});
     }

@@ -1,0 +1,36 @@
+; RUN: %pllvm --check %s
+; RUN: %pllvm --emit-llvm-text %s -o - | %FileCheck %s
+
+; An entry block does not need a label.  A function that starts with a label
+; keeps that label, and a declaration is unaffected.
+declare void @declared()
+
+define i32 @implicit(i32 %x) {
+  %y = add i32 %x, 1
+  ret i32 %y
+}
+
+define i32 @explicit(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+define i32 @mixed(i1 %c) {
+  br i1 %c, label %a, label %b
+a:
+  ret i32 1
+b:
+  ret i32 2
+}
+
+; CHECK: declare void @declared()
+; CHECK-LABEL: define i32 @implicit(i32 %x) {
+; CHECK-NOT: entry:
+; CHECK: ret i32
+; CHECK-LABEL: define i32 @explicit(i32 %x) {
+; CHECK: entry:
+; CHECK: ret i32 %x
+; CHECK-LABEL: define i32 @mixed(i1 %c) {
+; CHECK: br i1 %c, label %a, label %b
+; CHECK: a:
+; CHECK: b:
