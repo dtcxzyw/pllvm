@@ -245,8 +245,10 @@ and covers the C library plus the common POSIX surface.
 
 Each area also exports its compile-time constants, such as `$EOF`,
 `$SEEK_SET`, `$EXIT_SUCCESS`, `$M_PI`, `$CLOCK_MONOTONIC`, `$EINVAL`,
-`$O_CREAT`, `$SIGINT`, `$PROT_READ`, `$AF_INET`, and `$INT_MAX`. Values that
-differ between platforms are selected with `#[cfg]`.
+`$O_CREAT`, `$SIGINT`, `$PROT_READ`, `$AF_INET`, and `$INT_MAX`, plus
+pointer-valued constants such as `$SIG_DFL`, `$SIG_IGN`, `$SIG_ERR`,
+`$MAP_FAILED`, and the `$RTLD_*` handles. Values that differ between
+platforms are selected with `#[cfg]`.
 
 The math module declares the single- and double-precision C functions; link
 `-lm` on platforms where libm is a separate library. The declarations describe

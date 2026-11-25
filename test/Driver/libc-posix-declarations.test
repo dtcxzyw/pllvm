@@ -11,6 +11,8 @@
 ; CHECK-DAG: declare ptr @getcwd(ptr, i64)
 ; CHECK-DAG: declare i32 @pipe2(ptr, i32)
 ; CHECK-DAG: declare i64 @preadv(i32, ptr, i32, i64)
+; CHECK-DAG: inttoptr (i64 1 to ptr)
+; CHECK-DAG: inttoptr (i64 -1 to ptr)
 ; DARWIN: declare i64 @read(i32, ptr, i64)
 ; DARWIN-NOT: @pipe2
 ; DARWIN-NOT: @preadv
@@ -18,6 +20,16 @@
 ; DARWIN-NOT: @syncfs
 
 import pllvm.libc.posix
+
+define ptr @sig_ign() {
+entry:
+  ret ptr $SIG_IGN
+}
+
+define ptr @map_failed() {
+entry:
+  ret ptr $MAP_FAILED
+}
 
 define i32 @main() {
 entry:

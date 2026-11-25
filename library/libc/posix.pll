@@ -763,3 +763,13 @@ const $WCONTINUED = i32 0x10
 const $WNOWAIT = i32 0x01000000
 #[cfg(target_os == "darwin")]
 const $WNOWAIT = i32 0x20
+
+; Pointer-valued constants
+const $SIG_DFL = ptr null
+const $SIG_IGN = ptr inttoptr (i64 1 to ptr)
+const $SIG_ERR = ptr inttoptr (i64 -1 to ptr)
+const $MAP_FAILED = ptr inttoptr (i64 -1 to ptr)
+const $RTLD_DEFAULT = ptr null
+const $RTLD_NEXT = ptr inttoptr (i64 -1 to ptr)
+#[cfg(target_os == "darwin")]
+const $RTLD_SELF = ptr inttoptr (i64 -2 to ptr)
