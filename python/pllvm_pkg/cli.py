@@ -205,8 +205,19 @@ def find_manifest(start: Path) -> Path:
         current = current.parent
 
 
+def _parse_toml(path: Path, kind: str) -> tomlkit.TOMLDocument:
+    try:
+        return tomlkit.parse(path.read_text())
+    except tomlkit.exceptions.ParseError as error:
+        raise SystemExit(f"pllvm: failed to parse {kind} '{path}': {error}") from None
+
+
 def load_manifest(path: Path) -> tomlkit.TOMLDocument:
-    return tomlkit.parse(path.read_text())
+    return _parse_toml(path, "manifest")
+
+
+def load_lockfile(path: Path) -> tomlkit.TOMLDocument:
+    return _parse_toml(path, "lockfile")
 
 
 def save_manifest(path: Path, document: tomlkit.TOMLDocument) -> None:
@@ -287,7 +298,7 @@ def load_lock_commits(root: Path) -> dict[str, str]:
     lock_path = lock_root(root) / LOCKFILE
     if not lock_path.exists():
         return {}
-    document = tomlkit.parse(lock_path.read_text())
+    document = load_lockfile(lock_path)
     commits: dict[str, str] = {}
     packages = document.get("package", [])
     if isinstance(packages, dict):
@@ -1026,7 +1037,7 @@ def _lock_packages(root: Path) -> list[dict]:
     lock_path = lock_root(root) / LOCKFILE
     if not lock_path.exists():
         return []
-    document = tomlkit.parse(lock_path.read_text())
+    document = load_lockfile(lock_path)
     packages = document.get("package", [])
     if isinstance(packages, dict):
         packages = [packages]
@@ -3412,7 +3423,7 @@ def _verify_vendor(root: Path) -> None:
         raise SystemExit(
             "pllvm: vendor directory has no .pllvm-vendor.toml; "
             "run 'pllvm vendor'")
-    document = tomlkit.parse(manifest_path.read_text())
+    document = load_manifest(manifest_path)
     expected = document.get("lock-sha256")
     if expected is not None and lock.exists():
         actual = hashlib.sha256(lock.read_bytes()).hexdigest()

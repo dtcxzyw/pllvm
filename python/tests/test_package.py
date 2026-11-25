@@ -921,3 +921,23 @@ def test_explicit_target_source_must_exist(tmp_path):
         assert "does not exist" in str(error)
     else:
         raise AssertionError("missing target source was accepted")
+
+
+def test_malformed_toml_is_reported(tmp_path):
+    manifest = tmp_path / "pllvm.toml"
+    manifest.write_text("[package\nname = \"broken\"\n")
+    try:
+        cli.load_manifest(manifest)
+    except SystemExit as error:
+        assert "failed to parse manifest" in str(error)
+        assert "pllvm.toml" in str(error)
+    else:
+        raise AssertionError("malformed manifest was accepted")
+    lock = tmp_path / "pllvm.lock"
+    lock.write_text("[version\n")
+    try:
+        cli.load_lockfile(lock)
+    except SystemExit as error:
+        assert "failed to parse lockfile" in str(error)
+    else:
+        raise AssertionError("malformed lockfile was accepted")
