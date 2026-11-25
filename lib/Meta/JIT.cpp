@@ -17,6 +17,7 @@
 #include "llvm/Support/TargetSelect.h"
 
 #include <atomic>
+#include <string>
 
 namespace pllvm::meta {
 
@@ -25,6 +26,18 @@ namespace {
 std::atomic<uint64_t> JITCallCount{0};
 
 } // namespace
+
+/// Copies the pending builder error into an owning string. Query the length
+/// first so long diagnostics are preserved rather than truncated.
+static std::string takePendingBuilderError() {
+  size_t Length = static_cast<size_t>(pllvmPendingError(nullptr, 0));
+  if (Length == 0)
+    return {};
+  std::string Message(Length + 1, '\0');
+  pllvmPendingError(Message.data(), Message.size());
+  Message.resize(Length);
+  return Message;
+}
 
 static void initializeNativeTarget() {
   static bool Initialized = false;
@@ -442,9 +455,9 @@ llvm::Expected<int64_t> JIT::callInt(llvm::StringRef Name,
   pllvmResetPendingError();
   int64_t Result = FunctionPtr(Values[0], Values[1], Values[2], Values[3]);
   ++JITCallCount;
-  char Error[512] = {};
-  if (pllvmPendingError(Error, sizeof(Error)) != 0)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s", Error);
+  if (std::string Error = takePendingBuilderError(); !Error.empty())
+    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
+                                   Error.c_str());
   return Result;
 }
 
@@ -461,9 +474,9 @@ llvm::Expected<uint64_t> JIT::callUInt(llvm::StringRef Name,
   pllvmResetPendingError();
   uint64_t Result = FunctionPtr(Values[0], Values[1], Values[2], Values[3]);
   ++JITCallCount;
-  char Error[512] = {};
-  if (pllvmPendingError(Error, sizeof(Error)) != 0)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s", Error);
+  if (std::string Error = takePendingBuilderError(); !Error.empty())
+    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
+                                   Error.c_str());
   return Result;
 }
 

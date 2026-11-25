@@ -17,11 +17,23 @@
 #include <vector>
 
 extern "C" {
-size_t pllvmMetaJitPendingError(char *Buffer, size_t Capacity);
+uint64_t pllvmMetaJitPendingError(char *Buffer, size_t Capacity);
 void pllvmMetaJitResetError();
 }
 
 namespace pllvm::meta {
+
+/// Copies the pending meta JIT error into an owning string without assuming a
+/// fixed maximum message length.
+static std::string takePendingMetaJitError() {
+  size_t Length = static_cast<size_t>(pllvmMetaJitPendingError(nullptr, 0));
+  if (Length == 0)
+    return {};
+  std::string Message(Length + 1, '\0');
+  pllvmMetaJitPendingError(Message.data(), Message.size());
+  Message.resize(Length);
+  return Message;
+}
 
 static std::string stripSigil(llvm::StringRef Spelling) {
   if (!Spelling.empty() && (Spelling.front() == '@' ||
@@ -1473,13 +1485,10 @@ llvm::Expected<Value> JITExecutor::execute(const FunctionDefinition &Definition,
       {static_cast<uint64_t>(reinterpret_cast<uintptr_t>(Boxed.data()))});
   if (!Result)
     return Result.takeError();
-  char ErrorBuffer[512] = {};
-  size_t ErrorLength =
-      pllvmMetaJitPendingError(ErrorBuffer, sizeof(ErrorBuffer));
-  if (ErrorLength != 0)
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(), "%s",
-        std::string(ErrorBuffer, ErrorLength).c_str());
+  if (std::string ErrorMessage = takePendingMetaJitError();
+      !ErrorMessage.empty())
+    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
+                                   ErrorMessage.c_str());
   if (Definition.ReturnKind == ValueKind::Void)
     return Value{};
   Value *MetaValue = getValue(*Result);

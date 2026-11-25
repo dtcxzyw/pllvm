@@ -111,6 +111,39 @@ TEST(JIT, ErrorIntrinsicAbortsAJITCall) {
   }
 }
 
+TEST(JIT, ReportsLongErrorsWithoutTruncation) {
+  JITContext State;
+  ASSERT_NE(State.JIT, nullptr);
+  builder::Builder &Builder = *State.Builder;
+  builder::Handle I8 = Builder.integerType(8);
+  builder::Handle I64 = Builder.integerType(64);
+  builder::Handle Pointer = Builder.pointerType();
+  std::string Message(600, 'x');
+  builder::Handle ArrayType = Builder.arrayType(I8, Message.size() + 1);
+  builder::Handle Text = Builder.global(ArrayType, "long_message");
+  ASSERT_NE(Text, builder::InvalidHandle);
+  builder::Handle Initializer = Builder.constantString(ArrayType, Message);
+  ASSERT_TRUE(Builder.setGlobalInitializer(Text, Initializer));
+
+  builder::Handle ErrorType = Builder.functionType(I64, {Pointer, I64});
+  builder::Handle ErrorFunction = Builder.function(ErrorType, "pllvm_error", 0);
+  builder::Handle FunctionType =
+      Builder.functionType(I64, llvm::ArrayRef<builder::Handle>());
+  builder::Handle Function = Builder.function(FunctionType, "fail_long");
+  builder::Handle Block = Builder.block(Function, "entry");
+  builder::Handle Length = Builder.constantInteger(I64, Message.size());
+  builder::Handle Call = Builder.call(Block, ErrorFunction, {Text, Length});
+  Builder.ret(Block, Call);
+
+  std::string Error;
+  ASSERT_TRUE(Builder.verify(Error)) << Error;
+  ASSERT_FALSE(State.JIT->addModule(Builder.takeModule()));
+  auto Result = State.JIT->callInt("fail_long", {});
+  ASSERT_FALSE(static_cast<bool>(Result));
+  std::string TextError = llvm::toString(Result.takeError());
+  EXPECT_NE(TextError.find(Message), std::string::npos) << TextError;
+}
+
 TEST(JIT, ReportsMissingSymbols) {
   JITContext State;
   ASSERT_NE(State.JIT, nullptr);

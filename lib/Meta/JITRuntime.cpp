@@ -501,11 +501,12 @@ uint64_t pllvmMetaJitType(uint64_t RuntimeHandle, const char *Text,
 }
 
 uint64_t pllvmMetaJitPendingError(char *Buffer, size_t Capacity) {
-  if (JITError.empty())
-    return 0;
-  size_t Copied = std::min(Capacity, JITError.size());
-  if (Buffer && Copied)
-    std::memcpy(Buffer, JITError.data(), Copied);
+  size_t Copy = Capacity ? std::min(Capacity - 1, JITError.size()) : 0;
+  if (Buffer && Capacity) {
+    if (Copy)
+      std::memcpy(Buffer, JITError.data(), Copy);
+    Buffer[Copy] = '\0';
+  }
   return JITError.size();
 }
 
