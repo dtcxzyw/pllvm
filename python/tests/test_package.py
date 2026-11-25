@@ -1,6 +1,3 @@
-import os
-from pathlib import Path
-
 from pllvm_pkg import cli
 
 
@@ -22,8 +19,7 @@ def test_add_remove_and_tree(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(root)
     manifest_path = root / "pllvm.toml"
     manifest_path.write_text(
-        manifest_path.read_text() +
-        '\n[dependencies]\nutil = { path = "../util" }\n'
+        manifest_path.read_text() + '\n[dependencies]\nutil = { path = "../util" }\n'
     )
     manifest = manifest_path.read_text()
     assert "dependencies" in manifest
@@ -44,8 +40,7 @@ def test_manifest_edit_preserves_comments(tmp_path, monkeypatch):
     manifest.write_text("# package identity\n" + manifest.read_text())
     monkeypatch.chdir(root)
     manifest.write_text(
-        manifest.read_text() +
-        '\n[dependencies]\ndep = { path = "../dep" }\n'
+        manifest.read_text() + '\n[dependencies]\ndep = { path = "../dep" }\n'
     )
     assert manifest.read_text().startswith("# package identity")
 
@@ -56,14 +51,15 @@ def test_git_dependency_is_pinned(tmp_path, monkeypatch):
     repo = tmp_path / "dep"
     repo.mkdir()
     subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
-    subprocess.run(["git", "config", "user.email", "test@example.com"],
-                   cwd=repo, check=True)
-    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo,
-                   check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"], cwd=repo, check=True
+    )
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
     (repo / "README").write_text("dep\n")
     subprocess.run(["git", "add", "README"], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True,
-                   capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True
+    )
     subprocess.run(["git", "tag", "v1"], cwd=repo, check=True)
 
     monkeypatch.chdir(tmp_path)
@@ -80,9 +76,9 @@ def test_git_dependency_is_pinned(tmp_path, monkeypatch):
 def test_manifest_validation_rejects_duplicate_targets(tmp_path):
     manifest = tmp_path / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"dup\"\nversion = \"0.1.0\"\n"
-        "[[bin]]\nname = \"same\"\npath = \"src/a.pll\"\n"
-        "[[bin]]\nname = \"same\"\npath = \"src/b.pll\"\n"
+        '[package]\nname = "dup"\nversion = "0.1.0"\n'
+        '[[bin]]\nname = "same"\npath = "src/a.pll"\n'
+        '[[bin]]\nname = "same"\npath = "src/b.pll"\n'
     )
     document = cli.load_manifest(manifest)
     try:
@@ -96,8 +92,8 @@ def test_manifest_validation_rejects_duplicate_targets(tmp_path):
 def test_manifest_validation_rejects_conflicting_dependency(tmp_path):
     manifest = tmp_path / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"bad\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nfoo = { git = \"https://x\", rev = \"a\", tag = \"b\" }\n"
+        '[package]\nname = "bad"\nversion = "0.1.0"\n'
+        '[dependencies]\nfoo = { git = "https://x", rev = "a", tag = "b" }\n'
     )
     document = cli.load_manifest(manifest)
     try:
@@ -111,23 +107,23 @@ def test_manifest_validation_rejects_conflicting_dependency(tmp_path):
 def test_dependency_flags_support_renames_and_patches(tmp_path):
     (tmp_path / "foo").mkdir()
     (tmp_path / "foo" / "pllvm.toml").write_text(
-        "[package]\nname = \"actual\"\nversion = \"0.1.0\"\n"
+        '[package]\nname = "actual"\nversion = "0.1.0"\n'
     )
     (tmp_path / "patched").mkdir()
     (tmp_path / "patched" / "pllvm.toml").write_text(
-        "[package]\nname = \"fixed\"\nversion = \"0.1.0\"\n"
+        '[package]\nname = "fixed"\nversion = "0.1.0"\n'
     )
     manifest = tmp_path / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
         "[dependencies]\n"
-        "renamed = { path = \"foo\", package = \"actual\" }\n"
-        "fixed = \"1\"\n"
-        "[patch]\nfixed = { path = \"patched\" }\n"
+        'renamed = { path = "foo", package = "actual" }\n'
+        'fixed = "1"\n'
+        '[patch]\nfixed = { path = "patched" }\n'
     )
     document = cli.load_manifest(manifest)
     flags = cli.dependency_flags(document, tmp_path, "dev")
-    assert f"--package" in flags
+    assert "--package" in flags
     assert f"actual={tmp_path / 'foo'}" in flags
     assert f"fixed={tmp_path / 'patched'}" in flags
 
@@ -136,8 +132,8 @@ def test_profile_resolution_inherits_and_overrides():
     import tomlkit
 
     document = tomlkit.parse(
-        "[profile.fast]\ninherits = \"release\"\nopt-level = 3\n"
-        "[profile.fast.cfg]\nfeature = \"on\"\n"
+        '[profile.fast]\ninherits = "release"\nopt-level = 3\n'
+        '[profile.fast.cfg]\nfeature = "on"\n'
     )
     profile = cli.resolve_profile(document, "fast")
     assert profile["opt-level"] == 3
@@ -151,18 +147,16 @@ def test_git_dependency_monorepo_path(tmp_path):
     repo = tmp_path / "mono"
     package = repo / "pkgs" / "util"
     package.mkdir(parents=True)
-    (package / "pllvm.toml").write_text(
-        "[package]\nname = \"util\"\nversion = \"0.1.0\"\n"
+    (package / "pllvm.toml").write_text('[package]\nname = "util"\nversion = "0.1.0"\n')
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"], cwd=repo, check=True
     )
-    subprocess.run(["git", "init"], cwd=repo, check=True,
-                   capture_output=True)
-    subprocess.run(["git", "config", "user.email", "test@example.com"],
-                   cwd=repo, check=True)
-    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo,
-                   check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True,
-                   capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True
+    )
 
     root = tmp_path / "app"
     root.mkdir()
@@ -178,19 +172,23 @@ def test_git_revision_resolves_tags_and_branches(tmp_path):
 
     repo = tmp_path / "repo"
     repo.mkdir()
-    subprocess.run(["git", "init"], cwd=repo, check=True,
-                   capture_output=True)
-    subprocess.run(["git", "config", "user.email", "test@example.com"],
-                   cwd=repo, check=True)
-    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo,
-                   check=True)
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"], cwd=repo, check=True
+    )
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
     (repo / "README").write_text("one\n")
     subprocess.run(["git", "add", "README"], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-m", "one"], cwd=repo, check=True,
-                   capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "one"], cwd=repo, check=True, capture_output=True
+    )
     commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=repo, check=True,
-        capture_output=True, text=True).stdout.strip()
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
     subprocess.run(["git", "tag", "v1"], cwd=repo, check=True)
     subprocess.run(["git", "branch", "stable"], cwd=repo, check=True)
 
@@ -201,15 +199,15 @@ def test_git_revision_resolves_tags_and_branches(tmp_path):
 def test_manifest_accepts_documented_fields(tmp_path):
     manifest = tmp_path / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"fields\"\nversion = \"0.1.0\"\n"
-        "[c]\nsystem-include-dirs = [\"/usr/include\"]\n"
-        "standard = \"c11\"\n"
+        '[package]\nname = "fields"\nversion = "0.1.0"\n'
+        '[c]\nsystem-include-dirs = ["/usr/include"]\n'
+        'standard = "c11"\n'
         "[codegen]\ndefault-nounwind = true\ndefault-noundef = true\n"
-        "default-fast-math = [\"nnan\", \"ninf\"]\n"
-        "[build]\nscript = \"tools/build.py\"\n"
-        "[profile.fast]\ninherits = \"release\"\n"
-        "debug = \"line-tables\"\nsplit-debuginfo = \"packed\"\n"
-        "debug-info-format = \"dwarf\"\n"
+        'default-fast-math = ["nnan", "ninf"]\n'
+        '[build]\nscript = "tools/build.py"\n'
+        '[profile.fast]\ninherits = "release"\n'
+        'debug = "line-tables"\nsplit-debuginfo = "packed"\n'
+        'debug-info-format = "dwarf"\n'
     )
     document = cli.load_manifest(manifest)
     cli.validate_manifest(document, tmp_path)
@@ -218,8 +216,7 @@ def test_manifest_accepts_documented_fields(tmp_path):
 def test_manifest_rejects_empty_and_conflicting_tables(tmp_path):
     manifest = tmp_path / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"bad\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nfoo = {}\n"
+        '[package]\nname = "bad"\nversion = "0.1.0"\n[dependencies]\nfoo = {}\n'
     )
     document = cli.load_manifest(manifest)
     try:
@@ -230,8 +227,8 @@ def test_manifest_rejects_empty_and_conflicting_tables(tmp_path):
         raise AssertionError("empty dependency was accepted")
 
     manifest.write_text(
-        "[package]\nname = \"bad\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nfoo = { path = \"../foo\", rev = \"a\" }\n"
+        '[package]\nname = "bad"\nversion = "0.1.0"\n'
+        '[dependencies]\nfoo = { path = "../foo", rev = "a" }\n'
     )
     document = cli.load_manifest(manifest)
     try:
@@ -247,13 +244,13 @@ def test_add_git_tag_branch_and_update_selection(tmp_path, monkeypatch):
     assert cli.main(["new", "app", "--bin"]) == 0
     root = tmp_path / "app"
     monkeypatch.chdir(root)
-    assert cli.main(["add", "tagged", "--git", "https://example/x",
-                     "--tag", "v1"]) == 0
-    assert "tag = \"v1\"" in (root / "pllvm.toml").read_text()
+    assert cli.main(["add", "tagged", "--git", "https://example/x", "--tag", "v1"]) == 0
+    assert 'tag = "v1"' in (root / "pllvm.toml").read_text()
 
     calls = []
-    monkeypatch.setattr(cli, "git_revision",
-                        lambda url, reference: calls.append(reference) or "a" * 40)
+    monkeypatch.setattr(
+        cli, "git_revision", lambda url, reference: calls.append(reference) or "a" * 40
+    )
     assert cli.main(["update", "tagged"]) == 0
     assert calls[-1] == "v1"
 
@@ -262,20 +259,18 @@ def test_dependency_flags_include_transitive_packages(tmp_path):
     app = tmp_path / "app"
     middle = tmp_path / "middle"
     leaf = tmp_path / "leaf"
-    for root, name in ((app, "app"), (middle, "middle"), (leaf, "leaf")):
+    for root, _ in ((app, "app"), (middle, "middle"), (leaf, "leaf")):
         root.mkdir()
         (root / "src").mkdir()
     (middle / "pllvm.toml").write_text(
-        "[package]\nname = \"middle\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nleaf = { path = \"../leaf\" }\n"
+        '[package]\nname = "middle"\nversion = "0.1.0"\n'
+        '[dependencies]\nleaf = { path = "../leaf" }\n'
     )
-    (leaf / "pllvm.toml").write_text(
-        "[package]\nname = \"leaf\"\nversion = \"0.1.0\"\n"
-    )
+    (leaf / "pllvm.toml").write_text('[package]\nname = "leaf"\nversion = "0.1.0"\n')
     manifest = app / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nmiddle = { path = \"../middle\" }\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[dependencies]\nmiddle = { path = "../middle" }\n'
     )
     document = cli.load_manifest(manifest)
     flags = cli.dependency_flags(document, app, "dev")
@@ -296,16 +291,16 @@ def test_lockfile_validation_rejects_stale_manifest(tmp_path):
     root.mkdir()
     manifest = root / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\ndep = { path = \"../dep\" }\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[dependencies]\ndep = { path = "../dep" }\n'
     )
     document = cli.load_manifest(manifest)
     cli.write_lockfile(root, document, offline=True)
     cli.ensure_lock(root, document, offline=True)
 
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\ndep = { path = \"../other\" }\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[dependencies]\ndep = { path = "../other" }\n'
     )
     document = cli.load_manifest(manifest)
     try:
@@ -319,15 +314,13 @@ def test_lockfile_validation_rejects_stale_manifest(tmp_path):
 def test_dependency_name_mismatch_is_rejected(tmp_path):
     dep = tmp_path / "dep"
     dep.mkdir()
-    (dep / "pllvm.toml").write_text(
-        "[package]\nname = \"real\"\nversion = \"0.1.0\"\n"
-    )
+    (dep / "pllvm.toml").write_text('[package]\nname = "real"\nversion = "0.1.0"\n')
     app = tmp_path / "app"
     app.mkdir()
     manifest = app / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nalias = { path = \"../dep\" }\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[dependencies]\nalias = { path = "../dep" }\n'
     )
     document = cli.load_manifest(manifest)
     try:
@@ -346,13 +339,16 @@ def test_build_context_compile_and_link(tmp_path, monkeypatch):
 
     def fake_run(command, cwd=None, env=None):
         calls.append((list(command), cwd, env))
+
         class Result:
             returncode = 0
+
         return Result()
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
-    context = cli.BuildContext(root, "pkg", "dev", None, root / "build",
-                               ["profile=dev"], {}, [])
+    context = cli.BuildContext(
+        root, "pkg", "dev", None, root / "build", ["profile=dev"], {}, []
+    )
     output = context.compile("src/mod.pll")
     assert output == root / "build" / "mod.o"
     command = calls[-1][0]
@@ -370,18 +366,16 @@ def test_tree_prints_transitive_dependencies(tmp_path, monkeypatch, capsys):
     app = tmp_path / "app"
     middle = tmp_path / "middle"
     leaf = tmp_path / "leaf"
-    for root, name in ((app, "app"), (middle, "middle"), (leaf, "leaf")):
+    for root, _ in ((app, "app"), (middle, "middle"), (leaf, "leaf")):
         root.mkdir()
     (middle / "pllvm.toml").write_text(
-        "[package]\nname = \"middle\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nleaf = { path = \"../leaf\" }\n"
+        '[package]\nname = "middle"\nversion = "0.1.0"\n'
+        '[dependencies]\nleaf = { path = "../leaf" }\n'
     )
-    (leaf / "pllvm.toml").write_text(
-        "[package]\nname = \"leaf\"\nversion = \"0.1.0\"\n"
-    )
+    (leaf / "pllvm.toml").write_text('[package]\nname = "leaf"\nversion = "0.1.0"\n')
     (app / "pllvm.toml").write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nmiddle = { path = \"../middle\" }\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[dependencies]\nmiddle = { path = "../middle" }\n'
     )
     monkeypatch.chdir(app)
     assert cli.main(["tree"]) == 0
@@ -397,16 +391,15 @@ def test_git_cache_supports_offline_vendoring(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
-    subprocess.run(["git", "config", "user.email", "test@example.com"],
-                   cwd=repo, check=True)
-    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo,
-                   check=True)
-    (repo / "pllvm.toml").write_text(
-        "[package]\nname = \"cached\"\nversion = \"0.1.0\"\n"
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"], cwd=repo, check=True
     )
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+    (repo / "pllvm.toml").write_text('[package]\nname = "cached"\nversion = "0.1.0"\n')
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True,
-                   capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True
+    )
     cache = tmp_path / "cache"
     monkeypatch.setenv("PLLVM_GIT_CACHE", str(cache))
     root = tmp_path / "app"
@@ -416,6 +409,7 @@ def test_git_cache_supports_offline_vendoring(tmp_path, monkeypatch):
     assert resolved.exists()
     assert any(cache.iterdir())
     import shutil
+
     shutil.rmtree(root / "vendor")
     resolved = cli.ensure_git_dependency("cached", spec, root, True)
     assert resolved.exists()
@@ -427,19 +421,17 @@ def test_lockfile_records_transitive_dependencies(tmp_path):
     leaf = tmp_path / "leaf"
     middle = tmp_path / "middle"
     app = tmp_path / "app"
-    for root, name in ((leaf, "leaf"), (middle, "middle"), (app, "app")):
+    for root, _ in ((leaf, "leaf"), (middle, "middle"), (app, "app")):
         root.mkdir()
-    (leaf / "pllvm.toml").write_text(
-        "[package]\nname = \"leaf\"\nversion = \"0.1.0\"\n"
-    )
+    (leaf / "pllvm.toml").write_text('[package]\nname = "leaf"\nversion = "0.1.0"\n')
     (middle / "pllvm.toml").write_text(
-        "[package]\nname = \"middle\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nleaf = { path = \"../leaf\" }\n"
+        '[package]\nname = "middle"\nversion = "0.1.0"\n'
+        '[dependencies]\nleaf = { path = "../leaf" }\n'
     )
     manifest = app / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nmiddle = { path = \"../middle\" }\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[dependencies]\nmiddle = { path = "../middle" }\n'
     )
     cli.write_lockfile(app, cli.load_manifest(manifest), offline=True)
     lock = tomlkit.parse((app / "pllvm.lock").read_text())
@@ -453,27 +445,31 @@ def test_diamond_dependencies_are_deduplicated(tmp_path):
     first = tmp_path / "first"
     second = tmp_path / "second"
     app = tmp_path / "app"
-    for root, name in ((leaf, "leaf"), (first, "first"),
-                       (second, "second"), (app, "app")):
+    for root, name in (
+        (leaf, "leaf"),
+        (first, "first"),
+        (second, "second"),
+        (app, "app"),
+    ):
         root.mkdir()
         (root / "src").mkdir()
         (root / "pllvm.toml").write_text(
-            f"[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"
+            f'[package]\nname = "{name}"\nversion = "0.1.0"\n'
         )
     (first / "pllvm.toml").write_text(
-        "[package]\nname = \"first\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nleaf = { path = \"../leaf\" }\n"
+        '[package]\nname = "first"\nversion = "0.1.0"\n'
+        '[dependencies]\nleaf = { path = "../leaf" }\n'
     )
     (second / "pllvm.toml").write_text(
-        "[package]\nname = \"second\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nleaf = { path = \"../leaf\" }\n"
+        '[package]\nname = "second"\nversion = "0.1.0"\n'
+        '[dependencies]\nleaf = { path = "../leaf" }\n'
     )
     manifest = app / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
         "[dependencies]\n"
-        "first = { path = \"../first\" }\n"
-        "second = { path = \"../second\" }\n"
+        'first = { path = "../first" }\n'
+        'second = { path = "../second" }\n'
     )
     flags = cli.dependency_flags(cli.load_manifest(manifest), app, "dev")
     assert flags.count(f"leaf={leaf}") == 1
@@ -485,19 +481,23 @@ def test_git_revision_peels_annotated_tags(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
-    subprocess.run(["git", "config", "user.email", "test@example.com"],
-                   cwd=repo, check=True)
-    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo,
-                   check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"], cwd=repo, check=True
+    )
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
     (repo / "README").write_text("tag\n")
     subprocess.run(["git", "add", "README"], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-m", "tag"], cwd=repo, check=True,
-                   capture_output=True)
-    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
-                            check=True, capture_output=True,
-                            text=True).stdout.strip()
-    subprocess.run(["git", "tag", "-a", "v1", "-m", "release"],
-                   cwd=repo, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "tag"], cwd=repo, check=True, capture_output=True
+    )
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    subprocess.run(["git", "tag", "-a", "v1", "-m", "release"], cwd=repo, check=True)
     assert cli.git_revision(str(repo), "v1") == commit
 
 
@@ -506,15 +506,14 @@ def test_vendored_path_dependency_fallback(tmp_path):
     dep = tmp_path / "dep"
     app.mkdir()
     dep.mkdir()
-    (dep / "pllvm.toml").write_text(
-        "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n"
-    )
+    (dep / "pllvm.toml").write_text('[package]\nname = "dep"\nversion = "0.1.0"\n')
     manifest = app / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\ndep = { path = \"../missing\" }\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[dependencies]\ndep = { path = "../missing" }\n'
     )
     import shutil
+
     (app / "vendor").mkdir()
     shutil.copytree(dep, app / "vendor" / "dep")
     document = cli.load_manifest(manifest)
@@ -528,22 +527,27 @@ def test_update_refreshes_git_lock_and_fetch_checks_out(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
-    subprocess.run(["git", "config", "user.email", "test@example.com"],
-                   cwd=repo, check=True)
-    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo,
-                   check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"], cwd=repo, check=True
+    )
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
     (repo / "README").write_text("one\n")
     subprocess.run(["git", "add", "README"], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-m", "one"], cwd=repo, check=True,
-                   capture_output=True)
-    first = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
-                           check=True, capture_output=True,
-                           text=True).stdout.strip()
+    subprocess.run(
+        ["git", "commit", "-m", "one"], cwd=repo, check=True, capture_output=True
+    )
+    first = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
     app = tmp_path / "app"
     app.mkdir()
     (app / "pllvm.toml").write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        f"[dependencies]\ndep = {{ git = \"{repo}\", branch = \"master\" }}\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        f'[dependencies]\ndep = {{ git = "{repo}", branch = "master" }}\n'
     )
     monkeypatch.chdir(app)
     monkeypatch.setenv("PLLVM_GIT_CACHE", str(tmp_path / "cache"))
@@ -552,26 +556,32 @@ def test_update_refreshes_git_lock_and_fetch_checks_out(tmp_path, monkeypatch):
     assert first in lock
     (repo / "README").write_text("two\n")
     subprocess.run(["git", "add", "README"], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-m", "two"], cwd=repo, check=True,
-                   capture_output=True)
-    second = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
-                            check=True, capture_output=True,
-                            text=True).stdout.strip()
+    subprocess.run(
+        ["git", "commit", "-m", "two"], cwd=repo, check=True, capture_output=True
+    )
+    second = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
     assert cli.main(["update", "dep"]) == 0
     lock = (app / "pllvm.lock").read_text()
     assert second in lock and first not in lock
     assert cli.main(["fetch"]) == 0
-    head = subprocess.run(["git", "-C", str(app / "vendor" / "dep"),
-                           "rev-parse", "HEAD"], check=True,
-                          capture_output=True, text=True).stdout.strip()
+    head = subprocess.run(
+        ["git", "-C", str(app / "vendor" / "dep"), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
     assert head == second
 
 
 def test_manifest_rejects_duplicate_module_stems(tmp_path):
     manifest = tmp_path / "pllvm.toml"
-    manifest.write_text(
-        "[package]\nname = \"dups\"\nversion = \"0.1.0\"\n"
-    )
+    manifest.write_text('[package]\nname = "dups"\nversion = "0.1.0"\n')
     (tmp_path / "src" / "a").mkdir(parents=True)
     (tmp_path / "src" / "b").mkdir(parents=True)
     (tmp_path / "src" / "a" / "util.pll").write_text("")
@@ -592,21 +602,25 @@ def test_patched_transitive_dependency_is_locked(tmp_path):
     fixed = tmp_path / "fixed"
     middle = tmp_path / "middle"
     app = tmp_path / "app"
-    for root, name in ((leaf, "leaf"), (fixed, "leaf"), (middle, "middle"),
-                       (app, "app")):
+    for root, name in (
+        (leaf, "leaf"),
+        (fixed, "leaf"),
+        (middle, "middle"),
+        (app, "app"),
+    ):
         root.mkdir()
         (root / "pllvm.toml").write_text(
-            f"[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"
+            f'[package]\nname = "{name}"\nversion = "0.1.0"\n'
         )
     (middle / "pllvm.toml").write_text(
-        "[package]\nname = \"middle\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nleaf = { path = \"../leaf\" }\n"
+        '[package]\nname = "middle"\nversion = "0.1.0"\n'
+        '[dependencies]\nleaf = { path = "../leaf" }\n'
     )
     manifest = app / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nmiddle = { path = \"../middle\" }\n"
-        "[patch]\nleaf = { path = \"../fixed\" }\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[dependencies]\nmiddle = { path = "../middle" }\n'
+        '[patch]\nleaf = { path = "../fixed" }\n'
     )
     document = cli.load_manifest(manifest)
     cli.write_lockfile(app, document, offline=True)
@@ -625,8 +639,8 @@ def test_lock_validation_rejects_missing_transitive_package(tmp_path):
     root.mkdir()
     manifest = root / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nmiddle = { path = \"../middle\" }\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[dependencies]\nmiddle = { path = "../middle" }\n'
     )
     lock = tomlkit.document()
     lock["version"] = 1
@@ -654,37 +668,36 @@ def test_artifact_cache_tracks_dependency_and_profile_contents(tmp_path):
     app.mkdir()
     (app / "src").mkdir()
     (dep / "src").mkdir()
-    (dep / "src" / "lib.pll").write_text("define i32 @f() {\nentry:\n"
-                                         "  ret i32 1\n}\n")
+    (dep / "src" / "lib.pll").write_text("define i32 @f() {\nentry:\n  ret i32 1\n}\n")
     (dep / "pllvm.toml").write_text(
-        "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n"
-        "[lib]\nname = \"dep\"\npath = \"src/lib.pll\"\n"
+        '[package]\nname = "dep"\nversion = "0.1.0"\n'
+        '[lib]\nname = "dep"\npath = "src/lib.pll"\n'
     )
     manifest = app / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\ndep = { path = \"../dep\" }\n"
-        "[profile.release]\npgo = \"use\"\npgo-profile = \"prof.data\"\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[dependencies]\ndep = { path = "../dep" }\n'
+        '[profile.release]\npgo = "use"\npgo-profile = "prof.data"\n'
     )
-    (app / "src" / "main.pll").write_text("define i32 @main() {\nentry:\n"
-                                         "  ret i32 0\n}\n")
+    (app / "src" / "main.pll").write_text(
+        "define i32 @main() {\nentry:\n  ret i32 0\n}\n"
+    )
     (app / "prof.data").write_bytes(b"one")
     (app / "pllvm.lock").write_text("version = 1\npackage = []\n")
     document = cli.load_manifest(manifest)
     profile = cli.resolve_profile(document, "release")
     first = cli.artifact_cache_path(
-        app, "release", None, "app", app / "src" / "main.pll",
-        ["-O2"], profile)
-    (dep / "src" / "lib.pll").write_text("define i32 @f() {\nentry:\n"
-                                         "  ret i32 2\n}\n")
+        app, "release", None, "app", app / "src" / "main.pll", ["-O2"], profile
+    )
+    (dep / "src" / "lib.pll").write_text("define i32 @f() {\nentry:\n  ret i32 2\n}\n")
     second = cli.artifact_cache_path(
-        app, "release", None, "app", app / "src" / "main.pll",
-        ["-O2"], profile)
+        app, "release", None, "app", app / "src" / "main.pll", ["-O2"], profile
+    )
     assert first != second
     (app / "prof.data").write_bytes(b"two")
     third = cli.artifact_cache_path(
-        app, "release", None, "app", app / "src" / "main.pll",
-        ["-O2"], profile)
+        app, "release", None, "app", app / "src" / "main.pll", ["-O2"], profile
+    )
     assert second != third
 
 
@@ -695,13 +708,11 @@ def test_lock_records_renamed_dependency_names(tmp_path):
     app = tmp_path / "app"
     dep.mkdir()
     app.mkdir()
-    (dep / "pllvm.toml").write_text(
-        "[package]\nname = \"actual\"\nversion = \"0.1.0\"\n"
-    )
+    (dep / "pllvm.toml").write_text('[package]\nname = "actual"\nversion = "0.1.0"\n')
     manifest = app / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nrenamed = { path = \"../dep\", package = \"actual\" }\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[dependencies]\nrenamed = { path = "../dep", package = "actual" }\n'
     )
     document = cli.load_manifest(manifest)
     cli.write_lockfile(app, document, offline=True)
@@ -714,36 +725,34 @@ def test_lock_records_renamed_dependency_names(tmp_path):
 
 def test_fresh_git_graph_fetches_transitive_packages(tmp_path, monkeypatch):
     import subprocess
+
     import tomlkit
 
     def make_repo(path, name, manifest_extra=""):
         path.mkdir()
         (path / "pllvm.toml").write_text(
-            f"[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"
-            + manifest_extra
+            f'[package]\nname = "{name}"\nversion = "0.1.0"\n' + manifest_extra
         )
-        subprocess.run(["git", "init"], cwd=path, check=True,
-                       capture_output=True)
-        subprocess.run(["git", "config", "user.email", "test@example.com"],
-                       cwd=path, check=True)
-        subprocess.run(["git", "config", "user.name", "Test"], cwd=path,
-                       check=True)
+        subprocess.run(["git", "init"], cwd=path, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "config", "user.email", "test@example.com"], cwd=path, check=True
+        )
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=path, check=True)
         subprocess.run(["git", "add", "."], cwd=path, check=True)
-        subprocess.run(["git", "commit", "-m", "init"], cwd=path, check=True,
-                       capture_output=True)
+        subprocess.run(
+            ["git", "commit", "-m", "init"], cwd=path, check=True, capture_output=True
+        )
 
     leaf = tmp_path / "leaf"
     make_repo(leaf, "leaf")
     middle = tmp_path / "middle"
-    make_repo(
-        middle, "middle",
-        f"[dependencies]\nleaf = {{ git = \"{leaf}\" }}\n")
+    make_repo(middle, "middle", f'[dependencies]\nleaf = {{ git = "{leaf}" }}\n')
     app = tmp_path / "app"
     app.mkdir()
     manifest = app / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        f"[dependencies]\nmiddle = {{ git = \"{middle}\" }}\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        f'[dependencies]\nmiddle = {{ git = "{middle}" }}\n'
     )
     monkeypatch.setenv("PLLVM_GIT_CACHE", str(tmp_path / "git-cache"))
     document = cli.load_manifest(manifest)
@@ -758,17 +767,16 @@ def test_fresh_git_graph_fetches_transitive_packages(tmp_path, monkeypatch):
 
 
 def test_feature_resolution_optional_and_dependency_features(tmp_path):
-    import tomlkit
 
     manifest = tmp_path / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
         "[dependencies]\n"
-        "imp = { path = \"../imp\" }\n"
-        "opt = { path = \"../opt\", optional = true }\n"
+        'imp = { path = "../imp" }\n'
+        'opt = { path = "../opt", optional = true }\n'
         "[features]\n"
         "default = []\n"
-        "fast = [\"opt\", \"imp/fancy\"]\n"
+        'fast = ["opt", "imp/fancy"]\n'
     )
     document = cli.load_manifest(manifest)
     selection = cli.resolve_features(document, ["fast"])
@@ -790,9 +798,9 @@ def test_feature_resolution_optional_and_dependency_features(tmp_path):
 def test_explicit_feature_disables_optional_implicit_feature(tmp_path):
     manifest = tmp_path / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\nopt = { path = \"../opt\", optional = true }\n"
-        "[features]\ndefault = [\"dep:opt\"]\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[dependencies]\nopt = { path = "../opt", optional = true }\n'
+        '[features]\ndefault = ["dep:opt"]\n'
     )
     document = cli.load_manifest(manifest)
     selection = cli.resolve_features(document, [])
@@ -813,10 +821,10 @@ def test_target_discovery_and_required_features(tmp_path):
     (root / "examples" / "demo.pll").write_text("")
     manifest = root / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        "[[test]]\nname = \"gated\"\npath = \"tests/helper.pll\"\n"
-        "required-features = [\"extra\"]\n"
-        "[[example]]\nname = \"named\"\npath = \"examples/demo.pll\"\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[[test]]\nname = "gated"\npath = "tests/helper.pll"\n'
+        'required-features = ["extra"]\n'
+        '[[example]]\nname = "named"\npath = "examples/demo.pll"\n'
         "[features]\nextra = []\n"
     )
     document = cli.load_manifest(manifest)
@@ -829,7 +837,8 @@ def test_target_discovery_and_required_features(tmp_path):
     assert ("example", "named") in kinds
     selection = cli.resolve_features(document, [])
     selected, missing = cli._filter_required_features(
-        [target for target in targets if target.kind == "test"], selection.active)
+        [target for target in targets if target.kind == "test"], selection.active
+    )
     assert [target.name for target in selected] == ["smoke"]
     assert missing == ["extra"]
 
@@ -839,19 +848,22 @@ def test_workspace_members_lock_and_output(tmp_path, monkeypatch):
     (root / "crates" / "a" / "src").mkdir(parents=True)
     (root / "crates" / "b" / "src").mkdir(parents=True)
     (root / "pllvm.toml").write_text(
-        "[workspace]\nmembers = [\"crates/*\"]\n"
-        "default-members = [\"crates/a\"]\n"
+        '[workspace]\nmembers = ["crates/*"]\ndefault-members = ["crates/a"]\n'
     )
     for name in ("a", "b"):
         (root / "crates" / name / "pllvm.toml").write_text(
-            f"[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n")
+            f'[package]\nname = "{name}"\nversion = "0.1.0"\n'
+        )
     document = cli.load_manifest(root / "pllvm.toml")
     members = cli.workspace_members(root, document)
     assert [member.name for member in members] == ["a", "b"]
-    assert [member.name for member in cli.workspace_default_members(
-        root, document)] == ["a"]
-    assert cli.package_output_dir(
-        root / "crates" / "a", "dev", None) == root / "build" / "dev" / "a"
+    assert [
+        member.name for member in cli.workspace_default_members(root, document)
+    ] == ["a"]
+    assert (
+        cli.package_output_dir(root / "crates" / "a", "dev", None)
+        == root / "build" / "dev" / "a"
+    )
     args = cli.build_parser().parse_args(["build"])
     workspace, selected = cli.workspace_selection(root / "crates" / "b", args)
     assert workspace == root
@@ -868,16 +880,13 @@ def test_workspace_lock_document_normalizes_external_paths(tmp_path):
     external = tmp_path / "external"
     member.mkdir(parents=True)
     external.mkdir()
-    (root / "pllvm.toml").write_text(
-        "[workspace]\nmembers = [\"crates/a\"]\n"
-    )
+    (root / "pllvm.toml").write_text('[workspace]\nmembers = ["crates/a"]\n')
     (member / "pllvm.toml").write_text(
-        "[package]\nname = \"a\"\nversion = \"0.1.0\"\n"
-        "[dependencies]\next = { path = \"../../../external\" }\n"
+        '[package]\nname = "a"\nversion = "0.1.0"\n'
+        '[dependencies]\next = { path = "../../../external" }\n'
     )
     document = cli._workspace_lock_document(root)
-    assert document["dependencies"]["ext"]["path"] == str(
-        external.resolve())
+    assert document["dependencies"]["ext"]["path"] == str(external.resolve())
 
 
 def test_profile_package_override():
@@ -885,7 +894,7 @@ def test_profile_package_override():
 
     document = tomlkit.parse(
         "[profile.release]\nopt-level = 2\n"
-        "[profile.release.package.a]\nopt-level = 3\nlto = \"thin\"\n"
+        '[profile.release.package.a]\nopt-level = 3\nlto = "thin"\n'
     )
     plain = cli.resolve_profile(document, "release")
     overridden = cli.resolve_profile(document, "release", "a")
@@ -899,8 +908,12 @@ def test_add_optional_dependency(tmp_path, monkeypatch):
     assert cli.main(["new", "app", "--bin"]) == 0
     root = tmp_path / "app"
     monkeypatch.chdir(root)
-    assert cli.main(["add", "extra", "--git", "https://example/x",
-                     "--tag", "v1", "--optional"]) == 0
+    assert (
+        cli.main(
+            ["add", "extra", "--git", "https://example/x", "--tag", "v1", "--optional"]
+        )
+        == 0
+    )
     text = (root / "pllvm.toml").read_text()
     assert "optional = true" in text
 
@@ -910,8 +923,8 @@ def test_explicit_target_source_must_exist(tmp_path):
     root.mkdir()
     manifest = root / "pllvm.toml"
     manifest.write_text(
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-        "[[bench]]\nname = \"speed\"\npath = \"benches/speed.pll\"\n"
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[[bench]]\nname = "speed"\npath = "benches/speed.pll"\n'
     )
     document = cli.load_manifest(manifest)
     try:
@@ -925,7 +938,7 @@ def test_explicit_target_source_must_exist(tmp_path):
 
 def test_malformed_toml_is_reported(tmp_path):
     manifest = tmp_path / "pllvm.toml"
-    manifest.write_text("[package\nname = \"broken\"\n")
+    manifest.write_text('[package\nname = "broken"\n')
     try:
         cli.load_manifest(manifest)
     except SystemExit as error:

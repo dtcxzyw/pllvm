@@ -40,22 +40,32 @@ class BuildContext:
         self.headers: dict[str, str] = {}
         self.interfaces: dict[str, str] = {}
 
-    def run(self, command: list[str], cwd: str | None = None,
-            env: dict[str, str] | None = None, check: bool = True) -> int:
+    def run(
+        self,
+        command: list[str],
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+        check: bool = True,
+    ) -> int:
         merged_env = self.env
         if env:
             merged_env = dict(self.env)
             merged_env.update(env)
         directory = self._root if cwd is None else self._root / cwd
-        result = subprocess.run([str(item) for item in command],
-                                cwd=directory, env=merged_env)
+        result = subprocess.run(
+            [str(item) for item in command], cwd=directory, env=merged_env
+        )
         if check and result.returncode != 0:
             raise SystemExit(result.returncode)
         return result.returncode
 
-    def compile(self, source: str, module: str | None = None,
-                out: str | None = None,
-                flags: list[str] | None = None) -> Path:
+    def compile(
+        self,
+        source: str,
+        module: str | None = None,
+        out: str | None = None,
+        flags: list[str] | None = None,
+    ) -> Path:
         source_path = self._root / source
         stem = source_path.stem
         module_name = module or stem
@@ -65,9 +75,16 @@ class BuildContext:
         if not destination.is_absolute():
             destination = self._root / destination
         destination.parent.mkdir(parents=True, exist_ok=True)
-        command = [self._compiler, str(source_path), "--module-path",
-                   module_name, "--emit-obj", "-o", str(destination),
-                   *self._flags]
+        command = [
+            self._compiler,
+            str(source_path),
+            "--module-path",
+            module_name,
+            "--emit-obj",
+            "-o",
+            str(destination),
+            *self._flags,
+        ]
         if flags:
             command.extend(flags)
         for cfg in self.cfgs:
@@ -76,9 +93,13 @@ class BuildContext:
         self.extra_objects.append(str(destination))
         return destination
 
-    def link(self, name: str, objects: list[str] | None = None,
-             libs: list[str] | None = None,
-             flags: list[str] | None = None) -> Path:
+    def link(
+        self,
+        name: str,
+        objects: list[str] | None = None,
+        libs: list[str] | None = None,
+        flags: list[str] | None = None,
+    ) -> Path:
         destination = self.out_dir / name
         if os.name == "nt" and not destination.suffix:
             destination = destination.with_suffix(".exe")
@@ -88,7 +109,7 @@ class BuildContext:
             if not path.is_absolute():
                 inputs[index] = str(self._root / path)
         command = ["clang", *inputs, "-o", str(destination)]
-        for library in (libs or []):
+        for library in libs or []:
             command.append(f"-l{library}")
         if flags:
             command.extend(flags)
@@ -111,19 +132,25 @@ class BuildContext:
             name = str(target["name"])
             source = self._root / str(target["source"])
             output = self.out_dir / str(target.get("output", name))
-            if not target.get("library") and os.name == "nt" \
-                    and not output.suffix:
+            if not target.get("library") and os.name == "nt" and not output.suffix:
                 output = output.with_suffix(".exe")
             output.parent.mkdir(parents=True, exist_ok=True)
             include_dir = self.out_dir / "include"
             include_dir.mkdir(parents=True, exist_ok=True)
             interface = self.out_dir / "cache" / f"{name}.plli"
-            before = {path: path.stat().st_mtime_ns
-                      for path in include_dir.glob("*.h")}
-            command = [self._compiler, str(source), "--module-path",
-                       str(target["module"]), "-o", str(output),
-                       "--emit-header-dir", str(include_dir),
-                       "--cache-dir", str(self.out_dir / "cache" / name)]
+            before = {path: path.stat().st_mtime_ns for path in include_dir.glob("*.h")}
+            command = [
+                self._compiler,
+                str(source),
+                "--module-path",
+                str(target["module"]),
+                "-o",
+                str(output),
+                "--emit-header-dir",
+                str(include_dir),
+                "--cache-dir",
+                str(self.out_dir / "cache" / name),
+            ]
             if target.get("library"):
                 command.insert(2, "--emit-obj")
                 interface.parent.mkdir(parents=True, exist_ok=True)
@@ -142,13 +169,15 @@ class BuildContext:
             if not output.exists():
                 if "--check" in self._flags:
                     continue
-                raise SystemExit(
-                    f"pllvm: default build did not produce '{output}'")
+                raise SystemExit(f"pllvm: default build did not produce '{output}'")
             self.built[name] = str(output)
             header = include_dir / f"{name}.h"
             if not header.exists():
-                generated = [path for path in include_dir.glob("*.h")
-                             if before.get(path) != path.stat().st_mtime_ns]
+                generated = [
+                    path
+                    for path in include_dir.glob("*.h")
+                    if before.get(path) != path.stat().st_mtime_ns
+                ]
                 if len(generated) == 1:
                     header = generated[0]
             if header.exists():
@@ -161,7 +190,8 @@ class BuildContext:
 def main() -> int:
     if len(sys.argv) != 4:
         sys.stderr.write(
-            "usage: build_driver.py <script> <context.json> <result.json>\n")
+            "usage: build_driver.py <script> <context.json> <result.json>\n"
+        )
         return 2
     script = Path(sys.argv[1])
     context_path = Path(sys.argv[2])
@@ -177,23 +207,26 @@ def main() -> int:
     spec.loader.exec_module(module)
     build_function = getattr(module, "build", None)
     if build_function is None:
-        sys.stderr.write(
-            f"pllvm: build script '{script}' does not define build(ctx)\n")
+        sys.stderr.write(f"pllvm: build script '{script}' does not define build(ctx)\n")
         return 1
     build_function(context)
-    result_path.write_text(json.dumps({
-        "cfgs": context.cfgs,
-        "extra_objects": context.extra_objects,
-        "extra_libs": context.extra_libs,
-        "link_search_paths": context.link_search_paths,
-        "rerun_paths": context.rerun_paths,
-        "rerun_env": context.rerun_env,
-        "default_called": context.default_called,
-        "built": context.built,
-        "headers": context.headers,
-        "interfaces": context.interfaces,
-        "build_dependencies": context.build_dependencies,
-    }))
+    result_path.write_text(
+        json.dumps(
+            {
+                "cfgs": context.cfgs,
+                "extra_objects": context.extra_objects,
+                "extra_libs": context.extra_libs,
+                "link_search_paths": context.link_search_paths,
+                "rerun_paths": context.rerun_paths,
+                "rerun_env": context.rerun_env,
+                "default_called": context.default_called,
+                "built": context.built,
+                "headers": context.headers,
+                "interfaces": context.interfaces,
+                "build_dependencies": context.build_dependencies,
+            }
+        )
+    )
     return 0
 
 

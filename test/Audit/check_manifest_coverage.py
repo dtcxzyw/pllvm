@@ -18,8 +18,8 @@ def fail(message):
 
 def parse_enum(text, name):
     match = re.search(
-        r"enum\s+class\s+" + re.escape(name) + r"\b[^{]*\{(.*?)\};",
-        text, re.S)
+        r"enum\s+class\s+" + re.escape(name) + r"\b[^{]*\{(.*?)\};", text, re.S
+    )
     if not match:
         return None
     body = re.sub(r"//[^\n]*", "", match.group(1))
@@ -66,26 +66,23 @@ def main():
         if spelling not in instructions:
             missing_instructions.append(opcode)
     if missing_instructions:
-        return fail("missing instruction rows: " +
-                    ", ".join(sorted(missing_instructions)))
+        return fail(
+            "missing instruction rows: " + ", ".join(sorted(missing_instructions))
+        )
 
     attributes = {name for kind, name in seen if kind == "attribute"}
-    expected_attributes = set(
-        Path(options.attributes).read_text().splitlines())
+    expected_attributes = set(Path(options.attributes).read_text().splitlines())
     missing_attributes = expected_attributes - attributes
     if missing_attributes:
-        return fail("missing attribute rows: " +
-                    ", ".join(sorted(missing_attributes)))
+        return fail("missing attribute rows: " + ", ".join(sorted(missing_attributes)))
 
     coverage = json.loads(Path(options.coverage).read_text())
     semir_header = Path(options.semir_header).read_text()
     for enum_name, expected in coverage["semirKinds"].items():
         actual = parse_enum(semir_header, enum_name)
         if actual is None:
-            return fail(
-                f"cannot find enum {enum_name} in {options.semir_header}")
-        failure = check_names(f"{enum_name} inventory", set(actual),
-                              set(expected))
+            return fail(f"cannot find enum {enum_name} in {options.semir_header}")
+        failure = check_names(f"{enum_name} inventory", set(actual), set(expected))
         if failure:
             return fail(failure)
 
@@ -94,16 +91,16 @@ def main():
         manifest_names = {name for kind, name in seen if kind == "instruction"}
         missing = set(instruction_forms) - manifest_names
         if missing:
-            return fail("missing instruction form rows: " +
-                        ", ".join(sorted(missing)))
+            return fail("missing instruction form rows: " + ", ".join(sorted(missing)))
 
     forms = coverage["forms"]
     for category in ("type", "constant", "metadata", "module"):
         if category not in forms:
             return fail(f"coverage inventory has no {category} forms")
         manifest_names = {name for kind, name in seen if kind == category}
-        failure = check_names(f"{category} manifest", manifest_names,
-                              set(forms[category]))
+        failure = check_names(
+            f"{category} manifest", manifest_names, set(forms[category])
+        )
         if failure:
             return fail(failure)
 
@@ -138,23 +135,27 @@ def main():
                 return fail(f"{enum_name}.{kind} has no manifest form")
             for name in names:
                 if name not in forms[category]:
-                    return fail(
-                        f"{enum_name}.{kind} names unknown form {name}")
-                if name not in {manifest_name for manifest_kind, manifest_name
-                                in seen if manifest_kind == category}:
-                    return fail(
-                        f"{enum_name}.{kind} form {name} missing from manifest")
+                    return fail(f"{enum_name}.{kind} names unknown form {name}")
+                if name not in {
+                    manifest_name
+                    for manifest_kind, manifest_name in seen
+                    if manifest_kind == category
+                }:
+                    return fail(f"{enum_name}.{kind} form {name} missing from manifest")
                 covered.add(name)
-        failure = check_names(f"{enum_name} kind coverage", covered,
-                              set(forms[category]))
+        failure = check_names(
+            f"{enum_name} kind coverage", covered, set(forms[category])
+        )
         if failure:
             return fail(failure)
 
     kinds = {}
     for kind, _ in seen:
         kinds[kind] = kinds.get(kind, 0) + 1
-    print("manifest coverage ok: " + ", ".join(
-        f"{kind}={count}" for kind, count in sorted(kinds.items())))
+    print(
+        "manifest coverage ok: "
+        + ", ".join(f"{kind}={count}" for kind, count in sorted(kinds.items()))
+    )
     return 0
 
 

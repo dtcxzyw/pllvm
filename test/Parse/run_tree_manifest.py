@@ -68,7 +68,9 @@ def main():
                 failures.append(f"{name}: expected a diagnostic, compilation succeeded")
                 continue
             if result.returncode < 0:
-                failures.append(f"{name}: compiler crashed with signal {-result.returncode}")
+                failures.append(
+                    f"{name}: compiler crashed with signal {-result.returncode}"
+                )
                 continue
             if row["error"] not in result.stderr:
                 failures.append(

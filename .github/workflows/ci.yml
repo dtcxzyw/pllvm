@@ -32,6 +32,11 @@ jobs:
             qemu-user gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
             gcc-riscv64-linux-gnu libc6-dev-riscv64-cross
 
+      - name: Ruff
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
       - name: Pre-commit
         run: uv run pre-commit run --all-files
 

@@ -212,9 +212,10 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 ### CI and pre-commit
 
 - Pre-commit uses `.pre-commit-config.yaml`; install it with
-  `uv run pre-commit install`. Hooks include clang-format and repository
-  hygiene checks.
-- CI runs `uv sync --locked`, `uv run pre-commit run --all-files`, the full
+  `uv run pre-commit install`. Hooks include Ruff, clang-format, and
+  repository hygiene checks.
+- CI runs `uv sync --locked`, `uv run ruff check`, `uv run ruff format --check`,
+  `uv run pre-commit run --all-files`, the full
   build/test suite, `clang-tidy`, ASan/UBSan, cross-target builds for aarch64
   and riscv64, aarch64 execution under QEMU, and scheduled fuzzing.  macOS and
   Windows are supported by the setup scripts, but CI runs only on Linux until

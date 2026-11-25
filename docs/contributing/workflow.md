@@ -49,8 +49,10 @@ unit test for the parameter table.
 uv run pre-commit install
 ```
 
-Hooks include clang-format, clang-tidy, the SPDX header check, and repository
-hygiene checks. The SPDX check requires
+Hooks include Ruff, clang-format, clang-tidy, the SPDX header check, and
+repository hygiene checks. Ruff reads its configuration from `pyproject.toml`;
+run `uv run ruff check .` and `uv run ruff format --check .` to inspect the
+Python tree manually. The SPDX check requires
 `SPDX-License-Identifier: Apache-2.0` on the first line of each C or C++ source
 or header file.
 

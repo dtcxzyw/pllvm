@@ -75,8 +75,9 @@ def main():
     summary = ", ".join(f"{kind}={count}" for kind, count in sorted(kinds.items()))
     if failures:
         print("\n\n".join(failures), file=sys.stderr)
-        print(f"\n{len(failures)} of {len(rows)} rows failed ({summary})",
-              file=sys.stderr)
+        print(
+            f"\n{len(failures)} of {len(rows)} rows failed ({summary})", file=sys.stderr
+        )
         return 1
     print(f"All {len(rows)} surface manifest rows passed ({summary})")
     return 0

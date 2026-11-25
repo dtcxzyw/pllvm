@@ -13,6 +13,7 @@ dev = [
   "lit>=18",
   "pre-commit>=4.0",
   "pytest>=8.0",
+  "ruff>=0.17.6",
 ]
 
 [tool.uv]
@@ -21,3 +22,19 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["python/tests"]
 pythonpath = ["python"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+src = ["python"]
+
+[tool.ruff.lint]
+select = ["B", "C4", "E4", "E7", "E9", "F", "I", "RUF", "SIM", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# lit injects `config`, `lit_config`, and substitutions into this file.
+"test/lit.cfg.py" = ["F821"]
+
+[tool.ruff.format]
+quote-style = "double"
+line-ending = "lf"

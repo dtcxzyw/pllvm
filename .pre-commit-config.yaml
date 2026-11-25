@@ -8,6 +8,16 @@ repos:
       - id: check-added-large-files
   - repo: local
     hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --fix
+        language: system
+        types_or: [python, pyi]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format
+        language: system
+        types_or: [python, pyi]
       - id: check-spdx
         name: check SPDX license headers
         entry: uv run python tools/check_spdx.py

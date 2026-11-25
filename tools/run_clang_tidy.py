@@ -14,8 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-CPP_SUFFIXES = ("*.c", "*.cc", "*.cpp", "*.cxx", "*.h", "*.hh", "*.hpp",
-                "*.hxx")
+CPP_SUFFIXES = ("*.c", "*.cc", "*.cpp", "*.cxx", "*.h", "*.hh", "*.hpp", "*.hxx")
 BUILD_DIRS = ("build/dev", "build/release", "build/asan", "build/ubsan")
 
 
@@ -42,8 +41,11 @@ def find_tidy_diff() -> str | None:
 
 
 def main() -> int:
-    changed = run(["git", "diff", "--cached", "--unified=0", "--no-color",
-                   "--", *CPP_SUFFIXES], capture_output=True, text=True)
+    changed = run(
+        ["git", "diff", "--cached", "--unified=0", "--no-color", "--", *CPP_SUFFIXES],
+        capture_output=True,
+        text=True,
+    )
     if changed.returncode != 0:
         print(changed.stderr, file=sys.stderr)
         return changed.returncode
@@ -52,40 +54,58 @@ def main() -> int:
         print("clang-tidy: no staged C/C++ changes")
         return 0
 
-    root = Path(run(["git", "rev-parse", "--show-toplevel"],
-                    capture_output=True, text=True, check=True).stdout.strip())
-    build_dir = next((root / candidate for candidate in BUILD_DIRS
-                      if (root / candidate / "compile_commands.json").is_file()),
-                     None)
+    root = Path(
+        run(
+            ["git", "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    )
+    build_dir = next(
+        (
+            root / candidate
+            for candidate in BUILD_DIRS
+            if (root / candidate / "compile_commands.json").is_file()
+        ),
+        None,
+    )
     if build_dir is None:
-        print("clang-tidy: skipped; configure a preset to create "
-              "build/dev/compile_commands.json", file=sys.stderr)
+        print(
+            "clang-tidy: skipped; configure a preset to create "
+            "build/dev/compile_commands.json",
+            file=sys.stderr,
+        )
         return 0
     if not (build_dir / "bin" / "pllvm").is_file():
-        print("clang-tidy: skipped; build the preset first so generated "
-              "headers exist", file=sys.stderr)
+        print(
+            "clang-tidy: skipped; build the preset first so generated headers exist",
+            file=sys.stderr,
+        )
         return 0
 
     tidy_diff = find_tidy_diff()
     if tidy_diff is None:
-        print("clang-tidy: skipped; clang-tidy-diff.py was not found",
-              file=sys.stderr)
+        print("clang-tidy: skipped; clang-tidy-diff.py was not found", file=sys.stderr)
         return 0
 
     tidy = shutil.which("clang-tidy")
     if tidy is None:
-        print("clang-tidy: skipped; clang-tidy was not found",
-              file=sys.stderr)
+        print("clang-tidy: skipped; clang-tidy was not found", file=sys.stderr)
         return 0
 
     command = [
         sys.executable,
         tidy_diff,
         "-p1",
-        "-path", str(build_dir),
-        "-clang-tidy-binary", tidy,
-        "-j", str(os.cpu_count() or 1),
-        "-warnings-as-errors", "*",
+        "-path",
+        str(build_dir),
+        "-clang-tidy-binary",
+        tidy,
+        "-j",
+        str(os.cpu_count() or 1),
+        "-warnings-as-errors",
+        "*",
         "-quiet",
     ]
     return run(command, input=diff, text=True).returncode

@@ -19,13 +19,15 @@ elif sys.platform == "darwin":
     config.available_features.add("system-darwin")
     config.available_features.add("shell")
     config.test_format = lit.formats.ShTest(
-        execute_external=True, force_execute_external=True)
+        execute_external=True, force_execute_external=True
+    )
     config.excludes.extend(["Driver", "Execution"])
 else:
     config.available_features.add("system-linux")
     config.available_features.add("shell")
     config.test_format = lit.formats.ShTest(
-        execute_external=True, force_execute_external=True)
+        execute_external=True, force_execute_external=True
+    )
 config.test_source_root = os.path.dirname(__file__)
 config.test_exec_root = os.path.join(config.pllvm_obj_root, "test")
 config.substitutions.append(("%pllvm", config.pllvm_tool))
