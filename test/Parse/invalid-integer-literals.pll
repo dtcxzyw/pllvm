@@ -1,0 +1,13 @@
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+; CHECK: invalid integer literal '0xFF'
+; CHECK: invalid integer literal '+5'
+
+define i32 @hex() {
+entry:
+  ret i32 0xFF
+}
+
+define i32 @plus() {
+entry:
+  ret i32 +5
+}

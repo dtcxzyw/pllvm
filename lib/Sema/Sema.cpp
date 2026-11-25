@@ -13044,10 +13044,12 @@ semir::ConstantId Sema::Impl::parseIntegerConstant(semir::TypeId Type,
                       ? TypeRecord.Data0
                       : 64;
   bool Negative = false;
+  llvm::StringRef Original = Spelling;
   if (Spelling.starts_with("-")) {
     Negative = true;
     Spelling = Spelling.drop_front();
   } else if (Spelling.starts_with("+")) {
+    error(DiagnosticID::err_invalid_integer, DiagnosticToken, {Original.str()});
     Spelling = Spelling.drop_front();
   }
   unsigned Radix = 10;
@@ -13055,6 +13057,9 @@ semir::ConstantId Sema::Impl::parseIntegerConstant(semir::TypeId Type,
     Spelling = Spelling.drop_front(3);
     Radix = 16;
   } else if (Spelling.starts_with("0x") || Spelling.starts_with("0X")) {
+    // LLVM integer literals are decimal; hexadecimal bit patterns are only
+    // valid as floating-point constants.
+    error(DiagnosticID::err_invalid_integer, DiagnosticToken, {Original.str()});
     Spelling = Spelling.drop_front(2);
     Radix = 16;
   }
