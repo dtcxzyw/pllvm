@@ -11046,7 +11046,9 @@ void Sema::Impl::prepareMetadata() {
         Entry.Name = Name;
         Entry.Named = true;
         PendingEntries.push_back(std::move(Entry));
+        continue;
       }
+      error(DiagnosticID::err_duplicate_definition, Cursor.getIndex(), {Name});
       continue;
     }
     semir::MetadataId Id(static_cast<uint32_t>(Module.Metadata.size()));

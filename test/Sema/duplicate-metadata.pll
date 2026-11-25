@@ -1,0 +1,6 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; CHECK: error: redefinition of '!0'
+
+!0 = !{i32 1}
+!0 = !{i32 2}
