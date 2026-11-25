@@ -259,12 +259,16 @@ static bool parseMetaType(TokenCursor &Cursor, MetaType &Type) {
     return true;
   }
   if (Cursor.atKeyword("ptr")) {
-    Type.Kind = MetaType::Kind::Integer;
-    Type.Bits = 64;
+    Type.Kind = MetaType::Kind::Pointer;
     Cursor.advance();
     if (Cursor.consumeKeyword("addrspace")) {
       Cursor.consume(TokenKind::LParen);
-      Cursor.advance();
+      if (Cursor.at(TokenKind::Integer)) {
+        uint64_t AddressSpace = 0;
+        Cursor.spelling().getAsInteger(10, AddressSpace);
+        Type.AddressSpace = static_cast<unsigned>(AddressSpace);
+        Cursor.advance();
+      }
       Cursor.consume(TokenKind::RParen);
     }
     return true;
@@ -287,6 +291,7 @@ static bool parseMetaType(TokenCursor &Cursor, MetaType &Type) {
   if (Cursor.at(TokenKind::LBracket)) {
     Type.Kind = MetaType::Kind::Aggregate;
     Type.Complete = true;
+    Type.IsArray = true;
     Cursor.advance();
     if (Cursor.at(TokenKind::Integer)) {
       Cursor.spelling().getAsInteger(10, Type.ArrayCount);
@@ -321,6 +326,7 @@ static bool parseMetaType(TokenCursor &Cursor, MetaType &Type) {
     }
     if (Cursor.peek(1).Kind == TokenKind::Integer) {
       Type.Complete = true;
+      Type.IsVector = true;
       Cursor.advance();
       Cursor.spelling().getAsInteger(10, Type.ArrayCount);
       Cursor.advance();
@@ -392,7 +398,7 @@ namespace {
 class Compiler {
 public:
   Compiler(Runtime &Runtime, builder::Builder &Builder)
-      : RuntimeRef(Runtime), Builder(Builder) {}
+      : RuntimeRef(Runtime), Layout(Runtime.dataLayout()), Builder(Builder) {}
 
   llvm::Expected<Value> compile(const FunctionDefinition &Definition,
                                 llvm::ArrayRef<Value> Arguments);
@@ -448,6 +454,7 @@ private:
                                    llvm::ArrayRef<Value> Arguments);
 
   Runtime &RuntimeRef;
+  MetaLayout Layout;
   builder::Builder &Builder;
   builder::Handle I64 = builder::InvalidHandle;
   builder::Handle Ptr = builder::InvalidHandle;
@@ -1579,7 +1586,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
           return llvm::createStringError(
               llvm::inconvertibleErrorCode(),
               "expected a getelementptr source type");
-        auto SourceSize = typeSize(SourceType);
+        auto SourceSize = Layout.typeSize(SourceType);
         if (!SourceSize)
           return llvm::createStringError(
               llvm::inconvertibleErrorCode(),
@@ -1619,8 +1626,9 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
             return llvm::createStringError(
                 llvm::inconvertibleErrorCode(),
                 "cannot compute getelementptr offset for this type");
-          if (Current->ArrayCount != 0 && Current->Elements.size() == 1) {
-            auto ElementSize = typeSize(Current->Elements[0]);
+          if ((Current->IsArray || Current->IsVector) &&
+              Current->Elements.size() == 1) {
+            auto ElementSize = Layout.typeSize(Current->Elements[0]);
             if (!ElementSize)
               return llvm::createStringError(
                   llvm::inconvertibleErrorCode(),
@@ -1645,7 +1653,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            "getelementptr index out of range");
           }
-          auto FieldOffset = structFieldOffset(*Current, IndexValue);
+          auto FieldOffset = Layout.structFieldOffset(*Current, IndexValue);
           if (!FieldOffset)
             return llvm::createStringError(
                 llvm::inconvertibleErrorCode(),

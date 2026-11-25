@@ -1,0 +1,43 @@
+; RUN: %pllvm --target x86_64-pc-linux-gnu --emit-llvm-text %s -o %t64.ll
+; RUN: %FileCheck %s --check-prefix=64 --input-file=%t64.ll
+; RUN: %pllvm --target i686-pc-linux-gnu --emit-llvm-text %s -o %t32.ll
+; RUN: %FileCheck %s --check-prefix=32 --input-file=%t32.ll
+
+; Meta code runs at compile time and must use the target DataLayout, not a
+; fixed 64-bit layout: i64 follows 8-byte alignment on x86-64 and 4-byte
+; alignment on i386, and pointers are 8 or 4 bytes wide.
+
+; 64: define i64 @struct_offset() {
+; 64:   ret i64 8
+; 64: define i64 @pointer_offset() {
+; 64:   ret i64 8
+; 32: define i64 @struct_offset() {
+; 32:   ret i64 4
+; 32: define i64 @pointer_offset() {
+; 32:   ret i64 4
+
+macro @emit_offsets($s: symbol, $p: symbol) -> code {
+entry:
+  %sptr = getelementptr { i8, i64 }, ptr null, i64 0, i64 1
+  %sv = ptrtoint ptr %sptr to i64
+  %pptr = getelementptr ptr, ptr null, i64 1
+  %pv = ptrtoint ptr %pptr to i64
+  quote {
+    define i64 $s() {
+    entry:
+      ret i64 $sv
+    }
+
+    define i64 $p() {
+    entry:
+      ret i64 $pv
+    }
+  }
+}
+
+@emit_offsets!(symbol @struct_offset, symbol @pointer_offset)
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

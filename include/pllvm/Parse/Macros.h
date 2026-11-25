@@ -47,7 +47,8 @@ struct MacroOrigin {
 
 ExpandedTokens expandHygienicMacros(const TokenizedBuffer &Tokens,
                                     DiagnosticEngine &Diagnostics,
-                                    llvm::ArrayRef<MacroOrigin> Origins = {});
+                                    llvm::ArrayRef<MacroOrigin> Origins = {},
+                                    llvm::StringRef DataLayout = {});
 
 /// Number of JIT-compiled macro functions invoked during expansion.
 uint64_t macroJITCallCount();

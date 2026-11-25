@@ -4,160 +4,149 @@
 
 #include "pllvm/SemIR/SemIR.h"
 
-#include <algorithm>
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/IR/DataLayout.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/IR/Type.h"
+#include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/TypeSize.h"
+
 #include <cstdint>
 #include <optional>
 #include <vector>
 
 namespace pllvm::meta {
 
-/// Layout description for a type spelled in meta code. Layouts are complete
-/// only when the type was written as an explicit aggregate; named types have
-/// no layout information available to the meta engines.
+/// Type description for a type spelled in meta code. Aggregate layouts are
+/// complete only when the type was written explicitly; named types carry no
+/// layout information here.
 struct MetaType {
-  enum class Kind { Integer, Float, Void, Aggregate } Kind = Kind::Integer;
+  enum class Kind { Integer, Float, Void, Pointer, Aggregate };
+  Kind Kind = Kind::Integer;
   unsigned Bits = 64;
   semir::FloatKind FloatKind = semir::FloatKind::Double;
+  unsigned AddressSpace = 0;
   bool Complete = false;
   bool Packed = false;
+  bool IsArray = false;
+  bool IsVector = false;
   uint64_t ArrayCount = 0;
   std::vector<MetaType> Elements;
 
   bool isInteger() const { return Kind == Kind::Integer; }
   bool isFloat() const { return Kind == Kind::Float; }
   bool isVoid() const { return Kind == Kind::Void; }
+  bool isPointer() const { return Kind == Kind::Pointer; }
   bool isAggregate() const { return Kind == Kind::Aggregate; }
 };
 
-inline uint64_t alignTo(uint64_t Value, uint64_t Alignment) {
-  return (Value + Alignment - 1) / Alignment * Alignment;
-}
+/// Computes type sizes and alignments with the compile target's DataLayout.
+/// The LLVM types built here are only used for layout queries, so they live in
+/// a private context and never cross into the module being compiled.
+class MetaLayout {
+public:
+  explicit MetaLayout(llvm::StringRef Description) : Layout(Description) {}
 
-inline std::optional<uint64_t> typeAlign(const MetaType &Type) {
+  std::optional<uint64_t> typeSize(const MetaType &Type);
+  std::optional<uint64_t> typeAlign(const MetaType &Type);
+  std::optional<uint64_t> structFieldOffset(const MetaType &Type,
+                                            uint64_t Index);
+
+private:
+  llvm::Type *toType(const MetaType &Type);
+
+  llvm::LLVMContext Context;
+  llvm::DataLayout Layout;
+};
+
+inline llvm::Type *MetaLayout::toType(const MetaType &Type) {
   switch (Type.Kind) {
   case MetaType::Kind::Void:
-    return 1;
-  case MetaType::Kind::Integer: {
-    uint64_t Size = (Type.Bits + 7) / 8;
-    uint64_t Alignment = 1;
-    while (Alignment < Size)
-      Alignment <<= 1;
-    return Alignment;
-  }
-  case MetaType::Kind::Float:
-    switch (Type.FloatKind) {
-    case semir::FloatKind::Half:
-    case semir::FloatKind::BFloat:
-      return 2;
-    case semir::FloatKind::Float:
-      return 4;
-    case semir::FloatKind::Double:
-      return 8;
-    case semir::FloatKind::X86_FP80:
-    case semir::FloatKind::FP128:
-    case semir::FloatKind::PPC_FP128:
-      return 16;
-    }
-    return std::nullopt;
-  case MetaType::Kind::Aggregate:
-    if (!Type.Complete)
-      return std::nullopt;
-    if (Type.Packed)
-      return 1;
-    if (Type.ArrayCount != 0 && Type.Elements.size() == 1)
-      return typeAlign(Type.Elements[0]);
-    {
-      uint64_t Alignment = 1;
-      for (const MetaType &Element : Type.Elements) {
-        auto ElementAlign = typeAlign(Element);
-        if (!ElementAlign)
-          return std::nullopt;
-        Alignment = std::max(Alignment, *ElementAlign);
-      }
-      return Alignment;
-    }
-  }
-  return std::nullopt;
-}
-
-inline std::optional<uint64_t> typeSize(const MetaType &Type) {
-  switch (Type.Kind) {
-  case MetaType::Kind::Void:
-    return 0;
+    return llvm::Type::getVoidTy(Context);
+  case MetaType::Kind::Pointer:
+    return llvm::PointerType::get(Context, Type.AddressSpace);
   case MetaType::Kind::Integer:
-    return (Type.Bits + 7) / 8;
+    return llvm::IntegerType::get(Context, Type.Bits ? Type.Bits : 1);
   case MetaType::Kind::Float:
     switch (Type.FloatKind) {
     case semir::FloatKind::Half:
+      return llvm::Type::getHalfTy(Context);
     case semir::FloatKind::BFloat:
-      return 2;
+      return llvm::Type::getBFloatTy(Context);
     case semir::FloatKind::Float:
-      return 4;
+      return llvm::Type::getFloatTy(Context);
     case semir::FloatKind::Double:
-      return 8;
+      return llvm::Type::getDoubleTy(Context);
     case semir::FloatKind::X86_FP80:
+      return llvm::Type::getX86_FP80Ty(Context);
     case semir::FloatKind::FP128:
+      return llvm::Type::getFP128Ty(Context);
     case semir::FloatKind::PPC_FP128:
-      return 16;
+      return llvm::Type::getPPC_FP128Ty(Context);
     }
-    return std::nullopt;
+    llvm_unreachable("unknown meta floating-point kind");
   case MetaType::Kind::Aggregate:
     if (!Type.Complete)
-      return std::nullopt;
-    if (Type.ArrayCount != 0 && Type.Elements.size() == 1) {
-      auto ElementSize = typeSize(Type.Elements[0]);
-      auto ElementAlign = typeAlign(Type.Elements[0]);
-      if (!ElementSize || !ElementAlign)
-        return std::nullopt;
-      return Type.ArrayCount * alignTo(*ElementSize, *ElementAlign);
+      return nullptr;
+    if (Type.IsArray || Type.IsVector) {
+      if (Type.Elements.size() != 1)
+        return nullptr;
+      llvm::Type *Element = toType(Type.Elements[0]);
+      if (!Element)
+        return nullptr;
+      if (Type.IsVector) {
+        if (Type.ArrayCount == 0)
+          return nullptr;
+        return llvm::FixedVectorType::get(Element, Type.ArrayCount);
+      }
+      return llvm::ArrayType::get(Element, Type.ArrayCount);
     }
     {
-      uint64_t Size = 0;
+      llvm::SmallVector<llvm::Type *, 4> Elements;
       for (const MetaType &Element : Type.Elements) {
-        auto ElementSize = typeSize(Element);
-        auto ElementAlign = typeAlign(Element);
-        if (!ElementSize || !ElementAlign)
-          return std::nullopt;
-        if (!Type.Packed)
-          Size = alignTo(Size, *ElementAlign);
-        Size += *ElementSize;
+        llvm::Type *ElementType = toType(Element);
+        if (!ElementType)
+          return nullptr;
+        Elements.push_back(ElementType);
       }
-      if (!Type.Packed) {
-        auto Alignment = typeAlign(Type);
-        if (!Alignment)
-          return std::nullopt;
-        Size = alignTo(Size, *Alignment);
-      }
-      return Size;
+      return llvm::StructType::get(Context, Elements, Type.Packed);
     }
   }
-  return std::nullopt;
+  llvm_unreachable("unknown meta type kind");
 }
 
-/// Returns the byte offset of field \p Index in \p Type, including padding for
-/// unpacked structures.
-inline std::optional<uint64_t> structFieldOffset(const MetaType &Type,
-                                                 uint64_t Index) {
-  if (Type.Kind != MetaType::Kind::Aggregate || !Type.Complete ||
-      Index >= Type.Elements.size())
+inline std::optional<uint64_t> MetaLayout::typeSize(const MetaType &Type) {
+  if (Type.Kind == MetaType::Kind::Void)
+    return 0;
+  llvm::Type *LlvmType = toType(Type);
+  if (!LlvmType)
     return std::nullopt;
-  uint64_t Offset = 0;
-  for (uint64_t Field = 0; Field != Index; ++Field) {
-    auto Size = typeSize(Type.Elements[Field]);
-    auto Alignment = typeAlign(Type.Elements[Field]);
-    if (!Size || !Alignment)
-      return std::nullopt;
-    if (!Type.Packed)
-      Offset = alignTo(Offset, *Alignment);
-    Offset += *Size;
-  }
-  if (!Type.Packed) {
-    auto Alignment = typeAlign(Type.Elements[Index]);
-    if (!Alignment)
-      return std::nullopt;
-    Offset = alignTo(Offset, *Alignment);
-  }
-  return Offset;
+  llvm::TypeSize Size = Layout.getTypeAllocSize(LlvmType);
+  if (Size.isScalable())
+    return std::nullopt;
+  return Size.getFixedValue();
+}
+
+inline std::optional<uint64_t> MetaLayout::typeAlign(const MetaType &Type) {
+  if (Type.Kind == MetaType::Kind::Void)
+    return 1;
+  llvm::Type *LlvmType = toType(Type);
+  if (!LlvmType)
+    return std::nullopt;
+  return Layout.getABITypeAlign(LlvmType).value();
+}
+
+inline std::optional<uint64_t>
+MetaLayout::structFieldOffset(const MetaType &Type, uint64_t Index) {
+  if (Type.Kind != MetaType::Kind::Aggregate || !Type.Complete ||
+      Type.IsArray || Type.IsVector)
+    return std::nullopt;
+  auto *Struct = llvm::dyn_cast_or_null<llvm::StructType>(toType(Type));
+  if (!Struct || Index >= Struct->getNumElements())
+    return std::nullopt;
+  return Layout.getStructLayout(Struct)->getElementOffset(Index);
 }
 
 } // namespace pllvm::meta

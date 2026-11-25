@@ -32,6 +32,9 @@ struct ParityHost : meta::InterpreterHost {
     (void)Name;
     return std::nullopt;
   }
+  llvm::StringRef dataLayout() const override {
+    return "e-p:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
+  }
 };
 
 class ParityTest : public ::testing::Test {

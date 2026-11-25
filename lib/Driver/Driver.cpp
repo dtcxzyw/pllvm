@@ -1207,9 +1207,10 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
           SourceManagerRef.getDisplayName(File), Combined);
       Tokens = Lexer::tokenize(SourceManagerRef, CombinedFile, Diagnostics);
     }
-    ExpandedHolder = expandHygienicMacros(Tokens, Diagnostics, Origins);
+    ExpandedHolder =
+        expandHygienicMacros(Tokens, Diagnostics, Origins, DataLayout);
   } else {
-    ExpandedHolder = expandHygienicMacros(Tokens, Diagnostics);
+    ExpandedHolder = expandHygienicMacros(Tokens, Diagnostics, {}, DataLayout);
   }
   ExpandedTokens Expanded = std::move(*ExpandedHolder);
   ParsedFile Parsed =

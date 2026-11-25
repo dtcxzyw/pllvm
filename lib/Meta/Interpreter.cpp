@@ -201,9 +201,10 @@ private:
 
 struct Interpreter::Impl {
   Impl(InterpreterHost &Host, DiagnosticEngine &Diagnostics)
-      : Host(Host), Diagnostics(Diagnostics) {}
+      : Host(Host), Layout(Host.dataLayout()), Diagnostics(Diagnostics) {}
 
   InterpreterHost &Host;
+  MetaLayout Layout;
   DiagnosticEngine &Diagnostics;
   const TokenizedBuffer *ActiveTokens = nullptr;
   std::string ActiveFunctionName;
@@ -1003,7 +1004,7 @@ struct Interpreter::Impl {
                              Location);
             uint64_t IndexValue = Index->Integer.getZExtValue();
             if (FirstIndex) {
-              auto Size = typeSize(*Current);
+              auto Size = Layout.typeSize(*Current);
               if (!Size)
                 return errorAt(
                     "cannot compute getelementptr offset for this type",
@@ -1016,8 +1017,9 @@ struct Interpreter::Impl {
               return errorAt(
                   "cannot compute getelementptr offset for this type",
                   Location);
-            if (Current->ArrayCount != 0 && Current->Elements.size() == 1) {
-              auto Size = typeSize(Current->Elements[0]);
+            if ((Current->IsArray || Current->IsVector) &&
+                Current->Elements.size() == 1) {
+              auto Size = Layout.typeSize(Current->Elements[0]);
               if (!Size)
                 return errorAt(
                     "cannot compute getelementptr offset for this type",
@@ -1031,7 +1033,7 @@ struct Interpreter::Impl {
                 continue;
               return errorAt("getelementptr index out of range", Location);
             }
-            auto FieldOffset = structFieldOffset(*Current, IndexValue);
+            auto FieldOffset = Layout.structFieldOffset(*Current, IndexValue);
             if (!FieldOffset)
               return errorAt(
                   "cannot compute getelementptr offset for this type",
@@ -1130,15 +1132,17 @@ struct Interpreter::Impl {
             if (!parseType(Cursor, Target))
               return errorAt("expected a cast target type", Location);
           }
-          if (Lhs->Kind == Value::Kind::Integer &&
-              Target.Kind == TypeInfo::Kind::Integer) {
+          bool TargetIntegerLike = Target.Kind == TypeInfo::Kind::Integer ||
+                                   Target.Kind == TypeInfo::Kind::Pointer;
+          if (Lhs->Kind == Value::Kind::Integer && TargetIntegerLike) {
             unsigned SourceBits = Lhs->Integer.getBitWidth();
-            if (Operation == "trunc" && Target.Bits >= SourceBits)
+            unsigned TargetBits = widthOf(Target);
+            if (Operation == "trunc" && TargetBits >= SourceBits)
               return errorAt(
                   "trunc destination type is not narrower than its source",
                   Location);
             if ((Operation == "zext" || Operation == "sext") &&
-                Target.Bits <= SourceBits)
+                TargetBits <= SourceBits)
               return errorAt(
                   Operation == "zext"
                       ? "zext destination type is not wider than its source"
@@ -1148,13 +1152,13 @@ struct Interpreter::Impl {
             if (Operation == "zext" || Operation == "ptrtoint" ||
                 Operation == "ptrtoaddr" || Operation == "inttoptr" ||
                 Operation == "addrspacecast")
-              Result = Result.zextOrTrunc(Target.Bits);
+              Result = Result.zextOrTrunc(TargetBits);
             else if (Operation == "sext")
-              Result = Result.sext(Target.Bits);
+              Result = Result.sext(TargetBits);
             else if (Operation == "trunc")
-              Result = Result.trunc(Target.Bits);
+              Result = Result.trunc(TargetBits);
             else
-              Result = Result.sextOrTrunc(Target.Bits);
+              Result = Result.sextOrTrunc(TargetBits);
             Values[ResultName] = Value::integer(std::move(Result));
           } else if (Lhs->Kind == Value::Kind::Float &&
                      Target.Kind == TypeInfo::Kind::Float) {
@@ -1278,7 +1282,13 @@ struct Interpreter::Impl {
                  "' exceeded the evaluation step limit");
   }
 
-  static unsigned widthOf(const TypeInfo &Type) {
+  unsigned widthOf(const TypeInfo &Type) {
+    if (Type.isPointer()) {
+      auto Size = Layout.typeSize(Type);
+      if (Size)
+        return static_cast<unsigned>(*Size * 8);
+      return Type.Bits ? Type.Bits : 64;
+    }
     return Type.Bits ? Type.Bits : 1;
   }
 
@@ -1292,12 +1302,16 @@ struct Interpreter::Impl {
       return true;
     }
     if (Cursor.atKeyword("ptr")) {
-      Type.Kind = TypeInfo::Kind::Integer;
-      Type.Bits = 64;
+      Type.Kind = TypeInfo::Kind::Pointer;
       Cursor.advance();
       if (Cursor.consumeKeyword("addrspace")) {
         Cursor.consume(TokenKind::LParen);
-        Cursor.advance();
+        if (Cursor.at(TokenKind::Integer)) {
+          uint64_t AddressSpace = 0;
+          Cursor.spelling().getAsInteger(10, AddressSpace);
+          Type.AddressSpace = static_cast<unsigned>(AddressSpace);
+          Cursor.advance();
+        }
         Cursor.consume(TokenKind::RParen);
       }
       return true;
@@ -1320,6 +1334,7 @@ struct Interpreter::Impl {
     if (Cursor.at(TokenKind::LBracket)) {
       Type.Kind = TypeInfo::Kind::Aggregate;
       Type.Complete = true;
+      Type.IsArray = true;
       Cursor.advance();
       if (Cursor.at(TokenKind::Integer)) {
         Cursor.spelling().getAsInteger(10, Type.ArrayCount);
@@ -1354,6 +1369,7 @@ struct Interpreter::Impl {
       }
       if (Cursor.peek(1).Kind == TokenKind::Integer) {
         Type.Complete = true;
+        Type.IsVector = true;
         Cursor.advance();
         Cursor.spelling().getAsInteger(10, Type.ArrayCount);
         Cursor.advance();

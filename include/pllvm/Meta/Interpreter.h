@@ -20,6 +20,10 @@ namespace pllvm::meta {
 class InterpreterHost {
 public:
   virtual ~InterpreterHost() = default;
+
+  /// The target data layout used for compile-time type queries such as
+  /// getelementptr offsets.
+  virtual llvm::StringRef dataLayout() const { return {}; }
   virtual const MetaFunctionDefinition *
   findMetaFunction(llvm::StringRef Name) const = 0;
   virtual std::optional<llvm::APInt>

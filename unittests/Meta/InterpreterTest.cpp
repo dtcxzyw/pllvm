@@ -32,6 +32,9 @@ struct Host : meta::InterpreterHost {
       return std::nullopt;
     return Found->second;
   }
+  llvm::StringRef dataLayout() const override {
+    return "e-p:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
+  }
 };
 
 class InterpreterTest : public ::testing::Test {

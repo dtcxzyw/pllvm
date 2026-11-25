@@ -191,6 +191,10 @@ class Runtime {
 public:
   virtual ~Runtime() = default;
 
+  /// The target data layout used for compile-time type queries such as
+  /// getelementptr offsets.
+  virtual llvm::StringRef dataLayout() const { return {}; }
+
   /// Resolves a `$name` constant that is not a parameter.
   virtual llvm::Expected<Value> findConstant(llvm::StringRef Name) = 0;
 

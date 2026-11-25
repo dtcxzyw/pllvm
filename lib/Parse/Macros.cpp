@@ -123,6 +123,7 @@ public:
                              TokenIndex Location) override;
   llvm::Expected<Value> resolveType(llvm::StringRef Spelling,
                                     TokenIndex Location) override;
+  llvm::StringRef dataLayout() const override;
 
 private:
   Expander &ExpanderRef;
@@ -134,10 +135,11 @@ public:
            llvm::StringMap<MacroDefinition> &Macros,
            llvm::StringMap<MetaDefinition> &MetaFunctions,
            llvm::ArrayRef<MacroOrigin> Origins,
-           llvm::ArrayRef<MacroInsertion> Inherited)
+           llvm::ArrayRef<MacroInsertion> Inherited, llvm::StringRef DataLayout)
       : Tokens(Tokens), Diagnostics(Diagnostics), Origins(Origins),
         Inherited(Inherited), Macros(Macros), MetaFunctions(MetaFunctions),
-        RuntimeImpl(*this), Engine(RuntimeImpl, Diagnostics) {}
+        DataLayout(DataLayout), RuntimeImpl(*this),
+        Engine(RuntimeImpl, Diagnostics) {}
 
   ExpandedTokens run();
   bool didExpand() const { return DidExpand; }
@@ -146,6 +148,7 @@ public:
   llvm::Expected<Value> callFunction(llvm::StringRef Callee,
                                      llvm::ArrayRef<Value> Arguments,
                                      TokenIndex Location);
+  llvm::StringRef dataLayout() const { return DataLayout; }
 
 private:
   uint32_t findMatching(uint32_t Open, TokenKind OpenKind,
@@ -226,6 +229,7 @@ private:
   llvm::StringMap<MacroDefinition> &Macros;
   llvm::StringMap<MetaDefinition> &MetaFunctions;
   llvm::StringSet<> NamedTypeNames;
+  llvm::StringRef DataLayout;
   ExpansionRuntime RuntimeImpl;
   meta::Engine Engine;
   llvm::StringMap<Value> ConstantCache;
@@ -2408,12 +2412,17 @@ llvm::Expected<Value> ExpansionRuntime::resolveType(llvm::StringRef Spelling,
   return Value::text(ValueKind::Type, Spelling.str());
 }
 
+llvm::StringRef ExpansionRuntime::dataLayout() const {
+  return ExpanderRef.dataLayout();
+}
+
 uint64_t macroJITCallCount() { return MacroExecutionCount.load(); }
 void resetMacroJITCallCount() { MacroExecutionCount.store(0); }
 
 ExpandedTokens expandHygienicMacros(const TokenizedBuffer &Tokens,
                                     DiagnosticEngine &Diagnostics,
-                                    llvm::ArrayRef<MacroOrigin> Origins) {
+                                    llvm::ArrayRef<MacroOrigin> Origins,
+                                    llvm::StringRef DataLayout) {
   llvm::StringMap<MacroDefinition> Macros;
   llvm::StringMap<MetaDefinition> MetaFunctions;
   TokenizedBuffer Current = Tokens;
@@ -2421,7 +2430,7 @@ ExpandedTokens expandHygienicMacros(const TokenizedBuffer &Tokens,
   llvm::SmallVector<MacroInsertion, 0> Inherited;
   for (unsigned Pass = 0; Pass != 256; ++Pass) {
     Expander Expander(Current, Diagnostics, Macros, MetaFunctions, Origins,
-                      Inherited);
+                      Inherited, DataLayout);
     ExpandedTokens Next = Expander.run();
     if (!Expander.didExpand()) {
       if (Last && Last->Tokens.size() == Next.Tokens.size())

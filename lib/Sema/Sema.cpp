@@ -1179,6 +1179,9 @@ struct Sema::Impl : codegen::CImportHooks,
                                             TokenIndex Location) override {
       return Self.resolveTypeValue(Spelling, Location);
     }
+    llvm::StringRef dataLayout() const override {
+      return Self.Options.DataLayout;
+    }
     llvm::Expected<meta::Value>
     evaluatePredicate(llvm::StringRef Expression,
                       TokenIndex Location) override {
