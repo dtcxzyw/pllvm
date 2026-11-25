@@ -17,4 +17,4 @@ tests. It is a navigation aid, not a second specification.
 | Code generation | `lib/CodeGen/CodeGen.cpp`, `lib/Driver/Driver.cpp` | `test/Driver/clang-handoff.test`, `test/Execution` |
 | Debug and PGO | `lib/IR/Lowering.cpp`, `lib/Driver/Driver.cpp` | `test/Execution/debug-*`, `test/Driver/debug-*` |
 | Package management | `python/pllvm_pkg/cli.py` | `python/tests/test_package.py`, `test/Driver/package*` |
-| Standard library and C FFI | `lib/Driver/libc/*.pll`, `lib/Driver/LibcPackage.cpp`, `lib/CodeGen/CImport.cpp` | `test/Execution/libc-*`, `test/Execution/c-*` |
+| Standard library and C FFI | `library/libc/*.pll`, `lib/Driver/LibcPackage.cpp`, `lib/CodeGen/CImport.cpp` | `test/Execution/libc-*`, `test/Execution/c-*` |

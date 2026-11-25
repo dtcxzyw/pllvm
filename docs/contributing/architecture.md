@@ -61,6 +61,8 @@ lib/
   Meta/                 compile-time evaluation, JIT, macros, proc macros
   CodeGen/              clang integration, C import, ABI, code generation
   Driver/               CLI and pipeline
+library/libc/           bundled libc declarations
+library/meta.pll        compile-time meta package
 tools/pllvm/            compiler driver
 unittests/              C++ unit tests
 test/                   lit/FileCheck and execution tests

@@ -1,4 +1,4 @@
-set(PLLVM_META_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/PlvmMeta.pll")
+set(PLLVM_META_SOURCE "${PROJECT_SOURCE_DIR}/library/meta.pll")
 set(PLLVM_META_SOURCE_INC "${CMAKE_CURRENT_BINARY_DIR}/PlvmMetaSource.inc")
 add_custom_command(
   OUTPUT "${PLLVM_META_SOURCE_INC}"

@@ -130,7 +130,9 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 
 - Keep the LLVM-like layout: `include/pllvm/`,
   `lib/{Support,Syntax,Parse,SemIR,Sema,IR,Meta,CodeGen,Driver}`,
-  `tools/pllvm/`, `unittests/`, `test/`, `cmake/`, and `docs/`.
+  `library/`, `tools/pllvm/`, `unittests/`, `test/`, `cmake/`, and `docs/`.
+  `library/` holds pllvm source shipped with the toolchain; `lib/` holds the
+  compiler implementation.
 - The frontend has no AST. Parse into a compact postorder `ParseTree`, check
   into `SemIR`, then lower `SemIR` to LLVM IR.
 - Organize `docs/` by reader: `language/` for the normative reference,
