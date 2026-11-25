@@ -155,8 +155,10 @@ jobs:
         run: |
           ./setup.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Configure
-        run: cmake --preset dev
+      - name: Configure and build generated sources
+        run: |
+          cmake --preset dev
+          cmake --build --preset dev --parallel "$(nproc)"
       - name: clang-tidy
         run: |
           files=$(git ls-files '*.cpp' '*.h' | grep -v '^test/Inputs/')

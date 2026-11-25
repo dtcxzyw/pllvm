@@ -61,6 +61,10 @@ def main() -> int:
         print("clang-tidy: skipped; configure a preset to create "
               "build/dev/compile_commands.json", file=sys.stderr)
         return 0
+    if not (build_dir / "bin" / "pllvm").is_file():
+        print("clang-tidy: skipped; build the preset first so generated "
+              "headers exist", file=sys.stderr)
+        return 0
 
     tidy_diff = find_tidy_diff()
     if tidy_diff is None:
