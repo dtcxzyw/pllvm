@@ -52,6 +52,7 @@
 #include "llvm/MC/MCSubtargetInfo.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Signals.h"
 #include "llvm/Support/TargetSelect.h"
@@ -537,6 +538,11 @@ static const llvm::fltSemantics &getFloatSemantics(semir::FloatKind Kind) {
 
 static std::optional<unsigned> getPredicate(llvm::StringRef Name, bool IsFloat);
 
+/// LLVM requires every explicit alignment to be a non-zero power of two.
+static bool isValidAlignment(uint64_t Value) {
+  return Value != 0 && llvm::isPowerOf2_64(Value);
+}
+
 struct Sema::Impl : codegen::CImportHooks,
                     meta::InterpreterHost,
                     InstructionParserHost,
@@ -744,6 +750,9 @@ struct Sema::Impl : codegen::CImportHooks,
     ParseTree &Tree = this->syntax().Tree;
     TokenIndex Location = Emission.OpcodeToken.isValid() ? Emission.OpcodeToken
                                                          : Emission.Location;
+    if (Emission.Alignment != 0 && !isValidAlignment(Emission.Alignment))
+      error(DiagnosticID::err_invalid_attribute, Location,
+            {"alignment must be a non-zero power of two"});
     uint32_t FirstChild = static_cast<uint32_t>(Tree.size());
     TokenIndex End = Location;
     std::pair<TokenIndex, TokenIndex> TypeRange = Emission.TypeRange;
@@ -3956,9 +3965,14 @@ void Sema::Impl::parseGlobal(NodeId Node) {
     if (Cursor.consume(TokenKind::Comma)) {
       if (Cursor.atKeyword("align")) {
         Cursor.advance();
+        TokenIndex AlignmentIndex = Cursor.getIndex();
         uint64_t Alignment = 0;
-        if (!Cursor.spelling().getAsInteger(10, Alignment))
+        if (!Cursor.spelling().getAsInteger(10, Alignment) &&
+            isValidAlignment(Alignment))
           Global.Alignment = static_cast<uint32_t>(Alignment);
+        else
+          error(DiagnosticID::err_invalid_attribute, AlignmentIndex,
+                {"alignment must be a non-zero power of two"});
         Cursor.advance();
       } else if (Cursor.atKeyword("section")) {
         Cursor.advance();
@@ -8361,8 +8375,11 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       Global.DsoLocal = Value != 0;
     else if (Callee == "@pllvm.set_global_unnamed_addr")
       Global.UnnamedAddr = static_cast<uint8_t>(Value);
-    else
+    else if (isValidAlignment(Value))
       Global.Alignment = Value;
+    else
+      error(DiagnosticID::err_invalid_attribute, Location,
+            {"alignment must be a non-zero power of two"});
     Result.ValueKind = ProcValue::Kind::Invalid;
     return Result;
   }
@@ -8493,11 +8510,14 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       Attribute.Name = Module.Names.add(SymbolText(0));
       uint64_t Number = Args.size() > 1 ? procInt(Args[1]) : 0;
       llvm::StringRef Name = SymbolText(0);
-      if (Name == "align") {
-        Attribute.Kind = semir::AttributeKind::Alignment;
-        Attribute.Value = Number;
-      } else if (Name == "stackalign") {
-        Attribute.Kind = semir::AttributeKind::StackAlignment;
+      if (Name == "align" || Name == "stackalign") {
+        if (!isValidAlignment(Number)) {
+          error(DiagnosticID::err_invalid_attribute, Location,
+                {"alignment must be a non-zero power of two"});
+          return Result;
+        }
+        Attribute.Kind = Name == "align" ? semir::AttributeKind::Alignment
+                                         : semir::AttributeKind::StackAlignment;
         Attribute.Value = Number;
       } else if (Name == "dereferenceable") {
         Attribute.Kind = semir::AttributeKind::Dereferenceable;
@@ -11912,9 +11932,19 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
     } else if (Name == "align") {
       Attr.Kind = semir::AttributeKind::Alignment;
       Attr.Value = ParseUnsigned();
+      if (!isValidAlignment(Attr.Value)) {
+        error(DiagnosticID::err_invalid_attribute, AttributeLocation,
+              {"alignment must be a non-zero power of two"});
+        return {};
+      }
     } else if (Name == "alignstack") {
       Attr.Kind = semir::AttributeKind::StackAlignment;
       Attr.Value = ParseUnsigned();
+      if (!isValidAlignment(Attr.Value)) {
+        error(DiagnosticID::err_invalid_attribute, AttributeLocation,
+              {"stack alignment must be a non-zero power of two"});
+        return {};
+      }
     } else if (Name == "dereferenceable") {
       Attr.Kind = semir::AttributeKind::Dereferenceable;
       Attr.Value = ParseUnsigned();
@@ -12020,6 +12050,11 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
   if (Name == "align" && Cursor.at(TokenKind::Integer)) {
     Attr.Kind = semir::AttributeKind::Alignment;
     Attr.Value = ParseUnsigned();
+    if (!isValidAlignment(Attr.Value)) {
+      error(DiagnosticID::err_invalid_attribute, AttributeLocation,
+            {"alignment must be a non-zero power of two"});
+      return {};
+    }
     return Module.Attributes.add(Attr);
   }
   if (Cursor.consume(TokenKind::Equal)) {

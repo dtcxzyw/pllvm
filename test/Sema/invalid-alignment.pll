@@ -1,0 +1,19 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; LLVM requires every explicit alignment to be a non-zero power of two.
+; CHECK: error: invalid attribute: alignment must be a non-zero power of two
+; CHECK: error: invalid attribute: stack alignment must be a non-zero power of two
+; CHECK-DAG: error: invalid attribute: alignment must be a non-zero power of two
+; CHECK-DAG: error: invalid attribute: alignment must be a non-zero power of two
+
+declare void @f(ptr align(3) %p)
+
+declare void @g() alignstack(6)
+
+@data = global i32 0, align 3
+
+define void @h() {
+entry:
+  %p = alloca i32, align 3
+  ret void
+}
