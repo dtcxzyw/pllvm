@@ -1795,21 +1795,27 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
     HeaderPath = Path.str().str();
   }
   if (!HeaderPath.empty()) {
+    std::string HeaderName = llvm::sys::path::filename(HeaderPath).str();
+    if (!MainUnit->Interface->CHeaderName.empty())
+      HeaderName = MainUnit->Interface->CHeaderName;
+    // Generate the header before opening the destination so a rejected
+    // declaration does not leave an empty file behind.
+    std::string HeaderContents;
+    llvm::raw_string_ostream HeaderBuffer(HeaderContents);
+    llvm::Error Error =
+        writeCHeader(*MainUnit->Interface, HeaderBuffer, HeaderName);
+    if (Error) {
+      llvm::errs() << "pllvm: " << llvm::toString(std::move(Error)) << '\n';
+      return 1;
+    }
+    HeaderBuffer.flush();
     std::error_code Ec;
     llvm::raw_fd_ostream HeaderStream(HeaderPath, Ec, llvm::sys::fs::OF_None);
     if (Ec) {
       llvm::errs() << "pllvm: cannot write header '" << HeaderPath << "'\n";
       return 1;
     }
-    std::string HeaderName = llvm::sys::path::filename(HeaderPath).str();
-    if (!MainUnit->Interface->CHeaderName.empty())
-      HeaderName = MainUnit->Interface->CHeaderName;
-    llvm::Error Error =
-        writeCHeader(*MainUnit->Interface, HeaderStream, HeaderName);
-    if (Error) {
-      llvm::errs() << "pllvm: " << llvm::toString(std::move(Error)) << '\n';
-      return 1;
-    }
+    HeaderStream << HeaderContents;
   }
 
   if (!Opts.EmitInterfacePath.empty()) {

@@ -1,4 +1,6 @@
+; RUN: rm -f %t.h
 ; RUN: %not %pllvm --emit-llvm-text --emit-header %t.h %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: test ! -f %t.h
 ; CHECK: C export does not support this floating-point type
 
 ; half has no portable C spelling here, so the header must be rejected instead
