@@ -1167,11 +1167,10 @@ struct Sema::Impl : codegen::CImportHooks,
   TokenIndex ActiveProcInvocation;
   struct PendingProcMacro {
     std::string Name;
-    TokenIndex Begin;
-    TokenIndex End;
     semir::BlockId Block;
     TokenIndex Location;
     size_t InsertIndex = 0;
+    llvm::SmallVector<meta::Value, 4> Arguments;
   };
   struct PendingBlockCheck {
     semir::BlockId Block;
@@ -1314,6 +1313,13 @@ struct Sema::Impl : codegen::CImportHooks,
                           llvm::ArrayRef<llvm::APInt> Arguments,
                           meta::ValueKind ReturnKind, unsigned ReturnBits);
   void parseProcMacroDefinition(NodeId Node);
+  bool parseProcMacroArguments(llvm::StringRef Name, TokenCursor &Invocation,
+                               TokenIndex Location,
+                               llvm::SmallVectorImpl<meta::Value> &Arguments);
+  void executeProcMacroWithArguments(llvm::StringRef Name,
+                                     llvm::ArrayRef<meta::Value> Arguments,
+                                     semir::BlockId CurrentBlock,
+                                     TokenIndex Location);
   void executeProcMacro(llvm::StringRef Name, TokenCursor &Invocation,
                         semir::BlockId CurrentBlock, TokenIndex Location);
   ProcValue evalProcArg(TokenCursor &Cursor);
@@ -2142,9 +2148,8 @@ void Sema::Impl::run() {
   for (const PendingProcMacro &Pending : PendingProcMacros) {
     semir::Block &Block = Module.Blocks.get(Pending.Block);
     size_t Before = Block.Insts.size();
-    TokenCursor Invocation(this->syntax().Tokens, Pending.Begin, Pending.End);
-    Invocation.advance(2);
-    executeProcMacro(Pending.Name, Invocation, Pending.Block, Pending.Location);
+    executeProcMacroWithArguments(Pending.Name, Pending.Arguments,
+                                  Pending.Block, Pending.Location);
     size_t After = Block.Insts.size();
     size_t &Generated = GeneratedBefore[Pending.Block.getRawEncoding()];
     size_t Effective = Pending.InsertIndex + Generated;
@@ -9176,8 +9181,10 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     return static_cast<uint16_t>(procInt(Args[Index]));
   };
   auto TrailingName = [&](size_t Index) -> llvm::StringRef {
-    if (Args.size() <= Index ||
-        Args[Index].ValueKind != ProcValue::Kind::String)
+    if (Args.size() <= Index)
+      return llvm::StringRef();
+    if (Args[Index].ValueKind != ProcValue::Kind::String &&
+        Args[Index].ValueKind != ProcValue::Kind::Symbol)
       return llvm::StringRef();
     return Args[Index].Text;
   };
@@ -10189,13 +10196,13 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   return Result;
 }
 
-void Sema::Impl::executeProcMacro(llvm::StringRef Name, TokenCursor &Invocation,
-                                  semir::BlockId CurrentBlock,
-                                  TokenIndex Location) {
+bool Sema::Impl::parseProcMacroArguments(
+    llvm::StringRef Name, TokenCursor &Invocation, TokenIndex Location,
+    llvm::SmallVectorImpl<meta::Value> &Arguments) {
   auto MacroIt = ProcMacros.find(Name);
   if (MacroIt == ProcMacros.end()) {
     error(DiagnosticID::err_macro_invalid, Location, {"unknown proc macro"});
-    return;
+    return false;
   }
   const ProcMacroDef &Definition = MacroIt->second;
   auto ParsedParameters = meta::parseParameters(
@@ -10203,21 +10210,20 @@ void Sema::Impl::executeProcMacro(llvm::StringRef Name, TokenCursor &Invocation,
   if (!ParsedParameters) {
     error(DiagnosticID::err_macro_invalid, Location,
           {llvm::toString(ParsedParameters.takeError())});
-    return;
+    return false;
   }
   const llvm::SmallVector<meta::Parameter, 0> &Parameters = *ParsedParameters;
   if (!Invocation.consume(TokenKind::LParen)) {
     error(DiagnosticID::err_macro_invalid, Location,
           {"expected '(' after proc macro name"});
-    return;
+    return false;
   }
-  llvm::SmallVector<meta::Value, 4> Arguments;
   size_t ParameterIndex = 0;
   while (!Invocation.atEnd() && !Invocation.at(TokenKind::RParen)) {
     if (ParameterIndex >= Parameters.size()) {
       error(DiagnosticID::err_macro_invalid, Location,
             {"proc macro argument count mismatch"});
-      return;
+      return false;
     }
     const meta::Parameter &Parameter = Parameters[ParameterIndex++];
     switch (Parameter.ParamKind) {
@@ -10368,8 +10374,39 @@ void Sema::Impl::executeProcMacro(llvm::StringRef Name, TokenCursor &Invocation,
   if (ParameterIndex != Parameters.size()) {
     error(DiagnosticID::err_macro_invalid, Location,
           {"proc macro argument count mismatch"});
+    return false;
+  }
+
+  return true;
+}
+
+void Sema::Impl::executeProcMacro(llvm::StringRef Name, TokenCursor &Invocation,
+                                  semir::BlockId CurrentBlock,
+                                  TokenIndex Location) {
+  llvm::SmallVector<meta::Value, 4> Arguments;
+  if (!parseProcMacroArguments(Name, Invocation, Location, Arguments))
+    return;
+  executeProcMacroWithArguments(Name, Arguments, CurrentBlock, Location);
+}
+
+void Sema::Impl::executeProcMacroWithArguments(
+    llvm::StringRef Name, llvm::ArrayRef<meta::Value> Arguments,
+    semir::BlockId CurrentBlock, TokenIndex Location) {
+
+  auto MacroIt = ProcMacros.find(Name);
+  if (MacroIt == ProcMacros.end()) {
+    error(DiagnosticID::err_macro_invalid, Location, {"unknown proc macro"});
     return;
   }
+  const ProcMacroDef &Definition = MacroIt->second;
+  auto ParsedParameters = meta::parseParameters(
+      *Definition.Tokens, Definition.ParamsBegin, Definition.ParamsEnd, false);
+  if (!ParsedParameters) {
+    error(DiagnosticID::err_macro_invalid, Location,
+          {llvm::toString(ParsedParameters.takeError())});
+    return;
+  }
+  const llvm::SmallVector<meta::Parameter, 0> &Parameters = *ParsedParameters;
 
   meta::FunctionDefinition Function;
   Function.Name = Name.str();
@@ -13237,11 +13274,13 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
         std::string MacroName = stripSigil(Invocation.spelling());
         PendingProcMacro Pending;
         Pending.Name = std::move(MacroName);
-        Pending.Begin = InstructionStart;
-        Pending.End = this->syntax().Tree.getEndTokenIndex(Instruction);
         Pending.Block = Block;
         Pending.Location = InstructionStart;
         Pending.InsertIndex = Module.Blocks.get(Block).Insts.size();
+        Invocation.advance(2);
+        if (!parseProcMacroArguments(Pending.Name, Invocation, InstructionStart,
+                                     Pending.Arguments))
+          continue;
         PendingProcMacros.push_back(std::move(Pending));
         HasPendingProcMacro = true;
         continue;

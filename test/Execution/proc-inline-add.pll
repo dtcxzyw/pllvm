@@ -1,0 +1,35 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+; The macro appends a chain of adds to the caller's block. Its result is
+; named through the symbol argument and used by the following instruction.
+; CHECK: define i32 @sum3(i32 %[[A:[a-z0-9]+]], i32 %[[B:[a-z0-9]+]], i32 %[[C:[a-z0-9]+]])
+; CHECK: %[[AB:[0-9]+]] = add i32 %[[A]], %[[B]]
+; CHECK: %[[SUM:[0-9]+]] = add i32 %[[AB]], %[[C]]
+; CHECK: %[[TOTAL:[0-9]+]] = add i32 %[[SUM]], 0
+; CHECK: ret i32 %[[TOTAL]]
+
+proc_macro define void @gen_sum3(value $a, value $b, value $c, symbol $out) {
+entry:
+  $bb = call block @pllvm.current_block()
+  $ab = call value @pllvm.add($bb, $a, $b)
+  $sum = call value @pllvm.add($bb, $ab, $c, $out)
+  ret void
+}
+
+define i32 @sum3(i32 %a, i32 %b, i32 %c) {
+entry:
+  @gen_sum3!(value %a, value %b, value %c, symbol %sum)
+  %total = add i32 %sum, 0
+  ret i32 %total
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 @sum3(i32 1, i32 2, i32 3)
+  %ok = icmp eq i32 %r, 6
+  %ret = select i1 %ok, i32 0, i32 1
+  ret i32 %ret
+}

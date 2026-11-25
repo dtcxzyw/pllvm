@@ -76,6 +76,35 @@ entry:
 @gen_add!(type i32, symbol @add_i32)
 ```
 
+### Instructions in the caller
+
+A proc macro invoked inside a function body runs against the caller's block.
+`@pllvm.current_block()` returns that block, `value` parameters carry the
+caller's SSA values, and a `symbol` parameter can name a generated result:
+
+```llvm
+proc_macro define void @gen_sum3(value $a, value $b, value $c, symbol $out) {
+entry:
+  $bb = call block @pllvm.current_block()
+  $ab = call value @pllvm.add($bb, $a, $b)
+  $sum = call value @pllvm.add($bb, $ab, $c, $out)
+  ret void
+}
+
+define i32 @sum3(i32 %a, i32 %b, i32 %c) {
+entry:
+  @gen_sum3!(value %a, value %b, value %c, symbol %sum)
+  %total = add i32 %sum, 0
+  ret i32 %total
+}
+```
+
+The generated adds are inserted at the invocation point, and `%sum` names the
+second result so the following instruction can use it. `value` arguments
+capture the caller's SSA handles at the call site; `symbol` arguments are
+plain names. The generated result becomes available to later instructions in
+the same block.
+
 Procedural macros use the function-like invocation `@name!(...)` only. There are
 no attribute or derive forms. Builder intrinsics mirror LLVM IR: modules,
 functions, globals, types, constants, blocks, instructions, attributes, and
