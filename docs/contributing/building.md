@@ -92,8 +92,8 @@ macOS and Windows jobs download a pinned LLVM 24 nightly archive, so they do
 not depend on the runner's preinstalled toolchain. The Windows job uses the
 Windows GNU build of that nightly; local Windows development should use the
 MSVC-targeting LLVM installation described above. These jobs run on pushes and
-manual dispatches and on the weekly schedule; the daily schedule keeps only the
-Linux jobs. The `Driver` and `Execution` suites encode x86-64 Linux objects and
+manual dispatches and on the weekly schedule; the daily schedule runs only the
+Linux jobs, and the weekly schedule runs only the platform jobs. The `Driver` and `Execution` suites encode x86-64 Linux objects and
 host execution with POSIX shell tooling, so they are excluded outside Linux
 until they grow per-platform expectations.
 ASan and UBSan are not part of the Windows CI matrix.
