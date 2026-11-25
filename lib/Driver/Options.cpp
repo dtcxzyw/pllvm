@@ -286,6 +286,15 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(),
         "--pgo-use and --pgo-sample are mutually exclusive");
+  if (!Options.OptLevel.empty() && Options.OptLevel != "0" &&
+      Options.OptLevel != "1" && Options.OptLevel != "2" &&
+      Options.OptLevel != "3" && Options.OptLevel != "s" &&
+      Options.OptLevel != "z") {
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "invalid optimization level '%s'; expected 0, 1, 2, 3, s, or z",
+        Options.OptLevel.c_str());
+  }
 
   // `--` forwards arguments to a program run by the package tool.
   bool AfterDashDash = false;

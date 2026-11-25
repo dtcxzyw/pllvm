@@ -4,6 +4,10 @@
 ; OUTPUT: conflicting output modes
 ; PGO: --pgo-generate cannot be combined with --pgo-use or --pgo-sample
 ; SAMPLE: --pgo-use and --pgo-sample are mutually exclusive
+; RUN: %not %pllvm -O9 %s -o %t 2>&1 | %FileCheck %s --check-prefix=LEVEL
+; RUN: %not %pllvm --opt-level fast %s -o %t 2>&1 | %FileCheck %s --check-prefix=LEVEL-FAST
+; LEVEL: invalid optimization level '9'; expected 0, 1, 2, 3, s, or z
+; LEVEL-FAST: invalid optimization level 'fast'; expected 0, 1, 2, 3, s, or z
 
 define i32 @main() {
 entry:
