@@ -9,7 +9,10 @@ on:
   push:
   pull_request:
   schedule:
+    # Daily Linux coverage.
     - cron: "17 3 * * *"
+    # Weekly macOS and Windows coverage.
+    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 jobs:
@@ -67,6 +70,9 @@ jobs:
           cmake --build --preset ubsan --target check-pllvm --parallel "$PLLVM_CI_JOBS"
 
   macos:
+    # Push and manual runs exercise macOS; on a schedule only the weekly
+    # entry does, so the daily Linux run stays small.
+    if: github.event_name != 'schedule' || github.event.schedule == '17 4 * * 1'
     runs-on: macos-15
     timeout-minutes: 120
     env:
@@ -95,6 +101,7 @@ jobs:
           cmake --build --preset dev --target check-pllvm --parallel "$PLLVM_CI_JOBS"
 
   windows:
+    if: github.event_name != 'schedule' || github.event.schedule == '17 4 * * 1'
     runs-on: windows-2025
     timeout-minutes: 120
     env:
