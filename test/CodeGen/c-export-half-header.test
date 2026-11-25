@@ -1,3 +1,4 @@
+; REQUIRES: shell
 ; RUN: rm -f %t.h
 ; RUN: %not %pllvm --emit-llvm-text --emit-header %t.h %s -o %t.ll 2>&1 | %FileCheck %s
 ; RUN: test ! -f %t.h

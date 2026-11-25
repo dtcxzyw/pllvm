@@ -1,7 +1,6 @@
-find_program(PLLVM_LIT_EXECUTABLE NAMES lit llvm-lit HINTS "${PROJECT_SOURCE_DIR}/.venv/bin")
+find_program(PLLVM_LIT_EXECUTABLE NAMES lit llvm-lit
+  HINTS "${PROJECT_SOURCE_DIR}/.venv/bin" "${PROJECT_SOURCE_DIR}/.venv/Scripts")
 find_program(PLLVM_FILECHECK_EXECUTABLE NAMES FileCheck
-  HINTS "${LLVM_TOOLS_BINARY_DIR}" "${LLVM_PREFIX}/bin")
-find_program(PLLVM_CLANG_EXECUTABLE NAMES clang
   HINTS "${LLVM_TOOLS_BINARY_DIR}" "${LLVM_PREFIX}/bin")
 if(EXISTS "${LLVM_PREFIX}/bin/llvm-dwarfdump")
   set(PLLVM_DWARFDUMP_EXECUTABLE "${LLVM_PREFIX}/bin/llvm-dwarfdump")

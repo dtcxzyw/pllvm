@@ -1335,7 +1335,7 @@ class BuildContext:
     def link(self, name: str, objects: list[str] | None = None,
              libs: list[str] | None = None,
              flags: list[str] | None = None) -> Path:
-        destination = self.out_dir / name
+        destination = host_executable(self.out_dir / name)
         inputs = list(objects or [])
         for item in inputs:
             path = Path(item)
@@ -2000,12 +2000,21 @@ def select_targets(args, document, root: Path) -> list[Target]:
     return selected
 
 
+def host_executable(path: Path) -> Path:
+    """Match the name clang produces for a Windows executable target."""
+    if os.name == "nt" and not path.suffix:
+        return path.with_suffix(".exe")
+    return path
+
+
 def target_output_path(output_dir: Path, target: Target) -> Path:
-    if target.kind in ("lib", "bin"):
+    if target.kind == "lib":
         return output_dir / target.name
+    if target.kind == "bin":
+        return host_executable(output_dir / target.name)
     directory = {"test": "tests", "bench": "benches",
                  "example": "examples"}[target.kind]
-    return output_dir / directory / target.name
+    return host_executable(output_dir / directory / target.name)
 
 
 def _filter_required_features(targets: list[Target],
@@ -2991,7 +3000,8 @@ def command_run(args: argparse.Namespace) -> int:
     profile = args.profile or ("release" if args.release else "dev")
     if args.example:
         name = args.example
-        binary = package_output_dir(root, profile, args.target) / "examples" / name
+        binary = host_executable(
+            package_output_dir(root, profile, args.target) / "examples" / name)
     else:
         bins = document.get("bin", [])
         if isinstance(bins, dict):
@@ -2999,7 +3009,8 @@ def command_run(args: argparse.Namespace) -> int:
         default_run = document.get("package", {}).get("default-run")
         name = args.bin or str(default_run or (
             bins[0].get("name", package_name) if bins else package_name))
-        binary = package_output_dir(root, profile, args.target) / name
+        binary = host_executable(
+            package_output_dir(root, profile, args.target) / name)
     if not binary.exists():
         raise SystemExit(f"pllvm: binary '{binary}' was not built")
     run_args = list(args.args)

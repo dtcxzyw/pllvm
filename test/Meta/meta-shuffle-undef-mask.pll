@@ -1,3 +1,4 @@
+; REQUIRES: shell
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; RUN: %pllvm %s -o %t

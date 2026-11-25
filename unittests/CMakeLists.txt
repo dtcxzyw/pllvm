@@ -1,4 +1,15 @@
-find_package(GTest REQUIRED)
+# Prefer a config package (Homebrew, vcpkg, or a local install). A source build
+# placed under work/gtest by setup.ps1 is found through the same hints.
+find_package(GTest CONFIG QUIET
+  HINTS "${PROJECT_SOURCE_DIR}/work/gtest" "${PLLVM_GTEST_ROOT}")
+if(NOT GTest_FOUND)
+  find_package(GTest MODULE QUIET
+    HINTS "${PROJECT_SOURCE_DIR}/work/gtest" "${PLLVM_GTEST_ROOT}")
+endif()
+if(NOT GTest_FOUND AND NOT GTEST_FOUND)
+  message(FATAL_ERROR
+    "GTest not found; install googletest or run the platform setup script")
+endif()
 include(GoogleTest)
 
 add_executable(pllvmUnitTests

@@ -29,15 +29,37 @@
 #include "clang/Driver/Job.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
 
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <utility>
+
+#ifndef PLLVM_CLANG_PATH
+#define PLLVM_CLANG_PATH ""
+#endif
 
 namespace pllvm::codegen {
 
 static llvm::Error makeError(const llvm::Twine &Message) {
   return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
                                  Message.str().c_str());
+}
+
+/// Locates the clang driver used for code generation and linking. Prefer the
+/// clang installed alongside the linked LLVM so the driver and the in-process
+/// libraries agree, then honor PLLVM_CLANG, then fall back to PATH.
+static llvm::Expected<std::string> findClang(llvm::StringRef Purpose) {
+  if (PLLVM_CLANG_PATH[0] != '\0' &&
+      !llvm::sys::fs::can_execute(PLLVM_CLANG_PATH))
+    return std::string(PLLVM_CLANG_PATH);
+  if (const char *Env = std::getenv("PLLVM_CLANG"))
+    if (Env[0] != '\0' && !llvm::sys::fs::can_execute(Env))
+      return std::string(Env);
+  auto ClangOrErr = llvm::sys::findProgramByName("clang");
+  if (!ClangOrErr)
+    return makeError("cannot find clang for " + Purpose + ": " +
+                     ClangOrErr.getError().message());
+  return *ClangOrErr;
 }
 
 static llvm::StringRef getOutputKindName(OutputKind Kind) {
@@ -243,10 +265,9 @@ llvm::Error verifyModule(llvm::Module &Module) {
 static llvm::Error writeModuleWithClang(llvm::Module &Module,
                                         llvm::StringRef Output,
                                         const EmissionSettings &Settings) {
-  auto ClangOrErr = llvm::sys::findProgramByName("clang");
+  auto ClangOrErr = findClang("code generation");
   if (!ClangOrErr)
-    return makeError("cannot find clang for code generation: " +
-                     ClangOrErr.getError().message());
+    return ClangOrErr.takeError();
   if (Settings.StripDebugInfo)
     llvm::StripDebugInfo(Module);
 
@@ -466,13 +487,16 @@ emitCodeGenUnits(llvm::Module &Module, unsigned Units,
 llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
                            llvm::StringRef Output,
                            const LinkSettings &Settings) {
-  auto ClangOrErr = llvm::sys::findProgramByName("clang");
+  auto ClangOrErr = findClang("linking");
   if (!ClangOrErr)
-    return makeError("cannot find clang for linking: " +
-                     ClangOrErr.getError().message());
+    return ClangOrErr.takeError();
   llvm::SmallString<256> ResolvedClang;
   if (!llvm::sys::fs::real_path(*ClangOrErr, ResolvedClang))
     *ClangOrErr = ResolvedClang.str().str();
+
+  llvm::Triple Triple = Settings.Triple.empty()
+                            ? llvm::Triple(llvm::sys::getDefaultTargetTriple())
+                            : llvm::Triple(Settings.Triple);
 
   llvm::SmallVector<std::string, 16> Arguments;
   Arguments.push_back(*ClangOrErr);
@@ -510,10 +534,19 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
     Arguments.push_back("-flto=thin");
   else if (!Settings.LTO.empty())
     Arguments.push_back("-flto");
-  if (Settings.Strip == "all")
-    Arguments.push_back("-s");
-  else if (!Settings.Strip.empty())
-    Arguments.push_back("-Wl,--strip-debug");
+  if (Settings.Strip == "all") {
+    if (Triple.isOSWindows())
+      Arguments.push_back("-Wl,/DEBUG:NONE");
+    else
+      Arguments.push_back("-s");
+  } else if (!Settings.Strip.empty()) {
+    if (Triple.isOSWindows())
+      Arguments.push_back("-Wl,/DEBUG:NONE");
+    else if (Triple.isOSDarwin())
+      Arguments.push_back("-Wl,-S");
+    else
+      Arguments.push_back("-Wl,--strip-debug");
+  }
 
   if (Settings.Driver != LinkDriver::Subprocess) {
     auto Result = runInProcess(*ClangOrErr, Arguments, Settings.Verbose);

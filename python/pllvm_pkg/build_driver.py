@@ -80,6 +80,8 @@ class BuildContext:
              libs: list[str] | None = None,
              flags: list[str] | None = None) -> Path:
         destination = self.out_dir / name
+        if os.name == "nt" and not destination.suffix:
+            destination = destination.with_suffix(".exe")
         inputs = list(objects or [])
         for index, item in enumerate(inputs):
             path = Path(item)
@@ -109,6 +111,9 @@ class BuildContext:
             name = str(target["name"])
             source = self._root / str(target["source"])
             output = self.out_dir / str(target.get("output", name))
+            if not target.get("library") and os.name == "nt" \
+                    and not output.suffix:
+                output = output.with_suffix(".exe")
             output.parent.mkdir(parents=True, exist_ok=True)
             include_dir = self.out_dir / "include"
             include_dir.mkdir(parents=True, exist_ok=True)

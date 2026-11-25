@@ -11,7 +11,50 @@ option(PLLVM_ENABLE_ASAN "Build with AddressSanitizer" OFF)
 option(PLLVM_ENABLE_UBSAN "Build with UndefinedBehaviorSanitizer" OFF)
 option(PLLVM_ENABLE_FUZZERS "Build libFuzzer targets" OFF)
 
-find_program(LLVM_CONFIG_EXECUTABLE NAMES llvm-config REQUIRED)
+set(PLLVM_LLVM_PREFIX "" CACHE PATH
+  "LLVM installation prefix; defaults to the llvm-config on PATH")
+
+# LLVM is not always on PATH: Homebrew keeps it keg-only on macOS, and the
+# Windows installer does not add its bin directory by default. Probe the
+# usual install locations before requiring llvm-config.
+set(_pllvm_llvm_config_hints)
+if(PLLVM_LLVM_PREFIX)
+  list(APPEND _pllvm_llvm_config_hints "${PLLVM_LLVM_PREFIX}/bin")
+elseif(DEFINED ENV{PLLVM_LLVM_PREFIX})
+  list(APPEND _pllvm_llvm_config_hints "$ENV{PLLVM_LLVM_PREFIX}/bin")
+endif()
+if(APPLE)
+  find_program(PLLVM_BREW_EXECUTABLE NAMES brew)
+  if(PLLVM_BREW_EXECUTABLE)
+    # Homebrew is not on CMake's default prefix path, so make Googletest and
+    # other development packages visible to find_package.
+    execute_process(
+      COMMAND "${PLLVM_BREW_EXECUTABLE}" --prefix
+      OUTPUT_VARIABLE _pllvm_brew_prefix
+      ERROR_QUIET
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      RESULT_VARIABLE _pllvm_brew_result)
+    if(_pllvm_brew_result EQUAL 0)
+      list(APPEND CMAKE_PREFIX_PATH "${_pllvm_brew_prefix}")
+    endif()
+    foreach(_formula "llvm@${PROJECT_VERSION_MAJOR}" llvm)
+      execute_process(
+        COMMAND "${PLLVM_BREW_EXECUTABLE}" --prefix "${_formula}"
+        OUTPUT_VARIABLE _brew_prefix
+        ERROR_QUIET
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        RESULT_VARIABLE _brew_result)
+      if(_brew_result EQUAL 0 AND EXISTS "${_brew_prefix}/bin/llvm-config")
+        list(APPEND _pllvm_llvm_config_hints "${_brew_prefix}/bin")
+      endif()
+    endforeach()
+  endif()
+elseif(WIN32 AND DEFINED ENV{ProgramFiles})
+  file(TO_CMAKE_PATH "$ENV{ProgramFiles}/LLVM/bin" _pllvm_program_files_llvm)
+  list(APPEND _pllvm_llvm_config_hints "${_pllvm_program_files_llvm}")
+endif()
+find_program(LLVM_CONFIG_EXECUTABLE NAMES llvm-config
+  HINTS ${_pllvm_llvm_config_hints} REQUIRED)
 execute_process(
   COMMAND ${LLVM_CONFIG_EXECUTABLE} --cmakedir
   OUTPUT_VARIABLE LLVM_CMAKE_DIR
@@ -20,14 +63,37 @@ execute_process(
 if(NOT LLVM_CONFIG_RESULT EQUAL 0)
   message(FATAL_ERROR "llvm-config --cmakedir failed")
 endif()
+file(TO_CMAKE_PATH "${LLVM_CMAKE_DIR}" LLVM_CMAKE_DIR)
 get_filename_component(LLVM_PREFIX "${LLVM_CMAKE_DIR}/../../.." ABSOLUTE)
 
-set(LLVM_DIR "${LLVM_CMAKE_DIR}" CACHE PATH "")
-set(Clang_DIR "${LLVM_PREFIX}/lib/cmake/clang" CACHE PATH "")
-set(MLIR_DIR "${LLVM_PREFIX}/lib/cmake/mlir" CACHE PATH "")
+if(NOT LLVM_DIR)
+  set(LLVM_DIR "${LLVM_CMAKE_DIR}" CACHE PATH "LLVM CMake config directory")
+endif()
+if(NOT Clang_DIR)
+  set(Clang_DIR "${LLVM_PREFIX}/lib/cmake/clang" CACHE PATH
+    "Clang CMake config directory")
+endif()
+# MLIR is only needed when the linked Clang was built with ClangIR. Clang's
+# own CMake package loads it when present, so pllvm does not use MLIR APIs.
+if(NOT MLIR_DIR AND EXISTS "${LLVM_PREFIX}/lib/cmake/mlir/MLIRConfig.cmake")
+  set(MLIR_DIR "${LLVM_PREFIX}/lib/cmake/mlir" CACHE PATH
+    "MLIR CMake config directory")
+endif()
 find_package(LLVM CONFIG REQUIRED)
 find_package(Clang CONFIG REQUIRED)
-find_package(MLIR CONFIG REQUIRED)
+if(MLIR_DIR)
+  find_package(MLIR CONFIG QUIET)
+endif()
+
+find_program(PLLVM_CLANG_EXECUTABLE NAMES clang
+  HINTS "${LLVM_TOOLS_BINARY_DIR}" "${LLVM_PREFIX}/bin")
+if(NOT PLLVM_CLANG_EXECUTABLE)
+  find_program(PLLVM_CLANG_EXECUTABLE NAMES clang)
+endif()
+if(NOT PLLVM_CLANG_EXECUTABLE)
+  message(FATAL_ERROR "clang executable not found")
+endif()
+file(TO_CMAKE_PATH "${PLLVM_CLANG_EXECUTABLE}" PLLVM_CLANG_EXECUTABLE)
 
 # pllvm's major version follows the linked LLVM major version. The dialect is
 # defined against the LLVM IR of that toolchain, so a mismatch is a configure
@@ -98,7 +164,7 @@ execute_process(
   COMMAND ${LLVM_CONFIG_EXECUTABLE} --cxxflags
   OUTPUT_VARIABLE LLVM_CXX_FLAGS
   OUTPUT_STRIP_TRAILING_WHITESPACE)
-if(LLVM_CXX_FLAGS MATCHES "-std=c\\+\\+([0-9]+)")
+if(LLVM_CXX_FLAGS MATCHES "[-/]std:c\\+\\+([0-9]+)")
   set(CMAKE_CXX_STANDARD ${CMAKE_MATCH_1})
 else()
   set(CMAKE_CXX_STANDARD 17)
@@ -107,17 +173,60 @@ message(STATUS "Using C++${CMAKE_CXX_STANDARD}, matching LLVM ${LLVM_PACKAGE_VER
 
 include_directories(SYSTEM ${LLVM_INCLUDE_DIRS})
 add_definitions(${LLVM_DEFINITIONS})
-add_compile_options(-Wall -Wextra -fno-exceptions -fno-rtti)
+if(APPLE)
+  # Imported Homebrew or unpacked nightly dylibs are not in a default dyld
+  # search path for build-tree binaries.
+  set(CMAKE_BUILD_RPATH "${LLVM_PREFIX}/lib")
+  set(CMAKE_INSTALL_RPATH "${LLVM_PREFIX}/lib")
+endif()
+# The supported Windows configuration uses clang++ (the GNU-style driver), so
+# gate on the compiler ID rather than the simulated target toolchain.
+if(WIN32)
+  # The MSVC standard library defaults _HAS_EXCEPTIONS to 1 even when the
+  # compiler has exceptions disabled, which makes its headers use try/catch.
+  add_compile_definitions(_HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS)
+endif()
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+  add_compile_options(/W4 /EHs-c- /GR-)
+else()
+  add_compile_options(-Wall -Wextra -fno-exceptions -fno-rtti)
+endif()
 if(PLLVM_ENABLE_WERROR)
-  add_compile_options(-Werror)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    add_compile_options(/WX)
+  else()
+    add_compile_options(-Werror)
+  endif()
 endif()
 if(PLLVM_ENABLE_ASAN)
-  add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
-  add_link_options(-fsanitize=address)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    add_compile_options(/fsanitize=address)
+    add_link_options(/fsanitize=address)
+  else()
+    add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address)
+  endif()
 endif()
 if(PLLVM_ENABLE_UBSAN)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    message(FATAL_ERROR "UndefinedBehaviorSanitizer is not available with MSVC")
+  endif()
   add_compile_options(-fsanitize=undefined -fno-sanitize-recover=undefined)
   add_link_options(-fsanitize=undefined)
+endif()
+
+# Clang's C API is an exported shared-library target. Prefer it so imported
+# locations and transitive dependencies come from the Clang package instead of
+# a name-based search that can pick a static component library on Windows.
+if(TARGET libclang)
+  set(PLLVM_LIBCLANG_TARGET libclang)
+else()
+  find_library(PLLVM_LIBCLANG_LIBRARY NAMES libclang clang
+    HINTS "${LLVM_PREFIX}/lib" "${LLVM_LIBRARY_DIRS}")
+  if(NOT PLLVM_LIBCLANG_LIBRARY)
+    message(FATAL_ERROR "libclang not found")
+  endif()
+  set(PLLVM_LIBCLANG_TARGET "${PLLVM_LIBCLANG_LIBRARY}")
 endif()
 
 enable_testing()

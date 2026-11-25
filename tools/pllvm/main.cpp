@@ -23,6 +23,14 @@ static bool isPackageCommand(llvm::StringRef Argument) {
          Argument == "check" || Argument == "metadata";
 }
 
+static void setEnvVar(const char *Name, llvm::StringRef Value) {
+#ifdef _WIN32
+  (void)_putenv_s(Name, Value.str().c_str());
+#else
+  (void)setenv(Name, Value.str().c_str(), 1);
+#endif
+}
+
 static int runPackageCommand(int Argc, char **Argv) {
   auto Uv = llvm::sys::findProgramByName("uv");
   if (!Uv) {
@@ -32,9 +40,9 @@ static int runPackageCommand(int Argc, char **Argv) {
   llvm::SmallString<256> CompilerPath;
   if (llvm::sys::fs::real_path(Argv[0], CompilerPath))
     CompilerPath = Argv[0];
-  setenv("PLLVM_COMPILER", CompilerPath.c_str(), 1);
+  setEnvVar("PLLVM_COMPILER", CompilerPath);
   std::string PythonPath = std::string(PLLVM_SOURCE_DIR) + "/python";
-  setenv("PYTHONPATH", PythonPath.c_str(), 1);
+  setEnvVar("PYTHONPATH", PythonPath);
 
   llvm::SmallVector<llvm::StringRef, 16> Arguments;
   Arguments.push_back(*Uv);
