@@ -125,13 +125,13 @@ uint64_t pllvmMetaJitBinary(uint32_t Opcode, uint64_t LhsHandle,
       Result = A ^ B;
       break;
     case llvm::Instruction::Shl:
-      Result = A.shl(B.getLimitedValue());
+      Result = A.shl(B.getLimitedValue(A.getBitWidth() - 1));
       break;
     case llvm::Instruction::LShr:
-      Result = A.lshr(B.getLimitedValue());
+      Result = A.lshr(B.getLimitedValue(A.getBitWidth() - 1));
       break;
     case llvm::Instruction::AShr:
-      Result = A.ashr(B.getLimitedValue());
+      Result = A.ashr(B.getLimitedValue(A.getBitWidth() - 1));
       break;
     default:
       setError("unsupported integer operation");
@@ -322,12 +322,24 @@ uint64_t pllvmMetaJitCast(uint32_t Opcode, uint64_t Handle, uint32_t Kind,
     unsigned Width = Bits == 0 ? 64 : Bits;
     switch (Opcode) {
     case llvm::Instruction::Trunc:
+      if (Width >= Result.getBitWidth()) {
+        setError("trunc destination type is not narrower than its source");
+        return 0;
+      }
       Result = Result.trunc(Width);
       break;
     case llvm::Instruction::ZExt:
+      if (Width <= Result.getBitWidth()) {
+        setError("zext destination type is not wider than its source");
+        return 0;
+      }
       Result = Result.zext(Width);
       break;
     case llvm::Instruction::SExt:
+      if (Width <= Result.getBitWidth()) {
+        setError("sext destination type is not wider than its source");
+        return 0;
+      }
       Result = Result.sext(Width);
       break;
     case llvm::Instruction::BitCast:

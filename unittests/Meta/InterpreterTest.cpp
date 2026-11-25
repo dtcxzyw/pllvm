@@ -185,6 +185,20 @@ TEST_F(InterpreterTest, EvaluatesSignedAndHexadecimalLiterals) {
   EXPECT_EQ(*Value, llvm::APInt(64, 15));
 }
 
+TEST_F(InterpreterTest, RejectsInvalidCastWidths) {
+  Source = "meta define i64 @bad() {\n"
+           "entry:\n"
+           "  %v = trunc i64 1 to i128\n"
+           "  ret i64 1\n"
+           "}\n";
+  Host.Functions["bad"] = define("bad");
+  meta::Interpreter Interpreter(Host, Diagnostics);
+  auto Value = Interpreter.evaluate("bad");
+  ASSERT_FALSE(static_cast<bool>(Value));
+  EXPECT_TRUE(llvm::StringRef(llvm::toString(Value.takeError()))
+                  .contains("trunc destination type"));
+}
+
 TEST_F(InterpreterTest, ReportsRecursiveMetaFunctions) {
   Source = "meta define i64 @loop() {\n"
            "entry:\n"

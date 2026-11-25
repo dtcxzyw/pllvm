@@ -1,0 +1,13 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: zext destination type is not wider than its source
+
+macro @bad_zext($body: code) -> code {
+entry:
+  %v = zext i64 1 to i8
+  quote { $body }
+}
+
+define i32 @main() {
+entry:
+  @bad_zext!({ ret i32 0 })
+}

@@ -1,0 +1,13 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: trunc destination type is not narrower than its source
+
+macro @bad_trunc($body: code) -> code {
+entry:
+  %v = trunc i64 1 to i128
+  quote { $body }
+}
+
+define i32 @main() {
+entry:
+  @bad_trunc!({ ret i32 0 })
+}

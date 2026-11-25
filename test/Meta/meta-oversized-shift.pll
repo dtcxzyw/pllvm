@@ -1,0 +1,19 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Oversized shift counts are poison in LLVM IR. The meta JIT must not assert
+; while evaluating them; it clamps the count like the interpreter does.
+; CHECK: define i32 @main
+
+macro @oversized_shifts() -> code {
+entry:
+  %a = shl i64 1, 65
+  %b = lshr i64 %a, 200
+  %c = ashr i64 %b, 70000
+  quote { ret i32 0 }
+}
+
+define i32 @main() {
+entry:
+  @oversized_shifts!()
+}

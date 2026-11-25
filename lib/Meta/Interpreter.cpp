@@ -1088,6 +1088,18 @@ struct Interpreter::Impl {
           }
           if (Lhs->Kind == Value::Kind::Integer &&
               Target.Kind == TypeInfo::Kind::Integer) {
+            unsigned SourceBits = Lhs->Integer.getBitWidth();
+            if (Operation == "trunc" && Target.Bits >= SourceBits)
+              return errorAt(
+                  "trunc destination type is not narrower than its source",
+                  Location);
+            if ((Operation == "zext" || Operation == "sext") &&
+                Target.Bits <= SourceBits)
+              return errorAt(
+                  Operation == "zext"
+                      ? "zext destination type is not wider than its source"
+                      : "sext destination type is not wider than its source",
+                  Location);
             llvm::APInt Result = Lhs->Integer;
             if (Operation == "zext" || Operation == "ptrtoint" ||
                 Operation == "ptrtoaddr" || Operation == "inttoptr" ||
