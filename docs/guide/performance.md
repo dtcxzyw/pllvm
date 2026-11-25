@@ -135,6 +135,60 @@ store i32 %v, ptr %q, align 4
 %a = load atomic i32, ptr %atomic, seq_cst, align 4
 ```
 
+## Library calls and intrinsics
+
+When a libc or libm function you would call has an LLVM intrinsic counterpart,
+call the intrinsic. The intrinsic exposes the operation, its arguments, and
+its memory effects directly to the optimizer; a library symbol is only as
+visible as `TargetLibraryInfo` makes the name. The optimizer can therefore
+fold the intrinsic, remove redundant calls, and select a target instruction.
+Keep the library call when the function has no intrinsic, when the program
+observes `errno` or floating-point exception flags, or when the address must
+be stored or called indirectly.
+
+### Memory intrinsics
+
+`llvm.memcpy`, `llvm.memmove`, and `llvm.memset` cover the C copy and fill
+functions. Use `llvm.memmove` when the ranges may overlap and `llvm.memcpy`
+only when they cannot, and pass `i1 false` for the volatile argument of a
+normal access.
+
+```llvm
+declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg)
+
+call void @llvm.memcpy.p0.p0.i64(ptr align 8 %dst, ptr align 8 %src,
+                                 i64 %size, i1 false)
+```
+
+An intrinsic is a direct-call-only value: the verifier rejects a module that
+takes its address or calls it indirectly, so keep a declared libc symbol for
+function-pointer tables and other indirect uses.
+
+### Math intrinsics
+
+The `llvm.*` math intrinsics stand in for the libm functions: `llvm.sqrt`,
+`llvm.fabs`, `llvm.floor`, `llvm.ceil`, `llvm.trunc`, `llvm.rint`,
+`llvm.nearbyint`, `llvm.fma`, `llvm.copysign`, `llvm.powi`, `llvm.pow`,
+`llvm.exp`, `llvm.log`, `llvm.log10`, `llvm.sin`, `llvm.cos`, and `llvm.tan`;
+the [LangRef](https://llvm.org/docs/LangRef.html#intrinsic-functions) lists
+the exact signatures and semantics. Unlike the libm function, an intrinsic
+does not trap or set `errno`.
+
+```llvm
+declare double @llvm.sqrt.f64(double)
+%s = call double @llvm.sqrt.f64(double %x)
+```
+
+Use `llvm.powi.f64.i32` for an integer exponent.
+
+This preference covers intrinsics that stand in for a library call. Do not
+hand-emit the overflow and saturation intrinsics (`llvm.*.with.overflow`,
+`llvm.*.sat`) unless the language requires that exact code sequence: LLVM
+reasons about ordinary arithmetic better than about those intrinsics, and it
+forms them late when profitable. Apply the same caution to `llvm.assume`: use
+it only when there is no other way to express a fact that is critical for
+optimization.
+
 ## Facts the optimizer cannot infer
 
 ### Integer facts
@@ -193,12 +247,6 @@ Use fast-math flags only when the numerical permission is real. pllvm never
 adds them implicitly; the compiler switch, file directive, function attribute,
 and instruction flag levels are described in
 [Attributes and Codegen Defaults](../language/attributes.md).
-
-Avoid arithmetic intrinsics unless the language requires a specific code
-sequence. LLVM is better at reasoning about ordinary control flow and
-arithmetic than about a forest of intrinsics, and it can form the intrinsic
-itself when profitable. Apply the same caution to `llvm.assume`: use it only
-when there is no other way to express a fact that is critical for optimization.
 
 ## Control flow and profiles
 
@@ -268,5 +316,6 @@ pass order needs work.
 - Are loads and stores aligned, and are atomics naturally aligned?
 - Are booleans and other non-byte-sized values stored as bytes?
 - Are raw memory accesses expressed with the byte type (`bN`)?
+- Are library calls with an intrinsic counterpart written as the intrinsic?
 - Are cold branches weighted with `!prof` when the fact is known?
 - Do templates and macros emit all the flags and attributes they rely on?
