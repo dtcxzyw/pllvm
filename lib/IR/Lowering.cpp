@@ -951,14 +951,11 @@ Lowering::getAttributeList(const semir::Function &Function) {
   llvm::SmallVector<llvm::AttributeSet, 4> Sets;
   Sets.resize(
       std::max(Function.Params.size(), Function.ParamAttributes.size()) + 1);
-  for (semir::AttributeId Id : Function.ReturnAttributes) {
-    llvm::Attribute Attr = getAttribute(Id);
-    if (!Attr.isValid())
-      continue;
-    llvm::AttrBuilder Builder(Context);
-    Builder.addAttribute(Attr);
-    Sets[0] = llvm::AttributeSet::get(Context, Builder);
-  }
+  llvm::AttrBuilder ReturnBuilder(Context);
+  for (semir::AttributeId Id : Function.ReturnAttributes)
+    if (llvm::Attribute Attr = getAttribute(Id); Attr.isValid())
+      ReturnBuilder.addAttribute(Attr);
+  Sets[0] = llvm::AttributeSet::get(Context, ReturnBuilder);
   for (size_t I = 0; I != Function.ParamAttributes.size(); ++I) {
     llvm::AttrBuilder Builder(Context);
     bool Any = false;

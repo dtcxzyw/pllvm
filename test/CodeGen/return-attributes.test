@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; Every return attribute must survive; earlier lowering kept only the last one.
+
+; CHECK: declare noundef zeroext i32 @decl()
+; CHECK: declare noundef nonnull ptr @pointer()
+; CHECK: define noundef zeroext i32 @def() {
+
+declare zeroext noundef i32 @decl()
+declare nonnull noundef ptr @pointer()
+
+define zeroext noundef i32 @def() {
+entry:
+  ret i32 0
+}
