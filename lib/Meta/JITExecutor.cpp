@@ -745,6 +745,21 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
                      TokenIndex(Definition.BodyOpen.getRawEncoding() + 1),
                      Definition.BodyClose);
     while (!Scan.atEnd()) {
+      // Labels inside a quote belong to the fragment, not to the meta
+      // function. Skip the quoted region so its blocks are not created here.
+      if (Scan.at(TokenKind::Identifier) && Scan.spelling() == "quote" &&
+          Scan.peek(1).Kind == TokenKind::LBrace) {
+        Scan.advance(2);
+        unsigned Depth = 1;
+        while (!Scan.atEnd() && Depth != 0) {
+          if (Scan.at(TokenKind::LBrace))
+            ++Depth;
+          else if (Scan.at(TokenKind::RBrace))
+            --Depth;
+          Scan.advance();
+        }
+        continue;
+      }
       if (Scan.at(TokenKind::Identifier) &&
           Scan.peek(1).Kind == TokenKind::Colon) {
         std::string Label = Scan.spelling().str();

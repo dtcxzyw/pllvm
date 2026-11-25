@@ -1,0 +1,35 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+; CHECK: define internal i32 @pick(i32
+; CHECK: br i1
+
+macro @gen($name: symbol) -> code {
+  quote {
+    define internal i32 $name(i32 %v) nounwind {
+    entry:
+      %neg = icmp slt i32 %v, 0
+      br i1 %neg, label %flip, label %keep
+    flip:
+      %flipped = sub i32 0, %v
+      ret i32 %flipped
+    keep:
+      ret i32 %v
+    }
+  }
+}
+
+@gen!(symbol @pick)
+
+define i32 @main() {
+entry:
+  %a = call i32 @pick(i32 -3)
+  %b = call i32 @pick(i32 5)
+  %oka = icmp eq i32 %a, 3
+  %okb = icmp eq i32 %b, 5
+  %ok = and i1 %oka, %okb
+  %r = select i1 %ok, i32 0, i32 1
+  ret i32 %r
+}
