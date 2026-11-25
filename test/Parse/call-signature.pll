@@ -1,0 +1,14 @@
+; RUN: %pllvm --check %s
+
+declare i32 @g(i32)
+declare i32 @variadic(i32, ...)
+
+define i32 @f(i32 %x) {
+entry:
+  %a = call i32 @g(i32 %x)
+  %b = call i32 @variadic(i32 %x, i64 1)
+  %c = call i32 @variadic(i32 %x)
+  %sum = add i32 %a, %b
+  %sum2 = add i32 %sum, %c
+  ret i32 %sum2
+}

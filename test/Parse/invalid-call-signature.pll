@@ -1,0 +1,22 @@
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+; CHECK-COUNT-3: call signature does not match declaration of 'g'
+
+declare i32 @g(i32)
+
+define i32 @type_mismatch() {
+entry:
+  %a = call i32 @g(i64 1)
+  ret i32 %a
+}
+
+define i32 @count_mismatch() {
+entry:
+  %a = call i32 @g(i32 1, i32 2)
+  ret i32 %a
+}
+
+define i64 @return_mismatch() {
+entry:
+  %a = call i64 @g(i32 1)
+  ret i64 %a
+}

@@ -347,6 +347,134 @@ static bool isFloatingPointType(semir::Module &Module, semir::TypeId Type) {
          semir::TypeKind::Float;
 }
 
+/// Structural type identity.  Type ids are not interned, so two occurrences of
+/// `i32` have different ids.
+static bool typesMatch(semir::Module &Module, semir::TypeId Lhs,
+                       semir::TypeId Rhs) {
+  if (Lhs == Rhs)
+    return true;
+  if (!Lhs.isValid() || !Rhs.isValid())
+    return false;
+  const semir::Type &Left = Module.Types.get(Lhs);
+  const semir::Type &Right = Module.Types.get(Rhs);
+  if (Left.Kind != Right.Kind)
+    return false;
+  switch (Left.Kind) {
+  case semir::TypeKind::Void:
+  case semir::TypeKind::Label:
+  case semir::TypeKind::Token:
+  case semir::TypeKind::Metadata:
+  case semir::TypeKind::X86AMX:
+    return true;
+  case semir::TypeKind::Integer:
+  case semir::TypeKind::Byte:
+  case semir::TypeKind::Float:
+    return Left.Data0 == Right.Data0;
+  case semir::TypeKind::Pointer:
+    return Left.Data1 == Right.Data1;
+  case semir::TypeKind::Array:
+  case semir::TypeKind::Vector:
+    return Left.Data1 == Right.Data1 && Left.Flags == Right.Flags &&
+           typesMatch(Module, semir::TypeId(Left.Data0),
+                      semir::TypeId(Right.Data0));
+  case semir::TypeKind::Struct: {
+    if (Left.Data1 != Right.Data1 || Left.Flags != Right.Flags)
+      return false;
+    llvm::ArrayRef<semir::TypeId> LeftFields =
+        Module.Types.getTypeList(Left.Data0, Left.Data1);
+    llvm::ArrayRef<semir::TypeId> RightFields =
+        Module.Types.getTypeList(Right.Data0, Right.Data1);
+    for (size_t I = 0; I != LeftFields.size(); ++I)
+      if (!typesMatch(Module, LeftFields[I], RightFields[I]))
+        return false;
+    return true;
+  }
+  case semir::TypeKind::Function: {
+    if (Left.Data2 != Right.Data2 || Left.Flags != Right.Flags)
+      return false;
+    if (!typesMatch(Module, semir::TypeId(Left.Data0),
+                    semir::TypeId(Right.Data0)))
+      return false;
+    llvm::ArrayRef<semir::TypeId> LeftParams =
+        Module.Types.getTypeList(Left.Data1, Left.Data2);
+    llvm::ArrayRef<semir::TypeId> RightParams =
+        Module.Types.getTypeList(Right.Data1, Right.Data2);
+    for (size_t I = 0; I != LeftParams.size(); ++I)
+      if (!typesMatch(Module, LeftParams[I], RightParams[I]))
+        return false;
+    return true;
+  }
+  case semir::TypeKind::TargetExt:
+    return Module.Names.get(semir::NameId(Left.Data0)) ==
+               Module.Names.get(semir::NameId(Right.Data0)) &&
+           Left.Data1 == Right.Data1 && Left.Data2 == Right.Data2;
+  }
+  return false;
+}
+
+/// Whether two types can be compared by structural identity.  A named struct
+/// and an anonymous struct with the same fields are distinct LLVM types, but
+/// the call lowering uses the callee's function type for the arguments, so
+/// such a pair does not prove a signature mismatch.
+static bool typesComparable(semir::Module &Module, semir::TypeId Lhs,
+                            semir::TypeId Rhs) {
+  if (Lhs == Rhs)
+    return true;
+  if (!Lhs.isValid() || !Rhs.isValid())
+    return true;
+  const semir::Type &Left = Module.Types.get(Lhs);
+  const semir::Type &Right = Module.Types.get(Rhs);
+  if (Left.Kind != Right.Kind)
+    return true;
+  switch (Left.Kind) {
+  case semir::TypeKind::Array:
+  case semir::TypeKind::Vector:
+    return typesComparable(Module, semir::TypeId(Left.Data0),
+                           semir::TypeId(Right.Data0));
+  case semir::TypeKind::Struct: {
+    auto HasName = [&](const semir::Type &Record) {
+      semir::NameId Name(Record.Data2);
+      return Name.isValid() && !Module.Names.get(Name).empty();
+    };
+    bool LeftNamed = HasName(Left);
+    bool RightNamed = HasName(Right);
+    if (LeftNamed != RightNamed)
+      return false;
+    if (LeftNamed && Module.Names.get(semir::NameId(Left.Data2)) !=
+                         Module.Names.get(semir::NameId(Right.Data2)))
+      return true;
+    if (Left.Data1 != Right.Data1)
+      return true;
+    for (size_t I = 0; I != Left.Data1; ++I) {
+      llvm::ArrayRef<semir::TypeId> LeftFields =
+          Module.Types.getTypeList(Left.Data0, Left.Data1);
+      llvm::ArrayRef<semir::TypeId> RightFields =
+          Module.Types.getTypeList(Right.Data0, Right.Data1);
+      if (!typesComparable(Module, LeftFields[I], RightFields[I]))
+        return false;
+    }
+    return true;
+  }
+  case semir::TypeKind::Function: {
+    if (!typesComparable(Module, semir::TypeId(Left.Data0),
+                         semir::TypeId(Right.Data0)))
+      return false;
+    if (Left.Data2 != Right.Data2)
+      return true;
+    llvm::ArrayRef<semir::TypeId> LeftParams =
+        Module.Types.getTypeList(Left.Data1, Left.Data2);
+    llvm::ArrayRef<semir::TypeId> RightParams =
+        Module.Types.getTypeList(Right.Data1, Right.Data2);
+    for (size_t I = 0; I != LeftParams.size(); ++I)
+      if (!typesComparable(Module, LeftParams[I], RightParams[I]))
+        return false;
+    return true;
+  }
+  default:
+    return true;
+  }
+}
+
 static uint16_t parseAtomicOrdering(TokenCursor &Cursor) {
   uint16_t Ordering = 7;
   if (Cursor.atKeyword("unordered"))
@@ -1758,6 +1886,8 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
       expect(Cursor, TokenKind::RParen, ")");
     }
     semir::TypeId CalleeType;
+    semir::FunctionId DirectCallee;
+    TokenIndex DirectCalleeLocation;
     bool ArgumentsParsed = false;
     bool IndirectCallee = false;
     if (Cursor.atKeyword("asm")) {
@@ -1904,6 +2034,8 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
                                     : Context.Host.findFunction(CalleeName);
         if (IsTemplateCall) {
           if (ResolvedFunction.isValid()) {
+            DirectCallee = ResolvedFunction;
+            DirectCalleeLocation = CalleeNameIndex;
             semir::Function &Callee =
                 Context.Module.Functions[ResolvedFunction.getRawEncoding()];
             CalleeType = Callee.Type;
@@ -1923,6 +2055,8 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
               Context.Host.findOrCreateDeferredFunction(CalleeName, ReturnType,
                                                         CalleeIndex);
           if (Deferred.isValid()) {
+            DirectCallee = Deferred;
+            DirectCalleeLocation = CalleeNameIndex;
             semir::Function &Callee =
                 Context.Module.Functions[Deferred.getRawEncoding()];
             CalleeType = Callee.Type;
@@ -1939,6 +2073,8 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
                                       semir::ConstantKind::Undef, CalleeType)));
           }
         } else {
+          DirectCallee = Fit;
+          DirectCalleeLocation = CalleeNameIndex;
           semir::Function &Callee =
               Context.Module.Functions[Fit.getRawEncoding()];
           CalleeType = Callee.Type;
@@ -1972,6 +2108,43 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
           break;
       }
       expect(Cursor, TokenKind::RParen, ")");
+    }
+    // Diagnose a direct call that does not match the callee's declaration
+    // before the mismatch reaches the LLVM module verifier.
+    if (DirectCallee.isValid() && !IndirectCallee) {
+      const semir::Function &Callee =
+          Context.Module.Functions[DirectCallee.getRawEncoding()];
+      if (!Callee.IsPlaceholder && Callee.Type.isValid()) {
+        const semir::Type &Signature = Context.Module.Types.get(Callee.Type);
+        if (Signature.Kind == semir::TypeKind::Function) {
+          llvm::ArrayRef<semir::TypeId> Parameters =
+              Context.Module.Types.getTypeList(Signature.Data1,
+                                               Signature.Data2);
+          bool VarArg = (Signature.Flags & 1) != 0;
+          bool Mismatch = VarArg ? ArgumentTypes.size() < Parameters.size()
+                                 : ArgumentTypes.size() != Parameters.size();
+          bool Comparable = true;
+          for (size_t I = 0; I != Parameters.size(); ++I) {
+            if (!typesComparable(Context.Module, ArgumentTypes[I],
+                                 Parameters[I])) {
+              Comparable = false;
+              break;
+            }
+            if (!typesMatch(Context.Module, ArgumentTypes[I], Parameters[I]))
+              Mismatch = true;
+          }
+          if (Comparable && !typesComparable(Context.Module, ReturnType,
+                                             semir::TypeId(Signature.Data0)))
+            Comparable = false;
+          if (Comparable && !typesMatch(Context.Module, ReturnType,
+                                        semir::TypeId(Signature.Data0)))
+            Mismatch = true;
+          if (Mismatch)
+            Context.Host.reportError(
+                DiagnosticID::err_call_signature, DirectCalleeLocation,
+                {Context.Module.Names.get(Callee.Name).str()});
+        }
+      }
     }
     if (IndirectCallee) {
       llvm::SmallVector<semir::TypeId, 0> ParameterTypes;
