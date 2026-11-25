@@ -1,5 +1,8 @@
 ; SPDX-License-Identifier: Apache-2.0
-; Declarations-only subset of <time.h>. No wrappers and exact C names.
+; Declarations for <time.h> and the common POSIX extensions. No wrappers and
+; exact C names. Structs such as tm and timespec stay opaque pointers so the
+; declarations do not encode platform layouts.
+%size_t = type @pllvm.integer_type(@pllvm.target_pointer_width())
 ; time_t is 64-bit on Windows for both pointer widths and follows the C long
 ; width elsewhere. clock_t is a C long, which stays 32-bit on 64-bit Windows.
 meta define type @time_type() {
@@ -24,6 +27,40 @@ entry:
 
 %time_t = type @time_type()
 %clock_t = type @clock_type()
+
 declare %time_t @time(ptr)
 declare %clock_t @clock()
 declare double @difftime(%time_t, %time_t)
+declare %time_t @mktime(ptr)
+declare ptr @asctime(ptr)
+declare ptr @ctime(ptr)
+declare ptr @gmtime(ptr)
+declare ptr @localtime(ptr)
+declare %size_t @strftime(ptr, %size_t, ptr, ptr)
+
+; POSIX extensions
+declare ptr @asctime_r(ptr, ptr)
+declare ptr @ctime_r(ptr, ptr)
+declare ptr @gmtime_r(ptr, ptr)
+declare ptr @localtime_r(ptr, ptr)
+declare void @tzset()
+declare i32 @timespec_get(ptr, i32)
+declare i32 @clock_gettime(i32, ptr)
+declare i32 @clock_settime(i32, ptr)
+declare i32 @clock_getres(i32, ptr)
+declare i32 @clock_nanosleep(i32, i32, ptr, ptr)
+declare %time_t @timegm(ptr)
+declare %time_t @timelocal(ptr)
+declare ptr @strptime(ptr, ptr, ptr)
+
+; Wide formatting
+meta define type @wchar_type() {
+entry:
+  %os = call str @pllvm.target_os()
+  %win = call i1 @pllvm.str_eq(%os, "windows")
+  %bits = select i1 %win, i64 16, i64 32
+  %ty = call type @pllvm.integer_type(%bits)
+  ret type %ty
+}
+%wchar_t = type @wchar_type()
+declare %size_t @wcsftime(ptr, %size_t, ptr, ptr)

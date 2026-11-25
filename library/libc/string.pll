@@ -1,7 +1,83 @@
 ; SPDX-License-Identifier: Apache-2.0
-; Declarations-only subset of <string.h>. No wrappers and exact C names.
+; Declarations for <string.h> and the common POSIX extensions. No wrappers and
+; exact C names.
 %size_t = type @pllvm.integer_type(@pllvm.target_pointer_width())
+; wchar_t is 32-bit on POSIX and 16-bit on Windows.
+meta define type @wchar_type() {
+entry:
+  %os = call str @pllvm.target_os()
+  %win = call i1 @pllvm.str_eq(%os, "windows")
+  %bits = select i1 %win, i64 16, i64 32
+  %ty = call type @pllvm.integer_type(%bits)
+  ret type %ty
+}
+%wchar_t = type @wchar_type()
+
+; Narrow strings
+declare ptr @memcpy(ptr, ptr, %size_t)
 declare ptr @memmove(ptr, ptr, %size_t)
 declare ptr @memset(ptr, i32, %size_t)
 declare i32 @memcmp(ptr, ptr, %size_t)
 declare ptr @memchr(ptr, i32, %size_t)
+declare ptr @strcpy(ptr, ptr)
+declare ptr @strncpy(ptr, ptr, %size_t)
+declare ptr @strcat(ptr, ptr)
+declare ptr @strncat(ptr, ptr, %size_t)
+declare i32 @strcmp(ptr, ptr)
+declare i32 @strcoll(ptr, ptr)
+declare i32 @strncmp(ptr, ptr, %size_t)
+declare %size_t @strxfrm(ptr, ptr, %size_t)
+declare ptr @strchr(ptr, i32)
+declare %size_t @strcspn(ptr, ptr)
+declare ptr @strpbrk(ptr, ptr)
+declare ptr @strrchr(ptr, i32)
+declare %size_t @strspn(ptr, ptr)
+declare ptr @strstr(ptr, ptr)
+declare ptr @strtok(ptr, ptr)
+declare ptr @strerror(i32)
+declare %size_t @strlen(ptr)
+
+; POSIX and GNU extensions
+declare ptr @strdup(ptr)
+declare ptr @strndup(ptr, %size_t)
+declare i32 @strcasecmp(ptr, ptr)
+declare i32 @strncasecmp(ptr, ptr, %size_t)
+declare ptr @strtok_r(ptr, ptr, ptr)
+declare i32 @strerror_r(i32, ptr, %size_t)
+declare ptr @strsignal(i32)
+declare ptr @strsep(ptr, ptr)
+declare %size_t @strnlen(ptr, %size_t)
+declare ptr @stpcpy(ptr, ptr)
+declare ptr @stpncpy(ptr, ptr, %size_t)
+declare ptr @memccpy(ptr, ptr, i32, %size_t)
+declare ptr @mempcpy(ptr, ptr, %size_t)
+declare ptr @memmem(ptr, %size_t, ptr, %size_t)
+declare ptr @strchrnul(ptr, i32)
+declare ptr @rawmemchr(ptr, i32)
+declare void @explicit_bzero(ptr, %size_t)
+declare i32 @strverscmp(ptr, ptr)
+
+; Wide strings
+declare ptr @wcscpy(ptr, ptr)
+declare ptr @wcsncpy(ptr, ptr, %size_t)
+declare ptr @wcscat(ptr, ptr)
+declare ptr @wcsncat(ptr, ptr, %size_t)
+declare i32 @wcscmp(ptr, ptr)
+declare i32 @wcsncmp(ptr, ptr, %size_t)
+declare i32 @wcscoll(ptr, ptr)
+declare %size_t @wcsxfrm(ptr, ptr, %size_t)
+declare ptr @wcschr(ptr, %wchar_t)
+declare ptr @wcsrchr(ptr, %wchar_t)
+declare %size_t @wcscspn(ptr, ptr)
+declare %size_t @wcsspn(ptr, ptr)
+declare ptr @wcspbrk(ptr, ptr)
+declare ptr @wcsstr(ptr, ptr)
+declare ptr @wcstok(ptr, ptr, ptr)
+declare %size_t @wcslen(ptr)
+declare ptr @wmemcpy(ptr, ptr, %size_t)
+declare ptr @wmemmove(ptr, ptr, %size_t)
+declare ptr @wmemset(ptr, %wchar_t, %size_t)
+declare i32 @wmemcmp(ptr, ptr, %size_t)
+declare ptr @wmemchr(ptr, %wchar_t, %size_t)
+declare ptr @wcsdup(ptr)
+declare %size_t @wcsnlen(ptr, %size_t)

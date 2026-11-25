@@ -139,3 +139,7 @@ declare double @scalbln(double, %c_long)
 declare float @scalblnf(float, %c_long)
 declare double @nextafter(double, double)
 declare float @nextafterf(float, float)
+
+; NaN payload construction
+declare double @nan(ptr)
+declare float @nanf(ptr)

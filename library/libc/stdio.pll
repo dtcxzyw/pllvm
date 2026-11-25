@@ -1,14 +1,139 @@
 ; SPDX-License-Identifier: Apache-2.0
-; Declarations-only subset of <stdio.h>. No variadic format functions.
+; Declarations for <stdio.h> and the common POSIX extensions. No wrappers and
+; exact C names.
 %size_t = type @pllvm.integer_type(@pllvm.target_pointer_width())
+%ssize_t = type @pllvm.integer_type(@pllvm.target_pointer_width())
+; C long is 32-bit on Windows even when pointers are 64-bit.
+meta define type @c_long_type() {
+entry:
+  %os = call str @pllvm.target_os()
+  %win = call i1 @pllvm.str_eq(%os, "windows")
+  %width = call i64 @pllvm.target_pointer_width()
+  %bits = select i1 %win, i64 32, i64 %width
+  %ty = call type @pllvm.integer_type(%bits)
+  ret type %ty
+}
+%c_long = type @c_long_type()
+
+; Files
+declare i32 @remove(ptr)
+declare i32 @rename(ptr, ptr)
+declare ptr @tmpfile()
+declare ptr @tmpnam(ptr)
+declare ptr @fopen(ptr, ptr)
+declare ptr @freopen(ptr, ptr, ptr)
+declare i32 @fclose(ptr)
+declare i32 @fflush(ptr)
+declare void @setbuf(ptr, ptr)
+declare i32 @setvbuf(ptr, ptr, i32, %size_t)
+
+; Formatted output
+declare i32 @fprintf(ptr, ptr, ...)
+declare i32 @printf(ptr, ...)
+declare i32 @snprintf(ptr, %size_t, ptr, ...)
+declare i32 @sprintf(ptr, ptr, ...)
+declare i32 @vfprintf(ptr, ptr, ptr)
+declare i32 @vprintf(ptr, ptr)
+declare i32 @vsnprintf(ptr, %size_t, ptr, ptr)
+declare i32 @vsprintf(ptr, ptr, ptr)
+
+; Formatted input
+declare i32 @fscanf(ptr, ptr, ...)
+declare i32 @scanf(ptr, ...)
+declare i32 @sscanf(ptr, ptr, ...)
+declare i32 @vfscanf(ptr, ptr, ptr)
+declare i32 @vscanf(ptr, ptr)
+declare i32 @vsscanf(ptr, ptr, ptr)
+
+; Character and string I/O
+declare i32 @fgetc(ptr)
+declare ptr @fgets(ptr, i32, ptr)
+declare i32 @fputc(i32, ptr)
+declare i32 @fputs(ptr, ptr)
+declare i32 @getc(ptr)
+declare i32 @getchar()
+declare i32 @putc(i32, ptr)
+declare i32 @putchar(i32)
+declare i32 @puts(ptr)
+declare i32 @ungetc(i32, ptr)
+declare i32 @getw(ptr)
+declare i32 @putw(i32, ptr)
+
+; Block I/O
 declare %size_t @fread(ptr, %size_t, %size_t, ptr)
 declare %size_t @fwrite(ptr, %size_t, %size_t, ptr)
-declare i32 @fflush(ptr)
-declare i32 @fclose(ptr)
+
+; Positioning
+declare i32 @fgetpos(ptr, ptr)
+declare i32 @fseek(ptr, %c_long, i32)
+declare i32 @fsetpos(ptr, ptr)
+declare %c_long @ftell(ptr)
+declare void @rewind(ptr)
+
+; Errors
+declare void @clearerr(ptr)
 declare i32 @feof(ptr)
 declare i32 @ferror(ptr)
-declare i32 @fputc(i32, ptr)
-declare i32 @putchar(i32)
+declare void @perror(ptr)
+
+; POSIX extensions
+declare i32 @fileno(ptr)
+declare ptr @fdopen(i32, ptr)
+declare ptr @popen(ptr, ptr)
+declare i32 @pclose(ptr)
+declare %ssize_t @getline(ptr, ptr, ptr)
+declare %ssize_t @getdelim(ptr, ptr, i32, ptr)
+declare i32 @dprintf(i32, ptr, ...)
+declare i32 @vdprintf(i32, ptr, ptr)
+declare i32 @asprintf(ptr, ptr, ...)
+declare i32 @vasprintf(ptr, ptr, ptr)
+declare ptr @fmemopen(ptr, %size_t, ptr)
+declare ptr @open_memstream(ptr, ptr)
+declare i32 @fseeko(ptr, %ssize_t, i32)
+declare %ssize_t @ftello(ptr)
+declare void @flockfile(ptr)
+declare void @funlockfile(ptr)
+declare i32 @ftrylockfile(ptr)
+declare i32 @getc_unlocked(ptr)
+declare i32 @putc_unlocked(i32, ptr)
+declare i32 @getchar_unlocked()
+declare i32 @putchar_unlocked(i32)
+
+; Standard streams
 @stdin = external global ptr
 @stdout = external global ptr
 @stderr = external global ptr
+
+; Wide-character I/O
+meta define type @wchar_type() {
+entry:
+  %os = call str @pllvm.target_os()
+  %win = call i1 @pllvm.str_eq(%os, "windows")
+  %bits = select i1 %win, i64 16, i64 32
+  %ty = call type @pllvm.integer_type(%bits)
+  ret type %ty
+}
+%wchar_t = type @wchar_type()
+%wint_t = type @wchar_type()
+declare i32 @fwide(ptr, i32)
+declare i32 @fwprintf(ptr, ptr, ...)
+declare i32 @wprintf(ptr, ...)
+declare i32 @swprintf(ptr, %size_t, ptr, ...)
+declare i32 @vfwprintf(ptr, ptr, ptr)
+declare i32 @vwprintf(ptr, ptr)
+declare i32 @vswprintf(ptr, %size_t, ptr, ptr)
+declare i32 @fwscanf(ptr, ptr, ...)
+declare i32 @wscanf(ptr, ...)
+declare i32 @swscanf(ptr, ptr, ...)
+declare i32 @vfwscanf(ptr, ptr, ptr)
+declare i32 @vwscanf(ptr, ptr)
+declare i32 @vswscanf(ptr, ptr, ptr)
+declare %wint_t @fgetwc(ptr)
+declare ptr @fgetws(ptr, i32, ptr)
+declare %wint_t @fputwc(%wchar_t, ptr)
+declare i32 @fputws(ptr, ptr)
+declare %wint_t @getwc(ptr)
+declare %wint_t @getwchar()
+declare %wint_t @putwc(%wchar_t, ptr)
+declare %wint_t @putwchar(%wchar_t)
+declare %wint_t @ungetwc(%wint_t, ptr)

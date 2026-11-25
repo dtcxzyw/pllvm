@@ -1,5 +1,6 @@
 ; SPDX-License-Identifier: Apache-2.0
-; Declarations-only subset of <stdlib.h>. No wrappers and exact C names.
+; Declarations for <stdlib.h> and the common POSIX extensions. No wrappers and
+; exact C names.
 %size_t = type @pllvm.integer_type(@pllvm.target_pointer_width())
 ; C long is 32-bit on Windows even when pointers are 64-bit.
 meta define type @c_long_type() {
@@ -12,12 +13,86 @@ entry:
   ret type %ty
 }
 %c_long = type @c_long_type()
-declare ptr @malloc(%size_t)
+; wchar_t is 32-bit on POSIX and 16-bit on Windows.
+meta define type @wchar_type() {
+entry:
+  %os = call str @pllvm.target_os()
+  %win = call i1 @pllvm.str_eq(%os, "windows")
+  %bits = select i1 %win, i64 16, i64 32
+  %ty = call type @pllvm.integer_type(%bits)
+  ret type %ty
+}
+%wchar_t = type @wchar_type()
+
+; Numeric conversion
+declare double @atof(ptr)
+declare i32 @atoi(ptr)
+declare %c_long @atol(ptr)
+declare i64 @atoll(ptr)
+declare double @strtod(ptr, ptr)
+declare float @strtof(ptr, ptr)
+declare %c_long @strtol(ptr, ptr, i32)
+declare i64 @strtoll(ptr, ptr, i32)
+declare %c_long @strtoul(ptr, ptr, i32)
+declare i64 @strtoull(ptr, ptr, i32)
+
+; Pseudo-random numbers
+declare i32 @rand()
+declare void @srand(i32)
+declare i32 @rand_r(ptr)
+declare %c_long @random()
+declare void @srandom(i32)
+declare ptr @initstate(i32, ptr, %size_t)
+declare ptr @setstate(ptr)
+
+; Memory
+declare ptr @aligned_alloc(%size_t, %size_t)
 declare ptr @calloc(%size_t, %size_t)
-declare ptr @realloc(ptr, %size_t)
 declare void @free(ptr)
-declare void @exit(i32)
+declare ptr @malloc(%size_t)
+declare ptr @realloc(ptr, %size_t)
+declare ptr @reallocarray(ptr, %size_t, %size_t)
+declare i32 @posix_memalign(ptr, %size_t, %size_t)
+
+; Process control
 declare void @abort()
+declare i32 @atexit(ptr)
+declare i32 @at_quick_exit(ptr)
+declare void @exit(i32)
+declare void @_Exit(i32)
+declare void @quick_exit(i32)
+declare ptr @getenv(ptr)
+declare i32 @setenv(ptr, ptr, i32)
+declare i32 @unsetenv(ptr)
+declare i32 @putenv(ptr)
+declare i32 @system(ptr)
+
+; Searching and sorting
+declare ptr @bsearch(ptr, ptr, %size_t, %size_t, ptr)
+declare void @qsort(ptr, %size_t, %size_t, ptr)
+
+; Integer arithmetic
 declare i32 @abs(i32)
 declare %c_long @labs(%c_long)
 declare i64 @llabs(i64)
+declare { i32, i32 } @div(i32, i32)
+declare { %c_long, %c_long } @ldiv(%c_long, %c_long)
+declare { i64, i64 } @lldiv(i64, i64)
+
+; Multibyte and wide-character conversions
+declare i32 @mblen(ptr, %size_t)
+declare i32 @mbtowc(ptr, ptr, %size_t)
+declare i32 @wctomb(ptr, %wchar_t)
+declare %size_t @mbstowcs(ptr, ptr, %size_t)
+declare %size_t @wcstombs(ptr, ptr, %size_t)
+declare %size_t @mbrlen(ptr, %size_t, ptr)
+declare %size_t @mbrtowc(ptr, ptr, %size_t, ptr)
+declare %size_t @wcrtomb(ptr, %wchar_t, ptr)
+declare %size_t @mbsrtowcs(ptr, ptr, %size_t, ptr)
+declare %size_t @wcsrtombs(ptr, ptr, %size_t, ptr)
+declare i32 @mbsinit(ptr)
+
+; POSIX path helpers
+declare ptr @realpath(ptr, ptr)
+declare i32 @mkstemp(ptr)
+declare ptr @mkdtemp(ptr)

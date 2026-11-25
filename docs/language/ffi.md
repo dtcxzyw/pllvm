@@ -198,23 +198,30 @@ consumers. The package build installs headers under
 
 ## The bundled libc package
 
-The toolchain ships `pllvm.libc`, an opt-in subset of libc organized by C
-header or area. It keeps exact C symbol names and adds no runtime wrappers.
-The errno area additionally provides always-inline helper templates.
+The toolchain ships `pllvm.libc`, an opt-in set of declarations organized by C
+header or area. It keeps exact C symbol names, adds no wrappers, and covers the
+C library plus the common POSIX surface.
 
-- `pllvm.libc.string` provides `memmove`, `memset`, `memcmp`, and `memchr`.
-  `memcpy` is excluded because overlap is undefined, and there are no `str*`
-  functions.
-- `pllvm.libc.stdlib` provides `malloc`, `calloc`, `realloc`, `free`, `exit`,
-  `abort`, and `abs`/`labs`/`llabs`.
-- `pllvm.libc.stdio` provides `fread`, `fwrite`, `fflush`, `fclose`, `feof`,
-  `ferror`, `fputc`, `putchar`, and the standard streams.
+- `pllvm.libc.ctype` provides `<ctype.h>`: classification predicates,
+  case conversion, and the ASCII helpers.
+- `pllvm.libc.string` provides `<string.h>`, including `memcpy` and the `str*`
+  functions, the common POSIX and GNU extensions, and the wide-string calls.
+- `pllvm.libc.stdlib` provides `<stdlib.h>`: numeric conversions, random
+  numbers, allocation, process exit and environment access, searching and
+  sorting, integer arithmetic, and the multibyte and wide-character
+  conversions, plus `posix_memalign`, `setenv`, `realpath`, and the temporary
+  file helpers.
+- `pllvm.libc.stdio` provides `<stdio.h>`, including the variadic formatted
+  I/O families, the file-positioning calls, and the wide-character I/O calls,
+  plus POSIX extensions such as `getline`, `popen`, `dprintf`, and the
+  unlocked character calls.
 - `pllvm.libc.math` provides the C99 scalar math functions in single and
   double precision, covering the exponential, logarithmic, trigonometric,
   hyperbolic, error, gamma, rounding, remainder, and decomposition families.
-  The long double and `nexttoward` functions, the classification macros, and
-  the string-taking `nan` functions are not provided.
-- `pllvm.libc.time` provides `time`, `clock`, `difftime`, and related types.
+  The long double variants are not provided.
+- `pllvm.libc.time` provides `<time.h>`, including the calendar conversions,
+  narrow and wide formatting, and the POSIX clock calls. Structs such as `tm`
+  and `timespec` stay opaque pointers.
 - `pllvm.libc.errno` provides platform-selected access through
   `__errno_location` on Linux, `__error` on Darwin, and `_errno` on Windows.
   The `errno_ptr`, `errno_get`, and `errno_set` helpers are `linkonce_odr`
@@ -229,23 +236,15 @@ The errno area additionally provides always-inline helper templates.
   call void @errno_set(i32 22)
   %value = call i32 @errno_get()
   ```
-- `pllvm.libc.posix` provides descriptor I/O (`read`, `write`, `pread`,
-  `pwrite`, `readv`, `writev`, `preadv`, `pwritev`, `close`, `lseek`, `dup`,
-  `dup2`, `dup3`, `pipe`, `pipe2`, `ftruncate`, `fsync`, `fdatasync`, `sync`,
-  `syncfs`, `isatty`, `fchdir`, and `lockf`), process calls (`fork`, `_exit`,
-  `wait`, `waitpid`, PID/group/UID/GID accessors, `getgroups`, `setgroups`,
-  and `nice`), system information (`sysconf`, `getpagesize`, `gethostname`,
-  `sethostname`, `getcwd`, and `ttyname_r`), and time calls (`nanosleep`,
-  `sleep`, `usleep`, `alarm`, and `pause`). Path-taking calls and variadic
-  forms are omitted; declare them locally when needed.
+- `pllvm.libc.posix` provides the POSIX process, descriptor, file, memory,
+  and signal surface from `<unistd.h>`, `<fcntl.h>`, `<sys/stat.h>`,
+  `<sys/mman.h>`, `<sys/wait.h>`, and `<signal.h>`. Structs stay opaque
+  pointers.
 
 The math module declares the single- and double-precision C functions; link
-`-lm` on platforms where libm is a separate library. "Safe" means no NUL-terminated
-string scanning, no unbounded reads or writes,
-no variadic format strings, and no hidden type assumptions. It does not mean
-memory-safe against invalid pointers; callers still handle null checks, buffer
-sizes, file descriptors, errno, and return values. Excluded APIs are absent; a
-user who needs one writes a `declare` outside the package.
+`-lm` on platforms where libm is a separate library. The declarations describe
+the platform C ABI; they add no bounds checks or wrappers, so callers own the
+usual C contracts for pointers, lengths, formats, and file descriptors.
 
 The package is versioned with the compiler. Platform-specific declarations are
 selected with `#[cfg]`, and pointer-sized types are computed from

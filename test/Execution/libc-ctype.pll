@@ -1,0 +1,30 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+import pllvm.libc.ctype
+
+define i32 @main() {
+entry:
+  %a = call i32 @isalpha(i32 65)
+  %d = call i32 @isdigit(i32 48)
+  %nd = call i32 @isdigit(i32 65)
+  %u = call i32 @toupper(i32 97)
+  %l = call i32 @tolower(i32 65)
+  %s = call i32 @isspace(i32 32)
+  %x = call i32 @isxdigit(i32 70)
+  %c0 = icmp ne i32 %a, 0
+  %c1 = icmp ne i32 %d, 0
+  %c2 = icmp eq i32 %nd, 0
+  %c3 = icmp eq i32 %u, 65
+  %c4 = icmp eq i32 %l, 97
+  %c5 = icmp ne i32 %s, 0
+  %c6 = icmp ne i32 %x, 0
+  %b0 = and i1 %c0, %c1
+  %b1 = and i1 %b0, %c2
+  %b2 = and i1 %b1, %c3
+  %b3 = and i1 %b2, %c4
+  %b4 = and i1 %b3, %c5
+  %b5 = and i1 %b4, %c6
+  %r = select i1 %b5, i32 0, i32 1
+  ret i32 %r
+}

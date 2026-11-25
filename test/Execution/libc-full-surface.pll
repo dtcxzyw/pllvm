@@ -1,0 +1,42 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t | %FileCheck %s
+; CHECK: sum=42 hello
+
+import pllvm.libc.string
+import pllvm.libc.stdlib
+import pllvm.libc.stdio
+import pllvm.libc.posix
+
+@num = constant [3 x i8] c"42\00"
+@hello = constant [6 x i8] c"hello\00"
+@text = global [16 x i8] zeroinitializer
+@fmt = constant [12 x i8] c"sum=%d %s\0A\00"
+@devnull = constant [10 x i8] c"/dev/null\00"
+@buf = global [1 x i8] zeroinitializer
+
+define i32 @main() {
+entry:
+  %n = call i32 @atoi(ptr @num)
+  %len = call i64 @strlen(ptr @hello)
+  %copied = call ptr @strcpy(ptr @text, ptr @hello)
+  %same = call i32 @strcmp(ptr @text, ptr @hello)
+  %w = call i32 @printf(ptr @fmt, i32 %n, ptr %copied)
+  %fd = call i32 @open(ptr @devnull, i32 0)
+  %r = call i64 @read(i32 %fd, ptr @buf, i64 1)
+  %c = call i32 @close(i32 %fd)
+  %ok0 = icmp eq i32 %n, 42
+  %ok1 = icmp eq i64 %len, 5
+  %ok2 = icmp eq i32 %same, 0
+  %ok3 = icmp sgt i32 %w, 0
+  %ok4 = icmp sge i32 %fd, 0
+  %ok5 = icmp eq i64 %r, 0
+  %ok6 = icmp eq i32 %c, 0
+  %a = and i1 %ok0, %ok1
+  %b = and i1 %a, %ok2
+  %d = and i1 %b, %ok3
+  %e = and i1 %d, %ok4
+  %f = and i1 %e, %ok5
+  %g = and i1 %f, %ok6
+  %ret = select i1 %g, i32 0, i32 1
+  ret i32 %ret
+}

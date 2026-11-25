@@ -16,7 +16,7 @@ add_custom_command(
   VERBATIM)
 add_custom_target(pllvmOptionsInc DEPENDS "${PLLVM_OPTIONS_INC}")
 
-set(PLLVM_LIBC_AREAS string stdlib stdio math time errno posix)
+set(PLLVM_LIBC_AREAS ctype string stdlib stdio math time errno posix)
 set(PLLVM_LIBC_SOURCE_FILES "")
 set(PLLVM_LIBC_SYMBOLS "")
 foreach(AREA IN LISTS PLLVM_LIBC_AREAS)
