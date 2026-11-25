@@ -1177,6 +1177,7 @@ struct Sema::Impl : codegen::CImportHooks,
   };
   llvm::SmallVector<InsertionPoint, 8> InsertionPoints;
   semir::BlockId ActiveSplitContinuation;
+  uint32_t CurrentInsertionPoint = ~0u;
   bool RanProcMacro = false;
   TokenIndex LastProcMacroLocation;
 
@@ -9128,13 +9129,13 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     return static_cast<uint32_t>(Args[Index].ID);
   };
   if (Callee == "@pllvm.current_insertion_point") {
-    if (ActiveProcInsertionPoint == ~0u) {
+    if (CurrentInsertionPoint == ~0u) {
       error(DiagnosticID::err_builder, Location,
-            {"current_insertion_point is only available in a function body"});
+            {"current_insertion_point is not set"});
       return Result;
     }
     Result.ValueKind = ProcValue::Kind::InsertionPoint;
-    Result.ID = ActiveProcInsertionPoint;
+    Result.ID = CurrentInsertionPoint;
     return Result;
   }
   if (Callee == "@pllvm.insertion_point_at_end") {
@@ -9178,13 +9179,23 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
           {"insertion_point_before requires an instruction in a block"});
     return Result;
   }
-  if (Callee == "@pllvm.split_block") {
+  if (Callee == "@pllvm.set_insertion_point") {
     if (!Require(1) || Args[0].ValueKind != ProcValue::Kind::InsertionPoint) {
       error(DiagnosticID::err_builder, Location,
-            {"split_block expects an insertion point"});
+            {"set_insertion_point expects an insertion point"});
       return Result;
     }
-    InsertionPoint &Point = InsertionPoints[static_cast<size_t>(Args[0].ID)];
+    CurrentInsertionPoint = static_cast<uint32_t>(Args[0].ID);
+    return Result;
+  }
+  if (Callee == "@pllvm.split_block") {
+    if (CurrentInsertionPoint == ~0u) {
+      error(DiagnosticID::err_builder, Location,
+            {"split_block requires a current insertion point"});
+      return Result;
+    }
+    InsertionPoint &Point =
+        InsertionPoints[static_cast<size_t>(CurrentInsertionPoint)];
     semir::FunctionId Parent = Module.Blocks.get(Point.Block).Parent;
     std::string Name = "macro.split." + std::to_string(Module.Blocks.size());
     semir::BlockId Continuation =
@@ -9196,7 +9207,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     auto &Moved = Module.Blocks.get(Continuation);
     Moved.Insts.append(Original.Insts.begin() + Index, Original.Insts.end());
     Original.Insts.resize(Index);
-    if (static_cast<uint32_t>(Args[0].ID) == ActiveProcInsertionPoint)
+    if (CurrentInsertionPoint == ActiveProcInsertionPoint)
       ActiveSplitContinuation = Continuation;
     Result.ValueKind = ProcValue::Kind::Block;
     Result.ID = Continuation.getRawEncoding();
@@ -9306,16 +9317,87 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     }
     return {};
   };
-  auto StringArg = [&](size_t Index) -> llvm::StringRef {
-    return Index < Args.size() ? llvm::StringRef(Args[Index].Text)
-                               : llvm::StringRef();
-  };
   auto TrailingFlags = [&](size_t Index) -> uint16_t {
     if (Args.size() <= Index ||
         Args[Index].ValueKind != ProcValue::Kind::Integer)
       return 0;
     return static_cast<uint16_t>(procInt(Args[Index]));
   };
+
+  bool InstructionIntrinsic = llvm::StringSwitch<bool>(Callee)
+                                  .Cases({"@pllvm.add",
+                                          "@pllvm.sub",
+                                          "@pllvm.mul",
+                                          "@pllvm.udiv",
+                                          "@pllvm.sdiv",
+                                          "@pllvm.urem",
+                                          "@pllvm.srem",
+                                          "@pllvm.shl",
+                                          "@pllvm.lshr",
+                                          "@pllvm.ashr",
+                                          "@pllvm.and",
+                                          "@pllvm.or",
+                                          "@pllvm.xor",
+                                          "@pllvm.fadd",
+                                          "@pllvm.fsub",
+                                          "@pllvm.fmul",
+                                          "@pllvm.fdiv",
+                                          "@pllvm.frem",
+                                          "@pllvm.fneg",
+                                          "@pllvm.icmp",
+                                          "@pllvm.fcmp",
+                                          "@pllvm.select",
+                                          "@pllvm.phi",
+                                          "@pllvm.ret",
+                                          "@pllvm.br",
+                                          "@pllvm.cond_br",
+                                          "@pllvm.switch",
+                                          "@pllvm.indirectbr",
+                                          "@pllvm.unreachable",
+                                          "@pllvm.alloca",
+                                          "@pllvm.load",
+                                          "@pllvm.store",
+                                          "@pllvm.getelementptr",
+                                          "@pllvm.gep",
+                                          "@pllvm.zext",
+                                          "@pllvm.sext",
+                                          "@pllvm.trunc",
+                                          "@pllvm.bitcast",
+                                          "@pllvm.fptrunc",
+                                          "@pllvm.fpext",
+                                          "@pllvm.ptrtoint",
+                                          "@pllvm.ptrtoaddr",
+                                          "@pllvm.inttoptr",
+                                          "@pllvm.addrspacecast",
+                                          "@pllvm.fptosi",
+                                          "@pllvm.fptoui",
+                                          "@pllvm.sitofp",
+                                          "@pllvm.uitofp",
+                                          "@pllvm.call",
+                                          "@pllvm.invoke",
+                                          "@pllvm.callbr",
+                                          "@pllvm.freeze",
+                                          "@pllvm.extractvalue",
+                                          "@pllvm.insertvalue",
+                                          "@pllvm.extractelement",
+                                          "@pllvm.insertelement",
+                                          "@pllvm.shufflevector",
+                                          "@pllvm.va_arg",
+                                          "@pllvm.resume",
+                                          "@pllvm.instruction"},
+                                         true)
+                                  .Default(false);
+  if (InstructionIntrinsic) {
+    if (CurrentInsertionPoint == ~0u) {
+      error(DiagnosticID::err_builder, Location,
+            {"no insertion point; call set_insertion_point first"});
+      return Result;
+    }
+    ProcValue Position;
+    Position.ValueKind = ProcValue::Kind::InsertionPoint;
+    Position.ID = CurrentInsertionPoint;
+    Args.insert(Args.begin(), Position);
+  }
 
   // Integer and floating-point binary operations share the
   // (block, lhs, rhs, [flags], [name]) calling convention.
@@ -9837,6 +9919,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     return emitProcInstruction(InsertPointArg(0), semir::Opcode::Resume,
                                Module.VoidType, {ValueArg(1)}, Location);
   }
+  if (InstructionIntrinsic)
+    Args.erase(Args.begin());
 
   auto InstructionValue = [&](semir::InstId Instance) -> ProcValue {
     for (size_t I = 0; I != Module.Values.size(); ++I) {
@@ -10259,17 +10343,16 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     return Result;
   }
   if (Callee == "@pllvm.instruction") {
-    if (!Require(4) || !IsInsertPointArg(1) ||
+    if (!Require(4) || !IsInsertPointArg(0) ||
         Args[3].ValueKind != ProcValue::Kind::Type) {
       error(DiagnosticID::err_builder, Location,
-            {"instruction expects an opcode, insertion point, operands, and "
-             "result type"});
+            {"instruction expects an opcode, operands, and result type"});
       return Result;
     }
-    semir::Opcode Opcode = parseOpcode(Args[0].Text);
-    if (Opcode == semir::Opcode::Unreachable && Args[0].Text != "unreachable") {
+    semir::Opcode Opcode = parseOpcode(Args[1].Text);
+    if (Opcode == semir::Opcode::Unreachable && Args[1].Text != "unreachable") {
       error(DiagnosticID::err_builder, Location,
-            {"unknown opcode '" + Args[0].Text + "'"});
+            {"unknown opcode '" + Args[1].Text + "'"});
       return Result;
     }
     llvm::SmallVector<semir::ValueId, 4> Operands;
@@ -10292,12 +10375,11 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
         Args.size() > 9 ? static_cast<uint32_t>(procInt(Args[9])) : 0;
     uint32_t Extra2 =
         Args.size() > 10 ? static_cast<uint32_t>(procInt(Args[10])) : 0;
-    llvm::StringRef Name = Args.size() > 11 ? StringArg(11) : llvm::StringRef();
     uint16_t FastMath =
-        Args.size() > 12 ? static_cast<uint16_t>(procInt(Args[12])) : 0;
+        Args.size() > 11 ? static_cast<uint16_t>(procInt(Args[11])) : 0;
     ProcValue Emitted = emitProcInstruction(
-        InsertPointArg(1), Opcode, TypeArg(3), Operands, Location, Flags,
-        Alignment, Predicate, Extra0, Extra1, Extra2, 0, 0, FastMath, Name);
+        InsertPointArg(0), Opcode, TypeArg(3), Operands, Location, Flags,
+        Alignment, Predicate, Extra0, Extra1, Extra2, 0, 0, FastMath);
     if (Emitted.ValueKind == ProcValue::Kind::Value && !Indices.empty()) {
       semir::Value &Value =
           Module.Values.get(semir::ValueId(static_cast<uint32_t>(Emitted.ID)));
@@ -10548,12 +10630,15 @@ void Sema::Impl::executeProcMacroWithArguments(
   } else {
     ActiveProcInsertionPoint = ~0u;
   }
+  uint32_t SavedCurrentInsertionPoint = CurrentInsertionPoint;
+  CurrentInsertionPoint = ActiveProcInsertionPoint;
   ActiveProcInvocation = Location;
   CompileTimeRuntime Runtime(*this, true);
   meta::Engine Engine(Runtime, Diagnostics);
   auto Result = Engine.execute(Function, Arguments);
   ActiveProcBlock = SavedBlock;
   ActiveProcInsertionPoint = SavedInsertionPoint;
+  CurrentInsertionPoint = SavedCurrentInsertionPoint;
   ActiveProcInvocation = SavedInvocation;
   if (!Result) {
     error(DiagnosticID::err_macro_invalid, Location,

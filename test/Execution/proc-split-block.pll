@@ -15,13 +15,12 @@
 
 proc_macro define void @gen_if(value $cond) {
 entry:
-  $ip = call ptr @pllvm.current_insertion_point()
-  $cont = call block @pllvm.split_block($ip)
+  $cont = call block @pllvm.split_block()
   $f = call function @pllvm.current_function()
   $then = call block @pllvm.block($f, "macro.then")
-  $then_ip = call ptr @pllvm.insertion_point_at_end($then)
-  call void @pllvm.cond_br($ip, $cond, $then, $cont)
-  call void @pllvm.br($then_ip, $cont)
+  call void @pllvm.cond_br($cond, $then, $cont)
+  call void @pllvm.set_insertion_point(@pllvm.insertion_point_at_end($then))
+  call void @pllvm.br($cont)
   ret void
 }
 

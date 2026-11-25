@@ -26,7 +26,7 @@ TEST(MetaPackage, ExportsHelpersAndCachesInterface) {
   llvm::StringRef Source = meta::getMetaPackageSource();
   EXPECT_FALSE(Source.empty());
   EXPECT_TRUE(Source.contains("meta define i64 @max_hfa_members"));
-  EXPECT_TRUE(Source.contains("proc_macro define void @gen_add"));
+  EXPECT_TRUE(Source.contains("proc_macro define void @require_size"));
 
   std::string Text =
       meta::generateMetaInterface("24.0.0", "x86_64-linux", "fast");

@@ -13,10 +13,10 @@ entry:
   $ft = call type @pllvm.function_type(i32, [], i1 0)
   $f = call function @pllvm.function($m, @foo, $ft)
   $bb = call block @pllvm.block($f, "entry")
-  $ip = call ptr @pllvm.insertion_point_at_end($bb)
+  call void @pllvm.set_insertion_point(@pllvm.insertion_point_at_end($bb))
   $attr = call attribute @pllvm.attribute_string("foo", "bar")
   call void @pllvm.add_return_attr($f, $attr)
-  call void @pllvm.ret($ip, i32 0)
+  call void @pllvm.ret(i32 0)
   ret void
 }
 
