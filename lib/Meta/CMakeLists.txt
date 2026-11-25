@@ -3,10 +3,11 @@ set(PLLVM_META_SOURCE_INC "${CMAKE_CURRENT_BINARY_DIR}/PlvmMetaSource.inc")
 add_custom_command(
   OUTPUT "${PLLVM_META_SOURCE_INC}"
   COMMAND "${CMAKE_COMMAND}"
-          -DINPUT=${PLLVM_META_SOURCE}
+          -DSYMBOLS=PlvmMetaSourceData
+          -DFILES=${PLLVM_META_SOURCE}
           -DOUTPUT=${PLLVM_META_SOURCE_INC}
-          -P "${PROJECT_SOURCE_DIR}/cmake/EmbedSource.cmake"
-  DEPENDS "${PLLVM_META_SOURCE}" "${PROJECT_SOURCE_DIR}/cmake/EmbedSource.cmake"
+          -P "${PROJECT_SOURCE_DIR}/cmake/EmbedSources.cmake"
+  DEPENDS "${PLLVM_META_SOURCE}" "${PROJECT_SOURCE_DIR}/cmake/EmbedSources.cmake"
   COMMENT "Embedding pllvm.meta source"
   VERBATIM)
 add_custom_target(pllvmMetaSource DEPENDS "${PLLVM_META_SOURCE_INC}")

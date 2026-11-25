@@ -1,0 +1,9 @@
+; SPDX-License-Identifier: Apache-2.0
+; Declarations-only errno access. errno is a macro in C, so the underlying
+; accessor is declared instead of assuming a public data symbol.
+#[cfg(target_os = "linux")]
+declare ptr @__errno_location()
+#[cfg(target_os = "darwin")]
+declare ptr @__error()
+#[cfg(target_os = "windows")]
+declare ptr @_errno()

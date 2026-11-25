@@ -1,0 +1,25 @@
+; SPDX-License-Identifier: Apache-2.0
+; Declarations-only subset of <time.h>. No wrappers and exact C names.
+; time_t is 64-bit on Windows for both pointer widths and follows the C long
+; width elsewhere. clock_t is a C long, which stays 32-bit on 64-bit Windows.
+#[cfg(target_os = "windows")]
+%time_t = type i64
+#[cfg(!(target_os = "windows") && target_pointer_width = "64")]
+%time_t = type i64
+#[cfg(!(target_os = "windows") && target_pointer_width = "32")]
+%time_t = type i32
+#[cfg(target_os = "windows")]
+%clock_t = type i32
+#[cfg(!(target_os = "windows") && target_pointer_width = "64")]
+%clock_t = type i64
+#[cfg(!(target_os = "windows") && target_pointer_width = "32")]
+%clock_t = type i32
+#[cfg(target_pointer_width = "64")]
+declare %time_t @time(ptr)
+#[cfg(target_pointer_width = "32")]
+declare %time_t @time(ptr)
+declare %clock_t @clock()
+#[cfg(target_pointer_width = "64")]
+declare double @difftime(%time_t, %time_t)
+#[cfg(target_pointer_width = "32")]
+declare double @difftime(%time_t, %time_t)

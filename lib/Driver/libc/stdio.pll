@@ -1,0 +1,19 @@
+; SPDX-License-Identifier: Apache-2.0
+; Declarations-only subset of <stdio.h>. No variadic format functions.
+#[cfg(target_pointer_width = "64")]
+declare i64 @fread(ptr, i64, i64, ptr)
+#[cfg(target_pointer_width = "32")]
+declare i32 @fread(ptr, i32, i32, ptr)
+#[cfg(target_pointer_width = "64")]
+declare i64 @fwrite(ptr, i64, i64, ptr)
+#[cfg(target_pointer_width = "32")]
+declare i32 @fwrite(ptr, i32, i32, ptr)
+declare i32 @fflush(ptr)
+declare i32 @fclose(ptr)
+declare i32 @feof(ptr)
+declare i32 @ferror(ptr)
+declare i32 @fputc(i32, ptr)
+declare i32 @putchar(i32)
+@stdin = external global ptr
+@stdout = external global ptr
+@stderr = external global ptr

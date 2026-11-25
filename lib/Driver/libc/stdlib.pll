@@ -1,0 +1,26 @@
+; SPDX-License-Identifier: Apache-2.0
+; Declarations-only subset of <stdlib.h>. No wrappers and exact C names.
+#[cfg(target_pointer_width = "64")]
+declare ptr @malloc(i64)
+#[cfg(target_pointer_width = "32")]
+declare ptr @malloc(i32)
+#[cfg(target_pointer_width = "64")]
+declare ptr @calloc(i64, i64)
+#[cfg(target_pointer_width = "32")]
+declare ptr @calloc(i32, i32)
+#[cfg(target_pointer_width = "64")]
+declare ptr @realloc(ptr, i64)
+#[cfg(target_pointer_width = "32")]
+declare ptr @realloc(ptr, i32)
+declare void @free(ptr)
+declare void @exit(i32)
+declare void @abort()
+declare i32 @abs(i32)
+; C long is 32-bit on Windows even when pointers are 64-bit.
+#[cfg(target_os = "windows")]
+declare i32 @labs(i32)
+#[cfg(!(target_os = "windows") && target_pointer_width = "64")]
+declare i64 @labs(i64)
+#[cfg(!(target_os = "windows") && target_pointer_width = "32")]
+declare i32 @labs(i32)
+declare i64 @llabs(i64)

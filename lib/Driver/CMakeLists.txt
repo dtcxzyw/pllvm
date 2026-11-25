@@ -16,13 +16,41 @@ add_custom_command(
   VERBATIM)
 add_custom_target(pllvmOptionsInc DEPENDS "${PLLVM_OPTIONS_INC}")
 
+set(PLLVM_LIBC_AREAS string stdlib stdio math time errno posix)
+set(PLLVM_LIBC_SOURCE_FILES "")
+set(PLLVM_LIBC_SYMBOLS "")
+foreach(AREA IN LISTS PLLVM_LIBC_AREAS)
+  list(APPEND PLLVM_LIBC_SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/libc/${AREA}.pll")
+  string(SUBSTRING "${AREA}" 0 1 FIRST)
+  string(TOUPPER "${FIRST}" FIRST)
+  string(SUBSTRING "${AREA}" 1 -1 REST)
+  list(APPEND PLLVM_LIBC_SYMBOLS "Libc${FIRST}${REST}SourceData")
+endforeach()
+string(REPLACE ";" "|" PLLVM_LIBC_SYMBOL_LIST "${PLLVM_LIBC_SYMBOLS}")
+string(REPLACE ";" "|" PLLVM_LIBC_FILE_LIST "${PLLVM_LIBC_SOURCE_FILES}")
+
+set(PLLVM_LIBC_SOURCES_INC
+    "${CMAKE_CURRENT_BINARY_DIR}/LibcPackageSources.inc")
+add_custom_command(
+  OUTPUT "${PLLVM_LIBC_SOURCES_INC}"
+  COMMAND "${CMAKE_COMMAND}"
+          "-DSYMBOLS=${PLLVM_LIBC_SYMBOL_LIST}"
+          "-DFILES=${PLLVM_LIBC_FILE_LIST}"
+          "-DOUTPUT=${PLLVM_LIBC_SOURCES_INC}"
+          -P "${PROJECT_SOURCE_DIR}/cmake/EmbedSources.cmake"
+  DEPENDS ${PLLVM_LIBC_SOURCE_FILES}
+          "${PROJECT_SOURCE_DIR}/cmake/EmbedSources.cmake"
+  COMMENT "Embedding bundled libc modules"
+  VERBATIM)
+add_custom_target(pllvmLibcSources DEPENDS "${PLLVM_LIBC_SOURCES_INC}")
+
 add_library(pllvmDriver STATIC
   Driver.cpp
   LibcPackage.cpp
   Options.cpp)
 target_include_directories(pllvmDriver PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_include_directories(pllvmDriver PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-add_dependencies(pllvmDriver pllvmOptionsInc)
+add_dependencies(pllvmDriver pllvmOptionsInc pllvmLibcSources)
 target_link_libraries(pllvmDriver PUBLIC
   pllvmCodeGen
   pllvmMeta
