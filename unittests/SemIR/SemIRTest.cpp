@@ -13,6 +13,10 @@ TEST(SemIR, StableIdsAndStores) {
   TypeId Ptr = Original.Types.addPointer(0);
   EXPECT_EQ(I32.getRawEncoding(), 0u);
   EXPECT_EQ(Ptr.getRawEncoding(), 1u);
+  // Scalar types are interned.
+  EXPECT_EQ(Original.Types.addInteger(32), I32);
+  EXPECT_EQ(Original.Types.addPointer(0), Ptr);
+  EXPECT_EQ(Original.Types.size(), 2u);
   EXPECT_EQ(Original.Types.get(I32).Kind, TypeKind::Integer);
   EXPECT_EQ(Original.Types.get(I32).Data0, 32u);
   EXPECT_EQ(Original.Types.get(Ptr).Kind, TypeKind::Pointer);

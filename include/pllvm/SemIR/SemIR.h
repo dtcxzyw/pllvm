@@ -661,9 +661,12 @@ public:
   }
 
 private:
+  TypeId internScalar(TypeKind Kind, uint32_t Data0, uint32_t Data1);
+
   llvm::SmallVector<Type, 0> Types;
   llvm::SmallVector<TypeId, 0> TypeList;
   llvm::SmallVector<uint32_t, 0> TargetExtIntegers;
+  llvm::DenseMap<uint64_t, TypeId> ScalarTypes;
 };
 
 class ConstantStore {

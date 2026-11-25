@@ -39,9 +39,9 @@ The frontend has no AST. It follows the data-oriented Carbon model:
   `pllvmParse`; Sema supplies name resolution and SemIR construction through
   `InstructionParserHost`.
 - Checking produces `SemIR`: dense instruction arrays, 32-bit typed IDs,
-  fixed-size instruction headers, and side tables for variable operands,
-  attributes, and metadata. SemIR carries parse-tree backreferences for
-  diagnostics.
+  interned scalar types, fixed-size instruction headers, and side tables for
+  variable operands, attributes, and metadata. SemIR carries parse-tree
+  backreferences for diagnostics.
 - Lowering consumes SemIR and constructs LLVM IR. It does not walk the parse
   tree.
 

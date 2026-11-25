@@ -41,32 +41,45 @@ TypeId TypeStore::addX86AMX() {
   return add(Type);
 }
 
-TypeId TypeStore::addInteger(unsigned Bits) {
+TypeId TypeStore::internScalar(TypeKind Kind, uint32_t Data0, uint32_t Data1) {
+  // Scalars are immutable and extremely common, so keep one record per
+  // distinct kind, width, and address space.  Leave values that do not fit
+  // the packed key uninterned rather than risk a collision.
+  if (Data0 >= (1u << 24) || Data1 >= (1u << 24)) {
+    Type Type;
+    Type.Kind = Kind;
+    Type.Data0 = Data0;
+    Type.Data1 = Data1;
+    return add(Type);
+  }
+  uint64_t Key = (static_cast<uint64_t>(Kind) << 56) |
+                 (static_cast<uint64_t>(Data1) << 24) | Data0;
+  auto It = ScalarTypes.find(Key);
+  if (It != ScalarTypes.end())
+    return It->second;
   Type Type;
-  Type.Kind = TypeKind::Integer;
-  Type.Data0 = Bits;
-  return add(Type);
+  Type.Kind = Kind;
+  Type.Data0 = Data0;
+  Type.Data1 = Data1;
+  TypeId Id = add(Type);
+  ScalarTypes[Key] = Id;
+  return Id;
+}
+
+TypeId TypeStore::addInteger(unsigned Bits) {
+  return internScalar(TypeKind::Integer, Bits, 0);
 }
 
 TypeId TypeStore::addByte(unsigned Bits) {
-  Type Type;
-  Type.Kind = TypeKind::Byte;
-  Type.Data0 = Bits;
-  return add(Type);
+  return internScalar(TypeKind::Byte, Bits, 0);
 }
 
 TypeId TypeStore::addFloat(FloatKind Kind) {
-  Type Type;
-  Type.Kind = TypeKind::Float;
-  Type.Data0 = static_cast<uint32_t>(Kind);
-  return add(Type);
+  return internScalar(TypeKind::Float, static_cast<uint32_t>(Kind), 0);
 }
 
 TypeId TypeStore::addPointer(unsigned AddressSpace) {
-  Type Type;
-  Type.Kind = TypeKind::Pointer;
-  Type.Data1 = AddressSpace;
-  return add(Type);
+  return internScalar(TypeKind::Pointer, 0, AddressSpace);
 }
 
 TypeId TypeStore::addArray(TypeId Element, uint64_t Count) {
