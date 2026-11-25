@@ -1,0 +1,21 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; getelementptr indices must be integers (or vectors of integers).
+; CHECK: error: invalid getelementptr: index must have an integer type, but got 'double'
+; CHECK: error: invalid getelementptr: index must have an integer type, but got 'float'
+; CHECK: error: invalid getelementptr: index must have an integer type, but got 'ptr'
+
+@data = global i8 0
+@bad = global ptr getelementptr (i8, ptr @data, double 2.75)
+
+define ptr @f(ptr %p, float %x) {
+entry:
+  %r = getelementptr i8, ptr %p, float %x
+  ret ptr %r
+}
+
+define ptr @g(ptr %p) {
+entry:
+  %r = getelementptr i8, ptr %p, ptr null
+  ret ptr %r
+}

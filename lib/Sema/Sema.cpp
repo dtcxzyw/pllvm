@@ -543,6 +543,17 @@ static bool isValidAlignment(uint64_t Value) {
   return Value != 0 && llvm::isPowerOf2_64(Value);
 }
 
+/// A getelementptr index is an integer or a vector of integers.
+static bool isIntegerIndexType(const semir::Module &Module,
+                               semir::TypeId Type) {
+  const semir::Type &Record = Module.Types.get(Type);
+  if (Record.Kind == semir::TypeKind::Integer)
+    return true;
+  return Record.Kind == semir::TypeKind::Vector &&
+         Module.Types.get(semir::TypeId(Record.Data0)).Kind ==
+             semir::TypeKind::Integer;
+}
+
 struct Sema::Impl : codegen::CImportHooks,
                     meta::InterpreterHost,
                     InstructionParserHost,
@@ -753,6 +764,18 @@ struct Sema::Impl : codegen::CImportHooks,
     if (Emission.Alignment != 0 && !isValidAlignment(Emission.Alignment))
       error(DiagnosticID::err_invalid_attribute, Location,
             {"alignment must be a non-zero power of two"});
+    if (Emission.Kind == semir::Opcode::GetElementPtr) {
+      for (size_t I = 1; I < Emission.Operands.size(); ++I) {
+        semir::ValueId Operand = Emission.Operands[I];
+        if (!Operand.isValid())
+          continue;
+        semir::TypeId OperandType = Module.Values.get(Operand).Type;
+        if (!isIntegerIndexType(Module, OperandType))
+          error(DiagnosticID::err_invalid_gep, Location,
+                {"index must have an integer type, but got '" +
+                 typeSpelling(OperandType) + "'"});
+      }
+    }
     uint32_t FirstChild = static_cast<uint32_t>(Tree.size());
     TokenIndex End = Location;
     std::pair<TokenIndex, TokenIndex> TypeRange = Emission.TypeRange;
@@ -13454,6 +13477,17 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
           LastType.isValid() ? LastType : Module.VoidType;
       Operands.push_back(lowerConstant(Child, OperandType, Depth + 1));
       LastType = semir::TypeId();
+    }
+    if (Opcode == semir::Opcode::GetElementPtr) {
+      for (size_t I = 1; I < Operands.size(); ++I) {
+        semir::TypeId OperandType = Module.Constants.get(Operands[I]).Type;
+        if (!isIntegerIndexType(Module, OperandType)) {
+          error(DiagnosticID::err_invalid_gep, Start,
+                {"index must have an integer type, but got '" +
+                 typeSpelling(OperandType) + "'"});
+          return Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
+        }
+      }
     }
     if (OpcodeName == "splat") {
       if (Operands.size() != 1)
