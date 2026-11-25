@@ -58,6 +58,11 @@ public:
     while (!isAtEnd() && Current < Target)
       advance();
   }
+  void setIndex(TokenIndex Target) {
+    uint32_t Limit = static_cast<uint32_t>(Tokens->size() - 1);
+    Current = TokenIndex(
+        Target.getRawEncoding() > Limit ? Limit : Target.getRawEncoding());
+  }
   void advancePast(TokenIndex Target) {
     advanceTo(Target);
     if (Current == Target)
@@ -328,10 +333,25 @@ bool ParserImpl::isTypeKeywordToken(TokenIndex Index) const {
 void ParserImpl::parseFunctionHeaderNodes(TokenIndex Start,
                                           TokenIndex NameIndex,
                                           TokenIndex HeaderEnd) {
+  // Return attributes may carry a type argument before the result type, as in
+  // `define range(i32 0, 10) i32 @f()`.  Only a type keyword at the top level
+  // starts the result type; type keywords inside attribute arguments belong to
+  // the attribute.
   TokenCursor Header(Tokens, TokenIndex(Start.getRawEncoding() + 1));
-  while (!Header.isAtEnd() && Header.getIndex() < NameIndex &&
-         !isTypeKeywordToken(Header.getIndex()))
+  unsigned HeaderDepth = 0;
+  while (!Header.isAtEnd() && Header.getIndex() < NameIndex) {
+    TokenKind Kind = Header.peek().Kind;
+    if (HeaderDepth == 0 && isTypeKeywordToken(Header.getIndex()))
+      break;
+    if (Kind == TokenKind::LParen || Kind == TokenKind::LBracket ||
+        Kind == TokenKind::LBrace || Kind == TokenKind::Less)
+      ++HeaderDepth;
+    else if ((Kind == TokenKind::RParen || Kind == TokenKind::RBracket ||
+              Kind == TokenKind::RBrace || Kind == TokenKind::Greater) &&
+             HeaderDepth != 0)
+      --HeaderDepth;
     Header.advance();
+  }
   TokenIndex ReturnTypeStart = Header.getIndex();
   if (ReturnTypeStart < NameIndex) {
     Cursor.advanceTo(ReturnTypeStart);
@@ -350,10 +370,24 @@ void ParserImpl::parseFunctionHeaderNodes(TokenIndex Start,
   uint32_t ParamFirst = static_cast<uint32_t>(Tree.size());
   while (!Cursor.isAtEnd() && !Cursor.at(TokenKind::RParen)) {
     TokenIndex ParameterRangeStart = Cursor.getIndex();
+    // The parameter type is the first type token at the top level.  Type
+    // keywords inside attribute arguments, such as `range(i32 0, 10)`, do not
+    // start the parameter type.
+    unsigned ParameterDepth = 0;
     while (!Cursor.isAtEnd() && !Cursor.at(TokenKind::RParen) &&
-           !Cursor.at(TokenKind::Ellipsis) &&
-           !isTypeKeywordToken(Cursor.getIndex()))
+           !Cursor.at(TokenKind::Ellipsis)) {
+      TokenKind Kind = Cursor.peek().Kind;
+      if (ParameterDepth == 0 && isTypeKeywordToken(Cursor.getIndex()))
+        break;
+      if (Kind == TokenKind::LParen || Kind == TokenKind::LBracket ||
+          Kind == TokenKind::LBrace || Kind == TokenKind::Less)
+        ++ParameterDepth;
+      else if ((Kind == TokenKind::RParen || Kind == TokenKind::RBracket ||
+                Kind == TokenKind::RBrace || Kind == TokenKind::Greater) &&
+               ParameterDepth != 0)
+        --ParameterDepth;
       Cursor.advance();
+    }
     if (Cursor.at(TokenKind::RParen) || Cursor.at(TokenKind::Ellipsis))
       break;
     TokenIndex ParamStart = Cursor.getIndex();
@@ -490,9 +524,13 @@ void ParserImpl::parseAttributeRange(TokenIndex Start, TokenIndex End,
       if (Scan.getIndex().getRawEncoding() + 1 <= End.getRawEncoding() &&
           isTypeKeywordToken(
               TokenIndex(Scan.getIndex().getRawEncoding() + 1))) {
-        Cursor.advanceTo(TokenIndex(Scan.getIndex().getRawEncoding() + 1));
-        parseTypeNode(Open);
-        ChildFirst = static_cast<uint32_t>(Tree.size());
+        // Typed attribute arguments such as `byval(%T)` and
+        // `range(i32 0, 10)` parse as part of the attribute, not as a sibling
+        // of the item that carries the attribute.
+        TokenIndex Close =
+            findMatching(TokenKind::LParen, TokenKind::RParen, Open);
+        Cursor.setIndex(TokenIndex(Open.getRawEncoding() + 1));
+        parseTypeNode(Close);
       }
       while (!Scan.isAtEnd() &&
              Scan.getIndex().getRawEncoding() <= End.getRawEncoding()) {

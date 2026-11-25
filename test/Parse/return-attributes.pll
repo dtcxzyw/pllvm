@@ -1,0 +1,19 @@
+; RUN: %pllvm --dump-parse-tree %s | %FileCheck %s --check-prefix=TREE
+; RUN: %pllvm --check %s
+
+; A typed return attribute precedes the result type.  The parser must not
+; mistake the attribute argument type for the function result type.
+define noundef range(i32 0, 10) i32 @f(i32 noundef %x) {
+entry:
+  ret i32 %x
+}
+
+; TREE: FunctionDefinition 'define'
+; TREE-NEXT: Type 'i32'
+; TREE-NEXT: AttributeList 'noundef'
+; TREE-NEXT: Attribute 'noundef'
+; TREE-NEXT: Attribute 'range'
+; TREE-NEXT: Type 'i32'
+; TREE-NEXT: ParameterList
+; TREE-NEXT: Parameter 'i32'
+; TREE-NEXT: Type 'i32'
