@@ -4,14 +4,8 @@
 %ssize_t = type i64
 #[cfg(target_pointer_width = "32")]
 %ssize_t = type i32
-#[cfg(target_pointer_width = "64")]
-%iovec = type { ptr, i64 }
-#[cfg(target_pointer_width = "32")]
-%iovec = type { ptr, i32 }
-#[cfg(target_pointer_width = "64")]
-%timespec = type { i64, i64 }
-#[cfg(target_pointer_width = "32")]
-%timespec = type { i32, i32 }
+%iovec = type { ptr, %ssize_t }
+%timespec = type { %ssize_t, %ssize_t }
 declare %ssize_t @read(i32, ptr, %ssize_t)
 declare %ssize_t @write(i32, ptr, %ssize_t)
 declare i32 @close(i32)
