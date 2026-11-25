@@ -250,11 +250,12 @@ pointer-valued constants such as `$SIG_DFL`, `$SIG_IGN`, `$SIG_ERR`,
 `$MAP_FAILED`, and the `$RTLD_*` handles. Values that differ between
 platforms are selected with `#[cfg]`.
 
-The declarations carry `nounwind`, `noundef`, `willreturn`, `memory(...)`,
-and parameter `captures(none)` attributes where the C contract permits. This
-lets the optimizer reason about functions that LLVM's `LibFunc_*` set does
-not recognize. Functions that invoke user callbacks, block without a return
-guarantee, or run arbitrary initializers keep conservative attributes.
+The declarations carry `nocallback`, `nofree`, `nounwind`, `noundef`,
+`willreturn`, `memory(...)`, and parameter `captures(none)` attributes where
+the C contract permits. This lets the optimizer reason about functions that LLVM's
+`LibFunc_*` set does not recognize. Functions that invoke user callbacks,
+block without a return guarantee, or run arbitrary initializers keep
+conservative attributes.
 
 The math module declares the single- and double-precision C functions; link
 `-lm` on platforms where libm is a separate library. The declarations describe

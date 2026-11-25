@@ -14,70 +14,70 @@ entry:
 %wchar_t = type @wchar_type()
 
 ; Narrow strings
-declare noundef ptr @memcpy(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @memmove(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @memset(ptr noundef captures(none), i32 noundef, %size_t noundef) nounwind willreturn memory(argmem: write)
-declare noundef i32 @memcmp(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read)
-declare noundef ptr @memchr(ptr noundef captures(none), i32 noundef, %size_t noundef) nounwind willreturn memory(argmem: read)
-declare noundef ptr @strcpy(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @strncpy(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @strcat(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @strncat(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef i32 @strcmp(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
-declare noundef i32 @strcoll(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
-declare noundef i32 @strncmp(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read)
-declare noundef %size_t @strxfrm(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @strchr(ptr noundef captures(none), i32 noundef) nounwind willreturn memory(argmem: read)
-declare noundef %size_t @strcspn(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
-declare noundef ptr @strpbrk(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
-declare noundef ptr @strrchr(ptr noundef captures(none), i32 noundef) nounwind willreturn memory(argmem: read)
-declare noundef %size_t @strspn(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
-declare noundef ptr @strstr(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
-declare noundef ptr @strtok(ptr noundef, ptr noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @strerror(i32 noundef) nounwind willreturn memory(inaccessiblemem: readwrite)
-declare noundef %size_t @strlen(ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
+declare noundef ptr @memcpy(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @memmove(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @memset(ptr noundef captures(none), i32 noundef, %size_t noundef) nounwind willreturn memory(argmem: write) nocallback nofree
+declare noundef i32 @memcmp(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @memchr(ptr noundef captures(none), i32 noundef, %size_t noundef) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @strcpy(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @strncpy(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @strcat(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @strncat(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef i32 @strcmp(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef i32 @strcoll(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef i32 @strncmp(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef %size_t @strxfrm(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @strchr(ptr noundef captures(none), i32 noundef) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef %size_t @strcspn(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @strpbrk(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @strrchr(ptr noundef captures(none), i32 noundef) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef %size_t @strspn(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @strstr(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @strtok(ptr noundef, ptr noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @strerror(i32 noundef) nounwind willreturn memory(inaccessiblemem: readwrite) nocallback nofree
+declare noundef %size_t @strlen(ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
 
 ; POSIX and GNU extensions
-declare noundef ptr @strdup(ptr noundef captures(none)) nounwind willreturn memory(argmem: read, inaccessiblemem: readwrite)
-declare noundef ptr @strndup(ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read, inaccessiblemem: readwrite)
-declare noundef i32 @strcasecmp(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
-declare noundef i32 @strncasecmp(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read)
-declare noundef ptr @strtok_r(ptr noundef, ptr noundef, ptr noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef i32 @strerror_r(i32 noundef, ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: write, inaccessiblemem: read)
-declare noundef ptr @strsignal(i32 noundef) nounwind willreturn memory(inaccessiblemem: readwrite)
-declare noundef ptr @strsep(ptr noundef, ptr noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef %size_t @strnlen(ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read)
-declare noundef ptr @stpcpy(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @stpncpy(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @memccpy(ptr noundef captures(none), ptr noundef captures(none), i32 noundef, %size_t noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @mempcpy(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @memmem(ptr noundef captures(none), %size_t noundef, ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read)
-declare noundef ptr @strchrnul(ptr noundef captures(none), i32 noundef) nounwind willreturn memory(argmem: read)
-declare noundef ptr @rawmemchr(ptr noundef captures(none), i32 noundef) nounwind willreturn memory(argmem: read)
-declare void @explicit_bzero(ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: write)
-declare noundef i32 @strverscmp(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
+declare noundef ptr @strdup(ptr noundef captures(none)) nounwind willreturn memory(argmem: read, inaccessiblemem: readwrite) nocallback nofree
+declare noundef ptr @strndup(ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read, inaccessiblemem: readwrite) nocallback nofree
+declare noundef i32 @strcasecmp(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef i32 @strncasecmp(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @strtok_r(ptr noundef, ptr noundef, ptr noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef i32 @strerror_r(i32 noundef, ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: write, inaccessiblemem: read) nocallback nofree
+declare noundef ptr @strsignal(i32 noundef) nounwind willreturn memory(inaccessiblemem: readwrite) nocallback nofree
+declare noundef ptr @strsep(ptr noundef, ptr noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef %size_t @strnlen(ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @stpcpy(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @stpncpy(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @memccpy(ptr noundef captures(none), ptr noundef captures(none), i32 noundef, %size_t noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @mempcpy(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @memmem(ptr noundef captures(none), %size_t noundef, ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @strchrnul(ptr noundef captures(none), i32 noundef) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @rawmemchr(ptr noundef captures(none), i32 noundef) nounwind willreturn memory(argmem: read) nocallback nofree
+declare void @explicit_bzero(ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: write) nocallback nofree
+declare noundef i32 @strverscmp(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
 
 ; Wide strings
-declare noundef ptr @wcscpy(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @wcsncpy(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @wcscat(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @wcsncat(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef i32 @wcscmp(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
-declare noundef i32 @wcsncmp(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read)
-declare noundef i32 @wcscoll(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
-declare noundef %size_t @wcsxfrm(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @wcschr(ptr noundef captures(none), %wchar_t noundef) nounwind willreturn memory(argmem: read)
-declare noundef ptr @wcsrchr(ptr noundef captures(none), %wchar_t noundef) nounwind willreturn memory(argmem: read)
-declare noundef %size_t @wcscspn(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
-declare noundef %size_t @wcsspn(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
-declare noundef ptr @wcspbrk(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
-declare noundef ptr @wcsstr(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
-declare noundef ptr @wcstok(ptr noundef, ptr noundef, ptr noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef %size_t @wcslen(ptr noundef captures(none)) nounwind willreturn memory(argmem: read)
-declare noundef ptr @wmemcpy(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @wmemmove(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite)
-declare noundef ptr @wmemset(ptr noundef captures(none), %wchar_t noundef, %size_t noundef) nounwind willreturn memory(argmem: write)
-declare noundef i32 @wmemcmp(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read)
-declare noundef ptr @wmemchr(ptr noundef captures(none), %wchar_t noundef, %size_t noundef) nounwind willreturn memory(argmem: read)
-declare noundef ptr @wcsdup(ptr noundef captures(none)) nounwind willreturn memory(argmem: read, inaccessiblemem: readwrite)
-declare noundef %size_t @wcsnlen(ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read)
+declare noundef ptr @wcscpy(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @wcsncpy(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @wcscat(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @wcsncat(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef i32 @wcscmp(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef i32 @wcsncmp(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef i32 @wcscoll(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef %size_t @wcsxfrm(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @wcschr(ptr noundef captures(none), %wchar_t noundef) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @wcsrchr(ptr noundef captures(none), %wchar_t noundef) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef %size_t @wcscspn(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef %size_t @wcsspn(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @wcspbrk(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @wcsstr(ptr noundef captures(none), ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @wcstok(ptr noundef, ptr noundef, ptr noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef %size_t @wcslen(ptr noundef captures(none)) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @wmemcpy(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @wmemmove(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: readwrite) nocallback nofree
+declare noundef ptr @wmemset(ptr noundef captures(none), %wchar_t noundef, %size_t noundef) nounwind willreturn memory(argmem: write) nocallback nofree
+declare noundef i32 @wmemcmp(ptr noundef captures(none), ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @wmemchr(ptr noundef captures(none), %wchar_t noundef, %size_t noundef) nounwind willreturn memory(argmem: read) nocallback nofree
+declare noundef ptr @wcsdup(ptr noundef captures(none)) nounwind willreturn memory(argmem: read, inaccessiblemem: readwrite) nocallback nofree
+declare noundef %size_t @wcsnlen(ptr noundef captures(none), %size_t noundef) nounwind willreturn memory(argmem: read) nocallback nofree

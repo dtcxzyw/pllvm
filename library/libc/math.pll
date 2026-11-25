@@ -15,134 +15,134 @@ entry:
 %c_long = type @c_long_type()
 
 ; Exponential and logarithmic
-declare noundef double @exp(double noundef) nounwind willreturn memory(none)
-declare noundef float @expf(float noundef) nounwind willreturn memory(none)
-declare noundef double @exp2(double noundef) nounwind willreturn memory(none)
-declare noundef float @exp2f(float noundef) nounwind willreturn memory(none)
-declare noundef double @expm1(double noundef) nounwind willreturn memory(none)
-declare noundef float @expm1f(float noundef) nounwind willreturn memory(none)
-declare noundef double @log(double noundef) nounwind willreturn memory(none)
-declare noundef float @logf(float noundef) nounwind willreturn memory(none)
-declare noundef double @log10(double noundef) nounwind willreturn memory(none)
-declare noundef float @log10f(float noundef) nounwind willreturn memory(none)
-declare noundef double @log1p(double noundef) nounwind willreturn memory(none)
-declare noundef float @log1pf(float noundef) nounwind willreturn memory(none)
-declare noundef double @log2(double noundef) nounwind willreturn memory(none)
-declare noundef float @log2f(float noundef) nounwind willreturn memory(none)
-declare noundef double @logb(double noundef) nounwind willreturn memory(none)
-declare noundef float @logbf(float noundef) nounwind willreturn memory(none)
-declare noundef i32 @ilogb(double noundef) nounwind willreturn memory(none)
-declare noundef i32 @ilogbf(float noundef) nounwind willreturn memory(none)
+declare noundef double @exp(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @expf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @exp2(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @exp2f(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @expm1(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @expm1f(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @log(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @logf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @log10(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @log10f(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @log1p(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @log1pf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @log2(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @log2f(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @logb(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @logbf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef i32 @ilogb(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef i32 @ilogbf(float noundef) nounwind willreturn memory(none) nocallback nofree
 
 ; Power, root, and magnitude
-declare noundef double @pow(double noundef, double noundef) nounwind willreturn memory(none)
-declare noundef float @powf(float noundef, float noundef) nounwind willreturn memory(none)
-declare noundef double @sqrt(double noundef) nounwind willreturn memory(none)
-declare noundef float @sqrtf(float noundef) nounwind willreturn memory(none)
-declare noundef double @cbrt(double noundef) nounwind willreturn memory(none)
-declare noundef float @cbrtf(float noundef) nounwind willreturn memory(none)
-declare noundef double @hypot(double noundef, double noundef) nounwind willreturn memory(none)
-declare noundef float @hypotf(float noundef, float noundef) nounwind willreturn memory(none)
-declare noundef double @fabs(double noundef) nounwind willreturn memory(none)
-declare noundef float @fabsf(float noundef) nounwind willreturn memory(none)
-declare noundef double @copysign(double noundef, double noundef) nounwind willreturn memory(none)
-declare noundef float @copysignf(float noundef, float noundef) nounwind willreturn memory(none)
+declare noundef double @pow(double noundef, double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @powf(float noundef, float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @sqrt(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @sqrtf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @cbrt(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @cbrtf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @hypot(double noundef, double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @hypotf(float noundef, float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @fabs(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @fabsf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @copysign(double noundef, double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @copysignf(float noundef, float noundef) nounwind willreturn memory(none) nocallback nofree
 
 ; Trigonometric
-declare noundef double @sin(double noundef) nounwind willreturn memory(none)
-declare noundef float @sinf(float noundef) nounwind willreturn memory(none)
-declare noundef double @cos(double noundef) nounwind willreturn memory(none)
-declare noundef float @cosf(float noundef) nounwind willreturn memory(none)
-declare noundef double @tan(double noundef) nounwind willreturn memory(none)
-declare noundef float @tanf(float noundef) nounwind willreturn memory(none)
-declare noundef double @asin(double noundef) nounwind willreturn memory(none)
-declare noundef float @asinf(float noundef) nounwind willreturn memory(none)
-declare noundef double @acos(double noundef) nounwind willreturn memory(none)
-declare noundef float @acosf(float noundef) nounwind willreturn memory(none)
-declare noundef double @atan(double noundef) nounwind willreturn memory(none)
-declare noundef float @atanf(float noundef) nounwind willreturn memory(none)
-declare noundef double @atan2(double noundef, double noundef) nounwind willreturn memory(none)
-declare noundef float @atan2f(float noundef, float noundef) nounwind willreturn memory(none)
+declare noundef double @sin(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @sinf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @cos(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @cosf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @tan(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @tanf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @asin(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @asinf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @acos(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @acosf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @atan(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @atanf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @atan2(double noundef, double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @atan2f(float noundef, float noundef) nounwind willreturn memory(none) nocallback nofree
 
 ; Hyperbolic
-declare noundef double @sinh(double noundef) nounwind willreturn memory(none)
-declare noundef float @sinhf(float noundef) nounwind willreturn memory(none)
-declare noundef double @cosh(double noundef) nounwind willreturn memory(none)
-declare noundef float @coshf(float noundef) nounwind willreturn memory(none)
-declare noundef double @tanh(double noundef) nounwind willreturn memory(none)
-declare noundef float @tanhf(float noundef) nounwind willreturn memory(none)
-declare noundef double @asinh(double noundef) nounwind willreturn memory(none)
-declare noundef float @asinhf(float noundef) nounwind willreturn memory(none)
-declare noundef double @acosh(double noundef) nounwind willreturn memory(none)
-declare noundef float @acoshf(float noundef) nounwind willreturn memory(none)
-declare noundef double @atanh(double noundef) nounwind willreturn memory(none)
-declare noundef float @atanhf(float noundef) nounwind willreturn memory(none)
+declare noundef double @sinh(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @sinhf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @cosh(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @coshf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @tanh(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @tanhf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @asinh(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @asinhf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @acosh(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @acoshf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @atanh(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @atanhf(float noundef) nounwind willreturn memory(none) nocallback nofree
 
 ; Error and gamma
-declare noundef double @erf(double noundef) nounwind willreturn memory(none)
-declare noundef float @erff(float noundef) nounwind willreturn memory(none)
-declare noundef double @erfc(double noundef) nounwind willreturn memory(none)
-declare noundef float @erfcf(float noundef) nounwind willreturn memory(none)
-declare noundef double @tgamma(double noundef) nounwind willreturn memory(none)
-declare noundef float @tgammaf(float noundef) nounwind willreturn memory(none)
-declare noundef double @lgamma(double noundef) nounwind willreturn memory(none)
-declare noundef float @lgammaf(float noundef) nounwind willreturn memory(none)
+declare noundef double @erf(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @erff(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @erfc(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @erfcf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @tgamma(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @tgammaf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @lgamma(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @lgammaf(float noundef) nounwind willreturn memory(none) nocallback nofree
 
 ; Rounding
-declare noundef double @ceil(double noundef) nounwind willreturn memory(none)
-declare noundef float @ceilf(float noundef) nounwind willreturn memory(none)
-declare noundef double @floor(double noundef) nounwind willreturn memory(none)
-declare noundef float @floorf(float noundef) nounwind willreturn memory(none)
-declare noundef double @trunc(double noundef) nounwind willreturn memory(none)
-declare noundef float @truncf(float noundef) nounwind willreturn memory(none)
-declare noundef double @round(double noundef) nounwind willreturn memory(none)
-declare noundef float @roundf(float noundef) nounwind willreturn memory(none)
-declare noundef double @nearbyint(double noundef) nounwind willreturn memory(none)
-declare noundef float @nearbyintf(float noundef) nounwind willreturn memory(none)
-declare noundef double @rint(double noundef) nounwind willreturn memory(none)
-declare noundef float @rintf(float noundef) nounwind willreturn memory(none)
-declare noundef %c_long @lrint(double noundef) nounwind willreturn memory(none)
-declare noundef %c_long @lrintf(float noundef) nounwind willreturn memory(none)
-declare noundef %c_long @lround(double noundef) nounwind willreturn memory(none)
-declare noundef %c_long @lroundf(float noundef) nounwind willreturn memory(none)
-declare noundef i64 @llrint(double noundef) nounwind willreturn memory(none)
-declare noundef i64 @llrintf(float noundef) nounwind willreturn memory(none)
-declare noundef i64 @llround(double noundef) nounwind willreturn memory(none)
-declare noundef i64 @llroundf(float noundef) nounwind willreturn memory(none)
+declare noundef double @ceil(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @ceilf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @floor(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @floorf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @trunc(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @truncf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @round(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @roundf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @nearbyint(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @nearbyintf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @rint(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @rintf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef %c_long @lrint(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef %c_long @lrintf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef %c_long @lround(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef %c_long @lroundf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef i64 @llrint(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef i64 @llrintf(float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef i64 @llround(double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef i64 @llroundf(float noundef) nounwind willreturn memory(none) nocallback nofree
 
 ; Remainder and combination
-declare noundef double @fmod(double noundef, double noundef) nounwind willreturn memory(none)
-declare noundef float @fmodf(float noundef, float noundef) nounwind willreturn memory(none)
-declare noundef double @remainder(double noundef, double noundef) nounwind willreturn memory(none)
-declare noundef float @remainderf(float noundef, float noundef) nounwind willreturn memory(none)
-declare noundef double @remquo(double noundef, double noundef, ptr noundef captures(none)) nounwind willreturn memory(none)
-declare noundef float @remquof(float noundef, float noundef, ptr noundef captures(none)) nounwind willreturn memory(none)
-declare noundef double @fma(double noundef, double noundef, double noundef) nounwind willreturn memory(none)
-declare noundef float @fmaf(float noundef, float noundef, float noundef) nounwind willreturn memory(none)
-declare noundef double @fmax(double noundef, double noundef) nounwind willreturn memory(none)
-declare noundef float @fmaxf(float noundef, float noundef) nounwind willreturn memory(none)
-declare noundef double @fmin(double noundef, double noundef) nounwind willreturn memory(none)
-declare noundef float @fminf(float noundef, float noundef) nounwind willreturn memory(none)
-declare noundef double @fdim(double noundef, double noundef) nounwind willreturn memory(none)
-declare noundef float @fdimf(float noundef, float noundef) nounwind willreturn memory(none)
+declare noundef double @fmod(double noundef, double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @fmodf(float noundef, float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @remainder(double noundef, double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @remainderf(float noundef, float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @remquo(double noundef, double noundef, ptr noundef captures(none)) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @remquof(float noundef, float noundef, ptr noundef captures(none)) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @fma(double noundef, double noundef, double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @fmaf(float noundef, float noundef, float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @fmax(double noundef, double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @fmaxf(float noundef, float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @fmin(double noundef, double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @fminf(float noundef, float noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @fdim(double noundef, double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @fdimf(float noundef, float noundef) nounwind willreturn memory(none) nocallback nofree
 
 ; Decomposition and scaling
-declare noundef double @frexp(double noundef, ptr noundef captures(none)) nounwind willreturn memory(none)
-declare noundef float @frexpf(float noundef, ptr noundef captures(none)) nounwind willreturn memory(none)
-declare noundef double @ldexp(double noundef, i32 noundef) nounwind willreturn memory(none)
-declare noundef float @ldexpf(float noundef, i32 noundef) nounwind willreturn memory(none)
-declare noundef double @modf(double noundef, ptr noundef captures(none)) nounwind willreturn memory(none)
-declare noundef float @modff(float noundef, ptr noundef captures(none)) nounwind willreturn memory(none)
-declare noundef double @scalbn(double noundef, i32 noundef) nounwind willreturn memory(none)
-declare noundef float @scalbnf(float noundef, i32 noundef) nounwind willreturn memory(none)
-declare noundef double @scalbln(double noundef, %c_long noundef) nounwind willreturn memory(none)
-declare noundef float @scalblnf(float noundef, %c_long noundef) nounwind willreturn memory(none)
-declare noundef double @nextafter(double noundef, double noundef) nounwind willreturn memory(none)
-declare noundef float @nextafterf(float noundef, float noundef) nounwind willreturn memory(none)
+declare noundef double @frexp(double noundef, ptr noundef captures(none)) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @frexpf(float noundef, ptr noundef captures(none)) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @ldexp(double noundef, i32 noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @ldexpf(float noundef, i32 noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @modf(double noundef, ptr noundef captures(none)) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @modff(float noundef, ptr noundef captures(none)) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @scalbn(double noundef, i32 noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @scalbnf(float noundef, i32 noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @scalbln(double noundef, %c_long noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @scalblnf(float noundef, %c_long noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef double @nextafter(double noundef, double noundef) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @nextafterf(float noundef, float noundef) nounwind willreturn memory(none) nocallback nofree
 
 ; NaN payload construction
-declare noundef double @nan(ptr noundef captures(none)) nounwind willreturn memory(none)
-declare noundef float @nanf(ptr noundef captures(none)) nounwind willreturn memory(none)
+declare noundef double @nan(ptr noundef captures(none)) nounwind willreturn memory(none) nocallback nofree
+declare noundef float @nanf(ptr noundef captures(none)) nounwind willreturn memory(none) nocallback nofree
 
 ; Constants
 const $M_E = double 2.71828182845904523536
