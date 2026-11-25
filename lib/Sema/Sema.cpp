@@ -1438,6 +1438,9 @@ struct Sema::Impl : codegen::CImportHooks,
   void createCExportWrappers();
   semir::TypeId importType(const semir::Module &Source, semir::TypeId Type,
                            llvm::DenseMap<uint32_t, semir::TypeId> &Cache);
+  semir::AttributeId
+  importAttribute(const semir::Module &Source, semir::AttributeId Id,
+                  llvm::DenseMap<uint32_t, semir::TypeId> &TypeCache);
   semir::ConstantId
   importConstant(const semir::Module &Source, semir::ConstantId Constant,
                  llvm::DenseMap<uint32_t, semir::ConstantId> &Cache,
@@ -4414,14 +4417,46 @@ bool Sema::Impl::importTemplateDependencyFunction(llvm::StringRef Name) {
     if (Function.Link == semir::Linkage::Internal ||
         Function.Link == semir::Linkage::Private)
       continue;
+    const semir::Module &Source = *ActiveTemplateModule;
     semir::Function Declaration;
     Declaration.Name = Module.Names.add(Name);
-    Declaration.Type = importType(*ActiveTemplateModule, Function.Type,
-                                  TemplateTypeImportCache);
+    Declaration.Type =
+        importType(Source, Function.Type, TemplateTypeImportCache);
     Declaration.Link = Function.Link;
     Declaration.Vis = Function.Vis;
+    Declaration.DLLStorage = Function.DLLStorage;
+    Declaration.CC = Function.CC;
+    Declaration.DsoLocal = Function.DsoLocal;
+    Declaration.UnnamedAddr = Function.UnnamedAddr;
+    Declaration.AddressSpace = Function.AddressSpace;
+    Declaration.HasFastMathDefaults = Function.HasFastMathDefaults;
+    Declaration.FastMathFlags = Function.FastMathFlags;
+    Declaration.MayUnwind = Function.MayUnwind;
+    Declaration.NoDefaultAttributes = Function.NoDefaultAttributes;
     Declaration.IsDeclaration = true;
     Declaration.IsExternal = true;
+    auto ImportName = [&](semir::NameId Imported) {
+      return Imported.isValid() ? Module.Names.add(Source.Names.get(Imported))
+                                : semir::NameId();
+    };
+    Declaration.Partition = ImportName(Function.Partition);
+    Declaration.Section = ImportName(Function.Section);
+    Declaration.Comdat = ImportName(Function.Comdat);
+    Declaration.GC = ImportName(Function.GC);
+    Declaration.Personality = ImportName(Function.Personality);
+    if (Function.TargetCpu.isValid())
+      Declaration.TargetCpu = ImportName(Function.TargetCpu);
+    if (Function.TargetFeatures.isValid())
+      Declaration.TargetFeatures = ImportName(Function.TargetFeatures);
+    if (Function.TuneCpu.isValid())
+      Declaration.TuneCpu = ImportName(Function.TuneCpu);
+    llvm::DenseMap<uint32_t, semir::TypeId> AttributeTypeCache;
+    for (semir::AttributeId Attribute : Function.Attributes)
+      Declaration.Attributes.push_back(
+          importAttribute(Source, Attribute, AttributeTypeCache));
+    for (semir::AttributeId Attribute : Function.ReturnAttributes)
+      Declaration.ReturnAttributes.push_back(
+          importAttribute(Source, Attribute, AttributeTypeCache));
     const semir::Type &Type = Module.Types.get(Declaration.Type);
     llvm::ArrayRef<semir::TypeId> Parameters =
         Module.Types.getTypeList(Type.Data1, Type.Data2);
@@ -4430,11 +4465,16 @@ bool Sema::Impl::importTemplateDependencyFunction(llvm::StringRef Name) {
           Module.Values.add(semir::ValueKind::Argument, Parameters[Index],
                             static_cast<uint32_t>(Index));
       Declaration.Params.push_back(Value);
-      Declaration.ParamNames.push_back(Module.Names.add(
-          Index < Function.ParamNames.size()
-              ? ActiveTemplateModule->Names.get(Function.ParamNames[Index])
-              : llvm::StringRef()));
-      Declaration.ParamAttributes.emplace_back();
+      Declaration.ParamNames.push_back(
+          Module.Names.add(Index < Function.ParamNames.size()
+                               ? Source.Names.get(Function.ParamNames[Index])
+                               : llvm::StringRef()));
+      llvm::SmallVector<semir::AttributeId, 0> ParamAttributes;
+      if (Index < Function.ParamAttributes.size())
+        for (semir::AttributeId Attribute : Function.ParamAttributes[Index])
+          ParamAttributes.push_back(
+              importAttribute(Source, Attribute, AttributeTypeCache));
+      Declaration.ParamAttributes.push_back(std::move(ParamAttributes));
     }
     semir::FunctionId Id(static_cast<uint32_t>(Module.Functions.size()));
     Module.Functions.push_back(Declaration);
@@ -4533,6 +4573,26 @@ void Sema::Impl::prepareConstants() {
       continue;
     parseConst(Item);
   }
+}
+
+semir::AttributeId Sema::Impl::importAttribute(
+    const semir::Module &Source, semir::AttributeId Id,
+    llvm::DenseMap<uint32_t, semir::TypeId> &TypeCache) {
+  const semir::Attribute &Attribute = Source.Attributes.get(Id);
+  semir::Attribute Copy;
+  Copy.Kind = Attribute.Kind;
+  Copy.Name = Module.Names.add(Source.Names.get(Attribute.Name));
+  Copy.Value = Attribute.Value;
+  if (Attribute.Type.isValid())
+    Copy.Type = importType(Source, Attribute.Type, TypeCache);
+  Copy.Values = Attribute.Values;
+  for (semir::TypeId Type : Attribute.Types)
+    Copy.Types.push_back(importType(Source, Type, TypeCache));
+  Copy.Data0 = Attribute.Data0;
+  Copy.Data1 = Attribute.Data1;
+  if (Attribute.Text.isValid())
+    Copy.Text = Module.Names.add(Source.Names.get(Attribute.Text));
+  return Module.Attributes.add(Copy);
 }
 
 semir::TypeId
@@ -4746,21 +4806,7 @@ void Sema::Impl::importDeclarations() {
     for (const semir::Module::InlineFunction &Inline : Source.InlineFunctions)
       InlineNames.insert(Source.Names.get(Inline.Name));
     auto ImportAttribute = [&](semir::AttributeId Id) {
-      const semir::Attribute &Attribute = Source.Attributes.get(Id);
-      semir::Attribute Copy;
-      Copy.Kind = Attribute.Kind;
-      Copy.Name = Module.Names.add(Source.Names.get(Attribute.Name));
-      Copy.Value = Attribute.Value;
-      if (Attribute.Type.isValid())
-        Copy.Type = importType(Source, Attribute.Type, TypeCache);
-      Copy.Values = Attribute.Values;
-      for (semir::TypeId Type : Attribute.Types)
-        Copy.Types.push_back(importType(Source, Type, TypeCache));
-      Copy.Data0 = Attribute.Data0;
-      Copy.Data1 = Attribute.Data1;
-      if (Attribute.Text.isValid())
-        Copy.Text = Module.Names.add(Source.Names.get(Attribute.Text));
-      return Module.Attributes.add(Copy);
+      return importAttribute(Source, Id, TypeCache);
     };
     llvm::StringSet<> SelectedNames;
     auto ReportCollision = [&](llvm::StringRef Name) {

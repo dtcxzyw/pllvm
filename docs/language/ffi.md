@@ -216,7 +216,9 @@ The errno area additionally provides always-inline helper templates.
   `__errno_location` on Linux, `__error` on Darwin, and `_errno` on Windows.
   The `errno_ptr`, `errno_get`, and `errno_set` helpers are `linkonce_odr`
   definitions marked `alwaysinline`. The module interface carries their
-  source, so every importing module emits and inlines its own copy:
+  source, so every importing module emits and inlines its own copy. The
+  accessors are declared `nounwind memory(none)`, matching their C headers,
+  so repeated reads can be folded:
 
   ```llvm
   import pllvm.libc.errno

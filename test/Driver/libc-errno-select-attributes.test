@@ -1,0 +1,14 @@
+; RUN: %pllvm --target x86_64-pc-linux-gnu --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; The body pulls the accessor declaration through the import dependency path;
+; its attributes must survive so repeated reads fold.
+; CHECK: declare ptr @__errno_location() #[[ATTR:[0-9]+]]
+; CHECK: attributes #[[ATTR]] = { nounwind memory(none) }
+
+import pllvm.libc.errno::{errno_get}
+
+define i32 @main() {
+entry:
+  %v = call i32 @errno_get()
+  ret i32 0
+}
