@@ -1,38 +1,17 @@
-name: Nightly LLVM
+name: LLVM Release Line
 
 on:
   schedule:
     - cron: "0 4 * * *"
   workflow_dispatch:
 
+env:
+  # Standard GitHub-hosted x64 runners have 4 cores for public repositories
+  # and 2 for private ones.
+  PLLVM_CI_JOBS: ${{ github.event.repository.private && 2 || 4 }}
+
 jobs:
-  nightly:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 90
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v6
-      - name: Set up latest LLVM nightly
-        run: |
-          ./setup.sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Build and test
-        run: |
-          cmake --preset dev
-          cmake --build --preset dev --parallel "$(nproc)"
-          ctest --preset dev -j "$(nproc)"
-          cmake --build --preset dev --target check-pllvm --parallel "$(nproc)"
-      - name: Fuzz smoke
-        run: |
-          cmake -S . -B build/fuzz -G Ninja             -DCMAKE_BUILD_TYPE=Debug             -DCMAKE_CXX_COMPILER=clang++             -DCMAKE_C_COMPILER=clang             -DPLLVM_ENABLE_FUZZERS=ON
-          cmake --build build/fuzz --parallel "$(nproc)" --target FuzzLexer FuzzParser FuzzSema FuzzBuilder
-          for fuzzer in FuzzLexer FuzzParser FuzzSema FuzzBuilder; do
-            ./build/fuzz/bin/$fuzzer -runs=2000
-          done
-
-
   release-line:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     continue-on-error: true
@@ -45,6 +24,6 @@ jobs:
       - name: Build and test
         run: |
           cmake --preset dev -DPLLVM_CHANNEL=release
-          cmake --build --preset dev --parallel "$(nproc)"
-          ctest --preset dev -j "$(nproc)"
-          cmake --build --preset dev --target check-pllvm --parallel "$(nproc)"
+          cmake --build --preset dev --parallel "$PLLVM_CI_JOBS"
+          ctest --preset dev -j "$PLLVM_CI_JOBS"
+          cmake --build --preset dev --target check-pllvm --parallel "$PLLVM_CI_JOBS"

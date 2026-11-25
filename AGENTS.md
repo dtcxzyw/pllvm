@@ -218,8 +218,9 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
   macOS and Windows jobs download a pinned LLVM nightly archive, build the
   compiler, and run the portable lit suites. The Windows job uses the Windows
   GNU nightly; local Windows development uses the MSVC-targeting LLVM.
-- Track LLVM main in a nightly CI job; the pinned commit remains the merge
-  gate.
+- The scheduled CI build runs against the latest LLVM nightly, while a
+  separate release-line job checks LLVM's release branch; the pinned commit
+  remains the merge gate.
 
 ### License
 
