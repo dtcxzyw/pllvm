@@ -1,11 +1,13 @@
-; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
-; CHECK: elementwise load must be atomic
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; Elementwise atomic validity is checked by the LLVM verifier, so the parser
+; accepts the grammar and lowering reports these errors.
+
+; CHECK: non-atomic load cannot be elementwise
 ; CHECK: atomic elementwise load cannot be sequentially consistent
 ; CHECK: atomic elementwise load operand must have fixed vector type
 ; CHECK: atomicrmw elementwise operand must have fixed vector type
-; CHECK: atomic elementwise load must have explicit non-zero alignment
-; CHECK: atomic elementwise store must have explicit non-zero alignment
-; CHECK: atomicrmw cannot be unordered
+; CHECK: atomicrmw instructions cannot be unordered
 
 define void @f(ptr %p) {
 entry:
@@ -13,8 +15,6 @@ entry:
   %b = load atomic elementwise <4 x i32>, ptr %p seq_cst, align 16
   %c = load atomic elementwise i32, ptr %p monotonic, align 4
   %d = atomicrmw elementwise add ptr %p, i32 0 monotonic
-  %e = load atomic elementwise <4 x i32>, ptr %p monotonic
-  store atomic elementwise <4 x i32> %e, ptr %p monotonic
   %g = atomicrmw elementwise add ptr %p, <4 x i32> zeroinitializer unordered
   ret void
 }

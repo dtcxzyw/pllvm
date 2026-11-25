@@ -3624,7 +3624,6 @@ void Sema::Impl::resolveDeferredFunctions() {
               Inst.Kind == semir::Opcode::Invoke ||
               Inst.Kind == semir::Opcode::CallBr) {
             semir::InstExtra &Extra = Module.Insts.getExtra(Instance);
-            Extra.Extra0 = TargetType.getRawEncoding();
             Extra.Extra1 = static_cast<uint32_t>(Operands.size() - 1);
           }
         }

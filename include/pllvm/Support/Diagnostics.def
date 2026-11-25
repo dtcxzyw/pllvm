@@ -91,8 +91,6 @@ PLLVM_DIAG(err_constant_limit, Error,
            "constant expression exceeds the implementation limit")
 PLLVM_DIAG(err_variable_init_constant, Error,
            "global variable initializer is not a constant")
-PLLVM_DIAG(err_call_signature, Error,
-           "call signature does not match declaration of '{0}'")
 PLLVM_DIAG(err_missing_terminator, Error,
            "basic block '{0}' has no terminator")
 PLLVM_DIAG(err_block_redefinition, Error, "redefinition of block '{0}'")

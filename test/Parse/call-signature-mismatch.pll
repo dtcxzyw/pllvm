@@ -1,0 +1,32 @@
+; RUN: %pllvm --check %s
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %llvm-as %t.ll -o /dev/null
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; A written call signature may differ from the callee's declaration.  LLVM
+; treats the callee as a pointer with the written function type, so lowering
+; must keep the call-site signature instead of the declaration's.
+
+declare i32 @g(i32)
+
+define i32 @type_mismatch() {
+entry:
+  %a = call i32 @g(i64 1)
+  ret i32 %a
+}
+
+define i32 @count_mismatch() {
+entry:
+  %a = call i32 @g(i32 1, i32 2)
+  ret i32 %a
+}
+
+define i64 @return_mismatch() {
+entry:
+  %a = call i64 @g(i32 1)
+  ret i64 %a
+}
+
+; CHECK: call i32 @g(i64 1)
+; CHECK: call i32 @g(i32 1, i32 2)
+; CHECK: call i64 @g(i32 1)

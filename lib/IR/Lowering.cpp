@@ -1802,12 +1802,16 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId InstId,
       if (Callee->getType() != TargetType)
         Callee = Builder.CreateAddrSpaceCast(Callee, TargetType);
     }
-    llvm::FunctionType *FunctionType = nullptr;
-    if (auto *Fn = llvm::dyn_cast<llvm::Function>(Callee))
-      FunctionType = Fn->getFunctionType();
-    else
-      FunctionType = llvm::dyn_cast<llvm::FunctionType>(
-          getType(semir::TypeId(Extra.Extra0)));
+    // Use the function type written at the call site.  A direct callee may be
+    // declared with a different signature, which LLVM permits through its
+    // opaque pointer type.
+    llvm::FunctionType *FunctionType =
+        llvm::dyn_cast_or_null<llvm::FunctionType>(
+            getType(semir::TypeId(Extra.Extra0)));
+    if (!FunctionType) {
+      if (auto *Fn = llvm::dyn_cast<llvm::Function>(Callee))
+        FunctionType = Fn->getFunctionType();
+    }
     if (!FunctionType) {
       llvm::errs() << "pllvm: call has no function type\n";
       return nullptr;

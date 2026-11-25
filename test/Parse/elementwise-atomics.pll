@@ -9,9 +9,13 @@ entry:
   %v = load atomic elementwise <4 x i32>, ptr %p monotonic, align 16
   store atomic elementwise <4 x i32> %v, ptr %p monotonic, align 16
   %r = atomicrmw elementwise add ptr %p, <4 x i32> zeroinitializer monotonic
+  %e = load atomic elementwise <4 x i32>, ptr %p monotonic
+  store atomic elementwise <4 x i32> %e, ptr %p monotonic
   ret void
 }
 
 ; CHECK: load atomic elementwise <4 x i32>, ptr %p monotonic, align 16
 ; CHECK: store atomic elementwise <4 x i32> %{{[0-9]+}}, ptr %p monotonic, align 16
 ; CHECK: atomicrmw elementwise add ptr %p, <4 x i32> zeroinitializer monotonic
+; CHECK: load atomic elementwise <4 x i32>, ptr %p monotonic
+; CHECK: store atomic elementwise <4 x i32> %{{[0-9]+}}, ptr %p monotonic
