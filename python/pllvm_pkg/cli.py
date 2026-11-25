@@ -1849,6 +1849,10 @@ def collect_targets(document, root: Path, include_auto: bool = True,
             source = (root / str(path)) if path else _default_target_path(
                 root, "lib", package_name)
             if source is not None:
+                if not source.is_file():
+                    raise SystemExit(
+                        f"pllvm: lib target '{name}' source '{path}' "
+                        "does not exist")
                 targets.append(Target(name, "lib", source))
         elif include_auto:
             source = root / "src" / "lib.pll"
@@ -1872,6 +1876,10 @@ def collect_targets(document, root: Path, include_auto: bool = True,
             if source is None:
                 raise SystemExit(
                     f"pllvm: {kind} target '{name}' has no source file")
+            if not source.is_file():
+                raise SystemExit(
+                    f"pllvm: {kind} target '{name}' source '{path}' "
+                    "does not exist")
             required = entry.get("required-features", [])
             if isinstance(required, str):
                 required = [required]

@@ -903,3 +903,21 @@ def test_add_optional_dependency(tmp_path, monkeypatch):
                      "--tag", "v1", "--optional"]) == 0
     text = (root / "pllvm.toml").read_text()
     assert "optional = true" in text
+
+
+def test_explicit_target_source_must_exist(tmp_path):
+    root = tmp_path / "app"
+    root.mkdir()
+    manifest = root / "pllvm.toml"
+    manifest.write_text(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+        "[[bench]]\nname = \"speed\"\npath = \"benches/speed.pll\"\n"
+    )
+    document = cli.load_manifest(manifest)
+    try:
+        cli.collect_targets(document, root)
+    except SystemExit as error:
+        assert "bench target 'speed' source 'benches/speed.pll'" in str(error)
+        assert "does not exist" in str(error)
+    else:
+        raise AssertionError("missing target source was accepted")
