@@ -1,0 +1,23 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; A definition supersedes the forward declaration: attributes written on the
+; definition must be kept, and attributes that only appeared on the
+; declaration must not leak into the definition.
+; CHECK: define zeroext i8 @ret_attr(i8 %x) {
+; CHECK: define void @fn_attr() {
+; CHECK-NOT: alwaysinline
+; CHECK-NOT: nounwind
+
+declare i8 @ret_attr(i8)
+declare void @fn_attr() alwaysinline nounwind
+
+define zeroext i8 @ret_attr(i8 %x) {
+entry:
+  ret i8 %x
+}
+
+define void @fn_attr() {
+entry:
+  ret void
+}

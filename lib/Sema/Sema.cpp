@@ -12395,20 +12395,11 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
     Info.ID = FunctionNames[Name];
     semir::Function &Existing = Module.Functions[Info.ID.getRawEncoding()];
     if (Existing.IsDeclaration && Existing.IsExternal) {
-      Existing.Type = FunctionType;
-      Existing.Link = Linkage;
-      Existing.Vis = Visibility;
-      Existing.DLLStorage = DllStorage;
-      Existing.CC = Cc;
-      Existing.AddressSpace = 0;
-      Existing.IsDeclaration = !IsDefinition;
-      Existing.IsExternal = !IsDefinition;
-      Existing.DebugLine = Function.DebugLine;
-      Existing.DebugColumn = Function.DebugColumn;
-      Existing.Params.clear();
-      Existing.ParamNames.clear();
-      Existing.ParamAttributes.clear();
-      Existing.Blocks.clear();
+      // The definition supersedes the forward declaration. Replace the whole
+      // record so attributes, metadata attachments, linkage properties, and
+      // the signature all come from the definition instead of leaking from
+      // the declaration.
+      Existing = Function;
     } else {
       error(DiagnosticID::err_duplicate_definition, NameIndex, {Name});
     }
