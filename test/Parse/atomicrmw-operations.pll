@@ -1,0 +1,20 @@
+; RUN: %pllvm --emit-llvm-text %s -o - | %FileCheck %s
+
+; The atomicrmw operation names map to LLVM's AtomicRMWInst::BinOp values.
+define void @f(ptr %p) {
+entry:
+  %a = atomicrmw usub_cond ptr %p, i32 1 seq_cst
+  %b = atomicrmw usub_sat ptr %p, i32 1 seq_cst
+  %c = atomicrmw uinc_wrap ptr %p, i32 1 seq_cst
+  %d = atomicrmw udec_wrap ptr %p, i32 1 seq_cst
+  %e = atomicrmw fmaximumnum ptr %p, double 1.0 seq_cst
+  %f = atomicrmw fminimumnum ptr %p, double 1.0 seq_cst
+  ret void
+}
+
+; CHECK: atomicrmw usub_cond ptr
+; CHECK: atomicrmw usub_sat ptr
+; CHECK: atomicrmw uinc_wrap ptr
+; CHECK: atomicrmw udec_wrap ptr
+; CHECK: atomicrmw fmaximumnum ptr
+; CHECK: atomicrmw fminimumnum ptr

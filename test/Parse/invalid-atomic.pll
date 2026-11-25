@@ -1,0 +1,12 @@
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+; CHECK: expected an atomic ordering
+; CHECK: expected a binary operation in atomicrmw
+; CHECK: expected an atomic ordering
+
+define void @f(ptr %p) {
+entry:
+  fence bogus
+  %a = atomicrmw bogus ptr %p, i32 0 seq_cst
+  %b = load atomic i32, ptr %p bogus, align 4
+  ret void
+}

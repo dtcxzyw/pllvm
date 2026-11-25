@@ -475,7 +475,9 @@ static bool typesComparable(semir::Module &Module, semir::TypeId Lhs,
   }
 }
 
-static uint16_t parseAtomicOrdering(TokenCursor &Cursor) {
+static uint16_t parseAtomicOrdering(TokenCursor &Cursor,
+                                    TokenIndex &InvalidAt) {
+  InvalidAt = TokenIndex();
   uint16_t Ordering = 7;
   if (Cursor.atKeyword("unordered"))
     Ordering = 1;
@@ -489,14 +491,16 @@ static uint16_t parseAtomicOrdering(TokenCursor &Cursor) {
     Ordering = 6;
   else if (Cursor.atKeyword("seq_cst"))
     Ordering = 7;
-  else
+  else {
+    InvalidAt = Cursor.getIndex();
     return 7;
+  }
   Cursor.advance();
   return Ordering;
 }
 
-static uint32_t atomicOperation(llvm::StringRef Name) {
-  return llvm::StringSwitch<uint32_t>(Name)
+static std::optional<uint32_t> atomicOperation(llvm::StringRef Name) {
+  return llvm::StringSwitch<std::optional<uint32_t>>(Name)
       .Case("xchg", 0)
       .Case("add", 1)
       .Case("sub", 2)
@@ -514,11 +518,13 @@ static uint32_t atomicOperation(llvm::StringRef Name) {
       .Case("fmin", 14)
       .Case("fmaximum", 15)
       .Case("fminimum", 16)
-      .Case("fmaxnum", 19)
-      .Case("fminnum", 20)
-      .Case("uinc_wrap", 21)
-      .Case("udec_wrap", 22)
-      .Default(0);
+      .Case("fmaximumnum", 17)
+      .Case("fminimumnum", 18)
+      .Case("uinc_wrap", 19)
+      .Case("udec_wrap", 20)
+      .Case("usub_cond", 21)
+      .Case("usub_sat", 22)
+      .Default(std::nullopt);
 }
 
 static bool expect(TokenCursor &Cursor, TokenKind Kind, llvm::StringRef What) {
@@ -704,6 +710,14 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
       return;
     }
     Alignment = static_cast<uint32_t>(Value);
+  };
+  auto ParseOrdering = [&]() {
+    TokenIndex Invalid;
+    uint16_t Ordering = parseAtomicOrdering(Cursor, Invalid);
+    if (Invalid.isValid())
+      Context.Host.reportError(DiagnosticID::err_invalid_instruction, Invalid,
+                               {"expected an atomic ordering"});
+    return Ordering;
   };
   auto ParseInstructionType = [&](TokenCursor &Cursor) -> semir::TypeId {
     TokenIndex Begin = Cursor.getIndex();
@@ -1529,7 +1543,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   }
   if (OpcodeName == "fence") {
     uint32_t Scope = ParseSyncScope(Cursor);
-    uint16_t Ordering = parseAtomicOrdering(Cursor);
+    uint16_t Ordering = ParseOrdering();
     InstructionEmission &Added =
         Add(semir::Opcode::Fence, Context.Module.VoidType, {});
     Added.Predicate = Ordering;
@@ -1539,14 +1553,23 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   if (OpcodeName == "atomicrmw") {
     uint16_t Flags = parseInstructionFlags(Cursor);
     ReportInvalidInstructionFlags(Flags);
-    uint32_t Operation = atomicOperation(Cursor.spelling());
+    uint32_t Operation = 0;
+    if (std::optional<uint32_t> ParsedOperation =
+            atomicOperation(Cursor.spelling())) {
+      Operation = *ParsedOperation;
+    } else {
+      Context.Host.reportError(DiagnosticID::err_invalid_instruction,
+                               Cursor.getIndex(),
+                               {"expected a binary operation in atomicrmw"});
+      return;
+    }
     Cursor.advance();
     semir::TypeId PointerType = ParseInstructionType(Cursor);
     semir::ValueId Pointer = ParseInstructionValue(PointerType, Cursor);
     Cursor.consume(TokenKind::Comma);
     auto Value = ParseInstructionTypedValue(Cursor);
     uint32_t Scope = ParseSyncScope(Cursor);
-    uint16_t Ordering = parseAtomicOrdering(Cursor);
+    uint16_t Ordering = ParseOrdering();
     uint32_t Alignment = 0;
     bool HasAlignment = false;
     if (Cursor.consume(TokenKind::Comma)) {
@@ -1582,12 +1605,10 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     Cursor.consume(TokenKind::Comma);
     auto Replacement = ParseInstructionTypedValue(Cursor);
     uint32_t Scope = ParseSyncScope(Cursor);
-    uint16_t Success = parseAtomicOrdering(Cursor);
+    uint16_t Success = ParseOrdering();
     uint16_t Failure = Success;
-    if (Cursor.atKeyword("acquire") || Cursor.atKeyword("monotonic") ||
-        Cursor.atKeyword("seq_cst") || Cursor.atKeyword("unordered") ||
-        Cursor.atKeyword("release") || Cursor.atKeyword("acq_rel"))
-      Failure = parseAtomicOrdering(Cursor);
+    if (Cursor.at(TokenKind::Identifier))
+      Failure = ParseOrdering();
     uint32_t Alignment = 0;
     bool HasAlignment = false;
     if (Cursor.consume(TokenKind::Comma)) {
@@ -1624,7 +1645,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     uint16_t Ordering = 7;
     if (Flags & FlagAtomic) {
       Scope = ParseSyncScope(Cursor);
-      Ordering = parseAtomicOrdering(Cursor);
+      Ordering = ParseOrdering();
     }
     uint32_t Alignment = 0;
     bool HasAlignment = false;
@@ -1657,7 +1678,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     uint16_t Ordering = 7;
     if (Flags & FlagAtomic) {
       Scope = ParseSyncScope(Cursor);
-      Ordering = parseAtomicOrdering(Cursor);
+      Ordering = ParseOrdering();
     }
     uint32_t Alignment = 0;
     bool HasAlignment = false;
