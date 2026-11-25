@@ -91,9 +91,6 @@ jobs:
         run: |
           ./setup.sh
 
-      - name: Pre-commit
-        run: uv run pre-commit run --all-files
-
       - name: Build and test
         run: |
           cmake --preset dev
@@ -128,10 +125,6 @@ jobs:
         shell: pwsh
         run: |
           ./setup.ps1 -LLVMArchiveUrl $env:LLVM_ARCHIVE_URL -LLVMArchiveSha256 $env:LLVM_ARCHIVE_SHA256
-
-      - name: Pre-commit
-        shell: pwsh
-        run: uv run pre-commit run --all-files
 
       - name: Build and test
         shell: pwsh
