@@ -1,5 +1,10 @@
 name: CI
 
+env:
+  # Standard GitHub-hosted x64 runners have 4 cores for public repositories
+  # and 2 for private ones. macOS arm64 always has 3 and overrides this.
+  PLLVM_CI_JOBS: ${{ github.event.repository.private && 2 || 4 }}
+
 on:
   push:
   pull_request:
@@ -36,35 +41,36 @@ jobs:
       - name: Build and test (dev)
         run: |
           cmake --preset dev
-          cmake --build --preset dev --parallel "$(nproc)"
-          ctest --preset dev -j "$(nproc)"
-          cmake --build --preset dev --target check-pllvm --parallel "$(nproc)"
+          cmake --build --preset dev --parallel "$PLLVM_CI_JOBS"
+          ctest --preset dev -j "$PLLVM_CI_JOBS"
+          cmake --build --preset dev --target check-pllvm --parallel "$PLLVM_CI_JOBS"
 
       - name: Build and test (release)
         run: |
           cmake --preset release
-          cmake --build --preset release --parallel "$(nproc)"
-          ctest --preset release -j "$(nproc)"
-          cmake --build --preset release --target check-pllvm --parallel "$(nproc)"
+          cmake --build --preset release --parallel "$PLLVM_CI_JOBS"
+          ctest --preset release -j "$PLLVM_CI_JOBS"
+          cmake --build --preset release --target check-pllvm --parallel "$PLLVM_CI_JOBS"
 
       - name: Build and test (ASan)
         run: |
           cmake --preset asan
-          cmake --build --preset asan --parallel "$(nproc)"
-          ctest --preset asan -j "$(nproc)"
-          cmake --build --preset asan --target check-pllvm --parallel "$(nproc)"
+          cmake --build --preset asan --parallel "$PLLVM_CI_JOBS"
+          ctest --preset asan -j "$PLLVM_CI_JOBS"
+          cmake --build --preset asan --target check-pllvm --parallel "$PLLVM_CI_JOBS"
 
       - name: Build and test (UBSan)
         run: |
           cmake --preset ubsan
-          cmake --build --preset ubsan --parallel "$(nproc)"
-          ctest --preset ubsan -j "$(nproc)"
-          cmake --build --preset ubsan --target check-pllvm --parallel "$(nproc)"
+          cmake --build --preset ubsan --parallel "$PLLVM_CI_JOBS"
+          ctest --preset ubsan -j "$PLLVM_CI_JOBS"
+          cmake --build --preset ubsan --target check-pllvm --parallel "$PLLVM_CI_JOBS"
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 120
     env:
+      PLLVM_CI_JOBS: 3
       LLVM_ARCHIVE_URL: ${{ vars.PLLVM_MACOS_LLVM_ARCHIVE_URL || 'https://github.com/trcrsired/llvm-releases/releases/download/llvm24-20261107/aarch64-apple-darwin24.tar.xz' }}
       LLVM_ARCHIVE_SHA256: ${{ vars.PLLVM_MACOS_LLVM_ARCHIVE_SHA256 || 'a3c62e8895fcab999df70096d1e7892d44eae9b7592268a4ee96bddab3de63b4' }}
     steps:
@@ -84,9 +90,9 @@ jobs:
       - name: Build and test
         run: |
           cmake --preset dev
-          cmake --build --preset dev --parallel "$(sysctl -n hw.ncpu)"
-          ctest --preset dev -j "$(sysctl -n hw.ncpu)"
-          cmake --build --preset dev --target check-pllvm --parallel "$(sysctl -n hw.ncpu)"
+          cmake --build --preset dev --parallel "$PLLVM_CI_JOBS"
+          ctest --preset dev -j "$PLLVM_CI_JOBS"
+          cmake --build --preset dev --target check-pllvm --parallel "$PLLVM_CI_JOBS"
 
   windows:
     runs-on: windows-2025
@@ -123,9 +129,9 @@ jobs:
         shell: pwsh
         run: |
           cmake --preset dev
-          cmake --build --preset dev --parallel $env:NUMBER_OF_PROCESSORS
-          ctest --preset dev -j $env:NUMBER_OF_PROCESSORS
-          cmake --build --preset dev --target check-pllvm --parallel $env:NUMBER_OF_PROCESSORS
+          cmake --build --preset dev --parallel $env:PLLVM_CI_JOBS
+          ctest --preset dev -j $env:PLLVM_CI_JOBS
+          cmake --build --preset dev --target check-pllvm --parallel $env:PLLVM_CI_JOBS
 
   cross-target:
     runs-on: ubuntu-26.04
@@ -149,11 +155,11 @@ jobs:
       - name: Build
         run: |
           cmake --preset dev
-          cmake --build --preset dev --parallel "$(nproc)"
+          cmake --build --preset dev --parallel "$PLLVM_CI_JOBS"
 
       - name: Cross-target tests
         run: |
-          cmake --build --preset dev --target check-pllvm --parallel "$(nproc)"
+          cmake --build --preset dev --target check-pllvm --parallel "$PLLVM_CI_JOBS"
 
   package:
     runs-on: ubuntu-26.04
@@ -170,14 +176,14 @@ jobs:
       - name: Build
         run: |
           cmake --preset dev
-          cmake --build --preset dev --parallel "$(nproc)"
+          cmake --build --preset dev --parallel "$PLLVM_CI_JOBS"
 
       - name: Package workflow
         run: |
           work=$(mktemp -d)
           pllvm="$PWD/build/dev/bin/pllvm"
           "$pllvm" new "$work/hello" --bin
-          (cd "$work/hello" && "$pllvm" build -j "$(nproc)")
+          (cd "$work/hello" && "$pllvm" build -j "$PLLVM_CI_JOBS")
           "$work/hello/build/dev/hello" > "$work/hello.out"
           grep -q "hello, world" "$work/hello.out"
           (cd "$work/hello" && "$pllvm" vendor --offline || true)
@@ -199,7 +205,7 @@ jobs:
           cmake -S . -B build/fuzz -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DPLLVM_ENABLE_FUZZERS=ON
-          cmake --build build/fuzz --parallel "$(nproc)" --target FuzzLexer FuzzParser FuzzSema \
+          cmake --build build/fuzz --parallel "$PLLVM_CI_JOBS" --target FuzzLexer FuzzParser FuzzSema \
             FuzzBuilder FuzzMacros FuzzTemplates FuzzCImport FuzzCodeGen
       - name: Short fuzz run
         run: |
@@ -224,7 +230,7 @@ jobs:
       - name: Configure and build generated sources
         run: |
           cmake --preset dev
-          cmake --build --preset dev --parallel "$(nproc)"
+          cmake --build --preset dev --parallel "$PLLVM_CI_JOBS"
       - name: clang-tidy
         run: |
           files=$(git ls-files '*.cpp' '*.h' | grep -v '^test/Inputs/')
