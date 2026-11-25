@@ -1,0 +1,38 @@
+; RUN: %pllvm --check %s
+
+; Instruction flags are opcode-specific.  These are the valid spellings that
+; are easy to drop or reject by accident.
+define void @add_flags(i32 %x, i32 %y) {
+entry:
+  %a = add nuw nsw i32 %x, %y
+  %b = or disjoint i32 %x, %y
+  ret void
+}
+
+define void @cast_flags(i32 %x) {
+entry:
+  %a = trunc nuw nsw i32 %x to i8
+  %b = zext nneg i32 %x to i64
+  ret void
+}
+
+define void @fp_flags(i32 %x, double %d) {
+entry:
+  %a = uitofp nsz nneg i32 %x to float
+  %b = fptrunc nnan double %d to float
+  %c = fadd fast float %a, 1.0
+  ret void
+}
+
+define void @memory_flags(ptr %p) {
+entry:
+  %a = alloca inalloca i32
+  %b = alloca swifterror ptr
+  %c = load volatile i32, ptr %p
+  %d = load atomic i32, ptr %p seq_cst, align 4
+  store atomic i32 %c, ptr %p seq_cst, align 4
+  %e = atomicrmw volatile add ptr %p, i32 1 seq_cst
+  %f = cmpxchg weak volatile ptr %p, i32 0, i32 1 seq_cst seq_cst
+  %g = getelementptr nuw nusw inbounds i32, ptr %p, i64 1
+  ret void
+}

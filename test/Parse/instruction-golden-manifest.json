@@ -1339,8 +1339,8 @@
     ]
   },
   {
-    "name": "getelementptr_nuw_nsw",
-    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = getelementptr nuw nsw i32, ptr %p, i64 %x\n  ret i64 0\n}\n",
+    "name": "getelementptr_nuw_nusw",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = getelementptr nuw nusw i32, ptr %p, i64 %x\n  ret i64 0\n}\n",
     "opcode": "getelementptr",
     "occurrence": 0,
     "tree": [

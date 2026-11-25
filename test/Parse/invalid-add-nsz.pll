@@ -1,0 +1,8 @@
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+; CHECK: fast-math flags are not valid on 'add'
+
+define i32 @f(i32 %x, i32 %y) {
+entry:
+  %r = add nsz i32 %x, %y
+  ret i32 %r
+}

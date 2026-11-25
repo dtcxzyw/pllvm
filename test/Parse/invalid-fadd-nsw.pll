@@ -1,0 +1,8 @@
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+; CHECK: instruction flag 'nsw' is not valid on 'fadd'
+
+define float @f(float %x, float %y) {
+entry:
+  %r = fadd nsw float %x, %y
+  ret float %r
+}

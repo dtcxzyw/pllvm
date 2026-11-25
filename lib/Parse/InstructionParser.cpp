@@ -255,6 +255,98 @@ static uint16_t parseInstructionFlags(TokenCursor &Cursor) {
   return Flags;
 }
 
+/// Instruction flags that LLVM IR accepts for each opcode.
+static uint16_t allowedInstructionFlags(llvm::StringRef Opcode) {
+  return llvm::StringSwitch<uint16_t>(Opcode)
+      .Cases({"add", "sub", "mul", "shl"}, FlagNUW | FlagNSW)
+      .Cases({"udiv", "sdiv", "lshr", "ashr"}, FlagExact)
+      .Case("or", FlagDisjoint)
+      .Case("trunc", FlagNUW | FlagNSW)
+      .Cases({"zext", "uitofp"}, FlagNNeg)
+      .Case("getelementptr", FlagNUW | FlagNUSW | FlagInBounds)
+      .Case("alloca", FlagInAlloca | FlagSwiftError)
+      .Cases({"load", "store"}, FlagVolatile | FlagAtomic)
+      .Cases({"cmpxchg", "atomicrmw"}, FlagVolatile)
+      .Case("icmp", FlagSameSign)
+      .Default(0);
+}
+
+static llvm::StringRef instructionFlagName(uint16_t Flag) {
+  switch (Flag) {
+  case FlagNUW:
+    return "nuw";
+  case FlagNSW:
+    return "nsw";
+  case FlagExact:
+    return "exact";
+  case FlagInBounds:
+    return "inbounds";
+  case FlagVolatile:
+    return "volatile";
+  case FlagAtomic:
+    return "atomic";
+  case FlagInAlloca:
+    return "inalloca";
+  case FlagSwiftError:
+    return "swifterror";
+  case FlagNUSW:
+    return "nusw";
+  case FlagNNeg:
+    return "nneg";
+  case FlagDisjoint:
+    return "disjoint";
+  case FlagSameSign:
+    return "samesign";
+  default:
+    return "unknown";
+  }
+}
+
+static llvm::StringRef firstInstructionFlagName(uint16_t Flags) {
+  static constexpr uint16_t Bits[] = {
+      FlagNUW,      FlagNSW,    FlagExact,    FlagInBounds,
+      FlagVolatile, FlagAtomic, FlagInAlloca, FlagSwiftError,
+      FlagNUSW,     FlagNNeg,   FlagDisjoint, FlagSameSign};
+  for (uint16_t Bit : Bits)
+    if (Flags & Bit)
+      return instructionFlagName(Bit);
+  return "unknown";
+}
+
+/// Opcodes that accept fast-math flags.
+static bool allowsFastMath(semir::Opcode Kind) {
+  switch (Kind) {
+  case semir::Opcode::FAdd:
+  case semir::Opcode::FSub:
+  case semir::Opcode::FMul:
+  case semir::Opcode::FDiv:
+  case semir::Opcode::FRem:
+  case semir::Opcode::FNeg:
+  case semir::Opcode::FCmp:
+  case semir::Opcode::FPTrunc:
+  case semir::Opcode::FPExt:
+  case semir::Opcode::UIToFP:
+  case semir::Opcode::SIToFP:
+  case semir::Opcode::Select:
+  case semir::Opcode::Call:
+  case semir::Opcode::Invoke:
+  case semir::Opcode::CallBr:
+    return true;
+  default:
+    return false;
+  }
+}
+
+static bool isFloatingPointType(semir::Module &Module, semir::TypeId Type) {
+  const semir::Type &Record = Module.Types.get(Type);
+  if (Record.Kind == semir::TypeKind::Float)
+    return true;
+  if (Record.Kind != semir::TypeKind::Vector)
+    return false;
+  return Module.Types.get(semir::TypeId(Record.Data0)).Kind ==
+         semir::TypeKind::Float;
+}
+
 static uint16_t parseAtomicOrdering(TokenCursor &Cursor) {
   uint16_t Ordering = 7;
   if (Cursor.atKeyword("unordered"))
@@ -674,6 +766,16 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   std::string OpcodeName = Cursor.spelling().str();
   Cursor.advance();
 
+  auto ReportInvalidInstructionFlags = [&](uint16_t Flags) {
+    uint16_t Invalid = Flags & ~allowedInstructionFlags(OpcodeName);
+    if (!Invalid)
+      return;
+    Context.Host.reportError(DiagnosticID::err_invalid_instruction, OpcodeToken,
+                             {"instruction flag '" +
+                              firstInstructionFlagName(Invalid).str() +
+                              "' is not valid on '" + OpcodeName + "'"});
+  };
+
   std::function<semir::MetadataId(TokenCursor &)> ParseMetadataValue;
   ParseMetadataValue = [&](TokenCursor &MetadataCursor) -> semir::MetadataId {
     semir::Module &Module = Context.Module;
@@ -852,6 +954,16 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
                                {"strictfp", "fastmath"});
       EffectiveFastMath = 0;
       ExplicitFastMath = true;
+    }
+    bool FastMathApplicable =
+        allowsFastMath(Kind) && (Kind != semir::Opcode::Select ||
+                                 isFloatingPointType(Context.Module, Type));
+    if (HasFastMath && !FastMathApplicable) {
+      Context.Host.reportError(
+          DiagnosticID::err_invalid_instruction, OpcodeToken,
+          {"fast-math flags are not valid on '" + OpcodeName + "'"});
+      EffectiveFastMath = 0;
+      ExplicitFastMath = false;
     }
     if (ExplicitFastMath)
       Flags |= FlagExplicitFastMath;
@@ -1206,6 +1318,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   }
   if (OpcodeName == "icmp" || OpcodeName == "fcmp") {
     uint16_t Flags = parseInstructionFlags(Cursor);
+    ReportInvalidInstructionFlags(Flags);
     uint16_t InlineFlags = 0;
     if (OpcodeName == "fcmp" && parseFastMath(Cursor, InlineFlags)) {
       FastMath |= InlineFlags;
@@ -1235,6 +1348,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
 
   if (OpcodeName == "alloca") {
     uint16_t Flags = parseInstructionFlags(Cursor);
+    ReportInvalidInstructionFlags(Flags);
     semir::TypeId AllocatedType = ParseInstructionType(Cursor);
     llvm::SmallVector<semir::ValueId, 0> Operands;
     uint32_t ExtraAlignment = 0;
@@ -1283,6 +1397,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   }
   if (OpcodeName == "atomicrmw") {
     uint16_t Flags = parseInstructionFlags(Cursor);
+    ReportInvalidInstructionFlags(Flags);
     uint32_t Operation = atomicOperation(Cursor.spelling());
     Cursor.advance();
     semir::TypeId PointerType = ParseInstructionType(Cursor);
@@ -1311,12 +1426,14 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   }
   if (OpcodeName == "cmpxchg") {
     uint16_t Flags = parseInstructionFlags(Cursor);
+    ReportInvalidInstructionFlags(Flags);
     bool Weak = false;
     if (Cursor.atKeyword("weak")) {
       Weak = true;
       Cursor.advance();
     }
     uint16_t ExtraFlags = parseInstructionFlags(Cursor);
+    ReportInvalidInstructionFlags(ExtraFlags);
     Flags |= ExtraFlags;
     semir::TypeId PointerType = ParseInstructionType(Cursor);
     semir::ValueId Pointer = ParseInstructionValue(PointerType, Cursor);
@@ -1359,6 +1476,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
 
   if (OpcodeName == "load") {
     uint16_t Flags = parseInstructionFlags(Cursor);
+    ReportInvalidInstructionFlags(Flags);
     semir::TypeId ResultType = ParseInstructionType(Cursor);
     Cursor.consume(TokenKind::Comma);
     semir::TypeId PointerType = ParseInstructionType(Cursor);
@@ -1373,9 +1491,9 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     while (Cursor.consume(TokenKind::Comma)) {
       if (Cursor.atKeyword("align")) {
         Cursor.advance();
-        uint64_t Value = 0;
-        Cursor.spelling().getAsInteger(10, Value);
-        Alignment = static_cast<uint32_t>(Value);
+        uint64_t Parsed = 0;
+        Cursor.spelling().getAsInteger(10, Parsed);
+        Alignment = static_cast<uint32_t>(Parsed);
         Cursor.advance();
       } else if (Cursor.atKeyword("!dbg")) {
         Cursor.advance(2);
@@ -1392,6 +1510,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   }
   if (OpcodeName == "store") {
     uint16_t Flags = parseInstructionFlags(Cursor);
+    ReportInvalidInstructionFlags(Flags);
     auto Typed = ParseInstructionTypedValue(Cursor);
     Cursor.consume(TokenKind::Comma);
     semir::TypeId PointerType = ParseInstructionType(Cursor);
@@ -1406,9 +1525,9 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     while (Cursor.consume(TokenKind::Comma)) {
       if (Cursor.atKeyword("align")) {
         Cursor.advance();
-        uint64_t Value = 0;
-        Cursor.spelling().getAsInteger(10, Value);
-        Alignment = static_cast<uint32_t>(Value);
+        uint64_t Parsed = 0;
+        Cursor.spelling().getAsInteger(10, Parsed);
+        Alignment = static_cast<uint32_t>(Parsed);
         Cursor.advance();
       } else if (Cursor.atKeyword("!dbg")) {
         Cursor.advance(2);
@@ -1426,6 +1545,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   }
   if (OpcodeName == "getelementptr") {
     uint16_t Flags = parseInstructionFlags(Cursor);
+    ReportInvalidInstructionFlags(Flags);
     semir::TypeId SourceType = ParseInstructionType(Cursor);
     Cursor.consume(TokenKind::Comma);
     semir::TypeId PointerType = ParseInstructionType(Cursor);
@@ -1985,6 +2105,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   auto BinaryIt = BinaryOps.find(OpcodeName);
   if (BinaryIt != BinaryOps.end()) {
     uint16_t Flags = parseInstructionFlags(Cursor);
+    ReportInvalidInstructionFlags(Flags);
     uint16_t InlineFastMath = 0;
     if (parseFastMath(Cursor, InlineFastMath)) {
       FastMath |= InlineFastMath;
@@ -1999,6 +2120,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   }
   if (OpcodeName == "fneg") {
     uint16_t Flags = parseInstructionFlags(Cursor);
+    ReportInvalidInstructionFlags(Flags);
     uint16_t InlineFastMath = 0;
     if (parseFastMath(Cursor, InlineFastMath)) {
       FastMath |= InlineFastMath;
@@ -2028,7 +2150,17 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   };
   auto CastIt = CastOps.find(OpcodeName);
   if (CastIt != CastOps.end()) {
+    // Conversions to floating point accept fast-math flags before their
+    // instruction flags, as in `uitofp nsz nneg i32 %x to float`.
+    uint16_t InlineFastMath = 0;
+    if ((OpcodeName == "fptrunc" || OpcodeName == "fpext" ||
+         OpcodeName == "uitofp" || OpcodeName == "sitofp") &&
+        parseFastMath(Cursor, InlineFastMath)) {
+      FastMath |= InlineFastMath;
+      HasFastMath = true;
+    }
     uint16_t Flags = parseInstructionFlags(Cursor);
+    ReportInvalidInstructionFlags(Flags);
     semir::TypeId SourceType = ParseInstructionType(Cursor);
     semir::ValueId Operand = ParseInstructionValue(SourceType, Cursor);
     Cursor.consumeKeyword("to");
