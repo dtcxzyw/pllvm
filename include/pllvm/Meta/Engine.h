@@ -245,8 +245,8 @@ public:
                                 llvm::ArrayRef<Value> Arguments);
 
 private:
-  struct Impl;
-  std::unique_ptr<Impl> P;
+  Runtime &RuntimeRef;
+  DiagnosticEngine &Diagnostics;
 };
 
 /// Parses a compile-time parameter list. Exposed so hosts can type-check
@@ -254,13 +254,6 @@ private:
 llvm::Expected<llvm::SmallVector<Parameter, 0>>
 parseParameters(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End,
                 bool MacroStyle);
-
-/// Renders a value as source tokens for quote splicing. Type and symbol values
-/// render their recorded spelling. Returns an empty vector for handles that
-/// have no textual form.
-llvm::Expected<llvm::SmallVector<Token, 0>>
-renderValueTokens(const Value &Value, DiagnosticEngine &Diagnostics,
-                  TokenIndex Location);
 
 } // namespace pllvm::meta
 
