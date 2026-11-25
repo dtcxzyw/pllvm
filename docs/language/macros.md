@@ -275,22 +275,10 @@ Structural errors are caught by `@pllvm.verify_module`.
 A failed meta execution fails the compilation. There is no silent fallback, and
 the compiler verifies every generated module before code generation.
 
-## Meta package
+## Compile-time helpers
 
-The toolchain ships `pllvm.meta`, a compile-time-only package of helpers for
-meta code, templates, and procedural macros. It is written in pllvm and
-compiled by the same frontend as user code. Import it like any other module:
-
-```llvm
-import pllvm.meta
-```
-
-The package adds no runtime symbols. Its helper interface is cached under
-`--cache-dir` and invalidated when the compiler version, target,
-configuration, or package source changes. The source-defined helpers include
-`max_hfa_members`, `debug_metadata_version`, `@pllvm.meta.require_size!`, and
-`@pllvm.meta.require_align!`.
-
+Meta code, `static_assert`, and constant initializers use the
+compiler-provided `@pllvm.meta.*` intrinsics. They add no runtime symbols.
 Assertions and constants can use the size, alignment, and type-kind helpers:
 
 ```llvm
@@ -301,11 +289,9 @@ static_assert @pllvm.meta.type_is_struct({ i32, i8 }), "expected a struct"
 const $pair_size = i64 @pllvm.meta.type_size({ i32, i64 })
 ```
 
-Procedural macros can use the `@pllvm.meta.*` builder wrappers, reflection
-operations, and diagnostics helpers. Reflection covers type size, alignment,
-kind, struct fields, array lengths, and function signatures. The wrappers are
-aliases for the builder intrinsics, and `@pllvm.meta.error` and
-`@pllvm.meta.warning` report source-located diagnostics.
+Reflection covers type size, alignment, kind, struct fields, array lengths, and
+function signatures. `@pllvm.meta.error` and `@pllvm.meta.warning` report
+source-located diagnostics from meta code.
 
 ```llvm
 proc_macro define void @gen_add(type $ty, symbol $name) {
@@ -316,13 +302,15 @@ entry:
   $bb = call block @pllvm.meta.block($f, "entry")
   $a = call value @pllvm.meta.param($bb, $ty, "a")
   $b = call value @pllvm.meta.param($bb, $ty, "b")
-  $sum = call value @pllvm.meta.add($bb, $a, $b, "sum")
-  call void @pllvm.meta.ret($bb, $sum)
+  call void @pllvm.meta.set_insertion_point(@pllvm.meta.insertion_point_at_end($bb))
+  $sum = call value @pllvm.meta.add($a, $b)
+  call void @pllvm.meta.set_name($sum, "sum")
+  call void @pllvm.meta.ret($sum)
   ret void
 }
 ```
 
-The package does not ship generators for trivial binary functions. A
+The compiler does not ship generators for trivial binary functions. A
 two-instruction definition is clearer written directly:
 
 ```llvm
@@ -334,12 +322,11 @@ entry:
 ```
 
 Keep a local proc macro only when generation is actually parameterized or
-repeated. The builder wrappers include integer, float, pointer, array, vector,
-and struct type construction plus function and global property setters. Debug metadata wrappers build files, compile units, basic and
+repeated. The builder intrinsics include integer, float, pointer, array,
+vector, and struct type construction plus function and global property
+setters. Debug metadata intrinsics build files, compile units, basic and
 composite types, members, derived types, subprograms, locations, lexical
 blocks, and local variables, and attach subprograms and locations.
-`@pllvm.meta.error!` and `@pllvm.meta.warning!` report source-located
-diagnostics.
 
 ## Imports
 

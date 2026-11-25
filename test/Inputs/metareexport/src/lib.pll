@@ -1,5 +1,3 @@
-import pllvm.meta
-
 meta define i64 @local_answer() {
 entry:
   ret i64 7

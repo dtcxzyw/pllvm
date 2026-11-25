@@ -266,11 +266,3 @@ The package is versioned with the compiler. Platform-specific declarations are
 selected with `#[cfg]`, and pointer-sized types are computed from
 `@pllvm.target_pointer_width()` when the module is resolved. Freestanding
 targets do not provide it.
-
-## Compile-time helpers
-
-`pllvm.meta` ships with the toolchain and is compile-time only. It provides
-builder wrappers, reflection over types and IR objects, diagnostic helpers, and
-code-generation utilities. It is written in pllvm, compiled by the same
-compiler, and never linked into a runtime program. Users may replace or extend
-it with their own meta packages.

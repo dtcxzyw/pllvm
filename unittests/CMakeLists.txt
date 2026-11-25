@@ -32,7 +32,7 @@ add_executable(pllvmUnitTests
   Meta/JITTest.cpp
   Meta/InterpreterTest.cpp
   Meta/ParityTest.cpp
-  Meta/MetaPackageTest.cpp
+  Meta/ReflectionTest.cpp
   CodeGen/CodeGenTest.cpp
   CodeGen/CImportTest.cpp)
 target_link_libraries(pllvmUnitTests PRIVATE

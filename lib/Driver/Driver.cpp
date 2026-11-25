@@ -6,7 +6,6 @@
 #include "pllvm/CodeGen/ExportHeader.h"
 #include "pllvm/Driver/LibcPackage.h"
 #include "pllvm/IR/IR.h"
-#include "pllvm/Meta/MetaPackage.h"
 #include "pllvm/Parse/Conditional.h"
 #include "pllvm/Parse/Lexer.h"
 #include "pllvm/Parse/Macros.h"
@@ -308,7 +307,6 @@ private:
                             llvm::StringRef LocalPath) const;
   llvm::SmallVector<ImportSpec, 0> collectImports(ParsedFile &Parsed,
                                                   bool WarnPlacement) const;
-  void ensureMetaInterface();
   bool isMappedPackage(llvm::StringRef Name) const;
   std::string packageNameFor(llvm::StringRef ModulePath,
                              llvm::StringRef Canonical) const;
@@ -324,7 +322,6 @@ private:
   llvm::SmallVector<std::unique_ptr<ModuleUnit>, 0> Units;
   llvm::StringMap<std::string> ModuleSources;
   llvm::StringMap<std::string> SourceModules;
-  bool MetaInterfaceReady = false;
 };
 
 } // namespace
@@ -704,51 +701,6 @@ std::string ModuleCompiler::cacheConfiguration() const {
   return Configuration;
 }
 
-void ModuleCompiler::ensureMetaInterface() {
-  if (MetaInterfaceReady)
-    return;
-  MetaInterfaceReady = true;
-
-  std::string Target = OptsRef.Target;
-  if (Target.empty())
-    Target = llvm::sys::getDefaultTargetTriple();
-  std::string Text = meta::generateMetaInterface(pllvm::version(), Target,
-                                                 cacheConfiguration());
-  if (OptsRef.CacheDir.empty())
-    return;
-
-  llvm::sys::fs::create_directories(OptsRef.CacheDir);
-  llvm::SmallString<256> Path(OptsRef.CacheDir);
-  llvm::sys::path::append(Path, "pllvm.meta.interface");
-  if (llvm::sys::fs::exists(Path)) {
-    auto BufferOrErr = llvm::MemoryBuffer::getFile(Path);
-    if (BufferOrErr) {
-      std::string Error;
-      if (meta::validateMetaInterface((*BufferOrErr)->getBuffer(),
-                                      pllvm::version(), Target,
-                                      cacheConfiguration(), Error)) {
-        if (OptsRef.Verbose)
-          llvm::errs() << "pllvm: meta interface cache hit\n";
-        return;
-      }
-      if (OptsRef.Verbose)
-        llvm::errs() << "pllvm: meta interface cache miss: " << Error << "\n";
-    }
-  }
-
-  std::error_code Ec;
-  llvm::raw_fd_ostream Stream(Path, Ec, llvm::sys::fs::OF_None);
-  if (Ec) {
-    if (OptsRef.Verbose)
-      llvm::errs() << "pllvm: cannot write meta interface cache: "
-                   << Ec.message() << "\n";
-    return;
-  }
-  Stream << Text;
-  if (OptsRef.Verbose)
-    llvm::errs() << "pllvm: meta interface cache miss for " << Path << "\n";
-}
-
 bool ModuleCompiler::checkDuplicateExternalSymbols() {
   llvm::StringMap<llvm::StringRef> Definitions;
   auto Check = [&](llvm::StringRef Name, semir::Linkage Linkage,
@@ -936,11 +888,9 @@ buildCachedMetaExports(ModuleUnit &Unit, semir::Module &Module,
 ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
                                     llvm::StringRef ModulePath, bool AllowCache,
                                     bool InterfaceOnly) {
-  bool BuiltinMeta = Path == "pllvm.meta";
   bool BuiltinLibc = libc::isLibcPackage(Path);
-  bool Builtin = BuiltinMeta || BuiltinLibc;
   std::string InterfacePath;
-  if (!Builtin) {
+  if (!BuiltinLibc) {
     if (llvm::sys::fs::is_directory(Path)) {
       llvm::SmallString<256> Candidate(Path);
       llvm::sys::path::append(Candidate, "lib.plli");
@@ -957,8 +907,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     }
   }
   std::string Canonical =
-      Builtin ? Path.str()
-              : canonicalPath(InterfacePath.empty() ? Path : InterfacePath);
+      BuiltinLibc ? Path.str()
+                  : canonicalPath(InterfacePath.empty() ? Path : InterfacePath);
   std::string ModulePathText = ModulePath.str();
   if (!InterfacePath.empty()) {
     if (auto It = ByPath.find(Canonical); It != ByPath.end()) {
@@ -1009,7 +959,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     ByPath[Canonical] = UnitPtr;
     return UnitPtr;
   }
-  if (!Builtin) {
+  if (!BuiltinLibc) {
     std::string PathError;
     if (!validateModulePath(ModulePathText, PathError)) {
       Diagnostics.report(DiagnosticID::err_invalid_module_path,
@@ -1070,13 +1020,10 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   uint64_t CacheSourceHash =
       BuiltinLibc ? static_cast<uint64_t>(
                         llvm::hash_value(libc::getLibcPackageSource(Path)))
-                  : (Builtin ? 0 : sourceHash(Canonical));
+                  : sourceHash(Canonical);
 
   FileID File;
-  if (BuiltinMeta) {
-    File =
-        SourceManagerRef.addBuffer("pllvm.meta", meta::getMetaPackageSource());
-  } else if (BuiltinLibc) {
+  if (BuiltinLibc) {
     llvm::StringRef Source = libc::getLibcPackageSource(Path);
     if (Source.empty()) {
       Diagnostics.report(DiagnosticID::err_unknown_libc_area, SourceLocation(),
@@ -1121,19 +1068,18 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
                            !OptsRef.EmitAsm && !OptsRef.EmitObj &&
                            !OptsRef.Compile && OptsRef.LTO.empty();
   llvm::SmallVector<MacroSource, 0> LocalMacroSources =
-      BuiltinMeta || BuiltinLibc ? llvm::SmallVector<MacroSource, 0>()
-                                 : collectMacroSources(Tokens);
+      BuiltinLibc ? llvm::SmallVector<MacroSource, 0>()
+                  : collectMacroSources(Tokens);
   llvm::SmallVector<MacroSource, 0> ImportedMacroSources;
   std::optional<ExpandedTokens> ExpandedHolder;
-  if (!BuiltinMeta && !BuiltinLibc) {
+  if (!BuiltinLibc) {
     TokenizedBuffer ProbeTokens = Tokens;
     DiagnosticEngine ProbeDiagnostics(SourceManagerRef);
     ParsedFile Probe = Parser::parseTokens(
         SourceManagerRef, std::move(ProbeTokens), ProbeDiagnostics);
     std::string ProbePackage = packageNameFor(ModulePathText, Canonical);
     for (const ImportSpec &Spec : collectImports(Probe, false)) {
-      if (llvm::StringRef(Spec.Path).starts_with("pllvm.meta") ||
-          libc::isLibcPackage(Spec.Path))
+      if (libc::isLibcPackage(Spec.Path))
         continue;
       std::string FullPath = Spec.Path;
       std::string LocalPath = Spec.Path;
@@ -1248,19 +1194,6 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   llvm::SmallVector<ImportedModule, 0> Interfaces;
   std::string CurrentPackage = packageNameFor(ModulePathText, Canonical);
   for (const ImportSpec &Spec : collectImports(*Unit.Parsed, true)) {
-    if (llvm::StringRef(Spec.Path).starts_with("pllvm.meta")) {
-      ImportedModule Imported;
-      ensureMetaInterface();
-      ModuleUnit *Dependency = compile("pllvm.meta", "pllvm.meta", false, true);
-      if (!Dependency)
-        return nullptr;
-      Imported.Module = Dependency->Interface.get();
-      Imported.Meta = Dependency->CompileTimeExports.get();
-      Imported.Location = Spec.Location;
-      Imported.Path = Spec.Path;
-      Interfaces.push_back(std::move(Imported));
-      continue;
-    }
     if (libc::isLibcPackage(Spec.Path)) {
       std::string LibcTriple = OptsRef.Target;
       if (LibcTriple.empty())
@@ -1275,8 +1208,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
         return nullptr;
       }
       ModuleUnit *Dependency =
-          compile(Spec.Path, Spec.Path,
-                  !OptsRef.CacheDir.empty() && !BuiltinMeta, true);
+          compile(Spec.Path, Spec.Path, !OptsRef.CacheDir.empty(), true);
       if (!Dependency)
         return nullptr;
       ImportedModule Imported;
@@ -1332,7 +1264,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     if (Import.Module && Import.Module->CacheHash != 0)
       CombinedHash = llvm::hash_combine(CombinedHash, Import.Module->CacheHash);
   Unit.CacheHash = CombinedHash;
-  if (AllowCache && (!Builtin || BuiltinLibc) && !OptsRef.CacheDir.empty()) {
+  if (AllowCache && !OptsRef.CacheDir.empty()) {
     llvm::SmallString<256> InterfacePath =
         cachePath(Canonical, ModulePathText, ".plli", Unit.CacheHash);
     llvm::SmallString<256> ObjectPath =
@@ -1455,7 +1387,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   LoweringOptions.DebugCompilationDir = OptsRef.DebugCompilationDir;
   if (OptsRef.SplitDwarf) {
     llvm::SmallString<256> DwoPath;
-    if (AllowCache && !Builtin && !OptsRef.CacheDir.empty()) {
+    if (AllowCache && !BuiltinLibc && !OptsRef.CacheDir.empty()) {
       DwoPath = cachePath(Canonical, ModulePathText, ".o", Unit.CacheHash);
       llvm::sys::path::replace_extension(DwoPath, "dwo");
     } else if (LinkMode) {

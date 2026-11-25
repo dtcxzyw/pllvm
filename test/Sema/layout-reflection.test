@@ -1,7 +1,5 @@
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
 
-import pllvm.meta
-
 static_assert @pllvm.meta.size_is(b8, 1), "byte size"
 static_assert @pllvm.meta.size_is(b24, 4), "byte allocation size"
 static_assert @pllvm.meta.size_is(ptr, 8), "64-bit pointer"

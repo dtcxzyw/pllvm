@@ -1,11 +1,9 @@
 ; RUN: %not %pllvm --emit-obj %s -o %t.o 2>&1 | %FileCheck %s
-; CHECK: meta package failure
-
-import pllvm.meta
+; CHECK: meta failure
 
 proc_macro define void @fail() {
 entry:
-  call void @pllvm.meta.error("meta package failure")
+  call void @pllvm.meta.error("meta failure")
   ret void
 }
 

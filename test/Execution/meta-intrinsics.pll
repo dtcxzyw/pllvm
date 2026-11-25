@@ -2,10 +2,8 @@
 ; RUN: %t
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll --implicit-check-not=pllvm.meta
-; CHECK-DAG: meta package ok
+; CHECK-DAG: meta intrinsics ok
 ; CHECK-DAG: @meta_global = dso_local global i32 0, align 8
-
-import pllvm.meta
 
 declare i32 @puts(ptr)
 
@@ -20,15 +18,15 @@ static_assert @pllvm.meta.type_is_pointer(ptr), "pointer"
 static_assert @pllvm.meta.type_is_struct({ i32, i8 }), "struct"
 static_assert @pllvm.meta.type_is_array([4 x i8]), "array"
 
-const $MAX_HFA_MEMBERS = i64 @pllvm.meta.max_hfa_members()
-const $DEBUG_METADATA_VERSION = i64 @pllvm.meta.debug_metadata_version()
-static_assert $MAX_HFA_MEMBERS == 4, "source meta function"
-static_assert $DEBUG_METADATA_VERSION == 3, "source meta constant"
-
 const $PAIR_SIZE = i64 @pllvm.meta.type_size({ i32, i64 })
 const $PAIR_ALIGN = i64 @pllvm.meta.type_align({ i32, i64 })
 static_assert $PAIR_SIZE == 16, "constant size reflection"
 static_assert $PAIR_ALIGN == 8, "constant align reflection"
+
+const $FIELDS = i64 @pllvm.meta.struct_field_count(type { i32, i64 })
+const $ARRAY = i64 @pllvm.meta.array_length(type [4 x i8])
+static_assert $FIELDS == 2, "struct field count"
+static_assert $ARRAY == 4, "array length"
 
 proc_macro define void @gen_meta_add(type $ty, symbol $name) {
 entry:
@@ -71,8 +69,6 @@ entry:
 
 @meta_global = dso_local global i32 0, align 8
 
-@pllvm.meta.require_size!(type i32, i64 4)
-@pllvm.meta.require_align!(type i32, i64 4)
 @gen_meta_add!(type i32, symbol @add_wrapped)
 @check_meta!(type i32)
 
@@ -90,15 +86,11 @@ entry:
   %all = and i1 %both, %ok3
   br i1 %all, label %pass, label %fail
 pass:
-  %p = getelementptr [17 x i8], ptr @msg, i64 0, i64 0
+  %p = getelementptr [20 x i8], ptr @msg, i64 0, i64 0
   call i32 @puts(ptr %p)
   ret i32 0
 fail:
   ret i32 1
 }
 
-@msg = constant [17 x i8] c"meta package ok\0A\00"
-
-@pllvm.meta.require_struct!(type { i32, i64 })
-@pllvm.meta.require_field_count!(type { i32, i64 }, i64 2)
-@pllvm.meta.require_array_length!(type [4 x i8], i64 4)
+@msg = constant [20 x i8] c"meta intrinsics ok\0A\00"

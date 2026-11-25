@@ -2,14 +2,12 @@
 ; RUN: %FileCheck %s --input-file=%t.ll --implicit-check-not=pllvm.meta
 ; CHECK: define i32 @main()
 
-import pllvm.meta
-
-const $SIZE = i64 @pllvm.meta.reflect_type_size(type i32)
-const $ALIGN = i64 @pllvm.meta.reflect_type_align(type i32)
-const $KIND = i64 @pllvm.meta.reflect_type_kind(type i32)
-const $FIELDS = i64 @pllvm.meta.reflect_struct_field_count(type { i32, i64 })
-const $ARRAY = i64 @pllvm.meta.reflect_array_length(type [4 x i8])
-const $PARAMS = i64 @pllvm.meta.reflect_function_param_count(type i32 (i32, i64))
+const $SIZE = i64 @pllvm.meta.type_size(i32)
+const $ALIGN = i64 @pllvm.meta.type_align(i32)
+const $KIND = i64 @pllvm.meta.type_kind(i32)
+const $FIELDS = i64 @pllvm.meta.struct_field_count(type { i32, i64 })
+const $ARRAY = i64 @pllvm.meta.array_length(type [4 x i8])
+const $PARAMS = i64 @pllvm.meta.function_param_count(type i32 (i32, i64))
 
 static_assert $SIZE == 4, "reflected size"
 static_assert $ALIGN == 4, "reflected alignment"
@@ -17,9 +15,9 @@ static_assert $KIND == 1, "reflected kind"
 static_assert $FIELDS == 2, "reflected field count"
 static_assert $ARRAY == 4, "reflected array length"
 static_assert $PARAMS == 2, "reflected parameter count"
-const $IS_INTEGER = i1 @pllvm.meta.reflect_type_is_integer(type i32)
-const $IS_STRUCT = i1 @pllvm.meta.reflect_type_is_struct(type { i32, i64 })
-const $IS_ARRAY = i1 @pllvm.meta.reflect_type_is_array(type [4 x i8])
+const $IS_INTEGER = i1 @pllvm.meta.type_is_integer(i32)
+const $IS_STRUCT = i1 @pllvm.meta.type_is_struct(type { i32, i64 })
+const $IS_ARRAY = i1 @pllvm.meta.type_is_array(type [4 x i8])
 static_assert $IS_INTEGER, "integer helper"
 static_assert $IS_STRUCT, "struct helper"
 static_assert $IS_ARRAY, "array helper"
