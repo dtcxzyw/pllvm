@@ -297,6 +297,13 @@ if ($LLVMArchiveUrl) {
     }
 }
 $LLVMBin = Join-Path $LLVMPrefix "bin"
+# The Windows GNU toolchain's llvm-config.exe needs libc++.dll and the
+# other runtime DLLs from the sibling sysroot before it can report a
+# version or run any other tool.
+$LLVMRuntimeBin = Get-LLVMRuntimeBin $LLVMPrefix
+if ($LLVMRuntimeBin) {
+    $env:Path = "$LLVMRuntimeBin;$env:Path"
+}
 $ResolvedVersion = Get-LLVMVersion $LLVMPrefix
 if (-not (Test-LLVMVersion $ResolvedVersion)) {
     Stop-Setup "LLVM $LLVMVersion is required, but $LLVMPrefix provides $ResolvedVersion"
@@ -306,7 +313,6 @@ $ClangXX = Join-Path $LLVMBin "clang++.exe"
 if (-not (Test-Path $Clang) -or -not (Test-Path $ClangXX)) {
     Stop-Setup "clang.exe and clang++.exe were not found under $LLVMBin"
 }
-$LLVMRuntimeBin = Get-LLVMRuntimeBin $LLVMPrefix
 
 $VSWhere = ""
 if (${env:ProgramFiles(x86)}) {

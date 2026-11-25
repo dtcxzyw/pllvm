@@ -317,7 +317,7 @@ install_llvm_archive() {
   local config
   config="$(find "$destination" -name llvm-config -type f -print -quit)"
   [ -n "$config" ] || die "llvm-config not found under $destination"
-  dirname "$(dirname "$config")"
+  LLVM_PREFIX="$(dirname "$(dirname "$config")")"
 }
 
 install_macos() {
@@ -335,7 +335,7 @@ install_macos() {
   fi
 
   if [ -n "${LLVM_ARCHIVE_URL:-}" ]; then
-    LLVM_PREFIX="$(install_llvm_archive "$LLVM_ARCHIVE_URL")"
+    install_llvm_archive "$LLVM_ARCHIVE_URL"
   elif [ -z "$LLVM_PREFIX" ] && command -v llvm-config >/dev/null 2>&1; then
     local candidate
     candidate="$(cd "$(dirname "$(command -v llvm-config)")/.." && pwd)"
