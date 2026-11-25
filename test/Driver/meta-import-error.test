@@ -1,0 +1,11 @@
+; RUN: %not %pllvm --package helpers=%S/../Inputs/metahelper %s -o %t.o 2>&1 | %FileCheck %s
+; CHECK: imported failure
+
+import helpers as h
+
+@h.pkg_fail!()
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

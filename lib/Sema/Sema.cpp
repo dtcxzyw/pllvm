@@ -7,7 +7,7 @@
 #include "pllvm/Meta/Engine.h"
 #include "pllvm/Meta/Interpreter.h"
 #include "pllvm/Meta/JIT.h"
-#include "pllvm/Meta/MetaPackage.h"
+#include "pllvm/Meta/Reflection.h"
 #include "pllvm/Meta/ValueABI.h"
 #include "pllvm/Parse/ConstantParser.h"
 #include "pllvm/Parse/InstructionParser.h"
@@ -1180,6 +1180,37 @@ struct Sema::Impl : codegen::CImportHooks,
   uint32_t CurrentInsertionPoint = ~0u;
   bool RanProcMacro = false;
   TokenIndex LastProcMacroLocation;
+
+  // Token buffers of the compile-time functions currently being executed.
+  // A function defined in another module carries token indices from that
+  // module, so diagnostics must fall back to the invocation site.
+  struct ExecutionScopeState {
+    const TokenizedBuffer *Tokens = nullptr;
+    TokenIndex Invocation;
+  };
+  llvm::SmallVector<ExecutionScopeState, 4> ExecutionScopes;
+
+  TokenIndex normalizeExecutionLocation(TokenIndex Location) const {
+    if (ExecutionScopes.empty())
+      return Location;
+    const ExecutionScopeState &Scope = ExecutionScopes.back();
+    if (Scope.Tokens != &this->syntax().Tokens)
+      return Scope.Invocation;
+    return Location;
+  }
+
+  struct ExecutionScope {
+    Impl &Self;
+    ExecutionScope(Impl &Self, const TokenizedBuffer *Tokens,
+                   TokenIndex Invocation)
+        : Self(Self) {
+      ExecutionScopeState State;
+      State.Tokens = Tokens;
+      State.Invocation = Self.normalizeExecutionLocation(Invocation);
+      Self.ExecutionScopes.push_back(State);
+    }
+    ~ExecutionScope() { Self.ExecutionScopes.pop_back(); }
+  };
 
   struct CompileTimeRuntime : meta::Runtime {
     Impl &Self;
@@ -5515,6 +5546,7 @@ Sema::Impl::evaluateInlineMetaBlock(TokenIndex Open, TokenIndex Close,
              Module.Names.get(semir::NameId(Type.Data0)) == "str") {
     Function.ReturnKind = meta::ValueKind::String;
   }
+  ExecutionScope Scope(*this, Function.Tokens, Open);
   CompileTimeRuntime Runtime(*this, false);
   meta::Engine Engine(Runtime, Diagnostics);
   return Engine.execute(Function, {});
@@ -7526,7 +7558,6 @@ llvm::Expected<meta::Value>
 Sema::Impl::evaluateMetaFunctionValue(llvm::StringRef Name,
                                       llvm::ArrayRef<meta::Value> Args,
                                       TokenIndex Location) {
-  (void)Location;
   std::string Key = Name.str();
   for (const meta::Value &Argument : Args) {
     Key += ":";
@@ -7547,6 +7578,7 @@ Sema::Impl::evaluateMetaFunctionValue(llvm::StringRef Name,
                                        "'");
   }
   const MetaFunctionDef &Definition = DefinitionIt->second;
+  ExecutionScope Scope(*this, Definition.Tokens, Location);
   meta::FunctionDefinition Function;
   Function.Name = Name.str();
   Function.Tokens = Definition.Tokens;
@@ -7883,7 +7915,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
                                TokenIndex Location) {
   ProcValue Result;
   llvm::SmallVector<ProcValue, 8> Args(Arguments.begin(), Arguments.end());
-  (void)Location;
+  Location = normalizeExecutionLocation(Location);
   for (const ProcValue &Argument : Args) {
     bool Valid = true;
     switch (Argument.ValueKind) {
@@ -8090,7 +8122,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     }
     if (Suffix == "error" || Suffix == "warning") {
       std::string Message =
-          Args.empty() ? "meta package diagnostic" : Args[0].Text;
+          Args.empty() ? "compile-time diagnostic" : Args[0].Text;
       if (Suffix == "error")
         error(DiagnosticID::err_meta_diagnostic, Location, {Message});
       else
@@ -10600,6 +10632,7 @@ void Sema::Impl::executeProcMacroWithArguments(
     return;
   }
   const ProcMacroDef &Definition = MacroIt->second;
+  ExecutionScope Scope(*this, Definition.Tokens, Location);
   auto ParsedParameters = meta::parseParameters(
       *Definition.Tokens, Definition.ParamsBegin, Definition.ParamsEnd, false);
   if (!ParsedParameters) {

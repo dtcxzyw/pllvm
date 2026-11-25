@@ -17,3 +17,15 @@ entry:
   call void @pllvm.ret($sum)
   ret void
 }
+
+proc_macro define void @pkg_warn() {
+entry:
+  call void @pllvm.meta.warning("imported warning")
+  ret void
+}
+
+proc_macro define void @pkg_fail() {
+entry:
+  call void @pllvm.meta.error("imported failure")
+  ret void
+}
