@@ -9,10 +9,13 @@
 param(
     [string]$LLVMPrefix = "",
     [string]$LLVMInstallerUrl = "",
+    [string]$LLVMArchiveUrl = "",
+    [string]$LLVMArchiveSha256 = "",
     [switch]$SkipPython
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
@@ -145,6 +148,58 @@ function Install-LLVM() {
     return $Installed
 }
 
+function Install-LLVMArchive() {
+    $Destination = Join-Path $Root "work\llvm-$LLVMVersion"
+    $Config = Get-ChildItem -Path $Destination -Filter llvm-config.exe `
+        -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $Config) {
+        $Archive = Join-Path $Root "work\llvm-archive"
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Archive) | Out-Null
+        Write-Log "Downloading LLVM archive"
+        Invoke-WebRequest -Uri $LLVMArchiveUrl -OutFile $Archive -UseBasicParsing
+        if ($LLVMArchiveSha256) {
+            $Actual = (Get-FileHash -Algorithm SHA256 $Archive).Hash.ToLower()
+            if ($Actual -ne $LLVMArchiveSha256.ToLower()) {
+                Stop-Setup "LLVM archive checksum mismatch: expected $LLVMArchiveSha256, got $Actual"
+            }
+        }
+        if (-not (Test-Command tar)) {
+            Stop-Setup "tar.exe is required to extract $LLVMArchiveUrl"
+        }
+        New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+        Write-Log "Extracting LLVM archive"
+        & tar -xf $Archive -C $Destination | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            Stop-Setup "LLVM archive extraction failed"
+        }
+        Remove-Item -Force $Archive
+        $Config = Get-ChildItem -Path $Destination -Filter llvm-config.exe `
+            -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
+    if (-not $Config) {
+        Stop-Setup "llvm-config.exe not found in $Destination"
+    }
+    return (Split-Path -Parent (Split-Path -Parent $Config.FullName))
+}
+
+function Get-LLVMRuntimeBin([string]$Prefix) {
+    # The Windows GNU toolchain keeps libc++ and its runtime DLLs in a sibling
+    # sysroot directory.
+    $Parent = Split-Path -Parent $Prefix
+    $Candidates = @()
+    if (Test-Path $Parent) {
+        $Candidates = @(Get-ChildItem -Path $Parent -Directory `
+            -ErrorAction SilentlyContinue |
+            ForEach-Object { Join-Path $_.FullName "bin" })
+    }
+    foreach ($Candidate in @((Join-Path $Parent "bin")) + $Candidates) {
+        if (Test-Path (Join-Path $Candidate "libc++.dll")) {
+            return $Candidate
+        }
+    }
+    return $null
+}
+
 function Install-BuildTools() {
     if (-not (Test-Command cmake)) {
         if (Test-Command winget) {
@@ -233,16 +288,25 @@ function Add-ToUserPath([string]$Directory) {
 }
 
 Write-Log "Locating LLVM $LLVMVersion ($LLVMChannel channel)"
-$LLVMPrefix = Find-LLVM
-if (-not $LLVMPrefix) {
-    $LLVMPrefix = Install-LLVM
+if ($LLVMArchiveUrl) {
+    $LLVMPrefix = Install-LLVMArchive
+} else {
+    $LLVMPrefix = Find-LLVM
+    if (-not $LLVMPrefix) {
+        $LLVMPrefix = Install-LLVM
+    }
 }
 $LLVMBin = Join-Path $LLVMPrefix "bin"
+$ResolvedVersion = Get-LLVMVersion $LLVMPrefix
+if (-not (Test-LLVMVersion $ResolvedVersion)) {
+    Stop-Setup "LLVM $LLVMVersion is required, but $LLVMPrefix provides $ResolvedVersion"
+}
 $Clang = Join-Path $LLVMBin "clang.exe"
 $ClangXX = Join-Path $LLVMBin "clang++.exe"
 if (-not (Test-Path $Clang) -or -not (Test-Path $ClangXX)) {
     Stop-Setup "clang.exe and clang++.exe were not found under $LLVMBin"
 }
+$LLVMRuntimeBin = Get-LLVMRuntimeBin $LLVMPrefix
 
 $VSWhere = ""
 if (${env:ProgramFiles(x86)}) {
@@ -260,12 +324,21 @@ if ($VSWhere -and (Test-Path $VSWhere)) {
 }
 
 Install-BuildTools
+# Install-BuildTools refreshes PATH from the persisted environment, so add the
+# LLVM binaries and the toolchain runtime back before building GoogleTest.
+$env:Path = "$LLVMBin;$env:Path"
+if ($LLVMRuntimeBin) {
+    $env:Path = "$LLVMRuntimeBin;$env:Path"
+}
 $GTestRoot = Install-GTest $Clang $ClangXX
 
 Write-Log "Configuring the environment"
 [Environment]::SetEnvironmentVariable("PLLVM_LLVM_PREFIX", $LLVMPrefix, "User")
 $env:PLLVM_LLVM_PREFIX = $LLVMPrefix
 Add-ToUserPath $LLVMBin
+if ($LLVMRuntimeBin) {
+    Add-ToUserPath $LLVMRuntimeBin
+}
 if (Test-Path $GTestRoot) {
     [Environment]::SetEnvironmentVariable("PLLVM_GTEST_ROOT", $GTestRoot, "User")
     $env:PLLVM_GTEST_ROOT = $GTestRoot
@@ -305,6 +378,9 @@ if (-not $SkipPython) {
 if ($env:GITHUB_PATH) {
     $UvBin = Join-Path $env:USERPROFILE ".local\bin"
     [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$LLVMBin`n")
+    if ($LLVMRuntimeBin) {
+        [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$LLVMRuntimeBin`n")
+    }
     if (Test-Path (Join-Path $UvBin "uv.exe")) {
         [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$UvBin`n")
     }

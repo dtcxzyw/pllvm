@@ -63,7 +63,10 @@ jobs:
 
   macos:
     runs-on: macos-14
-    timeout-minutes: 90
+    timeout-minutes: 120
+    env:
+      LLVM_ARCHIVE_URL: ${{ vars.PLLVM_MACOS_LLVM_ARCHIVE_URL || 'https://github.com/trcrsired/llvm-releases/releases/download/llvm24-20261107/aarch64-apple-darwin24.tar.xz' }}
+      LLVM_ARCHIVE_SHA256: ${{ vars.PLLVM_MACOS_LLVM_ARCHIVE_SHA256 || 'a3c62e8895fcab999df70096d1e7892d44eae9b7592268a4ee96bddab3de63b4' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -71,43 +74,14 @@ jobs:
       - name: Check setup script
         run: bash -n setup.sh
 
-      - name: Locate LLVM toolchain
-        id: llvm
-        shell: bash
-        env:
-          LLVM_ARCHIVE_URL: ${{ vars.PLLVM_MACOS_LLVM_ARCHIVE_URL }}
-          LLVM_ARCHIVE_SHA256: ${{ vars.PLLVM_MACOS_LLVM_ARCHIVE_SHA256 }}
-        run: |
-          version="$(sed -e 's/#.*//' llvm-version.txt | tr -d '[:space:]')"
-          available=false
-          if [ -n "$LLVM_ARCHIVE_URL" ]; then
-            available=true
-          elif brew list --versions "llvm@${version}" >/dev/null 2>&1; then
-            available=true
-          elif command -v llvm-config >/dev/null 2>&1 &&
-               llvm-config --version | grep -q "^${version}\\."; then
-            available=true
-          fi
-          echo "available=${available}" >> "$GITHUB_OUTPUT"
-          if [ "$available" != true ]; then
-            echo "::notice::LLVM ${version} is not available from Homebrew on this runner; set the PLLVM_MACOS_LLVM_ARCHIVE_URL repository variable to a nightly toolchain archive to enable the macOS build."
-          fi
-
       - name: Set up toolchain
-        if: steps.llvm.outputs.available == 'true'
-        env:
-          LLVM_ARCHIVE_URL: ${{ vars.PLLVM_MACOS_LLVM_ARCHIVE_URL }}
-          LLVM_ARCHIVE_SHA256: ${{ vars.PLLVM_MACOS_LLVM_ARCHIVE_SHA256 }}
         run: |
           ./setup.sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Pre-commit
-        if: steps.llvm.outputs.available == 'true'
         run: uv run pre-commit run --all-files
 
       - name: Build and test
-        if: steps.llvm.outputs.available == 'true'
         run: |
           cmake --preset dev
           cmake --build --preset dev --parallel "$(sysctl -n hw.ncpu)"
@@ -116,7 +90,10 @@ jobs:
 
   windows:
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 120
+    env:
+      LLVM_ARCHIVE_URL: ${{ vars.PLLVM_WINDOWS_LLVM_ARCHIVE_URL || 'https://github.com/trcrsired/llvm-releases/releases/download/llvm24-20261107/x86_64-windows-gnu.tar.xz' }}
+      LLVM_ARCHIVE_SHA256: ${{ vars.PLLVM_WINDOWS_LLVM_ARCHIVE_SHA256 || '754277857387e78f210b6ae37590b55fc37c5e043be9d8b8197306b1823145bf' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -133,53 +110,16 @@ jobs:
             exit 1
           }
 
-      - name: Locate LLVM toolchain
-        id: llvm
-        shell: pwsh
-        env:
-          LLVM_INSTALLER_URL: ${{ vars.PLLVM_WINDOWS_LLVM_INSTALLER_URL }}
-        run: |
-          $version = ((Get-Content llvm-version.txt) |
-            ForEach-Object { $_ -replace "#.*$", "" } | Out-String).Trim()
-          $available = $false
-          if ($env:LLVM_INSTALLER_URL) {
-            $available = $true
-          } else {
-            $candidates = @($env:PLLVM_LLVM_PREFIX,
-              (Join-Path $env:ProgramFiles "LLVM"))
-            foreach ($candidate in $candidates) {
-              if (-not $candidate) { continue }
-              $config = Join-Path $candidate "bin\llvm-config.exe"
-              if (Test-Path $config) {
-                $found = (& $config --version | Out-String).Trim()
-                if ($found.StartsWith("$version.")) { $available = $true }
-              }
-            }
-          }
-          "available=$($available.ToString().ToLower())" >> $env:GITHUB_OUTPUT
-          if (-not $available) {
-            Write-Host "::notice::LLVM $version is not installed on this runner; set the PLLVM_WINDOWS_LLVM_INSTALLER_URL repository variable to a nightly MSI to enable the Windows build."
-          }
-
       - name: Set up toolchain
-        if: steps.llvm.outputs.available == 'true'
         shell: pwsh
-        env:
-          LLVM_INSTALLER_URL: ${{ vars.PLLVM_WINDOWS_LLVM_INSTALLER_URL }}
         run: |
-          if ($env:LLVM_INSTALLER_URL) {
-            ./setup.ps1 -LLVMInstallerUrl $env:LLVM_INSTALLER_URL
-          } else {
-            ./setup.ps1
-          }
+          ./setup.ps1 -LLVMArchiveUrl $env:LLVM_ARCHIVE_URL -LLVMArchiveSha256 $env:LLVM_ARCHIVE_SHA256
 
       - name: Pre-commit
-        if: steps.llvm.outputs.available == 'true'
         shell: pwsh
         run: uv run pre-commit run --all-files
 
       - name: Build and test
-        if: steps.llvm.outputs.available == 'true'
         shell: pwsh
         run: |
           cmake --preset dev

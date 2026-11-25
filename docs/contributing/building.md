@@ -25,10 +25,12 @@ LLVM_ARCHIVE_SHA256=<sha256> \
 
 On Windows, `setup.ps1` looks for `llvm-config.exe` on `PATH`, in
 `PLLVM_LLVM_PREFIX`, and in `%ProgramFiles%\LLVM`. It can install LLVM with
-winget, or install a specific nightly build:
+winget, install a nightly MSI, or unpack a toolchain archive:
 
 ```powershell
 .\setup.ps1 -LLVMInstallerUrl https://example.invalid/LLVM-24-nightly-win64.msi
+.\setup.ps1 -LLVMArchiveUrl https://example.invalid/llvm-win64.tar.xz `
+  -LLVMArchiveSha256 <sha256>
 ```
 
 The build does not require MLIR APIs. MLIR is only needed when the linked Clang
@@ -86,10 +88,13 @@ optional LLVM features; the build does not require their development packages.
 
 The dev preset enables warnings as errors. CI builds dev, ASan, and UBSan on
 Linux, and builds dev plus the portable lit suites on macOS and Windows. The
-`Driver` and `Execution` suites encode x86-64 Linux objects and host execution
-with POSIX shell tooling, so they are excluded outside Linux until they grow
-per-platform expectations. ASan and UBSan are not part of the Windows CI
-matrix.
+macOS and Windows jobs download a pinned LLVM 24 nightly archive, so they do
+not depend on the runner's preinstalled toolchain. The Windows job uses the
+Windows GNU build of that nightly; local Windows development should use the
+MSVC-targeting LLVM installation described above. The `Driver` and `Execution`
+suites encode x86-64 Linux objects and host execution with POSIX shell tooling,
+so they are excluded outside Linux until they grow per-platform expectations.
+ASan and UBSan are not part of the Windows CI matrix.
 
 ## Outputs
 
