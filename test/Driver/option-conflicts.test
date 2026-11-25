@@ -8,6 +8,16 @@
 ; RUN: %not %pllvm --opt-level fast %s -o %t 2>&1 | %FileCheck %s --check-prefix=LEVEL-FAST
 ; LEVEL: invalid optimization level '9'; expected 0, 1, 2, 3, s, or z
 ; LEVEL-FAST: invalid optimization level 'fast'; expected 0, 1, 2, 3, s, or z
+; RUN: %not %pllvm --lto fat %s -o %t 2>&1 | %FileCheck %s --check-prefix=LTO
+; RUN: %not %pllvm --strip symbols %s -o %t 2>&1 | %FileCheck %s --check-prefix=STRIP
+; RUN: %not %pllvm --codegen-units 0 %s -o %t 2>&1 | %FileCheck %s --check-prefix=CGU
+; RUN: %not %pllvm --template-depth nope %s -o %t 2>&1 | %FileCheck %s --check-prefix=DEPTH
+; RUN: %not %pllvm --dwarf-version 9 %s -o %t 2>&1 | %FileCheck %s --check-prefix=DWARF
+; LTO: invalid LTO mode 'fat'; expected full, thin, false, or none
+; STRIP: invalid strip mode 'symbols'; expected debug, all, true, false, or none
+; CGU: invalid codegen unit count '0'; expected a positive integer
+; DEPTH: invalid template depth 'nope'; expected a positive integer
+; DWARF: invalid DWARF version '9'; expected 2, 3, 4, or 5
 
 define i32 @main() {
 entry:

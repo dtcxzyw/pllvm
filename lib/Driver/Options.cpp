@@ -138,8 +138,14 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
   Options.DefaultNounwind = hasArg(Parsed, OPT_default_nounwind);
   Options.DefaultNoundef = hasArg(Parsed, OPT_default_noundef);
   llvm::StringRef TemplateDepth = getValue(Parsed, OPT_template_depth);
-  if (!TemplateDepth.empty())
-    TemplateDepth.getAsInteger(10, Options.TemplateDepth);
+  if (!TemplateDepth.empty() &&
+      (TemplateDepth.getAsInteger(10, Options.TemplateDepth) ||
+       Options.TemplateDepth == 0)) {
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "invalid template depth '%s'; expected a positive integer",
+        TemplateDepth.str().c_str());
+  }
   Options.PgoGenerate = hasArg(Parsed, OPT_pgo_generate);
   Options.PgoContextSensitive =
       hasArg(Parsed, OPT_pgo_context_sensitive) || hasArg(Parsed, OPT_pgo_cs);
@@ -294,6 +300,39 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
         llvm::inconvertibleErrorCode(),
         "invalid optimization level '%s'; expected 0, 1, 2, 3, s, or z",
         Options.OptLevel.c_str());
+  }
+  if (!Options.LTO.empty() && Options.LTO != "full" && Options.LTO != "thin" &&
+      Options.LTO != "false" && Options.LTO != "none") {
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "invalid LTO mode '%s'; expected full, thin, false, or none",
+        Options.LTO.c_str());
+  }
+  if (!Options.Strip.empty() && Options.Strip != "debug" &&
+      Options.Strip != "all" && Options.Strip != "true" &&
+      Options.Strip != "false" && Options.Strip != "none") {
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "invalid strip mode '%s'; expected debug, all, true, false, or none",
+        Options.Strip.c_str());
+  }
+  if (!Options.CodegenUnits.empty()) {
+    unsigned Count = 0;
+    if (llvm::StringRef(Options.CodegenUnits).getAsInteger(10, Count) ||
+        Count == 0)
+      return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
+          "invalid codegen unit count '%s'; expected a positive integer",
+          Options.CodegenUnits.c_str());
+  }
+  if (!Options.DwarfVersion.empty()) {
+    unsigned Version = 0;
+    if (llvm::StringRef(Options.DwarfVersion).getAsInteger(10, Version) ||
+        Version < 2 || Version > 5)
+      return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
+          "invalid DWARF version '%s'; expected 2, 3, 4, or 5",
+          Options.DwarfVersion.c_str());
   }
 
   // `--` forwards arguments to a program run by the package tool.
