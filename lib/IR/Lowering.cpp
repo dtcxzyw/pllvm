@@ -616,15 +616,26 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
     case semir::Opcode::ShuffleVector: {
       if (Operands.size() != 3)
         break;
-      auto *Mask = llvm::dyn_cast<llvm::ConstantDataVector>(Operands[2]);
-      if (!Mask)
+      auto *MaskType =
+          llvm::dyn_cast<llvm::FixedVectorType>(Operands[2]->getType());
+      if (!MaskType)
         break;
       llvm::SmallVector<int, 8> MaskValues;
-      for (unsigned I = 0; I != Mask->getNumElements(); ++I)
-        MaskValues.push_back(
-            static_cast<int>(Mask->getElementAsAPInt(I).getSExtValue()));
-      Result = llvm::ConstantExpr::getShuffleVector(Operands[0], Operands[1],
-                                                    MaskValues);
+      bool ValidMask = true;
+      for (unsigned I = 0; I != MaskType->getNumElements(); ++I) {
+        llvm::Constant *Element = Operands[2]->getAggregateElement(I);
+        if (auto *Index = llvm::dyn_cast_or_null<llvm::ConstantInt>(Element))
+          MaskValues.push_back(static_cast<int>(Index->getSExtValue()));
+        else if (llvm::isa_and_nonnull<llvm::UndefValue>(Element))
+          MaskValues.push_back(-1);
+        else {
+          ValidMask = false;
+          break;
+        }
+      }
+      if (ValidMask)
+        Result = llvm::ConstantExpr::getShuffleVector(Operands[0], Operands[1],
+                                                      MaskValues);
       break;
     }
     case semir::Opcode::DsoLocalEquivalent:
