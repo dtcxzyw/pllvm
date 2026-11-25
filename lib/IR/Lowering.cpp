@@ -1683,11 +1683,13 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId InstId,
     if (!Require(2))
       return nullptr;
     auto Op = static_cast<llvm::AtomicRMWInst::BinOp>(Extra.Extra0);
-    return Builder.CreateAtomicRMW(
+    llvm::AtomicRMWInst *RMW = Builder.CreateAtomicRMW(
         Op, Values[0], Values[1],
         Extra.Alignment ? llvm::MaybeAlign(Extra.Alignment)
                         : llvm::MaybeAlign(),
         getAtomicOrdering(Extra.Predicate), getSyncScope(Extra.Extra1));
+    RMW->setVolatile((Inst.Flags & 16) != 0);
+    return RMW;
   }
   case semir::Opcode::CmpXchg: {
     if (!Require(3))
@@ -1700,6 +1702,7 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId InstId,
         getAtomicOrdering(static_cast<uint16_t>(Extra.Extra0)),
         getSyncScope(Extra.Extra2));
     Cmpxchg->setWeak(Extra.Extra1 != 0);
+    Cmpxchg->setVolatile((Inst.Flags & 16) != 0);
     return Cmpxchg;
   }
   case semir::Opcode::GetElementPtr: {
