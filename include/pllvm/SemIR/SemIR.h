@@ -239,6 +239,10 @@ struct Type {
   uint32_t Data3 = 0;
 };
 
+/// Instruction flag bits stored in Inst::Flags.  Bits without a name here are
+/// still local to the parser's encoding.
+constexpr uint16_t InstFlagElementwise = 1u << 13;
+
 /// Fixed-size instruction header. Operands and source information live in side
 /// tables; the common header stays at 16 bytes.
 struct Inst {

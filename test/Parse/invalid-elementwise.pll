@@ -1,0 +1,14 @@
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+; CHECK: elementwise load must be atomic
+; CHECK: atomic elementwise load cannot be sequentially consistent
+; CHECK: atomic elementwise load operand must have fixed vector type
+; CHECK: atomicrmw elementwise operand must have fixed vector type
+
+define void @f(ptr %p) {
+entry:
+  %a = load elementwise <4 x i32>, ptr %p, align 16
+  %b = load atomic elementwise <4 x i32>, ptr %p seq_cst, align 16
+  %c = load atomic elementwise i32, ptr %p monotonic, align 4
+  %d = atomicrmw elementwise add ptr %p, i32 0 monotonic
+  ret void
+}

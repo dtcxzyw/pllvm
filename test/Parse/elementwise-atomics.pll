@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %pllvm --check %s
+; RUN: %llvm-as %t.ll -o %t.bc
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; LLVM 24 elementwise atomics operate on fixed vectors.
+define void @f(ptr %p) {
+entry:
+  %v = load atomic elementwise <4 x i32>, ptr %p monotonic, align 16
+  store atomic elementwise <4 x i32> %v, ptr %p monotonic, align 16
+  %r = atomicrmw elementwise add ptr %p, <4 x i32> zeroinitializer monotonic
+  ret void
+}
+
+; CHECK: load atomic elementwise <4 x i32>, ptr %p monotonic, align 16
+; CHECK: store atomic elementwise <4 x i32> %{{[0-9]+}}, ptr %p monotonic, align 16
+; CHECK: atomicrmw elementwise add ptr %p, <4 x i32> zeroinitializer monotonic

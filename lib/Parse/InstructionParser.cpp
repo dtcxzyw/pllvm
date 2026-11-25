@@ -67,6 +67,8 @@ constexpr uint16_t FlagDisjoint = 1u << 11;
 
 constexpr uint16_t FlagSameSign = 1u << 12;
 
+constexpr uint16_t FlagElementwise = semir::InstFlagElementwise;
+
 class TokenCursor {
 public:
   TokenCursor(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End)
@@ -249,6 +251,9 @@ static uint16_t parseInstructionFlags(TokenCursor &Cursor) {
     } else if (Cursor.atKeyword("samesign")) {
       Flags |= FlagSameSign;
       Cursor.advance();
+    } else if (Cursor.atKeyword("elementwise")) {
+      Flags |= FlagElementwise;
+      Cursor.advance();
     } else {
       break;
     }
@@ -266,8 +271,9 @@ static uint16_t allowedInstructionFlags(llvm::StringRef Opcode) {
       .Cases({"zext", "uitofp"}, FlagNNeg)
       .Case("getelementptr", FlagNUW | FlagNUSW | FlagInBounds)
       .Case("alloca", FlagInAlloca | FlagSwiftError)
-      .Cases({"load", "store"}, FlagVolatile | FlagAtomic)
-      .Cases({"cmpxchg", "atomicrmw"}, FlagVolatile)
+      .Cases({"load", "store"}, FlagVolatile | FlagAtomic | FlagElementwise)
+      .Case("cmpxchg", FlagVolatile)
+      .Case("atomicrmw", FlagVolatile | FlagElementwise)
       .Case("icmp", FlagSameSign)
       .Default(0);
 }
@@ -298,6 +304,8 @@ static llvm::StringRef instructionFlagName(uint16_t Flag) {
     return "disjoint";
   case FlagSameSign:
     return "samesign";
+  case FlagElementwise:
+    return "elementwise";
   default:
     return "unknown";
   }
@@ -305,9 +313,9 @@ static llvm::StringRef instructionFlagName(uint16_t Flag) {
 
 static llvm::StringRef firstInstructionFlagName(uint16_t Flags) {
   static constexpr uint16_t Bits[] = {
-      FlagNUW,      FlagNSW,    FlagExact,    FlagInBounds,
-      FlagVolatile, FlagAtomic, FlagInAlloca, FlagSwiftError,
-      FlagNUSW,     FlagNNeg,   FlagDisjoint, FlagSameSign};
+      FlagNUW,      FlagNSW,      FlagExact,      FlagInBounds, FlagVolatile,
+      FlagAtomic,   FlagInAlloca, FlagSwiftError, FlagNUSW,     FlagNNeg,
+      FlagDisjoint, FlagSameSign, FlagElementwise};
   for (uint16_t Bit : Bits)
     if (Flags & Bit)
       return instructionFlagName(Bit);
@@ -346,6 +354,11 @@ static bool isFloatingPointType(semir::Module &Module, semir::TypeId Type) {
     return false;
   return Module.Types.get(semir::TypeId(Record.Data0)).Kind ==
          semir::TypeKind::Float;
+}
+
+static bool isFixedVectorType(semir::Module &Module, semir::TypeId Type) {
+  const semir::Type &Record = Module.Types.get(Type);
+  return Record.Kind == semir::TypeKind::Vector && (Record.Flags & 1) == 0;
 }
 
 /// Structural type identity.  Type ids are not interned, so two occurrences of
@@ -1553,6 +1566,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   if (OpcodeName == "atomicrmw") {
     uint16_t Flags = parseInstructionFlags(Cursor);
     ReportInvalidInstructionFlags(Flags);
+    bool Elementwise = (Flags & FlagElementwise) != 0;
     uint32_t Operation = 0;
     if (std::optional<uint32_t> ParsedOperation =
             atomicOperation(Cursor.spelling())) {
@@ -1568,8 +1582,16 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     semir::ValueId Pointer = ParseInstructionValue(PointerType, Cursor);
     Cursor.consume(TokenKind::Comma);
     auto Value = ParseInstructionTypedValue(Cursor);
+    if (Elementwise && !isFixedVectorType(Context.Module, Value.first))
+      Context.Host.reportError(
+          DiagnosticID::err_invalid_instruction, OpcodeToken,
+          {"atomicrmw elementwise operand must have fixed vector type"});
     uint32_t Scope = ParseSyncScope(Cursor);
     uint16_t Ordering = ParseOrdering();
+    if (Elementwise && Ordering == 7)
+      Context.Host.reportError(
+          DiagnosticID::err_invalid_instruction, OpcodeToken,
+          {"atomicrmw elementwise cannot be sequentially consistent"});
     uint32_t Alignment = 0;
     bool HasAlignment = false;
     if (Cursor.consume(TokenKind::Comma)) {
@@ -1637,7 +1659,16 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   if (OpcodeName == "load") {
     uint16_t Flags = parseInstructionFlags(Cursor);
     ReportInvalidInstructionFlags(Flags);
+    bool Elementwise = (Flags & FlagElementwise) != 0;
+    if (Elementwise && !(Flags & FlagAtomic))
+      Context.Host.reportError(DiagnosticID::err_invalid_instruction,
+                               OpcodeToken,
+                               {"elementwise load must be atomic"});
     semir::TypeId ResultType = ParseInstructionType(Cursor);
+    if (Elementwise && !isFixedVectorType(Context.Module, ResultType))
+      Context.Host.reportError(
+          DiagnosticID::err_invalid_instruction, OpcodeToken,
+          {"atomic elementwise load operand must have fixed vector type"});
     Cursor.consume(TokenKind::Comma);
     semir::TypeId PointerType = ParseInstructionType(Cursor);
     semir::ValueId Pointer = ParseInstructionValue(PointerType, Cursor);
@@ -1647,6 +1678,10 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
       Scope = ParseSyncScope(Cursor);
       Ordering = ParseOrdering();
     }
+    if (Elementwise && Ordering == 7)
+      Context.Host.reportError(
+          DiagnosticID::err_invalid_instruction, OpcodeToken,
+          {"atomic elementwise load cannot be sequentially consistent"});
     uint32_t Alignment = 0;
     bool HasAlignment = false;
     while (Cursor.consume(TokenKind::Comma)) {
@@ -1670,7 +1705,16 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   if (OpcodeName == "store") {
     uint16_t Flags = parseInstructionFlags(Cursor);
     ReportInvalidInstructionFlags(Flags);
+    bool Elementwise = (Flags & FlagElementwise) != 0;
+    if (Elementwise && !(Flags & FlagAtomic))
+      Context.Host.reportError(DiagnosticID::err_invalid_instruction,
+                               OpcodeToken,
+                               {"elementwise store must be atomic"});
     auto Typed = ParseInstructionTypedValue(Cursor);
+    if (Elementwise && !isFixedVectorType(Context.Module, Typed.first))
+      Context.Host.reportError(
+          DiagnosticID::err_invalid_instruction, OpcodeToken,
+          {"atomic elementwise store operand must have fixed vector type"});
     Cursor.consume(TokenKind::Comma);
     semir::TypeId PointerType = ParseInstructionType(Cursor);
     semir::ValueId Pointer = ParseInstructionValue(PointerType, Cursor);
@@ -1680,6 +1724,10 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
       Scope = ParseSyncScope(Cursor);
       Ordering = ParseOrdering();
     }
+    if (Elementwise && Ordering == 7)
+      Context.Host.reportError(
+          DiagnosticID::err_invalid_instruction, OpcodeToken,
+          {"atomic elementwise store cannot be sequentially consistent"});
     uint32_t Alignment = 0;
     bool HasAlignment = false;
     while (Cursor.consume(TokenKind::Comma)) {

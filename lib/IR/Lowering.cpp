@@ -1663,6 +1663,7 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId InstId,
     if (Extra.Alignment)
       Load->setAlignment(llvm::Align(Extra.Alignment));
     Load->setVolatile((Inst.Flags & 16) != 0);
+    Load->setElementwise((Inst.Flags & semir::InstFlagElementwise) != 0);
     if (Inst.Flags & 32) {
       Load->setAtomic(getAtomicOrdering(Extra.Predicate));
       Load->setSyncScopeID(getSyncScope(Extra.Extra1));
@@ -1676,6 +1677,7 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId InstId,
     if (Extra.Alignment)
       Store->setAlignment(llvm::Align(Extra.Alignment));
     Store->setVolatile((Inst.Flags & 16) != 0);
+    Store->setElementwise((Inst.Flags & semir::InstFlagElementwise) != 0);
     if (Inst.Flags & 32) {
       Store->setAtomic(getAtomicOrdering(Extra.Predicate));
       Store->setSyncScopeID(getSyncScope(Extra.Extra1));
@@ -1695,6 +1697,7 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId InstId,
                         : llvm::MaybeAlign(),
         getAtomicOrdering(Extra.Predicate), getSyncScope(Extra.Extra1));
     RMW->setVolatile((Inst.Flags & 16) != 0);
+    RMW->setElementwise((Inst.Flags & semir::InstFlagElementwise) != 0);
     return RMW;
   }
   case semir::Opcode::CmpXchg: {
