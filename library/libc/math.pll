@@ -2,12 +2,17 @@
 ; Declarations-only subset of <math.h>. No wrappers and exact C names. The
 ; long double variants, the classification macros, and the string-taking nan
 ; functions are omitted; declare them locally when needed.
-#[cfg(target_os = "windows")]
-%c_long = type i32
-#[cfg(!(target_os = "windows") && target_pointer_width = "64")]
-%c_long = type i64
-#[cfg(!(target_os = "windows") && target_pointer_width = "32")]
-%c_long = type i32
+; C long is 32-bit on Windows even when pointers are 64-bit.
+meta define type @c_long_type() {
+entry:
+  %os = call str @pllvm.target_os()
+  %win = call i1 @pllvm.str_eq(%os, "windows")
+  %width = call i64 @pllvm.target_pointer_width()
+  %bits = select i1 %win, i64 32, i64 %width
+  %ty = call type @pllvm.integer_type(%bits)
+  ret type %ty
+}
+%c_long = type @c_long_type()
 
 ; Exponential and logarithmic
 declare double @exp(double)

@@ -1,26 +1,23 @@
 ; SPDX-License-Identifier: Apache-2.0
 ; Declarations-only subset of <stdlib.h>. No wrappers and exact C names.
-#[cfg(target_pointer_width = "64")]
-declare ptr @malloc(i64)
-#[cfg(target_pointer_width = "32")]
-declare ptr @malloc(i32)
-#[cfg(target_pointer_width = "64")]
-declare ptr @calloc(i64, i64)
-#[cfg(target_pointer_width = "32")]
-declare ptr @calloc(i32, i32)
-#[cfg(target_pointer_width = "64")]
-declare ptr @realloc(ptr, i64)
-#[cfg(target_pointer_width = "32")]
-declare ptr @realloc(ptr, i32)
+%size_t = type @pllvm.integer_type(@pllvm.target_pointer_width())
+; C long is 32-bit on Windows even when pointers are 64-bit.
+meta define type @c_long_type() {
+entry:
+  %os = call str @pllvm.target_os()
+  %win = call i1 @pllvm.str_eq(%os, "windows")
+  %width = call i64 @pllvm.target_pointer_width()
+  %bits = select i1 %win, i64 32, i64 %width
+  %ty = call type @pllvm.integer_type(%bits)
+  ret type %ty
+}
+%c_long = type @c_long_type()
+declare ptr @malloc(%size_t)
+declare ptr @calloc(%size_t, %size_t)
+declare ptr @realloc(ptr, %size_t)
 declare void @free(ptr)
 declare void @exit(i32)
 declare void @abort()
 declare i32 @abs(i32)
-; C long is 32-bit on Windows even when pointers are 64-bit.
-#[cfg(target_os = "windows")]
-declare i32 @labs(i32)
-#[cfg(!(target_os = "windows") && target_pointer_width = "64")]
-declare i64 @labs(i64)
-#[cfg(!(target_os = "windows") && target_pointer_width = "32")]
-declare i32 @labs(i32)
+declare %c_long @labs(%c_long)
 declare i64 @llabs(i64)

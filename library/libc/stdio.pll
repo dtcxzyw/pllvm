@@ -1,13 +1,8 @@
 ; SPDX-License-Identifier: Apache-2.0
 ; Declarations-only subset of <stdio.h>. No variadic format functions.
-#[cfg(target_pointer_width = "64")]
-declare i64 @fread(ptr, i64, i64, ptr)
-#[cfg(target_pointer_width = "32")]
-declare i32 @fread(ptr, i32, i32, ptr)
-#[cfg(target_pointer_width = "64")]
-declare i64 @fwrite(ptr, i64, i64, ptr)
-#[cfg(target_pointer_width = "32")]
-declare i32 @fwrite(ptr, i32, i32, ptr)
+%size_t = type @pllvm.integer_type(@pllvm.target_pointer_width())
+declare %size_t @fread(ptr, %size_t, %size_t, ptr)
+declare %size_t @fwrite(ptr, %size_t, %size_t, ptr)
 declare i32 @fflush(ptr)
 declare i32 @fclose(ptr)
 declare i32 @feof(ptr)

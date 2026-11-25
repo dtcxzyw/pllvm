@@ -241,8 +241,10 @@ memory-safe against invalid pointers; callers still handle null checks, buffer
 sizes, file descriptors, errno, and return values. Excluded APIs are absent; a
 user who needs one writes a `declare` outside the package.
 
-The package is versioned with the compiler and selected with `#[cfg]` for
-platform-specific declarations. Freestanding targets do not provide it.
+The package is versioned with the compiler. Platform-specific declarations are
+selected with `#[cfg]`, and pointer-sized types are computed from
+`@pllvm.target_pointer_width()` when the module is resolved. Freestanding
+targets do not provide it.
 
 ## Compile-time helpers
 

@@ -1,18 +1,7 @@
 ; SPDX-License-Identifier: Apache-2.0
 ; Declarations-only subset of <string.h>. No wrappers and exact C names.
-#[cfg(target_pointer_width = "64")]
-declare ptr @memmove(ptr, ptr, i64)
-#[cfg(target_pointer_width = "32")]
-declare ptr @memmove(ptr, ptr, i32)
-#[cfg(target_pointer_width = "64")]
-declare ptr @memset(ptr, i32, i64)
-#[cfg(target_pointer_width = "32")]
-declare ptr @memset(ptr, i32, i32)
-#[cfg(target_pointer_width = "64")]
-declare i32 @memcmp(ptr, ptr, i64)
-#[cfg(target_pointer_width = "32")]
-declare i32 @memcmp(ptr, ptr, i32)
-#[cfg(target_pointer_width = "64")]
-declare ptr @memchr(ptr, i32, i64)
-#[cfg(target_pointer_width = "32")]
-declare ptr @memchr(ptr, i32, i32)
+%size_t = type @pllvm.integer_type(@pllvm.target_pointer_width())
+declare ptr @memmove(ptr, ptr, %size_t)
+declare ptr @memset(ptr, i32, %size_t)
+declare i32 @memcmp(ptr, ptr, %size_t)
+declare ptr @memchr(ptr, i32, %size_t)

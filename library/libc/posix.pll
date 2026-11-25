@@ -1,9 +1,6 @@
 ; SPDX-License-Identifier: Apache-2.0
 ; Declarations-only subset of POSIX <unistd.h>. No wrappers.
-#[cfg(target_pointer_width = "64")]
-%ssize_t = type i64
-#[cfg(target_pointer_width = "32")]
-%ssize_t = type i32
+%ssize_t = type @pllvm.integer_type(@pllvm.target_pointer_width())
 %iovec = type { ptr, %ssize_t }
 %timespec = type { %ssize_t, %ssize_t }
 declare %ssize_t @read(i32, ptr, %ssize_t)

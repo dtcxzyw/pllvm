@@ -2,24 +2,28 @@
 ; Declarations-only subset of <time.h>. No wrappers and exact C names.
 ; time_t is 64-bit on Windows for both pointer widths and follows the C long
 ; width elsewhere. clock_t is a C long, which stays 32-bit on 64-bit Windows.
-#[cfg(target_os = "windows")]
-%time_t = type i64
-#[cfg(!(target_os = "windows") && target_pointer_width = "64")]
-%time_t = type i64
-#[cfg(!(target_os = "windows") && target_pointer_width = "32")]
-%time_t = type i32
-#[cfg(target_os = "windows")]
-%clock_t = type i32
-#[cfg(!(target_os = "windows") && target_pointer_width = "64")]
-%clock_t = type i64
-#[cfg(!(target_os = "windows") && target_pointer_width = "32")]
-%clock_t = type i32
-#[cfg(target_pointer_width = "64")]
-declare %time_t @time(ptr)
-#[cfg(target_pointer_width = "32")]
+meta define type @time_type() {
+entry:
+  %os = call str @pllvm.target_os()
+  %win = call i1 @pllvm.str_eq(%os, "windows")
+  %width = call i64 @pllvm.target_pointer_width()
+  %bits = select i1 %win, i64 64, i64 %width
+  %ty = call type @pllvm.integer_type(%bits)
+  ret type %ty
+}
+
+meta define type @clock_type() {
+entry:
+  %os = call str @pllvm.target_os()
+  %win = call i1 @pllvm.str_eq(%os, "windows")
+  %width = call i64 @pllvm.target_pointer_width()
+  %bits = select i1 %win, i64 32, i64 %width
+  %ty = call type @pllvm.integer_type(%bits)
+  ret type %ty
+}
+
+%time_t = type @time_type()
+%clock_t = type @clock_type()
 declare %time_t @time(ptr)
 declare %clock_t @clock()
-#[cfg(target_pointer_width = "64")]
-declare double @difftime(%time_t, %time_t)
-#[cfg(target_pointer_width = "32")]
 declare double @difftime(%time_t, %time_t)
