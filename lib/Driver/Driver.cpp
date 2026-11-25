@@ -1021,7 +1021,14 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     llvm::StringRef Last = llvm::StringRef(ModulePathText).rsplit('.').second;
     if (Last.empty())
       Last = ModulePathText;
-    if (!isRootFileStem(Stem) && Last != Stem) {
+    // A file stem can contain dots. The derived module path is then the whole
+    // stem, while an explicit package path ends with it after a dot.
+    bool MatchesStem = Last == Stem;
+    if (!MatchesStem && llvm::StringRef(ModulePathText).ends_with(Stem)) {
+      size_t Prefix = ModulePathText.size() - Stem.size();
+      MatchesStem = Prefix == 0 || ModulePathText[Prefix - 1] == '.';
+    }
+    if (!isRootFileStem(Stem) && !MatchesStem) {
       Diagnostics.report(DiagnosticID::err_module_stem, SourceLocation(),
                          {ModulePathText, Stem.str()});
       return nullptr;

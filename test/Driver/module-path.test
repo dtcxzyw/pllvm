@@ -7,9 +7,15 @@
 ; RUN: %not %pllvm --emit-obj %S/../Inputs/module_identity/util.pll -o %t.bad.o --module-path foo..bar 2>&1 | %FileCheck %s --check-prefix=BAD
 ; RUN: %not %pllvm --emit-obj %S/../Inputs/module_identity/util.pll -o %t.slash.o --module-path foo/bar 2>&1 | %FileCheck %s --check-prefix=SLASH
 ; RUN: %not %pllvm --emit-obj %S/../Inputs/module_identity/util.pll -o %t.stem.o --module-path foo.other 2>&1 | %FileCheck %s --check-prefix=STEM
+; RUN: %pllvm --emit-obj %S/../Inputs/module_identity/a.b.pll -o %t.dot.o --emit-interface %t.dot.plli
+; RUN: %FileCheck %s --check-prefix=DOT --input-file=%t.dot.plli
+; RUN: %pllvm --emit-obj %S/../Inputs/module_identity/a.b.pll -o %t.pkgdot.o --module-path pkg.a.b --emit-interface %t.pkgdot.plli
+; RUN: %FileCheck %s --check-prefix=PKGDOT --input-file=%t.pkgdot.plli
 ; DEFAULT: module util
 ; EXPLICIT: module foo.util
 ; ROOT: module dep
 ; BAD: invalid module path 'foo..bar
 ; SLASH: invalid module path 'foo/bar
 ; STEM: module path 'foo.other' does not match file stem 'util'
+; DOT: module a.b
+; PKGDOT: module pkg.a.b

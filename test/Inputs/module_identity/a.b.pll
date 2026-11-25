@@ -1,0 +1,4 @@
+define i32 @identity() {
+entry:
+  ret i32 0
+}
