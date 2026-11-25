@@ -1844,6 +1844,9 @@ void ParserImpl::parseCfgGroup() {
 }
 
 ParsedFile ParserImpl::parse() {
+  // Each token produces at least one node in the common case, so the token
+  // count is a useful lower bound that avoids most vector growth.
+  Tree.reserve(Tokens.size());
   while (!Cursor.isAtEnd()) {
     TokenIndex AttributeStart = Cursor.getIndex();
     bool HadAttributes = false;

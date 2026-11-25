@@ -21,7 +21,7 @@ namespace pllvm {
 /// SemIR storage and can be inspected independently.
 struct InstructionBundle {
   semir::NameId Tag;
-  llvm::SmallVector<semir::ValueId, 0> Inputs;
+  llvm::SmallVector<semir::ValueId, 2> Inputs;
 };
 
 struct InstructionEmission {
@@ -32,22 +32,22 @@ struct InstructionEmission {
   TokenIndex Location;
   TokenIndex OpcodeToken;
   std::string ResultName;
-  llvm::SmallVector<semir::ValueId, 0> Operands;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> OperandRanges;
+  llvm::SmallVector<semir::ValueId, 4> Operands;
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> OperandRanges;
   std::pair<TokenIndex, TokenIndex> TypeRange;
-  llvm::SmallVector<semir::MetadataAttachment, 0> Metadata;
-  llvm::SmallVector<InstructionBundle, 0> Bundles;
-  llvm::SmallVector<semir::AttributeId, 0> Attributes;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> AttributeRanges;
-  llvm::SmallVector<semir::AttributeId, 0> ReturnAttributes;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> ReturnAttributeRanges;
-  llvm::SmallVector<llvm::SmallVector<semir::AttributeId, 0>, 0>
+  llvm::SmallVector<semir::MetadataAttachment, 1> Metadata;
+  llvm::SmallVector<InstructionBundle, 1> Bundles;
+  llvm::SmallVector<semir::AttributeId, 4> Attributes;
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> AttributeRanges;
+  llvm::SmallVector<semir::AttributeId, 4> ReturnAttributes;
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> ReturnAttributeRanges;
+  llvm::SmallVector<llvm::SmallVector<semir::AttributeId, 4>, 2>
       ArgumentAttributes;
-  llvm::SmallVector<llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0>, 0>
+  llvm::SmallVector<llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4>, 2>
       ArgumentAttributeRanges;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> MetadataRanges;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> BundleRanges;
-  llvm::SmallVector<uint32_t, 0> Indices;
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 1> MetadataRanges;
+  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 1> BundleRanges;
+  llvm::SmallVector<uint32_t, 4> Indices;
   uint16_t Flags = 0;
   uint16_t FastMathFlags = 0;
   uint16_t Predicate = 0;

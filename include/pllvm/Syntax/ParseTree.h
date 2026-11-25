@@ -171,6 +171,7 @@ public:
   NodeId addNode(NodeKind Kind, TokenIndex Token, TokenIndex EndToken,
                  uint32_t FirstChild);
   NodeId addTokenNode(NodeKind Kind, TokenIndex Token);
+  void reserve(size_t Count) { Nodes.reserve(Count); }
 
   llvm::ArrayRef<Node> nodes() const { return Nodes; }
   size_t size() const { return Nodes.size(); }
