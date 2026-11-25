@@ -1,0 +1,25 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: sh -c '%t; test $? -eq 42'
+
+; A shufflevector mask element of -1 selects poison. The meta JIT used to
+; reject such a mask as out of range, while the interpreter accepted it.
+; CHECK: ret i32 42
+
+macro @shuffle_undef($body: code) -> code {
+entry:
+  %v = shufflevector <2 x i64> <i64 10, i64 20>, <2 x i64> <i64 30, i64 40>, <2 x i64> <i64 -1, i64 1>
+  %e = extractelement <2 x i64> %v, i32 1
+  %ok = icmp eq i64 %e, 20
+  br i1 %ok, label %yes, label %no
+yes:
+  quote { $body }
+no:
+  quote { ret i32 7 }
+}
+
+define i32 @main() {
+entry:
+  @shuffle_undef!({ ret i32 42 })
+}

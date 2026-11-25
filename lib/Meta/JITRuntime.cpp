@@ -428,8 +428,26 @@ uint64_t pllvmMetaJitShuffle(uint64_t FirstHandle, uint64_t SecondHandle,
                   Second->Elements.end());
   std::vector<Value> Result;
   for (const Value &Index : Mask->Elements) {
-    if (Index.Kind != ValueKind::Integer ||
-        Index.Integer.getZExtValue() >= Combined.size()) {
+    if (Index.Kind != ValueKind::Integer) {
+      setError("invalid shufflevector mask");
+      return 0;
+    }
+    // An all-ones mask element selects poison. The interpreter picks a
+    // deterministic zero for it, so use a zero of the element's kind here
+    // instead of rejecting the instruction.
+    if (Index.Integer.isAllOnes()) {
+      if (Combined.empty() || Combined.front().Kind == ValueKind::Integer)
+        Result.push_back(Value::integer(llvm::APInt(
+            Combined.empty() ? 64 : Combined.front().Integer.getBitWidth(),
+            0)));
+      else if (Combined.front().Kind == ValueKind::Float)
+        Result.push_back(Value::floating(
+            llvm::APFloat::getZero(Combined.front().Float.getSemantics())));
+      else
+        Result.push_back(Value::aggregate({}));
+      continue;
+    }
+    if (Index.Integer.getZExtValue() >= Combined.size()) {
       setError("invalid shufflevector mask");
       return 0;
     }
