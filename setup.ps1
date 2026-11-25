@@ -244,8 +244,11 @@ if (-not (Test-Path $Clang) -or -not (Test-Path $ClangXX)) {
     Stop-Setup "clang.exe and clang++.exe were not found under $LLVMBin"
 }
 
-$VSWhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-if (Test-Path $VSWhere) {
+$VSWhere = ""
+if (${env:ProgramFiles(x86)}) {
+    $VSWhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+}
+if ($VSWhere -and (Test-Path $VSWhere)) {
     $VisualStudio = & $VSWhere -latest -products * `
         -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
         -property installationPath
