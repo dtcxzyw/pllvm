@@ -1,0 +1,10 @@
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+
+; A type-carrying attribute needs its type.  Without it the attribute cannot
+; be lowered to an LLVM attribute.
+
+; CHECK: attribute 'byval' requires a type
+; CHECK: attribute 'sret' requires a type
+
+declare void @byval_missing(ptr byval)
+declare void @sret_empty(ptr sret())

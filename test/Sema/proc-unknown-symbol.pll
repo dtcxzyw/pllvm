@@ -1,0 +1,20 @@
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; A builder call that coerces an unresolved symbol reports the missing symbol
+; instead of inserting an invalid operand that crashes a later pass.
+
+; CHECK: use of undeclared symbol 'missing'
+
+proc_macro define void @gen() {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type(i32, [i32], i1 0)
+  $f = call function @pllvm.function($m, @f, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $a = call value @pllvm.param($bb, i32, "a")
+  call void @pllvm.store($bb, $a, @missing, i64 32, i64 4, i64 7)
+  call void @pllvm.ret($bb, $a)
+  ret void
+}
+
+@gen!()

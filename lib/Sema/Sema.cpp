@@ -557,6 +557,17 @@ static bool isIntegerIndexType(const semir::Module &Module,
              semir::TypeKind::Integer;
 }
 
+/// A named type that has not had its body parsed yet.  Its record still looks
+/// like an opaque structure, so literal compatibility is checked after the
+/// body is resolved.
+static bool isUnresolvedNamedType(const semir::Module &Module,
+                                  semir::TypeId Type) {
+  if (!Type.isValid())
+    return false;
+  const semir::Type &Record = Module.Types.get(Type);
+  return Record.Kind == semir::TypeKind::Struct && (Record.Flags & 2) != 0;
+}
+
 /// Parses an LLVM integer literal into an APInt with exactly \p Width bits.
 static llvm::APInt parseMetadataInteger(llvm::StringRef Text, unsigned Width) {
   bool Negative = Text.consume_front("-");
@@ -2033,6 +2044,8 @@ void Sema::Impl::run() {
           llvm::ArrayRef<semir::ValueId> Operands =
               Module.Insts.getOperands(InstId);
           if (Operands.empty())
+            continue;
+          if (!Operands[0].isValid())
             continue;
           const semir::Value &Callee = Module.Values.get(Operands[0]);
           if (Callee.Kind != semir::ValueKind::Constant)
@@ -3603,6 +3616,8 @@ void Sema::Impl::resolveDeferredFunctions() {
               Module.Insts.getOperands(Instance));
           bool Changed = false;
           for (semir::ValueId &Operand : Operands) {
+            if (!Operand.isValid())
+              continue;
             const semir::Value &Value = Module.Values.get(Operand);
             if (Value.Kind != semir::ValueKind::Constant)
               continue;
@@ -4161,8 +4176,32 @@ void Sema::Impl::parseTypeBody(NodeId Node) {
   if (It == NamedTypes.end())
     return;
   semir::TypeId TypeId = It->second;
+  // Global initializers are parsed before type bodies, so a named type can
+  // carry an integer or floating literal while it still looks opaque.  Once
+  // the body is known, reject literals that the resolved type cannot hold.
+  auto CheckLiteralUses = [&]() {
+    semir::TypeKind Resolved = Module.Types.get(TypeId).Kind;
+    bool IntegerLike = Resolved == semir::TypeKind::Integer ||
+                       Resolved == semir::TypeKind::Byte;
+    bool FloatLike = Resolved == semir::TypeKind::Float;
+    for (uint32_t I = 0; I != Module.Constants.size(); ++I) {
+      const semir::Constant &Constant =
+          Module.Constants.get(semir::ConstantId(I));
+      if (Constant.Type != TypeId)
+        continue;
+      if (Constant.Kind == semir::ConstantKind::Integer && !IntegerLike)
+        error(DiagnosticID::err_invalid_constant,
+              this->syntax().Tree.getTokenIndex(Node),
+              {"integer literal is not valid for type '" + Name + "'"});
+      else if (Constant.Kind == semir::ConstantKind::Float && !FloatLike)
+        error(DiagnosticID::err_invalid_constant,
+              this->syntax().Tree.getTokenIndex(Node),
+              {"floating-point literal is not valid for type '" + Name + "'"});
+    }
+  };
   if (Cursor.atKeyword("opaque")) {
     Module.Types.setStructOpaque(TypeId, true);
+    CheckLiteralUses();
     return;
   }
 
@@ -4196,9 +4235,11 @@ void Sema::Impl::parseTypeBody(NodeId Node) {
       Module.Types.get(TypeId) = Module.Types.get(Alias);
       Module.Types.get(TypeId).Data2 = OriginalName;
     }
+    CheckLiteralUses();
     return;
   }
   Module.Types.setStructBody(TypeId, Fields, Packed);
+  CheckLiteralUses();
 }
 
 bool Sema::Impl::sameType(semir::TypeId Lhs, semir::TypeId Rhs) const {
@@ -8966,6 +9007,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
         return Module.Values.add(semir::ValueKind::Constant, PointerType,
                                  Constant.getRawEncoding());
       }
+      error(DiagnosticID::err_unknown_symbol, Location, {Name.str()});
     }
     return {};
   };
@@ -12020,6 +12062,11 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
       Attr.Kind = semir::AttributeKind::ElementType;
       if (isTypeStart(Cursor.peek()))
         Attr.Type = parseType(Cursor);
+      if (!Attr.Type.isValid()) {
+        error(DiagnosticID::err_invalid_attribute, AttributeLocation,
+              {"attribute '" + Name + "' requires a type"});
+        return {};
+      }
     } else if (Name == "initializes") {
       Attr.Kind = semir::AttributeKind::Initializes;
       std::string Payload;
@@ -12093,6 +12140,11 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
         Attr.Type = parseType(Cursor);
         Attr.Types.push_back(Attr.Type);
       }
+      if (!Attr.Type.isValid()) {
+        error(DiagnosticID::err_invalid_attribute, AttributeLocation,
+              {"attribute '" + Name + "' requires a type"});
+        return {};
+      }
       // Optional trailing alignment operand.
       if (Cursor.consume(TokenKind::Comma))
         Attr.Value = ParseUnsigned();
@@ -12111,6 +12163,12 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
     }
     Cursor.consume(TokenKind::RParen);
     return Module.Attributes.add(Attr);
+  }
+  if (Name == "byval" || Name == "byref" || Name == "sret" ||
+      Name == "preallocated" || Name == "inalloca" || Name == "elementtype") {
+    error(DiagnosticID::err_invalid_attribute, AttributeLocation,
+          {"attribute '" + Name + "' requires a type"});
+    return {};
   }
   if (Name == "align" && Cursor.at(TokenKind::Integer)) {
     Attr.Kind = semir::AttributeKind::Alignment;
@@ -13605,10 +13663,26 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
       Spelling += Tokens.getSpelling(TokenIndex(I)).str();
     if (Module.Types.get(Type).Kind == semir::TypeKind::Float)
       return parseFloatConstant(Type, Spelling);
+    if (Module.Types.get(Type).Kind != semir::TypeKind::Integer &&
+        Module.Types.get(Type).Kind != semir::TypeKind::Byte &&
+        !isUnresolvedNamedType(Module, Type)) {
+      error(DiagnosticID::err_invalid_constant, Start,
+            {"integer literal is not valid for type '" + typeSpelling(Type) +
+             "'"});
+      return Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
+    }
     return parseIntegerConstant(Type, Spelling);
   }
-  if (Kind == TokenKind::Float)
+  if (Kind == TokenKind::Float) {
+    if (Module.Types.get(Type).Kind != semir::TypeKind::Float &&
+        !isUnresolvedNamedType(Module, Type)) {
+      error(DiagnosticID::err_invalid_constant, Start,
+            {"floating-point literal is not valid for type '" +
+             typeSpelling(Type) + "'"});
+      return Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
+    }
     return parseFloatConstant(Type, Tokens.getSpelling(Start));
+  }
   if (Kind == TokenKind::CString || Kind == TokenKind::String) {
     std::string Value = unquote(Tokens.getSpelling(Start));
     semir::TypeId StringType = Type;

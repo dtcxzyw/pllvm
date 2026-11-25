@@ -1,0 +1,20 @@
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+
+; Integer literals only form constants of integer or byte type.  Reject other
+; expected types before lowering casts the type to llvm::IntegerType.  A named
+; type is opaque while global initializers are parsed, so its body must be
+; resolved before the check can run.
+
+; CHECK-DAG: integer literal is not valid for type 'ptr'
+; CHECK-DAG: floating-point literal is not valid for type 'ptr'
+; CHECK-DAG: integer literal is not valid for type 'f'
+
+%f = type double
+@alias = global %f 1
+
+define void @f(ptr %p) {
+entry:
+  %a = atomicrmw add ptr 1, i32 1 seq_cst
+  %b = atomicrmw fadd ptr %p, ptr 1.0 seq_cst
+  ret void
+}
