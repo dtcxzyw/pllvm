@@ -742,6 +742,8 @@ llvm::Attribute Lowering::getAttribute(semir::AttributeId Id) {
     return llvm::Attribute::get(Context, Name);
   }
   case semir::AttributeKind::String: {
+    if (Attr.Text.isValid())
+      return llvm::Attribute::get(Context, Name, Sem.Names.get(Attr.Text));
     llvm::StringRef ActualName = Name;
     llvm::StringRef Value;
     size_t Equals = Name.find('=');

@@ -1,0 +1,22 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; The builder exposes a name and a value separately, so the value must be
+; recombined when the attribute is lowered.
+
+; CHECK: define "foo"="bar" i32 @foo() {
+
+proc_macro define void @gen() {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type(i32, [], i1 0)
+  $f = call function @pllvm.function($m, @foo, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $attr = call attribute @pllvm.attribute_string("foo", "bar")
+  call void @pllvm.add_return_attr($f, $attr)
+  call void @pllvm.ret($bb, i32 0)
+  ret void
+}
+
+@gen!()
