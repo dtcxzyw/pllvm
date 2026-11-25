@@ -9,12 +9,16 @@
 ; CHECK-DAG: declare double @difftime(i32, i32)
 ; CHECK-DAG: %iovec = type { ptr, i32 }
 ; CHECK-DAG: %timespec = type { i32, i32 }
+; CHECK-DAG: declare i32 @lrint(double)
+; CHECK-DAG: declare i32 @lround(double)
+; CHECK-DAG: declare double @scalbln(double, i32)
 
 import pllvm.libc.string
 import pllvm.libc.stdlib
 import pllvm.libc.stdio
 import pllvm.libc.time
 import pllvm.libc.posix
+import pllvm.libc.math
 
 @iov = global %iovec zeroinitializer
 @ts = global %timespec zeroinitializer

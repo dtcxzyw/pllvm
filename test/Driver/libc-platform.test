@@ -11,32 +11,41 @@
 ; 32: declare i32 @labs(i32)
 ; 32: declare i32 @time(ptr)
 ; 32: declare i32 @clock()
+; 32: declare i32 @lrint(double)
+; 32: declare double @scalbln(double, i32)
 ; 32: call ptr @malloc(i32 8)
 ; 32: call ptr @memset(ptr %{{[0-9]+}}, i32 0, i32 8)
 ; 32: call ptr @__errno_location()
 ; 64: declare i64 @labs(i64)
 ; 64: declare i64 @time(ptr)
 ; 64: declare i64 @clock()
+; 64: declare i64 @lrint(double)
+; 64: declare double @scalbln(double, i64)
 ; 64: call ptr @malloc(i64 8)
 ; 64: call ptr @memset(ptr %{{[0-9]+}}, i32 0, i64 8)
 ; DARWIN: declare i64 @labs(i64)
 ; DARWIN: declare i64 @time(ptr)
 ; DARWIN: declare i64 @clock()
+; DARWIN: declare i64 @lrint(double)
 ; DARWIN: call ptr @__error()
 ; DARWIN-NOT: @__errno_location
 ; AARCH64: declare i64 @labs(i64)
 ; AARCH64: declare i64 @time(ptr)
 ; AARCH64: declare i64 @clock()
+; AARCH64: declare i64 @lrint(double)
 ; AARCH64: call ptr @malloc(i64 8)
 ; AARCH64-NOT: call ptr @malloc(i32 8)
 ; WIN64: declare i32 @labs(i32)
 ; WIN64: declare i64 @time(ptr)
 ; WIN64: declare i32 @clock()
+; WIN64: declare i32 @lrint(double)
+; WIN64: declare double @scalbln(double, i32)
 
 import pllvm.libc.stdlib
 import pllvm.libc.string
 import pllvm.libc.errno
 import pllvm.libc.time
+import pllvm.libc.math
 
 #[cfg(target_pointer_width = "32")]
 define ptr @alloc32() {

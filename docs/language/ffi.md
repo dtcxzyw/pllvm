@@ -209,8 +209,11 @@ The errno area additionally provides always-inline helper templates.
   `abort`, and `abs`/`labs`/`llabs`.
 - `pllvm.libc.stdio` provides `fread`, `fwrite`, `fflush`, `fclose`, `feof`,
   `ferror`, `fputc`, `putchar`, and the standard streams.
-- `pllvm.libc.math` provides scalar math functions such as `sqrt`, `sin`,
-  `cos`, `pow`, `floor`, `fabs`, and `copysign`.
+- `pllvm.libc.math` provides the C99 scalar math functions in single and
+  double precision, covering the exponential, logarithmic, trigonometric,
+  hyperbolic, error, gamma, rounding, remainder, and decomposition families.
+  The long double and `nexttoward` functions, the classification macros, and
+  the string-taking `nan` functions are not provided.
 - `pllvm.libc.time` provides `time`, `clock`, `difftime`, and related types.
 - `pllvm.libc.errno` provides platform-selected access through
   `__errno_location` on Linux, `__error` on Darwin, and `_errno` on Windows.
@@ -230,8 +233,8 @@ The errno area additionally provides always-inline helper templates.
   `writev`, `close`, `lseek`, `dup`, `dup2`, `pipe`, `getpid`, and
   `nanosleep`.
 
-The math module declares the double-precision C functions; link `-lm` on
-platforms where libm is a separate library. "Safe" means no NUL-terminated
+The math module declares the single- and double-precision C functions; link
+`-lm` on platforms where libm is a separate library. "Safe" means no NUL-terminated
 string scanning, no unbounded reads or writes,
 no variadic format strings, and no hidden type assumptions. It does not mean
 memory-safe against invalid pointers; callers still handle null checks, buffer
