@@ -214,10 +214,9 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
   hygiene checks.
 - CI runs `uv sync --locked`, `uv run pre-commit run --all-files`, the full
   build/test suite, `clang-tidy`, ASan/UBSan, cross-target builds for aarch64
-  and riscv64, aarch64 execution under QEMU, and scheduled fuzzing. Separate
-  macOS and Windows jobs download a pinned LLVM nightly archive, build the
-  compiler, and run the portable lit suites. The Windows job uses the Windows
-  GNU nightly; local Windows development uses the MSVC-targeting LLVM.
+  and riscv64, aarch64 execution under QEMU, and scheduled fuzzing.  macOS and
+  Windows are supported by the setup scripts, but CI runs only on Linux until
+  upstream publishes matching LLVM nightly builds for those platforms.
 - The scheduled CI build runs against the latest LLVM nightly.  The pinned
   LLVM major version remains the merge gate.
 

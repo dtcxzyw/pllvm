@@ -9,15 +9,11 @@ on:
   push:
   pull_request:
   schedule:
-    # Daily Linux coverage.
     - cron: "17 3 * * *"
-    # Weekly macOS and Windows coverage.
-    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 jobs:
   build:
-    if: github.event_name != 'schedule' || github.event.schedule == '17 3 * * *'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -70,72 +66,7 @@ jobs:
           ctest --preset ubsan -j "$PLLVM_CI_JOBS"
           cmake --build --preset ubsan --target check-pllvm --parallel "$PLLVM_CI_JOBS"
 
-  macos:
-    # Push and manual runs exercise macOS; on a schedule only the weekly
-    # entry does, so the daily Linux run stays small.
-    if: github.event_name != 'schedule' || github.event.schedule == '17 4 * * 1'
-    runs-on: macos-15
-    timeout-minutes: 120
-    env:
-      PLLVM_CI_JOBS: 3
-      LLVM_ARCHIVE_URL: ${{ vars.PLLVM_MACOS_LLVM_ARCHIVE_URL || 'https://github.com/trcrsired/llvm-releases/releases/download/llvm24-20261107/aarch64-apple-darwin24.tar.xz' }}
-      LLVM_ARCHIVE_SHA256: ${{ vars.PLLVM_MACOS_LLVM_ARCHIVE_SHA256 || 'a3c62e8895fcab999df70096d1e7892d44eae9b7592268a4ee96bddab3de63b4' }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Check setup script
-        run: bash -n setup.sh
-
-      - name: Set up toolchain
-        run: |
-          ./setup.sh
-
-      - name: Build and test
-        run: |
-          cmake --preset dev
-          cmake --build --preset dev --parallel "$PLLVM_CI_JOBS"
-          ctest --preset dev -j "$PLLVM_CI_JOBS"
-          cmake --build --preset dev --target check-pllvm --parallel "$PLLVM_CI_JOBS"
-
-  windows:
-    if: github.event_name != 'schedule' || github.event.schedule == '17 4 * * 1'
-    runs-on: windows-2025
-    timeout-minutes: 120
-    env:
-      LLVM_ARCHIVE_URL: ${{ vars.PLLVM_WINDOWS_LLVM_ARCHIVE_URL || 'https://github.com/trcrsired/llvm-releases/releases/download/llvm24-20261107/x86_64-windows-gnu.tar.xz' }}
-      LLVM_ARCHIVE_SHA256: ${{ vars.PLLVM_WINDOWS_LLVM_ARCHIVE_SHA256 || '754277857387e78f210b6ae37590b55fc37c5e043be9d8b8197306b1823145bf' }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Check setup script
-        shell: pwsh
-        run: |
-          $tokens = $null
-          $errors = $null
-          $null = [System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path ./setup.ps1).Path, [ref]$tokens, [ref]$errors)
-          if ($errors.Count -ne 0) {
-            $errors | ForEach-Object { Write-Error $_ }
-            exit 1
-          }
-
-      - name: Set up toolchain
-        shell: pwsh
-        run: |
-          ./setup.ps1 -LLVMArchiveUrl $env:LLVM_ARCHIVE_URL -LLVMArchiveSha256 $env:LLVM_ARCHIVE_SHA256
-
-      - name: Build and test
-        shell: pwsh
-        run: |
-          cmake --preset dev
-          cmake --build --preset dev --parallel $env:PLLVM_CI_JOBS
-          ctest --preset dev -j $env:PLLVM_CI_JOBS
-          cmake --build --preset dev --target check-pllvm --parallel $env:PLLVM_CI_JOBS
-
   cross-target:
-    if: github.event_name != 'schedule' || github.event.schedule == '17 3 * * *'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -164,7 +95,6 @@ jobs:
           cmake --build --preset dev --target check-pllvm --parallel "$PLLVM_CI_JOBS"
 
   package:
-    if: github.event_name != 'schedule' || github.event.schedule == '17 3 * * *'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -194,7 +124,7 @@ jobs:
           test ! -d "$work/hello/build"
 
   fuzz:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '17 3 * * *')
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -222,7 +152,6 @@ jobs:
           build/fuzz/bin/FuzzCodeGen -max_total_time=60 fuzz/corpus/FuzzCodeGen
 
   clang-tidy:
-    if: github.event_name != 'schedule' || github.event.schedule == '17 3 * * *'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:

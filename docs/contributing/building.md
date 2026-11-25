@@ -87,16 +87,12 @@ optional LLVM features; the build does not require their development packages.
 - `CMAKE_BUILD_TYPE` selects the optimization level.
 
 The dev preset enables warnings as errors. CI builds dev, ASan, and UBSan on
-Linux, and builds dev plus the portable lit suites on macOS and Windows. The
-macOS and Windows jobs download a pinned LLVM 24 nightly archive, so they do
-not depend on the runner's preinstalled toolchain. The Windows job uses the
-Windows GNU build of that nightly; local Windows development should use the
-MSVC-targeting LLVM installation described above. These jobs run on pushes and
-manual dispatches and on the weekly schedule; the daily schedule runs only the
-Linux jobs, and the weekly schedule runs only the platform jobs. The `Driver` and `Execution` suites encode x86-64 Linux objects and
-host execution with POSIX shell tooling, so they are excluded outside Linux
-until they grow per-platform expectations.
-ASan and UBSan are not part of the Windows CI matrix.
+Linux. macOS and Windows are supported by the setup scripts, but they have no
+CI jobs: upstream does not publish LLVM nightly builds for those platforms, so
+the jobs would test a different toolchain than the pinned development branch.
+The `Driver` and `Execution` suites encode x86-64 Linux objects and host
+execution with POSIX shell tooling, so they are excluded outside Linux until
+they grow per-platform expectations.
 
 ## Outputs
 
