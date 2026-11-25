@@ -13082,6 +13082,11 @@ semir::ConstantId Sema::Impl::parseFloatConstant(semir::TypeId Type,
   bool Negative = Text.starts_with("-");
   if (Negative || Text.starts_with("+"))
     Text = Text.drop_front();
+  // A hexadecimal floating literal contains a radix point or a binary
+  // exponent (for example 0x1.8p3). Other 0x spellings are deprecated raw
+  // bit patterns with a leading K/L/M/H/R prefix or a plain 64-bit pattern.
+  bool HexFloat = Text.starts_with("0x") &&
+                  Text.find_first_of(".pP") != llvm::StringRef::npos;
   auto Invalid = [&](llvm::StringRef Detail) {
     error(DiagnosticID::err_invalid_float, DiagnosticToken,
           {Spelling.str() + " (" + Detail.str() + ")"});
@@ -13124,7 +13129,7 @@ semir::ConstantId Sema::Impl::parseFloatConstant(semir::TypeId Type,
         }))
       return Invalid("incorrect bit width");
     Value = llvm::APFloat(Semantics, llvm::APInt(Bits, PatternText, 16));
-  } else if (Text.starts_with("0x")) {
+  } else if (Text.starts_with("0x") && !HexFloat) {
     llvm::StringRef PatternText = Text.drop_front(2);
     char Prefix = PatternText.empty() ? '\0' : PatternText.front();
     if (Prefix == 'K' || Prefix == 'L' || Prefix == 'M' || Prefix == 'H' ||

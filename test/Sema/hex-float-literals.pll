@@ -1,0 +1,48 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; A 0x spelling with a radix point or a binary exponent is a hexadecimal
+; floating literal, not a raw bit pattern. Signs must be handled as part of
+; the literal.
+; CHECK-LABEL: define double @pos
+; CHECK: ret double 1.200000e+01
+; CHECK-LABEL: define double @neg
+; CHECK: ret double -1.200000e+01
+; CHECK-LABEL: define double @plus
+; CHECK: ret double 1.200000e+01
+; CHECK-LABEL: define float @fpos
+; CHECK: ret float 1.200000e+01
+; CHECK-LABEL: define float @fneg
+; CHECK: ret float -1.200000e+01
+; CHECK-LABEL: define double @fraction
+; CHECK: ret double 1.250000e-01
+
+define double @pos() {
+entry:
+  ret double 0x1.8p3
+}
+
+define double @neg() {
+entry:
+  ret double -0x1.8p3
+}
+
+define double @plus() {
+entry:
+  ret double +0x1.8p3
+}
+
+define float @fpos() {
+entry:
+  ret float 0x1.8p3
+}
+
+define float @fneg() {
+entry:
+  ret float -0x1.8p3
+}
+
+define double @fraction() {
+entry:
+  ret double 0x1.0p-3
+}
