@@ -394,6 +394,18 @@ void Lexer::lexToken() {
       emit(TokenKind::Ellipsis, Position, Position + 3);
       return;
     }
+    // LLVM labels may start with a dot, as in `.Lentry:`.  Lex the whole name
+    // so that the parser sees a single label token instead of `.` followed by
+    // an identifier.
+    if (peek(1) != '\0') {
+      size_t End = Position;
+      while (End < Buffer.size() && isNameChar(Buffer[End]))
+        ++End;
+      if (End > Position + 1 && End < Buffer.size() && Buffer[End] == ':') {
+        lexIdentifier();
+        return;
+      }
+    }
     emitSimple(TokenKind::Dot);
     return;
   case '-':

@@ -1,0 +1,16 @@
+; RUN: %pllvm --check %s
+; RUN: %pllvm --emit-llvm-text %s -o - | %FileCheck %s
+
+; LLVM labels may start with a dot.
+define i32 @f(i32 %x) {
+.Lentry:
+  br label %.Lnext
+
+.Lnext:
+  ret i32 %x
+}
+
+; CHECK: .Lentry:
+; CHECK: br label %.Lnext
+; CHECK: .Lnext:
+; CHECK: ret i32 %x
