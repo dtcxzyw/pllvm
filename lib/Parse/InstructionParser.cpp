@@ -1592,6 +1592,9 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
       Context.Host.reportError(
           DiagnosticID::err_invalid_instruction, OpcodeToken,
           {"atomicrmw elementwise cannot be sequentially consistent"});
+    if (Elementwise && Ordering == 1)
+      Context.Host.reportError(DiagnosticID::err_invalid_instruction,
+                               OpcodeToken, {"atomicrmw cannot be unordered"});
     uint32_t Alignment = 0;
     bool HasAlignment = false;
     if (Cursor.consume(TokenKind::Comma)) {
@@ -1676,7 +1679,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
       Scope = ParseSyncScope(Cursor);
       Ordering = ParseOrdering();
     }
-    if (Elementwise && Ordering == 7)
+    if (Elementwise && (Flags & FlagAtomic) && Ordering == 7)
       Context.Host.reportError(
           DiagnosticID::err_invalid_instruction, OpcodeToken,
           {"atomic elementwise load cannot be sequentially consistent"});
@@ -1692,6 +1695,10 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
         break;
       }
     }
+    if (Elementwise && (Flags & FlagAtomic) && !HasAlignment)
+      Context.Host.reportError(
+          DiagnosticID::err_invalid_instruction, OpcodeToken,
+          {"atomic elementwise load must have explicit non-zero alignment"});
     InstructionEmission &Inst =
         Add(semir::Opcode::Load, ResultType, {Pointer}, Flags);
     Inst.Alignment = Alignment;
@@ -1722,7 +1729,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
       Scope = ParseSyncScope(Cursor);
       Ordering = ParseOrdering();
     }
-    if (Elementwise && Ordering == 7)
+    if (Elementwise && (Flags & FlagAtomic) && Ordering == 7)
       Context.Host.reportError(
           DiagnosticID::err_invalid_instruction, OpcodeToken,
           {"atomic elementwise store cannot be sequentially consistent"});
@@ -1738,6 +1745,10 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
         break;
       }
     }
+    if (Elementwise && (Flags & FlagAtomic) && !HasAlignment)
+      Context.Host.reportError(
+          DiagnosticID::err_invalid_instruction, OpcodeToken,
+          {"atomic elementwise store must have explicit non-zero alignment"});
     InstructionEmission &Inst =
         Add(semir::Opcode::Store, Context.Module.VoidType,
             {Typed.second, Pointer}, Flags);
