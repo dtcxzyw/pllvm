@@ -45,11 +45,12 @@ declare void @free(ptr)
 declare void @exit(i32)
 declare void @abort()
 declare i32 @abs(i32)
-#[cfg(target_pointer_width = "64")]
-declare i64 @labs(i64)
-#[cfg(target_pointer_width = "32")]
-declare i32 @labs(i32)
+; C long is 32-bit on Windows even when pointers are 64-bit.
 #[cfg(target_os = "windows")]
+declare i32 @labs(i32)
+#[cfg(!(target_os = "windows") && target_pointer_width = "64")]
+declare i64 @labs(i64)
+#[cfg(!(target_os = "windows") && target_pointer_width = "32")]
 declare i32 @labs(i32)
 declare i64 @llabs(i64)
 )pllvm";
@@ -104,15 +105,19 @@ declare double @copysign(double, double)
 constexpr const char TimeSource[] =
     R"pllvm(; SPDX-License-Identifier: Apache-2.0
 ; Declarations-only subset of <time.h>. No wrappers and exact C names.
-#[cfg(target_pointer_width = "64")]
-%time_t = type i64
-#[cfg(target_pointer_width = "32")]
-%time_t = type i32
-#[cfg(target_pointer_width = "64")]
-%clock_t = type i64
-#[cfg(target_pointer_width = "32")]
-%clock_t = type i32
+; time_t is 64-bit on Windows for both pointer widths and follows the C long
+; width elsewhere. clock_t is a C long, which stays 32-bit on 64-bit Windows.
 #[cfg(target_os = "windows")]
+%time_t = type i64
+#[cfg(!(target_os = "windows") && target_pointer_width = "64")]
+%time_t = type i64
+#[cfg(!(target_os = "windows") && target_pointer_width = "32")]
+%time_t = type i32
+#[cfg(target_os = "windows")]
+%clock_t = type i32
+#[cfg(!(target_os = "windows") && target_pointer_width = "64")]
+%clock_t = type i64
+#[cfg(!(target_os = "windows") && target_pointer_width = "32")]
 %clock_t = type i32
 #[cfg(target_pointer_width = "64")]
 declare %time_t @time(ptr)

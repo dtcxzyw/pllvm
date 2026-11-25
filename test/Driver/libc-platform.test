@@ -6,19 +6,37 @@
 ; RUN: %FileCheck %s --check-prefix=DARWIN --input-file=%t.darwin.ll
 ; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-llvm-text %s -o %t.aarch64.ll
 ; RUN: %FileCheck %s --check-prefix=AARCH64 --input-file=%t.aarch64.ll
+; RUN: %pllvm --target x86_64-pc-windows-msvc --emit-llvm-text %s -o %t.win.ll
+; RUN: %FileCheck %s --check-prefix=WIN64 --input-file=%t.win.ll
+; 32: declare i32 @labs(i32)
+; 32: declare i32 @time(ptr)
+; 32: declare i32 @clock()
 ; 32: call ptr @malloc(i32 8)
 ; 32: call ptr @memset(ptr %{{[0-9]+}}, i32 0, i32 8)
 ; 32: call ptr @__errno_location()
+; 64: declare i64 @labs(i64)
+; 64: declare i64 @time(ptr)
+; 64: declare i64 @clock()
 ; 64: call ptr @malloc(i64 8)
 ; 64: call ptr @memset(ptr %{{[0-9]+}}, i32 0, i64 8)
+; DARWIN: declare i64 @labs(i64)
+; DARWIN: declare i64 @time(ptr)
+; DARWIN: declare i64 @clock()
 ; DARWIN: call ptr @__error()
 ; DARWIN-NOT: @__errno_location
+; AARCH64: declare i64 @labs(i64)
+; AARCH64: declare i64 @time(ptr)
+; AARCH64: declare i64 @clock()
 ; AARCH64: call ptr @malloc(i64 8)
 ; AARCH64-NOT: call ptr @malloc(i32 8)
+; WIN64: declare i32 @labs(i32)
+; WIN64: declare i64 @time(ptr)
+; WIN64: declare i32 @clock()
 
 import pllvm.libc.stdlib
 import pllvm.libc.string
 import pllvm.libc.errno
+import pllvm.libc.time
 
 #[cfg(target_pointer_width = "32")]
 define ptr @alloc32() {
