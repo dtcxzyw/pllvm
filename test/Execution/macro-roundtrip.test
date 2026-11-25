@@ -1,0 +1,24 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.1.ll
+; RUN: sed -e '/^source_filename /d' -e '/^target datalayout /d' -e '/^target triple /d' %t.1.ll > %t.roundtrip.pll
+; RUN: %pllvm --emit-llvm-text %t.roundtrip.pll -o %t.2.ll
+; RUN: %FileCheck %s --check-prefix=ROUND --input-file=%t.2.ll
+; ROUND: define i32 @f(i32 %__pllvm_macro_{{[0-9]+}}_x)
+; ROUND: add i32 %__pllvm_macro_{{[0-9]+}}_x, 1
+
+macro @gen($name: symbol) -> code {
+  quote {
+    define i32 $name(i32 %x) {
+    entry:
+      %y = add i32 %x, 1
+      ret i32 %y
+    }
+  }
+}
+
+@gen!(symbol @f)
+
+define i32 @main() {
+entry:
+  %r = call i32 @f(i32 7)
+  ret i32 %r
+}

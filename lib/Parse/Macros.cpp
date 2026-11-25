@@ -2190,6 +2190,18 @@ std::string Expander::remapMacroError(const MacroDefinition &Macro,
       .str();
 }
 
+// Compiler-generated locals use the reserved __pllvm_ namespace and are
+// written out by --emit-llvm-text, so the expander must accept them when that
+// output is compiled again. Only the generated macro pattern is exempt.
+static bool isGeneratedMacroName(llvm::StringRef Name) {
+  if (!Name.consume_front("%__pllvm_macro_"))
+    return false;
+  size_t Digits = 0;
+  while (Digits != Name.size() && Name[Digits] >= '0' && Name[Digits] <= '9')
+    ++Digits;
+  return Digits != 0 && Digits != Name.size() && Name[Digits] == '_';
+}
+
 ExpandedTokens Expander::run() {
   collectDefinitions();
   for (uint32_t I = 0; I < Tokens.size(); ++I) {
@@ -2199,7 +2211,7 @@ ExpandedTokens Expander::run() {
     if (!at(I, TokenKind::LocalName))
       continue;
     llvm::StringRef Name = Tokens.getSpelling(TokenIndex(I));
-    if (Name.starts_with("%__pllvm_"))
+    if (Name.starts_with("%__pllvm_") && !isGeneratedMacroName(Name))
       Diagnostics.report(DiagnosticID::err_reserved_symbol,
                          Tokens.getLocation(TokenIndex(I)), {Name.str()});
   }
