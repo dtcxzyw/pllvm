@@ -61,6 +61,132 @@ jobs:
           ctest --preset ubsan -j "$(nproc)"
           cmake --build --preset ubsan --target check-pllvm --parallel "$(nproc)"
 
+  macos:
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Check setup script
+        run: bash -n setup.sh
+
+      - name: Locate LLVM toolchain
+        id: llvm
+        shell: bash
+        env:
+          LLVM_ARCHIVE_URL: ${{ vars.PLLVM_MACOS_LLVM_ARCHIVE_URL }}
+          LLVM_ARCHIVE_SHA256: ${{ vars.PLLVM_MACOS_LLVM_ARCHIVE_SHA256 }}
+        run: |
+          version="$(sed -e 's/#.*//' llvm-version.txt | tr -d '[:space:]')"
+          available=false
+          if [ -n "$LLVM_ARCHIVE_URL" ]; then
+            available=true
+          elif brew list --versions "llvm@${version}" >/dev/null 2>&1; then
+            available=true
+          elif command -v llvm-config >/dev/null 2>&1 &&
+               llvm-config --version | grep -q "^${version}\\."; then
+            available=true
+          fi
+          echo "available=${available}" >> "$GITHUB_OUTPUT"
+          if [ "$available" != true ]; then
+            echo "::notice::LLVM ${version} is not available from Homebrew on this runner; set the PLLVM_MACOS_LLVM_ARCHIVE_URL repository variable to a nightly toolchain archive to enable the macOS build."
+          fi
+
+      - name: Set up toolchain
+        if: steps.llvm.outputs.available == 'true'
+        env:
+          LLVM_ARCHIVE_URL: ${{ vars.PLLVM_MACOS_LLVM_ARCHIVE_URL }}
+          LLVM_ARCHIVE_SHA256: ${{ vars.PLLVM_MACOS_LLVM_ARCHIVE_SHA256 }}
+        run: |
+          ./setup.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Pre-commit
+        if: steps.llvm.outputs.available == 'true'
+        run: uv run pre-commit run --all-files
+
+      - name: Build and test
+        if: steps.llvm.outputs.available == 'true'
+        run: |
+          cmake --preset dev
+          cmake --build --preset dev --parallel "$(sysctl -n hw.ncpu)"
+          ctest --preset dev -j "$(sysctl -n hw.ncpu)"
+          cmake --build --preset dev --target check-pllvm --parallel "$(sysctl -n hw.ncpu)"
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Check setup script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path ./setup.ps1).Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -ne 0) {
+            $errors | ForEach-Object { Write-Error $_ }
+            exit 1
+          }
+
+      - name: Locate LLVM toolchain
+        id: llvm
+        shell: pwsh
+        env:
+          LLVM_INSTALLER_URL: ${{ vars.PLLVM_WINDOWS_LLVM_INSTALLER_URL }}
+        run: |
+          $version = ((Get-Content llvm-version.txt) |
+            ForEach-Object { $_ -replace "#.*$", "" } | Out-String).Trim()
+          $available = $false
+          if ($env:LLVM_INSTALLER_URL) {
+            $available = $true
+          } else {
+            $candidates = @($env:PLLVM_LLVM_PREFIX,
+              (Join-Path $env:ProgramFiles "LLVM"))
+            foreach ($candidate in $candidates) {
+              if (-not $candidate) { continue }
+              $config = Join-Path $candidate "bin\llvm-config.exe"
+              if (Test-Path $config) {
+                $found = (& $config --version | Out-String).Trim()
+                if ($found.StartsWith("$version.")) { $available = $true }
+              }
+            }
+          }
+          "available=$($available.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          if (-not $available) {
+            Write-Host "::notice::LLVM $version is not installed on this runner; set the PLLVM_WINDOWS_LLVM_INSTALLER_URL repository variable to a nightly MSI to enable the Windows build."
+          }
+
+      - name: Set up toolchain
+        if: steps.llvm.outputs.available == 'true'
+        shell: pwsh
+        env:
+          LLVM_INSTALLER_URL: ${{ vars.PLLVM_WINDOWS_LLVM_INSTALLER_URL }}
+        run: |
+          if ($env:LLVM_INSTALLER_URL) {
+            ./setup.ps1 -LLVMInstallerUrl $env:LLVM_INSTALLER_URL
+          } else {
+            ./setup.ps1
+          }
+
+      - name: Pre-commit
+        if: steps.llvm.outputs.available == 'true'
+        shell: pwsh
+        run: uv run pre-commit run --all-files
+
+      - name: Build and test
+        if: steps.llvm.outputs.available == 'true'
+        shell: pwsh
+        run: |
+          cmake --preset dev
+          cmake --build --preset dev --parallel $env:NUMBER_OF_PROCESSORS
+          ctest --preset dev -j $env:NUMBER_OF_PROCESSORS
+          cmake --build --preset dev --target check-pllvm --parallel $env:NUMBER_OF_PROCESSORS
+
   cross-target:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
