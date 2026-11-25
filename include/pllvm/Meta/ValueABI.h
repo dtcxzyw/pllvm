@@ -9,6 +9,30 @@
 
 namespace pllvm::meta {
 
+/// Cast categories shared by the meta JIT compiler and its runtime. The values
+/// are part of the internal `pllvm_meta_jit_cast` ABI.
+enum class CastKind : uint32_t {
+  Integer = 0,
+  FloatToSignedInteger = 1,
+  SignedIntegerToFloat = 2,
+  FloatToFloat = 3,
+  FloatToUnsignedInteger = 4,
+  UnsignedIntegerToFloat = 5,
+  IntegerToFloatBits = 6,
+  FloatToIntegerBits = 7,
+};
+
+/// Floating-point formats the meta JIT can name in a cast.
+enum class FloatKind : uint32_t {
+  Half,
+  BFloat,
+  Float,
+  Double,
+  X86_FP80,
+  FP128,
+  PPC_FP128,
+};
+
 /// Boxes one meta value and returns an opaque handle. Handles stay valid for
 /// the lifetime of the compiler process.
 uint64_t boxValue(Value Value);

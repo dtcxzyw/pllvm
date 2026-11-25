@@ -9,6 +9,7 @@
 #include "llvm/ExecutionEngine/Orc/LLJIT.h"
 #include "llvm/IR/InstrTypes.h"
 #include "llvm/IR/Instruction.h"
+#include "llvm/Support/ErrorHandling.h"
 
 #include <algorithm>
 #include <cstring>
@@ -310,14 +311,60 @@ uint64_t pllvmMetaJitSelect(uint64_t ConditionHandle, uint64_t TrueHandle,
   return box(*Selected);
 }
 
+static const llvm::fltSemantics &metaFloatSemantics(uint32_t Kind) {
+  switch (static_cast<FloatKind>(Kind)) {
+  case FloatKind::Half:
+    return llvm::APFloat::IEEEhalf();
+  case FloatKind::BFloat:
+    return llvm::APFloat::BFloat();
+  case FloatKind::Float:
+    return llvm::APFloat::IEEEsingle();
+  case FloatKind::Double:
+    return llvm::APFloat::IEEEdouble();
+  case FloatKind::X86_FP80:
+    return llvm::APFloat::x87DoubleExtended();
+  case FloatKind::FP128:
+    return llvm::APFloat::IEEEquad();
+  case FloatKind::PPC_FP128:
+    return llvm::APFloat::PPCDoubleDouble();
+  }
+  llvm_unreachable("unknown meta floating-point kind");
+}
+
+static bool isValidFloatKind(uint32_t Kind) {
+  return Kind <= static_cast<uint32_t>(FloatKind::PPC_FP128);
+}
+
+static llvm::APFloat convertFloat(llvm::APFloat Value,
+                                  const llvm::fltSemantics &Semantics) {
+  bool LosesInfo = false;
+  Value.convert(Semantics, llvm::APFloat::rmNearestTiesToEven, &LosesInfo);
+  return Value;
+}
+
+/// Meta floating-point values are canonically stored as doubles. Round a
+/// value through a declared format and back so casts observe its precision.
+static llvm::APFloat roundThroughFloat(llvm::APFloat Value, uint32_t Kind) {
+  if (!isValidFloatKind(Kind))
+    return Value;
+  Value = convertFloat(std::move(Value), metaFloatSemantics(Kind));
+  return convertFloat(std::move(Value), llvm::APFloat::IEEEdouble());
+}
+
 uint64_t pllvmMetaJitCast(uint32_t Opcode, uint64_t Handle, uint32_t Kind,
-                          uint32_t Bits) {
+                          uint32_t Bits, uint32_t SourceFloat,
+                          uint32_t TargetFloat) {
   Value *MetaValue = get(Handle);
   if (!MetaValue) {
     setError("invalid cast value");
     return 0;
   }
-  if (Kind == 0 && MetaValue->Kind == ValueKind::Integer) {
+  switch (static_cast<CastKind>(Kind)) {
+  case CastKind::Integer: {
+    if (MetaValue->Kind != ValueKind::Integer) {
+      setError("integer cast requires an integer value");
+      return 0;
+    }
     llvm::APInt Result = MetaValue->Integer;
     unsigned Width = Bits == 0 ? 64 : Bits;
     switch (Opcode) {
@@ -351,18 +398,85 @@ uint64_t pllvmMetaJitCast(uint32_t Opcode, uint64_t Handle, uint32_t Kind,
     }
     return box(Value::integer(std::move(Result)));
   }
-  if (Kind == 1 && MetaValue->Kind == ValueKind::Float) {
-    llvm::APSInt Integer(Bits == 0 ? 64 : Bits, false);
+  case CastKind::FloatToSignedInteger:
+  case CastKind::FloatToUnsignedInteger: {
+    if (MetaValue->Kind != ValueKind::Float) {
+      setError("floating-point cast requires a floating-point value");
+      return 0;
+    }
+    if (!isValidFloatKind(SourceFloat)) {
+      setError("unsupported source floating-point type");
+      return 0;
+    }
+    llvm::APFloat Source = roundThroughFloat(MetaValue->Float, SourceFloat);
+    llvm::APSInt Integer(
+        Bits == 0 ? 64 : Bits,
+        Kind == static_cast<uint32_t>(CastKind::FloatToUnsignedInteger));
     bool Exact = false;
-    MetaValue->Float.convertToInteger(Integer, llvm::APFloat::rmTowardZero,
-                                      &Exact);
+    Source.convertToInteger(Integer, llvm::APFloat::rmTowardZero, &Exact);
     return box(Value::integer(llvm::APInt(Integer)));
   }
-  if (Kind == 2 && MetaValue->Kind == ValueKind::Integer) {
-    llvm::APFloat Floating(llvm::APFloat::IEEEdouble());
-    Floating.convertFromAPInt(MetaValue->Integer, true,
-                              llvm::APFloat::rmNearestTiesToEven);
-    return box(Value::floating(std::move(Floating)));
+  case CastKind::SignedIntegerToFloat:
+  case CastKind::UnsignedIntegerToFloat: {
+    if (MetaValue->Kind != ValueKind::Integer) {
+      setError("integer-to-float cast requires an integer value");
+      return 0;
+    }
+    if (!isValidFloatKind(TargetFloat)) {
+      setError("unsupported destination floating-point type");
+      return 0;
+    }
+    llvm::APFloat Floating(metaFloatSemantics(TargetFloat));
+    Floating.convertFromAPInt(
+        MetaValue->Integer,
+        Kind == static_cast<uint32_t>(CastKind::SignedIntegerToFloat),
+        llvm::APFloat::rmNearestTiesToEven);
+    return box(Value::floating(
+        convertFloat(std::move(Floating), llvm::APFloat::IEEEdouble())));
+  }
+  case CastKind::FloatToFloat: {
+    if (MetaValue->Kind != ValueKind::Float) {
+      setError("floating-point cast requires a floating-point value");
+      return 0;
+    }
+    if (!isValidFloatKind(SourceFloat) || !isValidFloatKind(TargetFloat)) {
+      setError("unsupported floating-point cast");
+      return 0;
+    }
+    llvm::APFloat Result = roundThroughFloat(MetaValue->Float, SourceFloat);
+    return box(
+        Value::floating(roundThroughFloat(std::move(Result), TargetFloat)));
+  }
+  case CastKind::IntegerToFloatBits: {
+    if (MetaValue->Kind != ValueKind::Integer) {
+      setError("bitcast requires an integer value");
+      return 0;
+    }
+    if (!isValidFloatKind(TargetFloat)) {
+      setError("unsupported destination floating-point type");
+      return 0;
+    }
+    const llvm::fltSemantics &Semantics = metaFloatSemantics(TargetFloat);
+    unsigned Width = llvm::APFloat::semanticsSizeInBits(Semantics);
+    llvm::APInt Pattern = MetaValue->Integer.zextOrTrunc(Width);
+    llvm::APFloat Floating(Semantics, Pattern);
+    return box(Value::floating(
+        convertFloat(std::move(Floating), llvm::APFloat::IEEEdouble())));
+  }
+  case CastKind::FloatToIntegerBits: {
+    if (MetaValue->Kind != ValueKind::Float) {
+      setError("bitcast requires a floating-point value");
+      return 0;
+    }
+    if (!isValidFloatKind(SourceFloat)) {
+      setError("unsupported source floating-point type");
+      return 0;
+    }
+    llvm::APFloat Source =
+        convertFloat(MetaValue->Float, metaFloatSemantics(SourceFloat));
+    llvm::APInt Pattern = Source.bitcastToAPInt();
+    return box(Value::integer(Pattern.zextOrTrunc(Bits == 0 ? 64 : Bits)));
+  }
   }
   setError("unsupported cast");
   return 0;

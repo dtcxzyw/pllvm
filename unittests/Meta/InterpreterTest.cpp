@@ -199,6 +199,31 @@ TEST_F(InterpreterTest, RejectsInvalidCastWidths) {
                   .contains("trunc destination type"));
 }
 
+TEST_F(InterpreterTest, EvaluatesCastsAcrossFormats) {
+  Source = "meta define i64 @casts() {\n"
+           "entry:\n"
+           "  %f = fptrunc double 16777217.0 to float\n"
+           "  %d = fpext float %f to double\n"
+           "  %ok1 = fcmp oeq double %d, 16777216.0\n"
+           "  %b = bitcast double 1.0 to i64\n"
+           "  %ok2 = icmp eq i64 %b, 4607182418800017408\n"
+           "  %u = uitofp i64 -1 to double\n"
+           "  %ok3 = fcmp oeq double %u, 18446744073709551616.0\n"
+           "  %q = fptoui double 4294967295.0 to i32\n"
+           "  %ok4 = icmp eq i32 %q, -1\n"
+           "  %x1 = and i1 %ok1, %ok2\n"
+           "  %x2 = and i1 %ok3, %ok4\n"
+           "  %all = and i1 %x1, %x2\n"
+           "  %r = zext i1 %all to i64\n"
+           "  ret i64 %r\n"
+           "}\n";
+  Host.Functions["casts"] = define("casts");
+  meta::Interpreter Interpreter(Host, Diagnostics);
+  auto Value = Interpreter.evaluate("casts");
+  ASSERT_TRUE(static_cast<bool>(Value)) << llvm::toString(Value.takeError());
+  EXPECT_EQ(*Value, 1u);
+}
+
 TEST_F(InterpreterTest, ReportsRecursiveMetaFunctions) {
   Source = "meta define i64 @loop() {\n"
            "entry:\n"

@@ -1,0 +1,112 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+; Each check defines a function that returns 1 when the cast behaved like the
+; corresponding LLVM instruction and 0 otherwise. The program exits with 0
+; when every check succeeded.
+; CHECK-DAG: define i32 @fptrunc_ok()
+; CHECK-DAG: define i32 @bitcast_double_to_int_ok()
+; CHECK-DAG: define i32 @bitcast_int_to_double_ok()
+; CHECK-DAG: define i32 @bitcast_float_to_int_ok()
+; CHECK-DAG: define i32 @bitcast_int_to_float_ok()
+; CHECK-DAG: define i32 @uitofp_ok()
+; CHECK-DAG: define i32 @fptoui_ok()
+; CHECK-DAG: define i32 @typed_literal_ok()
+
+macro @check_fptrunc($name: symbol) -> code {
+entry:
+  %f = fptrunc double 16777217.0 to float
+  %d = fpext float %f to double
+  %ok = fcmp oeq double %d, 16777216.0
+  %r = zext i1 %ok to i32
+  quote { define i32 $name() { entry: ret i32 $r } }
+}
+
+macro @check_bitcast_double_to_int($name: symbol) -> code {
+entry:
+  %i = bitcast double 1.0 to i64
+  %ok = icmp eq i64 %i, 4607182418800017408
+  %r = zext i1 %ok to i32
+  quote { define i32 $name() { entry: ret i32 $r } }
+}
+
+macro @check_bitcast_int_to_double($name: symbol) -> code {
+entry:
+  %d = bitcast i64 4607182418800017408 to double
+  %ok = fcmp oeq double %d, 1.0
+  %r = zext i1 %ok to i32
+  quote { define i32 $name() { entry: ret i32 $r } }
+}
+
+macro @check_bitcast_float_to_int($name: symbol) -> code {
+entry:
+  %i = bitcast float 1.0 to i32
+  %ok = icmp eq i32 %i, 1065353216
+  %r = zext i1 %ok to i32
+  quote { define i32 $name() { entry: ret i32 $r } }
+}
+
+macro @check_bitcast_int_to_float($name: symbol) -> code {
+entry:
+  %f = bitcast i32 1065353216 to float
+  %ok = fcmp oeq float %f, 1.0
+  %r = zext i1 %ok to i32
+  quote { define i32 $name() { entry: ret i32 $r } }
+}
+
+macro @check_uitofp($name: symbol) -> code {
+entry:
+  %d = uitofp i64 -1 to double
+  %ok = fcmp oeq double %d, 18446744073709551616.0
+  %r = zext i1 %ok to i32
+  quote { define i32 $name() { entry: ret i32 $r } }
+}
+
+macro @check_fptoui($name: symbol) -> code {
+entry:
+  %i = fptoui double 4294967295.0 to i32
+  %ok = icmp eq i32 %i, -1
+  %r = zext i1 %ok to i32
+  quote { define i32 $name() { entry: ret i32 $r } }
+}
+
+macro @check_typed_literal($name: symbol) -> code {
+entry:
+  %v = trunc i64 1 to i32
+  %w = add i32 %v, 1
+  %ok = icmp eq i32 %w, 2
+  %r = zext i1 %ok to i32
+  quote { define i32 $name() { entry: ret i32 $r } }
+}
+
+@check_fptrunc!(symbol @fptrunc_ok)
+@check_bitcast_double_to_int!(symbol @bitcast_double_to_int_ok)
+@check_bitcast_int_to_double!(symbol @bitcast_int_to_double_ok)
+@check_bitcast_float_to_int!(symbol @bitcast_float_to_int_ok)
+@check_bitcast_int_to_float!(symbol @bitcast_int_to_float_ok)
+@check_uitofp!(symbol @uitofp_ok)
+@check_fptoui!(symbol @fptoui_ok)
+@check_typed_literal!(symbol @typed_literal_ok)
+
+define i32 @main() {
+entry:
+  %a = call i32 @fptrunc_ok()
+  %b = call i32 @bitcast_double_to_int_ok()
+  %c = call i32 @bitcast_int_to_double_ok()
+  %d = call i32 @bitcast_float_to_int_ok()
+  %e = call i32 @bitcast_int_to_float_ok()
+  %f = call i32 @uitofp_ok()
+  %g = call i32 @fptoui_ok()
+  %h = call i32 @typed_literal_ok()
+  %ab = and i32 %a, %b
+  %cd = and i32 %c, %d
+  %ef = and i32 %e, %f
+  %gh = and i32 %g, %h
+  %abcd = and i32 %ab, %cd
+  %efgh = and i32 %ef, %gh
+  %all = and i32 %abcd, %efgh
+  %status = xor i32 %all, 1
+  ret i32 %status
+}

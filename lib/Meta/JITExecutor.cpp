@@ -10,6 +10,7 @@
 #include "llvm/IR/InstrTypes.h"
 #include "llvm/IR/Instruction.h"
 #include "llvm/Support/Error.h"
+#include "llvm/Support/ErrorHandling.h"
 
 #include <functional>
 #include <optional>
@@ -42,10 +43,10 @@ static std::string stripSigil(llvm::StringRef Spelling) {
   return Spelling.str();
 }
 
-/// Parses an LLVM integer literal spelling: an optional sign followed by
-/// decimal digits, `0x` hexadecimal digits, or the `u0x`/`s0x` forms that
-/// distinguish unsigned and signed hexadecimal bit patterns.
-static bool parseIntegerLiteral(llvm::StringRef Text, llvm::APInt &Value) {
+/// Parses an LLVM integer literal spelling at the declared bit width. The
+/// width comes from the type token that precedes the value in IR syntax.
+static bool parseIntegerLiteral(llvm::StringRef Text, unsigned Width,
+                                llvm::APInt &Value) {
   bool Negative = Text.consume_front("-");
   if (!Negative)
     Text.consume_front("+");
@@ -57,10 +58,63 @@ static bool parseIntegerLiteral(llvm::StringRef Text, llvm::APInt &Value) {
   uint64_t Magnitude = 0;
   if (Text.empty() || Text.getAsInteger(Radix, Magnitude))
     return false;
-  Value = llvm::APInt(64, Magnitude);
+  Value = llvm::APInt(Width ? Width : 64, Magnitude,
+                      /*isSigned=*/false, /*implicitTrunc=*/true);
   if (Negative)
     Value = -Value;
   return true;
+}
+
+/// Maps a floating-point type spelling to the shared runtime encoding.
+static bool floatKindForName(llvm::StringRef Name, unsigned &Kind) {
+  if (Name == "half")
+    Kind = static_cast<unsigned>(FloatKind::Half);
+  else if (Name == "bfloat")
+    Kind = static_cast<unsigned>(FloatKind::BFloat);
+  else if (Name == "float")
+    Kind = static_cast<unsigned>(FloatKind::Float);
+  else if (Name == "double")
+    Kind = static_cast<unsigned>(FloatKind::Double);
+  else if (Name == "x86_fp80")
+    Kind = static_cast<unsigned>(FloatKind::X86_FP80);
+  else if (Name == "fp128")
+    Kind = static_cast<unsigned>(FloatKind::FP128);
+  else if (Name == "ppc_fp128")
+    Kind = static_cast<unsigned>(FloatKind::PPC_FP128);
+  else
+    return false;
+  return true;
+}
+
+/// Parses the declared integer width from an `iN` type spelling.
+static bool integerTypeBits(llvm::StringRef Name, unsigned &Bits) {
+  if (!Name.starts_with("i") || Name.size() == 1)
+    return false;
+  uint64_t Width = 0;
+  if (Name.drop_front().getAsInteger(10, Width) || Width == 0)
+    return false;
+  Bits = static_cast<unsigned>(Width);
+  return true;
+}
+
+static const llvm::fltSemantics &floatSemanticsForKind(unsigned Kind) {
+  switch (static_cast<FloatKind>(Kind)) {
+  case FloatKind::Half:
+    return llvm::APFloat::IEEEhalf();
+  case FloatKind::BFloat:
+    return llvm::APFloat::BFloat();
+  case FloatKind::Float:
+    return llvm::APFloat::IEEEsingle();
+  case FloatKind::Double:
+    return llvm::APFloat::IEEEdouble();
+  case FloatKind::X86_FP80:
+    return llvm::APFloat::x87DoubleExtended();
+  case FloatKind::FP128:
+    return llvm::APFloat::IEEEquad();
+  case FloatKind::PPC_FP128:
+    return llvm::APFloat::PPCDoubleDouble();
+  }
+  llvm_unreachable("unknown meta floating-point kind");
 }
 
 namespace {
@@ -155,6 +209,20 @@ static void skipType(TokenCursor &Cursor) {
     skipBalanced(Cursor, TokenKind::LParen, TokenKind::RParen);
 }
 
+/// Consumes an optional scalar type token and reports its integer width and
+/// floating-point kind. The type is consumed even when it is neither.
+static void readScalarType(TokenCursor &Cursor, unsigned &IntegerBits,
+                           unsigned &FloatType) {
+  IntegerBits = 0;
+  FloatType = static_cast<unsigned>(FloatKind::Double);
+  if (!Cursor.at(TokenKind::Identifier))
+    return;
+  llvm::StringRef Name = Cursor.spelling();
+  (void)integerTypeBits(Name, IntegerBits);
+  (void)floatKindForName(Name, FloatType);
+  skipType(Cursor);
+}
+
 static std::string tokenText(const TokenizedBuffer &Tokens, TokenIndex Begin,
                              TokenIndex End) {
   std::string Text;
@@ -194,7 +262,8 @@ private:
   builder::Handle emitSelect(builder::Handle Condition, builder::Handle Yes,
                              builder::Handle No);
   builder::Handle emitCast(unsigned Opcode, builder::Handle Value,
-                           unsigned Kind, unsigned Bits);
+                           unsigned Kind, unsigned Bits, unsigned SourceFloat,
+                           unsigned TargetFloat);
   builder::Handle emitList(llvm::ArrayRef<builder::Handle> Elements);
   builder::Handle emitInsert(builder::Handle Aggregate, builder::Handle Value,
                              unsigned Index);
@@ -213,7 +282,9 @@ private:
                                 builder::Handle &ImplicitQuote,
                                 bool &HasImplicitQuote, bool Accumulate);
 
-  std::optional<builder::Handle> operand(TokenCursor &Cursor);
+  std::optional<builder::Handle>
+  operand(TokenCursor &Cursor, unsigned IntegerBits = 0,
+          unsigned FloatType = static_cast<unsigned>(FloatKind::Double));
   llvm::Expected<bool> compileBody(const FunctionDefinition &Definition,
                                    builder::Handle Function,
                                    builder::Handle Entry,
@@ -313,12 +384,16 @@ builder::Handle Compiler::emitSelect(builder::Handle Condition,
 }
 
 builder::Handle Compiler::emitCast(unsigned Opcode, builder::Handle Value,
-                                   unsigned Kind, unsigned Bits) {
+                                   unsigned Kind, unsigned Bits,
+                                   unsigned SourceFloat, unsigned TargetFloat) {
   builder::Handle Op = Builder.constantInteger(I64, Opcode);
   builder::Handle KindValue = Builder.constantInteger(I64, Kind);
   builder::Handle BitsValue = Builder.constantInteger(I64, Bits);
-  return emitHostCall("pllvm_meta_jit_cast", I64, {I64, I64, I64, I64},
-                      {Op, Value, KindValue, BitsValue});
+  builder::Handle SourceFloatValue = Builder.constantInteger(I64, SourceFloat);
+  builder::Handle TargetFloatValue = Builder.constantInteger(I64, TargetFloat);
+  return emitHostCall(
+      "pllvm_meta_jit_cast", I64, {I64, I64, I64, I64, I64, I64},
+      {Op, Value, KindValue, BitsValue, SourceFloatValue, TargetFloatValue});
 }
 
 builder::Handle Compiler::emitList(llvm::ArrayRef<builder::Handle> Elements) {
@@ -456,7 +531,9 @@ builder::Handle Compiler::emitType(llvm::StringRef Text, TokenIndex Location) {
                       {Runtime, TextString, Length, LocationValue});
 }
 
-std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor) {
+std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
+                                                 unsigned IntegerBits,
+                                                 unsigned FloatType) {
   bool Negative = Cursor.at(TokenKind::Minus);
   if (Negative)
     Cursor.advance();
@@ -470,7 +547,7 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor) {
   }
   if (Cursor.at(TokenKind::Integer)) {
     llvm::APInt Integer;
-    if (!parseIntegerLiteral(Cursor.spelling(), Integer))
+    if (!parseIntegerLiteral(Cursor.spelling(), IntegerBits, Integer))
       return std::nullopt;
     Cursor.advance();
     if (Negative)
@@ -483,6 +560,13 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor) {
       return std::nullopt;
     Cursor.advance();
     llvm::APFloat Floating(Value);
+    bool LosesInfo = false;
+    Floating.convert(floatSemanticsForKind(FloatType),
+                     llvm::APFloat::rmNearestTiesToEven, &LosesInfo);
+    Floating.convert(llvm::APFloat::IEEEdouble(),
+                     llvm::APFloat::rmNearestTiesToEven, &LosesInfo);
+    if (Negative)
+      Floating.changeSign();
     return boxConstant(Value::floating(std::move(Floating)));
   }
   if (Cursor.at(TokenKind::String) || Cursor.at(TokenKind::CString)) {
@@ -645,6 +729,10 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor) {
       return boxConstant(*Result);
     }
     TokenIndex TypeBegin = Cursor.getIndex();
+    unsigned LiteralBits = 0;
+    unsigned LiteralFloat = static_cast<unsigned>(FloatKind::Double);
+    (void)integerTypeBits(Name, LiteralBits);
+    (void)floatKindForName(Name, LiteralFloat);
     skipType(Cursor);
     TokenKind Next = Cursor.peek().Kind;
     bool BareType = Next == TokenKind::Comma || Next == TokenKind::RParen ||
@@ -655,7 +743,7 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor) {
           tokenText(Cursor.getTokens(), TypeBegin, Cursor.previousIndex());
       return emitType(Text, TypeBegin);
     }
-    return operand(Cursor);
+    return operand(Cursor, LiteralBits, LiteralFloat);
   }
   return std::nullopt;
 }
@@ -870,8 +958,9 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         builder::Handle Zero = Builder.constantInteger(I64, 0);
         Builder.ret(Current, Zero);
       } else {
-        if (Body.at(TokenKind::Identifier))
-          skipType(Body);
+        unsigned ValueBits = 0;
+        unsigned ValueFloat = static_cast<unsigned>(FloatKind::Double);
+        readScalarType(Body, ValueBits, ValueFloat);
         if (Body.atKeyword("quote")) {
           builder::Handle Quote = evaluateQuote(Body, Location, ImplicitQuote,
                                                 HasImplicitQuote, false);
@@ -882,7 +971,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
                                                : CompileError.c_str());
           Builder.ret(Current, Quote);
         } else {
-          auto Value = operand(Body);
+          auto Value = operand(Body, ValueBits, ValueFloat);
           if (!Value || Builder.ret(Current, *Value) != builder::InvalidHandle)
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            "cannot emit return");
@@ -907,9 +996,10 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
     if (Body.atKeyword("store")) {
       uint32_t Line = Body.getTokens().getLine(Body.getIndex());
       Body.advance();
-      if (Body.at(TokenKind::Identifier))
-        skipType(Body);
-      auto Value = operand(Body);
+      unsigned ValueBits = 0;
+      unsigned ValueFloat = static_cast<unsigned>(FloatKind::Double);
+      readScalarType(Body, ValueBits, ValueFloat);
+      auto Value = operand(Body, ValueBits, ValueFloat);
       if (!Value || !Body.consume(TokenKind::Comma))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed store");
@@ -940,9 +1030,10 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
                                          "cannot emit branch");
         CurrentTerminated = true;
       } else {
-        if (Body.at(TokenKind::Identifier))
-          skipType(Body);
-        auto Condition = operand(Body);
+        unsigned ConditionBits = 0;
+        unsigned ConditionFloat = static_cast<unsigned>(FloatKind::Double);
+        readScalarType(Body, ConditionBits, ConditionFloat);
+        auto Condition = operand(Body, ConditionBits, ConditionFloat);
         if (!Condition || !Body.consume(TokenKind::Comma) ||
             !Body.consumeKeyword("label") || !Body.at(TokenKind::LocalName))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
@@ -1014,13 +1105,14 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
       } else if (Opcode == "icmp") {
         std::string Predicate = Body.spelling().str();
         Body.advance();
-        if (Body.at(TokenKind::Identifier))
-          skipType(Body);
-        auto Lhs = operand(Body);
+        unsigned OperandBits = 0;
+        unsigned OperandFloat = static_cast<unsigned>(FloatKind::Double);
+        readScalarType(Body, OperandBits, OperandFloat);
+        auto Lhs = operand(Body, OperandBits, OperandFloat);
         if (!Lhs || !Body.consume(TokenKind::Comma))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed icmp");
-        auto Rhs = operand(Body);
+        auto Rhs = operand(Body, OperandBits, OperandFloat);
         if (!Rhs)
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed icmp");
@@ -1052,13 +1144,14 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
       } else if (Opcode == "fcmp") {
         std::string Predicate = Body.spelling().str();
         Body.advance();
-        if (Body.at(TokenKind::Identifier))
-          skipType(Body);
-        auto Lhs = operand(Body);
+        unsigned OperandBits = 0;
+        unsigned OperandFloat = static_cast<unsigned>(FloatKind::Double);
+        readScalarType(Body, OperandBits, OperandFloat);
+        auto Lhs = operand(Body, OperandBits, OperandFloat);
         if (!Lhs || !Body.consume(TokenKind::Comma))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed fcmp");
-        auto Rhs = operand(Body);
+        auto Rhs = operand(Body, OperandBits, OperandFloat);
         if (!Rhs)
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed fcmp");
@@ -1244,12 +1337,13 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
                                          "malformed call");
         Value = emitRuntimeCall(Callee, Arguments, Location);
       } else if (Opcode == "phi") {
-        if (Body.at(TokenKind::Identifier))
-          skipType(Body);
+        unsigned PhiBits = 0;
+        unsigned PhiFloat = static_cast<unsigned>(FloatKind::Double);
+        readScalarType(Body, PhiBits, PhiFloat);
         llvm::SmallVector<builder::Handle, 4> Incoming;
         llvm::SmallVector<builder::Handle, 4> IncomingBlocks;
         while (Body.consume(TokenKind::LBracket)) {
-          auto IncomingValue = operand(Body);
+          auto IncomingValue = operand(Body, PhiBits, PhiFloat);
           if (!IncomingValue || !Body.consume(TokenKind::Comma) ||
               !Body.at(TokenKind::LocalName))
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
@@ -1270,45 +1364,62 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         }
         Value = Builder.phi(Current, I64, Incoming, IncomingBlocks);
       } else if (Opcode == "trunc" || Opcode == "zext" || Opcode == "sext" ||
-                 Opcode == "fptosi" || Opcode == "sitofp" ||
+                 Opcode == "fptosi" || Opcode == "fptoui" ||
+                 Opcode == "sitofp" || Opcode == "uitofp" ||
                  Opcode == "bitcast" || Opcode == "fptrunc" ||
-                 Opcode == "fpext") {
-        auto Source = operand(Body);
+                 Opcode == "fpext" || Opcode == "ptrtoint" ||
+                 Opcode == "ptrtoaddr" || Opcode == "inttoptr" ||
+                 Opcode == "addrspacecast") {
+        std::string SourceType;
+        unsigned SourceFloat = static_cast<unsigned>(FloatKind::Double);
+        unsigned SourceBits = 0;
+        if (Body.at(TokenKind::Identifier)) {
+          SourceType = Body.spelling().str();
+          floatKindForName(SourceType, SourceFloat);
+          (void)integerTypeBits(SourceType, SourceBits);
+          skipType(Body);
+        }
+        auto Source = operand(Body, SourceBits, SourceFloat);
         if (!Source || !Body.consumeKeyword("to"))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed cast");
-        unsigned Kind = 0;
+        unsigned TargetFloat = static_cast<unsigned>(FloatKind::Double);
         unsigned Bits = 64;
-        if (Body.atKeyword("i")) {
-          // unreachable; numeric types are identifiers like i32
-        }
         std::string Target = Body.spelling().str();
         Body.advance();
-        if (Target == "float" || Target == "double" || Target == "half" ||
-            Target == "bfloat" || Target == "x86_fp80" || Target == "fp128" ||
-            Target == "ppc_fp128")
-          Kind = 2;
-        else if (llvm::StringRef(Target).starts_with("i")) {
-          uint64_t Width = 0;
-          if (!llvm::StringRef(Target).drop_front().getAsInteger(10, Width))
-            Bits = static_cast<unsigned>(Width);
-        }
+        bool TargetIsFloat = floatKindForName(Target, TargetFloat);
+        if (!TargetIsFloat)
+          (void)integerTypeBits(Target, Bits);
+        unsigned Kind = static_cast<unsigned>(CastKind::Integer);
         unsigned CastOpcode = llvm::Instruction::BitCast;
-        if (Opcode == "trunc")
+        if (Opcode == "trunc") {
           CastOpcode = llvm::Instruction::Trunc;
-        else if (Opcode == "zext")
+        } else if (Opcode == "zext") {
           CastOpcode = llvm::Instruction::ZExt;
-        else if (Opcode == "sext")
+        } else if (Opcode == "sext") {
           CastOpcode = llvm::Instruction::SExt;
-        else if (Opcode == "fptosi")
-          CastOpcode = 0; // host helper uses kind
-        else if (Opcode == "sitofp")
-          CastOpcode = 0;
-        if (Opcode == "fptosi")
-          Kind = 1;
-        else if (Opcode == "sitofp")
-          Kind = 2;
-        Value = emitCast(CastOpcode, *Source, Kind, Bits);
+        } else if (Opcode == "fptosi") {
+          Kind = static_cast<unsigned>(CastKind::FloatToSignedInteger);
+        } else if (Opcode == "fptoui") {
+          Kind = static_cast<unsigned>(CastKind::FloatToUnsignedInteger);
+        } else if (Opcode == "sitofp") {
+          Kind = static_cast<unsigned>(CastKind::SignedIntegerToFloat);
+        } else if (Opcode == "uitofp") {
+          Kind = static_cast<unsigned>(CastKind::UnsignedIntegerToFloat);
+        } else if (Opcode == "fptrunc" || Opcode == "fpext") {
+          Kind = static_cast<unsigned>(CastKind::FloatToFloat);
+        } else if (Opcode == "bitcast") {
+          unsigned Ignored = 0;
+          bool SourceIsFloat = floatKindForName(SourceType, Ignored);
+          if (SourceIsFloat && !TargetIsFloat)
+            Kind = static_cast<unsigned>(CastKind::FloatToIntegerBits);
+          else if (!SourceIsFloat && TargetIsFloat)
+            Kind = static_cast<unsigned>(CastKind::IntegerToFloatBits);
+          else if (SourceIsFloat)
+            Kind = static_cast<unsigned>(CastKind::FloatToFloat);
+        }
+        Value =
+            emitCast(CastOpcode, *Source, Kind, Bits, SourceFloat, TargetFloat);
       } else {
         unsigned InstructionOpcode = 0;
         if (Opcode == "add")
@@ -1351,13 +1462,14 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
           return llvm::createStringError(
               llvm::inconvertibleErrorCode(),
               ("unsupported meta opcode '" + Opcode + "'").c_str());
-        if (Body.at(TokenKind::Identifier))
-          skipType(Body);
-        auto Lhs = operand(Body);
+        unsigned OperandBits = 0;
+        unsigned OperandFloat = static_cast<unsigned>(FloatKind::Double);
+        readScalarType(Body, OperandBits, OperandFloat);
+        auto Lhs = operand(Body, OperandBits, OperandFloat);
         if (!Lhs || !Body.consume(TokenKind::Comma))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed binary operation");
-        auto Rhs = operand(Body);
+        auto Rhs = operand(Body, OperandBits, OperandFloat);
         if (!Rhs)
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed binary operation");
