@@ -1,0 +1,38 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+; CHECK-DAG: store i64 -5, ptr @negative
+; CHECK-DAG: store i64 42, ptr @unsigned_hex
+; CHECK-DAG: store i64 -1, ptr @signed_hex
+
+@negative = global i64 0
+@unsigned_hex = global i64 0
+@signed_hex = global i64 0
+
+macro @emit_negative() -> code {
+entry:
+  %v = add i64 -5, 0
+  quote { store i64 $v, ptr @negative }
+}
+
+macro @emit_unsigned_hex() -> code {
+entry:
+  %v = add i64 u0x2a, 0
+  quote { store i64 $v, ptr @unsigned_hex }
+}
+
+macro @emit_signed_hex() -> code {
+entry:
+  %v = add i64 s0xffffffffffffffff, 0
+  quote { store i64 $v, ptr @signed_hex }
+}
+
+define i32 @main() {
+entry:
+  @emit_negative!()
+  @emit_unsigned_hex!()
+  @emit_signed_hex!()
+  ret i32 0
+}

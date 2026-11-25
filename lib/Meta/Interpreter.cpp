@@ -1431,16 +1431,18 @@ struct Interpreter::Impl {
       return errorAt("expected an integer meta value", Location);
     llvm::StringRef Text = Cursor.spelling();
     Cursor.advance();
-    unsigned Radix = 10;
-    if (Text.starts_with("0x") || Text.starts_with("0X")) {
-      Text = Text.drop_front(2);
-      Radix = 16;
-    } else if (Text.starts_with("u0x") || Text.starts_with("s0x")) {
-      Text = Text.drop_front(3);
-      Radix = 16;
+    bool Negated = Negative;
+    if (!Text.empty() && (Text.front() == '-' || Text.front() == '+')) {
+      Negated |= Text.front() == '-';
+      Text = Text.drop_front();
     }
+    unsigned Radix = 10;
+    if (Text.consume_front("u0x") || Text.consume_front("s0x") ||
+        Text.consume_front("u0X") || Text.consume_front("s0X") ||
+        Text.consume_front("0x") || Text.consume_front("0X"))
+      Radix = 16;
     llvm::APInt Value(Type.Bits ? Type.Bits : 64, Text, Radix);
-    if (Negative)
+    if (Negated)
       Value = -Value;
     return Value::integer(std::move(Value));
   }

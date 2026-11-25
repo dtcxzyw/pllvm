@@ -30,6 +30,27 @@ static std::string stripSigil(llvm::StringRef Spelling) {
   return Spelling.str();
 }
 
+/// Parses an LLVM integer literal spelling: an optional sign followed by
+/// decimal digits, `0x` hexadecimal digits, or the `u0x`/`s0x` forms that
+/// distinguish unsigned and signed hexadecimal bit patterns.
+static bool parseIntegerLiteral(llvm::StringRef Text, llvm::APInt &Value) {
+  bool Negative = Text.consume_front("-");
+  if (!Negative)
+    Text.consume_front("+");
+  unsigned Radix = 10;
+  if (Text.consume_front("u0x") || Text.consume_front("s0x") ||
+      Text.consume_front("u0X") || Text.consume_front("s0X") ||
+      Text.consume_front("0x") || Text.consume_front("0X"))
+    Radix = 16;
+  uint64_t Magnitude = 0;
+  if (Text.empty() || Text.getAsInteger(Radix, Magnitude))
+    return false;
+  Value = llvm::APInt(64, Magnitude);
+  if (Negative)
+    Value = -Value;
+  return true;
+}
+
 namespace {
 
 class TokenCursor {
@@ -436,11 +457,10 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor) {
     return Found->second;
   }
   if (Cursor.at(TokenKind::Integer)) {
-    uint64_t Value = 0;
-    if (Cursor.spelling().getAsInteger(10, Value))
+    llvm::APInt Integer;
+    if (!parseIntegerLiteral(Cursor.spelling(), Integer))
       return std::nullopt;
     Cursor.advance();
-    llvm::APInt Integer(64, Value);
     if (Negative)
       Integer = -Integer;
     return boxConstant(Value::integer(std::move(Integer)));

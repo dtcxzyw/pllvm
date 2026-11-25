@@ -170,6 +170,21 @@ TEST_F(InterpreterTest, EvaluatesArbitraryPrecisionArithmetic) {
   EXPECT_EQ(*Value, Expected);
 }
 
+TEST_F(InterpreterTest, EvaluatesSignedAndHexadecimalLiterals) {
+  Source = "meta define i64 @literals() {\n"
+           "entry:\n"
+           "  %a = add i64 -5, 0\n"
+           "  %b = add i64 %a, u0x2a\n"
+           "  %c = add i64 %b, s0xffffffffffffffea\n"
+           "  ret i64 %c\n"
+           "}\n";
+  Host.Functions["literals"] = define("literals");
+  meta::Interpreter Interpreter(Host, Diagnostics);
+  auto Value = Interpreter.evaluate("literals");
+  ASSERT_TRUE(static_cast<bool>(Value)) << llvm::toString(Value.takeError());
+  EXPECT_EQ(*Value, llvm::APInt(64, 15));
+}
+
 TEST_F(InterpreterTest, ReportsRecursiveMetaFunctions) {
   Source = "meta define i64 @loop() {\n"
            "entry:\n"
