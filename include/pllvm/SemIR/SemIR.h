@@ -862,6 +862,7 @@ struct Module {
   llvm::StringMap<std::string> CTypeNames;
   llvm::DenseMap<uint32_t, std::string> CTypeNamesByType;
   llvm::SmallVector<DebugLocation, 0> InstDebugLocs;
+  llvm::SmallVector<NameId, 0> InstNames;
   llvm::SmallVector<DebugLocation, 0> BlockDebugLocs;
 };
 

@@ -851,6 +851,10 @@ struct Sema::Impl : codegen::CImportHooks,
     semir::InstId Inst =
         Module.Insts.add(Emission.Kind, Emission.Type, Emission.Operands,
                          SyntaxNode, Emission.Flags);
+    Module.InstNames.resize(Module.Insts.size());
+    if (!Emission.ResultName.empty())
+      Module.InstNames[Inst.getRawEncoding()] =
+          Module.Names.add(Emission.ResultName);
     semir::InstExtra &Extra = Module.Insts.getExtra(Inst);
     Extra.FastMathFlags = Emission.FastMathFlags;
     Extra.Predicate = Emission.Predicate;

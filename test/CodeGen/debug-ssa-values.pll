@@ -1,0 +1,30 @@
+; RUN: %pllvm -g --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm -gline-tables-only --emit-llvm-text %s -o %t.mlt.ll
+; RUN: %FileCheck %s --check-prefix=LINE-TABLES --input-file=%t.mlt.ll
+
+; CHECK: define i32 @f(i32 %v) !dbg
+; CHECK: #dbg_value(i32 %v, ![[ARG:[0-9]+]]
+; CHECK: %slot = alloca i32
+; CHECK: #dbg_declare(ptr %slot, ![[SLOT:[0-9]+]]
+; CHECK: %loaded = load i32, ptr %slot
+; CHECK: #dbg_value(i32 %loaded, ![[LOADED:[0-9]+]]
+; CHECK: %sum = add i32 %loaded, 1
+; CHECK: #dbg_value(i32 %sum, ![[SUM:[0-9]+]]
+; CHECK-DAG: ![[ARG]] = !DILocalVariable(name: "v", arg: 1
+; CHECK-DAG: ![[SLOT]] = !DILocalVariable(name: "slot"
+; CHECK-DAG: ![[LOADED]] = !DILocalVariable(name: "loaded"
+; CHECK-DAG: ![[SUM]] = !DILocalVariable(name: "sum"
+; CHECK-DAG: !DIBasicType(name: "i32", size: 32, encoding: DW_ATE_signed)
+
+; LINE-TABLES-NOT: #dbg_
+; LINE-TABLES-NOT: DILocalVariable
+
+define i32 @f(i32 %v) {
+entry:
+  %slot = alloca i32, align 4
+  store i32 %v, ptr %slot, align 4
+  %loaded = load i32, ptr %slot, align 4
+  %sum = add i32 %loaded, 1
+  ret i32 %sum
+}

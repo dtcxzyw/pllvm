@@ -17,6 +17,19 @@ PGO.
   generated source file is introduced.
 - Procedural-macro builder calls accept an explicit source location. Without
   one, generated instructions inherit the invocation site.
+- With `-g`, a `DILocalVariable` for every named SSA result and parameter,
+  located by `#dbg_value`; an alloca gets `#dbg_declare` instead. The emitted
+  IR keeps the source names. `-gline-tables-only` emits neither.
+
+Variable types are reconstructed from the IR type: `iN` is a signed integer,
+`i1` is a boolean, floating-point types keep their width, `ptr` is an address,
+arrays and fixed vectors are arrays, and structures are forward-declared.
+Member layouts of pllvm-defined aggregates are not emitted, so a debugger can
+print scalars and addresses but not the fields of a structure.
+
+A function that supplies its own `!dbg` subprogram keeps manual control; pllvm
+does not add generated variables to it. Write `DILocalVariable` and
+`llvm.dbg.value` yourself in that case.
 
 Full DI types, composite type layouts, and named variable locations are not
 emitted by the compiler. A debugger sees line-level information and SSA values.
@@ -56,15 +69,17 @@ without changing the source mapping used by diagnostics.
 
 ## Limitations
 
-- No DI type metadata or source-level struct field names from pllvm-defined
-  types.
+- Structure variables are forward-declared: their fields and layout are not
+  described.
 - `importC` declarations do not add debug types beyond what line mapping needs.
-- Optimized builds keep line mappings best-effort; LLVM updates them through
-  inlining and instruction movement.
+- Optimized builds keep locations best-effort; LLVM updates them through
+  inlining and instruction movement, and a value can show as `<optimized out>`.
 - Coverage instrumentation and reporting are out of scope.
 
 ## Checking debug info
 
-`llvm-dwarfdump --debug-line <object>` shows the line table. Tests check that
-every instruction has a location, that locations survive templates and macros,
-and that path remapping produces reproducible output.
+`llvm-dwarfdump --debug-line <object>` shows the line table, and
+`llvm-dwarfdump --debug-info <object>` shows the variables and their types.
+Tests check that every instruction has a location, that locations survive
+templates and macros, that `-g` describes named values and allocas, and that
+path remapping produces reproducible output.

@@ -21,6 +21,8 @@ def main() -> int:
             continue
         if not in_function or not stripped or stripped.startswith(";"):
             continue
+        if stripped.startswith("#dbg_"):
+            continue
         code = stripped.split(";", 1)[0].strip()
         if code.endswith(":"):
             continue
