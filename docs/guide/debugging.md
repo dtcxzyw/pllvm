@@ -31,6 +31,11 @@ A function that supplies its own `!dbg` subprogram keeps manual control; pllvm
 does not add generated variables to it. Write `DILocalVariable` and
 `llvm.dbg.value` yourself in that case.
 
+The compiler reads `#dbg_value`, `#dbg_declare`, and `#dbg_label` records and
+keeps them as debug records, so text produced with `-g` can be compiled again
+by pllvm or by a generator that emits debug records. Do not rewrite them to the
+legacy `llvm.dbg.*` intrinsics; the backend consumes the record form.
+
 Full DI types, composite type layouts, and named variable locations are not
 emitted by the compiler. A debugger sees line-level information and SSA values.
 

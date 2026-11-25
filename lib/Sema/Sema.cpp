@@ -11372,6 +11372,10 @@ void Sema::Impl::prepareMetadata() {
           DiValue Value = ParseDiValue(Cursor);
           TakeUInt(Value, Node.Encoding, FieldIndex, Tag, Field);
         }
+      } else if (Field == "retainedNodes") {
+        // LLVM derives retained nodes from tracked variables; accept the
+        // field so compiler-generated debug info can be read back.
+        (void)ParseDiValue(Cursor);
       } else if (Field == "emissionKind") {
         if (Cursor.at(TokenKind::Identifier)) {
           Node.EmissionKind = EmissionKind(Cursor.spelling());

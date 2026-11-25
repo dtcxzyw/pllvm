@@ -1,0 +1,40 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; Debug records from LLVM 24 are preserved as records, not rewritten to the
+; legacy llvm.dbg.* intrinsics.
+; CHECK: %slot = alloca i32
+; CHECK: #dbg_declare(ptr %slot, [[SLOT:![0-9]+]], !DIExpression(), {{![0-9]+}})
+; CHECK: #dbg_value(i32 %x, [[ARG:![0-9]+]], !DIExpression(), {{![0-9]+}})
+; CHECK: #dbg_value(i32 %y, [[LOCAL:![0-9]+]], !DIExpression(), {{![0-9]+}})
+; CHECK-DAG: [[SLOT]] = !DILocalVariable(name: "slot"
+; CHECK-DAG: [[ARG]] = !DILocalVariable(name: "x", arg: 1
+; CHECK-DAG: [[LOCAL]] = !DILocalVariable(name: "y"
+; CHECK-NOT: llvm.dbg.
+
+define i32 @f(i32 %x) !dbg !4 {
+entry:
+  %slot = alloca i32, align 4
+  #dbg_declare(ptr %slot, !6, !DIExpression(), !5)
+  #dbg_value(i32 %x, !7, !DIExpression(), !5)
+  store i32 %x, ptr %slot, align 4
+  %y = add i32 %x, 1
+  #dbg_value(i32 %y, !8, !DIExpression(), !5)
+  ret i32 %y
+}
+
+!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !1, producer: "pllvm", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)
+!1 = !DIFile(filename: "debug-record-input.pll", directory: ".")
+!2 = !DIBasicType(name: "int", size: 32, encoding: DW_ATE_signed)
+!3 = !DISubroutineType(types: !9)
+!4 = distinct !DISubprogram(name: "f", scope: !1, file: !1, line: 12, type: !3, unit: !0, spFlags: DISPFlagDefinition, scopeLine: 12)
+!5 = !DILocation(line: 14, column: 3, scope: !4)
+!6 = !DILocalVariable(name: "slot", scope: !4, file: !1, line: 13, type: !2)
+!7 = !DILocalVariable(name: "x", arg: 1, scope: !4, file: !1, line: 12, type: !2)
+!8 = !DILocalVariable(name: "y", scope: !4, file: !1, line: 17, type: !2)
+!9 = !{!2, !2}
+!llvm.dbg.cu = !{!0}
+!llvm.module.flags = !{!10, !11}
+!10 = !{i32 7, !"Dwarf Version", i32 5}
+!11 = !{i32 2, !"Debug Info Version", i32 3}

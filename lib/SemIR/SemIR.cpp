@@ -108,6 +108,9 @@ llvm::StringRef getOpcodeName(Opcode Opcode) {
     PLLVM_OPCODE(DsoLocalEquivalent)
     PLLVM_OPCODE(NoCFI)
     PLLVM_OPCODE(PtrAuth)
+    PLLVM_OPCODE(DbgValue)
+    PLLVM_OPCODE(DbgDeclare)
+    PLLVM_OPCODE(DbgLabel)
   }
 #undef PLLVM_OPCODE
   return "unknown";

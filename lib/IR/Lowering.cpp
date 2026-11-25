@@ -1915,6 +1915,45 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId InstId,
   }
   case semir::Opcode::Freeze:
     return Builder.CreateFreeze(Values[0]);
+  case semir::Opcode::DbgValue:
+  case semir::Opcode::DbgDeclare:
+  case semir::Opcode::DbgLabel: {
+    if (!DebugBuilder)
+      return nullptr;
+    auto MetadataAt = [&](size_t Index) -> llvm::Metadata * {
+      llvm::Value *MetadataValue = getValue(Operands[Index]);
+      auto *Wrapper =
+          llvm::dyn_cast_or_null<llvm::MetadataAsValue>(MetadataValue);
+      return Wrapper ? Wrapper->getMetadata() : nullptr;
+    };
+    llvm::InsertPosition Position = Builder.GetInsertPoint();
+    if (Inst.Kind == semir::Opcode::DbgLabel) {
+      if (Operands.size() < 2)
+        return nullptr;
+      auto *Label = llvm::dyn_cast_or_null<llvm::DILabel>(MetadataAt(0));
+      auto *Location = llvm::dyn_cast_or_null<llvm::DILocation>(MetadataAt(1));
+      if (Label && Location)
+        DebugBuilder->insertLabel(Label, Location, Position);
+      return nullptr;
+    }
+    if (Operands.size() < 4)
+      return nullptr;
+    llvm::Value *Value = getValue(Operands[0]);
+    auto *Variable =
+        llvm::dyn_cast_or_null<llvm::DILocalVariable>(MetadataAt(1));
+    auto *Expression =
+        llvm::dyn_cast_or_null<llvm::DIExpression>(MetadataAt(2));
+    auto *Location = llvm::dyn_cast_or_null<llvm::DILocation>(MetadataAt(3));
+    if (!Value || !Variable || !Expression || !Location)
+      return nullptr;
+    if (Inst.Kind == semir::Opcode::DbgDeclare)
+      DebugBuilder->insertDeclare(Value, Variable, Expression, Location,
+                                  Position);
+    else
+      DebugBuilder->insertDbgValue(Value, Variable, Expression, Location,
+                                   Position);
+    return nullptr;
+  }
   case semir::Opcode::DsoLocalEquivalent:
   case semir::Opcode::NoCFI:
   case semir::Opcode::PtrAuth:
@@ -2013,7 +2052,6 @@ void Lowering::emitValueDebugInfo(llvm::StringRef Name,
   if (!DebugBuilder || Options.DebugLineTablesOnly || !Subprogram ||
       Name.empty() || !Value)
     return;
-  Lowered->setName(Name);
   if (Lowered->isTerminator())
     return;
   if (llvm::isa<llvm::PHINode>(Lowered)) {
@@ -2139,15 +2177,18 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
                   Subprogram));
             }
           }
-          if (!Options.DebugLineTablesOnly && !SuppressAutoDebugInfo) {
+          if (!Options.DebugLineTablesOnly) {
             llvm::StringRef Name = getInstName(InstId);
             if (!Name.empty()) {
-              unsigned Line = LocationIt.Line;
-              unsigned Column = LocationIt.Column;
-              if (Line == 0 && Subprogram)
-                Line = Subprogram->getLine();
-              emitValueDebugInfo(Name, LoweredInstruction, Value, Subprogram,
-                                 Line, Column);
+              LoweredInstruction->setName(Name);
+              if (!SuppressAutoDebugInfo) {
+                unsigned Line = LocationIt.Line;
+                unsigned Column = LocationIt.Column;
+                if (Line == 0 && Subprogram)
+                  Line = Subprogram->getLine();
+                emitValueDebugInfo(Name, LoweredInstruction, Value, Subprogram,
+                                   Line, Column);
+              }
             }
           }
         }

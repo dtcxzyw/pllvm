@@ -429,8 +429,29 @@ void InstructionParser::flush() {
 }
 
 void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
-  TokenCursor Cursor(Context.Tokens, Context.Tree.getTokenIndex(Node),
-                     Context.Tree.getEndTokenIndex(Node));
+  TokenIndex Begin = Context.Tree.getTokenIndex(Node);
+  TokenIndex End = Context.Tree.getEndTokenIndex(Node);
+  // Stop the operand grammar before trailing metadata attachments such as
+  // ", !dbg !5". The attachment scan in Add still sees the full instruction.
+  unsigned Depth = 0;
+  for (uint32_t I = Begin.getRawEncoding(); I + 1 <= End.getRawEncoding();
+       ++I) {
+    TokenKind Kind = Context.Tokens.getToken(TokenIndex(I)).Kind;
+    if (Kind == TokenKind::LParen || Kind == TokenKind::LBracket ||
+        Kind == TokenKind::LBrace || Kind == TokenKind::Less) {
+      ++Depth;
+    } else if (Kind == TokenKind::RParen || Kind == TokenKind::RBracket ||
+               Kind == TokenKind::RBrace || Kind == TokenKind::Greater) {
+      if (Depth != 0)
+        --Depth;
+    } else if (Depth == 0 && Kind == TokenKind::Comma &&
+               Context.Tokens.getToken(TokenIndex(I + 1))
+                   .is(TokenKind::MetadataName)) {
+      End = TokenIndex(I == Begin.getRawEncoding() ? I : I - 1);
+      break;
+    }
+  }
+  TokenCursor Cursor(Context.Tokens, Begin, End);
   auto ParseSyncScope = [&](TokenCursor &Cursor) -> uint32_t {
     if (!Cursor.atKeyword("syncscope"))
       return semir::NameId::Invalid;
@@ -895,6 +916,78 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     }
     return Emission;
   };
+
+  if (OpcodeName == "#") {
+    TokenIndex KindToken = Cursor.getIndex();
+    if (!Cursor.at(TokenKind::Identifier)) {
+      Context.Host.reportError(DiagnosticID::err_invalid_instruction, KindToken,
+                               {"expected a debug record kind after '#'"});
+      return;
+    }
+    llvm::StringRef Kind = Cursor.spelling();
+    Cursor.advance();
+    if (!Cursor.consume(TokenKind::LParen)) {
+      Context.Host.reportError(DiagnosticID::err_invalid_instruction, KindToken,
+                               {"expected '(' after the debug record kind"});
+      return;
+    }
+    semir::Opcode RecordKind;
+    if (Kind == "dbg_value")
+      RecordKind = semir::Opcode::DbgValue;
+    else if (Kind == "dbg_declare")
+      RecordKind = semir::Opcode::DbgDeclare;
+    else if (Kind == "dbg_label")
+      RecordKind = semir::Opcode::DbgLabel;
+    else {
+      Context.Host.reportError(DiagnosticID::err_unsupported_construct,
+                               KindToken,
+                               {"debug record '#" + Kind.str() + "'"});
+      return;
+    }
+    llvm::SmallVector<semir::ValueId, 0> Operands;
+    if (RecordKind == semir::Opcode::DbgLabel) {
+      Operands.push_back(
+          ParseInstructionValue(Context.Module.MetadataType, Cursor));
+    } else {
+      Operands.push_back(ParseInstructionTypedValue(Cursor).second);
+      if (!Cursor.consume(TokenKind::Comma)) {
+        Context.Host.reportError(DiagnosticID::err_invalid_instruction,
+                                 Cursor.getIndex(),
+                                 {"expected ',' in a debug record"});
+        return;
+      }
+      Operands.push_back(
+          ParseInstructionValue(Context.Module.MetadataType, Cursor));
+      if (!Cursor.consume(TokenKind::Comma)) {
+        Context.Host.reportError(DiagnosticID::err_invalid_instruction,
+                                 Cursor.getIndex(),
+                                 {"expected ',' in a debug record"});
+        return;
+      }
+      Operands.push_back(
+          ParseInstructionValue(Context.Module.MetadataType, Cursor));
+    }
+    if (!Cursor.consume(TokenKind::Comma)) {
+      Context.Host.reportError(DiagnosticID::err_invalid_instruction,
+                               Cursor.getIndex(),
+                               {"expected the debug record location"});
+      return;
+    }
+    Operands.push_back(
+        ParseInstructionValue(Context.Module.MetadataType, Cursor));
+    if (!Cursor.consume(TokenKind::RParen)) {
+      Context.Host.reportError(DiagnosticID::err_invalid_instruction,
+                               Cursor.getIndex(),
+                               {"expected ')' after a debug record"});
+      return;
+    }
+    InstructionEmission &Inst =
+        Add(RecordKind, Context.Module.VoidType, Operands);
+    // The record arguments are operands, not instruction attachments.
+    Inst.Metadata.clear();
+    Inst.MetadataRanges.clear();
+    return;
+  }
 
   if (OpcodeName == "ret") {
     llvm::SmallVector<semir::ValueId, 0> Operands;

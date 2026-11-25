@@ -198,6 +198,9 @@ enum class Opcode : uint16_t {
   DsoLocalEquivalent,
   NoCFI,
   PtrAuth,
+  DbgValue,
+  DbgDeclare,
+  DbgLabel,
 };
 
 bool isTerminator(Opcode Opcode);
