@@ -599,7 +599,9 @@ struct Metadata {
   NameId Name;
   uint32_t Data0 = 0;
   uint32_t Data1 = 0;
-  uint64_t IntValue = 0;
+  /// Exact value of an integer metadata constant, or the exact bit pattern of
+  /// a floating-point metadata constant. The width may exceed 64 bits.
+  llvm::APInt IntValue;
   llvm::SmallVector<MetadataId, 0> Operands;
   llvm::SmallVector<uint64_t, 0> IntOperands;
 };

@@ -1136,7 +1136,7 @@ llvm::Metadata *Lowering::getMetadata(semir::MetadataId Id) {
     break;
   case semir::MetadataKind::Integer: {
     unsigned Width = Node.Data0 ? Node.Data0 : 32;
-    llvm::APInt Value(Width, Node.IntValue, false);
+    llvm::APInt Value = Node.IntValue.zextOrTrunc(Width);
     Result =
         llvm::ConstantAsMetadata::get(llvm::ConstantInt::get(Context, Value));
     break;
@@ -1145,7 +1145,8 @@ llvm::Metadata *Lowering::getMetadata(semir::MetadataId Id) {
     semir::FloatKind Kind = static_cast<semir::FloatKind>(Node.Data0);
     const llvm::fltSemantics &Semantics = getFloatSemantics(Kind);
     unsigned Width = llvm::APFloat::semanticsSizeInBits(Semantics);
-    llvm::APFloat Value(Semantics, llvm::APInt(Width, Node.IntValue, false));
+    llvm::APInt Bits = Node.IntValue.zextOrTrunc(Width);
+    llvm::APFloat Value(Semantics, Bits);
     Result =
         llvm::ConstantAsMetadata::get(llvm::ConstantFP::get(Context, Value));
     break;

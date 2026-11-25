@@ -554,6 +554,17 @@ static bool isIntegerIndexType(const semir::Module &Module,
              semir::TypeKind::Integer;
 }
 
+/// Parses an LLVM integer literal into an APInt with exactly \p Width bits.
+static llvm::APInt parseMetadataInteger(llvm::StringRef Text, unsigned Width) {
+  bool Negative = Text.consume_front("-");
+  llvm::APInt Value;
+  if (Text.getAsInteger(0, Value))
+    return llvm::APInt(Width, 0);
+  if (Negative)
+    Value = -Value;
+  return Negative ? Value.sextOrTrunc(Width) : Value.zextOrTrunc(Width);
+}
+
 struct Sema::Impl : codegen::CImportHooks,
                     meta::InterpreterHost,
                     InstructionParserHost,
@@ -8206,7 +8217,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     } else if (Callee == "@pllvm.metadata_int") {
       Node.Kind = semir::MetadataKind::Integer;
       Node.Data0 = 32;
-      Node.IntValue = Args.empty() ? 0 : procInt(Args[0]);
+      uint64_t Value = Args.empty() ? 0 : procInt(Args[0]);
+      Node.IntValue = llvm::APInt(64, Value).zextOrTrunc(32);
     } else {
       Node.Kind = semir::MetadataKind::Node;
       if (!Args.empty())
@@ -9855,15 +9867,18 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       Result.Text = Module.Names.get(Node.Name).str();
     } else {
       Result.ValueKind = ProcValue::Kind::Integer;
-      Result.Integer = llvm::APInt(64, Node.IntValue);
+      Result.Integer = Node.IntValue.zextOrTrunc(64);
     }
     return Result;
   }
   if (Callee == "@pllvm.metadata_int_width") {
     semir::Metadata Node;
     Node.Kind = semir::MetadataKind::Integer;
-    Node.Data0 = Args.empty() ? 32 : static_cast<uint32_t>(procInt(Args[0]));
-    Node.IntValue = Args.size() > 1 ? procInt(Args[1]) : 0;
+    unsigned Width =
+        Args.empty() ? 32 : static_cast<unsigned>(procInt(Args[0]));
+    Node.Data0 = Width;
+    uint64_t Value = Args.size() > 1 ? procInt(Args[1]) : 0;
+    Node.IntValue = llvm::APInt(64, Value).zextOrTrunc(Width);
     Result.ValueKind = ProcValue::Kind::Metadata;
     Result.ID = Module.Metadata.add(std::move(Node)).getRawEncoding();
     return Result;
@@ -9883,7 +9898,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     Node.Kind = semir::MetadataKind::Float;
     Node.Data0 = static_cast<uint32_t>(semir::FloatKind::Double);
     if (!Args.empty() && Args[0].ValueKind == ProcValue::Kind::Float)
-      Node.IntValue = Args[0].Float.bitcastToAPInt().getZExtValue();
+      Node.IntValue = Args[0].Float.bitcastToAPInt();
+    else
+      Node.IntValue = llvm::APInt(64, 0);
     Result.ValueKind = ProcValue::Kind::Metadata;
     Result.ID = Module.Metadata.add(std::move(Node)).getRawEncoding();
     return Result;
@@ -11171,15 +11188,18 @@ void Sema::Impl::prepareMetadata() {
       Node.Kind = semir::MetadataKind::Integer;
       Node.Data0 = Width;
       if (Cursor.at(TokenKind::Integer)) {
-        Cursor.spelling().getAsInteger(0, Node.IntValue);
+        Node.IntValue = parseMetadataInteger(Cursor.spelling(), Width);
         Cursor.advance();
+      } else {
+        Node.IntValue = llvm::APInt(Width, 0);
       }
       return Module.Metadata.add(Node);
     }
     if (Cursor.atKeyword("null")) {
       Cursor.advance();
-      return Module.Metadata.add(
-          {semir::MetadataKind::Null, semir::NameId(), 0, 0, 0, {}, {}});
+      semir::Metadata Node;
+      Node.Kind = semir::MetadataKind::Null;
+      return Module.Metadata.add(Node);
     }
     if (Cursor.at(TokenKind::Identifier) &&
         isFloatTypeName(Cursor.spelling())) {
@@ -11195,9 +11215,7 @@ void Sema::Impl::prepareMetadata() {
             Value.convertFromString(Cursor.spelling(),
                                     llvm::APFloat::rmNearestTiesToEven);
         if (Status) {
-          llvm::APInt Bits = Value.bitcastToAPInt();
-          if (Bits.getBitWidth() <= 64)
-            Node.IntValue = Bits.getZExtValue();
+          Node.IntValue = Value.bitcastToAPInt();
         } else {
           llvm::consumeError(Status.takeError());
         }
@@ -13759,7 +13777,7 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(TokenCursor &Cursor,
     semir::Metadata Node;
     Node.Kind = semir::MetadataKind::Integer;
     Node.Data0 = 1;
-    Node.IntValue = Cursor.atKeyword("true") ? 1 : 0;
+    Node.IntValue = llvm::APInt(1, Cursor.atKeyword("true") ? 1 : 0);
     Cursor.advance();
     return Module.Metadata.add(Node);
   }
@@ -13816,8 +13834,10 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(TokenCursor &Cursor,
     Node.Kind = semir::MetadataKind::Integer;
     Node.Data0 = Width;
     if (Cursor.at(TokenKind::Integer)) {
-      Cursor.spelling().getAsInteger(0, Node.IntValue);
+      Node.IntValue = parseMetadataInteger(Cursor.spelling(), Width);
       Cursor.advance();
+    } else {
+      Node.IntValue = llvm::APInt(Width, 0);
     }
     return Module.Metadata.add(Node);
   }
@@ -13833,7 +13853,7 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(TokenCursor &Cursor,
       llvm::Expected<llvm::APFloat::opStatus> Status = Value.convertFromString(
           Cursor.spelling(), llvm::APFloat::rmNearestTiesToEven);
       if (Status)
-        Node.IntValue = Value.bitcastToAPInt().getZExtValue();
+        Node.IntValue = Value.bitcastToAPInt();
       else
         llvm::consumeError(Status.takeError());
       Cursor.advance();

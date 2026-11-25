@@ -1,0 +1,16 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Metadata floating-point constants wider than 64 bits must keep their full
+; bit pattern instead of being truncated to zero.
+; CHECK: !0 = !{x86_fp80 1.000000e+00}
+; CHECK: !1 = !{fp128 1.000000e+00}
+; CHECK: !2 = !{ppc_fp128 1.000000e+00}
+; CHECK: !3 = !{i128 18446744073709551617}
+
+!named = !{!0, !1, !2, !3}
+
+!0 = !{x86_fp80 1.0}
+!1 = !{fp128 1.0}
+!2 = !{ppc_fp128 1.0}
+!3 = !{i128 18446744073709551617}
