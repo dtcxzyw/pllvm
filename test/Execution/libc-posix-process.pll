@@ -1,0 +1,21 @@
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+import pllvm.libc.posix
+
+@status = global i32 0
+
+define i32 @main() {
+entry:
+  %pid = call i32 @fork()
+  %is_child = icmp eq i32 %pid, 0
+  br i1 %is_child, label %child, label %parent
+child:
+  call void @_exit(i32 0)
+  unreachable
+parent:
+  %r = call i32 @waitpid(i32 %pid, ptr @status, i32 0)
+  %ok = icmp eq i32 %r, %pid
+  %ret = select i1 %ok, i32 0, i32 1
+  ret i32 %ret
+}

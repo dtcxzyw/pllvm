@@ -1,0 +1,25 @@
+; RUN: %pllvm --target x86_64-pc-linux-gnu --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm --target x86_64-apple-darwin --emit-llvm-text %s -o %t.darwin.ll
+; RUN: %FileCheck %s --check-prefix=DARWIN --input-file=%t.darwin.ll
+; CHECK: declare i64 @read(i32, ptr, i64)
+; CHECK-DAG: declare i32 @fork()
+; CHECK-DAG: declare i32 @waitpid(i32, ptr, i32)
+; CHECK-DAG: declare void @_exit(i32) #[[EXIT_ATTR:[0-9]+]]
+; CHECK-DAG: attributes #[[EXIT_ATTR]] = { noreturn }
+; CHECK-DAG: declare i32 @gethostname(ptr, i64)
+; CHECK-DAG: declare ptr @getcwd(ptr, i64)
+; CHECK-DAG: declare i32 @pipe2(ptr, i32)
+; CHECK-DAG: declare i64 @preadv(i32, ptr, i32, i64)
+; DARWIN: declare i64 @read(i32, ptr, i64)
+; DARWIN-NOT: @pipe2
+; DARWIN-NOT: @preadv
+; DARWIN-NOT: @dup3
+; DARWIN-NOT: @syncfs
+
+import pllvm.libc.posix
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

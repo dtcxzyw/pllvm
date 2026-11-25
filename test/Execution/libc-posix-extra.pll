@@ -9,6 +9,8 @@ import pllvm.libc.posix
 @iov2 = global %iovec { ptr @buf, i64 3 }
 @buf = global [3 x i8] zeroinitializer
 @ts = global %timespec { i64 0, i64 0 }
+@host = global [64 x i8] zeroinitializer
+@cwd = global [256 x i8] zeroinitializer
 
 define i32 @main() {
 entry:
@@ -23,6 +25,11 @@ entry:
   %dup2ok = call i32 @dup2(i32 %newfd, i32 %rfd)
   %seek = call i64 @lseek(i32 %wfd, i64 0, i32 0)
   %sleep = call i32 @nanosleep(ptr @ts, ptr null)
+  %host = call i32 @gethostname(ptr @host, i64 64)
+  %cwd = call ptr @getcwd(ptr @cwd, i64 256)
+  %page = call i32 @getpagesize()
+  %ppid = call i32 @getppid()
+  %zero_sleep = call i32 @sleep(i32 0)
   %c1 = call i32 @close(i32 %rfd)
   %c2 = call i32 @close(i32 %wfd)
   %c3 = call i32 @close(i32 %newfd)
@@ -31,10 +38,20 @@ entry:
   %ok2 = icmp sge i32 %newfd, 0
   %ok3 = icmp sge i32 %dup2ok, 0
   %ok4 = icmp eq i32 %sleep, 0
+  %ok5 = icmp eq i32 %host, 0
+  %ok6 = icmp ne ptr %cwd, null
+  %ok7 = icmp sgt i32 %page, 0
+  %ok8 = icmp sgt i32 %ppid, 0
+  %ok9 = icmp eq i32 %zero_sleep, 0
   %a = and i1 %ok0, %ok1
   %b = and i1 %a, %ok2
   %c = and i1 %b, %ok3
   %d = and i1 %c, %ok4
-  %ret = select i1 %d, i32 0, i32 1
+  %e = and i1 %d, %ok5
+  %f = and i1 %e, %ok6
+  %g = and i1 %f, %ok7
+  %h = and i1 %g, %ok8
+  %i = and i1 %h, %ok9
+  %ret = select i1 %i, i32 0, i32 1
   ret i32 %ret
 }

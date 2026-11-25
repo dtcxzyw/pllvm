@@ -1,8 +1,13 @@
 ; SPDX-License-Identifier: Apache-2.0
-; Declarations-only subset of POSIX <unistd.h>. No wrappers.
+; Declarations-only subset of POSIX process, descriptor, and system calls.
+; No wrappers and exact C names. Path-taking calls and variadic forms are
+; omitted; declare them locally when needed.
 %ssize_t = type @pllvm.integer_type(@pllvm.target_pointer_width())
+%size_t = type @pllvm.integer_type(@pllvm.target_pointer_width())
 %iovec = type { ptr, %ssize_t }
 %timespec = type { %ssize_t, %ssize_t }
+
+; Descriptor I/O
 declare %ssize_t @read(i32, ptr, %ssize_t)
 declare %ssize_t @write(i32, ptr, %ssize_t)
 declare i32 @close(i32)
@@ -10,7 +15,13 @@ declare %ssize_t @lseek(i32, %ssize_t, i32)
 declare i32 @dup(i32)
 declare i32 @dup2(i32, i32)
 declare i32 @pipe(ptr)
-declare i32 @getpid()
+declare i32 @ftruncate(i32, %ssize_t)
+declare i32 @fsync(i32)
+declare i32 @fdatasync(i32)
+declare void @sync()
+declare i32 @isatty(i32)
+declare i32 @fchdir(i32)
+declare i32 @lockf(i32, i32, %ssize_t)
 #[cfg(target_os == "linux" || target_os == "darwin")]
 declare %ssize_t @pread(i32, ptr, %ssize_t, %ssize_t)
 #[cfg(target_os == "linux" || target_os == "darwin")]
@@ -19,5 +30,47 @@ declare %ssize_t @pwrite(i32, ptr, %ssize_t, %ssize_t)
 declare %ssize_t @readv(i32, ptr, i32)
 #[cfg(target_os == "linux" || target_os == "darwin")]
 declare %ssize_t @writev(i32, ptr, i32)
-#[cfg(target_os == "linux" || target_os == "darwin")]
+#[cfg(target_os == "linux")]
+declare i32 @pipe2(ptr, i32)
+#[cfg(target_os == "linux")]
+declare i32 @dup3(i32, i32, i32)
+#[cfg(target_os == "linux")]
+declare i32 @syncfs(i32)
+#[cfg(target_os == "linux")]
+declare %ssize_t @preadv(i32, ptr, i32, %ssize_t)
+#[cfg(target_os == "linux")]
+declare %ssize_t @pwritev(i32, ptr, i32, %ssize_t)
+
+; Process
+declare i32 @getpid()
+declare i32 @getppid()
+declare i32 @getuid()
+declare i32 @geteuid()
+declare i32 @getgid()
+declare i32 @getegid()
+declare i32 @getpgrp()
+declare i32 @getpgid(i32)
+declare i32 @setpgid(i32, i32)
+declare i32 @setsid()
+declare i32 @fork()
+declare void @_exit(i32) noreturn
+declare i32 @wait(ptr)
+declare i32 @waitpid(i32, ptr, i32)
+declare i32 @getgroups(i32, ptr)
+declare i32 @setgroups(i32, ptr)
+declare i32 @nice(i32)
+
+; System information
+declare %ssize_t @sysconf(i32)
+declare i32 @getpagesize()
+declare i32 @gethostname(ptr, %size_t)
+declare i32 @sethostname(ptr, %size_t)
+declare ptr @getcwd(ptr, %size_t)
+declare i32 @ttyname_r(i32, ptr, %size_t)
+
+; Time
 declare i32 @nanosleep(ptr, ptr)
+declare i32 @sleep(i32)
+declare i32 @usleep(i32)
+declare i32 @alarm(i32)
+declare i32 @pause()

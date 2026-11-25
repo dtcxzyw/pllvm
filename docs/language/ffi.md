@@ -229,9 +229,15 @@ The errno area additionally provides always-inline helper templates.
   call void @errno_set(i32 22)
   %value = call i32 @errno_get()
   ```
-- `pllvm.libc.posix` provides `read`, `write`, `pread`, `pwrite`, `readv`,
-  `writev`, `close`, `lseek`, `dup`, `dup2`, `pipe`, `getpid`, and
-  `nanosleep`.
+- `pllvm.libc.posix` provides descriptor I/O (`read`, `write`, `pread`,
+  `pwrite`, `readv`, `writev`, `preadv`, `pwritev`, `close`, `lseek`, `dup`,
+  `dup2`, `dup3`, `pipe`, `pipe2`, `ftruncate`, `fsync`, `fdatasync`, `sync`,
+  `syncfs`, `isatty`, `fchdir`, and `lockf`), process calls (`fork`, `_exit`,
+  `wait`, `waitpid`, PID/group/UID/GID accessors, `getgroups`, `setgroups`,
+  and `nice`), system information (`sysconf`, `getpagesize`, `gethostname`,
+  `sethostname`, `getcwd`, and `ttyname_r`), and time calls (`nanosleep`,
+  `sleep`, `usleep`, `alarm`, and `pause`). Path-taking calls and variadic
+  forms are omitted; declare them locally when needed.
 
 The math module declares the single- and double-precision C functions; link
 `-lm` on platforms where libm is a separate library. "Safe" means no NUL-terminated
