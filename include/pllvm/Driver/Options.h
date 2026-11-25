@@ -42,7 +42,6 @@ struct Options {
   bool PgoGenerate = false;
   bool PgoContextSensitive = false;
   bool Verbose = false;
-  bool Quiet = false;
   bool EmitHeaderFlag = false;
 
   std::string Output;

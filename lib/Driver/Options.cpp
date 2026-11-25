@@ -150,7 +150,6 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
   Options.PgoContextSensitive =
       hasArg(Parsed, OPT_pgo_context_sensitive) || hasArg(Parsed, OPT_pgo_cs);
   Options.Verbose = hasArg(Parsed, OPT_v);
-  Options.Quiet = hasArg(Parsed, OPT_quiet);
 
   Options.Output = getValue(Parsed, OPT_o).str();
   Options.Target = getValue(Parsed, OPT_target).str();

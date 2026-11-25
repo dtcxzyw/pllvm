@@ -163,5 +163,4 @@ def pgo_sample_use : JoinedOrSeparate<["--"], "pgo-sample-use">, MetaVarName<"<p
 def pgo_cs : Flag<["--"], "pgo-cs">,
              HelpText<"Enable context-sensitive PGO (alias for --pgo-context-sensitive)">;
 
-def v : Flag<["-"], "v">, HelpText<"Print commands and version">;
-def quiet : Flag<["-", "--"], "quiet">, HelpText<"Suppress informational output">;
+def v : Flag<["-"], "v">, HelpText<"Print the commands being run">;
