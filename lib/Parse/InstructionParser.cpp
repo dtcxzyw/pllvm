@@ -1642,8 +1642,6 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     semir::TypeId ResultType = Context.Module.Types.addStruct(
         {Compare.first, Context.Module.Types.addInteger(1)}, false,
         semir::NameId());
-    if (Weak)
-      Flags |= 1 << 9;
     InstructionEmission &Added =
         Add(semir::Opcode::CmpXchg, ResultType,
             {Pointer, Compare.second, Replacement.second}, Flags);
