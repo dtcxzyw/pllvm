@@ -52,6 +52,7 @@ entry:
 
 @pllvm.meta.gen_add!(type i32, symbol @add_meta)
 @pllvm.meta.gen_sub!(type i32, symbol @sub_meta)
+@pllvm.meta.gen_fadd!(type double, symbol @fadd_meta)
 @pllvm.meta.gen_global!(type i32, symbol @meta_global)
 @pllvm.meta.require_size!(type i32, i64 4)
 @pllvm.meta.require_align!(type i32, i64 4)
@@ -64,10 +65,13 @@ entry:
   %w = call i32 @add_wrapped(i32 10, i32 12)
   %sum = add i32 %r, %w
   %s = call i32 @sub_meta(i32 100, i32 42)
+  %f = call double @fadd_meta(double 1.5, double 2.5)
   %ok = icmp eq i32 %sum, 64
   %ok2 = icmp eq i32 %s, 58
+  %ok3 = fcmp oeq double %f, 4.0
   %both = and i1 %ok, %ok2
-  br i1 %both, label %pass, label %fail
+  %all = and i1 %both, %ok3
+  br i1 %all, label %pass, label %fail
 pass:
   %p = getelementptr [17 x i8], ptr @msg, i64 0, i64 0
   call i32 @puts(ptr %p)

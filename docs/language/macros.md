@@ -220,13 +220,35 @@ entry:
 }
 ```
 
-The package also provides `@pllvm.meta.gen_add!` and matching `gen_sub!`,
-`gen_mul!`, `gen_udiv!`, `gen_sdiv!`, `gen_urem!`, `gen_srem!`, `gen_shl!`,
-`gen_lshr!`, `gen_ashr!`, `gen_and!`, `gen_or!`, and `gen_xor!` codegen
-helpers for binary functions. `@pllvm.meta.gen_global!` creates a dso-local
-global with alignment, and the builder wrappers include integer, float, pointer,
-array, vector, and struct type construction plus function and global property
-setters. Debug metadata wrappers build files, compile units, basic and
+The package also provides codegen helpers for two-operand functions:
+`gen_add!`, `gen_sub!`, `gen_mul!`, `gen_udiv!`, `gen_sdiv!`, `gen_urem!`,
+`gen_srem!`, `gen_shl!`, `gen_lshr!`, `gen_ashr!`, `gen_and!`, `gen_or!`, and
+`gen_xor!` for integers, and `gen_fadd!`, `gen_fsub!`, `gen_fmul!`,
+`gen_fdiv!`, and `gen_frem!` for floating-point types. Each takes the operand
+type and the generated symbol:
+
+```llvm
+import pllvm.meta
+
+@pllvm.meta.gen_add!(type i32, symbol @add_i32)
+@pllvm.meta.gen_fadd!(type float, symbol @add_f32)
+```
+
+This emits ordinary definitions into the current module:
+
+```llvm
+define i32 @add_i32(i32 %a, i32 %b) {
+entry:
+  %result = add i32 %a, %b
+  ret i32 %result
+}
+```
+
+Use the integer family with integer types and the `f` family with floats;
+passing a float to `gen_add!` or an integer to `gen_fadd!` fails the module
+verifier. `@pllvm.meta.gen_global!` creates a dso-local global with alignment,
+and the builder wrappers include integer, float, pointer, array, vector, and
+struct type construction plus function and global property setters. Debug metadata wrappers build files, compile units, basic and
 composite types, members, derived types, subprograms, locations, lexical
 blocks, and local variables, and attach subprograms and locations.
 `@pllvm.meta.error!` and `@pllvm.meta.warning!` report source-located
