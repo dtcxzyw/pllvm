@@ -86,10 +86,9 @@ macOS and Windows run the parser, Sema, Meta, CodeGen, and Support suites. The
 and host-execution commands assume an x86-64 Linux environment.
 
 Source features are gated by the dialect version, which equals the LLVM major
-version. The merge gate runs against the pinned LLVM nightly revision;
-release-line CI runs against the pinned LLVM release branch. Textual IR is
-tested only against the pinned development LLVM version; pllvm does not
-maintain compatibility tests for older LLVM releases.
+version. The merge gate runs against LLVM 24 nightly. Textual IR is tested only
+against that development version; pllvm does not maintain compatibility tests
+for older LLVM releases.
 
 ## Debug and PGO tests
 
