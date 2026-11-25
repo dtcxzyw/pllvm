@@ -83,13 +83,22 @@ TEST(Lexer, CommentsAndNewlines) {
   EXPECT_EQ(Result.Tokens.getToken(TokenIndex(2)).Kind, TokenKind::Eof);
 }
 
-TEST(Lexer, InvalidEscapeAndUnterminatedString) {
+TEST(Lexer, UnknownEscapeAndUnterminatedString) {
   LexResult Result("\"bad\\q\" \"open");
   EXPECT_TRUE(Result.Diagnostics.hasErrors());
   const auto &Diagnostics = Result.Diagnostics.getDiagnostics();
-  ASSERT_GE(Diagnostics.size(), 2u);
-  EXPECT_EQ(Diagnostics[0].ID, DiagnosticID::err_invalid_escape);
-  EXPECT_EQ(Diagnostics[1].ID, DiagnosticID::err_unterminated_string);
+  ASSERT_EQ(Diagnostics.size(), 1u);
+  EXPECT_EQ(Diagnostics[0].ID, DiagnosticID::err_unterminated_string);
+}
+
+TEST(Lexer, StringSpansLinesAndKeepsUnknownEscapes) {
+  LexResult Result("c\"a\nb\" \"a\\nb\"");
+  const auto &Tokens = Result.Tokens;
+  ASSERT_EQ(Tokens.size(), 3u);
+  EXPECT_EQ(Tokens.getSpelling(TokenIndex(0)), "c\"a\nb\"");
+  EXPECT_EQ(Tokens.getToken(TokenIndex(0)).Kind, TokenKind::CString);
+  EXPECT_EQ(Tokens.getSpelling(TokenIndex(1)), "\"a\\nb\"");
+  EXPECT_FALSE(Result.Diagnostics.hasErrors());
 }
 
 TEST(Lexer, InvalidCharacterRecovers) {

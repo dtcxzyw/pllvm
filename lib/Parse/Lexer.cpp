@@ -224,44 +224,15 @@ void Lexer::lexString(bool IsCString) {
     ++Position;
   ++Position; // opening quote
 
-  while (!atEnd()) {
-    char C = peek();
-    if (C == '"') {
-      ++Position;
-      emit(IsCString ? TokenKind::CString : TokenKind::String, Begin, Position);
-      return;
-    }
-    if (C == '\n') {
-      Diagnostics.report(DiagnosticID::err_unterminated_string,
-                         SourceManagerRef.getLocation(File, Begin));
-      emit(IsCString ? TokenKind::CString : TokenKind::String, Begin, Position);
-      return;
-    }
-    if (C == '\\') {
-      if (Position + 1 >= Buffer.size()) {
-        ++Position;
-        break;
-      }
-      char First = peek(1);
-      if (First == '\\' || First == '"') {
-        Position += 2;
-        continue;
-      }
-      if (Position + 2 < Buffer.size() && isHexDigit(First) &&
-          isHexDigit(peek(2))) {
-        Position += 3;
-        continue;
-      }
-      std::string Escaped;
-      Escaped.push_back('\\');
-      Escaped.push_back(First);
-      Diagnostics.report(DiagnosticID::err_invalid_escape,
-                         SourceManagerRef.getLocation(File, Position),
-                         {Escaped});
-      Position += 2;
-      continue;
-    }
+  // LLVM string tokens end at the next double quote.  Escape sequences are
+  // decoded later; a backslash does not hide a quote, and newlines are ordinary
+  // characters.
+  while (!atEnd() && peek() != '"')
     ++Position;
+  if (!atEnd()) {
+    ++Position;
+    emit(IsCString ? TokenKind::CString : TokenKind::String, Begin, Position);
+    return;
   }
 
   Diagnostics.report(DiagnosticID::err_unterminated_string,

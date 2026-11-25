@@ -1,0 +1,13 @@
+; RUN: %pllvm --check %s
+; RUN: %pllvm --emit-llvm-text %s -o - | %FileCheck %s
+
+; LLVM strings only decode \\ and \XX.  An unknown escape stays a literal
+; backslash plus the following character, and a raw newline is a byte.
+@s = global [4 x i8] c"a\nb"
+@h = global [3 x i8] c"a\41b"
+@raw = global [3 x i8] c"a
+b"
+
+; CHECK: @s = global [4 x i8] c"a\\nb"
+; CHECK: @h = global [3 x i8] c"aAb"
+; CHECK: @raw = global [3 x i8] c"a\0Ab"
