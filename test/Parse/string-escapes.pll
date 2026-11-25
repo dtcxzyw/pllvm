@@ -1,0 +1,10 @@
+; RUN: %pllvm --emit-llvm-text %s -o - | %FileCheck %s
+
+; Instruction-level strings decode LLVM's two-digit hexadecimal escapes.
+define void @f() {
+entry:
+  call void asm sideeffect "nop\0A\09ret", ""()
+  ret void
+}
+
+; CHECK: call void asm sideeffect "nop\0A\09ret", ""()

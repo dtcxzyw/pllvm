@@ -4,6 +4,7 @@
 #include "pllvm/Syntax/Attributes.h"
 
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/BinaryFormat/Dwarf.h"
 
@@ -312,10 +313,12 @@ static std::string parseString(TokenCursor &Cursor) {
     return {};
   llvm::StringRef Spelling = Cursor.spelling();
   Cursor.advance();
-  if (Spelling.size() >= 2 &&
-      ((Spelling.front() == '"' && Spelling.back() == '"') ||
-       (Spelling.front() == '\'' && Spelling.back() == '\'')))
+  if (Spelling.starts_with("c\""))
+    Spelling = Spelling.drop_front();
+  if (Spelling.size() >= 2 && Spelling.front() == '"' && Spelling.back() == '"')
     Spelling = Spelling.slice(1, Spelling.size() - 1);
+  // LLVM string escapes are `\\` and `\XX` with two hexadecimal digits; any
+  // other backslash is an ordinary character.
   std::string Result;
   for (size_t I = 0; I != Spelling.size(); ++I) {
     char C = Spelling[I];
@@ -323,24 +326,21 @@ static std::string parseString(TokenCursor &Cursor) {
       Result.push_back(C);
       continue;
     }
-    char Escape = Spelling[++I];
-    switch (Escape) {
-    case 'n':
-      Result.push_back('\n');
-      break;
-    case 'r':
-      Result.push_back('\r');
-      break;
-    case 't':
-      Result.push_back('\t');
-      break;
-    case '0':
-      Result.push_back('\0');
-      break;
-    default:
-      Result.push_back(Escape);
-      break;
+    char Next = Spelling[I + 1];
+    if (Next == '\\') {
+      Result.push_back('\\');
+      ++I;
+      continue;
     }
+    if (I + 2 < Spelling.size() &&
+        llvm::isHexDigit(static_cast<unsigned char>(Next)) &&
+        llvm::isHexDigit(static_cast<unsigned char>(Spelling[I + 2]))) {
+      Result.push_back(static_cast<char>(llvm::hexDigitValue(Next) * 16 +
+                                         llvm::hexDigitValue(Spelling[I + 2])));
+      I += 2;
+      continue;
+    }
+    Result.push_back(C);
   }
   return Result;
 }
