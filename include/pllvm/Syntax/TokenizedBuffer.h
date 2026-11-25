@@ -46,6 +46,12 @@ struct Token {
   bool is(TokenKind OtherKind) const { return Kind == OtherKind; }
 };
 
+/// The token visible when a parser looks ahead past the end of its range.
+inline const Token &eofToken() {
+  static const Token Eof;
+  return Eof;
+}
+
 /// A dense token array for one source buffer. Comments and whitespace are not
 /// tokens.
 class TokenizedBuffer {

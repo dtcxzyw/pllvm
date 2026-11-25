@@ -1,0 +1,14 @@
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+
+; An instruction that ends after a flag must not loop forever: once the cursor
+; moves past the last token, lookahead has to see the end of the instruction.
+
+; CHECK: unexpected end of file
+
+define i32 @f(i32 %a, i8 %x, ptr %p) {
+entry:
+  %g = getelementptr nusw nuw
+  %z = zext nneg
+  %s = add nsw
+  ret i32 %a
+}

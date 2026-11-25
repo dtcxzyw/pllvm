@@ -302,7 +302,7 @@ public:
   const Token &peek(size_t Offset = 0) const {
     uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
     if (Index > End.getRawEncoding())
-      Index = End.getRawEncoding();
+      return eofToken();
     return Tokens->getToken(TokenIndex(Index));
   }
   TokenIndex peekIndex(size_t Offset = 0) const {
@@ -312,7 +312,10 @@ public:
     return TokenIndex(Index);
   }
   llvm::StringRef spelling(size_t Offset = 0) const {
-    return Tokens->getSpelling(peekIndex(Offset));
+    uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
+    if (Index > End.getRawEncoding())
+      return {};
+    return Tokens->getSpelling(TokenIndex(Index));
   }
   bool at(TokenKind Kind) const { return peek().Kind == Kind; }
   bool atKeyword(llvm::StringRef Text) const {
