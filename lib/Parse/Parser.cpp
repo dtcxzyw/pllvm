@@ -108,6 +108,7 @@ private:
   uint32_t lineOf(TokenIndex Index) const { return Tokens.getLine(Index); }
 
   bool atItemStart(TokenIndex Index) const;
+  bool continuesInstruction(TokenIndex Index) const;
   void skipToNextItem();
 
   TokenIndex findMatching(TokenKind Open, TokenKind Close,
@@ -185,6 +186,59 @@ bool ParserImpl::atItemStart(TokenIndex Index) const {
     return true;
   default:
     return false;
+  }
+}
+
+bool ParserImpl::continuesInstruction(TokenIndex Index) const {
+  const Token &Token = Tokens.getToken(Index);
+  bool HasNext = Index.getRawEncoding() + 1 < Tokens.size();
+  TokenKind Next =
+      HasNext ? Tokens.getToken(TokenIndex(Index.getRawEncoding() + 1)).Kind
+              : TokenKind::Eof;
+  // A label definition begins a new basic block regardless of how its name
+  // reads, so `catch:` must not be mistaken for a landingpad clause.
+  if (Next == TokenKind::Colon)
+    return false;
+  switch (Token.Kind) {
+  case TokenKind::LocalName:
+    // A result name begins a new instruction; any other local name is an
+    // operand of the instruction on the previous line.
+    return Next != TokenKind::Equal;
+  case TokenKind::Integer:
+  case TokenKind::String:
+    // Without a colon this is an operand of the previous line.
+    return true;
+  case TokenKind::GlobalName:
+    // `@name!(...)` is a macro invocation.  Anything else is a callee or a
+    // global operand that continues the previous line.
+    return Next != TokenKind::Exclaim;
+  case TokenKind::Hash:
+    // Debug records and conditional-compilation attributes start new units.
+    return false;
+  case TokenKind::Identifier:
+    if (isTypeKeywordToken(Index) ||
+        isKnownAttributeName(Tokens.getSpelling(Index)))
+      return true;
+    // Remaining instruction words can only be a continuation of the previous
+    // line: clause keywords, fast-math and instruction flags, and atomics
+    // details.  A different word starts a new instruction.
+    return llvm::StringSwitch<bool>(Tokens.getSpelling(Index))
+        .Cases({"to",        "unwind",    "cleanup",    "catch",
+                "filter",    "within",    "from",       "label",
+                "caller",    "none",      "inrange",    "vscale",
+                "x",         "splat",     "syncscope",  "align",
+                "addrspace", "weak",      "atomic",     "volatile",
+                "seq_cst",   "acquire",   "release",    "acq_rel",
+                "unordered", "monotonic", "fast",       "nnan",
+                "ninf",      "nsz",       "arcp",       "contract",
+                "afn",       "reassoc",   "nuw",        "nsw",
+                "nusw",      "exact",     "inbounds",   "nneg",
+                "disjoint",  "samesign",  "sideeffect", "inteldialect",
+                "alignstack"},
+               true)
+        .Default(false);
+  default:
+    return true;
   }
 }
 
@@ -1293,7 +1347,7 @@ void ParserImpl::parseDeclaration(bool IsDefinition) {
       break;
 
     TokenIndex InstructionStart = Body.getIndex();
-    uint32_t InstructionLine = lineOf(InstructionStart);
+    uint32_t PreviousLine = lineOf(InstructionStart);
     TokenIndex InstructionEnd = InstructionStart;
     unsigned Depth = 0;
     while (!Body.isAtEnd() && Body.getIndex() < BodyEnd) {
@@ -1301,8 +1355,13 @@ void ParserImpl::parseDeclaration(bool IsDefinition) {
       if (Kind == TokenKind::RBrace &&
           (Depth == 0 || Body.getIndex() == BodyEnd))
         break;
+      // An instruction may span several lines, for example a `switch` whose
+      // case list is closed on a later line or an `invoke` whose destination
+      // is written on the next line.  A new instruction starts only when the
+      // first token on a line can begin one.
       if (Depth == 0 && Body.getIndex() != InstructionStart &&
-          lineOf(Body.getIndex()) > InstructionLine)
+          lineOf(Body.getIndex()) > PreviousLine &&
+          !continuesInstruction(Body.getIndex()))
         break;
       if (Kind == TokenKind::LParen || Kind == TokenKind::LBracket ||
           Kind == TokenKind::LBrace || Kind == TokenKind::Less) {
@@ -1312,6 +1371,7 @@ void ParserImpl::parseDeclaration(bool IsDefinition) {
         if (Depth != 0)
           --Depth;
       }
+      PreviousLine = lineOf(Body.getIndex());
       InstructionEnd = Body.getIndex();
       Body.advance();
     }
@@ -1349,7 +1409,6 @@ void ParserImpl::parseDeclaration(bool IsDefinition) {
       }
     }
     if (PendingAttributes.isValid()) {
-      InstructionLine = lineOf(PendingAttributes);
       InstructionStart = PendingAttributes;
       PendingAttributes = TokenIndex();
     }

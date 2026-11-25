@@ -1,0 +1,35 @@
+; RUN: %pllvm --check %s
+
+; LLVM IR instructions are whitespace-separated, not line-separated.  An
+; instruction may continue on the next line after its case list, landingpad
+; clauses, or an invoke destination.
+
+declare i32 @g(i32)
+declare i32 @personality()
+
+define i32 @f(i32 %x) personality ptr @personality {
+entry:
+  switch i32 %x, label %end [
+    i32 1, label %one
+    i32 2, label %two
+  ], !prof !0
+
+one:
+  ret i32 1
+two:
+  ret i32 2
+end:
+  %r = invoke i32 @g(i32 %x) #1
+          to label %ok unwind label %lpad
+
+ok:
+  ret i32 %r
+lpad:
+  %lp = landingpad { ptr, i32 }
+          cleanup
+          catch ptr null
+  resume { ptr, i32 } %lp
+}
+
+attributes #1 = { nounwind }
+!0 = !{!"branch_weights", i32 1, i32 1, i32 1}
