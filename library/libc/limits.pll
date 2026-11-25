@@ -1,0 +1,126 @@
+; SPDX-License-Identifier: Apache-2.0
+; Constants from <limits.h> and <stdint.h>.
+const $CHAR_BIT = i32 8
+const $SCHAR_MIN = i32 -128
+const $SCHAR_MAX = i32 127
+const $UCHAR_MAX = i32 255
+#[cfg(target_os == "linux" && (target_arch == "aarch64" || target_arch == "arm"))]
+const $CHAR_MIN = i32 0
+#[cfg(target_os == "linux" && (target_arch == "aarch64" || target_arch == "arm"))]
+const $CHAR_MAX = i32 255
+#[cfg(!(target_os == "linux" && (target_arch == "aarch64" || target_arch == "arm")))]
+const $CHAR_MIN = i32 -128
+#[cfg(!(target_os == "linux" && (target_arch == "aarch64" || target_arch == "arm")))]
+const $CHAR_MAX = i32 127
+const $SHRT_MIN = i32 -32768
+const $SHRT_MAX = i32 32767
+const $USHRT_MAX = i32 65535
+const $INT_MIN = i32 0x80000000
+const $INT_MAX = i32 0x7FFFFFFF
+const $UINT_MAX = i32 0xFFFFFFFF
+const $LLONG_MIN = i64 0x8000000000000000
+const $LLONG_MAX = i64 0x7FFFFFFFFFFFFFFF
+const $ULLONG_MAX = i64 0xFFFFFFFFFFFFFFFF
+
+; C long is 32-bit on Windows even when pointers are 64-bit.
+#[cfg(target_os == "windows")]
+const $LONG_MIN = i32 0x80000000
+#[cfg(target_os == "windows")]
+const $LONG_MAX = i32 0x7FFFFFFF
+#[cfg(target_os == "windows")]
+const $ULONG_MAX = i32 0xFFFFFFFF
+#[cfg(!(target_os == "windows") && target_pointer_width = "64")]
+const $LONG_MIN = i64 0x8000000000000000
+#[cfg(!(target_os == "windows") && target_pointer_width = "64")]
+const $LONG_MAX = i64 0x7FFFFFFFFFFFFFFF
+#[cfg(!(target_os == "windows") && target_pointer_width = "64")]
+const $ULONG_MAX = i64 0xFFFFFFFFFFFFFFFF
+#[cfg(!(target_os == "windows") && target_pointer_width = "32")]
+const $LONG_MIN = i32 0x80000000
+#[cfg(!(target_os == "windows") && target_pointer_width = "32")]
+const $LONG_MAX = i32 0x7FFFFFFF
+#[cfg(!(target_os == "windows") && target_pointer_width = "32")]
+const $ULONG_MAX = i32 0xFFFFFFFF
+
+; Pointer-width limits
+#[cfg(target_pointer_width = "64")]
+const $SIZE_MAX = i64 0xFFFFFFFFFFFFFFFF
+#[cfg(target_pointer_width = "64")]
+const $PTRDIFF_MIN = i64 0x8000000000000000
+#[cfg(target_pointer_width = "64")]
+const $PTRDIFF_MAX = i64 0x7FFFFFFFFFFFFFFF
+#[cfg(target_pointer_width = "64")]
+const $INTPTR_MIN = i64 0x8000000000000000
+#[cfg(target_pointer_width = "64")]
+const $INTPTR_MAX = i64 0x7FFFFFFFFFFFFFFF
+#[cfg(target_pointer_width = "64")]
+const $UINTPTR_MAX = i64 0xFFFFFFFFFFFFFFFF
+#[cfg(target_pointer_width = "32")]
+const $SIZE_MAX = i32 0xFFFFFFFF
+#[cfg(target_pointer_width = "32")]
+const $PTRDIFF_MIN = i32 0x80000000
+#[cfg(target_pointer_width = "32")]
+const $PTRDIFF_MAX = i32 0x7FFFFFFF
+#[cfg(target_pointer_width = "32")]
+const $INTPTR_MIN = i32 0x80000000
+#[cfg(target_pointer_width = "32")]
+const $INTPTR_MAX = i32 0x7FFFFFFF
+#[cfg(target_pointer_width = "32")]
+const $UINTPTR_MAX = i32 0xFFFFFFFF
+
+const $INT8_MIN = i8 0x80
+const $INT8_MAX = i8 0x7F
+const $UINT8_MAX = i8 0xFF
+const $INT16_MIN = i16 0x8000
+const $INT16_MAX = i16 0x7FFF
+const $UINT16_MAX = i16 0xFFFF
+const $INT32_MIN = i32 0x80000000
+const $INT32_MAX = i32 0x7FFFFFFF
+const $UINT32_MAX = i32 0xFFFFFFFF
+const $INT64_MIN = i64 0x8000000000000000
+const $INT64_MAX = i64 0x7FFFFFFFFFFFFFFF
+const $UINT64_MAX = i64 0xFFFFFFFFFFFFFFFF
+const $INTMAX_MIN = i64 0x8000000000000000
+const $INTMAX_MAX = i64 0x7FFFFFFFFFFFFFFF
+const $UINTMAX_MAX = i64 0xFFFFFFFFFFFFFFFF
+
+; Platform widths
+#[cfg(target_os == "linux")]
+const $MB_LEN_MAX = i32 16
+#[cfg(target_os == "darwin")]
+const $MB_LEN_MAX = i32 6
+#[cfg(target_os == "windows")]
+const $MB_LEN_MAX = i32 5
+#[cfg(target_os == "linux")]
+const $PATH_MAX = i32 4096
+#[cfg(target_os == "darwin")]
+const $PATH_MAX = i32 1024
+#[cfg(target_os == "windows")]
+const $PATH_MAX = i32 260
+const $NAME_MAX = i32 255
+
+; Wide-character limits
+#[cfg(target_os == "windows")]
+const $WCHAR_MIN = i32 0
+#[cfg(target_os == "windows")]
+const $WCHAR_MAX = i32 65535
+#[cfg(target_os == "windows")]
+const $WINT_MIN = i32 0
+#[cfg(target_os == "windows")]
+const $WINT_MAX = i32 65535
+#[cfg(target_os == "linux")]
+const $WCHAR_MIN = i32 0x80000000
+#[cfg(target_os == "linux")]
+const $WCHAR_MAX = i32 0x7FFFFFFF
+#[cfg(target_os == "linux")]
+const $WINT_MIN = i32 0
+#[cfg(target_os == "linux")]
+const $WINT_MAX = i32 0xFFFFFFFF
+#[cfg(target_os == "darwin")]
+const $WCHAR_MIN = i32 0x80000000
+#[cfg(target_os == "darwin")]
+const $WCHAR_MAX = i32 0x7FFFFFFF
+#[cfg(target_os == "darwin")]
+const $WINT_MIN = i32 0x80000000
+#[cfg(target_os == "darwin")]
+const $WINT_MAX = i32 0x7FFFFFFF

@@ -284,3 +284,482 @@ declare ptr @dlsym(ptr, ptr)
 declare i32 @dlclose(ptr)
 declare ptr @dlerror()
 declare i32 @dladdr(ptr, ptr)
+
+; Descriptor numbers
+const $STDIN_FILENO = i32 0
+const $STDOUT_FILENO = i32 1
+const $STDERR_FILENO = i32 2
+
+; open(2) flags
+const $O_RDONLY = i32 0
+const $O_WRONLY = i32 1
+const $O_RDWR = i32 2
+const $O_ACCMODE = i32 3
+#[cfg(target_os == "linux")]
+const $O_CREAT = i32 0x40
+#[cfg(target_os == "linux")]
+const $O_EXCL = i32 0x80
+#[cfg(target_os == "linux")]
+const $O_NOCTTY = i32 0x100
+#[cfg(target_os == "linux")]
+const $O_TRUNC = i32 0x200
+#[cfg(target_os == "linux")]
+const $O_APPEND = i32 0x400
+#[cfg(target_os == "linux")]
+const $O_NONBLOCK = i32 0x800
+#[cfg(target_os == "linux")]
+const $O_DSYNC = i32 0x1000
+#[cfg(target_os == "linux")]
+const $O_DIRECT = i32 0x4000
+#[cfg(target_os == "linux")]
+const $O_DIRECTORY = i32 0x10000
+#[cfg(target_os == "linux")]
+const $O_NOFOLLOW = i32 0x20000
+#[cfg(target_os == "linux")]
+const $O_NOATIME = i32 0x40000
+#[cfg(target_os == "linux")]
+const $O_CLOEXEC = i32 0x80000
+#[cfg(target_os == "linux")]
+const $O_SYNC = i32 0x101000
+#[cfg(target_os == "linux")]
+const $O_PATH = i32 0x200000
+#[cfg(target_os == "linux")]
+const $O_TMPFILE = i32 0x410000
+#[cfg(target_os == "darwin")]
+const $O_NONBLOCK = i32 0x4
+#[cfg(target_os == "darwin")]
+const $O_APPEND = i32 0x8
+#[cfg(target_os == "darwin")]
+const $O_SYNC = i32 0x80
+#[cfg(target_os == "darwin")]
+const $O_NOFOLLOW = i32 0x100
+#[cfg(target_os == "darwin")]
+const $O_CREAT = i32 0x200
+#[cfg(target_os == "darwin")]
+const $O_TRUNC = i32 0x400
+#[cfg(target_os == "darwin")]
+const $O_EXCL = i32 0x800
+#[cfg(target_os == "darwin")]
+const $O_EVTONLY = i32 0x8000
+#[cfg(target_os == "darwin")]
+const $O_NOCTTY = i32 0x20000
+#[cfg(target_os == "darwin")]
+const $O_DIRECTORY = i32 0x100000
+#[cfg(target_os == "darwin")]
+const $O_DSYNC = i32 0x400000
+#[cfg(target_os == "darwin")]
+const $O_CLOEXEC = i32 0x1000000
+#[cfg(target_os == "windows")]
+const $O_APPEND = i32 0x8
+#[cfg(target_os == "windows")]
+const $O_NOINHERIT = i32 0x80
+#[cfg(target_os == "windows")]
+const $O_CREAT = i32 0x100
+#[cfg(target_os == "windows")]
+const $O_TRUNC = i32 0x200
+#[cfg(target_os == "windows")]
+const $O_EXCL = i32 0x400
+#[cfg(target_os == "windows")]
+const $O_TEXT = i32 0x4000
+#[cfg(target_os == "windows")]
+const $O_BINARY = i32 0x8000
+
+; fcntl(2) commands
+#[cfg(target_os == "linux")]
+const $F_DUPFD = i32 0
+#[cfg(target_os == "linux")]
+const $F_GETFD = i32 1
+#[cfg(target_os == "linux")]
+const $F_SETFD = i32 2
+#[cfg(target_os == "linux")]
+const $F_GETFL = i32 3
+#[cfg(target_os == "linux")]
+const $F_SETFL = i32 4
+#[cfg(target_os == "linux")]
+const $F_GETLK = i32 5
+#[cfg(target_os == "linux")]
+const $F_SETLK = i32 6
+#[cfg(target_os == "linux")]
+const $F_SETLKW = i32 7
+#[cfg(target_os == "linux")]
+const $F_DUPFD_CLOEXEC = i32 1030
+#[cfg(target_os == "darwin")]
+const $F_DUPFD = i32 0
+#[cfg(target_os == "darwin")]
+const $F_GETFD = i32 1
+#[cfg(target_os == "darwin")]
+const $F_SETFD = i32 2
+#[cfg(target_os == "darwin")]
+const $F_GETFL = i32 3
+#[cfg(target_os == "darwin")]
+const $F_SETFL = i32 4
+#[cfg(target_os == "darwin")]
+const $F_GETOWN = i32 5
+#[cfg(target_os == "darwin")]
+const $F_SETOWN = i32 6
+#[cfg(target_os == "darwin")]
+const $F_GETLK = i32 7
+#[cfg(target_os == "darwin")]
+const $F_SETLK = i32 8
+#[cfg(target_os == "darwin")]
+const $F_SETLKW = i32 9
+#[cfg(target_os == "darwin")]
+const $F_DUPFD_CLOEXEC = i32 67
+
+; File mode bits (POSIX platforms)
+#[cfg(!(target_os == "windows"))]
+const $S_IRWXU = i32 0x1C0
+#[cfg(!(target_os == "windows"))]
+const $S_IRUSR = i32 0x100
+#[cfg(!(target_os == "windows"))]
+const $S_IWUSR = i32 0x80
+#[cfg(!(target_os == "windows"))]
+const $S_IXUSR = i32 0x40
+#[cfg(!(target_os == "windows"))]
+const $S_IRWXG = i32 0x38
+#[cfg(!(target_os == "windows"))]
+const $S_IRGRP = i32 0x20
+#[cfg(!(target_os == "windows"))]
+const $S_IWGRP = i32 0x10
+#[cfg(!(target_os == "windows"))]
+const $S_IXGRP = i32 0x8
+#[cfg(!(target_os == "windows"))]
+const $S_IRWXO = i32 0x7
+#[cfg(!(target_os == "windows"))]
+const $S_IROTH = i32 0x4
+#[cfg(!(target_os == "windows"))]
+const $S_IWOTH = i32 0x2
+#[cfg(!(target_os == "windows"))]
+const $S_IXOTH = i32 0x1
+#[cfg(!(target_os == "windows"))]
+const $S_ISUID = i32 0x800
+#[cfg(!(target_os == "windows"))]
+const $S_ISGID = i32 0x400
+#[cfg(!(target_os == "windows"))]
+const $S_ISVTX = i32 0x200
+#[cfg(!(target_os == "windows"))]
+const $S_IFMT = i32 0xF000
+#[cfg(!(target_os == "windows"))]
+const $S_IFSOCK = i32 0xC000
+#[cfg(!(target_os == "windows"))]
+const $S_IFLNK = i32 0xA000
+#[cfg(!(target_os == "windows"))]
+const $S_IFREG = i32 0x8000
+#[cfg(!(target_os == "windows"))]
+const $S_IFBLK = i32 0x6000
+#[cfg(!(target_os == "windows"))]
+const $S_IFDIR = i32 0x4000
+#[cfg(!(target_os == "windows"))]
+const $S_IFCHR = i32 0x2000
+#[cfg(!(target_os == "windows"))]
+const $S_IFIFO = i32 0x1000
+
+; mmap(2)
+const $PROT_NONE = i32 0
+const $PROT_READ = i32 1
+const $PROT_WRITE = i32 2
+const $PROT_EXEC = i32 4
+const $MAP_SHARED = i32 1
+const $MAP_PRIVATE = i32 2
+#[cfg(target_os == "linux")]
+const $MAP_FIXED = i32 0x10
+#[cfg(target_os == "linux")]
+const $MAP_ANONYMOUS = i32 0x20
+#[cfg(target_os == "linux")]
+const $MAP_ANON = i32 0x20
+#[cfg(target_os == "linux")]
+const $MAP_NORESERVE = i32 0x4000
+#[cfg(target_os == "darwin")]
+const $MAP_FIXED = i32 0x10
+#[cfg(target_os == "darwin")]
+const $MAP_RENAME = i32 0x20
+#[cfg(target_os == "darwin")]
+const $MAP_NORESERVE = i32 0x40
+#[cfg(target_os == "darwin")]
+const $MAP_ANONYMOUS = i32 0x1000
+#[cfg(target_os == "darwin")]
+const $MAP_ANON = i32 0x1000
+const $MS_ASYNC = i32 1
+const $MS_INVALIDATE = i32 2
+const $MS_SYNC = i32 4
+
+; poll(2)
+const $POLLIN = i32 0x1
+const $POLLPRI = i32 0x2
+const $POLLOUT = i32 0x4
+const $POLLERR = i32 0x8
+const $POLLHUP = i32 0x10
+const $POLLNVAL = i32 0x20
+
+; Signals
+#[cfg(target_os == "linux")]
+const $SIGHUP = i32 1
+#[cfg(target_os == "linux")]
+const $SIGINT = i32 2
+#[cfg(target_os == "linux")]
+const $SIGQUIT = i32 3
+#[cfg(target_os == "linux")]
+const $SIGILL = i32 4
+#[cfg(target_os == "linux")]
+const $SIGTRAP = i32 5
+#[cfg(target_os == "linux")]
+const $SIGABRT = i32 6
+#[cfg(target_os == "linux")]
+const $SIGBUS = i32 7
+#[cfg(target_os == "linux")]
+const $SIGFPE = i32 8
+#[cfg(target_os == "linux")]
+const $SIGKILL = i32 9
+#[cfg(target_os == "linux")]
+const $SIGUSR1 = i32 10
+#[cfg(target_os == "linux")]
+const $SIGSEGV = i32 11
+#[cfg(target_os == "linux")]
+const $SIGUSR2 = i32 12
+#[cfg(target_os == "linux")]
+const $SIGPIPE = i32 13
+#[cfg(target_os == "linux")]
+const $SIGALRM = i32 14
+#[cfg(target_os == "linux")]
+const $SIGTERM = i32 15
+#[cfg(target_os == "linux")]
+const $SIGSTKFLT = i32 16
+#[cfg(target_os == "linux")]
+const $SIGCHLD = i32 17
+#[cfg(target_os == "linux")]
+const $SIGCONT = i32 18
+#[cfg(target_os == "linux")]
+const $SIGSTOP = i32 19
+#[cfg(target_os == "linux")]
+const $SIGTSTP = i32 20
+#[cfg(target_os == "linux")]
+const $SIGTTIN = i32 21
+#[cfg(target_os == "linux")]
+const $SIGTTOU = i32 22
+#[cfg(target_os == "linux")]
+const $SIGURG = i32 23
+#[cfg(target_os == "linux")]
+const $SIGXCPU = i32 24
+#[cfg(target_os == "linux")]
+const $SIGXFSZ = i32 25
+#[cfg(target_os == "linux")]
+const $SIGVTALRM = i32 26
+#[cfg(target_os == "linux")]
+const $SIGPROF = i32 27
+#[cfg(target_os == "linux")]
+const $SIGWINCH = i32 28
+#[cfg(target_os == "linux")]
+const $SIGIO = i32 29
+#[cfg(target_os == "linux")]
+const $SIGPWR = i32 30
+#[cfg(target_os == "linux")]
+const $SIGSYS = i32 31
+#[cfg(target_os == "darwin")]
+const $SIGHUP = i32 1
+#[cfg(target_os == "darwin")]
+const $SIGINT = i32 2
+#[cfg(target_os == "darwin")]
+const $SIGQUIT = i32 3
+#[cfg(target_os == "darwin")]
+const $SIGILL = i32 4
+#[cfg(target_os == "darwin")]
+const $SIGTRAP = i32 5
+#[cfg(target_os == "darwin")]
+const $SIGABRT = i32 6
+#[cfg(target_os == "darwin")]
+const $SIGEMT = i32 7
+#[cfg(target_os == "darwin")]
+const $SIGFPE = i32 8
+#[cfg(target_os == "darwin")]
+const $SIGKILL = i32 9
+#[cfg(target_os == "darwin")]
+const $SIGBUS = i32 10
+#[cfg(target_os == "darwin")]
+const $SIGSEGV = i32 11
+#[cfg(target_os == "darwin")]
+const $SIGSYS = i32 12
+#[cfg(target_os == "darwin")]
+const $SIGPIPE = i32 13
+#[cfg(target_os == "darwin")]
+const $SIGALRM = i32 14
+#[cfg(target_os == "darwin")]
+const $SIGTERM = i32 15
+#[cfg(target_os == "darwin")]
+const $SIGURG = i32 16
+#[cfg(target_os == "darwin")]
+const $SIGSTOP = i32 17
+#[cfg(target_os == "darwin")]
+const $SIGTSTP = i32 18
+#[cfg(target_os == "darwin")]
+const $SIGCONT = i32 19
+#[cfg(target_os == "darwin")]
+const $SIGCHLD = i32 20
+#[cfg(target_os == "darwin")]
+const $SIGTTIN = i32 21
+#[cfg(target_os == "darwin")]
+const $SIGTTOU = i32 22
+#[cfg(target_os == "darwin")]
+const $SIGIO = i32 23
+#[cfg(target_os == "darwin")]
+const $SIGXCPU = i32 24
+#[cfg(target_os == "darwin")]
+const $SIGXFSZ = i32 25
+#[cfg(target_os == "darwin")]
+const $SIGVTALRM = i32 26
+#[cfg(target_os == "darwin")]
+const $SIGPROF = i32 27
+#[cfg(target_os == "darwin")]
+const $SIGWINCH = i32 28
+#[cfg(target_os == "darwin")]
+const $SIGINFO = i32 29
+#[cfg(target_os == "darwin")]
+const $SIGUSR1 = i32 30
+#[cfg(target_os == "darwin")]
+const $SIGUSR2 = i32 31
+#[cfg(target_os == "windows")]
+const $SIGINT = i32 2
+#[cfg(target_os == "windows")]
+const $SIGILL = i32 4
+#[cfg(target_os == "windows")]
+const $SIGFPE = i32 8
+#[cfg(target_os == "windows")]
+const $SIGSEGV = i32 11
+#[cfg(target_os == "windows")]
+const $SIGTERM = i32 15
+#[cfg(target_os == "windows")]
+const $SIGABRT = i32 22
+
+; Signal action flags
+#[cfg(target_os == "linux")]
+const $SA_NOCLDSTOP = i32 0x1
+#[cfg(target_os == "linux")]
+const $SA_NOCLDWAIT = i32 0x2
+#[cfg(target_os == "linux")]
+const $SA_SIGINFO = i32 0x4
+#[cfg(target_os == "linux")]
+const $SA_ONSTACK = i32 0x08000000
+#[cfg(target_os == "linux")]
+const $SA_RESTART = i32 0x10000000
+#[cfg(target_os == "linux")]
+const $SA_NODEFER = i32 0x40000000
+#[cfg(target_os == "linux")]
+const $SA_RESETHAND = i32 0x80000000
+#[cfg(target_os == "darwin")]
+const $SA_ONSTACK = i32 0x1
+#[cfg(target_os == "darwin")]
+const $SA_RESTART = i32 0x2
+#[cfg(target_os == "darwin")]
+const $SA_RESETHAND = i32 0x4
+#[cfg(target_os == "darwin")]
+const $SA_NOCLDSTOP = i32 0x8
+#[cfg(target_os == "darwin")]
+const $SA_NODEFER = i32 0x10
+#[cfg(target_os == "darwin")]
+const $SA_NOCLDWAIT = i32 0x20
+#[cfg(target_os == "darwin")]
+const $SA_SIGINFO = i32 0x40
+
+; Sockets
+const $AF_UNSPEC = i32 0
+const $AF_UNIX = i32 1
+const $AF_INET = i32 2
+#[cfg(target_os == "linux")]
+const $AF_INET6 = i32 10
+#[cfg(target_os == "darwin")]
+const $AF_INET6 = i32 30
+#[cfg(target_os == "windows")]
+const $AF_INET6 = i32 23
+const $SOCK_STREAM = i32 1
+const $SOCK_DGRAM = i32 2
+const $SOCK_RAW = i32 3
+const $SOCK_SEQPACKET = i32 5
+const $IPPROTO_IP = i32 0
+const $IPPROTO_TCP = i32 6
+const $IPPROTO_UDP = i32 17
+const $IPPROTO_IPV6 = i32 41
+#[cfg(target_os == "linux")]
+const $SOL_SOCKET = i32 1
+#[cfg(target_os == "darwin")]
+const $SOL_SOCKET = i32 0xFFFF
+#[cfg(target_os == "windows")]
+const $SOL_SOCKET = i32 0xFFFF
+#[cfg(target_os == "linux")]
+const $SO_REUSEADDR = i32 2
+#[cfg(target_os == "darwin")]
+const $SO_REUSEADDR = i32 4
+#[cfg(target_os == "windows")]
+const $SO_REUSEADDR = i32 4
+#[cfg(target_os == "linux")]
+const $SO_KEEPALIVE = i32 9
+#[cfg(target_os == "darwin")]
+const $SO_KEEPALIVE = i32 8
+#[cfg(target_os == "windows")]
+const $SO_KEEPALIVE = i32 8
+#[cfg(target_os == "linux")]
+const $SO_SNDBUF = i32 7
+#[cfg(target_os == "darwin")]
+const $SO_SNDBUF = i32 0x1001
+#[cfg(target_os == "windows")]
+const $SO_SNDBUF = i32 0x1001
+#[cfg(target_os == "linux")]
+const $SO_RCVBUF = i32 8
+#[cfg(target_os == "darwin")]
+const $SO_RCVBUF = i32 0x1002
+#[cfg(target_os == "windows")]
+const $SO_RCVBUF = i32 0x1002
+#[cfg(target_os == "linux")]
+const $SO_ERROR = i32 4
+#[cfg(target_os == "darwin")]
+const $SO_ERROR = i32 0x1007
+#[cfg(target_os == "windows")]
+const $SO_ERROR = i32 0x1007
+#[cfg(target_os == "linux")]
+const $SO_LINGER = i32 13
+#[cfg(target_os == "darwin")]
+const $SO_LINGER = i32 0x80
+#[cfg(target_os == "windows")]
+const $SO_LINGER = i32 0x80
+const $SHUT_RD = i32 0
+const $SHUT_WR = i32 1
+const $SHUT_RDWR = i32 2
+
+; Dynamic loading
+#[cfg(target_os == "linux")]
+const $RTLD_LAZY = i32 1
+#[cfg(target_os == "linux")]
+const $RTLD_NOW = i32 2
+#[cfg(target_os == "linux")]
+const $RTLD_NOLOAD = i32 4
+#[cfg(target_os == "linux")]
+const $RTLD_DEEPBIND = i32 8
+#[cfg(target_os == "linux")]
+const $RTLD_GLOBAL = i32 0x100
+#[cfg(target_os == "linux")]
+const $RTLD_LOCAL = i32 0
+#[cfg(target_os == "linux")]
+const $RTLD_NODELETE = i32 0x1000
+#[cfg(target_os == "darwin")]
+const $RTLD_LAZY = i32 1
+#[cfg(target_os == "darwin")]
+const $RTLD_NOW = i32 2
+#[cfg(target_os == "darwin")]
+const $RTLD_LOCAL = i32 4
+#[cfg(target_os == "darwin")]
+const $RTLD_GLOBAL = i32 8
+#[cfg(target_os == "darwin")]
+const $RTLD_NOLOAD = i32 0x10
+#[cfg(target_os == "darwin")]
+const $RTLD_NODELETE = i32 0x80
+
+; wait(2) options
+const $WNOHANG = i32 1
+const $WUNTRACED = i32 2
+const $WSTOPPED = i32 2
+#[cfg(target_os == "linux")]
+const $WCONTINUED = i32 8
+#[cfg(target_os == "darwin")]
+const $WCONTINUED = i32 0x10
+#[cfg(target_os == "linux")]
+const $WNOWAIT = i32 0x01000000
+#[cfg(target_os == "darwin")]
+const $WNOWAIT = i32 0x20

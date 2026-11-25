@@ -19,6 +19,8 @@ struct AreaSource {
 const AreaSource Areas[] = {
     {"ctype", llvm::ArrayRef<unsigned char>(LibcCtypeSourceData,
                                             sizeof(LibcCtypeSourceData) - 1)},
+    {"limits", llvm::ArrayRef<unsigned char>(LibcLimitsSourceData,
+                                             sizeof(LibcLimitsSourceData) - 1)},
     {"string", llvm::ArrayRef<unsigned char>(LibcStringSourceData,
                                              sizeof(LibcStringSourceData) - 1)},
     {"stdlib", llvm::ArrayRef<unsigned char>(LibcStdlibSourceData,

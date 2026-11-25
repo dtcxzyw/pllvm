@@ -96,3 +96,11 @@ declare i32 @mbsinit(ptr)
 declare ptr @realpath(ptr, ptr)
 declare i32 @mkstemp(ptr)
 declare ptr @mkdtemp(ptr)
+
+; Constants
+const $EXIT_SUCCESS = i32 0
+const $EXIT_FAILURE = i32 1
+#[cfg(target_os == "windows")]
+const $RAND_MAX = i32 32767
+#[cfg(!(target_os == "windows"))]
+const $RAND_MAX = i32 2147483647

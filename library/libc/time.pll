@@ -64,3 +64,29 @@ entry:
 }
 %wchar_t = type @wchar_type()
 declare %size_t @wcsftime(ptr, %size_t, ptr, ptr)
+
+; Constants
+#[cfg(target_os == "windows")]
+const $CLOCKS_PER_SEC = i32 1000000
+#[cfg(!(target_os == "windows") && target_pointer_width = "32")]
+const $CLOCKS_PER_SEC = i32 1000000
+#[cfg(!(target_os == "windows") && target_pointer_width = "64")]
+const $CLOCKS_PER_SEC = i64 1000000
+const $CLOCK_REALTIME = i32 0
+#[cfg(target_os == "linux")]
+const $CLOCK_MONOTONIC = i32 1
+#[cfg(target_os == "linux")]
+const $CLOCK_PROCESS_CPUTIME_ID = i32 2
+#[cfg(target_os == "linux")]
+const $CLOCK_THREAD_CPUTIME_ID = i32 3
+#[cfg(target_os == "linux")]
+const $CLOCK_MONOTONIC_RAW = i32 4
+#[cfg(target_os == "linux")]
+const $CLOCK_BOOTTIME = i32 7
+#[cfg(target_os == "darwin")]
+const $CLOCK_MONOTONIC = i32 6
+#[cfg(target_os == "darwin")]
+const $CLOCK_PROCESS_CPUTIME_ID = i32 12
+#[cfg(target_os == "darwin")]
+const $CLOCK_THREAD_CPUTIME_ID = i32 16
+const $TIME_UTC = i32 1

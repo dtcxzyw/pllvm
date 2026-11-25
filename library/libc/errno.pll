@@ -47,3 +47,146 @@ entry:
   store i32 %value, ptr %p
   ret void
 }
+
+; Error codes shared by the supported platforms.
+const $EPERM = i32 1
+const $ENOENT = i32 2
+const $ESRCH = i32 3
+const $EINTR = i32 4
+const $EIO = i32 5
+const $ENXIO = i32 6
+const $E2BIG = i32 7
+const $ENOEXEC = i32 8
+const $EBADF = i32 9
+const $ECHILD = i32 10
+const $ENOMEM = i32 12
+const $EACCES = i32 13
+const $EFAULT = i32 14
+const $EBUSY = i32 16
+const $EEXIST = i32 17
+const $EXDEV = i32 18
+const $ENODEV = i32 19
+const $ENOTDIR = i32 20
+const $EISDIR = i32 21
+const $EINVAL = i32 22
+const $ENFILE = i32 23
+const $EMFILE = i32 24
+const $ENOTTY = i32 25
+const $EFBIG = i32 27
+const $ENOSPC = i32 28
+const $ESPIPE = i32 29
+const $EROFS = i32 30
+const $EMLINK = i32 31
+const $EPIPE = i32 32
+const $EDOM = i32 33
+const $ERANGE = i32 34
+
+; Linux error codes.
+#[cfg(target_os == "linux")]
+const $EAGAIN = i32 11
+#[cfg(target_os == "linux")]
+const $EWOULDBLOCK = i32 11
+#[cfg(target_os == "linux")]
+const $EDEADLK = i32 35
+#[cfg(target_os == "linux")]
+const $EDEADLOCK = i32 35
+#[cfg(target_os == "linux")]
+const $ENAMETOOLONG = i32 36
+#[cfg(target_os == "linux")]
+const $ENOLCK = i32 37
+#[cfg(target_os == "linux")]
+const $ENOSYS = i32 38
+#[cfg(target_os == "linux")]
+const $ENOTEMPTY = i32 39
+#[cfg(target_os == "linux")]
+const $ELOOP = i32 40
+#[cfg(target_os == "linux")]
+const $EOVERFLOW = i32 75
+#[cfg(target_os == "linux")]
+const $EILSEQ = i32 84
+#[cfg(target_os == "linux")]
+const $EOPNOTSUPP = i32 95
+#[cfg(target_os == "linux")]
+const $ENOTSUP = i32 95
+#[cfg(target_os == "linux")]
+const $EADDRINUSE = i32 98
+#[cfg(target_os == "linux")]
+const $EADDRNOTAVAIL = i32 99
+#[cfg(target_os == "linux")]
+const $ENETUNREACH = i32 101
+#[cfg(target_os == "linux")]
+const $ECONNRESET = i32 104
+#[cfg(target_os == "linux")]
+const $ETIMEDOUT = i32 110
+#[cfg(target_os == "linux")]
+const $ECONNREFUSED = i32 111
+#[cfg(target_os == "linux")]
+const $EHOSTUNREACH = i32 113
+#[cfg(target_os == "linux")]
+const $EALREADY = i32 114
+#[cfg(target_os == "linux")]
+const $EINPROGRESS = i32 115
+
+; Darwin error codes.
+#[cfg(target_os == "darwin")]
+const $EAGAIN = i32 35
+#[cfg(target_os == "darwin")]
+const $EWOULDBLOCK = i32 35
+#[cfg(target_os == "darwin")]
+const $EDEADLK = i32 11
+#[cfg(target_os == "darwin")]
+const $EDEADLOCK = i32 11
+#[cfg(target_os == "darwin")]
+const $ENAMETOOLONG = i32 63
+#[cfg(target_os == "darwin")]
+const $ENOLCK = i32 77
+#[cfg(target_os == "darwin")]
+const $ENOSYS = i32 78
+#[cfg(target_os == "darwin")]
+const $ENOTEMPTY = i32 66
+#[cfg(target_os == "darwin")]
+const $ELOOP = i32 62
+#[cfg(target_os == "darwin")]
+const $EOVERFLOW = i32 84
+#[cfg(target_os == "darwin")]
+const $EILSEQ = i32 92
+#[cfg(target_os == "darwin")]
+const $EOPNOTSUPP = i32 102
+#[cfg(target_os == "darwin")]
+const $ENOTSUP = i32 45
+#[cfg(target_os == "darwin")]
+const $EADDRINUSE = i32 48
+#[cfg(target_os == "darwin")]
+const $EADDRNOTAVAIL = i32 49
+#[cfg(target_os == "darwin")]
+const $ENETUNREACH = i32 51
+#[cfg(target_os == "darwin")]
+const $ECONNRESET = i32 54
+#[cfg(target_os == "darwin")]
+const $ETIMEDOUT = i32 60
+#[cfg(target_os == "darwin")]
+const $ECONNREFUSED = i32 61
+#[cfg(target_os == "darwin")]
+const $EHOSTUNREACH = i32 65
+#[cfg(target_os == "darwin")]
+const $EALREADY = i32 37
+#[cfg(target_os == "darwin")]
+const $EINPROGRESS = i32 36
+
+; Windows CRT error codes.
+#[cfg(target_os == "windows")]
+const $EAGAIN = i32 11
+#[cfg(target_os == "windows")]
+const $EDEADLK = i32 36
+#[cfg(target_os == "windows")]
+const $EDEADLOCK = i32 36
+#[cfg(target_os == "windows")]
+const $ENAMETOOLONG = i32 38
+#[cfg(target_os == "windows")]
+const $ENOLCK = i32 39
+#[cfg(target_os == "windows")]
+const $ENOSYS = i32 40
+#[cfg(target_os == "windows")]
+const $ENOTEMPTY = i32 41
+#[cfg(target_os == "windows")]
+const $EILSEQ = i32 42

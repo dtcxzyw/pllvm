@@ -21,7 +21,7 @@ entry:
   %copied = call ptr @strcpy(ptr @text, ptr @hello)
   %same = call i32 @strcmp(ptr @text, ptr @hello)
   %w = call i32 @printf(ptr @fmt, i32 %n, ptr %copied)
-  %fd = call i32 @open(ptr @devnull, i32 0)
+  %fd = call i32 @open(ptr @devnull, i32 $O_RDONLY)
   %r = call i64 @read(i32 %fd, ptr @buf, i64 1)
   %c = call i32 @close(i32 %fd)
   %ok0 = icmp eq i32 %n, 42

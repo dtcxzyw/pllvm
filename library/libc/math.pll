@@ -143,3 +143,22 @@ declare float @nextafterf(float, float)
 ; NaN payload construction
 declare double @nan(ptr)
 declare float @nanf(ptr)
+
+; Constants
+const $M_E = double 2.71828182845904523536
+const $M_LOG2E = double 1.44269504088896340736
+const $M_LOG10E = double 0.43429448190325182765
+const $M_LN2 = double 0.69314718055994530942
+const $M_LN10 = double 2.30258509299404568402
+const $M_PI = double 3.14159265358979323846
+const $M_PI_2 = double 1.57079632679489661923
+const $M_PI_4 = double 0.78539816339744830962
+const $M_1_PI = double 0.31830988618379067154
+const $M_2_PI = double 0.63661977236758134308
+const $M_2_SQRTPI = double 1.12837916709551257390
+const $M_SQRT2 = double 1.41421356237309504880
+const $M_SQRT1_2 = double 0.70710678118654752440
+const $INFINITY = float 0x7F800000
+const $NAN = float 0x7FC00000
+const $HUGE_VAL = double 0x7FF0000000000000
+const $HUGE_VALF = float 0x7F800000

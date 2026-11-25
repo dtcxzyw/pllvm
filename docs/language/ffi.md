@@ -198,12 +198,14 @@ consumers. The package build installs headers under
 
 ## The bundled libc package
 
-The toolchain ships `pllvm.libc`, an opt-in set of declarations organized by C
-header or area. It keeps exact C symbol names, adds no wrappers, and covers the
-C library plus the common POSIX surface.
+The toolchain ships `pllvm.libc`, an opt-in set of declarations and constants
+organized by C header or area. It keeps exact C symbol names, adds no wrappers,
+and covers the C library plus the common POSIX surface.
 
 - `pllvm.libc.ctype` provides `<ctype.h>`: classification predicates,
   case conversion, and the ASCII helpers.
+- `pllvm.libc.limits` provides the `<limits.h>` and `<stdint.h>` integer
+  limits, including the pointer-width and C `long` variants.
 - `pllvm.libc.string` provides `<string.h>`, including `memcpy` and the `str*`
   functions, the common POSIX and GNU extensions, and the wide-string calls.
 - `pllvm.libc.stdlib` provides `<stdlib.h>`: numeric conversions, random
@@ -240,6 +242,11 @@ C library plus the common POSIX surface.
   and signal surface from `<unistd.h>`, `<fcntl.h>`, `<sys/stat.h>`,
   `<sys/mman.h>`, `<sys/wait.h>`, and `<signal.h>`. Structs stay opaque
   pointers.
+
+Each area also exports its compile-time constants, such as `$EOF`,
+`$SEEK_SET`, `$EXIT_SUCCESS`, `$M_PI`, `$CLOCK_MONOTONIC`, `$EINVAL`,
+`$O_CREAT`, `$SIGINT`, `$PROT_READ`, `$AF_INET`, and `$INT_MAX`. Values that
+differ between platforms are selected with `#[cfg]`.
 
 The math module declares the single- and double-precision C functions; link
 `-lm` on platforms where libm is a separate library. The declarations describe

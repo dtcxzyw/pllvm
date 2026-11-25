@@ -1,0 +1,79 @@
+; RUN: %pllvm --target x86_64-pc-linux-gnu --emit-llvm-text %s -o %t.64.ll
+; RUN: %pllvm --target i686-pc-linux-gnu --emit-llvm-text %s -o %t.32.ll
+; RUN: %pllvm --target x86_64-apple-darwin --emit-llvm-text %s -o %t.darwin.ll
+; RUN: %pllvm --target x86_64-pc-windows-msvc --emit-llvm-text %s -o %t.win.ll
+
+import pllvm.libc.limits
+import pllvm.libc.stdio
+import pllvm.libc.stdlib
+import pllvm.libc.math
+import pllvm.libc.time
+import pllvm.libc.errno
+import pllvm.libc.posix
+
+; Constants common to every target.
+static_assert $CHAR_BIT == 8, "CHAR_BIT"
+static_assert $INT_MAX == 0x7FFFFFFF, "INT_MAX"
+#[cfg(target_pointer_width = "64")]
+static_assert $SIZE_MAX == -1, "64-bit SIZE_MAX"
+#[cfg(target_pointer_width = "32")]
+static_assert $SIZE_MAX == -1, "32-bit SIZE_MAX"
+static_assert $EOF == -1, "EOF"
+static_assert $SEEK_SET == 0, "SEEK_SET"
+static_assert $SEEK_END == 2, "SEEK_END"
+static_assert $EXIT_FAILURE == 1, "EXIT_FAILURE"
+static_assert $STDIN_FILENO == 0, "stdin fd"
+static_assert $STDERR_FILENO == 2, "stderr fd"
+static_assert $O_RDONLY == 0, "O_RDONLY"
+static_assert $PROT_READ == 1, "PROT_READ"
+static_assert $MAP_PRIVATE == 2, "MAP_PRIVATE"
+static_assert $POLLIN == 1, "POLLIN"
+static_assert $AF_INET == 2, "AF_INET"
+static_assert $IPPROTO_TCP == 6, "IPPROTO_TCP"
+static_assert $SHUT_WR == 1, "SHUT_WR"
+static_assert $WNOHANG == 1, "WNOHANG"
+static_assert $WUNTRACED == 2, "WUNTRACED"
+static_assert $TIME_UTC == 1, "TIME_UTC"
+
+; Target-specific values.
+#[cfg(!(target_os == "windows") && target_pointer_width = "64")]
+static_assert $LONG_MAX == 0x7FFFFFFFFFFFFFFF, "64-bit long"
+#[cfg(!(target_os == "windows") && target_pointer_width = "32")]
+static_assert $LONG_MAX == 0x7FFFFFFF, "32-bit long"
+#[cfg(target_os == "windows")]
+static_assert $LONG_MAX == 0x7FFFFFFF, "Windows long"
+#[cfg(target_os == "linux")]
+static_assert $O_CREAT == 0x40, "Linux O_CREAT"
+#[cfg(target_os == "linux")]
+static_assert $SIGINT == 2, "Linux SIGINT"
+#[cfg(target_os == "linux")]
+static_assert $EINVAL == 22, "Linux EINVAL"
+#[cfg(target_os == "linux")]
+static_assert $EAGAIN == 11, "Linux EAGAIN"
+#[cfg(target_os == "linux")]
+static_assert $CLOCK_MONOTONIC == 1, "Linux CLOCK_MONOTONIC"
+#[cfg(target_os == "linux")]
+static_assert $AF_INET6 == 10, "Linux AF_INET6"
+#[cfg(target_os == "linux")]
+static_assert $SOL_SOCKET == 1, "Linux SOL_SOCKET"
+#[cfg(target_os == "darwin")]
+static_assert $O_CREAT == 0x200, "Darwin O_CREAT"
+#[cfg(target_os == "darwin")]
+static_assert $EAGAIN == 35, "Darwin EAGAIN"
+#[cfg(target_os == "darwin")]
+static_assert $SIGCHLD == 20, "Darwin SIGCHLD"
+#[cfg(target_os == "darwin")]
+static_assert $CLOCK_MONOTONIC == 6, "Darwin CLOCK_MONOTONIC"
+#[cfg(target_os == "darwin")]
+static_assert $AF_INET6 == 30, "Darwin AF_INET6"
+#[cfg(target_os == "windows")]
+static_assert $O_CREAT == 0x100, "Windows O_CREAT"
+#[cfg(target_os == "windows")]
+static_assert $EILSEQ == 42, "Windows EILSEQ"
+#[cfg(target_os == "windows")]
+static_assert $SIGABRT == 22, "Windows SIGABRT"
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
