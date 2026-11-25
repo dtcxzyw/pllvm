@@ -15,14 +15,15 @@ entry:
   $ft = call type @pllvm.function_type(i32, [i32, i32], i1 0)
   $f = call function @pllvm.function($m, @flag_add, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, i32, "a")
   $b = call value @pllvm.param($bb, i32, "b")
-  $sum = call value @pllvm.add($bb, $a, $b, i64 1, "sum")
-  call void @pllvm.store($bb, $sum, @g, i64 32, i64 4, i64 7)
-  $loaded = call value @pllvm.load($bb, i32, @g, i64 32, i64 4, i64 4)
+  $sum = call value @pllvm.add($ip, $a, $b, i64 1)
+  call void @pllvm.store($ip, $sum, @g, i64 32, i64 4, i64 7)
+  $loaded = call value @pllvm.load($ip, i32, @g, i64 32, i64 4, i64 4)
   $attr = call attribute @pllvm.attribute_enum("noundef")
   call void @pllvm.add_return_attr($f, $attr)
-  call void @pllvm.ret($bb, $loaded)
+  call void @pllvm.ret($ip, $loaded)
   ret void
 }
 

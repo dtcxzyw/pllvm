@@ -26,10 +26,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $pa = call value @pllvm.param($bb, $ty, "a")
   $pb = call value @pllvm.param($bb, $ty, "b")
-  $r = call value @pllvm.add($bb, $pa, $pb, "sum")
-  call void @pllvm.ret($bb, $r)
+  $r = call value @pllvm.add($ip, $pa, $pb)
+  call void @pllvm.ret($ip, $r)
   ret void
 }
 

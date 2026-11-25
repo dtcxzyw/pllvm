@@ -210,10 +210,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.add($bb, $a, $b, "sum")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.add($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 @gen_add!(type i32, symbol @add_i32)

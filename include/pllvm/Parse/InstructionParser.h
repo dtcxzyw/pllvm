@@ -28,6 +28,8 @@ struct InstructionEmission {
   semir::Opcode Kind = semir::Opcode::Unreachable;
   semir::TypeId Type;
   semir::BlockId Block;
+  /// Index at which to insert the instruction. `SIZE_MAX` appends.
+  size_t InsertIndex = static_cast<size_t>(-1);
   NodeId ParseNode;
   TokenIndex Location;
   TokenIndex OpcodeToken;

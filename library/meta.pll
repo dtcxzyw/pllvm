@@ -18,10 +18,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.add($bb, $a, $b, "sum")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.add($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -74,10 +75,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.sub($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.sub($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -87,10 +89,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.mul($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.mul($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -100,10 +103,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.udiv($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.udiv($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -113,10 +117,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.sdiv($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.sdiv($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -126,10 +131,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.urem($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.urem($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -139,10 +145,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.srem($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.srem($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -152,10 +159,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.shl($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.shl($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -165,10 +173,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.lshr($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.lshr($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -178,10 +187,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.ashr($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.ashr($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -191,10 +201,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.and($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.and($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -204,10 +215,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.or($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.or($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -217,10 +229,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.xor($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.xor($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -311,10 +324,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.fadd($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.fadd($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -324,10 +338,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.fsub($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.fsub($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -337,10 +352,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.fmul($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.fmul($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -350,10 +366,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.fdiv($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.fdiv($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -363,9 +380,10 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.frem($bb, $a, $b, "result")
-  call void @pllvm.ret($bb, $sum)
+  $sum = call value @pllvm.frem($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }

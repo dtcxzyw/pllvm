@@ -7,10 +7,11 @@ entry:
   $ft = call type @pllvm.function_type($ty, [$ty, $ty], i1 0)
   $f = call function @pllvm.function($m, $name, $ft)
   $bb = call block @pllvm.block($f, "entry")
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sub = call value @pllvm.sub($bb, $a, $b, "sub")
-  call void @pllvm.ret($bb, $sub)
+  $sub = call value @pllvm.sub($ip, $a, $b)
+  call void @pllvm.ret($ip, $sub)
   ret void
 }
 
@@ -22,6 +23,6 @@ entry:
   ret i32 %r
 }
 
-; CHECK-DAG: 17     10
-; CHECK-DAG: 21      3
+; CHECK-DAG: 18     10
 ; CHECK-DAG: 22      3
+; CHECK-DAG: 23      3

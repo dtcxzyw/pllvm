@@ -16,14 +16,15 @@
 proc_macro define void @gen_chain(value $start, value $step, i64 $count,
                                   symbol $prefix) {
 entry:
-  $bb = call block @pllvm.current_block()
+  $ip = call ptr @pllvm.current_insertion_point()
   br label %loop
 loop:
   %i = phi i64 [ 0, %entry ], [ %next, %loop ]
   %acc = phi i64 [ $start, %entry ], [ %sum, %loop ]
   %index = call str @pllvm.int_to_str(%i)
   %name = call str @pllvm.str_concat($prefix, %index)
-  %sum = call value @pllvm.add($bb, $acc, $step, %name)
+  %sum = call value @pllvm.add($ip, $acc, $step)
+  call void @pllvm.set_name(%sum, %name)
   %next = add i64 %i, 1
   %done = icmp eq i64 %next, $count
   br i1 %done, label %exit, label %loop

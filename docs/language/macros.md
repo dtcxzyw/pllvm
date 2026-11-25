@@ -68,8 +68,9 @@ entry:
   $bb = call block @pllvm.block($f, "entry")
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  $sum = call value @pllvm.add($bb, $a, $b, "sum")
-  call void @pllvm.ret($bb, $sum)
+  $ip = call ptr @pllvm.insertion_point_at_end($bb)
+  $sum = call value @pllvm.add($ip, $a, $b)
+  call void @pllvm.ret($ip, $sum)
   ret void
 }
 
@@ -85,9 +86,10 @@ caller's SSA values, and a `symbol` parameter can name a generated result:
 ```llvm
 proc_macro define void @gen_sum3(value $a, value $b, value $c, symbol $out) {
 entry:
-  $bb = call block @pllvm.current_block()
-  $ab = call value @pllvm.add($bb, $a, $b)
-  $sum = call value @pllvm.add($bb, $ab, $c, $out)
+  $ip = call ptr @pllvm.current_insertion_point()
+  $ab = call value @pllvm.add($ip, $a, $b)
+  $sum = call value @pllvm.add($ip, $ab, $c)
+  call void @pllvm.set_name($sum, $out)
   ret void
 }
 
@@ -105,6 +107,17 @@ capture the caller's SSA handles at the call site; `symbol` arguments are
 plain names. The generated result becomes available to later instructions in
 the same block.
 
+Instruction constructors take an insertion point rather than a block:
+
+- `@pllvm.current_insertion_point()` is the invocation position;
+- `@pllvm.insertion_point_at_end($bb)` appends to a block, for a block the
+  macro creates itself;
+- `@pllvm.insertion_point_before($value)` inserts before an existing
+  instruction.
+
+Name a generated result with `@pllvm.set_name($value, $name)` instead of
+passing a name to every constructor.
+
 A proc macro can also loop and name each generated instruction. The loop
 counter and the accumulator are compile-time values, and the loop incoming
 edges may reference instructions defined later in the body:
@@ -113,14 +126,15 @@ edges may reference instructions defined later in the body:
 proc_macro define void @gen_chain(value $start, value $step, i64 $count,
                                   symbol $prefix) {
 entry:
-  $bb = call block @pllvm.current_block()
+  $ip = call ptr @pllvm.current_insertion_point()
   br label %loop
 loop:
   %i = phi i64 [ 0, %entry ], [ %next, %loop ]
   %acc = phi i64 [ $start, %entry ], [ %sum, %loop ]
   %index = call str @pllvm.int_to_str(%i)
   %name = call str @pllvm.str_concat($prefix, %index)
-  %sum = call value @pllvm.add($bb, $acc, $step, %name)
+  %sum = call value @pllvm.add($ip, $acc, $step)
+  call void @pllvm.set_name(%sum, %name)
   %next = add i64 %i, 1
   %done = icmp eq i64 %next, $count
   br i1 %done, label %exit, label %loop

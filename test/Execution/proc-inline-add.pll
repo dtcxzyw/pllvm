@@ -13,9 +13,10 @@
 
 proc_macro define void @gen_sum3(value $a, value $b, value $c, symbol $out) {
 entry:
-  $bb = call block @pllvm.current_block()
-  $ab = call value @pllvm.add($bb, $a, $b)
-  $sum = call value @pllvm.add($bb, $ab, $c, $out)
+  $ip = call ptr @pllvm.current_insertion_point()
+  $ab = call value @pllvm.add($ip, $a, $b)
+  $sum = call value @pllvm.add($ip, $ab, $c)
+  call void @pllvm.set_name($sum, $out)
   ret void
 }
 

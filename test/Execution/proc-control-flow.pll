@@ -15,19 +15,22 @@ entry:
   $entry = call block @pllvm.block($f, "entry")
   $yes = call block @pllvm.block($f, "yes")
   $no = call block @pllvm.block($f, "no")
+  $ip_entry = call ptr @pllvm.insertion_point_at_end($entry)
+  $ip_yes = call ptr @pllvm.insertion_point_at_end($yes)
+  $ip_no = call ptr @pllvm.insertion_point_at_end($no)
   $x = call value @pllvm.param($entry, i32, "x")
   %seven = add i64 3, 4
-  $cmp = call value @pllvm.icmp($entry, i64 0, $x, i32 7, "is")
-  call void @pllvm.cond_br($entry, $cmp, $yes, $no)
-  call void @pllvm.ret($yes, $x)
-  call void @pllvm.ret($no, i32 0)
+  $cmp = call value @pllvm.icmp($ip_entry, i64 0, $x, i32 7)
+  call void @pllvm.cond_br($ip_entry, $cmp, $yes, $no)
+  call void @pllvm.ret($ip_yes, $x)
+  call void @pllvm.ret($ip_no, i32 0)
   ret void
 }
 
 proc_macro define void @ret_on_body(value $value) {
 entry:
-  $bb = call block @pllvm.current_block()
-  call void @pllvm.ret($bb, $value)
+  $ip = call ptr @pllvm.current_insertion_point()
+  call void @pllvm.ret($ip, $value)
   ret void
 }
 

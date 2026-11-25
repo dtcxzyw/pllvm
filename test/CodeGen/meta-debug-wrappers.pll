@@ -12,12 +12,13 @@ entry:
   $sp = call debug @pllvm.meta.di_subprogram($file, "debugged", "debugged", $file, i32 7, $st, i32 7, i32 0, i32 8)
   call void @pllvm.meta.attach_subprogram($f, $sp)
   $bb = call block @pllvm.meta.block($f, "entry")
+  $ip = call ptr @pllvm.meta.insertion_point_at_end($bb)
   $one = call value @pllvm.meta.constant_int(i32, i64 1)
   $x = call value @pllvm.meta.param($bb, i32, "x")
-  $sum = call value @pllvm.meta.add($bb, $x, $one, "sum")
+  $sum = call value @pllvm.meta.add($ip, $x, $one)
   $loc = call debug @pllvm.meta.di_location(i32 8, i32 2, $sp, i32 0)
   call void @pllvm.meta.attach_debug_location($sum, $loc)
-  call void @pllvm.meta.ret($bb, $sum)
+  call void @pllvm.meta.ret($ip, $sum)
   ret void
 }
 

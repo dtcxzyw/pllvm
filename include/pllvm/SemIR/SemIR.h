@@ -783,6 +783,10 @@ public:
   void addInstruction(BlockId Block, InstId Inst) {
     Blocks[Block.getRawEncoding()].Insts.push_back(Inst);
   }
+  void insertInstruction(BlockId Block, size_t Index, InstId Inst) {
+    auto &Insts = Blocks[Block.getRawEncoding()].Insts;
+    Insts.insert(Insts.begin() + Index, Inst);
+  }
   size_t size() const { return Blocks.size(); }
 
 private:

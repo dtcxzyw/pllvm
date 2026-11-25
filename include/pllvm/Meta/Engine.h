@@ -32,6 +32,7 @@ enum class ValueKind : uint8_t {
   Symbol,
   Type,
   Code,
+  InsertionPoint,
   Module,
   Function,
   Global,
@@ -137,6 +138,7 @@ struct Value {
     case ValueKind::Attribute:
     case ValueKind::Metadata:
     case ValueKind::DebugMetadata:
+    case ValueKind::InsertionPoint:
       return true;
     default:
       return false;
