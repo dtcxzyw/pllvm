@@ -1901,9 +1901,16 @@ static int runPgoCommand(const Options &Opts) {
     llvm::errs() << "pllvm: llvm-profdata not found\n";
     return 1;
   }
+  llvm::StringRef Command;
+  if (Opts.Pgo == "merge")
+    Command = "merge";
+  else if (Opts.Pgo == "show")
+    Command = "show";
+  else
+    llvm_unreachable("pgo command validated by the option parser");
   llvm::SmallVector<llvm::StringRef, 8> Arguments;
   Arguments.push_back("llvm-profdata");
-  Arguments.push_back(Opts.Pgo == "merge" ? "merge" : "show");
+  Arguments.push_back(Command);
   if (!Opts.Output.empty() && Opts.Pgo == "merge") {
     Arguments.push_back("-o");
     Arguments.push_back(Opts.Output);

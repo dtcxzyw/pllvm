@@ -278,6 +278,12 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(),
         "--pgo-use and --pgo-sample are mutually exclusive");
+  if (!Options.Pgo.empty() && Options.Pgo != "merge" && Options.Pgo != "show") {
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "invalid pgo command '%s'; expected merge or show",
+        Options.Pgo.c_str());
+  }
   if (!Options.OptLevel.empty() && Options.OptLevel != "0" &&
       Options.OptLevel != "1" && Options.OptLevel != "2" &&
       Options.OptLevel != "3" && Options.OptLevel != "s" &&
