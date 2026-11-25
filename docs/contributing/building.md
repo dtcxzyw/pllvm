@@ -2,13 +2,37 @@
 
 ## Environment
 
-`./setup.sh` provisions the development environment. It is idempotent and
-installs the base system packages, LLVM/clang/MLIR nightly from apt.llvm.org,
-uv, the locked Python tooling, and the pre-commit hook.
+`./setup.sh` provisions the development environment on Linux and macOS.
+`./setup.ps1` does the same on Windows and assumes that MSVC is already
+installed. Both scripts are idempotent and install the pinned LLVM/clang, uv,
+the locked Python tooling, and the pre-commit hook. They also build or install
+GoogleTest for the C++ unit tests.
 
 The compiler targets the pinned LLVM nightly development branch, currently 24.
-The setup script also works around incomplete MLIR APT packages by creating
-placeholder files for tool paths referenced by LLVM's CMake target files.
+On Linux the setup script installs it from apt.llvm.org and works around
+incomplete MLIR APT packages by creating placeholder files for tool paths
+referenced by LLVM's CMake target files.
+
+On macOS, `setup.sh` uses a matching Homebrew `llvm` formula when one exists.
+Because Homebrew only packages LLVM releases, a nightly toolchain can be
+supplied instead:
+
+```sh
+LLVM_ARCHIVE_URL=https://example.invalid/llvm-nightly.tar.xz \
+LLVM_ARCHIVE_SHA256=<sha256> \
+./setup.sh
+```
+
+On Windows, `setup.ps1` looks for `llvm-config.exe` on `PATH`, in
+`PLLVM_LLVM_PREFIX`, and in `%ProgramFiles%\LLVM`. It can install LLVM with
+winget, or install a specific nightly build:
+
+```powershell
+.\setup.ps1 -LLVMInstallerUrl https://example.invalid/LLVM-24-nightly-win64.msi
+```
+
+The build does not require MLIR APIs. MLIR is only needed when the linked Clang
+was built with ClangIR, and Clang's own CMake package loads it in that case.
 
 Python tooling is managed by uv through `pyproject.toml` and `uv.lock`. Run
 Python commands with `uv run`; do not create ad hoc environments.
@@ -37,16 +61,19 @@ registered with CMake; the lit suite is separate.
 ## Manual configuration
 
 The top-level `CMakeLists.txt` locates LLVM with `llvm-config`, derives
-`LLVM_DIR`, `Clang_DIR`, and `MLIR_DIR`, and takes the C++ standard from
-`llvm-config --cxxflags`. To use a different installation, point CMake at its
-config directories:
+`LLVM_DIR` and `Clang_DIR`, and takes the C++ standard from
+`llvm-config --cxxflags`. It probes `PLLVM_LLVM_PREFIX`, Homebrew on macOS, and
+`%ProgramFiles%\LLVM` on Windows before falling back to `PATH`. To use a
+different installation, point CMake at it:
 
 ```sh
 cmake -S . -B build/custom -G Ninja \
-  -DLLVM_DIR=/path/to/llvm/lib/cmake/llvm \
-  -DClang_DIR=/path/to/clang/lib/cmake/clang \
-  -DMLIR_DIR=/path/to/mlir/lib/cmake/mlir
+  -DPLLVM_LLVM_PREFIX=/path/to/llvm
 ```
+
+Passing `LLVM_DIR`, `Clang_DIR`, and `MLIR_DIR` explicitly also works. The
+compiler invokes the clang driver installed next to the linked LLVM for code
+generation and linking; set `PLLVM_CLANG` to override it.
 
 `libzstd-dev` is required because `LLVMSupport` links zstd. CURL and LibEdit are
 optional LLVM features; the build does not require their development packages.
@@ -57,7 +84,12 @@ optional LLVM features; the build does not require their development packages.
 - `PLLVM_ENABLE_ASAN` and `PLLVM_ENABLE_UBSAN` enable sanitizers.
 - `CMAKE_BUILD_TYPE` selects the optimization level.
 
-The dev preset enables warnings as errors. CI builds dev, ASan, and UBSan.
+The dev preset enables warnings as errors. CI builds dev, ASan, and UBSan on
+Linux, and builds dev plus the portable lit suites on macOS and Windows. The
+`Driver` and `Execution` suites encode x86-64 Linux objects and host execution
+with POSIX shell tooling, so they are excluded outside Linux until they grow
+per-platform expectations. ASan and UBSan are not part of the Windows CI
+matrix.
 
 ## Outputs
 

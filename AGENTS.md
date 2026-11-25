@@ -59,12 +59,15 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 
 ### Environment and toolchain
 
-- Run `./setup.sh` to provision the development environment. It is idempotent
-  and installs the base system packages, LLVM/clang/MLIR nightly, uv, the
-  locked Python tooling, and the pre-commit hook.
+- Run `./setup.sh` on Linux or macOS, or `./setup.ps1` on Windows, to provision
+  the development environment. Both scripts are idempotent and install the
+  pinned LLVM/clang, uv, the locked Python tooling, GoogleTest, and the
+  pre-commit hook. Windows assumes the Visual Studio C++ workload is installed.
 - The compiler targets the pinned LLVM nightly development branch (currently
-  24). The setup script installs versioned nightly packages from apt.llvm.org
-  and verifies the snapshot marker.
+  24). The Linux setup installs versioned nightly packages from apt.llvm.org
+  and verifies the snapshot marker. The macOS and Windows setup scripts use a
+  matching local toolchain, a Homebrew formula, or an explicitly supplied
+  nightly archive.
 - The compiler is C++ and links LLVM and clang in-process. MLIR is required by
   the pinned clang build because ClangIR is enabled, but pllvm does not use
   MLIR APIs directly.
@@ -211,7 +214,9 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
   hygiene checks.
 - CI runs `uv sync --locked`, `uv run pre-commit run --all-files`, the full
   build/test suite, `clang-tidy`, ASan/UBSan, cross-target builds for aarch64
-  and riscv64, aarch64 execution under QEMU, and scheduled fuzzing.
+  and riscv64, aarch64 execution under QEMU, and scheduled fuzzing. Separate
+  macOS and Windows jobs build the compiler and run the portable lit suites
+  when a matching LLVM toolchain is available on the runner.
 - Track LLVM main in a nightly CI job; the pinned commit remains the merge
   gate.
 

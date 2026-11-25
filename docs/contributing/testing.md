@@ -81,6 +81,10 @@ The primary execution platform is x86_64 Linux. Cross-compilation tests target
 aarch64 and riscv64 through clang; aarch64 binaries also run under QEMU. Layout
 and ABI tests compare against clang for each target.
 
+macOS and Windows run the parser, Sema, Meta, CodeGen, and Support suites. The
+`Driver` and `Execution` suites are gated to Linux because their golden objects
+and host-execution commands assume an x86-64 Linux environment.
+
 Source features are gated by the dialect version, which equals the LLVM major
 version. The merge gate runs against the pinned LLVM nightly revision;
 release-line CI runs against the pinned LLVM release branch. Textual IR is

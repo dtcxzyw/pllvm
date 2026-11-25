@@ -2,12 +2,21 @@
 
 ## Build the compiler
 
-The primary development platform is Linux x86_64. The setup script is
-idempotent and installs the system packages, LLVM/clang/MLIR nightly, uv, the
-Python tooling, and the pre-commit hook.
+The setup script is idempotent and installs the system packages,
+LLVM/clang, uv, the Python tooling, and the pre-commit hook. It supports Linux
+and macOS; Windows uses `setup.ps1` and expects MSVC to be installed.
 
 ```sh
+# Linux or macOS
 ./setup.sh
+
+# Windows (PowerShell, with the Visual Studio C++ workload installed)
+.\setup.ps1
+```
+
+Then configure and build from the repository root:
+
+```sh
 cmake --preset dev
 cmake --build --preset dev
 ./build/dev/bin/pllvm --version

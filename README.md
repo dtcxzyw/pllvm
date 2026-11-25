@@ -13,12 +13,18 @@ language.
 ## Development setup
 
 ```sh
+# Linux or macOS
 ./setup.sh
+
+# Windows (PowerShell, with MSVC installed)
+.\setup.ps1
 ```
 
-The script is idempotent. It installs the system packages, the pinned
-LLVM/clang/MLIR nightly, uv, the Python tooling environment, and the
-pre-commit hook.
+The scripts are idempotent. They install the pinned LLVM/clang, uv, the Python
+tooling environment, GoogleTest, and the pre-commit hook. Windows support
+assumes the Visual Studio C++ workload; see the
+[build guide](docs/contributing/building.md) for supplying a matching nightly
+toolchain.
 
 ## Build and test
 
