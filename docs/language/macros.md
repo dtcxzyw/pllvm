@@ -118,6 +118,31 @@ Instruction constructors take an insertion point rather than a block:
 Name a generated result with `@pllvm.set_name($value, $name)` instead of
 passing a name to every constructor.
 
+### New blocks in the caller
+
+`@pllvm.current_function()` returns the function containing the invocation,
+and `@pllvm.split_block($ip)` moves the invocation's remaining instructions in
+the current block into a new block and returns it. A macro can then create
+additional blocks and wire the control flow:
+
+```llvm
+proc_macro define void @gen_if(value $cond) {
+entry:
+  $ip = call ptr @pllvm.current_insertion_point()
+  $cont = call block @pllvm.split_block($ip)
+  $f = call function @pllvm.current_function()
+  $then = call block @pllvm.block($f, "macro.then")
+  $then_ip = call ptr @pllvm.insertion_point_at_end($then)
+  call void @pllvm.cond_br($ip, $cond, $then, $cont)
+  call void @pllvm.br($then_ip, $cont)
+  ret void
+}
+```
+
+After the split, the original block ends at the invocation point and `$cont`
+holds the instructions that followed it. The macro branches to its own block
+and back to `$cont`.
+
 A proc macro can also loop and name each generated instruction. The loop
 counter and the accumulator are compile-time values, and the loop incoming
 edges may reference instructions defined later in the body:

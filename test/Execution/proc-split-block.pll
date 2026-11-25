@@ -1,0 +1,45 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+; The macro splits the caller's block, creates a branch target, and rejoins
+; the continuation block.
+; CHECK: define i32 @f(i32 %[[X:[a-z0-9]+]])
+; CHECK: br i1 %{{[0-9]+}}, label %macro.then, label %[[CONT:macro\.[a-z0-9.]+]]
+; CHECK: [[CONT]]:
+; CHECK: %{{[0-9]+}} = add i32 %[[X]], 1
+; CHECK: ret i32
+; CHECK: macro.then:
+; CHECK: br label %[[CONT]]
+
+proc_macro define void @gen_if(value $cond) {
+entry:
+  $ip = call ptr @pllvm.current_insertion_point()
+  $cont = call block @pllvm.split_block($ip)
+  $f = call function @pllvm.current_function()
+  $then = call block @pllvm.block($f, "macro.then")
+  $then_ip = call ptr @pllvm.insertion_point_at_end($then)
+  call void @pllvm.cond_br($ip, $cond, $then, $cont)
+  call void @pllvm.br($then_ip, $cont)
+  ret void
+}
+
+define i32 @f(i32 %x) {
+entry:
+  %c = icmp ne i32 %x, 0
+  @gen_if!(value %c)
+  %r = add i32 %x, 1
+  ret i32 %r
+}
+
+define i32 @main() {
+entry:
+  %a = call i32 @f(i32 0)
+  %b = call i32 @f(i32 5)
+  %ok0 = icmp eq i32 %a, 1
+  %ok1 = icmp eq i32 %b, 6
+  %both = and i1 %ok0, %ok1
+  %ret = select i1 %both, i32 0, i32 1
+  ret i32 %ret
+}

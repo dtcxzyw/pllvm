@@ -1176,19 +1176,7 @@ struct Sema::Impl : codegen::CImportHooks,
     size_t Index = 0;
   };
   llvm::SmallVector<InsertionPoint, 8> InsertionPoints;
-  struct PendingProcMacro {
-    std::string Name;
-    semir::BlockId Block;
-    TokenIndex Location;
-    size_t InsertIndex = 0;
-    llvm::SmallVector<meta::Value, 4> Arguments;
-  };
-  struct PendingBlockCheck {
-    semir::BlockId Block;
-    NodeId Node;
-  };
-  llvm::SmallVector<PendingProcMacro, 0> PendingProcMacros;
-  llvm::SmallVector<PendingBlockCheck, 0> PendingBlockChecks;
+  semir::BlockId ActiveSplitContinuation;
   bool RanProcMacro = false;
   TokenIndex LastProcMacroLocation;
 
@@ -2155,31 +2143,6 @@ void Sema::Impl::run() {
     NamedBlocks.swap(SavedBlocks);
   }
 
-  llvm::DenseMap<uint32_t, size_t> GeneratedBefore;
-  for (const PendingProcMacro &Pending : PendingProcMacros) {
-    semir::Block &Block = Module.Blocks.get(Pending.Block);
-    size_t Before = Block.Insts.size();
-    size_t &Generated = GeneratedBefore[Pending.Block.getRawEncoding()];
-    size_t Effective = Pending.InsertIndex + Generated;
-    executeProcMacroWithArguments(Pending.Name, Pending.Arguments,
-                                  Pending.Block, Effective, Pending.Location);
-    Generated += Block.Insts.size() - Before;
-  }
-  for (const PendingBlockCheck &Check : PendingBlockChecks) {
-    const semir::Block &Block = Module.Blocks.get(Check.Block);
-    bool HasTerminator = false;
-    for (size_t I = 0; I != Block.Insts.size(); ++I) {
-      if (!semir::isTerminator(Module.Insts.get(Block.Insts[I]).Kind))
-        continue;
-      HasTerminator = true;
-      if (I + 1 != Block.Insts.size())
-        error(DiagnosticID::err_terminator_not_last, Check.Node);
-      break;
-    }
-    if (!HasTerminator)
-      error(DiagnosticID::err_expected_terminator, Check.Node,
-            {Module.Names.get(Block.Name).str()});
-  }
   reportUnresolvedDeferredLocals();
   createCExportWrappers();
   resolveDeferredFunctions();
@@ -8178,6 +8141,16 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     Result.ID = ActiveProcBlock.getRawEncoding();
     return Result;
   }
+  if (Callee == "@pllvm.current_function") {
+    if (!ActiveProcBlock.isValid()) {
+      error(DiagnosticID::err_builder, Location,
+            {"current_function is only available inside a function body"});
+      return Result;
+    }
+    Result.ValueKind = ProcValue::Kind::Function;
+    Result.ID = Module.Blocks.get(ActiveProcBlock).Parent.getRawEncoding();
+    return Result;
+  }
   if (Callee == "@pllvm.function_type") {
     if (!Require(2)) {
       error(DiagnosticID::err_builder, Location,
@@ -9203,6 +9176,30 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     }
     error(DiagnosticID::err_builder, Location,
           {"insertion_point_before requires an instruction in a block"});
+    return Result;
+  }
+  if (Callee == "@pllvm.split_block") {
+    if (!Require(1) || Args[0].ValueKind != ProcValue::Kind::InsertionPoint) {
+      error(DiagnosticID::err_builder, Location,
+            {"split_block expects an insertion point"});
+      return Result;
+    }
+    InsertionPoint &Point = InsertionPoints[static_cast<size_t>(Args[0].ID)];
+    semir::FunctionId Parent = Module.Blocks.get(Point.Block).Parent;
+    std::string Name = "macro.split." + std::to_string(Module.Blocks.size());
+    semir::BlockId Continuation =
+        Module.Blocks.add(Module.Names.add(Name), Parent);
+    Module.Functions[Parent.getRawEncoding()].Blocks.push_back(Continuation);
+    size_t Index =
+        std::min(Point.Index, Module.Blocks.get(Point.Block).Insts.size());
+    auto &Original = Module.Blocks.get(Point.Block);
+    auto &Moved = Module.Blocks.get(Continuation);
+    Moved.Insts.append(Original.Insts.begin() + Index, Original.Insts.end());
+    Original.Insts.resize(Index);
+    if (static_cast<uint32_t>(Args[0].ID) == ActiveProcInsertionPoint)
+      ActiveSplitContinuation = Continuation;
+    Result.ValueKind = ProcValue::Kind::Block;
+    Result.ID = Continuation.getRawEncoding();
     return Result;
   }
   if (Callee == "@pllvm.set_name") {
@@ -10540,6 +10537,7 @@ void Sema::Impl::executeProcMacroWithArguments(
 
   RanProcMacro = true;
   LastProcMacroLocation = Location;
+  ActiveSplitContinuation = semir::BlockId();
   semir::BlockId SavedBlock = ActiveProcBlock;
   uint32_t SavedInsertionPoint = ActiveProcInsertionPoint;
   TokenIndex SavedInvocation = ActiveProcInvocation;
@@ -13375,8 +13373,8 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
     if (BlockIt == NamedBlocks.end())
       continue;
     semir::BlockId Block = BlockIt->second;
+    llvm::SmallVector<semir::BlockId, 2> CheckBlocks{Block};
     bool SawTerminator = false;
-    bool HasPendingProcMacro = false;
     for (NodeId Instruction : this->syntax().Tree.children(Child)) {
       if (!isInstructionEnabled(Instruction))
         continue;
@@ -13402,28 +13400,36 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
             this->syntax().Tokens, InstructionStart,
             this->syntax().Tree.getEndTokenIndex(Instruction));
         std::string MacroName = stripSigil(Invocation.spelling());
-        PendingProcMacro Pending;
-        Pending.Name = std::move(MacroName);
-        Pending.Block = Block;
-        Pending.Location = InstructionStart;
-        Pending.InsertIndex = Module.Blocks.get(Block).Insts.size();
         Invocation.advance(2);
-        if (!parseProcMacroArguments(Pending.Name, Invocation, InstructionStart,
-                                     Pending.Arguments))
+        llvm::SmallVector<meta::Value, 4> Arguments;
+        if (!parseProcMacroArguments(MacroName, Invocation, InstructionStart,
+                                     Arguments))
           continue;
-        PendingProcMacros.push_back(std::move(Pending));
-        HasPendingProcMacro = true;
+        size_t InsertIndex = Module.Blocks.get(Block).Insts.size();
+        executeProcMacroWithArguments(MacroName, Arguments, Block, InsertIndex,
+                                      InstructionStart);
+        if (ActiveSplitContinuation.isValid()) {
+          Block = ActiveSplitContinuation;
+          ActiveSplitContinuation = semir::BlockId();
+          CheckBlocks.push_back(Block);
+        }
+        const semir::Block &Current = Module.Blocks.get(Block);
+        if (!Current.Insts.empty() &&
+            semir::isTerminator(Module.Insts.get(Current.Insts.back()).Kind))
+          SawTerminator = true;
         continue;
       }
       parseInstruction(Instruction, Info, Block);
       if (isTerminatorNode(Instruction))
         SawTerminator = true;
     }
-    if (!SawTerminator && !HasPendingProcMacro) {
+    for (semir::BlockId Check : CheckBlocks) {
+      const semir::Block &Record = Module.Blocks.get(Check);
+      if (!Record.Insts.empty() &&
+          semir::isTerminator(Module.Insts.get(Record.Insts.back()).Kind))
+        continue;
       error(DiagnosticID::err_expected_terminator, Child,
             {Label.empty() ? "entry" : Label});
-    } else if (HasPendingProcMacro) {
-      PendingBlockChecks.push_back({Block, Child});
     }
   }
 }
