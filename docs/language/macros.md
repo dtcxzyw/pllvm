@@ -278,7 +278,8 @@ the compiler verifies every generated module before code generation.
 ## Compile-time helpers
 
 Meta code, `static_assert`, and constant initializers use the
-compiler-provided `@pllvm.meta.*` intrinsics. They add no runtime symbols.
+compiler-provided builder and reflection intrinsics (`@pllvm.*` and
+`@pllvm.meta.*`). They add no runtime symbols.
 Assertions and constants can use the size, alignment, and type-kind helpers:
 
 ```llvm
