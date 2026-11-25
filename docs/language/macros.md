@@ -119,8 +119,11 @@ function that returns `code` and splice the result.
 constants, static assertions, or configuration predicates must be pure: they may
 use constants, LLVM scalar and aggregate operations, and calls to other pure
 meta functions. They may not call builder intrinsics, inspect the module,
-perform I/O, or mutate compiler state. Ordinary SSA computations inside a meta
-function use `%`; meta values use `$`.
+perform I/O, or mutate compiler state; the type constructors described in
+[Computed types](types.md#computed-types) are the exception, since they only
+intern a type. Ordinary SSA computations inside a meta function use `%`; meta
+values use `$`. A meta function declared with `meta define type` returns a
+compile-time type value.
 
 ```llvm
 meta define i64 @page_size() {

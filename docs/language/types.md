@@ -112,6 +112,43 @@ Addressable constants remain LLVM globals:
 @answer = constant i32 42
 ```
 
+## Computed types
+
+A named type can name the result of a meta call. The call runs while the alias
+is resolved, so the alias has the resulting type's kind and layout:
+
+```llvm
+meta define type @word_type() {
+entry:
+  %bits = call i64 @pllvm.target_pointer_width()
+  %ty = call type @pllvm.integer_type(%bits)
+  ret type %ty
+}
+
+%word = type @word_type()
+@counter = global %word zeroinitializer
+```
+
+A `meta define type` function returns a compile-time type value. Type values
+can be passed as `type T` arguments and collected in lists such as
+`[i32, double]`. The constructors are:
+
+| Constructor | Result |
+|---|---|
+| `@pllvm.integer_type(bits)` | integer type |
+| `@pllvm.float_type(kind)` | floating-point type; `kind` follows `FloatKind` order |
+| `@pllvm.pointer_type([address_space])` | pointer type |
+| `@pllvm.array_type(element, count)` | array type |
+| `@pllvm.vector_type(element, count[, scalable])` | vector type |
+| `@pllvm.struct_type(fields, packed)` | literal struct type |
+| `@pllvm.function_type(result, params, vararg)` | function type |
+
+Constructors may be called directly in a type alias, as in
+`%pair = type @pllvm.struct_type([i32, double], i64 0)`, or reused from a type
+meta function. They are available in pure meta functions because they only
+intern a type and emit no code.
+
+
 ## Static assertions
 
 `static_assert` is a compile-time check that emits no runtime code:

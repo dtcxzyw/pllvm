@@ -1,0 +1,9 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: meta type mismatch: expected a type
+
+meta define i64 @bits() {
+entry:
+  ret i64 64
+}
+
+%word = type @bits()

@@ -27,6 +27,12 @@ public:
   virtual semir::TypeId lookupTypeBinding(llvm::StringRef Name) = 0;
   /// Evaluates a meta integer used as an array or vector bound.
   virtual bool lookupMetaInteger(llvm::StringRef Name, uint64_t &Value) = 0;
+  /// Evaluates a meta call used as a type. `Open` and `Close` delimit the
+  /// argument list. Returns an invalid id after reporting a diagnostic.
+  virtual semir::TypeId evaluateMetaTypeCall(llvm::StringRef Name,
+                                             TokenIndex NameLocation,
+                                             TokenIndex Open,
+                                             TokenIndex Close) = 0;
   virtual void reportTypeError(DiagnosticID Id, TokenIndex Location,
                                llvm::ArrayRef<std::string> Args) = 0;
 };

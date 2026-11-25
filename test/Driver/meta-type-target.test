@@ -1,0 +1,37 @@
+; RUN: %pllvm --target i686-pc-linux-gnu --emit-llvm-text %s -o %t.32.ll
+; RUN: %FileCheck %s --check-prefix=32 --input-file=%t.32.ll
+; RUN: %pllvm --target x86_64-pc-linux-gnu --emit-llvm-text %s -o %t.64.ll
+; RUN: %FileCheck %s --check-prefix=64 --input-file=%t.64.ll
+; RUN: %pllvm --target x86_64-pc-windows-msvc --emit-llvm-text %s -o %t.win.ll
+; RUN: %FileCheck %s --check-prefix=WIN --input-file=%t.win.ll
+
+; Type meta functions see the target configuration.
+; 32: @word = global i32 0
+; 32: @c_long = global i32 0
+; 64: @word = global i64 0
+; 64: @c_long = global i64 0
+; WIN: @word = global i64 0
+; WIN: @c_long = global i32 0
+
+meta define type @word_type() {
+entry:
+  %bits = call i64 @pllvm.target_pointer_width()
+  %ty = call type @pllvm.integer_type(%bits)
+  ret type %ty
+}
+
+meta define type @c_long_type() {
+entry:
+  %os = call str @pllvm.target_os()
+  %win = call i1 @pllvm.str_eq(%os, "windows")
+  %width = call i64 @pllvm.target_pointer_width()
+  %bits = select i1 %win, i64 32, i64 %width
+  %ty = call type @pllvm.integer_type(%bits)
+  ret type %ty
+}
+
+%word = type @word_type()
+%c_long = type @c_long_type()
+
+@word = global %word zeroinitializer
+@c_long = global %c_long zeroinitializer

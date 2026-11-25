@@ -1367,6 +1367,9 @@ struct Sema::Impl : codegen::CImportHooks,
                                 TokenIndex Location) override;
   semir::TypeId lookupTypeBinding(llvm::StringRef Name) override;
   bool lookupMetaInteger(llvm::StringRef Name, uint64_t &Value) override;
+  semir::TypeId evaluateMetaTypeCall(llvm::StringRef Name,
+                                     TokenIndex NameLocation, TokenIndex Open,
+                                     TokenIndex Close) override;
   void reportTypeError(DiagnosticID Id, TokenIndex Location,
                        llvm::ArrayRef<std::string> Args) override;
   semir::ConstantId parseConstant(semir::TypeId Type, TokenCursor &Cursor,
@@ -1452,9 +1455,11 @@ struct Sema::Impl : codegen::CImportHooks,
   void parseConst(NodeId Node);
   void parseStaticAssert(NodeId Node);
   void reportStaticAssertFailure(NodeId Node, llvm::StringRef Message);
-  bool parseMetaArgument(TokenCursor &Cursor, meta::Value &Value);
+  bool parseMetaArgument(TokenCursor &Cursor, meta::Value &Value,
+                         bool AllowBuilder = false);
   bool parseMetaArguments(TokenCursor &Cursor,
-                          llvm::SmallVectorImpl<meta::Value> &Arguments);
+                          llvm::SmallVectorImpl<meta::Value> &Arguments,
+                          bool AllowBuilder = false);
   unsigned getPointerWidth() const;
   uint64_t getTypeSize(semir::TypeId Type) const;
   uint64_t getTypeAlign(semir::TypeId Type) const;
@@ -5322,7 +5327,8 @@ void Sema::Impl::createCExportWrappers() {
   }
 }
 
-bool Sema::Impl::parseMetaArgument(TokenCursor &Cursor, meta::Value &Value) {
+bool Sema::Impl::parseMetaArgument(TokenCursor &Cursor, meta::Value &Value,
+                                   bool AllowBuilder) {
   if (Cursor.atEnd())
     return false;
   semir::TypeId DeclaredType;
@@ -5351,7 +5357,7 @@ bool Sema::Impl::parseMetaArgument(TokenCursor &Cursor, meta::Value &Value) {
     DeclaredName = Cursor.spelling();
     DeclaredType = parseType(Cursor);
     if (Cursor.at(TokenKind::Comma) || Cursor.at(TokenKind::RParen) ||
-        Cursor.atEnd()) {
+        Cursor.at(TokenKind::RBracket) || Cursor.atEnd()) {
       Value = meta::Value::handle(meta::ValueKind::Type,
                                   DeclaredType.getRawEncoding());
       return true;
@@ -5427,10 +5433,10 @@ bool Sema::Impl::parseMetaArgument(TokenCursor &Cursor, meta::Value &Value) {
     TokenIndex CallLocation = Cursor.getIndex();
     Cursor.advance();
     llvm::SmallVector<meta::Value, 4> Arguments;
-    if (!parseMetaArguments(Cursor, Arguments))
+    if (!parseMetaArguments(Cursor, Arguments, AllowBuilder))
       return false;
     auto Result =
-        evaluateMetaFunctionValue(FunctionName, Arguments, CallLocation);
+        callCompileTime(FunctionName, Arguments, CallLocation, AllowBuilder);
     if (!Result) {
       llvm::consumeError(Result.takeError());
       return false;
@@ -5438,16 +5444,37 @@ bool Sema::Impl::parseMetaArgument(TokenCursor &Cursor, meta::Value &Value) {
     Value = *Result;
     return true;
   }
+  if (Cursor.at(TokenKind::LBracket)) {
+    Cursor.advance();
+    llvm::SmallVector<meta::Value, 4> Elements;
+    while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBracket)) {
+      meta::Value Element;
+      if (!parseMetaArgument(Cursor, Element, AllowBuilder))
+        return false;
+      Elements.push_back(std::move(Element));
+      if (!Cursor.consume(TokenKind::Comma))
+        break;
+    }
+    if (!Cursor.consume(TokenKind::RBracket))
+      return false;
+    std::vector<meta::Value> List;
+    List.reserve(Elements.size());
+    for (meta::Value &Element : Elements)
+      List.push_back(std::move(Element));
+    Value = meta::Value::list(std::move(List));
+    return true;
+  }
   return false;
 }
 
 bool Sema::Impl::parseMetaArguments(
-    TokenCursor &Cursor, llvm::SmallVectorImpl<meta::Value> &Arguments) {
+    TokenCursor &Cursor, llvm::SmallVectorImpl<meta::Value> &Arguments,
+    bool AllowBuilder) {
   if (!Cursor.consume(TokenKind::LParen))
     return false;
   while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
     meta::Value Argument;
-    if (!parseMetaArgument(Cursor, Argument))
+    if (!parseMetaArgument(Cursor, Argument, AllowBuilder))
       return false;
     Arguments.push_back(std::move(Argument));
     if (!Cursor.consume(TokenKind::Comma))
@@ -7567,6 +7594,8 @@ Sema::Impl::evaluateMetaFunctionValue(llvm::StringRef Name,
       Function.ReturnKind = meta::ValueKind::Void;
     } else if (Spelling == "code") {
       Function.ReturnKind = meta::ValueKind::Code;
+    } else if (Spelling == "type") {
+      Function.ReturnKind = meta::ValueKind::Type;
     } else if (Spelling.starts_with("i") &&
                !Spelling.drop_front().getAsInteger(10, Bits)) {
       Function.ReturnKind = meta::ValueKind::Integer;
@@ -7691,8 +7720,17 @@ Sema::Impl::callCompileTime(llvm::StringRef Callee,
     return evaluateMetaFunctionValue(Name, Args, Location);
   bool MetaReflection =
       llvm::StringRef(Name).starts_with("pllvm.meta.") || Name == "pllvm.error";
+  // Type construction only interns a type in the module, so it is safe in a
+  // pure meta function.
+  bool TypeConstructor =
+      llvm::StringSwitch<bool>(Name)
+          .Cases({"pllvm.integer_type", "pllvm.float_type",
+                  "pllvm.pointer_type", "pllvm.array_type", "pllvm.vector_type",
+                  "pllvm.struct_type", "pllvm.function_type"},
+                 true)
+          .Default(false);
   if (llvm::StringRef(Name).starts_with("pllvm.")) {
-    if (!AllowBuilder && !MetaReflection)
+    if (!AllowBuilder && !MetaReflection && !TypeConstructor)
       return llvm::createStringError(
           llvm::inconvertibleErrorCode(),
           "builder intrinsic '@" + Name +
@@ -13306,6 +13344,31 @@ bool Sema::Impl::lookupMetaInteger(llvm::StringRef Name, uint64_t &Value) {
     return false;
   Value = Module.Constants.getInteger(*Constant).getZExtValue();
   return true;
+}
+
+semir::TypeId Sema::Impl::evaluateMetaTypeCall(llvm::StringRef Name,
+                                               TokenIndex NameLocation,
+                                               TokenIndex Open,
+                                               TokenIndex Close) {
+  TokenCursor Cursor(this->syntax().Tokens, Open, Close);
+  llvm::SmallVector<meta::Value, 4> Arguments;
+  if (!parseMetaArguments(Cursor, Arguments, true)) {
+    error(DiagnosticID::err_meta_diagnostic, NameLocation,
+          {"malformed meta type arguments"});
+    return {};
+  }
+  auto Result = callCompileTime(Name, Arguments, NameLocation, true);
+  if (!Result) {
+    error(DiagnosticID::err_meta_diagnostic, NameLocation,
+          {llvm::toString(Result.takeError())});
+    return {};
+  }
+  if (Result->Kind != meta::ValueKind::Type) {
+    error(DiagnosticID::err_meta_type, NameLocation,
+          {"a type", "a meta value of another kind"});
+    return {};
+  }
+  return semir::TypeId(static_cast<uint32_t>(Result->Handle));
 }
 
 void Sema::Impl::reportTypeError(DiagnosticID Id, TokenIndex Location,

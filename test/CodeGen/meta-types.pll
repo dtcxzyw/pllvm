@@ -1,0 +1,91 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Meta functions can compute and construct types, and a type alias can name
+; the result of a meta call.
+; CHECK: %pair = type { i32, double }
+; CHECK: %direct_pair = type { i32, double }
+; CHECK: @word = global i64 0
+; CHECK: @i24 = global i24 0
+; CHECK: @f32 = global float 0.000000e+00
+; CHECK: @v4f = global <4 x float> zeroinitializer
+; CHECK: @pair = global %pair zeroinitializer
+; CHECK: @arr = global [4 x i8] zeroinitializer
+; CHECK: @intptr = global ptr null
+; CHECK: @again = global i32 0
+; CHECK: @direct24 = global i24 0
+; CHECK: @direct_pair = global %direct_pair zeroinitializer
+
+meta define type @word_type() {
+entry:
+  %bits = call i64 @pllvm.target_pointer_width()
+  %ty = call type @pllvm.integer_type(%bits)
+  ret type %ty
+}
+
+meta define type @int_type(i64 %bits) {
+entry:
+  %ty = call type @pllvm.integer_type(%bits)
+  ret type %ty
+}
+
+meta define type @f32_type() {
+entry:
+  %ty = call type @pllvm.float_type(i64 2)
+  ret type %ty
+}
+
+meta define type @vec4f_type() {
+entry:
+  %elem = call type @pllvm.float_type(i64 2)
+  %ty = call type @pllvm.vector_type(%elem, i64 4, i1 0)
+  ret type %ty
+}
+
+meta define type @pair_type() {
+entry:
+  %i = call type @pllvm.integer_type(i64 32)
+  %f = call type @pllvm.float_type(i64 3)
+  %ty = call type @pllvm.struct_type([%i, %f], i64 0)
+  ret type %ty
+}
+
+meta define type @bytes8_type() {
+entry:
+  %i8 = call type @pllvm.integer_type(i64 8)
+  %ty = call type @pllvm.array_type(%i8, i64 4)
+  ret type %ty
+}
+
+meta define type @identity(type %T) {
+entry:
+  ret type %T
+}
+
+meta define type @intptr_type() {
+entry:
+  %ty = call type @pllvm.pointer_type()
+  ret type %ty
+}
+
+%word = type @word_type()
+%i24 = type @int_type(i64 24)
+%f32 = type @f32_type()
+%v4f = type @vec4f_type()
+%pair = type @pair_type()
+%arr = type @bytes8_type()
+%intptr = type @intptr_type()
+%again = type @identity(type i32)
+%direct24 = type @pllvm.integer_type(i64 24)
+%direct_pair = type @pllvm.struct_type([i32, double], i64 0)
+
+@word = global %word zeroinitializer
+@i24 = global %i24 zeroinitializer
+@f32 = global %f32 zeroinitializer
+@v4f = global %v4f zeroinitializer
+@pair = global %pair zeroinitializer
+@arr = global %arr zeroinitializer
+@intptr = global %intptr null
+@again = global %again zeroinitializer
+@direct24 = global %direct24 zeroinitializer
+@direct_pair = global %direct_pair zeroinitializer

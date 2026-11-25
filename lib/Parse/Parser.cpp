@@ -953,6 +953,29 @@ NodeId ParserImpl::parseTypeNode(TokenIndex Limit) {
         PushPostfix(Type, Start);
         break;
       }
+      if (Cursor.at(TokenKind::GlobalName)) {
+        Cursor.advance();
+        if (Cursor.at(TokenKind::LParen)) {
+          unsigned Depth = 0;
+          while (!Cursor.isAtEnd()) {
+            if (Cursor.at(TokenKind::LParen)) {
+              ++Depth;
+            } else if (Cursor.at(TokenKind::RParen)) {
+              if (--Depth == 0) {
+                Cursor.advance();
+                break;
+              }
+            }
+            Cursor.advance();
+          }
+        }
+        NodeId Type =
+            MarkType(Tree.addNode(NodeKind::Type, Start, Cursor.previousIndex(),
+                                  static_cast<uint32_t>(Tree.size())),
+                     TypeNodeKind::Unknown);
+        PushPostfix(Type, Start);
+        break;
+      }
       if (Cursor.at(TokenKind::Identifier)) {
         std::string Word = Cursor.spelling().str();
         Cursor.advance();

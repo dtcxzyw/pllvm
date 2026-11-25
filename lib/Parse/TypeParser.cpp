@@ -158,6 +158,42 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
     Host.reportTypeError(DiagnosticID::err_unknown_type, Start, {Name.str()});
     return Module.VoidType;
   }
+  if (Cursor.at(TokenKind::GlobalName)) {
+    TokenIndex NameLocation = Cursor.getIndex();
+    llvm::StringRef Name = Cursor.spelling();
+    if (Name.starts_with("@"))
+      Name = Name.drop_front();
+    Cursor.advance();
+    if (!Cursor.at(TokenKind::LParen)) {
+      Host.reportTypeError(DiagnosticID::err_expected_type, NameLocation, {});
+      return Module.VoidType;
+    }
+    TokenIndex Open = Cursor.getIndex();
+    unsigned ParenDepth = 0;
+    TokenIndex Close;
+    bool Balanced = false;
+    while (!Cursor.atEnd()) {
+      if (Cursor.at(TokenKind::LParen)) {
+        ++ParenDepth;
+      } else if (Cursor.at(TokenKind::RParen)) {
+        if (--ParenDepth == 0) {
+          Close = Cursor.getIndex();
+          Balanced = true;
+          break;
+        }
+      }
+      Cursor.advance();
+    }
+    if (!Balanced) {
+      Host.reportTypeError(DiagnosticID::err_expected_token, Open,
+                           {")", Cursor.spelling().str()});
+      return Module.VoidType;
+    }
+    Cursor.advance();
+    semir::TypeId Type =
+        Host.evaluateMetaTypeCall(Name, NameLocation, Open, Close);
+    return Type.isValid() ? Type : Module.VoidType;
+  }
   if (Cursor.at(TokenKind::LBracket)) {
     Cursor.advance();
     uint64_t Count = 0;
