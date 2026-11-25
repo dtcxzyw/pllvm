@@ -9,19 +9,19 @@
 
 ; The helper carries one cfg-selected accessor for the target.  The accessor
 ; does not read or write memory and does not unwind.
-; LINUX: ; Function Attrs: nounwind memory(none)
-; LINUX-NEXT: declare ptr @__errno_location() #{{[0-9]+}}
-; LINUX: %{{[0-9]+}} = call ptr @__errno_location()
+; LINUX: ; Function Attrs: nounwind willreturn memory(none)
+; LINUX-NEXT: declare noundef ptr @__errno_location() #{{[0-9]+}}
+; LINUX: %{{[0-9]+}} = call noundef ptr @__errno_location()
 ; LINUX-NOT: call ptr @__error()
-; LINUX-NOT: call ptr @_errno()
-; DARWIN: ; Function Attrs: nounwind memory(none)
-; DARWIN-NEXT: declare ptr @__error() #{{[0-9]+}}
-; DARWIN: %{{[0-9]+}} = call ptr @__error()
+; LINUX-NOT: call noundef ptr @_errno()
+; DARWIN: ; Function Attrs: nounwind willreturn memory(none)
+; DARWIN-NEXT: declare noundef ptr @__error() #{{[0-9]+}}
+; DARWIN: %{{[0-9]+}} = call noundef ptr @__error()
 ; DARWIN-NOT: call ptr @__errno_location()
-; DARWIN-NOT: call ptr @_errno()
-; WINDOWS: ; Function Attrs: nounwind memory(none)
-; WINDOWS-NEXT: declare ptr @_errno() #{{[0-9]+}}
-; WINDOWS: %{{[0-9]+}} = call ptr @_errno()
+; DARWIN-NOT: call noundef ptr @_errno()
+; WINDOWS: ; Function Attrs: nounwind willreturn memory(none)
+; WINDOWS-NEXT: declare noundef ptr @_errno() #{{[0-9]+}}
+; WINDOWS: %{{[0-9]+}} = call noundef ptr @_errno()
 ; WINDOWS-NOT: call ptr @__errno_location()
 ; WINDOWS-NOT: call ptr @__error()
 

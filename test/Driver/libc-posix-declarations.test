@@ -2,18 +2,18 @@
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; RUN: %pllvm --target x86_64-apple-darwin --emit-llvm-text %s -o %t.darwin.ll
 ; RUN: %FileCheck %s --check-prefix=DARWIN --input-file=%t.darwin.ll
-; CHECK: declare i64 @read(i32, ptr, i64)
-; CHECK-DAG: declare i32 @fork()
-; CHECK-DAG: declare i32 @waitpid(i32, ptr, i32)
-; CHECK-DAG: declare void @_exit(i32) #[[EXIT_ATTR:[0-9]+]]
-; CHECK-DAG: attributes #[[EXIT_ATTR]] = { noreturn }
-; CHECK-DAG: declare i32 @gethostname(ptr, i64)
-; CHECK-DAG: declare ptr @getcwd(ptr, i64)
-; CHECK-DAG: declare i32 @pipe2(ptr, i32)
-; CHECK-DAG: declare i64 @preadv(i32, ptr, i32, i64)
+; CHECK: declare noundef i64 @read(i32 noundef, ptr noundef captures(none), i64 noundef)
+; CHECK-DAG: declare noundef i32 @fork()
+; CHECK-DAG: declare noundef i32 @waitpid(i32 noundef, ptr noundef captures(none), i32 noundef)
+; CHECK-DAG: declare void @_exit(i32 noundef) #[[EXIT_ATTR:[0-9]+]]
+; CHECK-DAG: attributes #[[EXIT_ATTR]] = { {{.*}}noreturn{{.*}} }
+; CHECK-DAG: declare noundef i32 @gethostname(ptr noundef captures(none), i64 noundef)
+; CHECK-DAG: declare noundef ptr @getcwd(ptr noundef captures(none), i64 noundef)
+; CHECK-DAG: declare noundef i32 @pipe2(ptr noundef captures(none), i32 noundef)
+; CHECK-DAG: declare noundef i64 @preadv(i32 noundef, ptr noundef captures(none), i32 noundef, i64 noundef)
 ; CHECK-DAG: inttoptr (i64 1 to ptr)
 ; CHECK-DAG: inttoptr (i64 -1 to ptr)
-; DARWIN: declare i64 @read(i32, ptr, i64)
+; DARWIN: declare noundef i64 @read(i32 noundef, ptr noundef captures(none), i64 noundef)
 ; DARWIN-NOT: @pipe2
 ; DARWIN-NOT: @preadv
 ; DARWIN-NOT: @dup3

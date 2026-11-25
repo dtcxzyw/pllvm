@@ -1,17 +1,17 @@
 ; RUN: %pllvm --target i686-pc-linux-gnu --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
-; CHECK-DAG: declare ptr @malloc(i32)
-; CHECK-DAG: declare ptr @memmove(ptr, ptr, i32)
-; CHECK-DAG: declare i32 @fread(ptr, i32, i32, ptr)
-; CHECK-DAG: declare i32 @read(i32, ptr, i32)
-; CHECK-DAG: declare i32 @clock()
-; CHECK-DAG: declare i32 @time(ptr)
-; CHECK-DAG: declare double @difftime(i32, i32)
+; CHECK-DAG: declare noundef ptr @malloc(i32 noundef)
+; CHECK-DAG: declare noundef ptr @memmove(ptr noundef captures(none), ptr noundef captures(none), i32 noundef)
+; CHECK-DAG: declare noundef i32 @fread(ptr noundef captures(none), i32 noundef, i32 noundef, ptr noundef captures(none))
+; CHECK-DAG: declare noundef i32 @read(i32 noundef, ptr noundef captures(none), i32 noundef)
+; CHECK-DAG: declare noundef i32 @clock()
+; CHECK-DAG: declare noundef i32 @time(ptr noundef captures(none))
+; CHECK-DAG: declare noundef double @difftime(i32 noundef, i32 noundef)
 ; CHECK-DAG: %iovec = type { ptr, i32 }
 ; CHECK-DAG: %timespec = type { i32, i32 }
-; CHECK-DAG: declare i32 @lrint(double)
-; CHECK-DAG: declare i32 @lround(double)
-; CHECK-DAG: declare double @scalbln(double, i32)
+; CHECK-DAG: declare noundef i32 @lrint(double noundef)
+; CHECK-DAG: declare noundef i32 @lround(double noundef)
+; CHECK-DAG: declare noundef double @scalbln(double noundef, i32 noundef)
 
 import pllvm.libc.string
 import pllvm.libc.stdlib

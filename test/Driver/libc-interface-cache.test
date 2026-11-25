@@ -3,7 +3,7 @@
 ; RUN: test -n "$(find %t.cache -name '*.plli' | head -1)"
 ; RUN: %pllvm --cache-dir %t.cache --emit-llvm-text %s -o %t2.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
-; CHECK: declare double @sqrt(double)
+; CHECK: declare noundef double @sqrt(double noundef)
 
 import pllvm.libc.math
 

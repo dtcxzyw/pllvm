@@ -4,11 +4,11 @@
 ; alwaysinline: the module interface carries their source, and each importing
 ; module emits an inlined copy.
 #[cfg(target_os = "linux")]
-declare ptr @__errno_location() nounwind memory(none)
+declare noundef ptr @__errno_location() nounwind willreturn memory(none)
 #[cfg(target_os = "darwin")]
-declare ptr @__error() nounwind memory(none)
+declare noundef ptr @__error() nounwind willreturn memory(none)
 #[cfg(target_os = "windows")]
-declare ptr @_errno() nounwind memory(none)
+declare noundef ptr @_errno() nounwind willreturn memory(none)
 
 ; Returns a pointer to the thread-local errno value.
 define linkonce_odr ptr @errno_ptr() alwaysinline nounwind memory(none) {
