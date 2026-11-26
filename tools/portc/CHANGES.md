@@ -101,3 +101,10 @@ These files live under `work/` and are not committed.
 - The pass runs by default before comment placement. `fields = false` or
   `--no-fields` disables it, and validation failures fall back to the simpler
   variant.
+
+
+## C enum constants
+
+- The macro pass also maps `DeclRefExpr` uses of C enum constants to named
+  pllvm constants. Attribution uses the source offset and verifies the
+  identifier bytes, so unrelated same-value literals stay numeric.

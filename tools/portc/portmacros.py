@@ -229,6 +229,66 @@ def _array_uses(document: dict, source_text: bytes, macros: list[Macro]) -> list
     return uses
 
 
+def _collect_enum_uses(document: dict, source: bytes, uses: list[Use]) -> None:
+    values: dict[str, int] = {}
+    for node in portast.walk(document):
+        if node.get("kind") != "EnumConstantDecl":
+            continue
+        name = node.get("name")
+        if not name:
+            continue
+        value = None
+        for child in portast.walk(node):
+            if child.get("kind") == "ConstantExpr" and child.get("value") is not None:
+                value = int(child["value"])
+                break
+        if value is None:
+            for child in portast.walk(node):
+                if (
+                    child.get("kind") == "IntegerLiteral"
+                    and child.get("value") is not None
+                ):
+                    value = int(child["value"])
+                    break
+        if value is not None:
+            values[name] = value
+    if not values:
+        return
+    for node in portast.walk(document):
+        if node.get("kind") != "DeclRefExpr":
+            continue
+        reference = node.get("referencedDecl") or {}
+        if reference.get("kind") != "EnumConstantDecl":
+            continue
+        name = reference.get("name")
+        if name not in values:
+            continue
+        begin = (node.get("range") or {}).get("begin") or {}
+        offset = _location_offset(begin)
+        encoded = name.encode("latin-1")
+        if offset is not None:
+            if source[offset : offset + len(encoded)] != encoded:
+                continue
+            line = source.count(b"\n", 0, offset) + 1
+            last_newline = source.rfind(b"\n", 0, offset)
+            column = offset - last_newline
+        else:
+            line = begin.get("line")
+            column = begin.get("col")
+            if not isinstance(line, int) or not isinstance(column, int):
+                continue
+        qual_type = (node.get("type") or {}).get("qualType", "")
+        uses.append(
+            Use(
+                macro=Macro(name=name, value=values[name], repl_start=0, repl_end=0),
+                value=values[name],
+                width=_type_width(qual_type) or 32,
+                line=line,
+                column=column,
+            )
+        )
+
+
 def _deduplicate(uses: list[Use]) -> list[Use]:
     seen: set[tuple[str, int, int | None, int, int, str | None]] = set()
     result: list[Use] = []
@@ -482,8 +542,6 @@ def rewrite(
     """Rewrite attributable macro literals as pllvm constants."""
     text = source.read_bytes()
     macros = _scan_definitions(text)
-    if not macros:
-        return ir_text
     if document is None:
         document, _layout = portast.load(
             source=source, cflags=cflags, clang=clang, cwd=cwd
@@ -491,6 +549,7 @@ def rewrite(
     uses: list[Use] = []
     _collect_uses(document, "", None, macros, uses)
     uses.extend(_array_uses(document, text, macros))
+    _collect_enum_uses(document, text, uses)
     uses = _deduplicate(uses)
     if not uses:
         return ir_text

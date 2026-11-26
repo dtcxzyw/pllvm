@@ -208,8 +208,11 @@ unrelated `42` from changing when `#define FOO 42` changes. A module whose
 rewritten form fails pllvm validation falls back to the original literals with
 a warning; other modules are unaffected.
 
-The macro pass needs `-gline-tables-only` for attribution even when comments
-are disabled. Set `macros = false` in the recipe to skip it.
+C enum constants are recovered the same way. A use of `GREEN` becomes
+`const $GREEN = i32 2`, while an unrelated literal `2` on another line stays
+numeric. The pass needs `-gline-tables-only` for attribution even when comments
+are disabled. Set `macros = false` in the recipe to skip both macro and enum
+constants.
 
 The frontend `opt_level` is separate from the generated project's
 `[profile.*] opt-level`: the former controls which clang metadata is emitted

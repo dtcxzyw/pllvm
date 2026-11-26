@@ -132,3 +132,21 @@ long g(void) { return FOO; }
     assert "const $FOO_64 = i64 @__pllvm_port_macro_FOO()" in out
     assert "ret i32 $FOO" in out
     assert "ret i64 $FOO_64" in out
+
+
+def test_rewrite_maps_enum_constant_uses(tmp_path):
+    clang = _clang()
+    ir = _compile(
+        tmp_path,
+        """\
+enum Color { RED = 1, GREEN = RED + 1 };
+int f(void) { return GREEN; }
+int g(void) { return 2; }
+""",
+    )
+
+    out = _rewrite(tmp_path, clang, ir)
+
+    assert "const $GREEN = i32 2" in out
+    assert "ret i32 $GREEN" in out
+    assert "ret i32 2" in out
