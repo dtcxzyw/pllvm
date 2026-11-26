@@ -81,6 +81,7 @@ struct LinkSettings {
   llvm::ArrayRef<std::string> ExtraObjects;
   llvm::ArrayRef<std::string> Libraries;
   llvm::ArrayRef<std::string> SearchPaths;
+  llvm::ArrayRef<std::string> LinkArgs;
   llvm::ArrayRef<std::string> Sanitizers;
   bool Freestanding = false;
 };

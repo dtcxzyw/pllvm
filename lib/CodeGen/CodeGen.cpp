@@ -512,6 +512,8 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
     Arguments.push_back("-L" + Path);
   for (const std::string &Library : Settings.Libraries)
     Arguments.push_back("-l" + Library);
+  for (const std::string &Argument : Settings.LinkArgs)
+    Arguments.push_back(Argument);
   if (Settings.PgoGenerate) {
     Arguments.push_back(Settings.PgoContextSensitive ? "-fcs-profile-generate"
                                                      : "-fprofile-generate");

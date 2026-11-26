@@ -54,6 +54,8 @@ def L : JoinedOrSeparate<["-"], "L">, MetaVarName<"<dir>">,
         HelpText<"Add a library search path">;
 def link_object : Separate<["--"], "link-object">, MetaVarName<"<file>">,
                   HelpText<"Include an object file when linking">;
+def link_arg : Separate<["--"], "link-arg">, MetaVarName<"<arg>">,
+               HelpText<"Pass an argument to the linker driver">;
 
 def emit_llvm : Flag<["--"], "emit-llvm">,
                 HelpText<"Emit LLVM bitcode instead of an object">;

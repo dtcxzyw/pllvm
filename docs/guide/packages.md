@@ -120,7 +120,9 @@ default-fast-math = ["nnan", "ninf", "contract"]
 
 `[build] libs` lists native libraries to pass to the linker for the default
 build, for example `libs = ["m", "pthread"]`. `[build] link-search` adds `-L`
-directories. Modules under `src/**/*.pll` that are not the `[lib]` or a
+directories. `[build] link-args` passes additional arguments to the linker
+driver, for example `link-args = ["-rdynamic"]` when a program resolves its own
+symbols at run time. Modules under `src/**/*.pll` that are not the `[lib]` or a
 `[[bin]]` source are precompiled and linked into the package binaries as
 support objects. A custom `[build].script` may instead compile and link them
 explicitly.

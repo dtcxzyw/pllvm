@@ -211,6 +211,7 @@ static codegen::LinkSettings makeLinkSettings(const Options &Opts) {
   Settings.ExtraObjects = Opts.LinkObjects;
   Settings.Libraries = Opts.LinkLibraries;
   Settings.SearchPaths = Opts.LinkSearchPaths;
+  Settings.LinkArgs = Opts.LinkArgs;
   Settings.Freestanding = Opts.Freestanding;
   return Settings;
 }

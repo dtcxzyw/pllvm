@@ -1,0 +1,11 @@
+; REQUIRES: system-linux
+; RUN: %pllvm %s -o %t.exe --link-arg -rdynamic
+; RUN: %llvm-readobj --dyn-syms %t.exe | %FileCheck %s
+
+; Without -rdynamic the executable keeps main out of the dynamic symbol table.
+; CHECK: Name: main
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

@@ -245,6 +245,9 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
     case OPT_L:
       Options.LinkSearchPaths.push_back(llvm::StringRef(Arg->getValue()).str());
       break;
+    case OPT_link_arg:
+      Options.LinkArgs.push_back(llvm::StringRef(Arg->getValue()).str());
+      break;
     case OPT_path_remap:
     case OPT_ffile_prefix_map:
     case OPT_fdebug_prefix_map:

@@ -992,7 +992,7 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
             raise SystemExit("pllvm: [build] must be a table")
         if "script" in build and not isinstance(build["script"], str):
             raise SystemExit("pllvm: [build].script must be a string")
-        for key in ("libs", "link-search"):
+        for key in ("libs", "link-search", "link-args"):
             value = build.get(key, [])
             if isinstance(value, str):
                 continue
@@ -2818,6 +2818,11 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             if not path.is_absolute():
                 path = root / path
             flags.extend(["-L", str(path)])
+        link_args = build_config.get("link-args", [])
+        if isinstance(link_args, str):
+            link_args = [link_args]
+        for argument in link_args:
+            flags.extend(["--link-arg", str(argument)])
 
     all_targets = collect_targets(document, root)
     targets = select_targets(args, document, root)
