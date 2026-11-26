@@ -16,7 +16,7 @@ using namespace pllvm;
 
 namespace {
 
-struct Host : meta::InterpreterHost {
+struct TestHost : meta::InterpreterHost {
   llvm::StringMap<MetaFunctionDefinition> Functions;
   llvm::StringMap<llvm::APInt> Constants;
 
@@ -103,7 +103,7 @@ protected:
     return Definition;
   }
 
-  Host Host;
+  TestHost Host;
   std::string Source;
   SourceManager SourceManagerRef;
   DiagnosticEngine Diagnostics{SourceManagerRef};

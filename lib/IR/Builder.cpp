@@ -72,7 +72,15 @@ static bool validDLLStorage(unsigned Storage) {
 
 static bool validUnnamedAddr(unsigned Kind) { return Kind <= 2; }
 
-static uint64_t copyString(llvm::StringRef Text, char *Buffer, size_t Capacity);
+static uint64_t copyString(llvm::StringRef Text, char *Buffer,
+                           size_t Capacity) {
+  if (Buffer && Capacity) {
+    size_t Copy = Text.size() < Capacity - 1 ? Text.size() : Capacity - 1;
+    std::memcpy(Buffer, Text.data(), Copy);
+    Buffer[Copy] = '\0';
+  }
+  return Text.size();
+}
 
 struct Builder::Impl {
   llvm::SmallVector<llvm::Type *, 0> Types;
@@ -5291,16 +5299,6 @@ uint64_t pllvmBuilderAddOperandBundle(void *Opaque, uint64_t Call,
 int pllvmBuilderIsValid(void *Opaque, uint64_t Handle) {
   auto *B = static_cast<Builder *>(Opaque);
   return B && B->isValidHandle(Handle) ? 1 : 0;
-}
-
-static uint64_t copyString(llvm::StringRef Text, char *Buffer,
-                           size_t Capacity) {
-  if (Buffer && Capacity) {
-    size_t Copy = Text.size() < Capacity - 1 ? Text.size() : Capacity - 1;
-    std::memcpy(Buffer, Text.data(), Copy);
-    Buffer[Copy] = '\0';
-  }
-  return Text.size();
 }
 
 uint64_t pllvmBuilderPrint(void *Opaque, char *Buffer, size_t Capacity) {
