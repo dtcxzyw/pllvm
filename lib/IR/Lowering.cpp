@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/IR/IR.h"
 
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/FloatingPointMode.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/BinaryFormat/Dwarf.h"
@@ -23,6 +25,8 @@
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/ModRef.h"
 #include "llvm/TargetParser/Triple.h"
+
+#include <utility>
 
 namespace pllvm {
 
@@ -126,11 +130,14 @@ private:
   llvm::AttributeList getAttributeList(const semir::Function &Function);
   void applyAttributes(const semir::Function &Function, llvm::Function *LlvmFn);
   void lowerFunction(semir::FunctionId Id);
+  void orderBlocks(semir::Function &Function,
+                   llvm::SmallVectorImpl<semir::BlockId> &Order,
+                   llvm::DenseSet<uint32_t> &Unreachable);
   void lowerBlock(semir::Function &Function, semir::BlockId Block,
-                  llvm::Function *LlvmFn);
+                  llvm::Function *LlvmFn, bool Reachable);
   llvm::Value *lowerInstruction(semir::InstId InstId,
                                 llvm::IRBuilder<> &Builder,
-                                semir::Function &Function);
+                                semir::Function &Function, bool Reachable);
   llvm::StringRef getInstName(semir::InstId Id);
   llvm::DIType *getDebugTypeFor(llvm::Type *Ty);
   void emitValueDebugInfo(llvm::StringRef Name, llvm::Instruction *Lowered,
@@ -1450,12 +1457,21 @@ llvm::Metadata *Lowering::getDebugNode(semir::DebugMetadataId Id) {
 
 llvm::Value *Lowering::lowerInstruction(semir::InstId InstId,
                                         llvm::IRBuilder<> &Builder,
-                                        semir::Function &Function) {
+                                        semir::Function &Function,
+                                        bool Reachable) {
   const semir::Inst &Inst = Sem.Insts.get(InstId);
   llvm::ArrayRef<semir::ValueId> Operands = Sem.Insts.getOperands(InstId);
   llvm::SmallVector<llvm::Value *, 8> Values;
-  for (semir::ValueId Operand : Operands)
-    Values.push_back(getValue(Operand));
+  for (semir::ValueId Operand : Operands) {
+    llvm::Value *OperandValue = getValue(Operand);
+    if (!OperandValue && !Reachable && Inst.Kind != semir::Opcode::Phi) {
+      // Dominance is only required in reachable blocks. Values defined by
+      // other unreachable blocks may never be lowered, so use undef here.
+      if (llvm::Type *OperandType = getType(Sem.Values.get(Operand).Type))
+        OperandValue = llvm::UndefValue::get(OperandType);
+    }
+    Values.push_back(OperandValue);
+  }
   const semir::InstExtra &Extra = Sem.Insts.getExtra(InstId);
   bool AllowFastMathDefaults = Inst.Kind != semir::Opcode::Call &&
                                Inst.Kind != semir::Opcode::Invoke &&
@@ -2170,14 +2186,14 @@ void Lowering::flushPendingDebugValues(llvm::BasicBlock *Block) {
 }
 
 void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
-                          llvm::Function *LlvmFn) {
+                          llvm::Function *LlvmFn, bool Reachable) {
   semir::Block &Block = Sem.Blocks.get(BlockId);
   llvm::BasicBlock *LlvmBlock = getBlock(BlockId);
   if (!LlvmBlock)
     return;
   llvm::IRBuilder<> Builder(LlvmBlock);
   for (semir::InstId InstId : Block.Insts) {
-    llvm::Value *Value = lowerInstruction(InstId, Builder, Function);
+    llvm::Value *Value = lowerInstruction(InstId, Builder, Function, Reachable);
     const semir::Inst &Inst = Sem.Insts.get(InstId);
     if (Value) {
       if (auto *LoweredInstruction = llvm::dyn_cast<llvm::Instruction>(Value)) {
@@ -2240,6 +2256,67 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
   flushPendingDebugValues(LlvmBlock);
   (void)Function;
   (void)LlvmFn;
+}
+
+void Lowering::orderBlocks(semir::Function &Function,
+                           llvm::SmallVectorImpl<semir::BlockId> &Order,
+                           llvm::DenseSet<uint32_t> &Unreachable) {
+  Order.clear();
+  Unreachable.clear();
+  if (Function.Blocks.empty())
+    return;
+
+  // LLVM only requires definitions to dominate uses in reachable blocks, but
+  // the SemIR block list follows the input order and a dominating definition
+  // can appear in a later block after an unreachable predecessor. Lower blocks
+  // in reverse postorder so dominating values exist before their uses.
+  llvm::SmallVector<semir::BlockId, 0> PostOrder;
+  llvm::DenseSet<uint32_t> Seen;
+  llvm::SmallVector<std::pair<semir::BlockId, unsigned>, 16> Stack;
+  llvm::SmallVector<semir::BlockId, 8> Successors;
+  auto CollectSuccessors = [&](semir::BlockId Id) {
+    Successors.clear();
+    const semir::Block &Block = Sem.Blocks.get(Id);
+    if (Block.Insts.empty())
+      return;
+    for (semir::ValueId Operand : Sem.Insts.getOperands(Block.Insts.back())) {
+      const semir::Value &Value = Sem.Values.get(Operand);
+      if (Value.Kind != semir::ValueKind::BasicBlock)
+        continue;
+      semir::BlockId Successor(Value.Data);
+      if (llvm::find(Successors, Successor) == Successors.end())
+        Successors.push_back(Successor);
+    }
+  };
+
+  semir::BlockId Entry = Function.Blocks.front();
+  Seen.insert(Entry.getRawEncoding());
+  Stack.push_back({Entry, 0});
+  while (!Stack.empty()) {
+    auto &Top = Stack.back();
+    CollectSuccessors(Top.first);
+    bool Pushed = false;
+    while (Top.second != Successors.size()) {
+      semir::BlockId Successor = Successors[Top.second++];
+      if (Seen.insert(Successor.getRawEncoding()).second) {
+        Stack.push_back({Successor, 0});
+        Pushed = true;
+        break;
+      }
+    }
+    if (Pushed)
+      continue;
+    PostOrder.push_back(Top.first);
+    Stack.pop_back();
+  }
+
+  Order.assign(PostOrder.rbegin(), PostOrder.rend());
+  for (semir::BlockId Block : Function.Blocks) {
+    if (Seen.contains(Block.getRawEncoding()))
+      continue;
+    Unreachable.insert(Block.getRawEncoding());
+    Order.push_back(Block);
+  }
 }
 
 void Lowering::lowerFunction(semir::FunctionId Id) {
@@ -2357,8 +2434,12 @@ void Lowering::lowerFunction(semir::FunctionId Id) {
         LlvmFn->getArg(I)->setName(Sem.Names.get(Function.ParamNames[I]));
     }
   }
-  for (semir::BlockId BlockId : Function.Blocks)
-    lowerBlock(Function, BlockId, LlvmFn);
+  llvm::SmallVector<semir::BlockId, 0> BlockOrder;
+  llvm::DenseSet<uint32_t> UnreachableBlocks;
+  orderBlocks(Function, BlockOrder, UnreachableBlocks);
+  for (semir::BlockId BlockId : BlockOrder)
+    lowerBlock(Function, BlockId, LlvmFn,
+               !UnreachableBlocks.contains(BlockId.getRawEncoding()));
   for (const PendingPhiValue &Pending : PendingPhiValues) {
     llvm::Value *Incoming = getValue(Pending.Value);
     if (!Incoming)

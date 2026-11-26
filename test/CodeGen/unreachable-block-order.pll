@@ -1,0 +1,38 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; The unreachable predecessor makes the header appear before the block that
+; defines its value in textual order. Dominance is still well defined for the
+; reachable CFG, so lowering must order blocks by reachability, not by text.
+; CHECK-LABEL: define i32 @f(ptr %p)
+; CHECK: entry:
+; CHECK: br label %body
+; CHECK: dead:
+; CHECK: br label %header
+; CHECK: header:
+; CHECK: icmp eq i8 %{{[0-9]+}}, 0
+; CHECK: br i1 %{{[0-9]+}}, label %exit, label %body
+; CHECK: body:
+; CHECK: br label %latch
+; CHECK: latch:
+; CHECK: load i8, ptr %p
+; CHECK: br label %header
+; CHECK: exit:
+; CHECK: ret i32 0
+
+define i32 @f(ptr %p) {
+entry:
+  br label %body
+dead:
+  br label %header
+header:
+  %c = icmp eq i8 %v, 0
+  br i1 %c, label %exit, label %body
+body:
+  br label %latch
+latch:
+  %v = load i8, ptr %p
+  br label %header
+exit:
+  ret i32 0
+}
