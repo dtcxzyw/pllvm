@@ -268,12 +268,13 @@ def generate_module(
     builtin_file: tuple[str, str] | None = None,
     comments: bool = True,
     macros: bool = True,
+    fields: bool = True,
 ) -> int:
     """Compile one C file to a validated pllvm module.  Returns line count."""
     pll_path.parent.mkdir(parents=True, exist_ok=True)
     cache_dir.mkdir(parents=True, exist_ok=True)
     compile_flags = [*cflags]
-    if comments or macros:
+    if comments or macros or fields:
         compile_flags.append("-gline-tables-only")
     with tempfile.TemporaryDirectory(prefix="portc-") as temporary:
         work = Path(temporary)
@@ -304,7 +305,27 @@ def generate_module(
         run([llvm_as, str(ll), "-o", str(bc)])
         run([opt, "-S", f"-passes={passes}", str(bc), "-o", str(named)])
         raw = named.read_text()
-        if comments or macros:
+        document = None
+        layout_text = ""
+        if macros or fields:
+            try:
+                if __package__:
+                    from . import portast
+                else:
+                    import portast
+
+                document, layout_text = portast.load(
+                    source=source,
+                    cflags=compile_flags,
+                    clang=clang,
+                    cwd=cwd,
+                )
+            except Exception as error:  # annotations are best effort
+                print(
+                    f"warning: source analysis skipped for {source}: {error}",
+                    file=sys.stderr,
+                )
+        if comments or macros or fields:
             if __package__:
                 from . import portcomments
             else:
@@ -322,6 +343,7 @@ def generate_module(
                     cflags=compile_flags,
                     clang=clang,
                     cwd=cwd,
+                    document=document,
                 )
             except Exception as error:  # macros are best effort
                 macro_text = raw
@@ -331,34 +353,61 @@ def generate_module(
                 )
         else:
             macro_text = raw
+        if fields and document is not None:
+            if __package__:
+                from . import portfields
+            else:
+                import portfields
+
+            try:
+                field_text = portfields.rewrite(
+                    macro_text,
+                    source=source,
+                    cflags=compile_flags,
+                    clang=clang,
+                    cwd=cwd,
+                    document=document,
+                    layout_text=layout_text,
+                )
+            except Exception as error:  # field names are best effort
+                field_text = macro_text
+                print(
+                    f"warning: field names skipped for {source}: {error}",
+                    file=sys.stderr,
+                )
+        else:
+            field_text = macro_text
 
         def strip(candidate_text: str) -> str:
-            if comments or macros:
+            if comments or macros or fields:
                 return portcomments.strip_debug(candidate_text)
             return normalize(candidate_text)
 
-        plain = strip(macro_text)
-        original = strip(raw)
-        candidates = [plain]
-        if comments:
-            try:
-                candidates.insert(
-                    0,
-                    portcomments.annotate(
-                        macro_text,
-                        source=source,
-                        cflags=compile_flags,
-                        clang=clang,
-                        cwd=cwd,
-                    ),
-                )
-            except Exception as error:  # comments are best effort
-                print(
-                    f"warning: comments skipped for {source}: {error}",
-                    file=sys.stderr,
-                )
-        if macro_text != raw and original not in candidates:
-            candidates.append(original)
+        bases: list[str] = []
+        for base in (field_text, macro_text, raw):
+            if base not in bases:
+                bases.append(base)
+        candidates: list[str] = []
+        for base in bases:
+            plain = strip(base)
+            if comments:
+                try:
+                    candidates.append(
+                        portcomments.annotate(
+                            base,
+                            source=source,
+                            cflags=compile_flags,
+                            clang=clang,
+                            cwd=cwd,
+                            document=document,
+                        )
+                    )
+                except Exception as error:  # comments are best effort
+                    print(
+                        f"warning: comments skipped for {source}: {error}",
+                        file=sys.stderr,
+                    )
+            candidates.append(plain)
 
         def finish(candidate_body: str) -> str:
             if builtin_file:

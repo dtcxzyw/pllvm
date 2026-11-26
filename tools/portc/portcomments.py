@@ -297,6 +297,7 @@ def annotate(
     cflags: list[str],
     clang: str,
     cwd: Path,
+    document: dict | None = None,
 ) -> str:
     """Add source comments to ir_text and strip the debug metadata."""
     if "-gline-tables-only" not in cflags:
@@ -312,15 +313,22 @@ def annotate(
             line_starts.append(index + 1)
 
     skipped: list[str] = []
-    with _AST_DUMPS:
-        result = portlib.run(
-            [clang, "-Xclang", "-ast-dump=json", "-fsyntax-only", *cflags, source_arg],
-            cwd=cwd,
-        )
-        document = json.loads(result.stdout)
-        del result
-        decls = _file_decls(document, skipped)
-        del document
+    if document is None:
+        with _AST_DUMPS:
+            result = portlib.run(
+                [
+                    clang,
+                    "-Xclang",
+                    "-ast-dump=json",
+                    "-fsyntax-only",
+                    *cflags,
+                    source_arg,
+                ],
+                cwd=cwd,
+            )
+            document = json.loads(result.stdout)
+            del result
+    decls = _file_decls(document, skipped)
     ir_lines = ir_text.splitlines()
     source_lines = _parse_line_map(ir_lines)
     spans = _function_spans(ir_lines)

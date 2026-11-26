@@ -68,8 +68,9 @@ and source names.
 3. A small compiler wrapper records every compile and link command, then runs
    the real clang. This works with make, autotools, libtool, CMake, and Meson.
 4. Compile each C translation unit at the selected frontend level with
-   `-Xclang -disable-llvm-passes`, run `opt -passes=sroa,instnamer`, strip host
-   metadata, and validate the module with pllvm.
+   `-Xclang -disable-llvm-passes`, run `opt -passes=sroa,instnamer`, name C
+   struct fields and rewrite GEP indices, strip host metadata, and validate the
+   module with pllvm.
 5. Determine the C objects behind each native executable, find the object that
    defines `main`, and generate:
    - `src/<binary>.pll` for each executable's main module;
@@ -97,8 +98,9 @@ clang -O2 -Xclang -disable-llvm-passes -S -emit-llvm
   -> pllvm module
 ```
 
-SROA promotes locals to SSA. `instnamer` gives unnamed values stable names.
-`instcombine` and `simplifycfg` are not run during preprocessing. On the
+SROA promotes locals to SSA. `instnamer` gives unnamed values stable names. The AST/layout pass then adds
+struct field names and rewrites positional GEP indices. `instcombine` and
+`simplifycfg` are not run during preprocessing. On the
 tested projects, `llvm.expect`, `llvm.assume`, `llvm.objectsize`,
 `llvm.prefetch`, `llvm.stacksave`/`stackrestore`, `llvm.*.with.overflow`, TBAA,
 and lifetime markers all reach pllvm directly; `mem2reg` after SROA was a
@@ -139,9 +141,43 @@ without comments; that fallback is reported and affects only that module.
 
 Declaration lookup uses the clang JSON AST of the translation unit. That dump
 covers every included system header, so it is the slowest step for large
-files; set `comments = false` to skip it. Only declarations from the translated
-file are considered, so an inline function defined in a header keeps no
-comment.
+files. Comments and struct field names share it; set both `comments = false`
+and `fields = false` to skip it. Only declarations from the translated file
+are considered, so an inline function defined in a header keeps no comment.
+
+## Struct field names
+
+`[translate] fields` defaults to `true`. C struct declarations keep their field
+names in the generated type, and positional GEP indices are rewritten to field
+designators:
+
+```llvm
+%struct.client = type { i64 id, ptr querybuf, i32 flags }
+
+%q = getelementptr inbounds %struct.client, ptr %c, i32 0, i32 .querybuf
+```
+
+The pass uses clang's JSON AST for field names and its record-layout dump for
+offsets. It also rewrites global byte-offset GEPs, which clang emits for direct
+global field accesses:
+
+```llvm
+; clang output
+getelementptr inbounds nuw (i8, ptr @server, i64 6912)
+
+; generated pllvm
+getelementptr inbounds nuw (%struct.redisServer, ptr @server,
+                             i32 0, i32 .hz)
+```
+
+Rewriting is conservative. A record whose field count does not match the LLVM
+struct, such as a union, bitfield, or storage-layout fallback, keeps numeric
+indices. A byte offset that cannot be mapped to exactly one field path also
+stays numeric. A module whose rewritten form fails pllvm validation falls back
+to the simpler variant with a warning.
+
+Set `fields = false` in the recipe, or pass `--no-fields` to `portc new`, to
+skip the pass.
 
 ## Integer macro constants
 
@@ -206,6 +242,8 @@ Useful generation options:
 - `--reconfigure` reruns the `[native] configure` commands.
 - `--target NAME` selects a native executable; default is all.
 - `--link-arg ARG` passes an extra argument to the final linker; repeatable.
+- `--no-macros` disables integer macro constants.
+- `--no-fields` disables C struct field names and GEP rewriting.
 - `--opt-level auto|-O2|-O3` selects the frontend IR level.
 - `--jobs N` controls generation and `pllvm build` parallelism.
 
@@ -237,6 +275,7 @@ cflags = []
 strip = []
 link_args = []              # extra final-linker arguments, e.g. "-rdynamic"
 macros = true               # integer macro -> const $NAME
+fields = true               # C struct fields -> GEP field designators
 ```
 
 `[native] configure` and `[native] build` are shell commands. Placeholders:

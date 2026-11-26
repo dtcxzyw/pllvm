@@ -255,6 +255,10 @@ class Manifest:
         return bool(self.section("translate").get("macros", True))
 
     @property
+    def translate_fields(self) -> bool:
+        return bool(self.section("translate").get("fields", True))
+
+    @property
     def translate_strip(self) -> list[str]:
         return as_list(self.section("translate").get("strip", []))
 
@@ -971,6 +975,7 @@ def generate_modules(
             ),
             comments=manifest.translate_comments,
             macros=manifest.translate_macros,
+            fields=manifest.translate_fields,
         )
         return module, lines
 
@@ -1613,6 +1618,7 @@ def write_recipe(path: Path, values: dict) -> None:
     if translate.get("link_args"):
         lines.append(f"link_args = {toml_list(translate['link_args'])}")
     lines.append(f"macros = {toml_bool(translate.get('macros', True))}")
+    lines.append(f"fields = {toml_bool(translate.get('fields', True))}")
     lines.append(f"comments = {toml_bool(translate.get('comments', True))}")
     lines.append("")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1651,6 +1657,7 @@ def command_new(args: argparse.Namespace) -> None:
             "strip": [],
             "link_args": args.link_arg,
             "macros": not args.no_macros,
+            "fields": not args.no_fields,
         },
     }
     write_recipe(recipe, values)
@@ -1764,6 +1771,11 @@ def main() -> int:
         "--no-macros",
         action="store_true",
         help="do not map integer macros to named pllvm constants",
+    )
+    new.add_argument(
+        "--no-fields",
+        action="store_true",
+        help="do not name C struct fields or rewrite GEP indices",
     )
     new.add_argument("--no-build", action="store_true")
     new.add_argument("--force", action="store_true")

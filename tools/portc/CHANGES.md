@@ -88,3 +88,16 @@ These files live under `work/` and are not committed.
 - The pass runs by default before comments. It is covered by
   `python/tests/test_portmacros.py`; generated modules that fail validation
   fall back to the original literals.
+
+
+## Struct field names
+
+- `portfields.py` recovers C struct field names from clang's AST, writes them
+  into the generated `%struct.*` type definitions, and rewrites positional GEP
+  indices to `i32 .field` designators.
+- Global byte-offset GEPs are mapped back to typed field paths with clang's
+  record-layout dump. Unions, bitfields, ambiguous offsets, and records whose
+  field count does not match the LLVM struct stay numeric.
+- The pass runs by default before comment placement. `fields = false` or
+  `--no-fields` disables it, and validation failures fall back to the simpler
+  variant.

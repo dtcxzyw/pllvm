@@ -13,18 +13,14 @@ rewritten; unrelated literals with the same value are left alone.
 
 from __future__ import annotations
 
-import json
 import re
-import threading
 from dataclasses import dataclass
 from pathlib import Path
 
 if __package__:
-    from . import portlib
+    from . import portast
 else:
-    import portlib
-
-_AST_DUMPS = threading.BoundedSemaphore(4)
+    import portast
 
 _DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_][A-Za-z0-9_]*)(.*)$")
 _INTEGER = re.compile(
@@ -481,29 +477,17 @@ def rewrite(
     cflags: list[str],
     clang: str,
     cwd: Path,
+    document: dict | None = None,
 ) -> str:
     """Rewrite attributable macro literals as pllvm constants."""
     text = source.read_bytes()
     macros = _scan_definitions(text)
     if not macros:
         return ir_text
-    try:
-        source_arg = str(source.relative_to(cwd))
-    except ValueError:
-        source_arg = str(source)
-    with _AST_DUMPS:
-        result = portlib.run(
-            [
-                clang,
-                "-Xclang",
-                "-ast-dump=json",
-                "-fsyntax-only",
-                *cflags,
-                source_arg,
-            ],
-            cwd=cwd,
+    if document is None:
+        document, _layout = portast.load(
+            source=source, cflags=cflags, clang=clang, cwd=cwd
         )
-        document = json.loads(result.stdout)
     uses: list[Use] = []
     _collect_uses(document, "", None, macros, uses)
     uses.extend(_array_uses(document, text, macros))
