@@ -77,3 +77,14 @@ These files live under `work/` and are not committed.
   pllvm commit.
 - nginx: `--with-debug` is required by the upstream test harness; PCRE2,
   OpenSSL, and zlib are system libraries.
+
+## Integer macro constants
+
+- `portmacros.py` recovers object-like macros whose replacement list is one
+  integer literal and emits `const $NAME = iN value` in the generated module.
+  Uses are attributed through clang's `spellingLoc`/`expansionLoc`, so an
+  unrelated literal with the same value is not rewritten. Names used with
+  several integer widths share one `meta` value.
+- The pass runs by default before comments. It is covered by
+  `python/tests/test_portmacros.py`; generated modules that fail validation
+  fall back to the original literals.

@@ -143,6 +143,38 @@ files; set `comments = false` to skip it. Only declarations from the translated
 file are considered, so an inline function defined in a header keeps no
 comment.
 
+## Integer macro constants
+
+`[translate] macros` defaults to `true`. Object-like macros whose replacement
+list is a single integer literal are emitted as named, storage-free pllvm
+constants, and attributable uses are rewritten to refer to the name:
+
+```c
+#define MAX_CLIENTS 128
+int limit = MAX_CLIENTS;
+```
+
+```llvm
+const $MAX_CLIENTS = i32 128
+@limit = global i32 $MAX_CLIENTS
+```
+
+A macro used with several LLVM integer types shares one `meta` value and gets
+one typed constant per width (`$MAX_CLIENTS`, `$MAX_CLIENTS_64`, ...), so the
+value still has a single source line. Constants are erased before code
+generation and have no runtime cost.
+
+Mapping is deliberately conservative. It uses clang's `spellingLoc` and
+`expansionLoc` to attribute each literal to a macro use; literals with no
+macro origin, ambiguous lines with the same value from another expression, and
+function-like or expression macros are left as literals. This prevents an
+unrelated `42` from changing when `#define FOO 42` changes. A module whose
+rewritten form fails pllvm validation falls back to the original literals with
+a warning; other modules are unaffected.
+
+The macro pass needs `-gline-tables-only` for attribution even when comments
+are disabled. Set `macros = false` in the recipe to skip it.
+
 The frontend `opt_level` is separate from the generated project's
 `[profile.*] opt-level`: the former controls which clang metadata is emitted
 while generating modules, and the latter is the normal pllvm optimization
@@ -204,6 +236,7 @@ opt_level = "auto"          # clang frontend IR level
 cflags = []
 strip = []
 link_args = []              # extra final-linker arguments, e.g. "-rdynamic"
+macros = true               # integer macro -> const $NAME
 ```
 
 `[native] configure` and `[native] build` are shell commands. Placeholders:

@@ -50,6 +50,7 @@ def test_write_recipe_records_link_args(tmp_path):
     data = tomllib.loads(path.read_text())
 
     assert data["translate"]["link_args"] == ["-rdynamic"]
+    assert data["translate"]["macros"] is True
     assert data["translate"]["comments"] is True
 
 

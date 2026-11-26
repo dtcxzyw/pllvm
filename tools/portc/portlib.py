@@ -267,12 +267,13 @@ def generate_module(
     prefix_map: str | None = None,
     builtin_file: tuple[str, str] | None = None,
     comments: bool = True,
+    macros: bool = True,
 ) -> int:
     """Compile one C file to a validated pllvm module.  Returns line count."""
     pll_path.parent.mkdir(parents=True, exist_ok=True)
     cache_dir.mkdir(parents=True, exist_ok=True)
     compile_flags = [*cflags]
-    if comments:
+    if comments or macros:
         compile_flags.append("-gline-tables-only")
     with tempfile.TemporaryDirectory(prefix="portc-") as temporary:
         work = Path(temporary)
@@ -303,39 +304,68 @@ def generate_module(
         run([llvm_as, str(ll), "-o", str(bc)])
         run([opt, "-S", f"-passes={passes}", str(bc), "-o", str(named)])
         raw = named.read_text()
-        if comments:
+        if comments or macros:
             if __package__:
                 from . import portcomments
             else:
                 import portcomments
+        if macros:
+            if __package__:
+                from . import portmacros
+            else:
+                import portmacros
 
-            plain = portcomments.strip_debug(raw)
-        else:
-            plain = normalize(raw)
-        body = plain
-        if comments:
             try:
-                body = portcomments.annotate(
+                macro_text = portmacros.rewrite(
                     raw,
                     source=source,
                     cflags=compile_flags,
                     clang=clang,
                     cwd=cwd,
                 )
+            except Exception as error:  # macros are best effort
+                macro_text = raw
+                print(
+                    f"warning: macro constants skipped for {source}: {error}",
+                    file=sys.stderr,
+                )
+        else:
+            macro_text = raw
+
+        def strip(candidate_text: str) -> str:
+            if comments or macros:
+                return portcomments.strip_debug(candidate_text)
+            return normalize(candidate_text)
+
+        plain = strip(macro_text)
+        original = strip(raw)
+        candidates = [plain]
+        if comments:
+            try:
+                candidates.insert(
+                    0,
+                    portcomments.annotate(
+                        macro_text,
+                        source=source,
+                        cflags=compile_flags,
+                        clang=clang,
+                        cwd=cwd,
+                    ),
+                )
             except Exception as error:  # comments are best effort
                 print(
                     f"warning: comments skipped for {source}: {error}",
                     file=sys.stderr,
                 )
+        if macro_text != raw and original not in candidates:
+            candidates.append(original)
 
         def finish(candidate_body: str) -> str:
             if builtin_file:
                 candidate_body = replace_file_builtin(candidate_body, *builtin_file)
             return header + "\n" + candidate_body
 
-        text = finish(body)
         candidate = work / pll_path.name
-        candidate.write_text(text)
         command = [
             pllvm,
             "--emit-llvm-text",
@@ -348,19 +378,24 @@ def generate_module(
             "-o",
             str(checked),
         ]
-        try:
-            run(command)
-        except PortError as error:
-            if body == plain:
-                raise
-            print(
-                f"warning: comments made {source} invalid; retrying without "
-                f"comments: {error}",
-                file=sys.stderr,
-            )
-            body = plain
+        text = ""
+        last_error: PortError | None = None
+        for index, body in enumerate(candidates):
             text = finish(body)
             candidate.write_text(text)
-            run(command)
+            try:
+                run(command)
+                break
+            except PortError as error:
+                last_error = error
+                if index + 1 < len(candidates):
+                    print(
+                        f"warning: generated module for {source} failed "
+                        f"validation; retrying with a simpler variant: {error}",
+                        file=sys.stderr,
+                    )
+        else:
+            assert last_error is not None
+            raise last_error
         pll_path.write_text(text)
     return len(text.splitlines())

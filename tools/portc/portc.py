@@ -251,6 +251,10 @@ class Manifest:
         return as_list(self.section("translate").get("link_args", []))
 
     @property
+    def translate_macros(self) -> bool:
+        return bool(self.section("translate").get("macros", True))
+
+    @property
     def translate_strip(self) -> list[str]:
         return as_list(self.section("translate").get("strip", []))
 
@@ -966,6 +970,7 @@ def generate_modules(
                 module.pll.relative_to(manifest.dir).as_posix(),
             ),
             comments=manifest.translate_comments,
+            macros=manifest.translate_macros,
         )
         return module, lines
 
@@ -1607,6 +1612,7 @@ def write_recipe(path: Path, values: dict) -> None:
     lines.append(f"strip = {toml_list(translate.get('strip', []))}")
     if translate.get("link_args"):
         lines.append(f"link_args = {toml_list(translate['link_args'])}")
+    lines.append(f"macros = {toml_bool(translate.get('macros', True))}")
     lines.append(f"comments = {toml_bool(translate.get('comments', True))}")
     lines.append("")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1644,6 +1650,7 @@ def command_new(args: argparse.Namespace) -> None:
             "cflags": [],
             "strip": [],
             "link_args": args.link_arg,
+            "macros": not args.no_macros,
         },
     }
     write_recipe(recipe, values)
@@ -1752,6 +1759,11 @@ def main() -> int:
         action="append",
         default=[],
         help="extra argument passed to the final linker; may be repeated",
+    )
+    new.add_argument(
+        "--no-macros",
+        action="store_true",
+        help="do not map integer macros to named pllvm constants",
     )
     new.add_argument("--no-build", action="store_true")
     new.add_argument("--force", action="store_true")
