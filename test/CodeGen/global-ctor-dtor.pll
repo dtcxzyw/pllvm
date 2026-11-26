@@ -1,0 +1,24 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; clang emits these as special appending globals, not as functions.
+; CHECK: @llvm.global_ctors = appending global
+; CHECK: @llvm.global_dtors = appending global
+
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @init, ptr null }]
+@llvm.global_dtors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @fini, ptr null }]
+
+define internal void @init() {
+entry:
+  ret void
+}
+
+define internal void @fini() {
+entry:
+  ret void
+}
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

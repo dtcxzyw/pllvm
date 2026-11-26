@@ -3735,7 +3735,14 @@ void Sema::Impl::parseGlobal(NodeId Node) {
   if (llvm::StringRef(Name).starts_with("llvm.")) {
     llvm::Intrinsic::ID Intrinsic = llvm::Intrinsic::lookupIntrinsicID(Name);
     if (Intrinsic == llvm::Intrinsic::not_intrinsic) {
-      error(DiagnosticID::err_invalid_intrinsic, NameIndex, {Name});
+      // clang emits these as special globals, not as functions.
+      bool SpecialGlobal =
+          Name == "llvm.used" || Name == "llvm.compiler.used" ||
+          Name == "llvm.global_ctors" || Name == "llvm.global_dtors" ||
+          Name == "llvm.global.annotations" || Name == "llvm.linker.options" ||
+          Name == "llvm.embedded.module" || Name == "llvm.commandline";
+      if (!SpecialGlobal)
+        error(DiagnosticID::err_invalid_intrinsic, NameIndex, {Name});
     } else {
       llvm::StringRef Triple = Options.TargetTriple;
       auto CheckTarget = [&](llvm::StringRef Prefix, llvm::StringRef Arch) {
