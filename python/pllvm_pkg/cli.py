@@ -2237,8 +2237,6 @@ def precompile_sources(
     package_mapping: str | None = None,
     slots: threading.BoundedSemaphore | None = None,
 ) -> int:
-    if not sources:
-        return 0
     modules: dict[Path, str] = {}
     inverse: dict[str, Path] = {}
     for source in sources:
@@ -2256,6 +2254,20 @@ def precompile_sources(
                 f"'{existing}' and '{path}'"
             )
         stems[path.stem] = path
+
+    prebuilt = cache_dir / "prebuilt"
+    prebuilt.mkdir(parents=True, exist_ok=True)
+    # A regenerated package can rename or remove support modules. Remove
+    # prebuilt objects and interfaces that no longer have a source so they are
+    # not linked into targets or exported through the package API.
+    expected = {f"{path.stem}.o" for path in modules}
+    expected.update(f"{path.stem}.plli" for path in modules)
+    for stale in prebuilt.iterdir():
+        if stale.is_file() and stale.name not in expected:
+            stale.unlink()
+    if not modules:
+        return 0
+
     dependencies: dict[Path, set[Path]] = {path: set() for path in modules}
     import_pattern = re.compile(r"^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*)", re.MULTILINE)
     by_stem = {path.stem: path for path in modules}
@@ -2275,8 +2287,6 @@ def precompile_sources(
                 dependencies[path].add(target)
     built: set[Path] = set()
     remaining = dict(dependencies)
-    prebuilt = cache_dir / "prebuilt"
-    prebuilt.mkdir(parents=True, exist_ok=True)
     while remaining:
         ready = [path for path, deps in remaining.items() if deps.issubset(built)]
         if not ready:

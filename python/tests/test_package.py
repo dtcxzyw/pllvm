@@ -595,6 +595,36 @@ def test_manifest_rejects_duplicate_module_stems(tmp_path):
         raise AssertionError("duplicate module stem was accepted")
 
 
+def test_precompile_prunes_stale_prebuilt_modules(tmp_path, monkeypatch):
+    src = tmp_path / "src"
+    src.mkdir()
+    keep = src / "keep.pll"
+    keep.write_text("")
+    cache = tmp_path / "cache"
+    prebuilt = cache / "prebuilt"
+    prebuilt.mkdir(parents=True)
+    for name in ("keep.o", "keep.plli", "stale.o", "stale.plli"):
+        (prebuilt / name).write_text("old")
+
+    def fake_run(command, **kwargs):
+        class Result:
+            returncode = 0
+
+        return Result()
+
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    assert cli.precompile_sources(tmp_path, "pkg", [keep], src, [], cache, 1) == 0
+    assert (prebuilt / "keep.o").exists()
+    assert (prebuilt / "keep.plli").exists()
+    assert not (prebuilt / "stale.o").exists()
+    assert not (prebuilt / "stale.plli").exists()
+
+    (prebuilt / "stale.o").write_text("old")
+    assert cli.precompile_sources(tmp_path, "pkg", [], src, [], cache, 1) == 0
+    assert not (prebuilt / "stale.o").exists()
+    assert not (prebuilt / "keep.o").exists()
+
+
 def test_patched_transitive_dependency_is_locked(tmp_path):
     import tomlkit
 
