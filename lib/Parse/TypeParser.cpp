@@ -218,6 +218,10 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
     llvm::SmallVector<semir::TypeId, 0> Fields;
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
       Fields.push_back(parseType(Cursor, Module, Host, Depth + 1));
+      // Field names are meaningful only on named structs, which Sema parses
+      // itself. Consume a name here so literal structs nested in a named type
+      // do not desynchronize the cursor.
+      Cursor.consume(TokenKind::Identifier);
       if (!Cursor.consume(TokenKind::Comma))
         break;
     }
@@ -229,6 +233,7 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
     llvm::SmallVector<semir::TypeId, 0> Fields;
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
       Fields.push_back(parseType(Cursor, Module, Host, Depth + 1));
+      Cursor.consume(TokenKind::Identifier);
       if (!Cursor.consume(TokenKind::Comma))
         break;
     }

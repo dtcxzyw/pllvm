@@ -13,6 +13,7 @@
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace pllvm {
@@ -640,7 +641,11 @@ public:
   TypeId addVector(TypeId Element, uint64_t Count, bool Scalable);
   TypeId addStruct(llvm::ArrayRef<TypeId> Fields, bool Packed, NameId Name);
   TypeId addNamedStruct(NameId Name);
-  void setStructBody(TypeId Id, llvm::ArrayRef<TypeId> Fields, bool Packed);
+  void setStructBody(TypeId Id, llvm::ArrayRef<TypeId> Fields, bool Packed,
+                     llvm::ArrayRef<NameId> FieldNames = {});
+  void setStructFieldNames(TypeId Id, llvm::ArrayRef<NameId> Names);
+  void copyStructFieldNames(TypeId From, TypeId To);
+  llvm::ArrayRef<NameId> getStructFieldNames(TypeId Id) const;
   void setStructOpaque(TypeId Id, bool Opaque);
   void setStructModule(TypeId Id, NameId Module);
   NameId getStructModule(TypeId Id) const { return NameId(get(Id).Data3); }
@@ -667,6 +672,7 @@ private:
   llvm::SmallVector<TypeId, 0> TypeList;
   llvm::SmallVector<uint32_t, 0> TargetExtIntegers;
   llvm::DenseMap<uint64_t, TypeId> ScalarTypes;
+  llvm::DenseMap<uint32_t, llvm::SmallVector<NameId, 0>> StructFieldNames;
 };
 
 class ConstantStore {
@@ -896,6 +902,17 @@ struct Module {
 /// Computes the size in bytes of a SemIR type for the given pointer width.
 uint64_t getTypeSize(const Module &Module, TypeId Type,
                      unsigned PointerWidthBits = 64);
+
+/// Returns the byte offset of a struct field, or nothing when the type is not
+/// a sized struct or the index is out of range.
+std::optional<uint64_t> getStructFieldOffset(const Module &Module, TypeId Type,
+                                             unsigned Index,
+                                             unsigned PointerWidthBits = 64);
+
+/// Looks up a named struct field. Field names are compile-time only and are
+/// erased before code generation.
+std::optional<unsigned> findStructFieldIndex(const Module &Module, TypeId Type,
+                                             llvm::StringRef Name);
 
 /// Computes the ABI alignment in bytes of a SemIR type for the given pointer
 /// width.

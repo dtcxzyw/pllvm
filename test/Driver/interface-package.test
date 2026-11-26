@@ -10,6 +10,8 @@
 ; BAD: cannot read interface
 ; CHECK: declare i32 @add(i32, i32)
 ; CHECK: call i32 @add(i32 20, i32 22)
+; CHECK-LABEL: define i64 @get_right
+; CHECK: ret i64
 
 import helper
 
@@ -17,4 +19,11 @@ define i32 @main() {
 entry:
   %r = call i32 @add(i32 20, i32 22)
   ret i32 %r
+}
+
+define i64 @get_right(ptr %p) {
+entry:
+  %slot = getelementptr %Pair, ptr %p, i32 0, i32 .right
+  %value = load i64, ptr %slot, align 8
+  ret i64 %value
 }

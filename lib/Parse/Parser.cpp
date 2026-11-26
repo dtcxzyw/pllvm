@@ -1160,6 +1160,10 @@ NodeId ParserImpl::parseTypeNode(TokenIndex Limit) {
       break;
     }
     case ParseTask::Action::ListNext: {
+      // A struct field may carry a source-level name after its type. The name
+      // is compile-time only and is not a type child; consuming it here keeps
+      // the enclosing Type range covering the whole definition.
+      Cursor.consume(TokenKind::Identifier);
       if (Cursor.consume(TokenKind::Comma)) {
         Tasks.push_back(Task);
         PushParse();

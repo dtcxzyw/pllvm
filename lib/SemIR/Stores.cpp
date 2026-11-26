@@ -123,7 +123,7 @@ TypeId TypeStore::addNamedStruct(NameId Name) {
 }
 
 void TypeStore::setStructBody(TypeId Id, llvm::ArrayRef<TypeId> Fields,
-                              bool Packed) {
+                              bool Packed, llvm::ArrayRef<NameId> FieldNames) {
   Type &Type = get(Id);
   uint32_t Start = static_cast<uint32_t>(TypeList.size());
   TypeList.append(Fields.begin(), Fields.end());
@@ -131,6 +131,31 @@ void TypeStore::setStructBody(TypeId Id, llvm::ArrayRef<TypeId> Fields,
   Type.Data0 = Start;
   Type.Data1 = static_cast<uint32_t>(Fields.size());
   Type.Flags = Packed ? 1 : 0;
+  setStructFieldNames(Id, FieldNames);
+}
+
+void TypeStore::setStructFieldNames(TypeId Id, llvm::ArrayRef<NameId> Names) {
+  if (llvm::all_of(Names, [](NameId Name) { return !Name.isValid(); })) {
+    StructFieldNames.erase(Id.getRawEncoding());
+    return;
+  }
+  StructFieldNames[Id.getRawEncoding()].assign(Names.begin(), Names.end());
+}
+
+void TypeStore::copyStructFieldNames(TypeId From, TypeId To) {
+  auto It = StructFieldNames.find(From.getRawEncoding());
+  if (It == StructFieldNames.end()) {
+    StructFieldNames.erase(To.getRawEncoding());
+    return;
+  }
+  StructFieldNames[To.getRawEncoding()] = It->second;
+}
+
+llvm::ArrayRef<NameId> TypeStore::getStructFieldNames(TypeId Id) const {
+  auto It = StructFieldNames.find(Id.getRawEncoding());
+  if (It == StructFieldNames.end())
+    return {};
+  return It->second;
 }
 
 void TypeStore::setStructOpaque(TypeId Id, bool Opaque) {

@@ -1,3 +1,5 @@
+%Pair = type { i32 left, i64 right }
+
 define i32 @add(i32 %a, i32 %b) {
 entry:
   %r = add i32 %a, %b

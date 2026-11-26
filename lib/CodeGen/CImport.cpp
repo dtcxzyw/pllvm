@@ -217,6 +217,7 @@ struct CImporter::Impl {
   semir::TypeId convertLLVMType(llvm::Type *Type);
   struct CRecordLayout {
     llvm::SmallVector<semir::TypeId, 0> Fields;
+    llvm::SmallVector<semir::NameId, 0> FieldNames;
     bool Packed = false;
   };
   CRecordLayout buildCRecordLayout(clang::RecordDecl *Decl);
@@ -385,7 +386,8 @@ void CImporter::Impl::fillRecordType(clang::RecordDecl *Decl,
     return;
   FilledRecords.insert(Decl);
   CRecordLayout Layout = buildCRecordLayout(Decl);
-  Module.Types.setStructBody(Type, Layout.Fields, Layout.Packed);
+  Module.Types.setStructBody(Type, Layout.Fields, Layout.Packed,
+                             Layout.FieldNames);
   Module.Types.setStructOpaque(Type, false);
 }
 
@@ -485,6 +487,7 @@ CImporter::Impl::buildCRecordLayout(clang::RecordDecl *Decl) {
   uint64_t Align = RecordLayout.getAlignment().getQuantity();
   struct Field {
     semir::TypeId Type;
+    semir::NameId Name;
     uint64_t Offset = 0;
     uint64_t Size = 0;
     uint64_t Align = 1;
@@ -495,6 +498,8 @@ CImporter::Impl::buildCRecordLayout(clang::RecordDecl *Decl) {
     clang::QualType FieldType = FieldDecl->getType();
     Field Field;
     Field.Type = convertCType(FieldType);
+    if (!FieldDecl->getName().empty())
+      Field.Name = Module.Names.add(FieldDecl->getName());
     Field.Size = AST->getTypeSizeInChars(FieldType).getQuantity();
     Field.Align = AST->getTypeAlignInChars(FieldType).getQuantity();
     Field.Offset = RecordLayout.getFieldOffset(FieldDecl->getFieldIndex()) / 8;
@@ -545,8 +550,10 @@ CImporter::Impl::buildCRecordLayout(clang::RecordDecl *Decl) {
     Layout.Packed = false;
     return Layout;
   }
-  for (const Field &Field : Fields)
+  for (const Field &Field : Fields) {
     Layout.Fields.push_back(Field.Type);
+    Layout.FieldNames.push_back(Field.Name);
+  }
   return Layout;
 }
 

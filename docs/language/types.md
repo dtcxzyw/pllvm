@@ -6,6 +6,57 @@ Runtime types are LLVM IR types. The [LLVM Language
 Reference](https://llvm.org/docs/LangRef.html) defines them, their constants,
 and their semantics; pllvm adds no runtime types.
 
+## Struct field names
+
+A named struct may give its fields names:
+
+```llvm
+%Conn = type {
+  i32 fd,
+  ptr addr,
+  i64 bytes_read,
+}
+
+%p = getelementptr %Conn, ptr %c, i32 0, i32 .bytes_read
+```
+
+A field designator is written where an aggregate index is expected and is
+spelled as a dot followed by the field name. It resolves against the type
+produced by the preceding index, so nested fields are written as a sequence:
+
+```llvm
+%y = getelementptr %Outer, ptr %p, i32 0, i32 .inner, i32 .y
+```
+
+`extractvalue` and `insertvalue` use the same designator without the leading
+integer type:
+
+```llvm
+%x = extractvalue %Inner %value, .x
+%next = insertvalue %Inner %value, i32 7, .x
+```
+
+Field names are compile-time metadata. They are erased before lowering, do not
+change the LLVM type, ABI, mangling, or link name, and are carried through
+module interfaces so imported types keep them. Adding, removing, or reordering
+fields updates a `.field` reference automatically; a misspelled name is a
+compile-time error.
+
+Names are optional. Literal structs, union storage layouts, bitfields, and
+padding fields remain positional and use numeric indices. A field name must be
+unique within its struct. An unknown name or a designator on a non-struct type
+is an error.
+
+Static assertions can check field positions and offsets with
+`@pllvm.meta.field_index_is` and `@pllvm.meta.field_offset_is`:
+
+```llvm
+static_assert @pllvm.meta.field_index_is(%Conn, "bytes_read", 2),
+              "bytes_read moved"
+static_assert @pllvm.meta.field_offset_is(%Conn, "bytes_read", 16),
+              "bytes_read layout changed"
+```
+
 ## Meta types
 
 Meta values have a separate, small type system:

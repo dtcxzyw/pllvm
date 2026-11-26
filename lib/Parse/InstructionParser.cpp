@@ -630,6 +630,120 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     PendingRanges.push_back({Begin, Cursor.previousIndex()});
     return Constant;
   };
+  std::function<std::string(semir::TypeId)> TypeDisplay =
+      [&](semir::TypeId Type) -> std::string {
+    if (!Type.isValid())
+      return "<invalid>";
+    const semir::Type &Record = Context.Module.Types.get(Type);
+    switch (Record.Kind) {
+    case semir::TypeKind::Integer:
+    case semir::TypeKind::Byte:
+      return "i" + std::to_string(Record.Data0);
+    case semir::TypeKind::Pointer:
+      return "ptr";
+    case semir::TypeKind::Array:
+      return "[" + std::to_string(Record.Data1) + " x " +
+             TypeDisplay(semir::TypeId(Record.Data0)) + "]";
+    case semir::TypeKind::Vector:
+      return "<" + std::to_string(Record.Data1) + " x " +
+             TypeDisplay(semir::TypeId(Record.Data0)) + ">";
+    case semir::TypeKind::Struct: {
+      semir::NameId Name(Record.Data2);
+      if (Name.isValid())
+        return ("%" + Context.Module.Names.get(Name)).str();
+      return "<anonymous struct>";
+    }
+    default:
+      return "non-struct type";
+    }
+  };
+  auto ParseFieldName = [&](TokenCursor &Cursor, std::string &Name) -> bool {
+    if (!Cursor.consume(TokenKind::Dot))
+      return false;
+    if (!Cursor.at(TokenKind::Identifier)) {
+      Context.Host.reportError(DiagnosticID::err_expected_token,
+                               Cursor.getIndex(),
+                               {"field name", Cursor.spelling().str()});
+      return true;
+    }
+    Name = Cursor.spelling().str();
+    Cursor.advance();
+    return true;
+  };
+  auto MakeIndexValue = [&](semir::TypeId IndexType,
+                            uint64_t Index) -> semir::ValueId {
+    unsigned Bits = 32;
+    if (IndexType.isValid()) {
+      const semir::Type &Record = Context.Module.Types.get(IndexType);
+      if (Record.Kind == semir::TypeKind::Integer ||
+          Record.Kind == semir::TypeKind::Byte)
+        Bits = Record.Data0;
+      else {
+        Context.Host.reportError(DiagnosticID::err_invalid_gep,
+                                 Cursor.getIndex(),
+                                 {"index must have an integer type, but got '" +
+                                  TypeDisplay(IndexType) + "'"});
+        IndexType = Context.Module.Types.addInteger(32);
+      }
+    } else {
+      IndexType = Context.Module.Types.addInteger(32);
+    }
+    semir::ConstantId Constant = Context.Module.Constants.addInteger(
+        IndexType, llvm::APInt(Bits, Index));
+    return Context.Host.makeConstantValue(IndexType, Constant);
+  };
+  auto IndexedType = [&](semir::TypeId Type, uint64_t Index) -> semir::TypeId {
+    if (!Type.isValid())
+      return semir::TypeId();
+    const semir::Type &Record = Context.Module.Types.get(Type);
+    if (Record.Kind == semir::TypeKind::Struct) {
+      if (Index >= Record.Data1)
+        return semir::TypeId();
+      return Context.Module.Types.getTypeList(Record.Data0,
+                                              Record.Data1)[Index];
+    }
+    if (Record.Kind == semir::TypeKind::Array ||
+        Record.Kind == semir::TypeKind::Vector)
+      return semir::TypeId(Record.Data0);
+    return semir::TypeId();
+  };
+  auto ResolveField = [&](semir::TypeId Type, llvm::StringRef Name,
+                          TokenIndex Location) -> std::optional<unsigned> {
+    if (!Type.isValid() ||
+        Context.Module.Types.get(Type).Kind != semir::TypeKind::Struct) {
+      Context.Host.reportError(DiagnosticID::err_invalid_field, Location,
+                               {Name.str(), TypeDisplay(Type)});
+      return std::nullopt;
+    }
+    std::optional<unsigned> Index =
+        semir::findStructFieldIndex(Context.Module, Type, Name);
+    if (!Index)
+      Context.Host.reportError(DiagnosticID::err_unknown_field, Location,
+                               {TypeDisplay(Type), Name.str()});
+    return Index;
+  };
+  auto ParseAggregateIndices = [&](semir::TypeId &Current,
+                                   llvm::SmallVectorImpl<unsigned> &Indices) {
+    while (Cursor.consume(TokenKind::Comma)) {
+      std::string FieldText;
+      if (ParseFieldName(Cursor, FieldText)) {
+        std::optional<unsigned> Field =
+            ResolveField(Current, FieldText, Cursor.previousIndex());
+        if (Field) {
+          Indices.push_back(*Field);
+          Current = IndexedType(Current, *Field);
+        } else {
+          Indices.push_back(0);
+        }
+        continue;
+      }
+      uint64_t Index = 0;
+      Cursor.spelling().getAsInteger(10, Index);
+      Cursor.advance();
+      Indices.push_back(static_cast<unsigned>(Index));
+      Current = IndexedType(Current, Index);
+    }
+  };
   auto IsTypeKeyword = [&]() {
     if (Cursor.at(TokenKind::LocalName) || Cursor.at(TokenKind::LBracket) ||
         Cursor.at(TokenKind::LBrace) || Cursor.at(TokenKind::Less))
@@ -1583,9 +1697,72 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     semir::TypeId PointerType = ParseInstructionType(Cursor);
     llvm::SmallVector<semir::ValueId, 4> Operands;
     Operands.push_back(ParseInstructionValue(PointerType, Cursor));
+    semir::TypeId CurrentType = SourceType;
+    bool FirstIndex = true;
     while (Cursor.consume(TokenKind::Comma)) {
+      TokenIndex FieldLocation = Cursor.getIndex();
+      std::string FieldText;
+      if (ParseFieldName(Cursor, FieldText)) {
+        if (FirstIndex) {
+          Context.Host.reportError(
+              DiagnosticID::err_invalid_gep, FieldLocation,
+              {"a field designator requires a preceding struct index"});
+          FirstIndex = false;
+          continue;
+        }
+        std::optional<unsigned> Field =
+            ResolveField(CurrentType, FieldText, FieldLocation);
+        if (Field) {
+          Operands.push_back(
+              MakeIndexValue(Context.Module.Types.addInteger(32), *Field));
+          PendingRanges.push_back({FieldLocation, Cursor.previousIndex()});
+          CurrentType = IndexedType(CurrentType, *Field);
+        }
+        FirstIndex = false;
+        continue;
+      }
       semir::TypeId IndexType = ParseInstructionType(Cursor);
-      Operands.push_back(ParseInstructionValue(IndexType, Cursor));
+      if (Cursor.at(TokenKind::Dot)) {
+        FieldLocation = Cursor.getIndex();
+        if (ParseFieldName(Cursor, FieldText)) {
+          if (FirstIndex) {
+            Context.Host.reportError(
+                DiagnosticID::err_invalid_gep, FieldLocation,
+                {"a field designator requires a preceding struct index"});
+          } else {
+            std::optional<unsigned> Field =
+                ResolveField(CurrentType, FieldText, FieldLocation);
+            if (Field) {
+              Operands.push_back(MakeIndexValue(IndexType, *Field));
+              PendingRanges.push_back({FieldLocation, Cursor.previousIndex()});
+              CurrentType = IndexedType(CurrentType, *Field);
+            }
+          }
+          FirstIndex = false;
+          continue;
+        }
+      }
+      semir::ValueId IndexValue = ParseInstructionValue(IndexType, Cursor);
+      Operands.push_back(IndexValue);
+      if (!FirstIndex) {
+        const semir::Value &IndexRecord = Context.Module.Values.get(IndexValue);
+        if (IndexRecord.Kind == semir::ValueKind::Constant) {
+          const semir::Constant &Constant =
+              Context.Module.Constants.get(semir::ConstantId(IndexRecord.Data));
+          if (Constant.Kind == semir::ConstantKind::Integer) {
+            CurrentType =
+                IndexedType(CurrentType,
+                            Context.Module.Constants
+                                .getInteger(semir::ConstantId(IndexRecord.Data))
+                                .getZExtValue());
+          } else {
+            CurrentType = semir::TypeId();
+          }
+        } else {
+          CurrentType = semir::TypeId();
+        }
+      }
+      FirstIndex = false;
     }
     semir::TypeId ResultType = Context.Module.Types.addPointer(0);
     InstructionEmission &Inst =
@@ -2277,27 +2454,10 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     auto Aggregate = ParseInstructionTypedValue(Cursor);
     llvm::SmallVector<semir::ValueId, 4> Operands = {Aggregate.second};
     llvm::SmallVector<unsigned, 4> Indices;
-    while (Cursor.consume(TokenKind::Comma)) {
-      uint64_t Index = 0;
-      Cursor.spelling().getAsInteger(10, Index);
-      Indices.push_back(static_cast<unsigned>(Index));
-      Cursor.advance();
-    }
-    semir::TypeId ResultType = Aggregate.first;
-    for (unsigned Index : Indices) {
-      const semir::Type &Type = Context.Module.Types.get(ResultType);
-      if (Type.Kind == semir::TypeKind::Struct) {
-        llvm::ArrayRef<semir::TypeId> Fields =
-            Context.Module.Types.getTypeList(Type.Data0, Type.Data1);
-        if (Index < Fields.size())
-          ResultType = Fields[Index];
-      } else if (Type.Kind == semir::TypeKind::Array ||
-                 Type.Kind == semir::TypeKind::Vector) {
-        ResultType = semir::TypeId(Type.Data0);
-      }
-    }
+    semir::TypeId CurrentType = Aggregate.first;
+    ParseAggregateIndices(CurrentType, Indices);
     InstructionEmission &Inst =
-        Add(semir::Opcode::ExtractValue, ResultType, Operands);
+        Add(semir::Opcode::ExtractValue, CurrentType, Operands);
     Inst.Indices.append(Indices.begin(), Indices.end());
     Inst.Extra0 = Indices.empty() ? 0 : Indices[0];
     return;
@@ -2309,12 +2469,8 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     llvm::SmallVector<semir::ValueId, 4> Operands = {Aggregate.second,
                                                      Element.second};
     llvm::SmallVector<unsigned, 4> Indices;
-    while (Cursor.consume(TokenKind::Comma)) {
-      uint64_t Index = 0;
-      Cursor.spelling().getAsInteger(10, Index);
-      Indices.push_back(static_cast<unsigned>(Index));
-      Cursor.advance();
-    }
+    semir::TypeId CurrentType = Aggregate.first;
+    ParseAggregateIndices(CurrentType, Indices);
     InstructionEmission &Inst =
         Add(semir::Opcode::InsertValue, Aggregate.first, Operands);
     Inst.Indices.append(Indices.begin(), Indices.end());

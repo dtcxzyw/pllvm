@@ -1,0 +1,18 @@
+; RUN: not %pllvm --check %s 2>&1 | %FileCheck %s
+
+; CHECK-DAG: duplicate field 'x' in struct type 'S'
+; CHECK-DAG: struct type '%S' has no field named 'missing'
+; CHECK-DAG: field designator '.x' requires a struct type, but got '[4 x i32]'
+; CHECK-DAG: a field designator requires a preceding struct index
+
+%S = type { i32 x, i64 x }
+
+@array = global [4 x i32] zeroinitializer
+
+define i32 @bad(ptr %p) {
+entry:
+  %a = getelementptr %S, ptr %p, i32 0, i32 .missing
+  %b = getelementptr [4 x i32], ptr @array, i32 0, i32 .x
+  %c = getelementptr %S, ptr %p, i32 .x
+  ret i32 0
+}

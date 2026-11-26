@@ -75,6 +75,8 @@ public:
   virtual semir::ConstantId parseConstantRange(semir::TypeId Type,
                                                TokenIndex Begin, TokenIndex End,
                                                TokenIndex &Next) = 0;
+  virtual semir::ValueId makeConstantValue(semir::TypeId Type,
+                                           semir::ConstantId Constant) = 0;
   virtual semir::ConstantId parseTemplateIntExpression(semir::TypeId Type,
                                                        TokenIndex Begin,
                                                        TokenIndex End,

@@ -407,6 +407,19 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
     Os << "type " << Module.Names.get(Type.Name) << " ";
     writeTypeBody(Module, Type.Type, Os);
     Os << "\n";
+    llvm::ArrayRef<NameId> FieldNames =
+        Module.Types.getStructFieldNames(Type.Type);
+    if (!FieldNames.empty()) {
+      Os << "fields " << Module.Names.get(Type.Name);
+      for (NameId Field : FieldNames) {
+        Os << ' ';
+        if (Field.isValid())
+          Os << Module.Names.get(Field);
+        else
+          Os << '-';
+      }
+      Os << "\n";
+    }
   }
   for (const MetaItem &Item : Module.MetaItems) {
     llvm::StringRef Kind = "function";
@@ -1200,7 +1213,44 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
     for (TypeId Field :
          NewModule->Types.getTypeList(Record.Data0, Record.Data1))
       Fields.push_back(Field);
-    NewModule->Types.setStructBody(Named, Fields, (Record.Flags & 1) != 0);
+    NewModule->Types.setStructBody(
+        Named, Fields, (Record.Flags & 1) != 0,
+        NewModule->Types.getStructFieldNames(*BodyType));
+  }
+
+  for (llvm::StringRef Line : Lines) {
+    if (!Line.starts_with("fields "))
+      continue;
+    Line = Line.drop_front(7);
+    size_t Space = Line.find(' ');
+    if (Space == llvm::StringRef::npos)
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "malformed interface fields");
+    llvm::StringRef TypeName = Line.take_front(Space);
+    llvm::StringRef Rest = Line.drop_front(Space + 1).trim();
+    TypeId Named;
+    for (const ExportedType &Exported : NewModule->ExportedTypes) {
+      if (NewModule->Names.get(Exported.Name) == TypeName) {
+        Named = Exported.Type;
+        break;
+      }
+    }
+    if (!Named.isValid())
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "interface fields reference an unknown "
+                                     "type");
+    llvm::SmallVector<NameId, 0> FieldNames;
+    while (!Rest.empty()) {
+      llvm::StringRef Word = Rest.split(' ').first;
+      Rest = Rest.drop_front(Word.size()).trim();
+      FieldNames.push_back(Word == "-" ? NameId() : NewModule->Names.add(Word));
+    }
+    const Type &Record = NewModule->Types.get(Named);
+    if (Record.Kind != TypeKind::Struct || FieldNames.size() != Record.Data1)
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "interface field count does not match "
+                                     "the type body");
+    NewModule->Types.setStructFieldNames(Named, FieldNames);
   }
 
   for (llvm::StringRef Line : Lines) {

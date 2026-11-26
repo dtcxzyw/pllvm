@@ -21,6 +21,12 @@ PLLVM_DIAG(err_rejected_directive, Error,
            "the build target")
 PLLVM_DIAG(err_duplicate_definition, Error, "redefinition of '{0}'")
 PLLVM_DIAG(err_unknown_type, Error, "unknown type '{0}'")
+PLLVM_DIAG(err_unknown_field, Error,
+           "struct type '{0}' has no field named '{1}'")
+PLLVM_DIAG(err_duplicate_field, Error,
+           "duplicate field '{0}' in struct type '{1}'")
+PLLVM_DIAG(err_invalid_field, Error,
+           "field designator '.{0}' requires a struct type, but got '{1}'")
 PLLVM_DIAG(err_invalid_type, Error, "invalid type '{0}'")
 PLLVM_DIAG(err_unknown_symbol, Error, "use of undeclared symbol '{0}'")
 PLLVM_DIAG(err_type_mismatch, Error, "type mismatch: expected '{0}', got '{1}'")

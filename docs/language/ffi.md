@@ -91,7 +91,9 @@ object-like integer, character, and string macros. Struct layout, padding,
 alignment, unions, and bitfields come from clang's record layout. Ordinary and
 packed structs keep named fields; unions, bitfields, and irregular packed
 records use a storage layout whose first field is a byte array and whose
-alignment is restored by a zero-length integer array. Declarations
+alignment is restored by a zero-length integer array. Field names are also
+available to GEP and `extractvalue`/`insertvalue`, so imported struct accesses
+can use `i32 .field` instead of a positional index. Declarations
 are lowered with clang's target ABI information, so `sret`, `byval`, `signext`,
 `zeroext`, alignment, and varargs match the C header. Calls to imported
 functions apply the imported extension attributes. Function-like macros and

@@ -610,12 +610,10 @@ void Expander::collectMacroDefinitions() {
     if (!keyword(I, "macro"))
       continue;
     uint32_t NameIndex = I + 1;
-    if (!at(NameIndex, TokenKind::GlobalName)) {
-      Diagnostics.report(DiagnosticID::err_macro_invalid,
-                         Tokens.getLocation(TokenIndex(NameIndex)),
-                         {"expected a macro name after 'macro'"});
+    // `macro` is also a legal struct field name. Only treat it as a definition
+    // when it is followed by the global name that a definition requires.
+    if (!at(NameIndex, TokenKind::GlobalName))
       continue;
-    }
     uint32_t Cursor = NameIndex + 1;
     if (at(Cursor, TokenKind::LParen)) {
       Cursor = findMatching(Cursor, TokenKind::LParen, TokenKind::RParen) + 1;

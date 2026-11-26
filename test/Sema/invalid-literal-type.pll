@@ -2,8 +2,8 @@
 
 ; Integer literals only form constants of integer or byte type.  Reject other
 ; expected types before lowering casts the type to llvm::IntegerType.  A named
-; type is opaque while global initializers are parsed, so its body must be
-; resolved before the check can run.
+; type with an integer body is still rejected even though type bodies are
+; resolved before global initializers.
 
 ; CHECK-DAG: integer literal is not valid for type 'ptr'
 ; CHECK-DAG: floating-point literal is not valid for type 'ptr'

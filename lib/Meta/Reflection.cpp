@@ -9,6 +9,8 @@ constexpr MetaParamKind Type = MetaParamKind::Type;
 
 constexpr MetaParamKind Integer = MetaParamKind::Integer;
 
+constexpr MetaParamKind String = MetaParamKind::String;
+
 constexpr MetaReturnKind Bool = MetaReturnKind::Bool;
 
 constexpr MetaReturnKind Int = MetaReturnKind::Integer;
@@ -16,6 +18,8 @@ constexpr MetaReturnKind Int = MetaReturnKind::Integer;
 const MetaParamKind TypeParam[] = {Type};
 
 const MetaParamKind TypeIntegerParams[] = {Type, Integer};
+
+const MetaParamKind TypeStringIntegerParams[] = {Type, String, Integer};
 
 const MetaFunction Functions[] = {
     {"pllvm.meta.size_is", Bool, TypeIntegerParams},
@@ -32,6 +36,8 @@ const MetaFunction Functions[] = {
     {"pllvm.meta.type_is_vector", Bool, TypeParam},
     {"pllvm.meta.type_is_struct", Bool, TypeParam},
     {"pllvm.meta.type_is_function", Bool, TypeParam},
+    {"pllvm.meta.field_index_is", Bool, TypeStringIntegerParams},
+    {"pllvm.meta.field_offset_is", Bool, TypeStringIntegerParams},
     {"pllvm.meta.type_size", Int, TypeParam},
     {"pllvm.meta.type_align", Int, TypeParam},
 };

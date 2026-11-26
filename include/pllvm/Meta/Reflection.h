@@ -8,7 +8,7 @@
 namespace pllvm::meta {
 
 /// The argument kind of a compiler-provided reflection helper.
-enum class MetaParamKind : unsigned char { Type, Integer };
+enum class MetaParamKind : unsigned char { Type, Integer, String };
 
 /// The result kind of a compiler-provided reflection helper.
 enum class MetaReturnKind : unsigned char { Bool, Integer };

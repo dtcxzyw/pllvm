@@ -1,0 +1,44 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; Field names are compile-time only.  They are erased from the LLVM types and
+; indexes are resolved to the same constants a positional GEP would use.
+; CHECK-DAG: %Inner = type { i32, i64 }
+; CHECK-DAG: %Outer = type { i32, %Inner, [4 x i8] }
+
+%Inner = type { i32 x, i64 y }
+%Outer = type { i32 tag, %Inner inner, [4 x i8] raw }
+
+@outer = global %Outer zeroinitializer
+@inner_y = global ptr getelementptr (%Outer, ptr @outer, i32 0, i32 .inner, i32 .y)
+
+define i64 @get_inner_y(ptr %p) {
+entry:
+  %slot = getelementptr %Outer, ptr %p, i32 0, i32 .inner, i32 .y
+  %value = load i64, ptr %slot, align 8
+  ret i64 %value
+}
+
+; CHECK-LABEL: define i64 @get_inner_y
+; CHECK: getelementptr {{.*}}i64 8
+; CHECK: getelementptr {{.*}}i64 8
+; CHECK: load i64
+
+define i64 @extract_y(%Outer %value) {
+entry:
+  %y = extractvalue %Outer %value, .inner, .y
+  ret i64 %y
+}
+
+; CHECK-LABEL: define i64 @extract_y
+; CHECK: extractvalue %Outer %value, 1, 1
+
+define %Outer @set_tag(%Outer %value, i32 %tag) {
+entry:
+  %next = insertvalue %Outer %value, i32 %tag, .tag
+  ret %Outer %next
+}
+
+; CHECK-LABEL: define %Outer @set_tag
+; CHECK: insertvalue %Outer %value, i32 %tag, 0

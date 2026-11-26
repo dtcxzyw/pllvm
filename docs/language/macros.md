@@ -291,8 +291,18 @@ const $pair_size = i64 @pllvm.meta.type_size({ i32, i64 })
 ```
 
 Reflection covers type size, alignment, kind, struct fields, array lengths, and
-function signatures. `@pllvm.meta.error` and `@pllvm.meta.warning` report
-source-located diagnostics from meta code.
+function signatures. Field position and offset are checked with the boolean
+forms:
+
+```llvm
+static_assert @pllvm.meta.field_index_is(%Pair, "second", 1),
+              "field order changed"
+static_assert @pllvm.meta.field_offset_is(%Pair, "second", 8),
+              "field layout changed"
+```
+
+`@pllvm.meta.error` and `@pllvm.meta.warning` report source-located diagnostics
+from meta code.
 
 ```llvm
 proc_macro define void @gen_add(type $ty, symbol $name) {

@@ -1,0 +1,18 @@
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; CHECK: %c.Point2 = type { i32, i32 }
+; CHECK: @point = global %c.Point2 zeroinitializer
+; CHECK-LABEL: define i32 @get_y
+; CHECK: getelementptr {{.*}}i64 4
+
+importC "c_types2.h" as c
+
+@point = global %c.Point2 zeroinitializer
+
+define i32 @get_y(ptr %p) {
+entry:
+  %slot = getelementptr %c.Point2, ptr %p, i32 0, i32 .y
+  %value = load i32, ptr %slot, align 4
+  ret i32 %value
+}

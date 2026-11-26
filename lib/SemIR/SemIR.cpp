@@ -239,5 +239,33 @@ uint64_t getTypeSize(const Module &Module, TypeId Type,
   return Types.layout().getTypeAllocSize(LlvmType);
 }
 
+std::optional<uint64_t> getStructFieldOffset(const Module &Module,
+                                             TypeId TypeIdValue, unsigned Index,
+                                             unsigned PointerWidthBits) {
+  const Type &Record = Module.Types.get(TypeIdValue);
+  if (Record.Kind != TypeKind::Struct || Index >= Record.Data1)
+    return std::nullopt;
+  LayoutTypes Types(Module, PointerWidthBits);
+  auto *Struct =
+      llvm::dyn_cast_or_null<llvm::StructType>(Types.get(TypeIdValue));
+  if (!Struct || !Struct->isSized())
+    return std::nullopt;
+  return Types.layout().getStructLayout(Struct)->getElementOffset(Index);
+}
+
+std::optional<unsigned> findStructFieldIndex(const Module &Module,
+                                             TypeId TypeIdValue,
+                                             llvm::StringRef Name) {
+  const Type &Record = Module.Types.get(TypeIdValue);
+  if (Record.Kind != TypeKind::Struct)
+    return std::nullopt;
+  llvm::ArrayRef<NameId> Names = Module.Types.getStructFieldNames(TypeIdValue);
+  for (unsigned I = 0; I != Names.size(); ++I) {
+    if (Names[I].isValid() && Module.Names.get(Names[I]) == Name)
+      return I;
+  }
+  return std::nullopt;
+}
+
 } // namespace semir
 } // namespace pllvm

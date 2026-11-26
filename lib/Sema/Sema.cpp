@@ -1427,7 +1427,7 @@ struct Sema::Impl : codegen::CImportHooks,
   std::pair<semir::TypeId, semir::ValueId> parseTypedValue(TokenCursor &Cursor,
                                                            unsigned Depth = 0);
   semir::ValueId makeConstantValue(semir::TypeId Type,
-                                   semir::ConstantId Constant);
+                                   semir::ConstantId Constant) override;
   semir::ValueId makeBlockValue(semir::BlockId Block);
   semir::ValueId lookupValue(llvm::StringRef Name, TokenIndex Index,
                              semir::TypeId Expected) override;
@@ -2051,6 +2051,11 @@ void Sema::Impl::run() {
   prepareMetaFunctions();
   importMetaDefinitions();
   prepareConstants();
+  // Type bodies can use constants as array bounds, while global initializers
+  // and constant GEP expressions can use field names. Resolve bodies after
+  // constants but before metadata, functions, and globals.
+  for (NodeId Node : TypeDefinitionNodes)
+    parseTypeBody(Node);
   prepareMetadata();
   prepareFunctions();
   prepareGlobals();
@@ -2072,8 +2077,6 @@ void Sema::Impl::run() {
     if (!Import.Path.empty())
       Module.ImportPaths.push_back(Import.Path);
 
-  for (NodeId Node : TypeDefinitionNodes)
-    parseTypeBody(Node);
   preinstantiateTemplates();
   for (NodeId Item : Parsed.Items) {
     if (this->syntax().Tree.getNodeKind(Item) == NodeKind::MetaStaticAssert &&
@@ -4174,10 +4177,28 @@ void Sema::Impl::parseTypeBody(NodeId Node) {
 
   bool Packed = false;
   llvm::SmallVector<semir::TypeId, 0> Fields;
+  llvm::SmallVector<semir::NameId, 0> FieldNames;
+  llvm::StringSet<> SeenFields;
+  auto ParseField = [&]() {
+    Fields.push_back(parseType(Cursor));
+    semir::NameId FieldName;
+    if (Cursor.at(TokenKind::Identifier)) {
+      TokenIndex FieldLocation = Cursor.getIndex();
+      std::string FieldText = Cursor.spelling().str();
+      Cursor.advance();
+      if (!SeenFields.insert(FieldText).second) {
+        error(DiagnosticID::err_duplicate_field, FieldLocation,
+              {FieldText, Name});
+      } else {
+        FieldName = Module.Names.add(FieldText);
+      }
+    }
+    FieldNames.push_back(FieldName);
+  };
   if (Cursor.at(TokenKind::LBrace)) {
     Cursor.advance();
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
-      Fields.push_back(parseType(Cursor));
+      ParseField();
       if (!Cursor.consume(TokenKind::Comma))
         break;
     }
@@ -4187,7 +4208,7 @@ void Sema::Impl::parseTypeBody(NodeId Node) {
     Packed = true;
     Cursor.advance(2);
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
-      Fields.push_back(parseType(Cursor));
+      ParseField();
       if (!Cursor.consume(TokenKind::Comma))
         break;
     }
@@ -4201,11 +4222,12 @@ void Sema::Impl::parseTypeBody(NodeId Node) {
       uint32_t OriginalName = Module.Types.get(TypeId).Data2;
       Module.Types.get(TypeId) = Module.Types.get(Alias);
       Module.Types.get(TypeId).Data2 = OriginalName;
+      Module.Types.copyStructFieldNames(Alias, TypeId);
     }
     CheckLiteralUses();
     return;
   }
-  Module.Types.setStructBody(TypeId, Fields, Packed);
+  Module.Types.setStructBody(TypeId, Fields, Packed, FieldNames);
   CheckLiteralUses();
 }
 
@@ -4554,7 +4576,13 @@ Sema::Impl::importType(const semir::Module &Source, semir::TypeId Type,
       for (semir::TypeId Field :
            Source.Types.getTypeList(Record.Data0, Record.Data1))
         Fields.push_back(importType(Source, Field, Cache));
-      Module.Types.setStructBody(Result, Fields, (Record.Flags & 1) != 0);
+      llvm::SmallVector<semir::NameId, 0> FieldNames;
+      for (semir::NameId Field : Source.Types.getStructFieldNames(Type))
+        FieldNames.push_back(Field.isValid()
+                                 ? Module.Names.add(Source.Names.get(Field))
+                                 : semir::NameId());
+      Module.Types.setStructBody(Result, Fields, (Record.Flags & 1) != 0,
+                                 FieldNames);
       Module.Types.setStructOpaque(Result, (Record.Flags & 2) != 0);
       return Result;
     }
@@ -5960,17 +5988,43 @@ bool Sema::Impl::evaluateMetaPredicate(llvm::StringRef Function,
     return true;
   llvm::SmallVector<semir::TypeId, 2> Types;
   llvm::SmallVector<uint64_t, 2> Integers;
+  llvm::SmallVector<std::string, 2> Strings;
   for (size_t I = 0; I != Helper->Params.size(); ++I) {
     if (I != 0)
       Cursor.consume(TokenKind::Comma);
-    if (Helper->Params[I] == meta::MetaParamKind::Type)
+    if (Helper->Params[I] == meta::MetaParamKind::Type) {
       Types.push_back(parseType(Cursor));
-    else
+    } else if (Helper->Params[I] == meta::MetaParamKind::String) {
+      if (!Cursor.at(TokenKind::String)) {
+        error(DiagnosticID::err_expected_token, Cursor.getIndex(),
+              {"string", Cursor.spelling().str()});
+        Strings.push_back(std::string());
+      } else {
+        Strings.push_back(unquote(Cursor.spelling()));
+        Cursor.advance();
+      }
+    } else {
       Integers.push_back(parseMetaIntExpr(Cursor, 64).getZExtValue());
+    }
   }
   Cursor.consume(TokenKind::RParen);
 
-  if (Function == "pllvm.meta.size_is")
+  if (Function == "pllvm.meta.field_index_is" ||
+      Function == "pllvm.meta.field_offset_is") {
+    std::optional<unsigned> Index =
+        semir::findStructFieldIndex(Module, Types[0], Strings[0]);
+    if (!Index) {
+      error(DiagnosticID::err_unknown_field, Cursor.getIndex(),
+            {typeSpelling(Types[0]), Strings[0]});
+      Condition = false;
+    } else if (Function == "pllvm.meta.field_index_is") {
+      Condition = *Index == Integers[0];
+    } else {
+      std::optional<uint64_t> Offset = semir::getStructFieldOffset(
+          Module, Types[0], *Index, getPointerWidth());
+      Condition = Offset && *Offset == Integers[0];
+    }
+  } else if (Function == "pllvm.meta.size_is")
     Condition = getTypeSize(Types[0]) == Integers[0];
   else if (Function == "pllvm.meta.size_le")
     Condition = getTypeSize(Types[0]) <= Integers[0];
@@ -7912,6 +7966,36 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       else
         Result.Integer = llvm::APInt(
             64, Record.Kind == semir::TypeKind::Function ? Record.Data2 : 0);
+      return Result;
+    }
+    if (Suffix == "field_index" || Suffix == "field_offset") {
+      std::optional<semir::TypeId> Type = TypeArgument(0);
+      if (!Type || Args.size() < 2 ||
+          Args[1].ValueKind != ProcValue::Kind::String) {
+        error(DiagnosticID::err_builder, Location,
+              {"field reflection expects a type and a field name"});
+        return Result;
+      }
+      std::optional<unsigned> Index =
+          semir::findStructFieldIndex(Module, *Type, Args[1].Text);
+      if (!Index) {
+        error(DiagnosticID::err_unknown_field, Location,
+              {typeSpelling(*Type), Args[1].Text});
+        return Result;
+      }
+      Result.ValueKind = ProcValue::Kind::Integer;
+      if (Suffix == "field_index") {
+        Result.Integer = llvm::APInt(64, *Index);
+      } else {
+        std::optional<uint64_t> Offset = semir::getStructFieldOffset(
+            Module, *Type, *Index, ConfigData.getPointerWidth());
+        if (!Offset) {
+          error(DiagnosticID::err_builder, Location,
+                {"cannot compute the offset of this struct field"});
+          return Result;
+        }
+        Result.Integer = llvm::APInt(64, *Offset);
+      }
       return Result;
     }
     if (Suffix == "struct_field_type") {
@@ -14072,7 +14156,27 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
                                             .Default(0));
       }
     }
+    auto IsFieldNode = [&](NodeId Child) {
+      return Tokens.getToken(Tree.getTokenIndex(Child)).Kind == TokenKind::Dot;
+    };
+    auto IndexedType = [&](semir::TypeId Current,
+                           uint64_t Index) -> semir::TypeId {
+      if (!Current.isValid())
+        return semir::TypeId();
+      const semir::Type &Record = Module.Types.get(Current);
+      if (Record.Kind == semir::TypeKind::Struct) {
+        if (Index >= Record.Data1)
+          return semir::TypeId();
+        return Module.Types.getTypeList(Record.Data0, Record.Data1)[Index];
+      }
+      if (Record.Kind == semir::TypeKind::Array ||
+          Record.Kind == semir::TypeKind::Vector)
+        return semir::TypeId(Record.Data0);
+      return semir::TypeId();
+    };
     size_t SkippedRangeConstants = HasRange ? 2 : 0;
+    semir::TypeId FieldType = SourceType;
+    size_t GEPOperandIndex = 0;
     for (NodeId Child : Tree.children(Node)) {
       if (Tree.getNodeKind(Child) == NodeKind::Type) {
         LastType = parseNodeType(Child);
@@ -14086,7 +14190,57 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
       }
       semir::TypeId OperandType =
           LastType.isValid() ? LastType : Module.VoidType;
-      Operands.push_back(lowerConstant(Child, OperandType, Depth + 1));
+      if (Opcode == semir::Opcode::GetElementPtr && IsFieldNode(Child)) {
+        TokenIndex FieldStart = Tree.getTokenIndex(Child);
+        TokenIndex FieldEnd = Tree.getEndTokenIndex(Child);
+        llvm::StringRef FieldName;
+        if (FieldStart.getRawEncoding() + 1 <= FieldEnd.getRawEncoding())
+          FieldName =
+              Tokens.getSpelling(TokenIndex(FieldStart.getRawEncoding() + 1));
+        std::optional<unsigned> Field =
+            semir::findStructFieldIndex(Module, FieldType, FieldName);
+        if (!Field) {
+          error(DiagnosticID::err_unknown_field, FieldStart,
+                {typeSpelling(FieldType), FieldName.str()});
+          Operands.push_back(Module.Constants.addInteger(
+              Module.Types.addInteger(32), llvm::APInt(32, 0)));
+        } else {
+          unsigned Bits = 32;
+          semir::TypeId IndexType = OperandType;
+          if (IndexType.isValid()) {
+            const semir::Type &Record = Module.Types.get(IndexType);
+            if (Record.Kind == semir::TypeKind::Integer ||
+                Record.Kind == semir::TypeKind::Byte)
+              Bits = Record.Data0;
+            else
+              IndexType = Module.Types.addInteger(32);
+          } else {
+            IndexType = Module.Types.addInteger(32);
+          }
+          Operands.push_back(Module.Constants.addInteger(
+              IndexType, llvm::APInt(Bits, *Field)));
+          FieldType = IndexedType(FieldType, *Field);
+        }
+      } else {
+        semir::ConstantId Operand =
+            lowerConstant(Child, OperandType, Depth + 1);
+        Operands.push_back(Operand);
+        if (Opcode == semir::Opcode::GetElementPtr) {
+          if (GEPOperandIndex == 0) {
+            FieldType = SourceType;
+          } else if (GEPOperandIndex > 1) {
+            const semir::Constant &Constant = Module.Constants.get(Operand);
+            if (Constant.Kind == semir::ConstantKind::Integer)
+              FieldType = IndexedType(
+                  FieldType,
+                  Module.Constants.getInteger(Operand).getZExtValue());
+            else
+              FieldType = semir::TypeId();
+          }
+        }
+      }
+      if (Opcode == semir::Opcode::GetElementPtr)
+        ++GEPOperandIndex;
       LastType = semir::TypeId();
     }
     if (Opcode == semir::Opcode::GetElementPtr) {
@@ -14131,8 +14285,27 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
     std::string Spelling;
     for (uint32_t I = Start.getRawEncoding(); I <= End.getRawEncoding(); ++I)
       Spelling += Tokens.getSpelling(TokenIndex(I)).str();
-    if (Module.Types.get(Type).Kind == semir::TypeKind::Float)
+    if (Module.Types.get(Type).Kind == semir::TypeKind::Float) {
+      llvm::StringRef Digits = Spelling;
+      if (Digits.starts_with("-") || Digits.starts_with("+"))
+        Digits = Digits.drop_front();
+      if (Digits.starts_with("0x") || Digits.starts_with("0X"))
+        return parseFloatConstant(Type, Spelling);
+      llvm::StringRef NamedType;
+      for (const auto &Entry : NamedTypes) {
+        if (Entry.second == Type) {
+          NamedType = Entry.getKey();
+          break;
+        }
+      }
+      if (!NamedType.empty()) {
+        error(DiagnosticID::err_invalid_constant, Start,
+              {"integer literal is not valid for type '" + NamedType.str() +
+               "'"});
+        return Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
+      }
       return parseFloatConstant(Type, Spelling);
+    }
     if (Module.Types.get(Type).Kind != semir::TypeKind::Integer &&
         Module.Types.get(Type).Kind != semir::TypeKind::Byte &&
         !isUnresolvedNamedType(Module, Type)) {

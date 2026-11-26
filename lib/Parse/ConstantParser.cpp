@@ -278,6 +278,14 @@ static NodeId parseConstant(ParseTree &Tree, TokenCursor &Cursor,
                    TokenIndex(Cursor.getIndex().getRawEncoding() - 1),
                    static_cast<uint32_t>(Tree.size()), 0);
   }
+  if (Cursor.at(TokenKind::Dot)) {
+    Cursor.advance();
+    if (Cursor.at(TokenKind::Identifier))
+      Cursor.advance();
+    return addNode(Tree, NodeKind::Constant, Begin,
+                   TokenIndex(Cursor.getIndex().getRawEncoding() - 1),
+                   static_cast<uint32_t>(Tree.size()), 0);
+  }
   if (Cursor.at(TokenKind::Integer) || Cursor.at(TokenKind::Float) ||
       Cursor.at(TokenKind::String) || Cursor.at(TokenKind::CString) ||
       Cursor.at(TokenKind::GlobalName) || Cursor.at(TokenKind::MetaName) ||

@@ -8,6 +8,7 @@
 ; CHECK: datalayout e-
 ; CHECK: mangling 3
 ; CHECK: type Pair {i32,i64,}
+; CHECK: fields Pair left right
 ; CHECK: meta template id
 ; CHECK: meta function helper
 ; CHECK: meta proc_macro macro1
@@ -29,7 +30,7 @@
 ; SOURCE: declare function external
 ; SOURCE: function visible
 
-%Pair = type { i32, i64 }
+%Pair = type { i32 left, i64 right }
 
 const $N = i64 7
 const $PI = double 1.500000e+00

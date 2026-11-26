@@ -1,0 +1,19 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; A field may use a pllvm keyword as its name without being parsed as a
+; declaration.
+; CHECK: %T = type { ptr, i32 }
+; CHECK-LABEL: define ptr @get_macro
+; CHECK: getelementptr {{.*}}i64 0
+
+%T = type { ptr macro, i32 type }
+
+@t = global %T zeroinitializer
+
+define ptr @get_macro(ptr %p) {
+entry:
+  %slot = getelementptr %T, ptr %p, i32 0, i32 .macro
+  %value = load ptr, ptr %slot, align 8
+  ret ptr %value
+}

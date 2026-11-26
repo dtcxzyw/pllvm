@@ -18,6 +18,8 @@ covers the additions and the placement rules.
 | Procedural macro definition | `proc_macro define ...` |
 | Quoted code | `quote { ... }` |
 | Splice inside a quote | `$x` |
+| Struct field name | `i32 fd` inside `%T = type { ... }` |
+| Field designator | `i32 .fd` in an aggregate index position |
 | Module import | `import foo.util` |
 | C header import | `importC "header.h" as name` |
 | Conditional item or instruction | `#[cfg(...)]` |
@@ -186,3 +188,5 @@ contents.
   context is an array type.
 - `quote` is a keyword only in meta expression contexts.
 - `$` always introduces a meta value and never appears in generated IR.
+- A `.name` after an aggregate index is a field designator, not a floating-point
+  literal or a label.
