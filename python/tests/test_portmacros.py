@@ -75,8 +75,10 @@ def test_rewrite_maps_direct_uses_and_leaves_unrelated_literals(tmp_path):
 #define MAX 128
 #define MASK 0xFFu
 #define SIZE 4
+#define ALIGN 4
 int table[SIZE];
 int limit = MAX;
+int aligned = ALIGN;
 int f(void) { return MAX; }
 int g(void) { return 128; }
 unsigned h(unsigned x) { return x & MASK; }
@@ -90,6 +92,7 @@ unsigned h(unsigned x) { return x & MASK; }
     assert "const $SIZE = i32 4" in out
     assert "@table = dso_local global [$SIZE x i32]" in out
     assert "@limit = dso_local global i32 $MAX" in out
+    assert "@aligned = dso_local global i32 $ALIGN, align 4" in out
     assert "ret i32 $MAX" in out
     assert "ret i32 128" in out
     assert "and i32 %" in out and "$MASK" in out
