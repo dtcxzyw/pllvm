@@ -2365,12 +2365,13 @@ void Lowering::lowerFunction(semir::FunctionId Id) {
         break;
       }
   }
-  if (Function.TargetCpu.isValid())
+  if (Function.TargetCpu.isValid() && !LlvmFn->hasFnAttribute("target-cpu"))
     LlvmFn->addFnAttr("target-cpu", Sem.Names.get(Function.TargetCpu));
-  if (Function.TargetFeatures.isValid())
+  if (Function.TargetFeatures.isValid() &&
+      !LlvmFn->hasFnAttribute("target-features"))
     LlvmFn->addFnAttr("target-features",
                       Sem.Names.get(Function.TargetFeatures));
-  if (Function.TuneCpu.isValid())
+  if (Function.TuneCpu.isValid() && !LlvmFn->hasFnAttribute("tune-cpu"))
     LlvmFn->addFnAttr("tune-cpu", Sem.Names.get(Function.TuneCpu));
   if (Function.Comdat.isValid()) {
     auto It = Comdats.find(Sem.Names.get(Function.Comdat));

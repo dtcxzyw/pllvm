@@ -1525,6 +1525,7 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::SmallVector<std::string, 0>
   getAttributeStrings(NodeId Item, llvm::StringRef Name) const;
   void parseTargetAttribute(NodeId Item, semir::Function &Function);
+  void applyLLVMTargetAttributes(semir::Function &Function);
   void validateTargetSettings(NodeId Item, const semir::Function &Function);
   void
   validateTargetAttributeTargets(llvm::ArrayRef<semir::AttributeId> Attributes,
@@ -1613,6 +1614,24 @@ bool Sema::Impl::hasAttribute(NodeId Item, llvm::StringRef Name) const {
     Position = Open - 1;
   }
   return false;
+}
+
+void Sema::Impl::applyLLVMTargetAttributes(semir::Function &Function) {
+  for (semir::AttributeId Id : Function.Attributes) {
+    const semir::Attribute &Attribute = Module.Attributes.get(Id);
+    if (Attribute.Kind != semir::AttributeKind::String)
+      continue;
+    llvm::StringRef Text = Module.Names.get(Attribute.Name);
+    auto [Key, Value] = Text.split('=');
+    if (Value.empty())
+      continue;
+    if (Key == "target-features")
+      Function.TargetFeatures = Module.Names.add(Value);
+    else if (Key == "target-cpu")
+      Function.TargetCpu = Module.Names.add(Value);
+    else if (Key == "tune-cpu")
+      Function.TuneCpu = Module.Names.add(Value);
+  }
 }
 
 void Sema::Impl::parseTargetAttribute(NodeId Item, semir::Function &Function) {
@@ -8691,7 +8710,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
         Attribute.Data0 = static_cast<uint32_t>(Number);
       } else if (Name == "uwtable") {
         Attribute.Kind = semir::AttributeKind::UWTable;
-        Attribute.Value = Number;
+        // Attribute groups spell the sync form as a bare "uwtable"; only
+        // async carries an explicit value.
+        Attribute.Value = Args.size() > 1 ? Number : 1;
       } else if (Name == "memory") {
         Attribute.Kind = semir::AttributeKind::Memory;
         Attribute.Data0 = static_cast<uint32_t>(Number);
@@ -12248,9 +12269,12 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
   semir::Attribute Attr;
   Attr.Kind = semir::AttributeKind::Enum;
   Attr.Name = Module.Names.add(Name);
-  if (Name == "uwtable")
+  if (Name == "uwtable") {
     Attr.Kind = semir::AttributeKind::UWTable;
-  else if (Name == "denormal_fpenv")
+    // Bare "uwtable" is the sync form. Zero means no unwind table and would
+    // silently remove the information backtrace() relies on.
+    Attr.Value = 1;
+  } else if (Name == "denormal_fpenv")
     Attr.Kind = semir::AttributeKind::DenormalFPEnv;
   else if (Name == "dead_on_return")
     Attr.Kind = semir::AttributeKind::DeadOnReturn;
@@ -12498,6 +12522,9 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
       Attr.Text = Module.Names.add(Payload);
     } else if (Name == "uwtable") {
       Attr.Kind = semir::AttributeKind::UWTable;
+      // The bare spelling is the sync form; only async needs an explicit
+      // value. Dropping it removes the unwind tables that backtrace() uses.
+      Attr.Value = 1;
       if (Cursor.atKeyword("sync")) {
         Attr.Value = 1;
         Cursor.advance();
@@ -13109,6 +13136,7 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
   validateTargetAttributeTargets(Stored.Attributes, NameIndex);
   for (const auto &ParameterAttributes : Stored.ParamAttributes)
     validateTargetAttributeTargets(ParameterAttributes, NameIndex);
+  applyLLVMTargetAttributes(Stored);
 
   bool StrictFp = false;
   for (semir::AttributeId Id : Stored.Attributes)

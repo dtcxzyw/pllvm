@@ -1,0 +1,16 @@
+; RUN: %pllvm --target x86_64-pc-linux-gnu --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; clang emits per-function target features in an attribute group. Intrinsic
+; validation must use that function's features, not the module defaults.
+; CHECK: attributes #{{[0-9]+}} = { "target-features"="+avx,+avx2" }
+
+declare <32 x i8> @llvm.x86.avx2.pshuf.b(<32 x i8>, <32 x i8>)
+
+define <32 x i8> @f(<32 x i8> %x) #0 {
+entry:
+  %r = call <32 x i8> @llvm.x86.avx2.pshuf.b(<32 x i8> %x, <32 x i8> zeroinitializer)
+  ret <32 x i8> %r
+}
+
+attributes #0 = { "target-features"="+avx,+avx2" }

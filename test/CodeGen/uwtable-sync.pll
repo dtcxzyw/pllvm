@@ -1,0 +1,19 @@
+; REQUIRES: system-linux
+; RUN: %pllvm --emit-obj %s -o %t.o
+; RUN: %llvm-readobj --sections %t.o | %FileCheck %s
+
+; A bare uwtable is the sync form. It must survive attribute groups and reach
+; code generation so unwinders, including backtrace(), can walk the stack.
+; CHECK: Name: .eh_frame
+
+define void @direct() uwtable {
+entry:
+  ret void
+}
+
+define void @group() #0 {
+entry:
+  ret void
+}
+
+attributes #0 = { nounwind uwtable }
