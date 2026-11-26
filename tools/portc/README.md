@@ -1,0 +1,238 @@
+# portc: generate a normal pllvm project from C
+
+`portc.py` translates an upstream C build into a normal pllvm package. It does
+not own the final build: the generated project has `pllvm.toml` and `src/*.pll`,
+and is built with the ordinary `pllvm build` command.
+
+## Quick start
+
+The libyaml port was generated with:
+
+```sh
+python3 tools/portc/portc.py new libyaml \
+  --url https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz \
+  --sha256 c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4 \
+  --version 0.2.5 --license MIT --license-file License \
+  --description 'YAML 1.1 parser and emitter' \
+  --configure './configure --disable-shared' \
+  --build 'make' --cflags '-O2 -g' --jobs 16
+```
+
+After generation:
+
+```sh
+make -C work/libyaml
+# or
+pllvm build --release
+```
+
+The binaries are in `build/release/`.
+
+## Generated project
+
+```text
+work/libyaml/
+  portc.toml       generation recipe: upstream, native build, translation
+  pllvm.toml       normal package manifest
+  src/
+    run-parser.pll
+    port/
+      src/api.pll
+      ...
+  vendor/          unmodified upstream release
+  build/native-src native build used for command discovery
+```
+
+`pllvm.toml` contains `[package]`, one `[[bin]]` per executable, optional
+`[build] libs`, and a release profile. It has no porting-specific sections.
+Optimization is a normal project profile:
+
+```toml
+[profile.release]
+opt-level = 3
+```
+
+All `.pll` files under `src/` that are not a `[lib]`/`[[bin]]` entry are
+precompiled and linked into every package binary as support objects. That is
+what lets a C-style multi-translation-unit port work without an explicit module
+list. `[build] libs` names native libraries for the linker, and
+`[build] link-args` carries non-library linker arguments such as `-rdynamic`.
+Module paths are not written into `.pll`; pllvm derives them from the package
+and source names.
+
+## How generation works
+
+1. Download the upstream archive, check its SHA256, and unpack it to `vendor/`.
+2. Copy the vendor tree to `build/native-src/` and run the upstream configure
+   and build commands there.
+3. A small compiler wrapper records every compile and link command, then runs
+   the real clang. This works with make, autotools, libtool, CMake, and Meson.
+4. Compile each C translation unit at the selected frontend level with
+   `-Xclang -disable-llvm-passes`, run `opt -passes=sroa,instnamer`, strip host
+   metadata, and validate the module with pllvm.
+5. Determine the C objects behind each native executable, find the object that
+   defines `main`, and generate:
+   - `src/<binary>.pll` for each executable's main module;
+   - `src/port/.../<stem>.pll` for the shared non-main modules.
+6. Write `pllvm.toml`, `Makefile`, and `README.md`.
+7. `pllvm build --release` precompiles every module under `src/`, links the
+   support objects into each binary, and produces `build/release/*`.
+
+A second `portc generate` reuses the native tree and command log and only
+regenerates the pllvm package.
+
+## Frontend IR
+
+The frontend level is `[translate] opt_level`, default `auto`. `auto` follows
+the native compile command's `-O` flag, fallback `-O2`; `-O0` is rejected
+because it suppresses TBAA, lifetime, and other frontend metadata.
+
+The IR pipeline is:
+
+```text
+clang -O2 -Xclang -disable-llvm-passes -S -emit-llvm
+  -> llvm-as
+  -> opt -passes=sroa,instnamer
+  -> normalize host target metadata
+  -> pllvm module
+```
+
+SROA promotes locals to SSA. `instnamer` gives unnamed values stable names.
+`instcombine` and `simplifycfg` are not run during preprocessing. On the
+tested projects, `llvm.expect`, `llvm.assume`, `llvm.objectsize`,
+`llvm.prefetch`, `llvm.stacksave`/`stackrestore`, `llvm.*.with.overflow`, TBAA,
+and lifetime markers all reach pllvm directly; `mem2reg` after SROA was a
+no-op.
+
+C `__FILE__` is compiled through a per-module placeholder string. The
+placeholder global is replaced with a reference to pllvm's builtin
+`@__FILE__` global and removed, so no random token or host path remains in the
+`.pll`. `__LINE__`, `__func__`, `__DATE__`, and `__TIME__` are still expanded
+by clang; `__LINE__` and `__func__` are source-correct, while `__DATE__` and
+`__TIME__` follow the upstream build timestamp.
+
+## Source comments
+
+`[translate] comments` defaults to `true` and copies upstream comments into the
+generated module. No separate command is needed: `portc new` and
+`portc generate` run comment extraction for every translated module. A plain
+`portc build` only rebuilds existing `.pll` files; pass `--regenerate` (or run
+`generate` first) when the upstream sources or comment settings changed.
+
+- A comment block immediately before a file-scope declaration is placed before
+  the matching function, global, or structure type.
+- A comment inside a function body is placed before the first instruction whose
+  debug location is at or after the comment.
+
+The translated file is compiled with `-gline-tables-only` so instructions carry
+source lines. After the comments are placed, the debug metadata is removed and
+the remaining metadata is renumbered, so the output stays deterministic and
+contains no host paths. Comments change no instructions: regenerating
+tinyexpr-portc produced a byte-identical object and the same benchmark values.
+
+Comment extraction is best effort per comment location. A declaration, body,
+or individual comment whose clang location cannot be mapped is skipped with a
+warning while every other comment in the same translation unit is still
+attached. Only a total failure, such as an unreadable AST dump, or an
+annotated module that fails pllvm validation falls back to the whole module
+without comments; that fallback is reported and affects only that module.
+
+Declaration lookup uses the clang JSON AST of the translation unit. That dump
+covers every included system header, so it is the slowest step for large
+files; set `comments = false` to skip it. Only declarations from the translated
+file are considered, so an inline function defined in a header keeps no
+comment.
+
+The frontend `opt_level` is separate from the generated project's
+`[profile.*] opt-level`: the former controls which clang metadata is emitted
+while generating modules, and the latter is the normal pllvm optimization
+setting used by `pllvm build`.
+
+## Profiles
+
+Normal pllvm profiles support `opt-level` (`0`-`3`, `s`, `z`), `lto`
+(`false`/`thin`/`full`), `debug`, `split-debuginfo`, `debug-info-format`,
+`strip`, `codegen-units`, PGO fields, and `[profile.*.cfg]`. `[codegen]` also
+supports target CPU/features and codegen defaults. All of these flow through
+`ctx.compile()` and `ctx.default_build()`; use `pllvm build --release` or
+`--profile <name>`.
+
+## Commands
+
+```sh
+portc.py new NAME --url URL [options]   # fetch, generate, and build
+portc.py generate RECIPE                # regenerate the pllvm package
+portc.py build RECIPE [--regenerate]    # generate if needed, then pllvm build
+portc.py fetch RECIPE                   # download and unpack only
+portc.py clean RECIPE                   # pllvm clean
+```
+
+Useful generation options:
+
+- `--skip-native` reuses `build/native-src` and `build/commands.jsonl`.
+- `--rebuild-native` deletes the native build and command log.
+- `--reconfigure` reruns the `[native] configure` commands.
+- `--target NAME` selects a native executable; default is all.
+- `--link-arg ARG` passes an extra argument to the final linker; repeatable.
+- `--opt-level auto|-O2|-O3` selects the frontend IR level.
+- `--jobs N` controls generation and `pllvm build` parallelism.
+
+## Recipe
+
+`portc.toml` is generator input only; it is not read by `pllvm build`.
+
+```toml
+[upstream]
+name = "libyaml"
+version = "0.2.5"
+url = "https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz"
+sha256 = "..."
+license = "MIT"
+license_file = "License"
+description = "YAML 1.1 parser and emitter"
+
+[native]
+configure = ["./configure --disable-shared"]
+build = ["make"]
+stamp = "Makefile"
+build_dir = "."
+cflags = "-O2 -g"           # keep aligned with the native release build
+
+[translate]
+targets = []                # empty: port all native executables
+opt_level = "auto"          # clang frontend IR level
+cflags = []
+strip = []
+link_args = []              # extra final-linker arguments, e.g. "-rdynamic"
+```
+
+`[native] configure` and `[native] build` are shell commands. Placeholders:
+`{cc}`, `{cxx}`, `{cflags}`, `{jobs}`, and `{native_src}`.
+
+For CMake:
+
+```toml
+[native]
+configure = [
+  "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "
+  "-DCMAKE_C_FLAGS_RELEASE='-O2 -g -DNDEBUG' -DCMAKE_C_COMPILER={cc}",
+]
+build = ["cmake --build build --parallel {jobs}"]
+stamp = "build/CMakeCache.txt"
+build_dir = "build"
+```
+
+`build_dir` is the native output root; it is stripped from generated executable
+paths.
+
+## Limits
+
+- C only. C++ compile commands are skipped, and a target that needs them fails.
+- Static builds are the reliable path; a target needing a project `.so` is
+  reported instead of silently linking the native library.
+- The generator replays compiler-driver links. A build that invokes `ld`
+  directly or generates its own linker script needs manual work.
+- Every non-entry module under `src/` is linked into every binary. A project
+  that needs disjoint object sets per binary needs a custom build script.
+- Tests are out of scope; the generated package builds and runs, but does not
+  create a differential test harness.
