@@ -20,6 +20,8 @@ covers the additions and the placement rules.
 | Splice inside a quote | `$x` |
 | Struct field name | `i32 fd` inside `%T = type { ... }` |
 | Field designator | `i32 .fd` in an aggregate index position |
+| Named aggregate element | `.fd = i32 0` |
+| Layout operator | `sizeof(%T)`, `alignof(%T)`, `offsetof(%T, .fd)` |
 | Module import | `import foo.util` |
 | C header import | `importC "header.h" as name` |
 | Conditional item or instruction | `#[cfg(...)]` |

@@ -163,6 +163,41 @@ Addressable constants remain LLVM globals:
 @answer = constant i32 42
 ```
 
+Struct constants may use named elements instead of positional order:
+
+```llvm
+%Config = type { i32 timeout, i32 retries, ptr name }
+
+@defaults = global %Config {
+  .retries = i32 3,
+  .name = ptr null,
+  .timeout = i32 30,
+}
+```
+
+Named elements are order-independent, may not repeat a field, and must cover
+every field exactly once. The field type supplies the value type when the
+element omits an explicit type; an explicit type must match the field. Named
+and positional elements cannot be mixed in one aggregate. This keeps adding a
+field from silently shifting every later initializer.
+
+## Size, alignment, and field offsets
+
+`sizeof`, `alignof`, and `offsetof` are integer constant expressions:
+
+```llvm
+const $SIZE = i64 sizeof(%Config)
+const $ALIGN = i64 alignof(%Config)
+const $OFFSET = i64 offsetof(%Config, .retries)
+
+static_assert sizeof(%Config) == 16, "Config size changed"
+static_assert offsetof(%Config, .retries) == 4, "Config layout changed"
+```
+
+The type argument uses the normal type grammar, including named and literal
+types. The field argument is a field designator. Sizes and offsets use the
+target pointer width.
+
 ## Computed types
 
 A named type can name the result of a meta call. The call runs while the alias

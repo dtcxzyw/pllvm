@@ -1006,6 +1006,11 @@ struct Sema::Impl : codegen::CImportHooks,
 
   llvm::SmallVector<FunctionInfo, 0> FunctionInfos;
   llvm::SmallVector<NodeId, 0> TypeDefinitionNodes;
+  llvm::StringMap<NodeId> TypeDefinitionNodesByName;
+  llvm::StringSet<> ParsedTypeBodies;
+  llvm::StringSet<> TypeBodiesInProgress;
+  llvm::StringMap<NodeId> ConstDefinitionNodes;
+  llvm::StringSet<> ConstsInProgress;
   llvm::SmallVector<NodeId, 0> GlobalNodes;
   llvm::DenseMap<unsigned, llvm::SmallVector<semir::AttributeId, 0>>
       AttributeGroups;
@@ -1391,6 +1396,7 @@ struct Sema::Impl : codegen::CImportHooks,
                                llvm::ArrayRef<semir::ConstantId> ValueArgs);
 
   void parseTypeBody(NodeId Node);
+  void ensureTypeBody(llvm::StringRef Name);
   void parseGlobal(NodeId Node);
   void parseFunctionBody(FunctionInfo &Info);
   void parseFunctionHeader(NodeId Node, FunctionInfo &Info);
@@ -1489,6 +1495,7 @@ struct Sema::Impl : codegen::CImportHooks,
                      TokenIndex Location);
   void evaluateFunctionConstants(const FunctionInfo &Info);
   void parseConst(NodeId Node);
+  bool ensureConstParsed(llvm::StringRef Name);
   void parseStaticAssert(NodeId Node);
   void reportStaticAssertFailure(NodeId Node, llvm::StringRef Message);
   bool parseMetaArgument(TokenCursor &Cursor, meta::Value &Value,
@@ -2051,11 +2058,12 @@ void Sema::Impl::run() {
   prepareMetaFunctions();
   importMetaDefinitions();
   prepareConstants();
-  // Type bodies can use constants as array bounds, while global initializers
-  // and constant GEP expressions can use field names. Resolve bodies after
-  // constants but before metadata, functions, and globals.
-  for (NodeId Node : TypeDefinitionNodes)
-    parseTypeBody(Node);
+  // Type bodies can use constants as array bounds, while constants can use
+  // sizeof/offsetof of named types. Both directions resolve lazily.
+  for (NodeId Node : TypeDefinitionNodes) {
+    TokenIndex NameIndex = this->syntax().Tree.getTokenIndex(Node);
+    ensureTypeBody(stripSigil(spelling(NameIndex)));
+  }
   prepareMetadata();
   prepareFunctions();
   prepareGlobals();
@@ -2376,6 +2384,7 @@ void Sema::Impl::prepareTypes() {
       Module.Types.setStructModule(TypeId,
                                    Module.Names.add(Options.ModulePath));
     NamedTypes[Name] = TypeId;
+    TypeDefinitionNodesByName[Name] = Item;
     Module.ExportedTypes.push_back({NameId, TypeId});
   }
 }
@@ -4122,6 +4131,18 @@ void Sema::Impl::prepareBuiltinGlobals() {
   GlobalNames["__FILE__"] = Id;
 }
 
+void Sema::Impl::ensureTypeBody(llvm::StringRef Name) {
+  if (ParsedTypeBodies.contains(Name) || TypeBodiesInProgress.contains(Name))
+    return;
+  auto It = TypeDefinitionNodesByName.find(Name);
+  if (It == TypeDefinitionNodesByName.end())
+    return;
+  TypeBodiesInProgress.insert(Name);
+  parseTypeBody(It->second);
+  TypeBodiesInProgress.erase(Name);
+  ParsedTypeBodies.insert(Name);
+}
+
 void Sema::Impl::parseTypeBody(NodeId Node) {
   TokenCursor Cursor(this->syntax().Tokens,
                      this->syntax().Tree.getTokenIndex(Node),
@@ -4482,6 +4503,8 @@ Sema::Impl::getConstValue(llvm::StringRef Name) {
   auto It = ConstValues.find(Name);
   if (It != ConstValues.end())
     return It->second.Value;
+  if (ensureConstParsed(Name))
+    return ConstValues[Name].Value;
   auto Dependency = TemplateDependencyConstants.find(Name);
   if (Dependency != TemplateDependencyConstants.end())
     return Dependency->second;
@@ -4496,7 +4519,24 @@ void Sema::Impl::prepareConstants() {
       continue;
     if (!isEnabled(Item))
       continue;
-    parseConst(Item);
+    uint32_t Position =
+        this->syntax().Tree.getTokenIndex(Item).getRawEncoding();
+    if (Position + 1 >= this->syntax().Tokens.size())
+      continue;
+    ConstDefinitionNodes[stripSigil(
+        this->syntax().Tokens.getSpelling(TokenIndex(Position + 1)))] = Item;
+  }
+  for (NodeId Item : Parsed.Items) {
+    if (this->syntax().Tree.getNodeKind(Item) != NodeKind::MetaConst)
+      continue;
+    if (!isEnabled(Item))
+      continue;
+    uint32_t Position =
+        this->syntax().Tree.getTokenIndex(Item).getRawEncoding();
+    if (Position + 1 >= this->syntax().Tokens.size())
+      continue;
+    ensureConstParsed(stripSigil(
+        this->syntax().Tokens.getSpelling(TokenIndex(Position + 1))));
   }
 }
 
@@ -5559,6 +5599,23 @@ void Sema::Impl::storeConstant(llvm::StringRef Name, ConstValue Value,
                                         ConstValues[Name].Value});
 }
 
+bool Sema::Impl::ensureConstParsed(llvm::StringRef Name) {
+  if (findLocalConst(Name) || ConstBindings.count(Name) ||
+      ConstValues.count(Name))
+    return true;
+  auto It = ConstDefinitionNodes.find(Name);
+  if (It == ConstDefinitionNodes.end())
+    return false;
+  if (!ConstsInProgress.insert(Name).second) {
+    error(DiagnosticID::err_constant_cycle,
+          this->syntax().Tree.getTokenIndex(It->second), {Name.str()});
+    return false;
+  }
+  parseConst(It->second);
+  ConstsInProgress.erase(Name);
+  return ConstValues.count(Name) != 0;
+}
+
 void Sema::Impl::parseConst(NodeId Node) {
   TokenCursor Cursor(this->syntax().Tokens,
                      this->syntax().Tree.getTokenIndex(Node),
@@ -5819,6 +5876,67 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
       if (Complement)
         return ~Value;
       return Value;
+    }
+    if (Cursor.at(TokenKind::Identifier)) {
+      llvm::StringRef Keyword = Cursor.spelling();
+      if (Keyword == "sizeof" || Keyword == "alignof" ||
+          Keyword == "offsetof") {
+        TokenIndex Location = Cursor.getIndex();
+        Cursor.advance();
+        if (!Cursor.consume(TokenKind::LParen)) {
+          error(DiagnosticID::err_expected_token, Cursor.getIndex(),
+                {"(", Cursor.spelling().str()});
+          return llvm::APInt(Width, 0);
+        }
+        semir::TypeId Type = parseType(Cursor);
+        if (Keyword == "sizeof" || Keyword == "alignof") {
+          expect(Cursor, TokenKind::RParen, ")");
+          uint64_t Size =
+              Keyword == "sizeof" ? getTypeSize(Type) : getTypeAlign(Type);
+          return llvm::APInt(Width, Size);
+        }
+        if (!Cursor.consume(TokenKind::Comma)) {
+          error(DiagnosticID::err_expected_token, Cursor.getIndex(),
+                {",", Cursor.spelling().str()});
+        }
+        if (!Cursor.consume(TokenKind::Dot)) {
+          error(DiagnosticID::err_expected_token, Cursor.getIndex(),
+                {".", Cursor.spelling().str()});
+          expect(Cursor, TokenKind::RParen, ")");
+          return llvm::APInt(Width, 0);
+        }
+        if (!Cursor.at(TokenKind::Identifier)) {
+          error(DiagnosticID::err_expected_token, Cursor.getIndex(),
+                {"field name", Cursor.spelling().str()});
+          expect(Cursor, TokenKind::RParen, ")");
+          return llvm::APInt(Width, 0);
+        }
+        std::string FieldName = Cursor.spelling().str();
+        Cursor.advance();
+        expect(Cursor, TokenKind::RParen, ")");
+        std::optional<unsigned> Field =
+            semir::findStructFieldIndex(Module, Type, FieldName);
+        if (!Field) {
+          std::string TypeName = typeSpelling(Type);
+          if (Type.isValid() &&
+              Module.Types.get(Type).Kind == semir::TypeKind::Struct) {
+            semir::NameId Name(Module.Types.get(Type).Data2);
+            if (Name.isValid())
+              TypeName = ("%" + Module.Names.get(Name)).str();
+          }
+          error(DiagnosticID::err_unknown_field, Location,
+                {TypeName, FieldName});
+          return llvm::APInt(Width, 0);
+        }
+        std::optional<uint64_t> Offset = semir::getStructFieldOffset(
+            Module, Type, *Field, getPointerWidth());
+        if (!Offset) {
+          error(DiagnosticID::err_invalid_constant, Location,
+                {"cannot compute the offset of field '" + FieldName + "'"});
+          return llvm::APInt(Width, 0);
+        }
+        return llvm::APInt(Width, *Offset);
+      }
     }
     if (Cursor.at(TokenKind::MetaName)) {
       std::string Name = stripSigil(Cursor.spelling());
@@ -13596,8 +13714,10 @@ semir::TypeId Sema::Impl::lookupNamedType(llvm::StringRef Name,
   if (ImportedSymbols.contains(Name))
     UsedImportedSymbols.insert(Name);
   auto It = NamedTypes.find(Name.str());
-  if (It != NamedTypes.end())
+  if (It != NamedTypes.end()) {
+    ensureTypeBody(Name);
     return It->second;
+  }
   auto Dependency = TemplateDependencyTypes.find(Name);
   if (Dependency != TemplateDependencyTypes.end())
     return Dependency->second;
@@ -13986,18 +14106,115 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
     llvm::SmallVector<semir::ConstantId, 0> Elements;
     semir::TypeId LastType;
     size_t Index = 0;
+    auto DisplayType = [&](semir::TypeId Id) -> std::string {
+      if (Id.isValid() &&
+          Module.Types.get(Id).Kind == semir::TypeKind::Struct) {
+        semir::NameId Name(Module.Types.get(Id).Data2);
+        if (Name.isValid())
+          return ("%" + Module.Names.get(Name)).str();
+      }
+      return typeSpelling(Id);
+    };
+    std::optional<std::string> PendingField;
+    bool Named = false;
+    llvm::SmallVector<semir::ConstantId, 0> NamedElements;
+    llvm::SmallVector<bool, 0> SeenFields;
+    if (Module.Types.get(Type).Kind == semir::TypeKind::Struct) {
+      const semir::Type &Record = Module.Types.get(Type);
+      NamedElements.resize(Record.Data1);
+      SeenFields.assign(Record.Data1, false);
+    }
     for (NodeId Child : Tree.children(Node)) {
       if (Tree.getNodeKind(Child) == NodeKind::Type) {
         LastType = parseNodeType(Child);
         continue;
       }
-      semir::TypeId ElementType = LastType;
-      if (!ElementType.isValid())
-        ElementType =
-            Index < ElementTypes.size() ? ElementTypes[Index] : Module.VoidType;
-      Elements.push_back(lowerConstant(Child, ElementType, Depth + 1));
+      if (Tree.getNode(Child).Flags ==
+          static_cast<uint16_t>(ConstantNodeKind::NamedField)) {
+        TokenIndex FieldStart = Tree.getTokenIndex(Child);
+        TokenIndex FieldEnd = Tree.getEndTokenIndex(Child);
+        if (FieldStart.getRawEncoding() + 1 <= FieldEnd.getRawEncoding())
+          PendingField =
+              Tokens.getSpelling(TokenIndex(FieldStart.getRawEncoding() + 1))
+                  .str();
+        else
+          PendingField = std::string();
+        Named = true;
+        LastType = semir::TypeId();
+        continue;
+      }
+      if (PendingField) {
+        if (Module.Types.get(Type).Kind != semir::TypeKind::Struct) {
+          error(DiagnosticID::err_invalid_field, Tree.getTokenIndex(Child),
+                {*PendingField, DisplayType(Type)});
+          PendingField.reset();
+          LastType = semir::TypeId();
+          continue;
+        }
+        std::optional<unsigned> Field =
+            semir::findStructFieldIndex(Module, Type, *PendingField);
+        if (!Field) {
+          error(DiagnosticID::err_unknown_field, Tree.getTokenIndex(Child),
+                {DisplayType(Type), *PendingField});
+          PendingField.reset();
+          LastType = semir::TypeId();
+          continue;
+        }
+        if (SeenFields[*Field])
+          error(DiagnosticID::err_duplicate_initializer_field,
+                Tree.getTokenIndex(Child), {*PendingField});
+        SeenFields[*Field] = true;
+        semir::TypeId FieldType = Module.Types.getTypeList(
+            Module.Types.get(Type).Data0, Module.Types.get(Type).Data1)[*Field];
+        semir::ConstantId Value = lowerConstant(
+            Child, LastType.isValid() ? LastType : FieldType, Depth + 1);
+        if (Value.isValid() && Module.Constants.get(Value).Type != FieldType)
+          error(DiagnosticID::err_invalid_constant, Tree.getTokenIndex(Child),
+                {"field '" + *PendingField + "' has type '" +
+                 DisplayType(FieldType) + "' but initializer has type '" +
+                 DisplayType(Module.Constants.get(Value).Type) + "'"});
+        NamedElements[*Field] = Value;
+        PendingField.reset();
+      } else {
+        if (Named)
+          error(DiagnosticID::err_mixed_initializer, Tree.getTokenIndex(Child),
+                {});
+        semir::TypeId ElementType = LastType;
+        if (!ElementType.isValid())
+          ElementType = Index < ElementTypes.size() ? ElementTypes[Index]
+                                                    : Module.VoidType;
+        Elements.push_back(lowerConstant(Child, ElementType, Depth + 1));
+        ++Index;
+      }
       LastType = semir::TypeId();
-      ++Index;
+    }
+    if (PendingField) {
+      error(DiagnosticID::err_invalid_constant, Tree.getTokenIndex(Node),
+            {"named field has no initializer"});
+    }
+    if (Named) {
+      if (Module.Types.get(Type).Kind != semir::TypeKind::Struct) {
+        error(DiagnosticID::err_invalid_field, Tree.getTokenIndex(Node),
+              {"", DisplayType(Type)});
+      } else {
+        llvm::ArrayRef<semir::TypeId> Fields = Module.Types.getTypeList(
+            Module.Types.get(Type).Data0, Module.Types.get(Type).Data1);
+        for (unsigned I = 0; I != Fields.size(); ++I) {
+          if (!SeenFields[I])
+            error(DiagnosticID::err_missing_initializer_field,
+                  Tree.getTokenIndex(Node),
+                  {DisplayType(Type),
+                   Module.Types.getStructFieldNames(Type)[I].isValid()
+                       ? Module.Names
+                             .get(Module.Types.getStructFieldNames(Type)[I])
+                             .str()
+                       : std::to_string(I)});
+          if (!NamedElements[I].isValid())
+            NamedElements[I] = Module.Constants.addSimple(
+                semir::ConstantKind::Undef, Fields[I]);
+        }
+        Elements = std::move(NamedElements);
+      }
     }
     semir::TypeId ResultType = Type;
     if (Module.Types.get(Type).Kind != semir::TypeKind::Array &&

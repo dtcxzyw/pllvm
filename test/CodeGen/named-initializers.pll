@@ -1,0 +1,31 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+%Inner = type { i32 x, i64 y }
+%Config = type { i32 timeout, i32 retries, ptr name }
+%Outer = type { i32 tag, %Inner inner }
+%Arrays = type { [4 x i32] values, %Inner inner }
+
+const $TAG = i32 7
+const $Y = i64 2
+
+; Named elements are order-independent and lower to canonical positional
+; constants.  The field type supplies the value type when it is omitted.
+@cfg = global %Config { .retries = i32 3, .name = ptr null, .timeout = i32 30 }
+@cfg2 = global %Config { .timeout = 1, .retries = 2, .name = null }
+@outer = global %Outer {
+  .inner = %Inner { .y = $Y, .x = 1 },
+  .tag = $TAG
+}
+@arrays = global %Arrays {
+  .values = [i32 1, i32 2, i32 3, i32 4],
+  .inner = { .y = i64 5, .x = i32 4 }
+}
+
+; CHECK: @cfg = global %Config { i32 30, i32 3, ptr null }
+; CHECK: @cfg2 = global %Config { i32 1, i32 2, ptr null }
+; CHECK: @outer = global %Outer { i32 7, %Inner { i32 1, i64 2 } }
+; CHECK: @arrays = global %Arrays {
+; CHECK-SAME: [4 x i32] [i32 1, i32 2, i32 3, i32 4]
+; CHECK-SAME: %Inner { i32 4, i64 5 }

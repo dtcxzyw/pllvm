@@ -178,10 +178,30 @@ static NodeId parseAggregate(ParseTree &Tree, TokenCursor &Cursor,
   }
   uint32_t FirstChild = static_cast<uint32_t>(Tree.size());
   while (!Cursor.atEnd() && !Cursor.at(Closer)) {
-    // Every element of a canonical LLVM aggregate is written as `type value`.
-    // The type can be an identifier (`i32`, `ptr`, `%T`) or an aggregate type
-    // (`[N x T]`, `<N x T>`, `{...}`); parse all of them before the value.
-    if (isTypeStart(Cursor))
+    // A named element is `.field = value`. The marker is a child node with the
+    // NamedField flag; Sema matches it with the following type/value pair.
+    bool AfterNamedField = false;
+    if (Cursor.at(TokenKind::Dot)) {
+      TokenIndex FieldBegin = Cursor.getIndex();
+      Cursor.advance();
+      if (Cursor.at(TokenKind::Identifier))
+        Cursor.advance();
+      Cursor.consume(TokenKind::Equal);
+      (void)addNode(Tree, NodeKind::Constant, FieldBegin,
+                    TokenIndex(Cursor.getIndex().getRawEncoding() - 1),
+                    static_cast<uint32_t>(Tree.size()),
+                    static_cast<uint16_t>(ConstantNodeKind::NamedField));
+      AfterNamedField = true;
+    }
+    // Every positional element is written as `type value`. A named element has
+    // a known field type, so only a named type (`%T`) or a type keyword can be
+    // an explicit prefix; otherwise the token starts the value itself.
+    bool ExplicitType =
+        AfterNamedField
+            ? Cursor.at(TokenKind::LocalName) ||
+                  (Cursor.at(TokenKind::Identifier) && isTypeStart(Cursor))
+            : isTypeStart(Cursor);
+    if (ExplicitType)
       (void)parseTypeAtom(Tree, Cursor);
     NodeId Value = parseConstant(Tree, Cursor, Depth + 1);
     if (!Value.isValid())

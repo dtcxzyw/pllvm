@@ -1,0 +1,27 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+%S = type { i32 a, i64 b, [4 x i8] c }
+
+const $SIZE = i64 sizeof(%S)
+const $ALIGN = i64 alignof(%S)
+const $OFF_B = i64 offsetof(%S, .b)
+const $OFF_C = i64 offsetof(%S, .c)
+const $LITERAL = i64 sizeof({ i32, i8 })
+
+static_assert $SIZE == 24, "struct size"
+static_assert $ALIGN == 8, "struct alignment"
+static_assert $OFF_B == 8, "field offset"
+static_assert $OFF_C == 16, "array field offset"
+static_assert $LITERAL == 8, "literal struct size"
+static_assert sizeof(%S) == 24, "direct size"
+static_assert offsetof(%S, .b) == 8, "direct offset"
+
+@bytes = global [ $SIZE x i8 ] zeroinitializer
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
+
+; CHECK: @bytes = global [24 x i8] zeroinitializer

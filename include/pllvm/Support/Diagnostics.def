@@ -27,6 +27,13 @@ PLLVM_DIAG(err_duplicate_field, Error,
            "duplicate field '{0}' in struct type '{1}'")
 PLLVM_DIAG(err_invalid_field, Error,
            "field designator '.{0}' requires a struct type, but got '{1}'")
+PLLVM_DIAG(err_duplicate_initializer_field, Error,
+           "duplicate field '{0}' in struct initializer")
+PLLVM_DIAG(err_missing_initializer_field, Error,
+           "struct initializer for '{0}' is missing field '{1}'")
+PLLVM_DIAG(err_mixed_initializer, Error,
+           "cannot mix named and positional elements in one aggregate "
+           "initializer")
 PLLVM_DIAG(err_invalid_type, Error, "invalid type '{0}'")
 PLLVM_DIAG(err_unknown_symbol, Error, "use of undeclared symbol '{0}'")
 PLLVM_DIAG(err_type_mismatch, Error, "type mismatch: expected '{0}', got '{1}'")
@@ -95,6 +102,8 @@ PLLVM_DIAG(err_division_by_zero, Error, "division by zero in constant")
 PLLVM_DIAG(err_negative_shift, Error, "negative shift count in constant")
 PLLVM_DIAG(err_constant_limit, Error,
            "constant expression exceeds the implementation limit")
+PLLVM_DIAG(err_constant_cycle, Error,
+           "cyclic constant definition involving '{0}'")
 PLLVM_DIAG(err_variable_init_constant, Error,
            "global variable initializer is not a constant")
 PLLVM_DIAG(err_missing_terminator, Error,

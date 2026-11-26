@@ -1,0 +1,16 @@
+; RUN: not %pllvm --check %s 2>&1 | %FileCheck %s
+
+; CHECK-DAG: struct initializer for '%S' is missing field 'b'
+; CHECK-DAG: duplicate field 'a' in struct initializer
+; CHECK-DAG: cannot mix named and positional elements in one aggregate initializer
+; CHECK-DAG: struct type '%S' has no field named 'missing'
+; CHECK-DAG: field 'a' has type 'i32' but initializer has type 'i64'
+
+%S = type { i32 a, i32 b }
+%T = type { i32 a, i32 b }
+
+@missing = global %S { .a = 1 }
+@duplicate = global %S { .a = 1, .a = 2, .b = 3 }
+@mixed = global %S { .a = 1, i32 2 }
+@unknown = global %S { .missing = 1, .a = 1, .b = 2 }
+@mismatch = global %S { .a = i64 1, .b = 2 }

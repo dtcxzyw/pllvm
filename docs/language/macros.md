@@ -291,7 +291,8 @@ const $pair_size = i64 @pllvm.meta.type_size({ i32, i64 })
 ```
 
 Reflection covers type size, alignment, kind, struct fields, array lengths, and
-function signatures. Field position and offset are checked with the boolean
+function signatures. `sizeof`, `alignof`, and `offsetof` are available directly
+in constant expressions. Field position and offset are checked with the boolean
 forms:
 
 ```llvm
