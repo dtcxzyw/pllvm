@@ -15,6 +15,7 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -42,6 +43,8 @@ struct ParsedFunction {
   llvm::StringMap<unsigned> BlockIndex;
   llvm::SmallVector<std::string, 0> ParameterNames;
   llvm::SmallVector<unsigned, 0> ParameterTypes;
+  /// Number of instructions that define a named value.
+  unsigned ValueCount = 0;
 };
 
 using TypeInfo = MetaType;
@@ -77,6 +80,10 @@ struct Value {
     return Result;
   }
 };
+
+/// Named meta values. Keys are stable views into the token buffer or the
+/// cached parameter names, so the map never copies spelling bytes.
+using ValueMap = llvm::DenseMap<llvm::StringRef, Value>;
 
 } // namespace
 
@@ -251,36 +258,47 @@ struct Interpreter::Impl {
     return error(Message);
   }
 
-  std::string valueKey(const Value &InputValue) const {
+  static void appendValueKey(std::string &Key, const Value &InputValue) {
     switch (InputValue.Kind) {
     case Value::Kind::Integer: {
       llvm::SmallString<32> Text;
       InputValue.Integer.toString(Text, 10, true);
-      return "i" + std::to_string(InputValue.Integer.getBitWidth()) + ":" +
-             Text.str().str();
+      Key += 'i';
+      Key += std::to_string(InputValue.Integer.getBitWidth());
+      Key += ':';
+      Key.append(Text.data(), Text.size());
+      return;
     }
     case Value::Kind::Float: {
       llvm::APInt Bits = InputValue.Float.bitcastToAPInt();
       llvm::SmallString<32> Text;
       Bits.toString(Text, 16, false);
-      return "f" + std::to_string(Bits.getBitWidth()) + ":" + Text.str().str();
+      Key += 'f';
+      Key += std::to_string(Bits.getBitWidth());
+      Key += ':';
+      Key.append(Text.data(), Text.size());
+      return;
     }
     case Value::Kind::Aggregate: {
-      std::string Key = "a[";
-      for (const Value &Element : InputValue.Elements)
-        Key += valueKey(Element) + ",";
-      Key += "]";
-      return Key;
+      Key += "a[";
+      for (const Value &Element : InputValue.Elements) {
+        appendValueKey(Key, Element);
+        Key += ',';
+      }
+      Key += ']';
+      return;
     }
     }
-    return {};
+    llvm_unreachable("unknown meta value kind");
   }
 
   std::string makeCacheKey(llvm::StringRef Name,
                            llvm::ArrayRef<Value> Arguments) const {
     std::string Key = Name.str();
-    for (const Value &Argument : Arguments)
-      Key += ":" + valueKey(Argument);
+    for (const Value &Argument : Arguments) {
+      Key += ':';
+      appendValueKey(Key, Argument);
+    }
     return Key;
   }
 
@@ -298,8 +316,8 @@ struct Interpreter::Impl {
     Active.erase(Key);
     if (!Result)
       return Result.takeError();
-    Cache[Key] = *Result;
-    return *Result;
+    auto Inserted = Cache.try_emplace(std::move(Key), std::move(*Result));
+    return Inserted.first->second;
   }
 
   llvm::Expected<ParsedFunction *>
@@ -393,6 +411,11 @@ struct Interpreter::Impl {
           break;
       }
       Current->Instructions.push_back({Start, Last});
+      if (Tokens.getToken(Start).Kind == TokenKind::LocalName &&
+          Start.getRawEncoding() != Last.getRawEncoding() &&
+          Tokens.getToken(TokenIndex(Start.getRawEncoding() + 1)).Kind ==
+              TokenKind::Equal)
+        ++Parsed->ValueCount;
     }
     if (Parsed->Blocks.empty())
       Parsed->Blocks.push_back(Block{"entry", {}});
@@ -416,7 +439,8 @@ struct Interpreter::Impl {
       return error("meta function '" + Definition.Name +
                    "' argument count mismatch");
     const TokenizedBuffer &Tokens = *Definition.Tokens;
-    llvm::StringMap<Value> Values;
+    ValueMap Values;
+    Values.reserve(Function.ParameterNames.size() + Function.ValueCount);
     for (size_t I = 0; I != Arguments.size(); ++I) {
       unsigned EncodedType = Function.ParameterTypes[I];
       Value Value = Arguments[I];
@@ -431,7 +455,7 @@ struct Interpreter::Impl {
     ActiveFunctionName = Definition.Name;
 
     unsigned BlockIndex = 0;
-    std::string Predecessor;
+    llvm::StringRef Predecessor;
     unsigned Steps = 0;
     while (Steps++ < 1000000) {
       if (BlockIndex >= Function.Blocks.size())
@@ -441,13 +465,13 @@ struct Interpreter::Impl {
       bool Returned = false;
       bool Branched = false;
       unsigned NextBlock = 0;
-      std::string NextPredecessor;
+      llvm::StringRef NextPredecessor;
       for (const Instruction &Instruction : Block.Instructions) {
         TokenCursor Cursor(Tokens, Instruction.Begin, Instruction.End);
-        std::string ResultName;
+        llvm::StringRef ResultName;
         if (Cursor.at(TokenKind::LocalName) &&
             Cursor.peek(1).Kind == TokenKind::Equal) {
-          ResultName = Cursor.spelling().drop_front().str();
+          ResultName = Cursor.spelling().drop_front();
           Cursor.advance(2);
         }
         if (Cursor.atEnd())
@@ -466,7 +490,7 @@ struct Interpreter::Impl {
               parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
           if (!Value)
             return Value.takeError();
-          return *Value;
+          return std::move(*Value);
         }
         if (Opcode == "br") {
           if (Cursor.consumeKeyword("label")) {
@@ -498,14 +522,14 @@ struct Interpreter::Impl {
             return errorAt("expected 'label'", Location);
           if (!Cursor.at(TokenKind::LocalName))
             return errorAt("expected a branch target", Location);
-          std::string TrueTarget = Cursor.spelling().drop_front().str();
+          llvm::StringRef TrueTarget = Cursor.spelling().drop_front();
           Cursor.advance();
           Cursor.consume(TokenKind::Comma);
           Cursor.consumeKeyword("label");
           if (!Cursor.at(TokenKind::LocalName))
             return errorAt("expected a branch target", Location);
-          std::string FalseTarget = Cursor.spelling().drop_front().str();
-          std::string Target =
+          llvm::StringRef FalseTarget = Cursor.spelling().drop_front();
+          llvm::StringRef Target =
               Condition->Integer.isZero() ? FalseTarget : TrueTarget;
           auto Found = Function.BlockIndex.find(Target);
           if (Found == Function.BlockIndex.end())
@@ -536,11 +560,11 @@ struct Interpreter::Impl {
             Cursor.consume(TokenKind::Comma);
             if (!Cursor.at(TokenKind::LocalName))
               return errorAt("expected a phi predecessor", Location);
-            std::string Label = Cursor.spelling().drop_front().str();
+            llvm::StringRef Label = Cursor.spelling().drop_front();
             Cursor.advance();
             Cursor.consume(TokenKind::RBracket);
             if (Label == Predecessor) {
-              Selected = *Value;
+              Selected = std::move(*Value);
               FoundValue = true;
             }
             if (!Cursor.consume(TokenKind::Comma))
@@ -666,8 +690,8 @@ struct Interpreter::Impl {
             return FalseValue.takeError();
           Values[ResultName] = Condition->Kind == Value::Kind::Integer &&
                                        !Condition->Integer.isZero()
-                                   ? *TrueValue
-                                   : *FalseValue;
+                                   ? std::move(*TrueValue)
+                                   : std::move(*FalseValue);
           continue;
         }
         if (Opcode == "call") {
@@ -676,7 +700,7 @@ struct Interpreter::Impl {
           if (!Value)
             return Value.takeError();
           if (!ResultName.empty())
-            Values[ResultName] = *Value;
+            Values[ResultName] = std::move(*Value);
           continue;
         }
         if (Opcode == "switch") {
@@ -691,7 +715,7 @@ struct Interpreter::Impl {
           Cursor.consumeKeyword("label");
           if (!Cursor.at(TokenKind::LocalName))
             return errorAt("expected a switch default target", Location);
-          std::string Target = Cursor.spelling().drop_front().str();
+          llvm::StringRef Target = Cursor.spelling().drop_front();
           Cursor.advance();
           if (Cursor.consume(TokenKind::LBracket)) {
             while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBracket)) {
@@ -706,7 +730,7 @@ struct Interpreter::Impl {
               Cursor.consumeKeyword("label");
               if (!Cursor.at(TokenKind::LocalName))
                 break;
-              std::string CaseTarget = Cursor.spelling().drop_front().str();
+              llvm::StringRef CaseTarget = Cursor.spelling().drop_front();
               Cursor.advance();
               if (Condition->Kind == Value::Kind::Integer &&
                   CaseValue->Kind == Value::Kind::Integer &&
@@ -736,13 +760,13 @@ struct Interpreter::Impl {
           if (Address->Kind != Value::Kind::Integer)
             return errorAt("indirectbr address must be an integer", Location);
           Cursor.consume(TokenKind::Comma);
-          std::string Target;
+          llvm::StringRef Target;
           if (Cursor.consume(TokenKind::LBracket)) {
             uint64_t Wanted = Address->Integer.getZExtValue();
             while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBracket)) {
               if (Cursor.consumeKeyword("label") &&
                   Cursor.at(TokenKind::LocalName)) {
-                std::string Label = Cursor.spelling().drop_front().str();
+                llvm::StringRef Label = Cursor.spelling().drop_front();
                 if (blockAddressValue(Definition.Name, Label) == Wanted)
                   Target = Label;
                 Cursor.advance();
@@ -810,7 +834,7 @@ struct Interpreter::Impl {
           std::vector<Value> Elements = Aggregate->Elements;
           while (Elements.size() <= Index)
             Elements.push_back(zeroValue(TypeInfo()));
-          Elements[Index] = *Element;
+          Elements[Index] = std::move(*Element);
           Values[ResultName] = Value::aggregate(std::move(Elements));
           continue;
         }
@@ -872,7 +896,7 @@ struct Interpreter::Impl {
           std::vector<Value> Elements = Vector->Elements;
           while (Elements.size() <= Position)
             Elements.push_back(zeroValue(TypeInfo()));
-          Elements[Position] = *Element;
+          Elements[Position] = std::move(*Element);
           Values[ResultName] = Value::aggregate(std::move(Elements));
           continue;
         }
@@ -905,10 +929,14 @@ struct Interpreter::Impl {
               Mask->Kind != Value::Kind::Aggregate)
             return errorAt("shufflevector requires vectors and a mask",
                            Location);
-          std::vector<Value> Combined = First->Elements;
+          std::vector<Value> Combined;
+          Combined.reserve(First->Elements.size() + Second->Elements.size());
+          Combined.insert(Combined.end(), First->Elements.begin(),
+                          First->Elements.end());
           Combined.insert(Combined.end(), Second->Elements.begin(),
                           Second->Elements.end());
           std::vector<Value> Result;
+          Result.reserve(Mask->Elements.size());
           for (const Value &Entry : Mask->Elements) {
             if (Entry.Kind != Value::Kind::Integer)
               return errorAt("shuffle mask must contain integers", Location);
@@ -969,7 +997,7 @@ struct Interpreter::Impl {
           if (Pointer->Kind != Value::Kind::Integer)
             return errorAt("store pointer must be an integer address",
                            Location);
-          Memory[Pointer->Integer.getZExtValue()] = *Value;
+          Memory[Pointer->Integer.getZExtValue()] = std::move(*Value);
           continue;
         }
         if (Opcode == "getelementptr") {
@@ -1056,7 +1084,7 @@ struct Interpreter::Impl {
               parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
           if (!Value)
             return Value.takeError();
-          Values[ResultName] = *Value;
+          Values[ResultName] = std::move(*Value);
           continue;
         }
 
@@ -1182,7 +1210,7 @@ struct Interpreter::Impl {
                                   Bits.sextOrTrunc(Width));
               Values[ResultName] = Value::floating(std::move(Value));
             } else {
-              Values[ResultName] = *Lhs;
+              Values[ResultName] = std::move(*Lhs);
             }
           } else {
             return errorAt("unsupported cast", Location);
@@ -1478,7 +1506,7 @@ struct Interpreter::Impl {
   }
 
   llvm::Expected<Value> parseValue(TokenCursor &Cursor, const TypeInfo &Type,
-                                   const llvm::StringMap<Value> &Values,
+                                   const ValueMap &Values,
                                    llvm::DenseMap<uint64_t, Value> &Memory,
                                    uint64_t &NextAddress, TokenIndex Location) {
     if (Cursor.at(TokenKind::LocalName)) {
@@ -1501,15 +1529,15 @@ struct Interpreter::Impl {
       Cursor.advance();
       if (!Cursor.consume(TokenKind::LParen))
         return errorAt("expected '(' in blockaddress", Location);
-      std::string FunctionName;
+      llvm::StringRef FunctionName;
       if (Cursor.at(TokenKind::GlobalName)) {
-        FunctionName = Cursor.spelling().drop_front().str();
+        FunctionName = Cursor.spelling().drop_front();
         Cursor.advance();
       }
       Cursor.consume(TokenKind::Comma);
-      std::string BlockName;
+      llvm::StringRef BlockName;
       if (Cursor.at(TokenKind::LocalName)) {
-        BlockName = Cursor.spelling().drop_front().str();
+        BlockName = Cursor.spelling().drop_front();
         Cursor.advance();
       }
       Cursor.consume(TokenKind::RParen);
@@ -1596,7 +1624,7 @@ struct Interpreter::Impl {
   }
 
   llvm::Expected<Value> parseAggregate(TokenCursor &Cursor,
-                                       const llvm::StringMap<Value> &Values,
+                                       const ValueMap &Values,
                                        llvm::DenseMap<uint64_t, Value> &Memory,
                                        uint64_t &NextAddress,
                                        TokenIndex Location) {
@@ -1621,7 +1649,7 @@ struct Interpreter::Impl {
                               Location);
       if (!Value)
         return Value.takeError();
-      Elements.push_back(*Value);
+      Elements.push_back(std::move(*Value));
       if (!Cursor.consume(TokenKind::Comma))
         break;
     }
@@ -1632,7 +1660,7 @@ struct Interpreter::Impl {
   }
 
   llvm::Expected<Value> evaluateCall(TokenCursor &Cursor,
-                                     const llvm::StringMap<Value> &Values,
+                                     const ValueMap &Values,
                                      llvm::DenseMap<uint64_t, Value> &Memory,
                                      uint64_t &NextAddress,
                                      TokenIndex Location) {
@@ -1646,7 +1674,7 @@ struct Interpreter::Impl {
       Cursor.advance();
     if (!Cursor.at(TokenKind::GlobalName))
       return errorAt("expected a meta function callee", Location);
-    std::string Callee = Cursor.spelling().drop_front().str();
+    llvm::StringRef Callee = Cursor.spelling().drop_front();
     Cursor.advance();
     llvm::SmallVector<Value, 4> Arguments;
     if (!Cursor.consume(TokenKind::LParen))
@@ -1659,7 +1687,7 @@ struct Interpreter::Impl {
                               Location);
       if (!Value)
         return Value.takeError();
-      Arguments.push_back(*Value);
+      Arguments.push_back(std::move(*Value));
       if (!Cursor.consume(TokenKind::Comma))
         break;
     }
