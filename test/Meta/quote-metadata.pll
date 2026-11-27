@@ -1,0 +1,28 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; A quote that defines metadata must get fresh metadata ids on every
+; expansion instead of colliding on `!0`.
+
+; CHECK-DAG: define i32 @f1()
+; CHECK-DAG: define i32 @f2()
+; CHECK: !custom ![[NODE:[0-9]+]]
+; CHECK: ![[NODE]] = !{i32 1}
+
+declare void @g()
+
+macro @emit($name: symbol) -> code {
+entry:
+  quote {
+    !0 = !{i32 1}
+    define i32 $name() {
+    entry:
+      call void @g(), !custom !0
+      ret i32 0
+    }
+  }
+}
+
+@emit!(symbol @f1)
+@emit!(symbol @f2)

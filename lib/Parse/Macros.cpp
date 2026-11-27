@@ -66,6 +66,11 @@ std::atomic<uint64_t> MacroExecutionCount{0};
 
 std::atomic<uint64_t> NextQuoteTemplateId{1};
 
+// Quote-local metadata definitions need a numeric name to stay anonymous.
+// Start high so a generated name is unlikely to collide with a source-level
+// metadata id; the IR printer renumbers all nodes afterwards.
+std::atomic<uint64_t> NextQuoteMetadataId{1000000000};
+
 } // namespace
 
 static std::string valueKey(const Value &InputValue) {
@@ -1470,6 +1475,28 @@ void Expander::materializeLiteral(
     llvm::SmallVectorImpl<Token> &Output,
     llvm::DenseMap<uint32_t, std::string> &Synthetic,
     llvm::DenseMap<uint32_t, uint32_t> &Lines, uint32_t LineBase) {
+  // Metadata definitions are module-scoped, so a quote that defines a node
+  // must get a fresh id on every expansion.
+  llvm::StringMap<std::string> MetadataRenames;
+  if (RenameLocals) {
+    for (size_t I = 0; I + 1 < Fragment.Pieces.size(); ++I) {
+      const CodeFragment::Piece &Piece = Fragment.Pieces[I];
+      const CodeFragment::Piece &Next = Fragment.Pieces[I + 1];
+      if (Piece.Splice || Next.Splice ||
+          Piece.Tok.Kind != TokenKind::MetadataName ||
+          Next.Tok.Kind != TokenKind::Equal)
+        continue;
+      llvm::StringRef Base = llvm::StringRef(Piece.Spelling).drop_front();
+      // Named metadata is merged across expansions; only numbered nodes need
+      // a fresh id.
+      if (Base.empty() ||
+          Base.find_first_not_of("0123456789") != llvm::StringRef::npos)
+        continue;
+      MetadataRenames.try_emplace(
+          Piece.Spelling,
+          ("!" + llvm::Twine(NextQuoteMetadataId.fetch_add(1))).str());
+    }
+  }
   for (size_t I = 0; I != Fragment.Pieces.size(); ++I) {
     const CodeFragment::Piece &Piece = Fragment.Pieces[I];
     if (Piece.Splice) {
@@ -1492,6 +1519,15 @@ void Expander::materializeLiteral(
       continue;
     }
     Token Token = Piece.Tok;
+    if (RenameLocals && Token.Kind == TokenKind::MetadataName) {
+      auto Rename = MetadataRenames.find(Piece.Spelling);
+      if (Rename != MetadataRenames.end()) {
+        Output.push_back(Token);
+        Synthetic[static_cast<uint32_t>(Output.size() - 1)] = Rename->second;
+        Lines[static_cast<uint32_t>(Output.size() - 1)] = LineBase + Piece.Line;
+        continue;
+      }
+    }
     if (RenameLocals &&
         (Token.Kind == TokenKind::Integer || Token.Kind == TokenKind::String)) {
       auto Label = LabelRenames.find(Piece.Spelling);
