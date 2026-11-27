@@ -68,9 +68,10 @@ profile fields. `-gsplit-dwarf` writes a sibling `.dwo` file, and `-gz=zlib` or
 
 ## Reproducible paths
 
-Source paths are the original `.pll` paths. Use `-fdebug-compilation-dir`,
-`-ffile-prefix-map`, and `-fdebug-prefix-map` to make builds reproducible
-without changing the source mapping used by diagnostics.
+Source paths are the original `.pll` paths. Use
+`-fdebug-compilation-dir=<dir>`, `-ffile-prefix-map=<from=to>`, and
+`-fdebug-prefix-map=<from=to>` to make builds reproducible without changing the
+source mapping used by diagnostics.
 
 ## Limitations
 

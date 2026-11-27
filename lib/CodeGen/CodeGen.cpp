@@ -45,16 +45,19 @@ static llvm::Error makeError(const llvm::Twine &Message) {
                                  Message.str().c_str());
 }
 
-/// Locates the clang driver used for code generation and linking. Prefer the
-/// clang installed alongside the linked LLVM so the driver and the in-process
-/// libraries agree, then honor PLLVM_CLANG, then fall back to PATH.
+/// Locates the clang driver used for code generation and linking. An explicit
+/// PLLVM_CLANG overrides the clang installed alongside the linked LLVM, and
+/// PATH is the fallback.
 static llvm::Expected<std::string> findClang(llvm::StringRef Purpose) {
+  if (const char *Env = std::getenv("PLLVM_CLANG"); Env && Env[0] != '\0') {
+    if (!llvm::sys::fs::can_execute(Env))
+      return makeError(llvm::Twine("cannot execute PLLVM_CLANG='") + Env +
+                       "' for " + Purpose);
+    return std::string(Env);
+  }
   if (PLLVM_CLANG_PATH[0] != '\0' &&
-      !llvm::sys::fs::can_execute(PLLVM_CLANG_PATH))
+      llvm::sys::fs::can_execute(PLLVM_CLANG_PATH))
     return std::string(PLLVM_CLANG_PATH);
-  if (const char *Env = std::getenv("PLLVM_CLANG"))
-    if (Env[0] != '\0' && !llvm::sys::fs::can_execute(Env))
-      return std::string(Env);
   auto ClangOrErr = llvm::sys::findProgramByName("clang");
   if (!ClangOrErr)
     return makeError("cannot find clang for " + Purpose + ": " +
@@ -95,15 +98,19 @@ static TargetSettings withSplitDwarfFile(const TargetSettings &Settings,
   return Result;
 }
 
+static llvm::StringRef clangAction(llvm::StringRef Purpose) {
+  return Purpose == "linking" ? "linking" : "compiling";
+}
+
 static llvm::Error runSubprocess(llvm::StringRef ClangPath,
                                  llvm::ArrayRef<std::string> Arguments,
-                                 bool Verbose) {
+                                 bool Verbose, llvm::StringRef Purpose) {
   llvm::SmallVector<llvm::StringRef, 16> Argv;
   Argv.reserve(Arguments.size());
   for (const std::string &Argument : Arguments)
     Argv.push_back(Argument);
   if (Verbose) {
-    llvm::errs() << "pllvm: linking:";
+    llvm::errs() << "pllvm: " << Purpose << ":";
     for (llvm::StringRef Argument : Argv)
       llvm::errs() << ' ' << Argument;
     llvm::errs() << '\n';
@@ -114,7 +121,7 @@ static llvm::Error runSubprocess(llvm::StringRef ClangPath,
   if (Result != 0) {
     if (!Error.empty())
       llvm::errs() << "pllvm: " << Error << '\n';
-    return makeError("clang failed while linking");
+    return makeError(llvm::Twine("clang failed while ") + clangAction(Purpose));
   }
   return llvm::Error::success();
 }
@@ -124,7 +131,8 @@ static llvm::Error runSubprocess(llvm::StringRef ClangPath,
 /// subprocess.
 static llvm::Expected<bool> runInProcess(llvm::StringRef ClangPath,
                                          llvm::ArrayRef<std::string> Arguments,
-                                         bool Verbose) {
+                                         bool Verbose,
+                                         llvm::StringRef Purpose) {
   clang::DiagnosticOptions DiagnosticOptions;
   clang::TextDiagnosticPrinter Printer(llvm::errs(), DiagnosticOptions);
   llvm::IntrusiveRefCntPtr<clang::DiagnosticIDs> DiagnosticIDs(
@@ -142,7 +150,7 @@ static llvm::Expected<bool> runInProcess(llvm::StringRef ClangPath,
     Argv.push_back(Argument.c_str());
 
   if (Verbose) {
-    llvm::errs() << "pllvm: linking: (in-process)";
+    llvm::errs() << "pllvm: " << Purpose << ": (in-process)";
     for (const char *Argument : Argv)
       llvm::errs() << ' ' << Argument;
     llvm::errs() << '\n';
@@ -156,8 +164,10 @@ static llvm::Expected<bool> runInProcess(llvm::StringRef ClangPath,
   llvm::SmallVector<std::pair<int, const clang::driver::Command *>, 4>
       FailingCommands;
   int Result = Driver.ExecuteCompilation(*Compilation, FailingCommands);
-  if (Result != 0 || Diagnostics.hasErrorOccurred())
-    return makeError("clang failed while linking");
+  // ExecuteCompilation reports failed jobs through FailingCommands; its return
+  // value is not a reliable success indicator.
+  if (Result != 0 || !FailingCommands.empty() || Diagnostics.hasErrorOccurred())
+    return makeError(llvm::Twine("clang failed while ") + clangAction(Purpose));
   return true;
 }
 
@@ -390,14 +400,15 @@ static llvm::Error writeModuleWithClang(llvm::Module &Module,
   if (Settings.DiagnosticsShowHotness)
     Arguments.push_back("-fdiagnostics-show-hotness");
 
-  auto Result = runInProcess(*ClangOrErr, Arguments, false);
+  auto Result =
+      runInProcess(*ClangOrErr, Arguments, Settings.Verbose, "codegen");
   if (!Result) {
     llvm::sys::fs::remove(BitcodePath);
     return Result.takeError();
   }
   llvm::Error Error = llvm::Error::success();
   if (!*Result)
-    Error = runSubprocess(*ClangOrErr, Arguments, false);
+    Error = runSubprocess(*ClangOrErr, Arguments, Settings.Verbose, "codegen");
   llvm::sys::fs::remove(BitcodePath);
   return Error;
 }
@@ -556,6 +567,25 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
     Arguments.push_back("-flto=thin");
   else if (!Settings.LTO.empty())
     Arguments.push_back("-flto");
+  for (const std::string &Remark : Settings.RpassRemarks)
+    Arguments.push_back("-Rpass=" + Remark);
+  for (const std::string &Remark : Settings.RpassMissedRemarks)
+    Arguments.push_back("-Rpass-missed=" + Remark);
+  for (const std::string &Remark : Settings.RpassAnalysisRemarks)
+    Arguments.push_back("-Rpass-analysis=" + Remark);
+  if (Settings.OptimizationRecordFormatSet)
+    Arguments.push_back("-fsave-optimization-record=" +
+                        Settings.OptimizationRecordFormat);
+  else if (Settings.SaveOptimizationRecord)
+    Arguments.push_back("-fsave-optimization-record");
+  if (!Settings.OptimizationRecordFile.empty())
+    Arguments.push_back("-foptimization-record-file=" +
+                        Settings.OptimizationRecordFile);
+  if (!Settings.OptimizationRecordPasses.empty())
+    Arguments.push_back("-foptimization-record-passes=" +
+                        Settings.OptimizationRecordPasses);
+  if (Settings.DiagnosticsShowHotness)
+    Arguments.push_back("-fdiagnostics-show-hotness");
   if (Settings.Strip == "all") {
     if (Triple.isOSWindows())
       Arguments.push_back("-Wl,/DEBUG:NONE");
@@ -571,7 +601,8 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
   }
 
   if (Settings.Driver != LinkDriver::Subprocess) {
-    auto Result = runInProcess(*ClangOrErr, Arguments, Settings.Verbose);
+    auto Result =
+        runInProcess(*ClangOrErr, Arguments, Settings.Verbose, "linking");
     if (!Result)
       return Result.takeError();
     if (*Result)
@@ -579,7 +610,7 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
     if (Settings.Driver == LinkDriver::InProcess)
       return makeError("clang driver could not build a link command");
   }
-  return runSubprocess(*ClangOrErr, Arguments, Settings.Verbose);
+  return runSubprocess(*ClangOrErr, Arguments, Settings.Verbose, "linking");
 }
 
 } // namespace pllvm::codegen

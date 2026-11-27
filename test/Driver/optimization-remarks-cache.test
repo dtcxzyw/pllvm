@@ -1,0 +1,13 @@
+; RUN: rm -rf %t.cache
+; RUN: %pllvm -O2 --cache-dir %t.cache -Rpass=inline %S/../Inputs/remarks-cache/root.pll -o %t.app 2>&1 | %FileCheck %s
+; RUN: %pllvm -O2 --cache-dir %t.cache -Rpass=inline %S/../Inputs/remarks-cache/root.pll -o %t.app 2>&1 | %FileCheck %s
+; CHECK: remark: {{.*}}'callee' inlined into 'dep_entry'
+
+; A cache hit must not suppress remarks for a linked dependency.
+
+; RUN: %pllvm -O2 -fsave-optimization-record %S/../Inputs/remarks-cache/root.pll -o %t.app
+; RUN: %FileCheck %s --check-prefix=RECORD < %t.opt.yaml
+; RUN: %pllvm -O2 -foptimization-record-file=%t.all.yaml %S/../Inputs/remarks-cache/root.pll -o %t.app
+; RUN: %FileCheck %s --check-prefix=RECORD < %t.all.yaml
+; RECORD-DAG: Function:        main
+; RECORD-DAG: Function:        dep_entry

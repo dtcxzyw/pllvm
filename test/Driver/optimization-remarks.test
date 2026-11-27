@@ -1,10 +1,21 @@
 ; RUN: %pllvm compile -O2 -Rpass=inline %s -o %t.o 2>&1 | %FileCheck %s --check-prefix=PASS
+; RUN: %pllvm compile -O2 -S -Rpass=inline %s -o %t.s 2>&1 | %FileCheck %s --check-prefix=PASS
 ; RUN: %pllvm compile -O3 -Rpass-missed=loop-vectorize %s -o %t.o 2>&1 | %FileCheck %s --check-prefix=MISSED
 ; RUN: %pllvm compile -O3 -Rpass-analysis=loop-vectorize %s -o %t.o 2>&1 | %FileCheck %s --check-prefix=ANALYSIS
 ; RUN: %pllvm compile -O3 -foptimization-record-file=%t.yaml -foptimization-record-passes=loop-vectorize %s -o %t.o
 ; RUN: %FileCheck %s --check-prefix=RECORD < %t.yaml
 ; RUN: %pllvm compile -O3 -fsave-optimization-record=yaml -foptimization-record-file=%t.fmt.yaml -foptimization-record-passes=loop-vectorize %s -o %t.o
 ; RUN: %FileCheck %s --check-prefix=RECORD < %t.fmt.yaml
+; RUN: %pllvm compile -O3 -fsave-optimization-record %s -o %t.default.o
+; RUN: test -f %t.default.opt.yaml
+; RUN: %pllvm compile -O3 -foptimization-record-passes= %s -o %t.passes.o
+; RUN: test -f %t.passes.opt.yaml
+; RUN: %pllvm compile -O3 --emit-llvm-text %s -o %t.noemit
+; RUN: %not test -e %t.noemit.opt.yaml
+; RUN: %not %pllvm compile -O3 -fsave-optimization-record=bogus %s -o %t.bad.o 2>&1 | %FileCheck %s --check-prefix=BAD-FORMAT
+; RUN: %pllvm compile -v -O2 %s -o %t.verbose.o 2>&1 | %FileCheck %s --check-prefix=VERBOSE
+; BAD-FORMAT: unknown remark serializer format
+; VERBOSE: pllvm: codegen:
 
 ; PASS: remark: {{.*}}'callee' inlined into 'caller'
 ; MISSED: remark: {{.*}}loop not vectorized

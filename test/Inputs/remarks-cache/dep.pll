@@ -1,0 +1,11 @@
+define internal i32 @callee(i32 %x) alwaysinline {
+entry:
+  %r = add i32 %x, 1
+  ret i32 %r
+}
+
+define i32 @dep_entry(i32 %x) {
+entry:
+  %r = call i32 @callee(i32 %x)
+  ret i32 %r
+}

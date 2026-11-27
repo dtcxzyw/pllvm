@@ -28,6 +28,19 @@ TEST(Options, ParsesCompilerFlags) {
   EXPECT_EQ(Parsed->Inputs[0], "in.pll");
 }
 
+TEST(Options, JoinedClangSpellings) {
+  const char *Args[] = {
+      "--target=aarch64-linux-gnu", "-fdebug-compilation-dir=/build",
+      "-ffile-prefix-map=/a=/b", "-fdebug-prefix-map=/c=/d", "in.pll"};
+  auto Parsed = parse(Args);
+  ASSERT_TRUE(static_cast<bool>(Parsed)) << llvm::toString(Parsed.takeError());
+  EXPECT_EQ(Parsed->Target, "aarch64-linux-gnu");
+  EXPECT_EQ(Parsed->DebugCompilationDir, "/build");
+  ASSERT_EQ(Parsed->PathRemaps.size(), 2u);
+  EXPECT_EQ(Parsed->PathRemaps[0], "/a=/b");
+  EXPECT_EQ(Parsed->PathRemaps[1], "/c=/d");
+}
+
 TEST(Options, EmitAndPolicyFlags) {
   const char *Args[] = {"--emit-llvm", "--default-nounwind", "-g",
                         "--pgo-generate", "in.pll"};
@@ -76,6 +89,29 @@ TEST(Options, ParsesDocumentedCAndPgoSpellings) {
   EXPECT_EQ(JoinedParsed->CStandard, "c11");
 }
 
+TEST(Options, CompressionSpellings) {
+  const char *BareArgs[] = {"-gz", "in.pll"};
+  auto Bare = parse(BareArgs);
+  ASSERT_TRUE(static_cast<bool>(Bare)) << llvm::toString(Bare.takeError());
+  EXPECT_EQ(Bare->DebugCompression, "zlib");
+  ASSERT_EQ(Bare->Inputs.size(), 1u);
+  EXPECT_EQ(Bare->Inputs[0], "in.pll");
+
+  const char *SeparateArgs[] = {"-gz", "zstd", "in.pll"};
+  auto Separate = parse(SeparateArgs);
+  ASSERT_TRUE(static_cast<bool>(Separate))
+      << llvm::toString(Separate.takeError());
+  EXPECT_EQ(Separate->DebugCompression, "zstd");
+  ASSERT_EQ(Separate->Inputs.size(), 1u);
+  EXPECT_EQ(Separate->Inputs[0], "in.pll");
+
+  const char *JoinedArgs[] = {"-gz=none", "in.pll"};
+  auto Joined = parse(JoinedArgs);
+  ASSERT_TRUE(static_cast<bool>(Joined)) << llvm::toString(Joined.takeError());
+  EXPECT_EQ(Joined->DebugCompression, "none");
+  ASSERT_EQ(Joined->Inputs.size(), 1u);
+}
+
 TEST(Options, OptimizationRemarks) {
   const char *Args[] = {"-Rpass=inline",
                         "-Rpass=loop-vectorize",
@@ -109,6 +145,28 @@ TEST(Options, OptimizationRecordFileImpliesSave) {
   ASSERT_TRUE(static_cast<bool>(Parsed)) << llvm::toString(Parsed.takeError());
   EXPECT_TRUE(Parsed->SaveOptimizationRecord);
   EXPECT_EQ(Parsed->OptimizationRecordFile, "remarks.yaml");
+}
+
+TEST(Options, OptimizationRecordPassesImpliesSave) {
+  const char *Args[] = {"-foptimization-record-passes=loop", "in.pll"};
+  auto Parsed = parse(Args);
+  ASSERT_TRUE(static_cast<bool>(Parsed)) << llvm::toString(Parsed.takeError());
+  EXPECT_TRUE(Parsed->SaveOptimizationRecord);
+  EXPECT_EQ(Parsed->OptimizationRecordPasses, "loop");
+
+  const char *EmptyArgs[] = {"-foptimization-record-passes=", "in.pll"};
+  auto Empty = parse(EmptyArgs);
+  ASSERT_TRUE(static_cast<bool>(Empty)) << llvm::toString(Empty.takeError());
+  EXPECT_TRUE(Empty->SaveOptimizationRecord);
+  EXPECT_TRUE(Empty->OptimizationRecordPasses.empty());
+}
+
+TEST(Options, EmptyOptimizationRecordFileDoesNotSave) {
+  const char *Args[] = {"-foptimization-record-file=", "in.pll"};
+  auto Parsed = parse(Args);
+  ASSERT_TRUE(static_cast<bool>(Parsed)) << llvm::toString(Parsed.takeError());
+  EXPECT_FALSE(Parsed->SaveOptimizationRecord);
+  EXPECT_TRUE(Parsed->OptimizationRecordFile.empty());
 }
 
 TEST(Options, SaveOptimizationRecordFlag) {

@@ -3,6 +3,14 @@
 ; CHECK: DW_AT_name ("path-remap.test")
 ; CHECK: DW_AT_comp_dir ("/remapped")
 
+; The clang spellings are joined, so the value must follow '=' in one argument.
+; RUN: %pllvm -g --emit-obj -ffile-prefix-map=%S=/remapped-file %s -o %t.file.o
+; RUN: %llvm-dwarfdump --debug-info %t.file.o | %FileCheck %s --check-prefix=FILE
+; FILE: DW_AT_comp_dir ("/remapped-file")
+; RUN: %pllvm -g --emit-obj -fdebug-prefix-map=%S=/remapped-debug %s -o %t.debug.o
+; RUN: %llvm-dwarfdump --debug-info %t.debug.o | %FileCheck %s --check-prefix=DEBUG
+; DEBUG: DW_AT_comp_dir ("/remapped-debug")
+
 define i32 @main() {
 entry:
   ret i32 0

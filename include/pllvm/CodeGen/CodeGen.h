@@ -46,6 +46,7 @@ struct EmissionSettings {
   std::string SplitDwarfOutput;
   /// Emit object and assembly files through the clang driver.
   bool UseClangDriver = false;
+  bool Verbose = false;
   bool PgoGenerate = false;
   bool PgoContextSensitive = false;
   std::string PgoUse;
@@ -94,6 +95,16 @@ struct LinkSettings {
   llvm::ArrayRef<std::string> LinkArgs;
   llvm::ArrayRef<std::string> Sanitizers;
   bool Freestanding = false;
+  /// Link-time remark options for LTO.
+  llvm::ArrayRef<std::string> RpassRemarks;
+  llvm::ArrayRef<std::string> RpassMissedRemarks;
+  llvm::ArrayRef<std::string> RpassAnalysisRemarks;
+  bool SaveOptimizationRecord = false;
+  bool DiagnosticsShowHotness = false;
+  bool OptimizationRecordFormatSet = false;
+  std::string OptimizationRecordFormat;
+  std::string OptimizationRecordFile;
+  std::string OptimizationRecordPasses;
 };
 
 /// Registers all target backends. Idempotent and thread-safe after the first

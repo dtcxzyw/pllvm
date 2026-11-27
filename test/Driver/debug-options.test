@@ -11,7 +11,7 @@
 ; RUN: %llvm-readobj --sections %t.gz.o | %FileCheck %s --check-prefix=GZ
 ; RUN: %pllvm --target x86_64-pc-windows-msvc -g -gcodeview --emit-obj %s -o %t.codeview.obj
 ; RUN: %llvm-readobj --codeview %t.codeview.obj | %FileCheck %s --check-prefix=CODEVIEW
-; RUN: %pllvm -g --emit-obj -fdebug-compilation-dir /build -ffile-prefix-map %S=/src %s -o %t.remap.o
+; RUN: %pllvm -g --emit-obj -fdebug-compilation-dir /build -ffile-prefix-map=%S=/src %s -o %t.remap.o
 ; RUN: %llvm-dwarfdump --debug-info %t.remap.o | %FileCheck %s --check-prefix=REMAP
 ; RUN: %pllvm -g -gz=none --emit-obj %s -o %t.none.o
 ; DWARF5: version = 0x0005

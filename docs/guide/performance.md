@@ -312,10 +312,10 @@ the clang driver:
 | `-Rpass=<regex>` | Report transformations performed by matching passes. |
 | `-Rpass-missed=<regex>` | Report transformations that were not performed. |
 | `-Rpass-analysis=<regex>` | Report the analysis behind a decision. |
-| `-fsave-optimization-record` | Write a YAML record next to the output. |
-| `-fsave-optimization-record=<format>` | Choose the record format. |
-| `-foptimization-record-file=<file>` | Write the record to a specific file; implies the previous option. |
-| `-foptimization-record-passes=<regex>` | Restrict the record to matching passes. |
+| `-fsave-optimization-record` | Write a YAML record named after the output (`loop.o` becomes `loop.opt.yaml`). |
+| `-fsave-optimization-record=<format>` | Choose the YAML or bitstream record format. |
+| `-foptimization-record-file=<file>` | Write the record to a specific file; implies `-fsave-optimization-record` with the default YAML format. |
+| `-foptimization-record-passes=<regex>` | Restrict the record to matching passes; also implies saving a record. |
 | `-fdiagnostics-show-hotness` | Include profile hotness in remarks. |
 
 For example:
@@ -327,8 +327,15 @@ pllvm compile -O2 -foptimization-record-file=loop.yaml loop.pll -o loop.o
 
 Remarks are produced by the clang optimization pipeline, so they require an
 object or assembly output (`-c`, `-S`, or the default). `--emit-llvm` and
-`--emit-llvm-text` do not run that pipeline and do not produce remarks; use
-`opt` on the emitted IR when you need pass remarks for IR output.
+`--emit-llvm-text` do not run that pipeline, so they produce neither remarks
+nor an optimization record; use `opt` on the emitted IR when you need pass
+remarks for IR output.
+
+For an executable output, pllvm compiles each module separately and merges the
+per-module records into one file named after the executable (`app` becomes
+`app.opt.yaml`). With `--lto`, remarks and records come from the link-time
+optimization step. Optimization remarks bypass `--cache-dir`, so a cached
+module does not hide its remarks on a later build.
 
 Remarks use the debug locations in the emitted IR. Add `-g` or
 `-gline-tables-only` (`-gmlt`) to map them to `.pll` file, line, and column;

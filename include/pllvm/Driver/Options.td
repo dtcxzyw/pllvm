@@ -5,56 +5,73 @@ include "llvm/Option/OptParser.td"
 
 def help : Flag<["-", "--"], "help">, HelpText<"Display this help">;
 def help_hidden : Flag<["--"], "help-hidden">,
-                   HelpText<"Display all options, including hidden ones">;
+                  HelpText<"Display all options, including hidden ones">;
 def version : Flag<["--"], "version">, HelpText<"Display the compiler version">;
 
 def compile : Flag<["--"], "compile">, HelpText<"Compile source files">;
 def demangle : Flag<["--"], "demangle">, HelpText<"Demangle a pllvm symbol">;
 def iface : Separate<["--"], "iface">,
-             MetaVarName<"<command>">,
-             HelpText<"Inspect module interfaces (dump)">;
+            MetaVarName<"<command>">,
+            HelpText<"Inspect module interfaces (dump)">;
 def pgo : Separate<["--"], "pgo">,
           MetaVarName<"<command>">,
           HelpText<"PGO commands: merge, show">;
 
-def o : JoinedOrSeparate<["-", "--"], "o">, MetaVarName<"<file>">,
+def o : JoinedOrSeparate<["-", "--"], "o">,
+        MetaVarName<"<file>">,
         HelpText<"Write output to <file>">;
-def target : Separate<["--"], "target">, MetaVarName<"<triple>">,
+def target : JoinedOrSeparate<["--", "-"], "target">,
+             MetaVarName<"<triple>">,
              HelpText<"Build target triple">;
-def target_cpu : Separate<["--"], "target-cpu">, MetaVarName<"<cpu>">,
+def target_cpu : Separate<["--"], "target-cpu">,
+                 MetaVarName<"<cpu>">,
                  HelpText<"Target CPU for the module">;
 def target_features : Separate<["--"], "target-features">,
                       MetaVarName<"<features>">,
                       HelpText<"Comma-separated target feature deltas">;
-def tune_cpu : Separate<["--"], "tune-cpu">, MetaVarName<"<cpu>">,
+def tune_cpu : Separate<["--"], "tune-cpu">,
+               MetaVarName<"<cpu>">,
                HelpText<"Target CPU used for tuning">;
-def cfg : Separate<["--"], "cfg">, MetaVarName<"<name[=value]>">,
+def cfg : Separate<["--"], "cfg">,
+          MetaVarName<"<name[=value]>">,
           HelpText<"Set a configuration predicate">;
-def module_path : Separate<["--"], "module-path">, MetaVarName<"<path>">,
+def module_path : Separate<["--"], "module-path">,
+                  MetaVarName<"<path>">,
                   HelpText<"Compile the source as this module path">;
-def dialect : Separate<["--"], "dialect">, MetaVarName<"<major>">,
+def dialect : Separate<["--"], "dialect">,
+              MetaVarName<"<major>">,
               HelpText<"Require the linked LLVM dialect major version">;
-def sanitize : Separate<["--"], "sanitize">, MetaVarName<"<kind>">,
+def sanitize : Separate<["--"], "sanitize">,
+               MetaVarName<"<kind>">,
                HelpText<"Enable a sanitizer when compiling and linking">;
 def freestanding : Flag<["--"], "freestanding">,
                    HelpText<"Link without the hosted C runtime">;
-def package : Separate<["--"], "package">, MetaVarName<"<name=dir>">,
+def package : Separate<["--"], "package">,
+              MetaVarName<"<name=dir>">,
               HelpText<"Map a package name to an interface or source root">;
-def I : JoinedOrSeparate<["-"], "I">, MetaVarName<"<dir>">,
+def I : JoinedOrSeparate<["-"], "I">,
+        MetaVarName<"<dir>">,
         HelpText<"Add a module and header search path">;
-def isystem : JoinedOrSeparate<["-"], "isystem">, MetaVarName<"<dir>">,
+def isystem : JoinedOrSeparate<["-"], "isystem">,
+              MetaVarName<"<dir>">,
               HelpText<"Add a system header search path">;
-def D : JoinedOrSeparate<["-"], "D">, MetaVarName<"<name[=value]>">,
+def D : JoinedOrSeparate<["-"], "D">,
+        MetaVarName<"<name[=value]>">,
         HelpText<"Define a C preprocessor macro for importC">;
-def std : JoinedOrSeparate<["-", "--"], "std">, MetaVarName<"<standard>">,
+def std : JoinedOrSeparate<["-", "--"], "std">,
+          MetaVarName<"<standard>">,
           HelpText<"C standard used by importC">;
-def l : JoinedOrSeparate<["-"], "l">, MetaVarName<"<library>">,
+def l : JoinedOrSeparate<["-"], "l">,
+        MetaVarName<"<library>">,
         HelpText<"Link against a library">;
-def L : JoinedOrSeparate<["-"], "L">, MetaVarName<"<dir>">,
+def L : JoinedOrSeparate<["-"], "L">,
+        MetaVarName<"<dir>">,
         HelpText<"Add a library search path">;
-def link_object : Separate<["--"], "link-object">, MetaVarName<"<file>">,
+def link_object : Separate<["--"], "link-object">,
+                  MetaVarName<"<file>">,
                   HelpText<"Include an object file when linking">;
-def link_arg : Separate<["--"], "link-arg">, MetaVarName<"<arg>">,
+def link_arg : Separate<["--"], "link-arg">,
+               MetaVarName<"<arg>">,
                HelpText<"Pass an argument to the linker driver">;
 
 def emit_llvm : Flag<["--"], "emit-llvm">,
@@ -63,36 +80,42 @@ def emit_llvm_text : Flag<["--"], "emit-llvm-text">,
                      HelpText<"Emit LLVM IR text instead of an object">;
 def dump_parse_tree : Flag<["--"], "dump-parse-tree">,
                       HelpText<"Dump the postorder parse tree and exit">;
-def dump_semir : Flag<["--"], "dump-semir">,
-                 HelpText<"Dump SemIR and exit">;
+def dump_semir : Flag<["--"], "dump-semir">, HelpText<"Dump SemIR and exit">;
 def emit_asm : Flag<["--"], "emit-asm">,
                HelpText<"Emit target assembly instead of an object">;
 def emit_obj : Flag<["--"], "emit-obj">,
                HelpText<"Emit a native object file (default)">;
 def check : Flag<["--"], "check">,
             HelpText<"Check sources without generating code">;
-def emit_header : Separate<["--"], "emit-header">, MetaVarName<"<file>">,
+def emit_header : Separate<["--"], "emit-header">,
+                  MetaVarName<"<file>">,
                   HelpText<"Write generated C API headers">;
 def no_emit_header : Flag<["--"], "no-emit-header">,
                      HelpText<"Do not emit C API headers next to objects">;
-def emit_header_dir : Separate<["--"], "emit-header-dir">,
-                      MetaVarName<"<dir>">,
-                      HelpText<"Write generated C API headers into a directory">;
+def emit_header_dir
+    : Separate<["--"], "emit-header-dir">,
+      MetaVarName<"<dir>">,
+      HelpText<"Write generated C API headers into a directory">;
 def emit_interface : Separate<["--"], "emit-interface">,
                      MetaVarName<"<file>">,
                      HelpText<"Write a versioned .plli module interface">;
-def cache_dir : Separate<["--"], "cache-dir">, MetaVarName<"<dir>">,
+def cache_dir : Separate<["--"], "cache-dir">,
+                MetaVarName<"<dir>">,
                 HelpText<"Use a directory for module interface/object caches">;
 def S : Flag<["-"], "S">, HelpText<"Emit target assembly">;
 def c : Flag<["-"], "c">, HelpText<"Emit an object file">;
 
-def O : Joined<["-"], "O">, MetaVarName<"<level>">,
+def O : Joined<["-"], "O">,
+        MetaVarName<"<level>">,
         HelpText<"Optimization level (0, 1, 2, 3, s, z)">;
-def opt_level : Separate<["--"], "opt-level">, MetaVarName<"<level>">,
+def opt_level : Separate<["--"], "opt-level">,
+                MetaVarName<"<level>">,
                 HelpText<"Optimization level">;
-def lto : Separate<["-", "--"], "lto">, MetaVarName<"<mode>">,
+def lto : Separate<["-", "--"], "lto">,
+          MetaVarName<"<mode>">,
           HelpText<"Link-time optimization mode">;
-def strip : Separate<["--"], "strip">, MetaVarName<"<mode>">,
+def strip : Separate<["--"], "strip">,
+            MetaVarName<"<mode>">,
             HelpText<"Strip debug information or symbols">;
 def codegen_units : Separate<["--"], "codegen-units">,
                     MetaVarName<"<count>">,
@@ -109,17 +132,18 @@ def gsplit_dwarf : Flag<["-"], "gsplit-dwarf">,
                    HelpText<"Emit split DWARF debug information">;
 def gpubnames : Flag<["-"], "gpubnames">,
                 HelpText<"Emit a DWARF public names table">;
-def gz : JoinedOrSeparate<["-"], "gz">, MetaVarName<"[zlib|zstd|none]">,
+def gz : JoinedOrSeparate<["-"], "gz">,
+         MetaVarName<"[zlib|zstd|none]">,
          HelpText<"Compress debug sections">;
 def gcodeview : Flag<["-"], "gcodeview">,
                 HelpText<"Emit CodeView debug information">;
-def fdebug_compilation_dir : Separate<["-"], "fdebug-compilation-dir">,
+def fdebug_compilation_dir : JoinedOrSeparate<["-"], "fdebug-compilation-dir">,
                              MetaVarName<"<dir>">,
                              HelpText<"Compilation directory in debug info">;
-def ffile_prefix_map : Separate<["-"], "ffile-prefix-map">,
+def ffile_prefix_map : Joined<["-"], "ffile-prefix-map=">,
                        MetaVarName<"<from=to>">,
                        HelpText<"Remap source file paths in debug info">;
-def fdebug_prefix_map : Separate<["-"], "fdebug-prefix-map">,
+def fdebug_prefix_map : Joined<["-"], "fdebug-prefix-map=">,
                         MetaVarName<"<from=to>">,
                         HelpText<"Remap source paths in debug info">;
 def dwarf_version : Separate<["--"], "dwarf-version">,
@@ -130,9 +154,10 @@ def split_dwarf : Flag<["--"], "split-dwarf">,
 def split_dwarf_kind : Separate<["--"], "split-dwarf-kind">,
                        MetaVarName<"<kind>">,
                        HelpText<"Split debug info kind: packed or unpacked">;
-def path_remap : Separate<["--"], "path-remap">,
-                 MetaVarName<"<from=to>">,
-                 HelpText<"Remap source path prefixes in diagnostics and debug info">;
+def path_remap
+    : Separate<["--"], "path-remap">,
+      MetaVarName<"<from=to>">,
+      HelpText<"Remap source path prefixes in diagnostics and debug info">;
 
 def default_nounwind : Flag<["--"], "default-nounwind">,
                        HelpText<"Add nounwind to eligible functions and calls">;
@@ -145,53 +170,61 @@ def template_depth : Separate<["--"], "template-depth">,
                      MetaVarName<"<count>">,
                      HelpText<"Maximum template instantiation depth">;
 
-def c_include : Separate<["--"], "c-include">, MetaVarName<"<dir>">,
+def c_include : Separate<["--"], "c-include">,
+                MetaVarName<"<dir>">,
                 HelpText<"Add a directory to the C header search path">;
-def c_define : Separate<["--"], "c-define">, MetaVarName<"<name[=value]>">,
+def c_define : Separate<["--"], "c-define">,
+               MetaVarName<"<name[=value]>">,
                HelpText<"Define a preprocessor macro for C header import">;
 
 def pgo_generate : Flag<["--"], "pgo-generate">,
                    HelpText<"Instrument for profile-guided optimization">;
-def pgo_use : JoinedOrSeparate<["--"], "pgo-use">, MetaVarName<"<profile>">,
+def pgo_use : JoinedOrSeparate<["--"], "pgo-use">,
+              MetaVarName<"<profile>">,
               HelpText<"Use a profile for profile-guided optimization">;
-def pgo_sample : JoinedOrSeparate<["--"], "pgo-sample">, MetaVarName<"<profile>">,
+def pgo_sample : JoinedOrSeparate<["--"], "pgo-sample">,
+                 MetaVarName<"<profile>">,
                  HelpText<"Use a sample profile">;
 def pgo_context_sensitive : Flag<["--"], "pgo-context-sensitive">,
                             HelpText<"Enable context-sensitive PGO">;
-def pgo_kind : JoinedOrSeparate<["--"], "pgo-kind">, MetaVarName<"<kind>">,
+def pgo_kind : JoinedOrSeparate<["--"], "pgo-kind">,
+               MetaVarName<"<kind>">,
                HelpText<"PGO kind: ir, cs, or sample">;
-def pgo_sample_use : JoinedOrSeparate<["--"], "pgo-sample-use">, MetaVarName<"<profile>">,
+def pgo_sample_use : JoinedOrSeparate<["--"], "pgo-sample-use">,
+                     MetaVarName<"<profile>">,
                      HelpText<"Use a sample profile (alias for --pgo-sample)">;
-def pgo_cs : Flag<["--"], "pgo-cs">,
-             HelpText<"Enable context-sensitive PGO (alias for --pgo-context-sensitive)">;
+def pgo_cs
+    : Flag<["--"], "pgo-cs">,
+      HelpText<
+          "Enable context-sensitive PGO (alias for --pgo-context-sensitive)">;
 
-def Rpass : Joined<["-"], "Rpass=">, MetaVarName<"<value>">,
+def Rpass : Joined<["-"], "Rpass=">,
+            MetaVarName<"<value>">,
             HelpText<"Report transformations performed by optimization passes "
                      "whose name matches the given POSIX regular expression">;
-def Rpass_missed : Joined<["-"], "Rpass-missed=">, MetaVarName<"<value>">,
+def Rpass_missed : Joined<["-"], "Rpass-missed=">,
+                   MetaVarName<"<value>">,
                    HelpText<"Report missed transformations by optimization "
                             "passes whose name matches the given POSIX regular "
                             "expression">;
-def Rpass_analysis : Joined<["-"], "Rpass-analysis=">, MetaVarName<"<value>">,
+def Rpass_analysis : Joined<["-"], "Rpass-analysis=">,
+                     MetaVarName<"<value>">,
                      HelpText<"Report transformation analysis from "
                               "optimization passes whose name matches the "
                               "given POSIX regular expression">;
 def fsave_optimization_record : Flag<["-"], "fsave-optimization-record">,
                                 HelpText<"Generate a YAML optimization "
                                          "record file">;
-def fsave_optimization_record_EQ : Joined<["-"],
-                                         "fsave-optimization-record=">,
+def fsave_optimization_record_EQ : Joined<["-"], "fsave-optimization-record=">,
                                    MetaVarName<"<format>">,
                                    HelpText<"Generate an optimization record "
                                             "file in the given format">;
-def foptimization_record_file : Joined<["-"],
-                                       "foptimization-record-file=">,
+def foptimization_record_file : Joined<["-"], "foptimization-record-file=">,
                                 MetaVarName<"<file>">,
                                 HelpText<"Specify the output name of the file "
                                          "containing the optimization remarks. "
                                          "Implies -fsave-optimization-record">;
-def foptimization_record_passes : Joined<["-"],
-                                         "foptimization-record-passes=">,
+def foptimization_record_passes : Joined<["-"], "foptimization-record-passes=">,
                                   MetaVarName<"<regex>">,
                                   HelpText<"Only include passes which match a "
                                            "specified regular expression in "

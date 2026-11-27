@@ -1,0 +1,7 @@
+import dep
+
+define i32 @main() {
+entry:
+  %r = call i32 @dep_entry(i32 1)
+  ret i32 %r
+}

@@ -5,4 +5,4 @@
 ; CHECK: spirv.Image
 ; IR: target("spirv.Image", i32, 1)
 
-@image = global target("spirv.Image", i32, 1) zeroinitializer
+@image = external global target("spirv.Image", i32, 1)

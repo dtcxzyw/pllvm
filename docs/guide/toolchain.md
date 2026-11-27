@@ -37,8 +37,8 @@ Linking is delegated to clang.
 | `-L <dir>` | Add a library search directory. |
 | `--default-nounwind` / `--default-noundef` | Enable the opt-in attribute defaults. |
 | `--default-fast-math=<flags>` | Set the compiler-wide fast-math default. |
-| `-g`, `-gline-tables-only`, `-gdwarf-4`, `-gdwarf-5` | Debug info options. |
-| `--target <triple>` | Target triple passed to clang. |
+| `-g`, `-gline-tables-only`, `-gmlt`, `-gdwarf-4`, `-gdwarf-5`, `-fdebug-compilation-dir=<dir>` | Debug info options. |
+| `--target <triple>`, `--target=<triple>` | Target triple passed to clang. |
 | `--target-cpu <cpu>` | Module default CPU. |
 | `--target-features <list>` | Module default LLVM feature deltas. |
 | `--tune-cpu <cpu>` | Module default tuning CPU. |

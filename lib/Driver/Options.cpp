@@ -67,13 +67,22 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
   const llvm::opt::OptTable &Table = getOptionTable();
   llvm::SmallVector<const char *, 32> Normalized;
   Normalized.reserve(Args.size());
-  for (const char *Arg : Args) {
-    // clang spells bare `-gz` as zlib compression; the option parser needs a
-    // value for the joined form.
-    if (llvm::StringRef(Arg) == "-gz")
-      Normalized.push_back("-gz=zlib");
-    else
-      Normalized.push_back(Arg);
+  for (size_t I = 0; I != Args.size(); ++I) {
+    // clang spells bare `-gz` as zlib compression. Keep the separate form when
+    // the next argument is a compression kind so `-gz zlib` does not leave the
+    // value behind as an input file.
+    llvm::StringRef Arg = Args[I];
+    if (Arg == "-gz") {
+      llvm::StringRef Next = I + 1 == Args.size()
+                                 ? llvm::StringRef()
+                                 : llvm::StringRef(Args[I + 1]);
+      if (Next == "zlib" || Next == "zstd" || Next == "none")
+        Normalized.push_back(Args[I]);
+      else
+        Normalized.push_back("-gz=zlib");
+      continue;
+    }
+    Normalized.push_back(Args[I]);
   }
   unsigned MissingIndex = 0;
   unsigned MissingCount = 0;
@@ -134,7 +143,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
       Options.DebugCompression.front() == '=')
     Options.DebugCompression.erase(0, 1);
   Options.DebugCompilationDir =
-      getValue(Parsed, OPT_fdebug_compilation_dir).str();
+      getFlagValue(Parsed, OPT_fdebug_compilation_dir);
   Options.DefaultNounwind = hasArg(Parsed, OPT_default_nounwind);
   Options.DefaultNoundef = hasArg(Parsed, OPT_default_noundef);
   llvm::StringRef TemplateDepth = getValue(Parsed, OPT_template_depth);
@@ -152,7 +161,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
   Options.Verbose = hasArg(Parsed, OPT_v);
 
   Options.Output = getValue(Parsed, OPT_o).str();
-  Options.Target = getValue(Parsed, OPT_target).str();
+  Options.Target = getFlagValue(Parsed, OPT_target);
   Options.TargetCPU = getValue(Parsed, OPT_target_cpu).str();
   Options.TargetFeatures = getValue(Parsed, OPT_target_features).str();
   Options.TuneCPU = getValue(Parsed, OPT_tune_cpu).str();
@@ -271,32 +280,40 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
       Options.OptimizationRecordFormat = Arg->getValue();
       break;
     case OPT_foptimization_record_file:
-      Options.SaveOptimizationRecord = true;
       Options.OptimizationRecordFile = Arg->getValue();
       break;
     case OPT_foptimization_record_passes:
       Options.OptimizationRecordPasses = Arg->getValue();
       break;
+
     default:
       break;
     }
   }
 
+  // -foptimization-record-file=<file> implies saving a record, but an empty
+  // file name does not, matching clang. -foptimization-record-passes also
+  // implies saving, including when its regex is empty.
   Options.SaveOptimizationRecord |=
-      hasArg(Parsed, OPT_fsave_optimization_record);
+      hasArg(Parsed, OPT_fsave_optimization_record) ||
+      hasArg(Parsed, OPT_foptimization_record_passes) ||
+      (!Options.OptimizationRecordFile.empty() &&
+       hasArg(Parsed, OPT_foptimization_record_file));
   Options.DiagnosticsShowHotness =
       hasArg(Parsed, OPT_fdiagnostics_show_hotness);
 
+  // The compile subcommand only disables linking; it does not select an
+  // output mode on its own, so it may be combined with -S or --emit-llvm.
   unsigned OutputModes = 0;
   OutputModes += !Options.EmitLLVM ? 0 : 1;
   OutputModes += !Options.EmitLLVMText ? 0 : 1;
   OutputModes += !Options.EmitAsm ? 0 : 1;
-  OutputModes += !(Options.EmitObj || Options.Compile) ? 0 : 1;
+  OutputModes += !Options.EmitObj ? 0 : 1;
   if (OutputModes > 1)
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(),
         "conflicting output modes: choose one of --emit-llvm, "
-        "--emit-llvm-text, --emit-asm, or --emit-obj/--compile");
+        "--emit-llvm-text, --emit-asm, or --emit-obj");
   if (Options.PgoGenerate &&
       (!Options.PgoUse.empty() || !Options.PgoSample.empty()))
     return llvm::createStringError(

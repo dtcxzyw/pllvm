@@ -2,8 +2,18 @@
 ; RUN: %t
 ; RUN: %pllvm --lto thin %s -o %t.thin
 ; RUN: %t.thin
+; RUN: %pllvm --lto full -O2 -Rpass=inline %s -o %t.remark 2>&1 | %FileCheck %s --check-prefix=REMARK
+; REMARK: remark: {{.*}}'callee' inlined into 'main'
+
+define internal i32 @callee(i32 %x) alwaysinline {
+entry:
+  %r = add i32 %x, 1
+  ret i32 %r
+}
 
 define i32 @main() {
 entry:
-  ret i32 0
+  %r = call i32 @callee(i32 1)
+  %z = sub i32 %r, %r
+  ret i32 %z
 }

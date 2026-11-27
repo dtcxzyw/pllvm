@@ -36,6 +36,8 @@
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PassManager.h"
 #include "llvm/Passes/PassBuilder.h"
+#include "llvm/Remarks/RemarkFormat.h"
+#include "llvm/Remarks/RemarkLinker.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
@@ -110,6 +112,28 @@ static codegen::TargetSettings makeTargetSettings(const Options &Opts) {
   return Settings;
 }
 
+static bool wantsOptimizationRemarks(const Options &Opts) {
+  return Opts.SaveOptimizationRecord || !Opts.RpassRemarks.empty() ||
+         !Opts.RpassMissedRemarks.empty() || !Opts.RpassAnalysisRemarks.empty();
+}
+
+static llvm::Expected<llvm::remarks::Format>
+parseRemarkFormat(const Options &Opts) {
+  if (!Opts.OptimizationRecordFormatSet ||
+      Opts.OptimizationRecordFormat.empty())
+    return llvm::remarks::Format::YAML;
+  return llvm::remarks::parseFormat(Opts.OptimizationRecordFormat);
+}
+
+static std::string defaultRecordPath(llvm::StringRef Output,
+                                     llvm::remarks::Format Format) {
+  llvm::SmallString<256> Path(Output);
+  llvm::sys::path::replace_extension(Path, "");
+  Path += Format == llvm::remarks::Format::Bitstream ? ".opt.bitstream"
+                                                     : ".opt.yaml";
+  return Path.str().str();
+}
+
 static codegen::EmissionSettings makeEmissionSettings(const Options &Opts) {
   codegen::EmissionSettings Settings;
   Settings.Target = makeTargetSettings(Opts);
@@ -123,6 +147,7 @@ static codegen::EmissionSettings makeEmissionSettings(const Options &Opts) {
     Settings.Kind = codegen::OutputKind::Object;
   Settings.OptLevel = codegen::parseOptimizationLevel(Opts.OptLevel);
   Settings.UseClangDriver = true;
+  Settings.Verbose = Opts.Verbose;
   Settings.StripDebugInfo =
       !Opts.Strip.empty() && Opts.Strip != "false" && Opts.Strip != "none";
   Settings.SplitDwarf =
@@ -220,6 +245,21 @@ static codegen::LinkSettings makeLinkSettings(const Options &Opts) {
   Settings.PgoGenerate = Opts.PgoGenerate;
   Settings.PgoContextSensitive = Opts.PgoContextSensitive;
   Settings.Verbose = Opts.Verbose;
+  // LTO runs the optimization pipeline during the link, so that invocation is
+  // where remarks and records are produced.
+  bool Lto = !Settings.LTO.empty() && Settings.LTO != "false" &&
+             Settings.LTO != "none";
+  if (Lto) {
+    Settings.RpassRemarks = Opts.RpassRemarks;
+    Settings.RpassMissedRemarks = Opts.RpassMissedRemarks;
+    Settings.RpassAnalysisRemarks = Opts.RpassAnalysisRemarks;
+    Settings.SaveOptimizationRecord = Opts.SaveOptimizationRecord;
+    Settings.DiagnosticsShowHotness = Opts.DiagnosticsShowHotness;
+    Settings.OptimizationRecordFormatSet = Opts.OptimizationRecordFormatSet;
+    Settings.OptimizationRecordFormat = Opts.OptimizationRecordFormat;
+    Settings.OptimizationRecordFile = Opts.OptimizationRecordFile;
+    Settings.OptimizationRecordPasses = Opts.OptimizationRecordPasses;
+  }
   Settings.ExtraObjects = Opts.LinkObjects;
   Settings.Libraries = Opts.LinkLibraries;
   Settings.SearchPaths = Opts.LinkSearchPaths;
@@ -901,6 +941,10 @@ buildCachedMetaExports(ModuleUnit &Unit, semir::Module &Module,
 ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
                                     llvm::StringRef ModulePath, bool AllowCache,
                                     bool InterfaceOnly) {
+  // Cached objects are produced once and reused without running a compiler, so
+  // they cannot reproduce the remarks requested for this invocation.
+  if (wantsOptimizationRemarks(OptsRef))
+    AllowCache = false;
   bool BuiltinLibc = libc::isLibcPackage(Path);
   std::string InterfacePath;
   if (!BuiltinLibc) {
@@ -1805,6 +1849,28 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
     CodegenUnits = 1;
   if (Lto || Opts.SplitDwarf)
     CodegenUnits = 1;
+
+  // Link-style builds compile each module separately, so clang would name each
+  // record after a temporary object. Collect the per-module records and merge
+  // them into the record file the user asked for.
+  bool SaveRecord = Opts.SaveOptimizationRecord && !Lto;
+  llvm::remarks::Format RecordFormat = llvm::remarks::Format::YAML;
+  if (SaveRecord) {
+    auto FormatOrErr = parseRemarkFormat(Opts);
+    if (!FormatOrErr) {
+      llvm::errs() << "pllvm: " << llvm::toString(FormatOrErr.takeError())
+                   << '\n';
+      return 1;
+    }
+    RecordFormat = *FormatOrErr;
+  }
+  std::string RecordPath;
+  if (SaveRecord)
+    RecordPath = Opts.OptimizationRecordFile.empty()
+                     ? defaultRecordPath(Output, RecordFormat)
+                     : Opts.OptimizationRecordFile;
+  llvm::SmallVector<std::string, 0> RecordPaths;
+
   for (auto &UnitPtr : Compiler.getUnits()) {
     ModuleUnit &Unit = *UnitPtr;
     if (!Unit.ObjectPath.empty()) {
@@ -1831,9 +1897,25 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
         llvm::sys::path::append(DwoPath, Unit.SplitDwarfName);
         Settings.SplitDwarfOutput = DwoPath.str().str();
       }
+      if (SaveRecord) {
+        llvm::SmallString<128> RecordTemp;
+        if (std::error_code Error = llvm::sys::fs::createTemporaryFile(
+                "pllvm-remark",
+                RecordFormat == llvm::remarks::Format::Bitstream ? "bitstream"
+                                                                 : "yaml",
+                RecordTemp))
+          return llvm::createStringError(
+              Error, "cannot create temporary optimization record");
+        Settings.OptimizationRecordFile = RecordTemp.str().str();
+      }
       if (llvm::Error Error =
-              codegen::writeModule(Partition, ObjectPath, Settings))
+              codegen::writeModule(Partition, ObjectPath, Settings)) {
+        if (SaveRecord)
+          llvm::sys::fs::remove(Settings.OptimizationRecordFile);
         return Error;
+      }
+      if (SaveRecord)
+        RecordPaths.push_back(Settings.OptimizationRecordFile);
       Objects.push_back(ObjectPath.str().str());
       TemporaryObjects.push_back(ObjectPath.str().str());
       return llvm::Error::success();
@@ -1844,10 +1926,51 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
       return 1;
     }
   }
+  auto RemoveTemporaryObjects = [&]() {
+    for (const std::string &Object : TemporaryObjects)
+      llvm::sys::fs::remove(Object);
+  };
+
+  llvm::Error RecordError = llvm::Error::success();
+  if (SaveRecord) {
+    llvm::remarks::RemarkLinker Linker;
+    for (const std::string &Path : RecordPaths) {
+      auto BufferOrErr = llvm::MemoryBuffer::getFile(Path);
+      if (!BufferOrErr) {
+        RecordError = llvm::createStringError(
+            BufferOrErr.getError(), "cannot read optimization record '%s'",
+            Path.c_str());
+        break;
+      }
+      llvm::StringRef Buffer = (*BufferOrErr)->getBuffer();
+      if (Buffer.empty())
+        continue;
+      if (llvm::Error Error = Linker.link(Buffer)) {
+        RecordError = std::move(Error);
+        break;
+      }
+    }
+    if (!RecordError) {
+      std::error_code Error;
+      llvm::raw_fd_ostream Stream(RecordPath, Error, llvm::sys::fs::OF_None);
+      if (Error)
+        RecordError = llvm::createStringError(
+            Error, "cannot write optimization record '%s'", RecordPath.c_str());
+      else
+        RecordError = Linker.serialize(Stream, RecordFormat);
+    }
+    for (const std::string &Path : RecordPaths)
+      llvm::sys::fs::remove(Path);
+  }
+  if (RecordError) {
+    RemoveTemporaryObjects();
+    llvm::errs() << "pllvm: " << llvm::toString(std::move(RecordError)) << '\n';
+    return 1;
+  }
+
   llvm::Error LinkError =
       codegen::linkExecutable(Objects, Output, makeLinkSettings(Opts));
-  for (const std::string &Object : TemporaryObjects)
-    llvm::sys::fs::remove(Object);
+  RemoveTemporaryObjects();
   if (LinkError) {
     llvm::errs() << "pllvm: " << llvm::toString(std::move(LinkError)) << '\n';
     return 1;
