@@ -5,6 +5,7 @@
 #include "pllvm/Support/Version.h"
 
 #include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/InitLLVM.h"
 #include "llvm/Support/Path.h"
@@ -13,7 +14,6 @@
 
 #include <cstdlib>
 #include <string>
-#include <vector>
 
 static bool isPackageCommand(llvm::StringRef Argument) {
   return Argument == "new" || Argument == "build" || Argument == "run" ||
@@ -64,14 +64,16 @@ static int runPackageCommand(int Argc, char **Argv) {
 
 int main(int argc, char **argv) {
   llvm::InitLLVM Init(argc, argv);
-  if (argc > 1 && isPackageCommand(argv[1]))
+  llvm::StringRef Command =
+      argc > 1 ? llvm::StringRef(argv[1]) : llvm::StringRef();
+  if (isPackageCommand(Command))
     return runPackageCommand(argc, argv);
-  if (argc == 2 && llvm::StringRef(argv[1]) == "compile") {
-    llvm::errs() << "pllvm: compile requires an input file\n";
-    return 1;
-  }
-  if (argc > 2 && llvm::StringRef(argv[1]) == "compile") {
-    std::vector<const char *> Forwarded = {"--compile"};
+  if (Command == "compile") {
+    if (argc == 2) {
+      llvm::errs() << "pllvm: compile requires an input file\n";
+      return 1;
+    }
+    llvm::SmallVector<const char *, 16> Forwarded = {"--compile"};
     for (int I = 2; I < argc; ++I)
       Forwarded.push_back(argv[I]);
     auto OptionsOrErr = pllvm::Options::parse(Forwarded, argv[0]);
@@ -81,7 +83,7 @@ int main(int argc, char **argv) {
     }
     return pllvm::driver::run(*OptionsOrErr);
   }
-  if (llvm::StringRef(argv[1]) == "demangle") {
+  if (Command == "demangle") {
     if (argc < 3) {
       llvm::errs() << "pllvm: demangle requires a symbol\n";
       return 1;
@@ -89,7 +91,7 @@ int main(int argc, char **argv) {
     llvm::outs() << pllvm::demangle(argv[2]) << '\n';
     return 0;
   }
-  if (llvm::StringRef(argv[1]) == "iface") {
+  if (Command == "iface") {
     if (argc < 3) {
       llvm::errs() << "pllvm: iface requires a command (dump)\n";
       return 1;
@@ -102,10 +104,8 @@ int main(int argc, char **argv) {
       llvm::errs() << "pllvm: iface dump requires a module path\n";
       return 1;
     }
-  }
-  if (llvm::StringRef(argv[1]) == "iface" &&
-      llvm::StringRef(argv[2]) == "dump" && argc > 3) {
-    std::vector<const char *> Forwarded = {"--iface", "dump", argv[3]};
+    llvm::SmallVector<const char *, 16> Forwarded = {"--iface", "dump",
+                                                     argv[3]};
     for (int I = 4; I < argc; ++I)
       Forwarded.push_back(argv[I]);
     auto OptionsOrErr = pllvm::Options::parse(Forwarded, argv[0]);
@@ -115,14 +115,12 @@ int main(int argc, char **argv) {
     }
     return pllvm::driver::run(*OptionsOrErr);
   }
-  if (llvm::StringRef(argv[1]) == "pgo") {
+  if (Command == "pgo") {
     if (argc < 3) {
       llvm::errs() << "pllvm: pgo requires a command (merge or show)\n";
       return 1;
     }
-    std::vector<const char *> Forwarded;
-    Forwarded.push_back("--pgo");
-    Forwarded.push_back(argv[2]);
+    llvm::SmallVector<const char *, 16> Forwarded = {"--pgo", argv[2]};
     for (int I = 3; I < argc; ++I)
       Forwarded.push_back(argv[I]);
     auto OptionsOrErr = pllvm::Options::parse(Forwarded, argv[0]);
@@ -133,7 +131,7 @@ int main(int argc, char **argv) {
     return pllvm::driver::run(*OptionsOrErr);
   }
 
-  std::vector<const char *> Args;
+  llvm::SmallVector<const char *, 32> Args;
   Args.reserve(static_cast<size_t>(argc));
   for (int I = 1; I < argc; ++I)
     Args.push_back(argv[I]);
