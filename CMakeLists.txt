@@ -6,7 +6,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-option(PLLVM_ENABLE_WERROR "Treat warnings as errors" OFF)
+option(PLLVM_ENABLE_WERROR "Treat warnings as errors" ON)
 option(PLLVM_ENABLE_ASAN "Build with AddressSanitizer" OFF)
 option(PLLVM_ENABLE_UBSAN "Build with UndefinedBehaviorSanitizer" OFF)
 option(PLLVM_ENABLE_FUZZERS "Build libFuzzer targets" OFF)
@@ -98,6 +98,18 @@ file(TO_CMAKE_PATH "${PLLVM_CLANG_EXECUTABLE}" PLLVM_CLANG_EXECUTABLE)
 # pllvm's major version follows the linked LLVM major version. The dialect is
 # defined against the LLVM IR of that toolchain, so a mismatch is a configure
 # error rather than a runtime surprise.
+if(NOT MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  message(FATAL_ERROR
+    "pllvm requires Clang, but CMake selected ${CMAKE_CXX_COMPILER_ID} "
+    "${CMAKE_CXX_COMPILER_VERSION}. Run ./setup.sh and configure with a "
+    "preset, which pins clang++.")
+endif()
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND
+   CMAKE_CXX_COMPILER_VERSION VERSION_LESS "${LLVM_VERSION_MAJOR}")
+  message(FATAL_ERROR
+    "pllvm requires Clang ${LLVM_VERSION_MAJOR} or newer to match the linked "
+    "LLVM, but CMake selected Clang ${CMAKE_CXX_COMPILER_VERSION}.")
+endif()
 if(NOT "${PROJECT_VERSION_MAJOR}" STREQUAL "${LLVM_VERSION_MAJOR}")
   message(FATAL_ERROR
     "pllvm ${PROJECT_VERSION} requires LLVM ${PROJECT_VERSION_MAJOR}, "
@@ -190,6 +202,15 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
   add_compile_options(/W4 /EHs-c- /GR-)
 else()
   add_compile_options(-Wall -Wextra -fno-exceptions -fno-rtti)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    # Cover the GCC diagnostics that the supported Clang build otherwise does
+    # not enable by default: unused member functions, enum/integer conditional
+    # operands, and redundant moves.
+    add_compile_options(
+      -Wunused-member-function
+      -Wenum-conversion
+      -Wredundant-move)
+  endif()
 endif()
 if(PLLVM_ENABLE_WERROR)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
