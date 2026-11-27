@@ -55,11 +55,15 @@ lowering. Use a wrapper if a C-facing function needs different target settings.
 
 ## Importing C headers
 
-`importC` parses C headers with clang's C++ frontend and lowers declarations
-with clang's target ABI information. If a declaration uses an ABI shape that
-cannot be represented, the importer emits a `C ABI fallback` warning and keeps
-the logical signature; that call may not match the C compiler's calling
-convention:
+`importC` parses C headers with clang's C frontend and lowers declarations with
+clang's target ABI information. A header that produces any error is rejected,
+because clang's recovery AST contains error types that cannot be lowered. If a
+declaration uses an ABI shape that cannot be represented but its logical
+signature consists of first-class values, the importer emits a `C ABI fallback`
+warning and keeps the logical signature; that call may not match the C
+compiler's calling convention. Declarations with an unrepresentable signature,
+such as a function that takes an incomplete record by value, are skipped with a
+warning.
 
 ```llvm
 importC "stdio.h" as stdio
