@@ -59,11 +59,12 @@ public:
   TokenizedBuffer(SourceManager &SourceManager, FileID File,
                   llvm::SmallVector<Token, 0> Tokens)
       : SourceManagerRef(&SourceManager), File(File),
-        Tokens(std::move(Tokens)) {}
+        Source(SourceManager.getBuffer(File)), Tokens(std::move(Tokens)) {}
   TokenizedBuffer(SourceManager &SourceManager, FileID File,
                   llvm::SmallVector<Token, 0> Tokens,
                   llvm::DenseMap<uint32_t, std::string> SyntheticSpellings)
-      : SourceManagerRef(&SourceManager), File(File), Tokens(std::move(Tokens)),
+      : SourceManagerRef(&SourceManager), File(File),
+        Source(SourceManager.getBuffer(File)), Tokens(std::move(Tokens)),
         SyntheticSpellings(std::move(SyntheticSpellings)) {}
   TokenizedBuffer(SourceManager &SourceManager, FileID File,
                   llvm::SmallVector<Token, 0> Tokens,
@@ -78,7 +79,8 @@ public:
                   llvm::DenseMap<uint32_t, std::string> SyntheticSpellings,
                   llvm::DenseMap<uint32_t, uint32_t> SyntheticLines,
                   llvm::DenseMap<uint32_t, SourceLocation> SyntheticLocations)
-      : SourceManagerRef(&SourceManager), File(File), Tokens(std::move(Tokens)),
+      : SourceManagerRef(&SourceManager), File(File),
+        Source(SourceManager.getBuffer(File)), Tokens(std::move(Tokens)),
         SyntheticSpellings(std::move(SyntheticSpellings)),
         SyntheticLines(std::move(SyntheticLines)),
         SyntheticLocations(std::move(SyntheticLocations)) {}
@@ -97,14 +99,15 @@ public:
     if (It != SyntheticSpellings.end())
       return It->second;
     const Token &Token = getToken(Index);
-    return SourceManagerRef->getBuffer(File).substr(Token.Offset, Token.Length);
+    return Source.substr(Token.Offset, Token.Length);
   }
   llvm::StringRef getSpelling(const Token &Token) const {
-    return SourceManagerRef->getBuffer(File).substr(Token.Offset, Token.Length);
+    return Source.substr(Token.Offset, Token.Length);
   }
   bool hasSyntheticSpelling(TokenIndex Index) const {
     return SyntheticSpellings.contains(Index.getRawEncoding());
   }
+  bool hasAnySyntheticLines() const { return !SyntheticLines.empty(); }
   uint32_t getLine(TokenIndex Index) const {
     auto It = SyntheticLines.find(Index.getRawEncoding());
     if (It != SyntheticLines.end())
@@ -147,6 +150,9 @@ public:
 private:
   SourceManager *SourceManagerRef;
   FileID File;
+  /// The source buffer the token offsets refer to. Buffer storage outlives the
+  /// tokenized buffer, so the view stays valid.
+  llvm::StringRef Source;
   llvm::SmallVector<Token, 0> Tokens;
   llvm::DenseMap<uint32_t, std::string> SyntheticSpellings;
   llvm::DenseMap<uint32_t, uint32_t> SyntheticLines;
