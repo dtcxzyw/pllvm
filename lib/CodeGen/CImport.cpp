@@ -48,6 +48,13 @@
 #include "llvm/TargetParser/Host.h"
 #include "llvm/TargetParser/Triple.h"
 
+#if defined(__unix__) || defined(__APPLE__)
+#include <csetjmp>
+#include <csignal>
+#include <pthread.h>
+#include <ucontext.h>
+#endif
+
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -829,115 +836,45 @@ CImporter::Impl::makeInvocation(llvm::StringRef Path, bool DetailedRecord) {
   return Invocation;
 }
 
-/// Whether a token can begin a chain of prefix operators. Clang's expression
-/// parser recurses once per token in such a chain.
-static bool isPrefixOperatorToken(const clang::Token &Tok) {
-  switch (Tok.getKind()) {
-  case clang::tok::plus:
-  case clang::tok::minus:
-  case clang::tok::tilde:
-  case clang::tok::exclaim:
-  case clang::tok::star:
-  case clang::tok::amp:
-  case clang::tok::plusplus:
-  case clang::tok::minusminus:
-  case clang::tok::kw_sizeof:
-  case clang::tok::kw__Alignof:
-  case clang::tok::kw_alignof:
-  case clang::tok::kw_typeof:
-  case clang::tok::kw_typeof_unqual:
-  case clang::tok::kw___extension__:
-    return true;
-  default:
-    return false;
-  }
-}
-
 /// Reject headers that clang's C parser cannot handle safely. A `::` token in
 /// a parenthesized expression loops forever: the type-specifier lookahead
 /// delegates to the scope annotator, which does nothing in C, and then
-/// recurses on the unchanged token (llvm/llvm-project#195367). Deeply nested
-/// expressions overflow the parser stack because prefix operators and open
-/// delimiters recurse without a depth check. Both are diagnosed before clang
-/// runs. `::` is only valid as an attribute-namespace qualifier inside a C23
-/// attribute specification, so those tokens are accepted.
-static bool hasUnsupportedCHeader(llvm::StringRef Path,
-                                  const clang::LangOptions &LangOpts,
-                                  DiagnosticEngine &Diagnostics) {
+/// recurses on the unchanged token (llvm/llvm-project#195367). `::` is only
+/// valid as an attribute-namespace qualifier inside a C23 attribute
+/// specification, so those tokens are accepted.
+static bool hasStrayScopeToken(llvm::StringRef Path,
+                               const clang::LangOptions &LangOpts,
+                               DiagnosticEngine &Diagnostics) {
   auto Buffer = llvm::MemoryBuffer::getFile(Path);
   if (!Buffer)
     return false;
   llvm::StringRef Data = (*Buffer)->getBuffer();
   clang::Lexer Lexer(clang::SourceLocation(), LangOpts, Data.begin(),
                      Data.begin(), Data.end());
-  // Well beyond any real header, and below the depth that overflows the stack
-  // even when the parser is built with sanitizers.
-  constexpr unsigned MaxNesting = 256;
-  unsigned DelimiterDepth = 0;
-  unsigned PrefixRun = 0;
-  unsigned ChainRun = 0;
   unsigned SquareDepth = 0;
   unsigned ConsecutiveSquares = 0;
   unsigned AttributeDepth = 0;
-  auto TooDeep = [&] {
-    if (DelimiterDepth + PrefixRun + ChainRun <= MaxNesting)
-      return false;
-    Diagnostics.report(DiagnosticID::err_c_import_nesting_too_deep,
-                       SourceLocation(), {std::to_string(MaxNesting)});
-    return true;
-  };
   clang::Token Tok;
-  bool AfterCloser = false;
   for (;;) {
     Lexer.LexFromRawLexer(Tok);
     if (Tok.is(clang::tok::eof))
       return false;
-    // A `(` that directly follows a closing delimiter continues a chain of
-    // cast-like groups, which clang parses recursively.
-    if (AfterCloser && Tok.is(clang::tok::l_paren)) {
-      ++ChainRun;
-      if (TooDeep())
-        return true;
-    }
-    if (Tok.isOneOf(clang::tok::semi, clang::tok::comma, clang::tok::l_brace,
-                    clang::tok::r_brace))
-      ChainRun = 0;
-    AfterCloser = Tok.isOneOf(clang::tok::r_paren, clang::tok::r_square,
-                              clang::tok::r_brace);
     if (Tok.is(clang::tok::l_square)) {
       ++SquareDepth;
-      ++DelimiterDepth;
       ++ConsecutiveSquares;
       // A `[[` pair opens a C23 attribute specifier, the only place where a
       // scope qualifier is legal in C. Brackets that merely continue an
       // earlier unbalanced declarator must not be mistaken for one.
       if (ConsecutiveSquares >= 2 && AttributeDepth == 0)
         AttributeDepth = SquareDepth;
-      if (TooDeep())
-        return true;
       continue;
     }
     ConsecutiveSquares = 0;
     if (Tok.is(clang::tok::r_square)) {
       if (SquareDepth != 0)
         --SquareDepth;
-      if (DelimiterDepth != 0)
-        --DelimiterDepth;
       if (AttributeDepth != 0 && SquareDepth < AttributeDepth)
         AttributeDepth = 0;
-      PrefixRun = 0;
-      continue;
-    }
-    if (Tok.is(clang::tok::l_paren) || Tok.is(clang::tok::l_brace)) {
-      ++DelimiterDepth;
-      if (TooDeep())
-        return true;
-      continue;
-    }
-    if (Tok.is(clang::tok::r_paren) || Tok.is(clang::tok::r_brace)) {
-      if (DelimiterDepth != 0)
-        --DelimiterDepth;
-      PrefixRun = 0;
       continue;
     }
     if (Tok.is(clang::tok::coloncolon) && AttributeDepth == 0) {
@@ -945,15 +882,152 @@ static bool hasUnsupportedCHeader(llvm::StringRef Path,
                          SourceLocation(), {});
       return true;
     }
-    if (isPrefixOperatorToken(Tok)) {
-      ++PrefixRun;
-      if (TooDeep())
-        return true;
-      continue;
-    }
-    PrefixRun = 0;
   }
 }
+
+#if defined(__unix__) || defined(__APPLE__)
+
+static uintptr_t currentStackLow() {
+#if defined(__APPLE__)
+  uintptr_t High =
+      reinterpret_cast<uintptr_t>(pthread_get_stackaddr_np(pthread_self()));
+  size_t Size = pthread_get_stacksize_np(pthread_self());
+  return Size != 0 && High > Size ? High - Size : 0;
+#else
+  pthread_attr_t Attr;
+  if (pthread_getattr_np(pthread_self(), &Attr) != 0)
+    return 0;
+  void *Base = nullptr;
+  size_t Size = 0;
+  uintptr_t Low = 0;
+  if (pthread_attr_getstack(&Attr, &Base, &Size) == 0 && Base != nullptr)
+    Low = reinterpret_cast<uintptr_t>(Base);
+  pthread_attr_destroy(&Attr);
+  return Low;
+#endif
+}
+
+static uintptr_t interruptedStackPointer(void *Ctx) {
+  auto *UC = static_cast<ucontext_t *>(Ctx);
+#if defined(__APPLE__)
+#if defined(__x86_64__)
+  return UC->uc_mcontext->__ss.__rsp;
+#elif defined(__aarch64__)
+  return UC->uc_mcontext->__ss.__sp;
+#else
+  return 0;
+#endif
+#elif defined(__x86_64__)
+  return UC->uc_mcontext.gregs[REG_RSP];
+#elif defined(__aarch64__)
+  return UC->uc_mcontext.sp;
+#else
+  return 0;
+#endif
+}
+
+namespace {
+
+/// Runs a clang parse with a recovery point for stack exhaustion. Some clang
+/// parser productions recurse once per token without checking the remaining
+/// stack, so a short header can run off the end of the stack. Upstream does not
+/// expose a depth limit, so catch the SIGSEGV raised on the guard page, report
+/// it, and abandon the parse. Other signals are re-raised so a real memory
+/// error still crashes the process.
+class StackOverflowRecovery {
+public:
+  StackOverflowRecovery() {
+    StackLow = currentStackLow();
+    if (StackLow == 0)
+      return;
+    stack_t Alt{};
+    Alt.ss_sp = AltStack;
+    Alt.ss_size = sizeof(AltStack);
+    if (sigaltstack(&Alt, &PreviousAltStack) != 0)
+      return;
+    struct sigaction Action{};
+    Action.sa_sigaction = &StackOverflowRecovery::handle;
+    Action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&Action.sa_mask);
+    if (sigaction(SIGSEGV, &Action, &PreviousAction) != 0) {
+      sigaltstack(&PreviousAltStack, nullptr);
+      return;
+    }
+    PreviousGuard = Current;
+    Current = this;
+    Installed = true;
+  }
+
+  ~StackOverflowRecovery() {
+    if (!Installed)
+      return;
+    Current = PreviousGuard;
+    sigaction(SIGSEGV, &PreviousAction, nullptr);
+    sigaltstack(&PreviousAltStack, nullptr);
+  }
+
+  StackOverflowRecovery(const StackOverflowRecovery &) = delete;
+  StackOverflowRecovery &operator=(const StackOverflowRecovery &) = delete;
+
+  /// Returns false when the callback exhausted the stack.
+  bool run(llvm::function_ref<void()> Fn) {
+    if (!Installed) {
+      Fn();
+      return true;
+    }
+    if (sigsetjmp(Env, 1) != 0)
+      return false;
+    Fn();
+    return true;
+  }
+
+private:
+  static void handle(int Sig, siginfo_t *Info, void *Ctx) {
+    (void)Info;
+    StackOverflowRecovery *Guard = Current;
+    if (Guard != nullptr && Guard->isStackOverflow(Ctx))
+      siglongjmp(Guard->Env, 1);
+    if (Guard != nullptr && Guard->Installed)
+      sigaction(SIGSEGV, &Guard->PreviousAction, nullptr);
+    raise(Sig);
+  }
+
+  bool isStackOverflow(void *Ctx) const {
+    uintptr_t SP = interruptedStackPointer(Ctx);
+    // The parser needs only a small part of the stack; being this close to the
+    // lowest mapped page means the recursion is about to run off the end.
+    return SP != 0 && SP < StackLow + 64 * 1024;
+  }
+
+  static thread_local StackOverflowRecovery *Current;
+  static thread_local char AltStack[64 * 1024];
+
+  sigjmp_buf Env;
+  struct sigaction PreviousAction{};
+  stack_t PreviousAltStack{};
+  StackOverflowRecovery *PreviousGuard = nullptr;
+  uintptr_t StackLow = 0;
+  bool Installed = false;
+};
+
+thread_local StackOverflowRecovery *StackOverflowRecovery::Current = nullptr;
+thread_local char StackOverflowRecovery::AltStack[64 * 1024];
+
+} // namespace
+
+#else
+
+namespace {
+
+class StackOverflowRecovery {
+public:
+  bool run(llvm::function_ref<void()> Fn) {
+    Fn();
+    return true;
+  }
+};
+} // namespace
+#endif
 
 std::unique_ptr<ParsedUnit>
 CImporter::Impl::parseTranslationUnit(llvm::StringRef Path,
@@ -968,13 +1042,25 @@ CImporter::Impl::parseTranslationUnit(llvm::StringRef Path,
   Result->PCHContainerOps = std::make_shared<clang::PCHContainerOperations>();
   Result->Invocation = makeInvocation(Path, DetailedRecord);
   auto Invocation = Result->Invocation;
+  if (hasStrayScopeToken(Path, Invocation->getLangOpts(), Diagnostics))
+    return nullptr;
   auto FileMgr = llvm::IntrusiveRefCntPtr<clang::FileManager>(
       new clang::FileManager(clang::FileSystemOptions()));
-  if (hasUnsupportedCHeader(Path, Invocation->getLangOpts(), Diagnostics))
+  StackOverflowRecovery Recovery;
+  bool Completed = Recovery.run([&] {
+    Result->Unit = clang::ASTUnit::LoadFromCompilerInvocation(
+        Invocation, Result->PCHContainerOps, DiagOpts, Result->Diagnostics,
+        FileMgr, /*OnlyLocalDecls=*/false, clang::CaptureDiagsKind::None);
+  });
+  if (!Completed) {
+    // The clang parse was abandoned by a non-local jump, so the AST and
+    // frontend state it had built cannot be reached or destroyed here. That is
+    // inherent to recovering from an exhausted stack; the import fails with a
+    // diagnostic instead of taking the compiler down.
+    Diagnostics.report(DiagnosticID::err_c_import_stack_exhausted,
+                       SourceLocation(), {});
     return nullptr;
-  Result->Unit = clang::ASTUnit::LoadFromCompilerInvocation(
-      Invocation, Result->PCHContainerOps, DiagOpts, Result->Diagnostics,
-      FileMgr, /*OnlyLocalDecls=*/false, clang::CaptureDiagsKind::None);
+  }
   if (!Result->Unit)
     return nullptr;
   // Clang builds a partial AST after a diagnostic error, and declarations in
@@ -1851,7 +1937,7 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
     bool Rejected = false;
     if (Resolved.size() > 1)
       for (const llvm::SmallString<256> &Path : Resolved)
-        if (hasUnsupportedCHeader(Path, clang::LangOptions(), Diagnostics)) {
+        if (hasStrayScopeToken(Path, clang::LangOptions(), Diagnostics)) {
           Rejected = true;
           break;
         }

@@ -1,0 +1,5 @@
+; RUN: %python -c "p=r'%t'; open(p+'.h','w').write('int x = ' + '~'*1000 + '1;\n'); open(p+'.pll','w').write('importC \"' + p + '.h\" as c\n')"
+; RUN: %pllvm --check %t.pll
+
+; A long prefix-operator chain is valid C. The importer must not reject it; a
+; chain long enough to exhaust the stack is diagnosed separately.

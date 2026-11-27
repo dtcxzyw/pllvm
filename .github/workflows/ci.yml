@@ -152,7 +152,10 @@ jobs:
           build/fuzz/bin/FuzzBuilder -max_total_time=60 -timeout=10 -rss_limit_mb=2048 fuzz/corpus/FuzzBuilder
           build/fuzz/bin/FuzzMacros -max_total_time=60 -timeout=10 -rss_limit_mb=2048 fuzz/corpus/FuzzMacros
           build/fuzz/bin/FuzzTemplates -max_total_time=60 -timeout=10 -rss_limit_mb=2048 fuzz/corpus/FuzzTemplates
-          build/fuzz/bin/FuzzCImport -max_total_time=60 -timeout=10 -rss_limit_mb=2048 fuzz/corpus/FuzzCImport
+          # A parse that exhausts the stack is abandoned on dead frames; its
+          # allocations are intentionally unreachable (see fuzz/lsan.supp).
+          LSAN_OPTIONS=suppressions=$PWD/fuzz/lsan.supp \
+            build/fuzz/bin/FuzzCImport -max_total_time=60 -timeout=10 -rss_limit_mb=2048 fuzz/corpus/FuzzCImport
           build/fuzz/bin/FuzzCodeGen -max_total_time=60 -timeout=10 -rss_limit_mb=2048 fuzz/corpus/FuzzCodeGen
 
   clang-tidy:

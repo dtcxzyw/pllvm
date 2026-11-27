@@ -1,0 +1,7 @@
+; RUN: %python -c "p=r'%t'; open(p+'.h','w').write('int x = ' + '(int)'*1000 + '1;\n'); open(p+'.pll','w').write('importC \"' + p + '.h\" as c\n')"
+; RUN: %pllvm --check %t.pll
+
+; A chain of cast-like groups is valid C. Groups in separate expressions must
+; also keep importing:
+; RUN: %python -c "p=r'%t'; open(p+'.fp.h','w').write('typedef int (*FP)(int);\n' + ''.join('int f%d(FP P) { return (*P)(%d); }\n' % (i, i) for i in range(300))); open(p+'.fp.pll','w').write('importC \"' + p + '.fp.h\" as c\n')"
+; RUN: %pllvm --check %t.fp.pll

@@ -1,0 +1,5 @@
+; RUN: %python -c "p=r'%t'; open(p+'.h','w').write('int x = ' + '('*200 + '1' + ')'*200 + ';\n'); open(p+'.pll','w').write('importC \"' + p + '.h\" as c\n')"
+; RUN: %pllvm --check %t.pll
+
+; Deeply nested but valid expressions must keep importing. Only an actual
+; stack exhaustion is diagnosed, which importc-stack-exhausted covers.

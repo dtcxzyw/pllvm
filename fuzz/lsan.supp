@@ -1,0 +1,6 @@
+# The C importer deliberately abandons a clang parse that exhausts the stack:
+# the parser is left on dead stack frames, so the AST and frontend objects it
+# had built cannot be reached or destroyed. Every allocation made by that parse
+# passes through LoadFromCompilerInvocation, while allocations made outside the
+# parse are still reported normally.
+leak:clang::ASTUnit::LoadFromCompilerInvocation
