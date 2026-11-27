@@ -2276,11 +2276,43 @@ void Sema::Impl::run() {
     for (const ImportedModule &Import : Options.ImportedModules) {
       if (llvm::StringRef(Import.Path).starts_with("pllvm."))
         continue;
-      auto IsUsed = [&](llvm::StringRef Key) {
-        if (UsedImportedSymbols.contains(Key))
-          return true;
+      // Collect every name this import asks us to check, then scan the file
+      // at most once for all of them.  Scanning per name made an unused glob
+      // import quadratic in the number of exposed names.
+      llvm::SmallVector<llvm::StringRef, 0> Keys;
+      if (Import.Selected.empty()) {
+        Keys.append(Import.ExposedNames.begin(), Import.ExposedNames.end());
+      } else {
+        for (const auto &Selected : Import.Selected)
+          Keys.push_back(Selected.second.empty() ? Selected.first
+                                                 : Selected.second);
+      }
+      llvm::SmallVector<bool, 0> Used(Keys.size(), false);
+      size_t Remaining = 0;
+      for (size_t I = 0; I != Keys.size(); ++I) {
+        if (UsedImportedSymbols.contains(Keys[I]))
+          Used[I] = true;
+        else
+          ++Remaining;
+      }
+      if (Remaining != 0) {
+        llvm::StringMap<llvm::SmallVector<unsigned, 1>> Pending;
+        for (size_t I = 0; I != Keys.size(); ++I)
+          if (!Used[I])
+            Pending[Keys[I]].push_back(static_cast<unsigned>(I));
         LineCol ImportLine = SourceManagerRef.getLineCol(Import.Location);
-        for (uint32_t I = 0; I != Parsed.Tokens.size(); ++I) {
+        auto Mark = [&](llvm::StringRef Candidate) {
+          auto Found = Pending.find(Candidate);
+          if (Found == Pending.end())
+            return;
+          for (unsigned Index : Found->second) {
+            if (Used[Index])
+              continue;
+            Used[Index] = true;
+            --Remaining;
+          }
+        };
+        for (uint32_t I = 0; I != Parsed.Tokens.size() && Remaining != 0; ++I) {
           TokenIndex Index(I);
           if (Parsed.Tokens.getLine(Index) == ImportLine.Line)
             continue;
@@ -2289,28 +2321,17 @@ void Sema::Impl::run() {
               (Spelling.front() == '@' || Spelling.front() == '%' ||
                Spelling.front() == '$'))
             Spelling = Spelling.drop_front();
-          if (Spelling == Key)
-            return true;
-          if (Spelling.size() > Key.size() && Spelling.ends_with(Key) &&
-              Spelling[Spelling.size() - Key.size() - 1] == '.')
-            return true;
+          Mark(Spelling);
+          for (size_t Dot = Spelling.find('.'); Dot != llvm::StringRef::npos;
+               Dot = Spelling.find('.', Dot + 1))
+            Mark(Spelling.substr(Dot + 1));
         }
-        return false;
-      };
-      bool AnyUsed = false;
-      if (Import.Selected.empty()) {
-        for (const std::string &Name : Import.ExposedNames)
-          if (IsUsed(Name)) {
-            AnyUsed = true;
-            break;
-          }
-        if (!AnyUsed && Import.ExposedNames.empty())
-          AnyUsed = true;
-      } else {
-        for (const auto &Selected : Import.Selected)
-          AnyUsed |= IsUsed(Selected.second.empty() ? Selected.first
-                                                    : Selected.second);
       }
+      bool AnyUsed = false;
+      for (bool IsUsed : Used)
+        AnyUsed |= IsUsed;
+      if (Import.Selected.empty() && !AnyUsed && Import.ExposedNames.empty())
+        AnyUsed = true;
       if (!AnyUsed) {
         DiagnosticBuilder Builder = Diagnostics.report(
             DiagnosticID::warn_import_unused, Import.Location, {Import.Path});
@@ -2319,16 +2340,13 @@ void Sema::Impl::run() {
         continue;
       }
       for (size_t I = 0; I != Import.Selected.size(); ++I) {
-        llvm::StringRef Key = Import.Selected[I].second.empty()
-                                  ? Import.Selected[I].first
-                                  : Import.Selected[I].second;
-        if (IsUsed(Key))
+        if (Used[I])
           continue;
         SourceLocation Location = I < Import.SelectedRanges.size()
                                       ? Import.SelectedRanges[I].getBegin()
                                       : Import.Location;
         DiagnosticBuilder Builder = Diagnostics.report(
-            DiagnosticID::warn_import_unused, Location, {Key.str()});
+            DiagnosticID::warn_import_unused, Location, {Keys[I].str()});
         if (I < Import.SelectedRanges.size())
           Builder.addFixIt(Import.SelectedRanges[I], "");
       }
