@@ -237,7 +237,7 @@ uint64_t pllvmMetaQuoteSplice(uint64_t Quote, uint64_t Value, uint64_t Line) {
   pllvm::meta::CodeFragment::Piece Piece;
   Piece.Tok.Kind = Kind;
   Piece.Tok.Length = static_cast<uint32_t>(Text.size());
-  Piece.Spelling = Text;
+  Piece.Spelling = std::move(Text);
   Piece.Line = static_cast<uint32_t>(Line);
   Piece.IsSplice = true;
   Piece.SpliceKind = Boxed->Kind;

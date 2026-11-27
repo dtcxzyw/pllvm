@@ -172,7 +172,9 @@ uint64_t pllvmMetaJitBinary(uint32_t Opcode, uint64_t LhsHandle,
   }
   if ((Lhs->Kind == ValueKind::List || Lhs->Kind == ValueKind::Aggregate) &&
       Rhs->Kind == Lhs->Kind && Opcode == llvm::Instruction::Add) {
-    std::vector<Value> Elements = Lhs->Elements;
+    std::vector<Value> Elements;
+    Elements.reserve(Lhs->Elements.size() + Rhs->Elements.size());
+    Elements.insert(Elements.end(), Lhs->Elements.begin(), Lhs->Elements.end());
     Elements.insert(Elements.end(), Rhs->Elements.begin(), Rhs->Elements.end());
     return box(Value::list(std::move(Elements)));
   }
@@ -537,10 +539,14 @@ uint64_t pllvmMetaJitShuffle(uint64_t FirstHandle, uint64_t SecondHandle,
     setError("invalid shufflevector operands");
     return 0;
   }
-  std::vector<Value> Combined = First->Elements;
+  std::vector<Value> Combined;
+  Combined.reserve(First->Elements.size() + Second->Elements.size());
+  Combined.insert(Combined.end(), First->Elements.begin(),
+                  First->Elements.end());
   Combined.insert(Combined.end(), Second->Elements.begin(),
                   Second->Elements.end());
   std::vector<Value> Result;
+  Result.reserve(Mask->Elements.size());
   for (const Value &Index : Mask->Elements) {
     if (Index.Kind != ValueKind::Integer) {
       setError("invalid shufflevector mask");
