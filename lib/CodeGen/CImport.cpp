@@ -845,6 +845,8 @@ static bool hasStrayScopeToken(llvm::StringRef Path,
   clang::Lexer Lexer(clang::SourceLocation(), LangOpts, Data.begin(),
                      Data.begin(), Data.end());
   unsigned SquareDepth = 0;
+  unsigned ConsecutiveSquares = 0;
+  unsigned AttributeDepth = 0;
   clang::Token Tok;
   for (;;) {
     Lexer.LexFromRawLexer(Tok);
@@ -852,14 +854,23 @@ static bool hasStrayScopeToken(llvm::StringRef Path,
       return false;
     if (Tok.is(clang::tok::l_square)) {
       ++SquareDepth;
+      ++ConsecutiveSquares;
+      // A `[[` pair opens a C23 attribute specifier, the only place where a
+      // scope qualifier is legal in C. Brackets that merely continue an
+      // earlier unbalanced declarator must not be mistaken for one.
+      if (ConsecutiveSquares >= 2 && AttributeDepth == 0)
+        AttributeDepth = SquareDepth;
       continue;
     }
+    ConsecutiveSquares = 0;
     if (Tok.is(clang::tok::r_square)) {
       if (SquareDepth != 0)
         --SquareDepth;
+      if (AttributeDepth != 0 && SquareDepth < AttributeDepth)
+        AttributeDepth = 0;
       continue;
     }
-    if (Tok.is(clang::tok::coloncolon) && SquareDepth < 2) {
+    if (Tok.is(clang::tok::coloncolon) && AttributeDepth == 0) {
       Diagnostics.report(DiagnosticID::err_c_import_scope_token,
                          SourceLocation(), {});
       return true;
