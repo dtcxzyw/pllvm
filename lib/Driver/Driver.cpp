@@ -56,6 +56,15 @@
 
 namespace pllvm::driver {
 
+static uint64_t hashContents(llvm::StringRef Contents) {
+  uint64_t Hash = 1469598103934665603ull;
+  for (char C : Contents) {
+    Hash ^= static_cast<unsigned char>(C);
+    Hash *= 1099511628211ull;
+  }
+  return Hash;
+}
+
 static std::string defaultOutputPath(llvm::StringRef Input,
                                      const Options &Opts) {
   if (!Opts.Output.empty())
@@ -135,26 +144,30 @@ static std::string defaultRecordPath(llvm::StringRef Output,
   return Path.str().str();
 }
 
+static void applyOutputKind(codegen::EmissionSettings &Settings,
+                            const Options &Opts, codegen::OutputKind Kind) {
+  Settings.Kind = Kind;
+  Settings.SplitDwarf = Opts.SplitDwarf && Kind == codegen::OutputKind::Object;
+  if (Opts.SplitDwarfKind == "packed")
+    Settings.SplitDwarf = false;
+}
+
 static codegen::EmissionSettings makeEmissionSettings(const Options &Opts) {
   codegen::EmissionSettings Settings;
   Settings.Target = makeTargetSettings(Opts);
+  codegen::OutputKind Kind = codegen::OutputKind::Object;
   if (Opts.EmitLLVM)
-    Settings.Kind = codegen::OutputKind::Bitcode;
+    Kind = codegen::OutputKind::Bitcode;
   else if (Opts.EmitLLVMText)
-    Settings.Kind = codegen::OutputKind::LLVMText;
+    Kind = codegen::OutputKind::LLVMText;
   else if (Opts.EmitAsm)
-    Settings.Kind = codegen::OutputKind::Assembly;
-  else
-    Settings.Kind = codegen::OutputKind::Object;
+    Kind = codegen::OutputKind::Assembly;
+  applyOutputKind(Settings, Opts, Kind);
   Settings.OptLevel = codegen::parseOptimizationLevel(Opts.OptLevel);
   Settings.UseClangDriver = true;
   Settings.Verbose = Opts.Verbose;
   Settings.StripDebugInfo =
       !Opts.Strip.empty() && Opts.Strip != "false" && Opts.Strip != "none";
-  Settings.SplitDwarf =
-      Opts.SplitDwarf && Settings.Kind == codegen::OutputKind::Object;
-  if (Opts.SplitDwarfKind == "packed")
-    Settings.SplitDwarf = false;
   Settings.DebugInfo = Opts.DebugInfo;
   Settings.PgoGenerate = Opts.PgoGenerate;
   Settings.PgoContextSensitive = Opts.PgoContextSensitive;
@@ -344,11 +357,21 @@ public:
                  std::string OutputPath, bool LinkMode)
       : OptsRef(Opts), SourceManagerRef(SourceManager),
         Diagnostics(Diagnostics), DataLayout(std::move(DataLayout)),
-        OutputPath(std::move(OutputPath)), LinkMode(LinkMode) {}
+        OutputPath(std::move(OutputPath)), LinkMode(LinkMode) {
+    for (const std::string &Mapping : OptsRef.Packages) {
+      size_t Equals = Mapping.find('=');
+      if (Equals == std::string::npos)
+        continue;
+      llvm::StringRef Name = llvm::StringRef(Mapping).take_front(Equals);
+      PackageRoot Root;
+      Root.Path = llvm::StringRef(Mapping).drop_front(Equals + 1);
+      Packages[Name].push_back(std::move(Root));
+    }
+  }
 
   ModuleUnit *compile(llvm::StringRef Path, llvm::StringRef ModulePath,
                       bool AllowCache, bool InterfaceOnly = false);
-  std::string cacheConfiguration() const;
+  const std::string &cacheConfiguration() const;
   llvm::SmallString<256> cachePath(llvm::StringRef Canonical,
                                    llvm::StringRef ModulePath,
                                    llvm::StringRef Suffix,
@@ -358,6 +381,13 @@ public:
   bool checkDuplicateExternalSymbols();
 
 private:
+  struct PackageRoot {
+    llvm::StringRef Path;
+    /// realpath of Path, or empty when it cannot be resolved.
+    mutable std::string ResolvedPath;
+    mutable bool Resolved = false;
+  };
+
   std::string canonicalPath(llvm::StringRef Path) const;
   std::string resolveImport(llvm::StringRef Importer,
                             llvm::StringRef ModulePath,
@@ -367,6 +397,8 @@ private:
   bool isMappedPackage(llvm::StringRef Name) const;
   std::string packageNameFor(llvm::StringRef ModulePath,
                              llvm::StringRef Canonical) const;
+  const std::string &targetTriple() const;
+  const std::string &expandedTargetFeatures() const;
 
   const Options &OptsRef;
   SourceManager &SourceManagerRef;
@@ -379,6 +411,13 @@ private:
   llvm::SmallVector<std::unique_ptr<ModuleUnit>, 0> Units;
   llvm::StringMap<std::string> ModuleSources;
   llvm::StringMap<std::string> SourceModules;
+  llvm::StringMap<llvm::SmallVector<PackageRoot, 1>> Packages;
+  mutable std::string CacheConfiguration;
+  mutable std::string TargetTripleCache;
+  mutable std::string ExpandedFeaturesCache;
+  mutable bool CacheConfigurationReady = false;
+  mutable bool TargetTripleReady = false;
+  mutable bool ExpandedFeaturesReady = false;
 };
 
 } // namespace
@@ -505,14 +544,7 @@ ModuleCompiler::collectImports(ParsedFile &Parsed, bool WarnPlacement) const {
 }
 
 bool ModuleCompiler::isMappedPackage(llvm::StringRef Name) const {
-  for (const std::string &Mapping : OptsRef.Packages) {
-    size_t Equals = Mapping.find('=');
-    if (Equals == std::string::npos)
-      continue;
-    if (llvm::StringRef(Mapping).take_front(Equals) == Name)
-      return true;
-  }
-  return false;
+  return Packages.contains(Name);
 }
 
 std::string ModuleCompiler::packageNameFor(llvm::StringRef ModulePath,
@@ -521,20 +553,22 @@ std::string ModuleCompiler::packageNameFor(llvm::StringRef ModulePath,
     return ModulePath.split('.').first.str();
   if (!OptsRef.ModulePath.empty() && OptsRef.ModulePath == ModulePath)
     return ModulePath.str();
-  for (const std::string &Mapping : OptsRef.Packages) {
-    size_t Equals = Mapping.find('=');
-    if (Equals == std::string::npos)
+  auto Mappings = Packages.find(ModulePath);
+  if (Mappings == Packages.end())
+    return {};
+  for (const PackageRoot &Root : Mappings->second) {
+    if (!Root.Resolved) {
+      llvm::SmallString<256> Resolved;
+      if (!llvm::sys::fs::real_path(Root.Path, Resolved)) {
+        Root.ResolvedPath = Resolved.str().str();
+        if (!Root.ResolvedPath.empty() && Root.ResolvedPath.back() == '/')
+          Root.ResolvedPath.pop_back();
+      }
+      Root.Resolved = true;
+    }
+    if (Root.ResolvedPath.empty())
       continue;
-    llvm::StringRef Name = llvm::StringRef(Mapping).take_front(Equals);
-    if (Name != ModulePath)
-      continue;
-    llvm::StringRef Root = llvm::StringRef(Mapping).drop_front(Equals + 1);
-    llvm::SmallString<256> Resolved;
-    if (llvm::sys::fs::real_path(Root, Resolved))
-      continue;
-    std::string RootPath = Resolved.str().str();
-    if (!RootPath.empty() && RootPath.back() == '/')
-      RootPath.pop_back();
+    const std::string &RootPath = Root.ResolvedPath;
     if (Canonical == RootPath)
       return ModulePath.str();
     if (Canonical.starts_with(RootPath) && Canonical.size() > RootPath.size() &&
@@ -566,48 +600,44 @@ std::string ModuleCompiler::resolveImport(llvm::StringRef Importer,
 
   // Package mappings.
   std::string PackageName = ModulePath.split('.').first.str();
-  for (const std::string &Mapping : OptsRef.Packages) {
-    size_t Equals = Mapping.find('=');
-    if (Equals == std::string::npos)
-      continue;
-    llvm::StringRef Name = llvm::StringRef(Mapping).take_front(Equals);
-    llvm::StringRef Root = llvm::StringRef(Mapping).drop_front(Equals + 1);
-    if (Name != PackageName)
-      continue;
-    llvm::SmallVector<llvm::SmallString<256>, 6> Candidates;
-    if (!ModulePath.contains('.') && llvm::StringRef(Root).ends_with(".plli"))
-      return Root.str();
-    llvm::SmallString<256> Candidate(Root);
-    llvm::sys::path::append(Candidate, "src");
-    llvm::sys::path::append(Candidate, Relative);
-    llvm::sys::path::replace_extension(Candidate, ".pll");
-    Candidates.push_back(Candidate);
-    Candidate = Root;
-    llvm::sys::path::append(Candidate, Relative);
-    llvm::sys::path::replace_extension(Candidate, ".pll");
-    Candidates.push_back(Candidate);
-    if (!ModulePath.contains('.')) {
+  auto PackageIt = Packages.find(PackageName);
+  if (PackageIt != Packages.end())
+    for (const PackageRoot &Package : PackageIt->second) {
+      llvm::StringRef Root = Package.Path;
+      llvm::SmallVector<llvm::SmallString<256>, 6> Candidates;
+      if (!ModulePath.contains('.') && Root.ends_with(".plli"))
+        return Root.str();
+      llvm::SmallString<256> Candidate(Root);
+      llvm::sys::path::append(Candidate, "src");
+      llvm::sys::path::append(Candidate, Relative);
+      llvm::sys::path::replace_extension(Candidate, ".pll");
+      Candidates.push_back(Candidate);
+      Candidate = Root;
+      llvm::sys::path::append(Candidate, Relative);
+      llvm::sys::path::replace_extension(Candidate, ".pll");
+      Candidates.push_back(Candidate);
+      if (!ModulePath.contains('.')) {
+        Candidate = Root;
+        llvm::sys::path::append(Candidate, "src");
+        llvm::sys::path::append(Candidate, "lib.pll");
+        Candidates.push_back(Candidate);
+        Candidate = Root;
+        llvm::sys::path::append(Candidate, "src");
+        llvm::sys::path::append(Candidate, "root.pll");
+        Candidates.push_back(Candidate);
+        Candidate = Root;
+        llvm::sys::path::append(Candidate, "lib.plli");
+        Candidates.push_back(Candidate);
+      }
       Candidate = Root;
       llvm::sys::path::append(Candidate, "src");
-      llvm::sys::path::append(Candidate, "lib.pll");
+      llvm::sys::path::append(Candidate, Relative);
+      llvm::sys::path::replace_extension(Candidate, ".plli");
       Candidates.push_back(Candidate);
-      Candidate = Root;
-      llvm::sys::path::append(Candidate, "src");
-      llvm::sys::path::append(Candidate, "root.pll");
-      Candidates.push_back(Candidate);
-      Candidate = Root;
-      llvm::sys::path::append(Candidate, "lib.plli");
-      Candidates.push_back(Candidate);
+      for (const auto &Path : Candidates)
+        if (std::string Result = TryCandidate(Path); !Result.empty())
+          return Result;
     }
-    Candidate = Root;
-    llvm::sys::path::append(Candidate, "src");
-    llvm::sys::path::append(Candidate, Relative);
-    llvm::sys::path::replace_extension(Candidate, ".plli");
-    Candidates.push_back(Candidate);
-    for (const auto &Path : Candidates)
-      if (std::string Result = TryCandidate(Path); !Result.empty())
-        return Result;
-  }
 
   // Search paths.
   llvm::SmallVector<llvm::StringRef, 8> SearchPaths;
@@ -621,11 +651,15 @@ std::string ModuleCompiler::resolveImport(llvm::StringRef Importer,
     llvm::sys::path::replace_extension(Candidate, ".pll");
     if (std::string Result = TryCandidate(Candidate); !Result.empty())
       return Result;
-    Candidate = Directory;
-    llvm::sys::path::append(Candidate, Last);
-    llvm::sys::path::replace_extension(Candidate, ".pll");
-    if (std::string Result = TryCandidate(Candidate); !Result.empty())
-      return Result;
+    // A dot-free local path resolves to the same file through Relative and
+    // Last, so only probe the Last spelling when it differs.
+    if (Relative != Last) {
+      Candidate = Directory;
+      llvm::sys::path::append(Candidate, Last);
+      llvm::sys::path::replace_extension(Candidate, ".pll");
+      if (std::string Result = TryCandidate(Candidate); !Result.empty())
+        return Result;
+    }
     Candidate = Directory;
     llvm::sys::path::append(Candidate, Last);
     llvm::sys::path::replace_extension(Candidate, ".plli");
@@ -649,22 +683,21 @@ std::string ModuleCompiler::resolveImport(llvm::StringRef Importer,
   llvm::sys::path::replace_extension(Candidate, ".pll");
   if (std::string Result = TryCandidate(Candidate); !Result.empty())
     return Result;
-  Candidate = ImporterDir;
-  llvm::sys::path::append(Candidate, Relative);
-  llvm::sys::path::replace_extension(Candidate, ".pll");
-  return TryCandidate(Candidate);
+  if (Relative != Last) {
+    Candidate = ImporterDir;
+    llvm::sys::path::append(Candidate, Relative);
+    llvm::sys::path::replace_extension(Candidate, ".pll");
+    if (std::string Result = TryCandidate(Candidate); !Result.empty())
+      return Result;
+  }
+  return {};
 }
 
 uint64_t ModuleCompiler::sourceHash(llvm::StringRef Path) {
   auto BufferOrErr = llvm::MemoryBuffer::getFile(Path);
   if (!BufferOrErr)
     return 0;
-  uint64_t Hash = 1469598103934665603ull;
-  for (char C : (*BufferOrErr)->getBuffer()) {
-    Hash ^= static_cast<unsigned char>(C);
-    Hash *= 1099511628211ull;
-  }
-  return Hash;
+  return hashContents((*BufferOrErr)->getBuffer());
 }
 
 llvm::SmallString<256>
@@ -681,19 +714,38 @@ ModuleCompiler::cachePath(llvm::StringRef Canonical, llvm::StringRef ModulePath,
   }
   llvm::sys::path::append(Result, Encoded);
   Result += "." + llvm::Twine(SourceHashValue).str();
-  llvm::StringRef Target = OptsRef.Target;
-  std::string TargetText =
-      Target.empty() ? llvm::sys::getDefaultTargetTriple() : Target.str();
   uint64_t ConfigurationHash = llvm::hash_value(
-      (cacheConfiguration() + "|" + ModulePath.str() + "|" + TargetText + "|" +
-       DataLayout + "|" + std::string(pllvm::version())));
+      (cacheConfiguration() + "|" + ModulePath.str() + "|" + targetTriple() +
+       "|" + DataLayout + "|" + std::string(pllvm::version())));
   Result += "." + llvm::utohexstr(ConfigurationHash);
   Result += Suffix;
   return Result;
 }
 
-std::string ModuleCompiler::cacheConfiguration() const {
-  std::string Configuration;
+const std::string &ModuleCompiler::targetTriple() const {
+  if (!TargetTripleReady) {
+    TargetTripleCache = OptsRef.Target;
+    if (TargetTripleCache.empty())
+      TargetTripleCache = llvm::sys::getDefaultTargetTriple();
+    TargetTripleReady = true;
+  }
+  return TargetTripleCache;
+}
+
+const std::string &ModuleCompiler::expandedTargetFeatures() const {
+  if (!ExpandedFeaturesReady) {
+    ExpandedFeaturesCache = expandTargetFeatures(
+        targetTriple(), OptsRef.TargetCPU, OptsRef.TargetFeatures);
+    ExpandedFeaturesReady = true;
+  }
+  return ExpandedFeaturesCache;
+}
+
+const std::string &ModuleCompiler::cacheConfiguration() const {
+  if (CacheConfigurationReady)
+    return CacheConfiguration;
+  CacheConfigurationReady = true;
+  std::string &Configuration = CacheConfiguration;
   for (const std::string &Cfg : OptsRef.CFG) {
     if (!Configuration.empty())
       Configuration += ",";
@@ -986,12 +1038,9 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
                          {InterfacePath, BufferOrErr.getError().message()});
       return nullptr;
     }
-    std::string Target = OptsRef.Target;
-    if (Target.empty())
-      Target = llvm::sys::getDefaultTargetTriple();
     llvm::StringRef Text = (*BufferOrErr)->getBuffer();
-    if (!semir::interfaceIsCompatible(Text, ModulePath, Target, DataLayout,
-                                      cacheConfiguration())) {
+    if (!semir::interfaceIsCompatible(Text, ModulePath, targetTriple(),
+                                      DataLayout, cacheConfiguration())) {
       Diagnostics.report(DiagnosticID::err_invalid_interface, SourceLocation(),
                          {InterfacePath, "incompatible target, configuration, "
                                          "or interface version"});
@@ -1078,14 +1127,10 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   Units.push_back(std::move(UnitOwned));
   ByPath[Canonical] = &Unit;
 
-  uint64_t CacheSourceHash =
-      BuiltinLibc ? static_cast<uint64_t>(
-                        llvm::hash_value(libc::getLibcPackageSource(Path)))
-                  : sourceHash(Canonical);
-
+  llvm::StringRef Source;
   FileID File;
   if (BuiltinLibc) {
-    llvm::StringRef Source = libc::getLibcPackageSource(Path);
+    Source = libc::getLibcPackageSource(Path);
     if (Source.empty()) {
       Diagnostics.report(DiagnosticID::err_unknown_libc_area, SourceLocation(),
                          {Path.str()});
@@ -1100,16 +1145,17 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
       return nullptr;
     }
     File = *FileOrErr;
+    Source = SourceManagerRef.getBuffer(File);
   }
+  // Hash the source already loaded into the source manager instead of reading
+  // the file a second time.
+  uint64_t CacheSourceHash =
+      BuiltinLibc ? static_cast<uint64_t>(llvm::hash_value(Source))
+                  : hashContents(Source);
   Config Config;
-  std::string TargetTriple = OptsRef.Target;
-  if (TargetTriple.empty())
-    TargetTriple = llvm::sys::getDefaultTargetTriple();
-  std::string ExpandedFeatures = expandTargetFeatures(
-      TargetTriple, OptsRef.TargetCPU, OptsRef.TargetFeatures);
-  Config.setTarget(TargetTriple);
+  Config.setTarget(targetTriple());
   Config.setTargetCPU(OptsRef.TargetCPU);
-  Config.setTargetFeatures(ExpandedFeatures);
+  Config.setTargetFeatures(expandedTargetFeatures());
   for (const std::string &Definition : OptsRef.CFG) {
     size_t Equals = Definition.find('=');
     if (Equals == std::string::npos) {
@@ -1233,7 +1279,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     collectImportCHeaders(*Unit.Parsed, CHeaders);
     if (!CHeaders.empty()) {
       codegen::CImportOptions COptions;
-      COptions.TargetTriple = TargetTriple;
+      COptions.TargetTriple = targetTriple();
       llvm::SmallString<256> CSourcePath(Canonical);
       llvm::sys::path::remove_filename(CSourcePath);
       COptions.SourceDirectory = CSourcePath.str().str();
@@ -1256,10 +1302,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   std::string CurrentPackage = packageNameFor(ModulePathText, Canonical);
   for (const ImportSpec &Spec : collectImports(*Unit.Parsed, true)) {
     if (libc::isLibcPackage(Spec.Path)) {
-      std::string LibcTriple = OptsRef.Target;
-      if (LibcTriple.empty())
-        LibcTriple = llvm::sys::getDefaultTargetTriple();
-      llvm::Triple ParsedTriple(LibcTriple);
+      llvm::Triple ParsedTriple(targetTriple());
       if (OptsRef.Freestanding ||
           ParsedTriple.getOS() == llvm::Triple::UnknownOS) {
         Diagnostics.report(
@@ -1334,11 +1377,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
         (BuiltinLibc || llvm::sys::fs::exists(ObjectPath))) {
       auto BufferOrErr = llvm::MemoryBuffer::getFile(InterfacePath);
       if (BufferOrErr) {
-        std::string Target = OptsRef.Target;
-        if (Target.empty())
-          Target = llvm::sys::getDefaultTargetTriple();
         llvm::StringRef Text = (*BufferOrErr)->getBuffer();
-        if (semir::interfaceIsCompatible(Text, ModulePathText, Target,
+        if (semir::interfaceIsCompatible(Text, ModulePathText, targetTriple(),
                                          DataLayout, cacheConfiguration())) {
           auto InterfaceOrErr = semir::readInterface(Text);
           if (InterfaceOrErr) {
@@ -1361,10 +1401,10 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   }
 
   SemaOptions SemaOptions;
-  SemaOptions.TargetTriple = TargetTriple;
+  SemaOptions.TargetTriple = targetTriple();
   SemaOptions.DataLayout = DataLayout;
   SemaOptions.TargetCPU = OptsRef.TargetCPU;
-  SemaOptions.TargetFeatures = ExpandedFeatures;
+  SemaOptions.TargetFeatures = expandedTargetFeatures();
   SemaOptions.TuneCPU = OptsRef.TuneCPU;
   SemaOptions.OptLevel = OptsRef.OptLevel;
   SemaOptions.ModulePath = ModulePath.str();
@@ -1396,7 +1436,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   }
   Unit.Interface = std::make_unique<semir::Module>(std::move(*SemaResult));
   Unit.Interface->ModulePath = ModulePathText;
-  Unit.Interface->TargetTriple = TargetTriple;
+  Unit.Interface->TargetTriple = targetTriple();
   Unit.Interface->DataLayout = DataLayout;
   Unit.Interface->Configuration = cacheConfiguration();
   Unit.Interface->CacheHash = Unit.CacheHash;
@@ -1419,10 +1459,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
       llvm::raw_fd_ostream InterfaceStream(InterfacePath, Ec,
                                            llvm::sys::fs::OF_None);
       if (!Ec) {
-        std::string Target = OptsRef.Target;
-        if (Target.empty())
-          Target = llvm::sys::getDefaultTargetTriple();
-        semir::writeInterface(*Unit.Interface, Unit.ModulePath, Target,
+        semir::writeInterface(*Unit.Interface, Unit.ModulePath, targetTriple(),
                               DataLayout, cacheConfiguration(),
                               InterfaceStream);
       }
@@ -1433,7 +1470,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   }
 
   LoweringOptions LoweringOptions;
-  LoweringOptions.TargetTriple = TargetTriple;
+  LoweringOptions.TargetTriple = targetTriple();
   LoweringOptions.DataLayout = DataLayout;
   LoweringOptions.ModuleName = ModulePath.str();
   LoweringOptions.SourceFilename = Canonical;
@@ -1550,22 +1587,16 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     llvm::raw_fd_ostream InterfaceStream(InterfacePath, Ec,
                                          llvm::sys::fs::OF_None);
     if (!Ec) {
-      std::string Target = OptsRef.Target;
-      if (Target.empty())
-        Target = llvm::sys::getDefaultTargetTriple();
-      semir::writeInterface(*Unit.Interface, Unit.ModulePath, Target,
+      semir::writeInterface(*Unit.Interface, Unit.ModulePath, targetTriple(),
                             DataLayout, cacheConfiguration(), InterfaceStream);
     }
     llvm::SmallString<256> ObjectPath =
         cachePath(Canonical, ModulePathText, ".o", Unit.CacheHash);
-    Options ObjectOptions = OptsRef;
-    ObjectOptions.EmitObj = true;
-    ObjectOptions.EmitAsm = false;
-    ObjectOptions.EmitLLVM = false;
-    ObjectOptions.EmitLLVMText = false;
-    ObjectOptions.Strip.clear();
-    if (llvm::Error Error = codegen::writeModule(
-            *Unit.LLVM, ObjectPath, makeEmissionSettings(ObjectOptions))) {
+    codegen::EmissionSettings Settings = makeEmissionSettings(OptsRef);
+    applyOutputKind(Settings, OptsRef, codegen::OutputKind::Object);
+    Settings.StripDebugInfo = false;
+    if (llvm::Error Error =
+            codegen::writeModule(*Unit.LLVM, ObjectPath, Settings)) {
       llvm::consumeError(std::move(Error));
     } else {
       Unit.ObjectPath = ObjectPath.str().str();
@@ -1893,18 +1924,17 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
     }
     if (!Unit.LLVM)
       continue;
-    Options ObjectOptions = Opts;
-    ObjectOptions.EmitObj = !Lto;
-    ObjectOptions.EmitAsm = false;
-    ObjectOptions.EmitLLVM = Lto;
-    ObjectOptions.EmitLLVMText = false;
+    codegen::EmissionSettings UnitSettings = makeEmissionSettings(Opts);
+    applyOutputKind(UnitSettings, Opts,
+                    Lto ? codegen::OutputKind::Bitcode
+                        : codegen::OutputKind::Object);
     auto WritePartition = [&](llvm::Module &Partition) -> llvm::Error {
       llvm::SmallString<128> ObjectPath;
       if (std::error_code Error = llvm::sys::fs::createTemporaryFile(
               "pllvm", Lto ? "bc" : "o", ObjectPath))
         return llvm::createStringError(Error,
                                        "cannot create temporary output file");
-      codegen::EmissionSettings Settings = makeEmissionSettings(ObjectOptions);
+      codegen::EmissionSettings Settings = UnitSettings;
       if (Settings.SplitDwarf) {
         llvm::SmallString<256> DwoPath(Output);
         llvm::sys::path::remove_filename(DwoPath);
