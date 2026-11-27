@@ -7139,20 +7139,30 @@ void Sema::Impl::parseTemplateBody(const TemplateDef &Definition,
   llvm::SmallVector<Token, 0> BodyTokens;
   llvm::DenseMap<uint32_t, std::string> BodySpellings;
   llvm::DenseMap<uint32_t, uint32_t> BodyLines;
+  // Line of the last token visited.  Tokens are scanned in order, so keeping
+  // it here avoids a second line lookup when testing whether a token starts a
+  // new line.
+  uint32_t PreviousLine = 0;
   auto AppendBodyToken = [&](uint32_t Index) {
     uint32_t Position = static_cast<uint32_t>(BodyTokens.size());
     BodyTokens.push_back(File.Tokens.getToken(TokenIndex(Index)));
     BodySpellings[Position] = File.Tokens.getSpelling(TokenIndex(Index)).str();
-    BodyLines[Position] = File.Tokens.getLine(TokenIndex(Index));
+    uint32_t Line = File.Tokens.getLine(TokenIndex(Index));
+    BodyLines[Position] = Line;
+    PreviousLine = Line;
   };
 
   uint32_t Index = Begin;
   while (Index < End) {
-    bool LineStart =
-        Index == Begin || File.Tokens.getLine(TokenIndex(Index)) >
-                              File.Tokens.getLine(TokenIndex(Index - 1));
     llvm::StringRef Word = File.Tokens.getSpelling(TokenIndex(Index));
-    if (LineStart && (Word == "static_assert" || Word == "const")) {
+    if (Word != "static_assert" && Word != "const") {
+      AppendBodyToken(Index);
+      ++Index;
+      continue;
+    }
+    bool LineStart =
+        Index == Begin || File.Tokens.getLine(TokenIndex(Index)) > PreviousLine;
+    if (LineStart) {
       uint32_t Last = Index;
       uint32_t Line = File.Tokens.getLine(TokenIndex(Index));
       unsigned Depth = 0;
@@ -7180,6 +7190,7 @@ void Sema::Impl::parseTemplateBody(const TemplateDef &Definition,
         parseStaticAssert(Node);
       else
         parseConst(Node);
+      PreviousLine = File.Tokens.getLine(TokenIndex(Last));
       Index = Last + 1;
       continue;
     }
