@@ -19,10 +19,13 @@ struct CompiledDefinition {
 };
 
 /// State shared by every execution of one engine. A meta definition lowers to
-/// the same JIT module whenever its tokens, parameters, and return type are
-/// unchanged, so compiled bodies are keyed by that content and reused across
-/// invocations. Compile-time host queries are baked into the module, which is
-/// why a cache only ever serves the runtime it was created with.
+/// the same JIT module whenever its token buffer, token ranges, parameters, and
+/// return type are unchanged, so compiled bodies are keyed by that identity and
+/// reused across invocations. The key uses buffer identity rather than copying
+/// token text, so a token buffer must not be destroyed and reallocated at the
+/// same address while the cache is alive. Compile-time host queries are baked
+/// into the module, which is why a cache only ever serves the runtime it was
+/// created with.
 struct EngineCache {
   std::unique_ptr<JIT> Jit;
   /// Compiled definition key to the symbol that implements it.
