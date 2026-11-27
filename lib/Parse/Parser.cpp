@@ -1245,7 +1245,9 @@ NodeId ParserImpl::parseTypeNode(TokenIndex Limit) {
         PushParse();
         break;
       }
-      if (isTypeStartToken(Cursor.getIndex())) {
+      // A token beyond the end of the type range cannot start another
+      // parameter; consuming it here would loop on the same token forever.
+      if (!AtLimit() && isTypeStartToken(Cursor.getIndex())) {
         Tasks.push_back(Task);
         PushParse();
         break;

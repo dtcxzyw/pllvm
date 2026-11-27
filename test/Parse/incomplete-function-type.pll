@@ -1,0 +1,14 @@
+; RUN: not %pllvm --check %s 2>&1 | %FileCheck %s
+
+; A function type nested in an instruction type whose parameter list is cut off
+; at the end of the instruction used to loop forever: the parser kept treating
+; the token past the type range as another parameter type.
+
+; CHECK: error: unknown type 'x'
+; CHECK: error: expected a type
+
+define i32 @f() {
+entry:
+  %r = add i32(%x, )
+  ret
+}
