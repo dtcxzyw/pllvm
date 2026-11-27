@@ -618,6 +618,9 @@ struct Sema::Impl : codegen::CImportHooks,
   const ParsedFile &syntax() const { return ActiveFile ? *ActiveFile : Parsed; }
   DiagnosticEngine &Diagnostics;
   SemaOptions Options;
+  /// Pointer width of the effective target, computed once because type size
+  /// and alignment queries are frequent.
+  unsigned PointerWidth = 32;
   semir::Module Module;
   Config ConfigData;
 
@@ -1295,6 +1298,13 @@ struct Sema::Impl : codegen::CImportHooks,
        DiagnosticEngine &Diagnostics, SemaOptions SemaConfig)
       : SourceManagerRef(SourceManager), Parsed(Parsed),
         Diagnostics(Diagnostics), Options(std::move(SemaConfig)) {
+    llvm::StringRef Triple = Options.TargetTriple;
+    std::string DefaultTriple;
+    if (Triple.empty()) {
+      DefaultTriple = llvm::sys::getDefaultTargetTriple();
+      Triple = DefaultTriple;
+    }
+    PointerWidth = llvm::Triple(Triple).isArch64Bit() ? 64 : 32;
     ConfigData.setTarget(Options.TargetTriple);
     ConfigData.setTargetFeatures(Options.TargetFeatures);
     ConfigData.setTargetCPU(Options.TargetCPU);
@@ -6113,12 +6123,7 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
   return Lhs;
 }
 
-unsigned Sema::Impl::getPointerWidth() const {
-  std::string Triple = Options.TargetTriple;
-  if (Triple.empty())
-    Triple = llvm::sys::getDefaultTargetTriple();
-  return llvm::Triple(Triple).isArch64Bit() ? 64 : 32;
-}
+unsigned Sema::Impl::getPointerWidth() const { return PointerWidth; }
 
 uint64_t Sema::Impl::getTypeAlign(semir::TypeId Type) const {
   return semir::getTypeAlign(Module, Type, getPointerWidth());
