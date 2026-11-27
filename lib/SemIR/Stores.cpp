@@ -385,9 +385,10 @@ InstId InstStore::add(Opcode Kind, TypeId Type,
 void InstStore::addMetadataAttachment(InstId Id,
                                       MetadataAttachment Attachment) {
   InstExtra &Extra = getExtra(Id);
-  Extra.MetadataStart = static_cast<uint32_t>(MetadataAttachments.size());
+  if (Extra.MetadataCount == 0)
+    Extra.MetadataStart = static_cast<uint32_t>(MetadataAttachments.size());
+  ++Extra.MetadataCount;
   MetadataAttachments.push_back(Attachment);
-  Extra.MetadataCount = 1;
 }
 
 void InstStore::addOperandBundle(InstId Id, NameId Tag,

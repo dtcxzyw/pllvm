@@ -1,0 +1,18 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; Multiple metadata attachments on one instruction must all be preserved.
+
+define i32 @f(ptr %p) {
+entry:
+  %v = load i32, ptr %p, !range !0, !noundef !1
+  ret i32 %v
+}
+
+!0 = !{i32 0, i32 10}
+!1 = !{}
+
+; CHECK: load i32, ptr %p
+; CHECK-SAME: !range ![[RANGE:[0-9]+]]
+; CHECK-SAME: !noundef ![[NOUNDEF:[0-9]+]]
