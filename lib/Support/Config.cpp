@@ -54,7 +54,11 @@ std::optional<llvm::StringRef> Config::get(llvm::StringRef Name) const {
 
 bool Config::hasFeature(llvm::StringRef Feature) const {
   for (const std::string &Candidate : Features) {
-    if (Candidate == Feature || Candidate == ("+" + Feature).str())
+    llvm::StringRef Text(Candidate);
+    if (Text == Feature)
+      return true;
+    if (Text.size() == Feature.size() + 1 && Text.front() == '+' &&
+        Text.drop_front() == Feature)
       return true;
   }
   return false;
@@ -126,7 +130,7 @@ bool Config::evaluate(llvm::StringRef Expression) const {
         auto Value = parseString();
         if (!Value)
           return std::nullopt;
-        Args.push_back(*Value);
+        Args.push_back(std::move(*Value));
         if (consume(")"))
           break;
         if (!consume(","))
@@ -201,13 +205,13 @@ bool Config::evaluate(llvm::StringRef Expression) const {
       if (Name.empty())
         return std::nullopt;
       if (llvm::StringRef(Name).starts_with("pllvm."))
-        Name = Name.substr(6);
-      std::string Lower = Name;
+        Name.erase(0, 6);
       if (consume("(")) {
         auto Args = parseCallArgs();
         if (!Args)
           return std::nullopt;
-        auto First = Args->empty() ? std::string() : Args->front();
+        llvm::StringRef First =
+            Args->empty() ? llvm::StringRef() : llvm::StringRef(Args->front());
         if (Name == "cfg" || Name == "has")
           return Self.has(First) ? "true" : "false";
         if (Name == "cfg_value") {
@@ -220,7 +224,7 @@ bool Config::evaluate(llvm::StringRef Expression) const {
           return Self.getLLVMVersionFull().str();
         if (Name == "llvm_version_at_least") {
           unsigned Version = 0;
-          if (llvm::StringRef(First).getAsInteger(10, Version) ||
+          if (First.getAsInteger(10, Version) ||
               Self.getLLVMVersion() < Version)
             return "false";
           return "true";
@@ -270,7 +274,7 @@ bool Config::evaluate(llvm::StringRef Expression) const {
         return Self.getTargetCPU().str();
       if (Name == "target_feature" || Name == "feature")
         return Name;
-      return Self.has(Lower) ? "true" : "false";
+      return Self.has(Name) ? "true" : "false";
     }
   };
   Parser Parser{*this, Expression};
