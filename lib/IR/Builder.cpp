@@ -94,6 +94,10 @@ struct Builder::Impl {
   llvm::Instruction *LastInstruction = nullptr;
   std::string Error;
   llvm::DenseMap<const llvm::Function *, unsigned> ParameterCounts;
+  /// Slot of the first appearance of every metadata node. Lookups by pointer
+  /// would otherwise scan the whole table, which is quadratic for clients that
+  /// build many debug-info nodes.
+  llvm::DenseMap<llvm::Metadata *, uint32_t> MetadataSlots;
 
   template <typename T>
   T *get(llvm::SmallVectorImpl<T *> &Objects, Handle Handle, ObjectKind Kind) {
@@ -125,15 +129,26 @@ struct Builder::Impl {
                       static_cast<uint32_t>(Values.size() - 1));
   }
 
+  /// Appends a slot for `MetadataPtr` without checking whether the node is
+  /// already present.
+  Handle pushMetadata(llvm::Metadata *MetadataPtr) {
+    Metadata.push_back(MetadataPtr);
+    MetadataSlots.try_emplace(MetadataPtr,
+                              static_cast<uint32_t>(Metadata.size() - 1));
+    return makeHandle(ObjectKind::Metadata,
+                      static_cast<uint32_t>(Metadata.size() - 1));
+  }
+
+  /// Returns the handle of the first slot that already holds `MetadataPtr`, or
+  /// appends a new slot.
   Handle addMetadata(llvm::Metadata *MetadataPtr) {
     if (!MetadataPtr)
       return InvalidHandle;
-    for (size_t I = 0; I != Metadata.size(); ++I)
-      if (Metadata[I] == MetadataPtr)
-        return makeHandle(ObjectKind::Metadata, static_cast<uint32_t>(I));
-    Metadata.push_back(MetadataPtr);
-    return makeHandle(ObjectKind::Metadata,
-                      static_cast<uint32_t>(Metadata.size() - 1));
+    auto Inserted = MetadataSlots.try_emplace(
+        MetadataPtr, static_cast<uint32_t>(Metadata.size()));
+    if (Inserted.second)
+      Metadata.push_back(MetadataPtr);
+    return makeHandle(ObjectKind::Metadata, Inserted.first->second);
   }
 };
 
@@ -1546,19 +1561,14 @@ bool Builder::addOperandBundle(Handle CallHandle, llvm::StringRef Tag,
 }
 
 Handle Builder::metadataString(llvm::StringRef Text) {
-  llvm::MDString *Metadata = llvm::MDString::get(Module->getContext(), Text);
-  P->Metadata.push_back(Metadata);
-  return makeHandle(ObjectKind::Metadata,
-                    static_cast<uint32_t>(P->Metadata.size() - 1));
+  return P->pushMetadata(llvm::MDString::get(Module->getContext(), Text));
 }
 
 Handle Builder::metadataInteger(uint32_t Value) {
   llvm::Metadata *Metadata =
       llvm::ConstantAsMetadata::get(llvm::ConstantInt::get(
           llvm::Type::getInt32Ty(Module->getContext()), Value));
-  P->Metadata.push_back(Metadata);
-  return makeHandle(ObjectKind::Metadata,
-                    static_cast<uint32_t>(P->Metadata.size() - 1));
+  return P->pushMetadata(Metadata);
 }
 
 llvm::DIBuilder &Builder::debugBuilder() {
@@ -2128,6 +2138,14 @@ bool Builder::eraseMetadata(Handle MetadataHandle) {
     return false;
   }
   P->Metadata[slotOf(MetadataHandle)] = nullptr;
+  // Another slot may still refer to the same node, and handles resolve to the
+  // first one.
+  P->MetadataSlots.erase(Metadata);
+  for (size_t I = 0; I != P->Metadata.size(); ++I)
+    if (P->Metadata[I] == Metadata) {
+      P->MetadataSlots[Metadata] = static_cast<uint32_t>(I);
+      break;
+    }
   return true;
 }
 
@@ -2625,10 +2643,8 @@ Handle Builder::attributeAllocKind(uint64_t Mask) {
 }
 
 Handle Builder::metadataIntegerWidth(unsigned Bits, uint64_t Value) {
-  P->Metadata.push_back(llvm::ConstantAsMetadata::get(llvm::ConstantInt::get(
+  return P->pushMetadata(llvm::ConstantAsMetadata::get(llvm::ConstantInt::get(
       llvm::IntegerType::get(Module->getContext(), Bits ? Bits : 1), Value)));
-  return makeHandle(ObjectKind::Metadata,
-                    static_cast<uint32_t>(P->Metadata.size() - 1));
 }
 
 Handle Builder::metadataNode(llvm::ArrayRef<Handle> Operands) {
@@ -2641,9 +2657,7 @@ Handle Builder::metadataNode(llvm::ArrayRef<Handle> Operands) {
     }
     Metadata.push_back(P->Metadata[slotOf(Operand)]);
   }
-  P->Metadata.push_back(llvm::MDNode::get(Module->getContext(), Metadata));
-  return makeHandle(ObjectKind::Metadata,
-                    static_cast<uint32_t>(P->Metadata.size() - 1));
+  return P->pushMetadata(llvm::MDNode::get(Module->getContext(), Metadata));
 }
 
 Handle Builder::metadataDistinctNode(llvm::ArrayRef<Handle> Operands) {
