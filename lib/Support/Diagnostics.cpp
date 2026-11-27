@@ -196,18 +196,19 @@ void DiagnosticEngine::clear() {
 
 void printDiagnostic(llvm::raw_ostream &Os, const SourceManager &SourceManager,
                      const Diagnostic &Diagnostic) {
-  if (Diagnostic.Location.isValid()) {
-    LineCol LineCol = SourceManager.getLineCol(Diagnostic.Location);
+  bool HasLocation = Diagnostic.Location.isValid();
+  LineCol LocationLineCol;
+  if (HasLocation) {
+    LocationLineCol = SourceManager.getLineCol(Diagnostic.Location);
     Os << SourceManager.getDisplayName(Diagnostic.Location.getFile()) << ':'
-       << LineCol.Line << ':' << LineCol.Column << ": ";
+       << LocationLineCol.Line << ':' << LocationLineCol.Column << ": ";
   }
   Os << severityName(Diagnostic.Level) << ": " << Diagnostic.Message << '\n';
 
-  if (Diagnostic.Location.isValid()) {
+  if (HasLocation) {
     llvm::StringRef Line = SourceManager.getLine(Diagnostic.Location);
-    LineCol LineCol = SourceManager.getLineCol(Diagnostic.Location);
     Os << Line << '\n';
-    unsigned Column = LineCol.Column ? LineCol.Column - 1 : 0;
+    unsigned Column = LocationLineCol.Column ? LocationLineCol.Column - 1 : 0;
     for (unsigned I = 0; I != Column; ++I)
       Os << (I < Line.size() && Line[I] == '\t' ? '\t' : ' ');
     Os << "^\n";
