@@ -7,9 +7,11 @@ the defaults and opt-outs that pllvm adds.
 
 ## Default policy
 
-pllvm adds no implicit language attribute defaults. A wrong default is a
-miscompile, so an attribute is default-on only when the language semantics
-guarantee it for every well-formed program.
+pllvm adds no implicit language attribute defaults beyond ABI facts selected
+by clang. A wrong default is a miscompile, so an attribute is default-on only
+when the language semantics or the selected target ABI guarantee it for every
+well-formed program. The target ABI facts are the C-boundary attributes from
+`importC`/`#[c_export]` and the integer extension attributes described below.
 
 Two defaults can be enabled per compilation:
 
@@ -179,14 +181,14 @@ well-defined when the lowered ABI is compatible, but matching them is
 recommended. If no extension attribute is present, LLVM's target lowering
 chooses how to extend the value.
 
-pllvm does not infer extension attributes. Non-external functions and calls use
-only the attributes written in the source or imported from a pllvm module
-interface; the compiler does not add a target-specific default. This keeps the
-module independent of the host target. `importC` and `#[c_export]` use clang's
-C ABI information, so their external boundary carries whatever `signext` or
-`zeroext` the C ABI requires. A hand-written `declare` also gets no implicit
-attribute; write one at the declaration and call sites if the external ABI
-requires it.
+For non-external functions, the compiler asks clang's target ABI for each
+signless integer parameter and return and adds the resulting `signext` or
+`zeroext`. There is no target table in pllvm; the same ABI hook used by
+`importC` and `#[c_export]` supplies the policy. A `pllvm` module therefore
+records the attributes for the target it was built for, and importers observe
+the interface's attributes. A hand-written `declare` is an external boundary
+and gets no implicit attribute; write one at the declaration and call sites if
+that ABI requires it.
 
 pllvm does not emit `noext`. For an external boundary, do not choose a different
 extension per target as a performance knob; use the target ABI.

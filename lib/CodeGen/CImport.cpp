@@ -281,6 +281,10 @@ struct CImporter::Impl {
 
   void addABIAttributes(semir::Function &Function, const CAbiInfo &ReturnAbi,
                         llvm::ArrayRef<CAbiInfo> ParameterAbi);
+  void addTargetExtensionAttributes(semir::Function &Function);
+  std::pair<bool, bool> targetExtension(semir::TypeId Type, bool IsReturn);
+
+  llvm::DenseMap<uint64_t, std::pair<bool, bool>> ExtensionCache;
 
   void createCExportWrapper(semir::FunctionId SourceId,
                             llvm::ArrayRef<CAbiInfo> ParameterAbi,
@@ -2261,6 +2265,69 @@ void CImporter::Impl::addABIAttributes(semir::Function &Function,
   }
 }
 
+std::pair<bool, bool> CImporter::Impl::targetExtension(semir::TypeId Type,
+                                                       bool IsReturn) {
+  const semir::Type &Record = Module.Types.get(Type);
+  if (Record.Kind != semir::TypeKind::Integer || Record.Data0 >= 32)
+    return {false, false};
+  uint64_t Key = (static_cast<uint64_t>(Type.getRawEncoding()) << 1) |
+                 static_cast<uint64_t>(IsReturn);
+  auto Cached = ExtensionCache.find(Key);
+  if (Cached != ExtensionCache.end())
+    return Cached->second;
+  codegen::CAbiInfo ReturnAbi;
+  llvm::SmallVector<codegen::CAbiInfo, 1> ParameterAbi;
+  bool Classified = false;
+  if (IsReturn) {
+    Classified = classifyCAbiSignature(Type, {}, ReturnAbi, ParameterAbi);
+  } else {
+    Classified =
+        classifyCAbiSignature(Module.VoidType, {Type}, ReturnAbi, ParameterAbi);
+  }
+  std::pair<bool, bool> Result{false, false};
+  if (Classified) {
+    const CAbiInfo &Info = IsReturn ? ReturnAbi : ParameterAbi[0];
+    Result = {Info.SignExt, Info.ZeroExt};
+  }
+  ExtensionCache[Key] = Result;
+  return Result;
+}
+
+void CImporter::Impl::addTargetExtensionAttributes(semir::Function &Function) {
+  if (Function.IsDeclaration || Function.HasCExport || Function.IsImported)
+    return;
+  const semir::Type &FunctionType = Module.Types.get(Function.Type);
+  if (FunctionType.Kind != semir::TypeKind::Function)
+    return;
+  auto Add = [&](llvm::SmallVectorImpl<semir::AttributeId> &Attrs,
+                 std::pair<bool, bool> Extension) {
+    for (semir::AttributeId Id : Attrs) {
+      llvm::StringRef Name = Module.Names.get(Module.Attributes.get(Id).Name);
+      if (Name == "signext" || Name == "zeroext")
+        return;
+    }
+    llvm::StringRef Name;
+    if (Extension.first)
+      Name = "signext";
+    else if (Extension.second)
+      Name = "zeroext";
+    if (Name.empty())
+      return;
+    semir::Attribute Attribute;
+    Attribute.Kind = semir::AttributeKind::Enum;
+    Attribute.Name = Module.Names.add(Name);
+    Attrs.push_back(Module.Attributes.add(Attribute));
+  };
+  Add(Function.ReturnAttributes,
+      targetExtension(semir::TypeId(FunctionType.Data0), true));
+  llvm::ArrayRef<semir::TypeId> Params =
+      Module.Types.getTypeList(FunctionType.Data1, FunctionType.Data2);
+  if (Function.ParamAttributes.size() < Params.size())
+    Function.ParamAttributes.resize(Params.size());
+  for (size_t I = 0; I != Params.size(); ++I)
+    Add(Function.ParamAttributes[I], targetExtension(Params[I], false));
+}
+
 bool CImporter::Impl::classifyCAbiSignature(
     semir::TypeId ReturnType, llvm::ArrayRef<semir::TypeId> Params,
     CAbiInfo &ReturnAbi, llvm::SmallVectorImpl<CAbiInfo> &ParameterAbi) {
@@ -2351,6 +2418,10 @@ void CImporter::addCAbiAttributes(semir::Function &Function,
                                   const CAbiInfo &ReturnAbi,
                                   llvm::ArrayRef<CAbiInfo> ParameterAbi) {
   Implementation->addABIAttributes(Function, ReturnAbi, ParameterAbi);
+}
+
+void CImporter::addTargetExtensionAttributes(semir::Function &Function) {
+  Implementation->addTargetExtensionAttributes(Function);
 }
 
 bool CImporter::queryLayouts(llvm::StringRef Source, CImportLayouts &Layouts) {

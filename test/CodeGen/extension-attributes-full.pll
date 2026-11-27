@@ -4,13 +4,19 @@
 ; RUN: %FileCheck %s --check-prefix=AARCH64 --input-file=%t.aarch64.ll
 ; RUN: %pllvm --target riscv64-unknown-linux-gnu --emit-llvm-text %s -o %t.riscv.ll
 ; RUN: %FileCheck %s --check-prefix=RISCV --input-file=%t.riscv.ll
+; RUN: %pllvm --target armv7-unknown-linux-gnueabihf --emit-llvm-text %s -o %t.arm.ll
+; RUN: %FileCheck %s --check-prefix=ARM --input-file=%t.arm.ll
+; RUN: %pllvm --target powerpc64le-unknown-linux-gnu --emit-llvm-text %s -o %t.ppc.ll
+; RUN: %FileCheck %s --check-prefix=PPC --input-file=%t.ppc.ll
+; RUN: %pllvm --target wasm32-unknown-unknown --emit-llvm-text %s -o %t.wasm.ll
+; RUN: %FileCheck %s --check-prefix=WASM --input-file=%t.wasm.ll
 
 ; X86-DAG:  declare i8 @external_small(i8)
 
-; X86:      define i1 @bool_param(i1 %x)
+; X86:      define zeroext i1 @bool_param(i1 %x)
 ; X86:      define i8 @small_param(i8 %x)
 ; X86:      define i16 @half_param(i16 %x)
-; X86:      call i1 @bool_param(i1 %x)
+; X86:      call zeroext i1 @bool_param(i1 %x)
 ; X86:      call i8 @small_param(i8 %x)
 ; X86:      call i16 @half_param(i16 %x)
 ; X86:      call i8 @external_small(i8 %x)
@@ -27,15 +33,37 @@
 
 ; RISCV-DAG: declare i8 @external_small(i8)
 
-; RISCV:    define i1 @bool_param(i1 %x)
-; RISCV:    define i8 @small_param(i8 %x)
-; RISCV:    define i16 @half_param(i16 %x)
-; RISCV:    call i1 @bool_param(i1 %x)
-; RISCV:    call i8 @small_param(i8 %x)
-; RISCV:    call i16 @half_param(i16 %x)
+; RISCV:    define zeroext i1 @bool_param(i1 zeroext %x)
+; RISCV:    define signext i8 @small_param(i8 signext %x)
+; RISCV:    define signext i16 @half_param(i16 signext %x)
+; RISCV:    call zeroext i1 @bool_param(i1 zeroext %x)
+; RISCV:    call signext i8 @small_param(i8 signext %x)
+; RISCV:    call signext i16 @half_param(i16 signext %x)
 ; RISCV:    call i8 @external_small(i8 %x)
-; RISCV-NOT: signext
-; RISCV-NOT: zeroext
+
+; ARM:      define zeroext i1 @bool_param(i1 zeroext %x)
+; ARM:      define signext i8 @small_param(i8 signext %x)
+; ARM:      define signext i16 @half_param(i16 signext %x)
+; ARM:      call zeroext i1 @bool_param(i1 zeroext %x)
+; ARM:      call signext i8 @small_param(i8 signext %x)
+; ARM:      call signext i16 @half_param(i16 signext %x)
+; ARM:      call i8 @external_small(i8 %x)
+
+; PPC:      define zeroext i1 @bool_param(i1 zeroext %x)
+; PPC:      define signext i8 @small_param(i8 signext %x)
+; PPC:      define signext i16 @half_param(i16 signext %x)
+; PPC:      call zeroext i1 @bool_param(i1 zeroext %x)
+; PPC:      call signext i8 @small_param(i8 signext %x)
+; PPC:      call signext i16 @half_param(i16 signext %x)
+; PPC:      call i8 @external_small(i8 %x)
+
+; WASM:     define zeroext i1 @bool_param(i1 zeroext %x)
+; WASM:     define signext i8 @small_param(i8 signext %x)
+; WASM:     define signext i16 @half_param(i16 signext %x)
+; WASM:     call zeroext i1 @bool_param(i1 zeroext %x)
+; WASM:     call signext i8 @small_param(i8 signext %x)
+; WASM:     call signext i16 @half_param(i16 signext %x)
+; WASM:     call i8 @external_small(i8 %x)
 
 declare i8 @external_small(i8)
 

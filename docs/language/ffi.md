@@ -39,12 +39,12 @@ are not validated against a C header, so the user owns ABI correctness. Use
 different behavior, keep its generated declaration at the boundary and write a
 pllvm wrapper behind it instead of changing ABI attributes by hand.
 
-pllvm does not add implicit `signext` or `zeroext` attributes. Non-external
-functions and calls use only attributes written in the source or imported from a
-pllvm module interface. `importC` and `#[c_export]` follow the C ABI and carry
-the attributes clang selects for the external boundary. A hand-written
-`declare` gets no implicit extension attribute; if it needs one, write it at
-the declaration and call sites.
+Non-external functions get the `signext` or `zeroext` attributes that clang's
+target ABI selects for their integer parameters and returns. The same ABI hook
+drives `importC` and `#[c_export]` at C boundaries, and the attributes are
+recorded in pllvm interfaces so importers see the same convention. A
+hand-written `declare` gets no implicit extension attribute; if it needs one,
+write it at the declaration and call sites.
 
 Extension attributes are target-specific. A cross-target hand-written
 declaration may need `#[cfg(...)]` or, preferably, `importC`.

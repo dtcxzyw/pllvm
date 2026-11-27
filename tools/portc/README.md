@@ -101,8 +101,8 @@ clang -O2 -Xclang -disable-llvm-passes -S -emit-llvm
 
 SROA promotes locals to SSA. `instnamer` gives unnamed values stable names. The
 AST/layout pass then adds struct field names and rewrites positional GEP
-indices. Native `signext` and `zeroext` hints are removed; pllvm derives
-extension behavior from the selected target. `instcombine` and `simplifycfg`
+indices. Native `signext` and `zeroext` hints are removed; pllvm re-derives
+them from clang's target ABI when building. `instcombine` and `simplifycfg`
 are not run during preprocessing. On the
 tested projects, `llvm.expect`, `llvm.assume`, `llvm.objectsize`,
 `llvm.prefetch`, `llvm.stacksave`/`stackrestore`, `llvm.*.with.overflow`, TBAA,

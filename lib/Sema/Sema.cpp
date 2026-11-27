@@ -6990,6 +6990,7 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
   for (const auto &Attributes : Stored.ParamAttributes)
     validateTargetAttributeTargets(Attributes, DefinitionToken);
   applyDefaultAttributes(Stored);
+  getCImporter().addTargetExtensionAttributes(Stored);
   validateTargetSettings(Definition.Node, Stored);
 
   llvm::StringMap<semir::ValueId> SavedValues;
@@ -13410,6 +13411,7 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
     CheckTarget("amdgpu_", "amdgcn");
   }
   applyDefaultAttributes(Stored);
+  getCImporter().addTargetExtensionAttributes(Stored);
 }
 
 void Sema::Impl::applyDefaultAttributes(semir::Function &Function,

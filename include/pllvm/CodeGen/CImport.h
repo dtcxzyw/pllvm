@@ -153,6 +153,9 @@ public:
   void addCAbiAttributes(semir::Function &Function, const CAbiInfo &ReturnAbi,
                          llvm::ArrayRef<CAbiInfo> ParameterAbi);
 
+  /// Adds the extension attributes clang selects for a non-external function.
+  void addTargetExtensionAttributes(semir::Function &Function);
+
   /// Parses a synthetic C declaration source and returns record, enum, and
   /// typedef layouts for validating C export signatures.
   bool queryLayouts(llvm::StringRef Source, CImportLayouts &Layouts);

@@ -31,12 +31,12 @@ where the IR is written by hand.
 | Lifetime and invariant intrinsics | Emits them for stack objects and constants | You call them |
 | Loop shape and block fan-in | Produced by the lowering | You write it |
 
-pllvm does not add implicit `signext` or `zeroext` attributes to non-external
-functions. A pllvm module therefore stays independent of the host target's
-extension choice. At a C boundary, `importC` and `#[c_export]` follow the C ABI
-and carry the attributes clang selects. A hand-written `declare` is an external
-function and gets no implicit attribute; write `signext` or `zeroext` yourself
-at the declaration and call sites if that ABI requires it.
+For non-external functions, pllvm asks clang's target ABI for the extension
+selected for each integer parameter and return, then records `signext` or
+`zeroext` on the definition and interface. `importC` and `#[c_export]` use the
+same ABI hook at C boundaries. A hand-written `declare` is an external function
+and gets no implicit attribute; write `signext` or `zeroext` yourself at the
+declaration and call sites if that ABI requires it.
 
 Target CPU and features use the same split. Set module defaults in `[codegen]`
 and override them on a non-external function with `#[target(...)]`. Use
