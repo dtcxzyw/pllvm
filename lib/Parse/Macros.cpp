@@ -142,14 +142,16 @@ public:
            llvm::StringMap<MacroDefinition> &Macros,
            llvm::StringMap<MetaDefinition> &MetaFunctions,
            llvm::ArrayRef<MacroOrigin> Origins,
-           llvm::ArrayRef<MacroInsertion> Inherited, llvm::StringRef DataLayout)
+           llvm::ArrayRef<MacroInsertion> Inherited, llvm::StringRef DataLayout,
+           size_t TokenLimit)
       : Tokens(Tokens), Diagnostics(Diagnostics), Origins(Origins),
         Inherited(Inherited), Macros(Macros), MetaFunctions(MetaFunctions),
-        DataLayout(DataLayout), RuntimeImpl(*this),
+        DataLayout(DataLayout), TokenLimit(TokenLimit), RuntimeImpl(*this),
         Engine(RuntimeImpl, Diagnostics) {}
 
   ExpandedTokens run();
   bool didExpand() const { return DidExpand; }
+  bool tooLarge() const { return TooLarge; }
 
   llvm::Expected<Value> findConstant(llvm::StringRef Name);
   llvm::Expected<Value> callFunction(llvm::StringRef Callee,
@@ -236,6 +238,8 @@ private:
   llvm::StringMap<MetaDefinition> &MetaFunctions;
   llvm::StringSet<> NamedTypeNames;
   llvm::StringRef DataLayout;
+  size_t TokenLimit;
+  bool TooLarge = false;
   ExpansionRuntime RuntimeImpl;
   meta::Engine Engine;
   llvm::StringMap<Value> ConstantCache;
@@ -2273,6 +2277,13 @@ ExpandedTokens Expander::run() {
   TokenLineResolver LineSource(Tokens);
   unsigned ExpansionLineBase = 0;
   for (uint32_t I = 0; I < Tokens.size(); ++I) {
+    if (Output.size() > TokenLimit) {
+      Diagnostics.report(DiagnosticID::err_macro_expansion_too_large,
+                         Tokens.getLocation(TokenIndex(I)),
+                         {std::to_string(TokenLimit)});
+      TooLarge = true;
+      break;
+    }
     if (Removed[I] || at(I, TokenKind::Eof))
       continue;
     if (at(I, TokenKind::GlobalName) && I + 1 < Tokens.size() &&
@@ -2506,15 +2517,42 @@ ExpandedTokens expandHygienicMacros(TokenizedBuffer Tokens,
   if (!HasMacroWork)
     return ExpandedTokens{std::move(Tokens), {}, true};
 
+  size_t TokenLimit = Tokens.size() * 16;
+  if (TokenLimit < 100000)
+    TokenLimit = 100000;
+  if (TokenLimit > 16000000)
+    TokenLimit = 16000000;
+
   llvm::StringMap<MacroDefinition> Macros;
   llvm::StringMap<MetaDefinition> MetaFunctions;
   const TokenizedBuffer *Current = &Tokens;
   std::optional<ExpandedTokens> Last;
   llvm::SmallVector<MacroInsertion, 0> Inherited;
   for (unsigned Pass = 0; Pass != 256; ++Pass) {
+    if (Current->size() > TokenLimit) {
+      Diagnostics.report(DiagnosticID::err_macro_expansion_too_large,
+                         Tokens.getLocation(TokenIndex(0)),
+                         {std::to_string(TokenLimit)});
+      if (Last)
+        return std::move(*Last);
+      return ExpandedTokens{std::move(Tokens), {}};
+    }
     Expander Expander(*Current, Diagnostics, Macros, MetaFunctions, Origins,
-                      Inherited, DataLayout);
+                      Inherited, DataLayout, TokenLimit);
     ExpandedTokens Next = Expander.run();
+    if (Expander.tooLarge()) {
+      if (Last)
+        return std::move(*Last);
+      return Next;
+    }
+    if (Next.Tokens.size() > TokenLimit) {
+      Diagnostics.report(DiagnosticID::err_macro_expansion_too_large,
+                         Tokens.getLocation(TokenIndex(0)),
+                         {std::to_string(TokenLimit)});
+      if (Last)
+        return std::move(*Last);
+      return Next;
+    }
     if (!Expander.didExpand()) {
       if (Last && Last->Tokens.size() == Next.Tokens.size())
         return std::move(*Last);

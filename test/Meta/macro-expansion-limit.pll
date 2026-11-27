@@ -1,0 +1,16 @@
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+
+; A macro that expands to two invocations of itself doubles the token stream
+; every pass. The pass limit alone would let it grow until the process runs
+; out of memory, so expansion also has a token budget.
+
+; CHECK: error: macro expansion exceeds {{[0-9]+}} tokens
+
+macro @dup($n: value) -> code {
+  quote {
+    @dup!($n)
+    @dup!($n)
+  }
+}
+
+@dup!(0)
