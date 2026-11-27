@@ -30,6 +30,8 @@
 #include "clang/Serialization/PCHContainerOperations.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/Hashing.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
@@ -72,6 +74,7 @@ static std::string decodeCStringLiteral(llvm::StringRef Text) {
                            (Text.front() == '\'' && Text.back() == '\'')))
     Text = Text.slice(1, Text.size() - 1);
   std::string Result;
+  Result.reserve(Text.size());
   for (size_t I = 0; I < Text.size(); ++I) {
     char C = Text[I];
     if (C != '\\' || I + 1 >= Text.size()) {
@@ -117,7 +120,189 @@ static std::string decodeCStringLiteral(llvm::StringRef Text) {
   return Result;
 }
 
+/// Directories searched for a header named by importC, in lookup order.
+static void
+collectHeaderDirectories(const CImportOptions &Options,
+                         llvm::SmallVectorImpl<llvm::StringRef> &Directories) {
+  Directories.push_back(Options.SourceDirectory);
+  for (const std::string &Path : Options.IncludePaths)
+    Directories.push_back(Path);
+  for (const std::string &Path : Options.SystemIncludePaths)
+    Directories.push_back(Path);
+  Directories.push_back("/usr/local/include");
+  Directories.push_back("/usr/include/x86_64-linux-gnu");
+  Directories.push_back("/usr/include");
+}
+
+static llvm::SmallString<256>
+resolveHeaderPath(llvm::ArrayRef<llvm::StringRef> Directories,
+                  llvm::StringRef Header) {
+  llvm::SmallString<256> HeaderPath(Header);
+  if (llvm::sys::path::is_absolute(HeaderPath))
+    return HeaderPath;
+  for (llvm::StringRef Directory : Directories) {
+    if (Directory.empty())
+      continue;
+    llvm::SmallString<256> Candidate(Directory);
+    llvm::sys::path::append(Candidate, Header);
+    if (llvm::sys::fs::exists(Candidate))
+      return Candidate;
+  }
+  return HeaderPath;
+}
+
+/// Cache key for a scalar C ABI signature. Only non-aggregate signatures are
+/// cached because classifying an aggregate can add anonymous types to the
+/// module, which must happen once per signature as before.
+static uint64_t scalarSignatureKey(semir::TypeId ReturnType,
+                                   llvm::ArrayRef<semir::TypeId> Params) {
+  uint64_t Key = ReturnType.getRawEncoding();
+  Key = llvm::hash_combine(Key, Params.size());
+  for (semir::TypeId Param : Params)
+    Key = llvm::hash_combine(Key, Param.getRawEncoding());
+  return Key;
+}
+
 namespace {
+
+/// Evaluates the integer expression formed by a macro's token spellings.
+/// Macros are visited in preprocessing order, so an expression can refer to an
+/// integer macro that was imported earlier.
+class MacroExpressionParser {
+public:
+  MacroExpressionParser(llvm::ArrayRef<std::string> Spellings,
+                        const llvm::StringMap<int64_t> &Integers)
+      : Spellings(Spellings), Integers(Integers) {}
+
+  /// Returns the value when the whole expression is well formed and every
+  /// token is consumed.
+  std::optional<int64_t> parse() {
+    std::optional<int64_t> Value = parseBinary(0);
+    if (!Value || Position != Spellings.size())
+      return std::nullopt;
+    return Value;
+  }
+
+private:
+  std::optional<int64_t> parsePrimary() {
+    if (Position >= Spellings.size())
+      return std::nullopt;
+    const std::string &Text = Spellings[Position];
+    if (Text == "(") {
+      ++Position;
+      auto Value = parseBinary(0);
+      if (!Value || Position >= Spellings.size() || Spellings[Position] != ")")
+        return std::nullopt;
+      ++Position;
+      return Value;
+    }
+    if (llvm::StringRef(Text).starts_with("'") &&
+        llvm::StringRef(Text).ends_with("'")) {
+      ++Position;
+      std::string Decoded = decodeCStringLiteral(Text);
+      if (Decoded.empty())
+        return std::nullopt;
+      return static_cast<int64_t>(static_cast<unsigned char>(Decoded.front()));
+    }
+    bool IdentifierStart = (Text[0] >= 'a' && Text[0] <= 'z') ||
+                           (Text[0] >= 'A' && Text[0] <= 'Z') || Text[0] == '_';
+    if (IdentifierStart) {
+      auto It = Integers.find(Text);
+      if (It == Integers.end())
+        return std::nullopt;
+      ++Position;
+      return It->second;
+    }
+    llvm::StringRef Number = Text;
+    while (!Number.empty() && (Number.back() == 'u' || Number.back() == 'U' ||
+                               Number.back() == 'l' || Number.back() == 'L'))
+      Number = Number.drop_back();
+    uint64_t Value = 0;
+    if (Number.empty() || Number.getAsInteger(0, Value))
+      return std::nullopt;
+    ++Position;
+    return static_cast<int64_t>(Value);
+  }
+
+  std::optional<int64_t> parseUnary() {
+    if (Position < Spellings.size()) {
+      const std::string &Text = Spellings[Position];
+      if (Text == "-" || Text == "+" || Text == "~" || Text == "!") {
+        ++Position;
+        auto Value = parseUnary();
+        if (!Value)
+          return std::nullopt;
+        if (Text == "-")
+          return -*Value;
+        if (Text == "+")
+          return *Value;
+        if (Text == "~")
+          return ~*Value;
+        return *Value == 0 ? 1 : 0;
+      }
+    }
+    return parsePrimary();
+  }
+
+  std::optional<int64_t> parseBinary(int MinPrecedence) {
+    auto Lhs = parseUnary();
+    if (!Lhs)
+      return std::nullopt;
+    while (Position < Spellings.size()) {
+      const std::string &Op = Spellings[Position];
+      int Precedence = 0;
+      if (Op == "*" || Op == "/" || Op == "%")
+        Precedence = 5;
+      else if (Op == "+" || Op == "-")
+        Precedence = 4;
+      else if (Op == "<<" || Op == ">>")
+        Precedence = 3;
+      else if (Op == "&")
+        Precedence = 2;
+      else if (Op == "^")
+        Precedence = 1;
+      else if (Op == "|")
+        Precedence = 0;
+      else
+        break;
+      if (Precedence < MinPrecedence)
+        break;
+      ++Position;
+      auto Rhs = parseBinary(Precedence + 1);
+      if (!Rhs)
+        return std::nullopt;
+      if (Op == "*")
+        *Lhs *= *Rhs;
+      else if (Op == "/") {
+        if (*Rhs == 0)
+          return std::nullopt;
+        *Lhs /= *Rhs;
+      } else if (Op == "%") {
+        if (*Rhs == 0)
+          return std::nullopt;
+        *Lhs %= *Rhs;
+      } else if (Op == "+")
+        *Lhs += *Rhs;
+      else if (Op == "-")
+        *Lhs -= *Rhs;
+      else if (Op == "<<")
+        *Lhs <<= *Rhs;
+      else if (Op == ">>")
+        *Lhs >>= *Rhs;
+      else if (Op == "&")
+        *Lhs &= *Rhs;
+      else if (Op == "^")
+        *Lhs ^= *Rhs;
+      else if (Op == "|")
+        *Lhs |= *Rhs;
+    }
+    return Lhs;
+  }
+
+  llvm::ArrayRef<std::string> Spellings;
+  const llvm::StringMap<int64_t> &Integers;
+  size_t Position = 0;
+};
 
 /// Forwards clang diagnostics into the pllvm diagnostic engine. C import is
 /// best-effort: declarations that cannot be represented are reported by the
@@ -198,6 +383,8 @@ struct CImporter::Impl {
   llvm::Triple TargetTriple;
   clang::ASTContext *AST = nullptr;
   ParsedUnit *Parsed = nullptr;
+  /// Data layout of the target used by every parsed unit in this importer.
+  std::optional<llvm::DataLayout> TargetDataLayout;
 
   llvm::StringSet<> SkippedMacros;
   llvm::StringMap<int64_t> CMacroIntegers;
@@ -209,9 +396,21 @@ struct CImporter::Impl {
       EnumTypes;
   llvm::DenseSet<const clang::RecordDecl *> FilledRecords;
 
+  /// Cached results of scalar signature classification. Each entry keeps the
+  /// full key so a hash collision can never return another signature's ABI.
+  struct ScalarSignature {
+    semir::TypeId ReturnType;
+    llvm::SmallVector<semir::TypeId, 4> Params;
+    CAbiInfo ReturnAbi;
+    llvm::SmallVector<CAbiInfo, 4> ParameterAbi;
+  };
+  llvm::DenseMap<uint64_t, llvm::SmallVector<ScalarSignature, 1>>
+      ScalarSignatures;
+
   uint64_t getTypeSize(semir::TypeId Type) const {
     return semir::getTypeSize(Module, Type, PointerWidth);
   }
+  const llvm::DataLayout &dataLayout();
 
   semir::TypeId convertCType(clang::QualType Type);
   semir::TypeId convertLLVMType(llvm::Type *Type);
@@ -299,6 +498,12 @@ struct CImporter::Impl {
                        std::string &Source, std::string &Error);
 };
 
+const llvm::DataLayout &CImporter::Impl::dataLayout() {
+  if (!TargetDataLayout)
+    TargetDataLayout.emplace(AST->getTargetInfo().getDataLayoutString());
+  return *TargetDataLayout;
+}
+
 void CImporter::Impl::makeStorageFields(
     uint64_t Size, uint64_t Align,
     llvm::SmallVectorImpl<semir::TypeId> &Fields) {
@@ -370,11 +575,11 @@ semir::TypeId CImporter::Impl::getRecordType(clang::RecordDecl *Decl) {
 semir::TypeId CImporter::Impl::getEnumType(clang::EnumDecl *Decl) {
   llvm::StringMap<semir::TypeId> &ByNamespace = EnumTypes[Decl];
   auto Existing = ByNamespace.find(CRecordNamespace);
+  if (Existing != ByNamespace.end())
+    return Existing->second;
   clang::QualType Underlying = Decl->getIntegerType();
   semir::TypeId Type = Underlying.isNull() ? Module.Types.addInteger(32)
                                            : convertCType(Underlying);
-  if (Existing != ByNamespace.end())
-    return Existing->second;
   ByNamespace[CRecordNamespace] = Type;
   std::string Name = Decl->getNameAsString();
   if (!Name.empty())
@@ -907,7 +1112,7 @@ bool CImporter::Impl::fillCoercedParts(llvm::Type *Coerced,
     Result.AbiReturn = CoercedType;
   llvm::SmallVectorImpl<CAbiPart> &Parts =
       IsReturn ? Result.ReturnParts : Result.ParamParts;
-  llvm::DataLayout DataLayout(AST->getTargetInfo().getDataLayoutString());
+  const llvm::DataLayout &DataLayout = dataLayout();
   if (auto *Struct = llvm::dyn_cast<llvm::StructType>(Coerced)) {
     unsigned HFAMembers = 0;
     if (TargetTriple.isRISCV() &&
@@ -1086,126 +1291,8 @@ void CImporter::Impl::importCMacro(clang::MacroInfo *Info, llvm::StringRef Name,
     return;
   }
 
-  size_t Position = 0;
-  std::function<std::optional<int64_t>()> ParseExpression;
-  std::function<std::optional<int64_t>()> ParsePrimary;
-  std::function<std::optional<int64_t>()> ParseUnary;
-  ParsePrimary = [&]() -> std::optional<int64_t> {
-    if (Position >= Spellings.size())
-      return std::nullopt;
-    const std::string &Text = Spellings[Position];
-    if (Text == "(") {
-      ++Position;
-      auto Value = ParseExpression();
-      if (!Value || Position >= Spellings.size() || Spellings[Position] != ")")
-        return std::nullopt;
-      ++Position;
-      return Value;
-    }
-    if (llvm::StringRef(Text).starts_with("'") &&
-        llvm::StringRef(Text).ends_with("'")) {
-      ++Position;
-      std::string Decoded = decodeCStringLiteral(Text);
-      if (Decoded.empty())
-        return std::nullopt;
-      return static_cast<int64_t>(static_cast<unsigned char>(Decoded.front()));
-    }
-    bool IdentifierStart = (Text[0] >= 'a' && Text[0] <= 'z') ||
-                           (Text[0] >= 'A' && Text[0] <= 'Z') || Text[0] == '_';
-    if (IdentifierStart) {
-      auto It = CMacroIntegers.find(Text);
-      if (It == CMacroIntegers.end())
-        return std::nullopt;
-      ++Position;
-      return It->second;
-    }
-    std::string Number = Text;
-    while (!Number.empty() && (Number.back() == 'u' || Number.back() == 'U' ||
-                               Number.back() == 'l' || Number.back() == 'L'))
-      Number.pop_back();
-    uint64_t Value = 0;
-    if (Number.empty() || llvm::StringRef(Number).getAsInteger(0, Value))
-      return std::nullopt;
-    ++Position;
-    return static_cast<int64_t>(Value);
-  };
-  ParseUnary = [&]() -> std::optional<int64_t> {
-    if (Position < Spellings.size()) {
-      const std::string &Text = Spellings[Position];
-      if (Text == "-" || Text == "+" || Text == "~" || Text == "!") {
-        ++Position;
-        auto Value = ParseUnary();
-        if (!Value)
-          return std::nullopt;
-        if (Text == "-")
-          return -*Value;
-        if (Text == "+")
-          return *Value;
-        if (Text == "~")
-          return ~*Value;
-        return *Value == 0 ? 1 : 0;
-      }
-    }
-    return ParsePrimary();
-  };
-  std::function<std::optional<int64_t>(int)> Binary;
-  Binary = [&](int MinPrecedence) -> std::optional<int64_t> {
-    auto Lhs = ParseUnary();
-    if (!Lhs)
-      return std::nullopt;
-    while (Position < Spellings.size()) {
-      const std::string &Op = Spellings[Position];
-      int Precedence = 0;
-      if (Op == "*" || Op == "/" || Op == "%")
-        Precedence = 5;
-      else if (Op == "+" || Op == "-")
-        Precedence = 4;
-      else if (Op == "<<" || Op == ">>")
-        Precedence = 3;
-      else if (Op == "&")
-        Precedence = 2;
-      else if (Op == "^")
-        Precedence = 1;
-      else if (Op == "|")
-        Precedence = 0;
-      else
-        break;
-      if (Precedence < MinPrecedence)
-        break;
-      ++Position;
-      auto Rhs = Binary(Precedence + 1);
-      if (!Rhs)
-        return std::nullopt;
-      if (Op == "*")
-        *Lhs *= *Rhs;
-      else if (Op == "/") {
-        if (*Rhs == 0)
-          return std::nullopt;
-        *Lhs /= *Rhs;
-      } else if (Op == "%") {
-        if (*Rhs == 0)
-          return std::nullopt;
-        *Lhs %= *Rhs;
-      } else if (Op == "+")
-        *Lhs += *Rhs;
-      else if (Op == "-")
-        *Lhs -= *Rhs;
-      else if (Op == "<<")
-        *Lhs <<= *Rhs;
-      else if (Op == ">>")
-        *Lhs >>= *Rhs;
-      else if (Op == "&")
-        *Lhs &= *Rhs;
-      else if (Op == "^")
-        *Lhs ^= *Rhs;
-      else if (Op == "|")
-        *Lhs |= *Rhs;
-    }
-    return Lhs;
-  };
-  ParseExpression = [&]() -> std::optional<int64_t> { return Binary(0); };
-  auto Value = ParseExpression();
-  if (!Value || Position != Spellings.size()) {
+  auto Value = MacroExpressionParser(Spellings, CMacroIntegers).parse();
+  if (!Value) {
     SkippedMacros.insert(Qualified);
     if (!Name.starts_with("__"))
       Diagnostics.report(DiagnosticID::warn_c_macro_skipped, SourceLocation(),
@@ -1361,10 +1448,18 @@ CImporter::Impl::collectDependencies(ParsedUnit &Parsed) {
   clang::SourceManager &SourceManager = Parsed.Unit->getSourceManager();
   for (auto It = SourceManager.fileinfo_begin();
        It != SourceManager.fileinfo_end(); ++It) {
-    std::string Path = It->first.getName().str();
-    if (auto Buffer = llvm::MemoryBuffer::getFile(Path))
-      Dependencies.push_back(
-          {Path, hashHeaderContents((*Buffer)->getBuffer())});
+    llvm::StringRef Path = It->first.getName();
+    // Prefer the buffer clang already loaded; reading every transitive include
+    // again after parsing is otherwise a second pass over the header set.
+    std::optional<llvm::StringRef> Contents =
+        It->second->getBufferDataIfLoaded();
+    if (!Contents) {
+      auto Buffer = llvm::MemoryBuffer::getFile(Path);
+      if (!Buffer)
+        continue;
+      Contents = (*Buffer)->getBuffer();
+    }
+    Dependencies.push_back({Path.str(), hashHeaderContents(*Contents)});
   }
   llvm::sort(Dependencies,
              [](const auto &A, const auto &B) { return A.first < B.first; });
@@ -1448,34 +1543,18 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
                                      llvm::StringRef NameSpace) {
   if (Headers.empty())
     return;
-  auto ResolveHeader = [&](llvm::StringRef Header) {
-    llvm::SmallString<256> HeaderPath(Header);
-    if (llvm::sys::path::is_absolute(HeaderPath))
-      return llvm::SmallString<256>(HeaderPath);
-    llvm::SmallVector<llvm::StringRef, 16> Directories;
-    Directories.push_back(Options.SourceDirectory);
-    for (const std::string &Path : Options.IncludePaths)
-      Directories.push_back(Path);
-    for (const std::string &Path : Options.SystemIncludePaths)
-      Directories.push_back(Path);
-    Directories.push_back("/usr/local/include");
-    Directories.push_back("/usr/include/x86_64-linux-gnu");
-    Directories.push_back("/usr/include");
-    for (llvm::StringRef Directory : Directories) {
-      if (Directory.empty())
-        continue;
-      llvm::SmallString<256> Candidate(Directory);
-      llvm::sys::path::append(Candidate, Header);
-      if (llvm::sys::fs::exists(Candidate))
-        return llvm::SmallString<256>(Candidate);
-    }
-    return llvm::SmallString<256>(Header);
-  };
+  llvm::SmallVector<llvm::StringRef, 16> Directories;
+  collectHeaderDirectories(Options, Directories);
   llvm::SmallVector<llvm::SmallString<256>, 0> Resolved;
+  Resolved.reserve(Headers.size());
   for (const std::string &Header : Headers)
-    Resolved.push_back(ResolveHeader(Header));
+    Resolved.push_back(resolveHeaderPath(Directories, Header));
   llvm::SmallString<256> HeaderPath = Resolved.front();
   std::string HeaderText = Headers.front();
+  size_t HeaderTextSize = HeaderText.size() + 2 * (Headers.size() - 1);
+  for (const std::string &Header : Headers.drop_front())
+    HeaderTextSize += Header.size();
+  HeaderText.reserve(HeaderTextSize);
   for (size_t I = 1; I != Headers.size(); ++I)
     HeaderText += ", " + Headers[I];
 
@@ -1527,6 +1606,10 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
   std::string UmbrellaSource;
   llvm::SmallString<256> ParsePath = HeaderPath;
   if (Resolved.size() > 1) {
+    size_t UmbrellaSize = 0;
+    for (const llvm::SmallString<256> &Path : Resolved)
+      UmbrellaSize += Path.size() + 12;
+    UmbrellaSource.reserve(UmbrellaSize);
     for (const llvm::SmallString<256> &Path : Resolved) {
       UmbrellaSource += "#include \"";
       llvm::SmallString<256> Slashed(Path);
@@ -2331,6 +2414,24 @@ void CImporter::Impl::addTargetExtensionAttributes(semir::Function &Function) {
 bool CImporter::Impl::classifyCAbiSignature(
     semir::TypeId ReturnType, llvm::ArrayRef<semir::TypeId> Params,
     CAbiInfo &ReturnAbi, llvm::SmallVectorImpl<CAbiInfo> &ParameterAbi) {
+  bool Cacheable = !isCAbiAggregate(ReturnType);
+  for (semir::TypeId Param : Params)
+    Cacheable &= !isCAbiAggregate(Param);
+  uint64_t CacheKey = 0;
+  if (Cacheable) {
+    CacheKey = scalarSignatureKey(ReturnType, Params);
+    auto Cached = ScalarSignatures.find(CacheKey);
+    if (Cached != ScalarSignatures.end())
+      for (const ScalarSignature &Entry : Cached->second)
+        if (Entry.ReturnType == ReturnType &&
+            llvm::equal(Entry.Params, Params)) {
+          ReturnAbi = Entry.ReturnAbi;
+          ParameterAbi.assign(Entry.ParameterAbi.begin(),
+                              Entry.ParameterAbi.end());
+          return true;
+        }
+  }
+  size_t TypesBefore = Module.Types.size();
   llvm::SmallVector<semir::TypeId, 0> LogicalParams(Params.begin(),
                                                     Params.end());
   std::string Source;
@@ -2360,6 +2461,7 @@ bool CImporter::Impl::classifyCAbiSignature(
   if (Supported)
     Supported = classifyFunctionAbi(Function, ReturnType, LogicalParams,
                                     ReturnAbi, ParameterAbi);
+  bool CleanDiagnostics = !Unit->Diagnostics->hasErrorOccurred();
   Parsed = nullptr;
   AST = nullptr;
   if (!Supported) {
@@ -2367,6 +2469,17 @@ bool CImporter::Impl::classifyCAbiSignature(
                  "the target ABI has no representable lowering; leaving the "
                  "source signature unchanged");
     return false;
+  }
+  // Reusing the result is only safe when classification did not intern new
+  // types; otherwise the anonymous aggregate types must be appended to the
+  // module once per signature, as they were before.
+  if (Cacheable && CleanDiagnostics && Module.Types.size() == TypesBefore) {
+    ScalarSignature Entry;
+    Entry.ReturnType = ReturnType;
+    Entry.Params.assign(Params.begin(), Params.end());
+    Entry.ReturnAbi = ReturnAbi;
+    Entry.ParameterAbi.assign(ParameterAbi.begin(), ParameterAbi.end());
+    ScalarSignatures[CacheKey].push_back(std::move(Entry));
   }
   return true;
 }
@@ -2432,35 +2545,19 @@ uint64_t CImporter::headerSetFingerprint(const CImportOptions &Options,
                                          llvm::ArrayRef<std::string> Headers) {
   if (Headers.empty())
     return 0;
-  auto ResolveHeader = [&](llvm::StringRef Header) {
-    llvm::SmallString<256> HeaderPath(Header);
-    if (llvm::sys::path::is_absolute(HeaderPath))
-      return HeaderPath;
-    llvm::SmallVector<llvm::StringRef, 16> Directories;
-    Directories.push_back(Options.SourceDirectory);
-    for (const std::string &Path : Options.IncludePaths)
-      Directories.push_back(Path);
-    for (const std::string &Path : Options.SystemIncludePaths)
-      Directories.push_back(Path);
-    Directories.push_back("/usr/local/include");
-    Directories.push_back("/usr/include/x86_64-linux-gnu");
-    Directories.push_back("/usr/include");
-    for (llvm::StringRef Directory : Directories) {
-      if (Directory.empty())
-        continue;
-      llvm::SmallString<256> Candidate(Directory);
-      llvm::sys::path::append(Candidate, Header);
-      if (llvm::sys::fs::exists(Candidate))
-        return Candidate;
-    }
-    return HeaderPath;
-  };
+  llvm::SmallVector<llvm::StringRef, 16> Directories;
+  collectHeaderDirectories(Options, Directories);
   llvm::SmallVector<llvm::SmallString<256>, 0> Resolved;
+  Resolved.reserve(Headers.size());
   for (const std::string &Header : Headers)
-    Resolved.push_back(ResolveHeader(Header));
+    Resolved.push_back(resolveHeaderPath(Directories, Header));
 
   llvm::SmallString<256> UmbrellaPath;
   std::string UmbrellaSource;
+  size_t UmbrellaSize = 0;
+  for (const llvm::SmallString<256> &Path : Resolved)
+    UmbrellaSize += Path.size() + 12;
+  UmbrellaSource.reserve(UmbrellaSize);
   for (const llvm::SmallString<256> &Path : Resolved) {
     UmbrellaSource += "#include \"";
     llvm::SmallString<256> Slashed(Path);
