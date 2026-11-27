@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Parse/Macros.h"
 
+#include "TokenLineResolver.h"
+
 #include "pllvm/Meta/Engine.h"
 #include "pllvm/Parse/Parser.h"
 #include "pllvm/Parse/SyntaxBuilder.h"
@@ -248,6 +250,27 @@ private:
 
 } // namespace
 
+/// Returns the spelling recorded for one argument token. Synthetic spellings
+/// are dense and in token order, so the common lookup is a direct index.
+static llvm::StringRef argumentSpelling(const Argument &Argument,
+                                        size_t Index) {
+  if (Index < Argument.Synthetic.size() &&
+      Argument.Synthetic[Index].first == Index)
+    return Argument.Synthetic[Index].second;
+  for (const auto &Entry : Argument.Synthetic)
+    if (Entry.first == Index)
+      return Entry.second;
+  return {};
+}
+
+/// Counts the tokens a code fragment contributes without materializing it.
+static uint32_t fragmentTokenCount(const CodeFragment &Fragment) {
+  uint32_t Count = 0;
+  for (const CodeFragment::Piece &Piece : Fragment.Pieces)
+    Count += Piece.Splice ? fragmentTokenCount(*Piece.Splice) : 1;
+  return Count;
+}
+
 uint32_t Expander::findMatching(uint32_t Open, TokenKind OpenKind,
                                 TokenKind CloseKind) const {
   unsigned Depth = 0;
@@ -424,7 +447,7 @@ void Expander::buildQuoteTemplates(
     for (uint32_t J = Open + 1; J < Close; ++J) {
       TokenIndex Token(J);
       TokenKind Kind = Buffer.getToken(Token).Kind;
-      std::string Spelling = Buffer.getSpelling(Token).str();
+      llvm::StringRef Spelling = Buffer.getSpelling(Token);
       uint32_t Line = Buffer.getLine(Token);
       const bool ModuleBodyContext = InsideFunctionBody;
       if (Kind == TokenKind::Identifier && Spelling == "define" &&
@@ -459,7 +482,7 @@ void Expander::buildQuoteTemplates(
         continue;
       }
 
-      llvm::StringRef Name = llvm::StringRef(Spelling).drop_front();
+      llvm::StringRef Name = Spelling.drop_front();
       const meta::Parameter *Parameter = nullptr;
       uint32_t ParameterIndex = 0;
       for (uint32_t P = 0; P != Parameters.size(); ++P) {
@@ -935,7 +958,7 @@ bool Expander::parseInvocation(
     uint32_t Begin = ArgumentStart;
     bool ExplicitKind = false;
     if (Begin + 1 < ArgumentEnd && at(Begin, TokenKind::Identifier)) {
-      std::string Kind = spelling(Begin);
+      llvm::StringRef Kind = Tokens.getSpelling(TokenIndex(Begin));
       if (Kind == "type") {
         Argument.Kind = meta::Parameter::Kind::Type;
         ExplicitKind = true;
@@ -1017,15 +1040,15 @@ Expander::argumentFragment(const Argument &Argument) const {
   for (size_t I = 0; I != Argument.Tokens.size(); ++I) {
     CodeFragment::Piece Piece;
     Piece.Tok = Argument.Tokens[I];
-    for (const auto &Entry : Argument.Synthetic)
-      if (Entry.first == I)
-        Piece.Spelling = Entry.second;
-    if (Piece.Spelling.empty())
-      Piece.Spelling = llvm::StringRef(Tokens.getSourceManager()
-                                           .getBuffer(Tokens.getFileID())
-                                           .substr(Argument.Tokens[I].Offset,
-                                                   Argument.Tokens[I].Length))
-                           .str();
+    llvm::StringRef Spelling = argumentSpelling(Argument, I);
+    if (!Spelling.empty())
+      Piece.Spelling = Spelling.str();
+    else
+      Piece.Spelling =
+          Tokens.getSourceManager()
+              .getBuffer(Tokens.getFileID())
+              .substr(Argument.Tokens[I].Offset, Argument.Tokens[I].Length)
+              .str();
     Piece.Line = I < Argument.Lines.size() ? Argument.Lines[I] : 0;
     Fragment->Pieces.push_back(std::move(Piece));
   }
@@ -1069,15 +1092,10 @@ Value Expander::argumentValue(const Argument &Argument,
   for (size_t I = 0; I != Argument.Tokens.size(); ++I) {
     if (!Text.empty())
       Text += " ";
-    for (const auto &Entry : Argument.Synthetic)
-      if (Entry.first == I)
-        Text += Entry.second;
+    Text += argumentSpelling(Argument, I);
   }
   auto SpellingAt = [&](size_t Index) -> llvm::StringRef {
-    for (const auto &Entry : Argument.Synthetic)
-      if (Entry.first == Index)
-        return Entry.second;
-    return llvm::StringRef();
+    return argumentSpelling(Argument, Index);
   };
   if (Parameter.ParamKind == meta::Parameter::Kind::Integer) {
     bool Negative = false;
@@ -1373,10 +1391,7 @@ void Expander::appendSplice(const Argument &Argument,
       Argument.Lines.empty() ? 0 : Argument.Lines.front();
   llvm::StringMap<std::string> Renames;
   auto SpellingOf = [&](size_t Index) -> llvm::StringRef {
-    for (const auto &Entry : Argument.Synthetic)
-      if (Entry.first == Index)
-        return Entry.second;
-    return llvm::StringRef();
+    return argumentSpelling(Argument, Index);
   };
   llvm::StringSet<> DefinedLocals;
   llvm::StringSet<> DefinedLabels;
@@ -1660,8 +1675,7 @@ SyntaxBuilder::ParsedCodeArgument Expander::buildParsedCodeArgument(
   for (const CodeFragment::Piece &Piece : Argument.Pieces) {
     uint32_t Count = 1;
     if (Piece.Splice)
-      Count =
-          static_cast<uint32_t>(fragmentArgument(*Piece.Splice).Tokens.size());
+      Count = fragmentTokenCount(*Piece.Splice);
     SyntaxBuilder::TemplateSlot Slot;
     Slot.Code = Piece.SpliceIsCode && Piece.Splice;
     Slot.FunctionBodyContext = codePieceContext(Piece, InFunction);
@@ -1935,8 +1949,7 @@ void Expander::appendExpansion(
   for (const CodeFragment::Piece &Piece : Fragment.Pieces) {
     uint32_t Count = 1;
     if (Piece.Splice)
-      Count =
-          static_cast<uint32_t>(fragmentArgument(*Piece.Splice).Tokens.size());
+      Count = fragmentTokenCount(*Piece.Splice);
     SyntaxBuilder::TemplateSlot Slot;
     Slot.Code = Piece.SpliceIsCode && Piece.Splice;
     Slot.FunctionBodyContext = codePieceContext(Piece, InFunction);
@@ -2257,6 +2270,7 @@ ExpandedTokens Expander::run() {
   Output.reserve(Tokens.size());
   llvm::DenseMap<uint32_t, std::string> Synthetic;
   llvm::DenseMap<uint32_t, uint32_t> Lines;
+  Lines.reserve(static_cast<unsigned>(Tokens.size()));
   llvm::DenseMap<uint32_t, SourceLocation> Locations;
   llvm::SmallVector<MacroInsertion, 0> Insertions;
   llvm::SmallVector<uint32_t, 0> OldToNew(Tokens.size(),
@@ -2264,6 +2278,7 @@ ExpandedTokens Expander::run() {
   llvm::SmallVector<uint32_t, 0> OldToNewEnd(Tokens.size(),
                                              TokenIndex::InvalidIndex);
   llvm::SmallVector<std::pair<uint32_t, uint32_t>, 0> EmptyExpansions;
+  TokenLineResolver LineSource(Tokens);
   unsigned ExpansionLineBase = 0;
   for (uint32_t I = 0; I < Tokens.size(); ++I) {
     if (Removed[I] || at(I, TokenKind::Eof))
@@ -2372,7 +2387,7 @@ ExpandedTokens Expander::run() {
     // earlier expansion pass.
     if (Tokens.hasSyntheticSpelling(TokenIndex(I)))
       Synthetic[Position] = spelling(I);
-    Lines[Position] = Tokens.getLine(TokenIndex(I));
+    Lines[Position] = LineSource.lineOf(TokenIndex(I));
     if (Tokens.hasSyntheticLocation(TokenIndex(I)))
       Locations[Position] = Tokens.getLocation(TokenIndex(I));
   }
