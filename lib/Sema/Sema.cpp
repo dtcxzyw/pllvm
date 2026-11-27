@@ -3642,27 +3642,27 @@ void Sema::Impl::resolveDeferredFunctions() {
     for (semir::Function &Function : Module.Functions)
       for (semir::BlockId Block : Function.Blocks)
         for (semir::InstId Instance : Module.Blocks.get(Block).Insts) {
-          llvm::SmallVector<semir::ValueId, 4> Operands(
-              Module.Insts.getOperands(Instance));
-          bool Changed = false;
-          for (semir::ValueId &Operand : Operands) {
+          auto ReferencesPlaceholder = [&](semir::ValueId Operand) {
             if (!Operand.isValid())
-              continue;
+              return false;
             const semir::Value &Value = Module.Values.get(Operand);
             if (Value.Kind != semir::ValueKind::Constant)
-              continue;
+              return false;
             const semir::Constant &Constant =
                 Module.Constants.get(semir::ConstantId(Value.Data));
-            if (Constant.Kind == semir::ConstantKind::Function &&
-                Constant.Data0 == Placeholder.getRawEncoding()) {
+            return Constant.Kind == semir::ConstantKind::Function &&
+                   Constant.Data0 == Placeholder.getRawEncoding();
+          };
+          if (llvm::none_of(Module.Insts.getOperands(Instance),
+                            ReferencesPlaceholder))
+            continue;
+          llvm::SmallVector<semir::ValueId, 4> Operands(
+              Module.Insts.getOperands(Instance));
+          for (semir::ValueId &Operand : Operands)
+            if (ReferencesPlaceholder(Operand))
               Operand =
                   Module.Values.add(semir::ValueKind::Constant, TargetType,
                                     Replacement.getRawEncoding());
-              Changed = true;
-            }
-          }
-          if (!Changed)
-            continue;
           Module.Insts.setOperands(Instance, Operands);
           semir::Inst &Inst = Module.Insts.get(Instance);
           if (Inst.Kind == semir::Opcode::Call ||
