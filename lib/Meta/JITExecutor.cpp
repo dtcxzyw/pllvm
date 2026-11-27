@@ -2001,7 +2001,7 @@ llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
       return Compiled.takeError();
     auto Module = Builder.takeModule();
     if (llvm::Error Error = Cache.Jit->addModule(std::move(Module)))
-      return std::move(Error);
+      return Error;
     Cache.Functions.try_emplace(Key,
                                 CompiledDefinition{SymbolName, ParameterCount});
   }
