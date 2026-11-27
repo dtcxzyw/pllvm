@@ -114,7 +114,8 @@ static codegen::TargetSettings makeTargetSettings(const Options &Opts) {
 
 static bool wantsOptimizationRemarks(const Options &Opts) {
   return Opts.SaveOptimizationRecord || !Opts.RpassRemarks.empty() ||
-         !Opts.RpassMissedRemarks.empty() || !Opts.RpassAnalysisRemarks.empty();
+         !Opts.RpassMissedRemarks.empty() ||
+         !Opts.RpassAnalysisRemarks.empty() || !Opts.RemarkGroups.empty();
 }
 
 static llvm::Expected<llvm::remarks::Format>
@@ -169,6 +170,8 @@ static codegen::EmissionSettings makeEmissionSettings(const Options &Opts) {
                                      Opts.RpassMissedRemarks.end());
   Settings.RpassAnalysisRemarks.assign(Opts.RpassAnalysisRemarks.begin(),
                                        Opts.RpassAnalysisRemarks.end());
+  Settings.RemarkGroups.assign(Opts.RemarkGroups.begin(),
+                               Opts.RemarkGroups.end());
   Settings.SaveOptimizationRecord = Opts.SaveOptimizationRecord;
   Settings.DiagnosticsShowHotness = Opts.DiagnosticsShowHotness;
   Settings.OptimizationRecordFormatSet = Opts.OptimizationRecordFormatSet;
@@ -253,6 +256,7 @@ static codegen::LinkSettings makeLinkSettings(const Options &Opts) {
     Settings.RpassRemarks = Opts.RpassRemarks;
     Settings.RpassMissedRemarks = Opts.RpassMissedRemarks;
     Settings.RpassAnalysisRemarks = Opts.RpassAnalysisRemarks;
+    Settings.RemarkGroups = Opts.RemarkGroups;
     Settings.SaveOptimizationRecord = Opts.SaveOptimizationRecord;
     Settings.DiagnosticsShowHotness = Opts.DiagnosticsShowHotness;
     Settings.OptimizationRecordFormatSet = Opts.OptimizationRecordFormatSet;
@@ -1669,6 +1673,16 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
   std::string Output = defaultOutputPath(Input, Opts);
   bool Link = !Opts.Check && !Opts.EmitLLVM && !Opts.EmitLLVMText &&
               !Opts.EmitAsm && !Opts.EmitObj && !Opts.Compile;
+  if ((Opts.EmitLLVM || Opts.EmitLLVMText) && wantsOptimizationRemarks(Opts)) {
+    auto FormatOrErr = parseRemarkFormat(Opts);
+    if (!FormatOrErr) {
+      llvm::errs() << "pllvm: " << llvm::toString(FormatOrErr.takeError())
+                   << '\n';
+      return 1;
+    }
+    llvm::errs() << "pllvm: warning: optimization remarks and records require "
+                    "object or assembly output; ignoring them for IR output\n";
+  }
   ModuleCompiler Compiler(Opts, SourceManager, Diagnostics,
                           std::move(DataLayout), Output, Link);
   std::string ModulePath = Opts.ModulePath;

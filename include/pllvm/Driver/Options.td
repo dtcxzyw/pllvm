@@ -198,6 +198,9 @@ def pgo_cs
       HelpText<
           "Enable context-sensitive PGO (alias for --pgo-context-sensitive)">;
 
+def R : Joined<["-"], "R">,
+        MetaVarName<"<remark>">,
+        HelpText<"Enable the specified remark">;
 def Rpass : Joined<["-"], "Rpass=">,
             MetaVarName<"<value>">,
             HelpText<"Report transformations performed by optimization passes "
@@ -233,5 +236,12 @@ def foptimization_record_passes : Joined<["-"], "foptimization-record-passes=">,
 def fdiagnostics_show_hotness : Flag<["-"], "fdiagnostics-show-hotness">,
                                 HelpText<"Enable profile hotness information "
                                          "in diagnostic messages">;
+def fno_diagnostics_show_hotness : Flag<["-"], "fno-diagnostics-show-hotness">,
+                                  HelpText<"Disable profile hotness "
+                                           "information in diagnostic "
+                                           "messages">;
+def fno_save_optimization_record : Flag<["-"], "fno-save-optimization-record">,
+                                   HelpText<"Do not generate an optimization "
+                                            "record file">;
 
 def v : Flag<["-"], "v">, HelpText<"Print the commands being run">;

@@ -8,6 +8,7 @@
 #include "llvm/Option/OptTable.h"
 #include "llvm/Option/Option.h"
 #include "llvm/Support/Error.h"
+#include "llvm/Support/Regex.h"
 #include "llvm/Support/raw_ostream.h"
 
 namespace pllvm {
@@ -265,6 +266,9 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
     case OPT_O:
       Options.OptLevel = llvm::StringRef(Arg->getValue()).str();
       break;
+    case OPT_R:
+      Options.RemarkGroups.push_back(Arg->getValue());
+      break;
     case OPT_Rpass:
       Options.RpassRemarks.push_back(Arg->getValue());
       break;
@@ -275,7 +279,6 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
       Options.RpassAnalysisRemarks.push_back(Arg->getValue());
       break;
     case OPT_fsave_optimization_record_EQ:
-      Options.SaveOptimizationRecord = true;
       Options.OptimizationRecordFormatSet = true;
       Options.OptimizationRecordFormat = Arg->getValue();
       break;
@@ -291,16 +294,32 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
     }
   }
 
-  // -foptimization-record-file=<file> implies saving a record, but an empty
-  // file name does not, matching clang. -foptimization-record-passes also
-  // implies saving, including when its regex is empty.
-  Options.SaveOptimizationRecord |=
-      hasArg(Parsed, OPT_fsave_optimization_record) ||
-      hasArg(Parsed, OPT_foptimization_record_passes) ||
-      (!Options.OptimizationRecordFile.empty() &&
-       hasArg(Parsed, OPT_foptimization_record_file));
-  Options.DiagnosticsShowHotness =
-      hasArg(Parsed, OPT_fdiagnostics_show_hotness);
+  // The save and hotness flags have negated forms, so process them in command
+  // line order instead of combining independent hasArg queries.
+  for (const llvm::opt::Arg *Arg : Parsed) {
+    switch (Arg->getOption().getID()) {
+    case OPT_fsave_optimization_record:
+    case OPT_fsave_optimization_record_EQ:
+    case OPT_foptimization_record_passes:
+      Options.SaveOptimizationRecord = true;
+      break;
+    case OPT_fno_save_optimization_record:
+      Options.SaveOptimizationRecord = false;
+      break;
+    case OPT_foptimization_record_file:
+      Options.SaveOptimizationRecord =
+          !llvm::StringRef(Arg->getValue()).empty();
+      break;
+    case OPT_fdiagnostics_show_hotness:
+      Options.DiagnosticsShowHotness = true;
+      break;
+    case OPT_fno_diagnostics_show_hotness:
+      Options.DiagnosticsShowHotness = false;
+      break;
+    default:
+      break;
+    }
+  }
 
   // The compile subcommand only disables linking; it does not select an
   // output mode on its own, so it may be combined with -S or --emit-llvm.
@@ -400,6 +419,29 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
                                      "duplicate --cfg '%s'",
                                      Name.str().c_str());
   }
+  auto ValidatePattern = [](llvm::StringRef Pattern,
+                            llvm::StringRef Option) -> llvm::Error {
+    llvm::Regex Regex(Pattern);
+    std::string Error;
+    if (!Regex.isValid(Error))
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "invalid regular expression for %s: %s",
+                                     Option.str().c_str(), Error.c_str());
+    return llvm::Error::success();
+  };
+  for (const std::string &Pattern : Options.RpassRemarks)
+    if (llvm::Error Error = ValidatePattern(Pattern, "-Rpass="))
+      return std::move(Error);
+  for (const std::string &Pattern : Options.RpassMissedRemarks)
+    if (llvm::Error Error = ValidatePattern(Pattern, "-Rpass-missed="))
+      return std::move(Error);
+  for (const std::string &Pattern : Options.RpassAnalysisRemarks)
+    if (llvm::Error Error = ValidatePattern(Pattern, "-Rpass-analysis="))
+      return std::move(Error);
+  if (!Options.OptimizationRecordPasses.empty())
+    if (llvm::Error Error = ValidatePattern(Options.OptimizationRecordPasses,
+                                            "-foptimization-record-passes="))
+      return std::move(Error);
   return Options;
 }
 

@@ -70,6 +70,7 @@ struct Options {
   llvm::SmallVector<std::string, 0> RpassRemarks;
   llvm::SmallVector<std::string, 0> RpassMissedRemarks;
   llvm::SmallVector<std::string, 0> RpassAnalysisRemarks;
+  llvm::SmallVector<std::string, 0> RemarkGroups;
   std::string Iface;
   std::string Pgo;
   std::string CStandard;

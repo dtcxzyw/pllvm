@@ -386,17 +386,21 @@ static llvm::Error writeModuleWithClang(llvm::Module &Module,
     Arguments.push_back("-Rpass-missed=" + Remark);
   for (const std::string &Remark : Settings.RpassAnalysisRemarks)
     Arguments.push_back("-Rpass-analysis=" + Remark);
-  if (Settings.OptimizationRecordFormatSet)
-    Arguments.push_back("-fsave-optimization-record=" +
-                        Settings.OptimizationRecordFormat);
-  else if (Settings.SaveOptimizationRecord)
-    Arguments.push_back("-fsave-optimization-record");
-  if (!Settings.OptimizationRecordFile.empty())
-    Arguments.push_back("-foptimization-record-file=" +
-                        Settings.OptimizationRecordFile);
-  if (!Settings.OptimizationRecordPasses.empty())
-    Arguments.push_back("-foptimization-record-passes=" +
-                        Settings.OptimizationRecordPasses);
+  for (const std::string &Remark : Settings.RemarkGroups)
+    Arguments.push_back("-R" + Remark);
+  if (Settings.SaveOptimizationRecord) {
+    if (Settings.OptimizationRecordFormatSet)
+      Arguments.push_back("-fsave-optimization-record=" +
+                          Settings.OptimizationRecordFormat);
+    else
+      Arguments.push_back("-fsave-optimization-record");
+    if (!Settings.OptimizationRecordFile.empty())
+      Arguments.push_back("-foptimization-record-file=" +
+                          Settings.OptimizationRecordFile);
+    if (!Settings.OptimizationRecordPasses.empty())
+      Arguments.push_back("-foptimization-record-passes=" +
+                          Settings.OptimizationRecordPasses);
+  }
   if (Settings.DiagnosticsShowHotness)
     Arguments.push_back("-fdiagnostics-show-hotness");
 
@@ -573,17 +577,21 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
     Arguments.push_back("-Rpass-missed=" + Remark);
   for (const std::string &Remark : Settings.RpassAnalysisRemarks)
     Arguments.push_back("-Rpass-analysis=" + Remark);
-  if (Settings.OptimizationRecordFormatSet)
-    Arguments.push_back("-fsave-optimization-record=" +
-                        Settings.OptimizationRecordFormat);
-  else if (Settings.SaveOptimizationRecord)
-    Arguments.push_back("-fsave-optimization-record");
-  if (!Settings.OptimizationRecordFile.empty())
-    Arguments.push_back("-foptimization-record-file=" +
-                        Settings.OptimizationRecordFile);
-  if (!Settings.OptimizationRecordPasses.empty())
-    Arguments.push_back("-foptimization-record-passes=" +
-                        Settings.OptimizationRecordPasses);
+  for (const std::string &Remark : Settings.RemarkGroups)
+    Arguments.push_back("-R" + Remark);
+  if (Settings.SaveOptimizationRecord) {
+    if (Settings.OptimizationRecordFormatSet)
+      Arguments.push_back("-fsave-optimization-record=" +
+                          Settings.OptimizationRecordFormat);
+    else
+      Arguments.push_back("-fsave-optimization-record");
+    if (!Settings.OptimizationRecordFile.empty())
+      Arguments.push_back("-foptimization-record-file=" +
+                          Settings.OptimizationRecordFile);
+    if (!Settings.OptimizationRecordPasses.empty())
+      Arguments.push_back("-foptimization-record-passes=" +
+                          Settings.OptimizationRecordPasses);
+  }
   if (Settings.DiagnosticsShowHotness)
     Arguments.push_back("-fdiagnostics-show-hotness");
   if (Settings.Strip == "all") {

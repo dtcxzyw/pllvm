@@ -139,6 +139,34 @@ TEST(Options, OptimizationRemarks) {
   EXPECT_TRUE(Parsed->DiagnosticsShowHotness);
 }
 
+TEST(Options, RemarkGroupsAndNegatedFlags) {
+  const char *GroupArgs[] = {"-Rpass", "-Rinline", "in.pll"};
+  auto Groups = parse(GroupArgs);
+  ASSERT_TRUE(static_cast<bool>(Groups)) << llvm::toString(Groups.takeError());
+  ASSERT_EQ(Groups->RemarkGroups.size(), 2u);
+  EXPECT_EQ(Groups->RemarkGroups[0], "pass");
+  EXPECT_EQ(Groups->RemarkGroups[1], "inline");
+
+  const char *NoSaveArgs[] = {"-foptimization-record-file=remarks.yaml",
+                              "-fno-save-optimization-record", "in.pll"};
+  auto NoSave = parse(NoSaveArgs);
+  ASSERT_TRUE(static_cast<bool>(NoSave)) << llvm::toString(NoSave.takeError());
+  EXPECT_FALSE(NoSave->SaveOptimizationRecord);
+
+  const char *SaveArgs[] = {"-fno-save-optimization-record",
+                            "-foptimization-record-passes=loop", "in.pll"};
+  auto Save = parse(SaveArgs);
+  ASSERT_TRUE(static_cast<bool>(Save)) << llvm::toString(Save.takeError());
+  EXPECT_TRUE(Save->SaveOptimizationRecord);
+
+  const char *NoHotnessArgs[] = {"-fdiagnostics-show-hotness",
+                                 "-fno-diagnostics-show-hotness", "in.pll"};
+  auto NoHotness = parse(NoHotnessArgs);
+  ASSERT_TRUE(static_cast<bool>(NoHotness))
+      << llvm::toString(NoHotness.takeError());
+  EXPECT_FALSE(NoHotness->DiagnosticsShowHotness);
+}
+
 TEST(Options, OptimizationRecordFileImpliesSave) {
   const char *Args[] = {"-foptimization-record-file=remarks.yaml", "in.pll"};
   auto Parsed = parse(Args);

@@ -52,7 +52,7 @@ Linking is delegated to clang.
 | `--cache-dir <dir>` | Cache interfaces and objects. |
 | `--pgo-kind` (`ir`, `cs`, or `sample`), `--pgo-cs` | PGO kind and context sensitivity. |
 | `--pgo-sample-use <file>` | Sample profile; alias for `--pgo-sample`. |
-| `-Rpass=<regex>`, `-Rpass-missed=<regex>`, `-Rpass-analysis=<regex>` | Clang-compatible optimization remarks. |
+| `-Rpass=<regex>`, `-Rpass-missed=<regex>`, `-Rpass-analysis=<regex>`, `-R<remark>` | Clang-compatible optimization remarks. |
 | `-fsave-optimization-record[=<format>]`, `-foptimization-record-file=<file>`, `-foptimization-record-passes=<regex>` | Write an optimization record. |
 | `-fdiagnostics-show-hotness` | Include profile hotness in remarks. |
 

@@ -60,6 +60,7 @@ struct EmissionSettings {
   llvm::SmallVector<std::string, 0> RpassRemarks;
   llvm::SmallVector<std::string, 0> RpassMissedRemarks;
   llvm::SmallVector<std::string, 0> RpassAnalysisRemarks;
+  llvm::SmallVector<std::string, 0> RemarkGroups;
   bool SaveOptimizationRecord = false;
   bool DiagnosticsShowHotness = false;
   bool OptimizationRecordFormatSet = false;
@@ -99,6 +100,7 @@ struct LinkSettings {
   llvm::ArrayRef<std::string> RpassRemarks;
   llvm::ArrayRef<std::string> RpassMissedRemarks;
   llvm::ArrayRef<std::string> RpassAnalysisRemarks;
+  llvm::ArrayRef<std::string> RemarkGroups;
   bool SaveOptimizationRecord = false;
   bool DiagnosticsShowHotness = false;
   bool OptimizationRecordFormatSet = false;

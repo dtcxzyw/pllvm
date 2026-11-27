@@ -10,11 +10,17 @@
 ; RUN: test -f %t.default.opt.yaml
 ; RUN: %pllvm compile -O3 -foptimization-record-passes= %s -o %t.passes.o
 ; RUN: test -f %t.passes.opt.yaml
+; RUN: %pllvm compile -O3 -fsave-optimization-record -fno-save-optimization-record %s -o %t.nosave.o
+; RUN: %not test -e %t.nosave.opt.yaml
 ; RUN: %pllvm compile -O3 --emit-llvm-text %s -o %t.noemit
 ; RUN: %not test -e %t.noemit.opt.yaml
 ; RUN: %not %pllvm compile -O3 -fsave-optimization-record=bogus %s -o %t.bad.o 2>&1 | %FileCheck %s --check-prefix=BAD-FORMAT
+; RUN: %not %pllvm compile -O2 -Rpass='[' %s -o %t.bad-regex.o 2>&1 | %FileCheck %s --check-prefix=BAD-REGEX
+; RUN: %pllvm compile -O2 --emit-llvm-text -Rpass=inline %s -o %t.ir 2>&1 | %FileCheck %s --check-prefix=IR-WARN
 ; RUN: %pllvm compile -v -O2 %s -o %t.verbose.o 2>&1 | %FileCheck %s --check-prefix=VERBOSE
 ; BAD-FORMAT: unknown remark serializer format
+; BAD-REGEX: invalid regular expression for -Rpass=:
+; IR-WARN: warning: optimization remarks and records require object or assembly output
 ; VERBOSE: pllvm: codegen:
 
 ; PASS: remark: {{.*}}'callee' inlined into 'caller'

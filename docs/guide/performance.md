@@ -312,11 +312,14 @@ the clang driver:
 | `-Rpass=<regex>` | Report transformations performed by matching passes. |
 | `-Rpass-missed=<regex>` | Report transformations that were not performed. |
 | `-Rpass-analysis=<regex>` | Report the analysis behind a decision. |
+| `-R<remark>` | Enable a named remark group. |
 | `-fsave-optimization-record` | Write a YAML record named after the output (`loop.o` becomes `loop.opt.yaml`). |
 | `-fsave-optimization-record=<format>` | Choose the YAML or bitstream record format. |
 | `-foptimization-record-file=<file>` | Write the record to a specific file; implies `-fsave-optimization-record` with the default YAML format. |
 | `-foptimization-record-passes=<regex>` | Restrict the record to matching passes; also implies saving a record. |
+| `-fno-save-optimization-record` | Disable a previous record option. |
 | `-fdiagnostics-show-hotness` | Include profile hotness in remarks. |
+| `-fno-diagnostics-show-hotness` | Disable profile hotness in remarks. |
 
 For example:
 
