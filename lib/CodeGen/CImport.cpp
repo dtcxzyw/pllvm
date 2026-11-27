@@ -1206,6 +1206,18 @@ bool CImporter::Impl::classifyFunctionAbi(
   auto *Proto = Function->getType()->getAs<clang::FunctionProtoType>();
   if (!Proto)
     return false;
+  // Clang's ABI classification asks for the layout of every by-value record,
+  // which is undefined for an incomplete type. C allows declaring a function
+  // that takes or returns an incomplete record as long as it is never used, so
+  // fall back to the logical signature instead of calling into codegen.
+  auto IsIncompleteByValue = [](clang::QualType Type) {
+    return !Type->isVoidType() && Type->isIncompleteType();
+  };
+  if (IsIncompleteByValue(Proto->getReturnType()))
+    return false;
+  for (clang::QualType Param : Proto->getParamTypes())
+    if (IsIncompleteByValue(Param))
+      return false;
   clang::CanQual<clang::FunctionProtoType> FunctionType =
       AST->getCanonicalType(Function->getType())
           .getAs<clang::FunctionProtoType>();
@@ -1362,6 +1374,21 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
   if (Hooks.hasFunction(QualifiedName))
     return;
 
+  // A function that takes or returns an incomplete record by value is a legal
+  // declaration whose ABI cannot be computed. Such a value could never be
+  // passed, so do not import a signature for it.
+  auto IsIncompleteByValue = [](clang::QualType Type) {
+    return !Type->isVoidType() && Type->isIncompleteType();
+  };
+  bool Incomplete = IsIncompleteByValue(Decl->getReturnType());
+  for (clang::ParmVarDecl *Param : Decl->parameters())
+    Incomplete |= IsIncompleteByValue(Param->getType());
+  if (Incomplete) {
+    Diagnostics.report(DiagnosticID::warn_c_function_skipped, SourceLocation(),
+                       {FunctionName, "a by-value type is incomplete"});
+    return;
+  }
+
   CRecordNamespace = NameSpace.str();
   semir::TypeId LogicalReturn = convertCType(Decl->getReturnType());
   llvm::SmallVector<semir::TypeId, 0> LogicalParams;
@@ -1374,6 +1401,23 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
   bool Supported = classifyFunctionAbi(Decl, LogicalReturn, LogicalParams,
                                        ReturnAbi, ParameterAbi);
   if (!Supported) {
+    // The logical signature is only representable while every argument and
+    // the return value are first-class LLVM values.
+    auto IsRepresentable = [&](semir::TypeId Id, bool IsReturn) {
+      semir::TypeKind Kind = Module.Types.get(Id).Kind;
+      if (Kind == semir::TypeKind::Void)
+        return IsReturn;
+      return Kind != semir::TypeKind::Struct && Kind != semir::TypeKind::Array;
+    };
+    bool Representable = IsRepresentable(LogicalReturn, true);
+    for (semir::TypeId Param : LogicalParams)
+      Representable &= IsRepresentable(Param, false);
+    if (!Representable) {
+      Diagnostics.report(
+          DiagnosticID::warn_c_function_skipped, SourceLocation(),
+          {FunctionName, "its ABI has no representable lowering"});
+      return;
+    }
     warnFallback(FunctionName,
                  "aggregate classification is unavailable; importing the "
                  "logical signature");

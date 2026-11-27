@@ -1,0 +1,9 @@
+; RUN: %pllvm --check -I %S/../Inputs %s 2>&1 | %FileCheck %s
+; CHECK: warning: C function 'makePoint' cannot be imported: a by-value type is incomplete
+; CHECK: warning: C function 'takePoint' cannot be imported: a by-value type is incomplete
+
+; Declaring a function with a by-value incomplete record is legal C, but there
+; is no ABI to import: clang cannot lay the type out and a caller could never
+; produce a value of it.
+
+importC "c_incomplete.h" as c
