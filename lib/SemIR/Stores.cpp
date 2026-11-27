@@ -8,12 +8,11 @@ namespace pllvm {
 namespace semir {
 
 NameId NameStore::add(llvm::StringRef Name) {
-  auto It = Lookup.find(Name);
-  if (It != Lookup.end())
-    return NameId(It->second);
   uint32_t Index = static_cast<uint32_t>(Names.size());
+  auto [It, Inserted] = Lookup.try_emplace(Name, Index);
+  if (!Inserted)
+    return NameId(It->second);
   Names.push_back(Name.str());
-  Lookup[Name] = Index;
   return NameId(Index);
 }
 
@@ -62,7 +61,7 @@ TypeId TypeStore::internScalar(TypeKind Kind, uint32_t Data0, uint32_t Data1) {
   Type.Data0 = Data0;
   Type.Data1 = Data1;
   TypeId Id = add(Type);
-  ScalarTypes[Key] = Id;
+  ScalarTypes.insert({Key, Id});
   return Id;
 }
 
@@ -377,8 +376,6 @@ InstId InstStore::add(Opcode Kind, TypeId Type,
   Inst.ParseNode = ParseNode;
   Insts.push_back(Inst);
   Extras.emplace_back();
-  ReturnAttributes.emplace_back();
-  ArgumentAttributes.emplace_back();
   return InstId(InstIndex);
 }
 
@@ -438,21 +435,30 @@ llvm::ArrayRef<AttributeId> InstStore::getAttributes(InstId Id) const {
 
 void InstStore::setReturnAttributes(InstId Id,
                                     llvm::ArrayRef<AttributeId> Attributes) {
-  if (Id.getRawEncoding() >= ReturnAttributes.size())
+  if (Id.getRawEncoding() >= Insts.size())
     return;
+  if (Attributes.empty()) {
+    auto It = ReturnAttributes.find(Id.getRawEncoding());
+    if (It != ReturnAttributes.end())
+      It->second.clear();
+    return;
+  }
   ReturnAttributes[Id.getRawEncoding()].assign(Attributes.begin(),
                                                Attributes.end());
 }
 
 llvm::ArrayRef<AttributeId> InstStore::getReturnAttributes(InstId Id) const {
-  if (Id.getRawEncoding() >= ReturnAttributes.size())
+  if (Id.getRawEncoding() >= Insts.size())
     return {};
-  return ReturnAttributes[Id.getRawEncoding()];
+  auto It = ReturnAttributes.find(Id.getRawEncoding());
+  if (It == ReturnAttributes.end())
+    return {};
+  return It->second;
 }
 
 void InstStore::setArgumentAttributes(InstId Id, size_t Argument,
                                       llvm::ArrayRef<AttributeId> Attributes) {
-  if (Id.getRawEncoding() >= ArgumentAttributes.size())
+  if (Id.getRawEncoding() >= Insts.size())
     return;
   auto &Arguments = ArgumentAttributes[Id.getRawEncoding()];
   if (Arguments.size() <= Argument)
@@ -462,12 +468,12 @@ void InstStore::setArgumentAttributes(InstId Id, size_t Argument,
 
 llvm::ArrayRef<AttributeId>
 InstStore::getArgumentAttributes(InstId Id, size_t Argument) const {
-  if (Id.getRawEncoding() >= ArgumentAttributes.size())
+  if (Id.getRawEncoding() >= Insts.size())
     return {};
-  const auto &Arguments = ArgumentAttributes[Id.getRawEncoding()];
-  if (Argument >= Arguments.size())
+  auto It = ArgumentAttributes.find(Id.getRawEncoding());
+  if (It == ArgumentAttributes.end() || Argument >= It->second.size())
     return {};
-  return Arguments[Argument];
+  return It->second[Argument];
 }
 
 llvm::ArrayRef<OperandBundle> InstStore::getOperandBundles(InstId Id) const {
@@ -516,13 +522,13 @@ BlockId BlockStore::add(NameId Name, FunctionId Parent) {
 
 AttributeId AttributeStore::add(Attribute Attribute) {
   uint32_t Id = static_cast<uint32_t>(Attributes.size());
-  Attributes.push_back(Attribute);
+  Attributes.push_back(std::move(Attribute));
   return AttributeId(Id);
 }
 
 MetadataId MetadataStore::add(Metadata Metadata) {
   uint32_t Id = static_cast<uint32_t>(MetadataNodes.size());
-  MetadataNodes.push_back(Metadata);
+  MetadataNodes.push_back(std::move(Metadata));
   return MetadataId(Id);
 }
 

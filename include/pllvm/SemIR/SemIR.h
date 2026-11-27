@@ -773,10 +773,12 @@ private:
   llvm::SmallVector<OperandBundle, 0> OperandBundles;
   llvm::SmallVector<ValueId, 0> BundleInputs;
   llvm::SmallVector<AttributeId, 0> InstructionAttributes;
-  llvm::SmallVector<AttributeId, 0> ReturnAttributeList;
-  llvm::SmallVector<llvm::SmallVector<AttributeId, 0>, 0> ReturnAttributes;
-  llvm::SmallVector<AttributeId, 0> ArgumentAttributeList;
-  llvm::SmallVector<llvm::SmallVector<llvm::SmallVector<AttributeId, 0>, 0>, 0>
+  /// Return and argument attribute lists only exist for call sites that carry
+  /// them, so keep them in side tables instead of reserving an empty list for
+  /// every instruction.
+  llvm::DenseMap<uint32_t, llvm::SmallVector<AttributeId, 0>> ReturnAttributes;
+  llvm::DenseMap<uint32_t,
+                 llvm::SmallVector<llvm::SmallVector<AttributeId, 0>, 0>>
       ArgumentAttributes;
   llvm::SmallVector<unsigned, 0> Indices;
 };
