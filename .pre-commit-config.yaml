@@ -23,9 +23,14 @@ repos:
         entry: uv run python tools/check_spdx.py
         language: system
         types: [text]
+      - id: check-redundant-move
+        name: check redundant return moves
+        entry: uv run python tools/check_redundant_move.py
+        language: system
+        types_or: [c++, c]
       - id: clang-format
         name: clang-format
-        entry: clang-format -i
+        entry: uv run python tools/run_clang_format.py -i
         language: system
         types_or: [c++, c]
       - id: clang-tidy

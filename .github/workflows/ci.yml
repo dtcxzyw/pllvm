@@ -170,5 +170,4 @@ jobs:
           cmake --build --preset dev --parallel "$PLLVM_CI_JOBS"
       - name: clang-tidy
         run: |
-          files=$(git ls-files '*.cpp' '*.h' | grep -v '^test/Inputs/')
-          clang-tidy -p build/dev $files
+          uv run python tools/run_clang_tidy.py --all
