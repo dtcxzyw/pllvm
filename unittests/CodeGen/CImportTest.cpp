@@ -52,10 +52,9 @@ struct TestHooks : codegen::CImportHooks {
 class CImportTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    llvm::SmallString<128> Directory;
-    ASSERT_FALSE(
-        llvm::sys::fs::createUniqueDirectory("pllvm-cimport", Directory));
-    Directory = Directory.str().str();
+    llvm::SmallString<128> Path;
+    ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory("pllvm-cimport", Path));
+    Directory = Path.str().str();
   }
   void TearDown() override { llvm::sys::fs::remove_directories(Directory); }
 
