@@ -7,6 +7,8 @@
 #include "llvm/IR/LLVMContext.h"
 
 #include <algorithm>
+#include <atomic>
+#include <memory>
 
 namespace pllvm {
 namespace semir {
@@ -219,11 +221,45 @@ private:
   llvm::DenseMap<uint32_t, llvm::Type *> Cache;
 };
 
+struct CachedLayout {
+  const Module *Owner = nullptr;
+  uint64_t Identity = 0;
+  uint64_t ShapeVersion = 0;
+  unsigned Width = 0;
+  std::unique_ptr<LayoutTypes> Types;
+};
+
 } // namespace
+
+static uint64_t nextLayoutIdentity() {
+  static std::atomic<uint64_t> Next{1};
+  return Next.fetch_add(1, std::memory_order_relaxed);
+}
+
+/// Returns a layout query state reused across queries for the same module.
+/// Building the LLVM context and data layout is comparatively expensive, and
+/// sizeof/alignof/offsetof queries are common in meta code. The identity makes
+/// an address reused by a later module rebuild instead of reusing stale types,
+/// and ShapeVersion catches struct bodies rewritten after a query.
+static LayoutTypes &layoutFor(const Module &M, unsigned PointerWidthBits) {
+  static thread_local CachedLayout Cached;
+  if (M.LayoutIdentity == 0)
+    M.LayoutIdentity = nextLayoutIdentity();
+  if (Cached.Owner == &M && Cached.Identity == M.LayoutIdentity &&
+      Cached.ShapeVersion == M.Types.shapeVersion() &&
+      Cached.Width == PointerWidthBits)
+    return *Cached.Types;
+  Cached.Owner = &M;
+  Cached.Identity = M.LayoutIdentity;
+  Cached.ShapeVersion = M.Types.shapeVersion();
+  Cached.Width = PointerWidthBits;
+  Cached.Types = std::make_unique<LayoutTypes>(M, PointerWidthBits);
+  return *Cached.Types;
+}
 
 uint64_t getTypeAlign(const Module &Module, TypeId Type,
                       unsigned PointerWidthBits) {
-  LayoutTypes Types(Module, PointerWidthBits);
+  LayoutTypes &Types = layoutFor(Module, PointerWidthBits);
   llvm::Type *LlvmType = Types.get(Type);
   if (!LlvmType || !LlvmType->isSized())
     return 1;
@@ -232,7 +268,7 @@ uint64_t getTypeAlign(const Module &Module, TypeId Type,
 
 uint64_t getTypeSize(const Module &Module, TypeId Type,
                      unsigned PointerWidthBits) {
-  LayoutTypes Types(Module, PointerWidthBits);
+  LayoutTypes &Types = layoutFor(Module, PointerWidthBits);
   llvm::Type *LlvmType = Types.get(Type);
   if (!LlvmType || !LlvmType->isSized())
     return 0;
@@ -245,7 +281,7 @@ std::optional<uint64_t> getStructFieldOffset(const Module &Module,
   const Type &Record = Module.Types.get(TypeIdValue);
   if (Record.Kind != TypeKind::Struct || Index >= Record.Data1)
     return std::nullopt;
-  LayoutTypes Types(Module, PointerWidthBits);
+  LayoutTypes &Types = layoutFor(Module, PointerWidthBits);
   auto *Struct =
       llvm::dyn_cast_or_null<llvm::StructType>(Types.get(TypeIdValue));
   if (!Struct || !Struct->isSized())

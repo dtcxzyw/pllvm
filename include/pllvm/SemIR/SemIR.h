@@ -665,6 +665,10 @@ public:
     return llvm::ArrayRef<TypeId>(TypeList).slice(Start, Count);
   }
 
+  /// Changes whenever an existing type record is rewritten in a way that
+  /// changes its layout. Appending new types does not bump it.
+  uint64_t shapeVersion() const { return ShapeVersion; }
+
 private:
   TypeId internScalar(TypeKind Kind, uint32_t Data0, uint32_t Data1);
 
@@ -673,6 +677,7 @@ private:
   llvm::SmallVector<uint32_t, 0> TargetExtIntegers;
   llvm::DenseMap<uint64_t, TypeId> ScalarTypes;
   llvm::DenseMap<uint32_t, llvm::SmallVector<NameId, 0>> StructFieldNames;
+  uint64_t ShapeVersion = 0;
 };
 
 class ConstantStore {
@@ -902,6 +907,9 @@ struct Module {
   llvm::SmallVector<DebugLocation, 0> InstDebugLocs;
   llvm::SmallVector<NameId, 0> InstNames;
   llvm::SmallVector<DebugLocation, 0> BlockDebugLocs;
+  /// Identity used to validate the cached layout query state. Assigned on the
+  /// first getTypeSize/getTypeAlign call; not part of the module contents.
+  mutable uint64_t LayoutIdentity = 0;
 };
 
 /// Computes the size in bytes of a SemIR type for the given pointer width.

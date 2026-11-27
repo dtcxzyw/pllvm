@@ -132,6 +132,7 @@ void TypeStore::setStructBody(TypeId Id, llvm::ArrayRef<TypeId> Fields,
   Type.Data1 = static_cast<uint32_t>(Fields.size());
   Type.Flags = Packed ? 1 : 0;
   setStructFieldNames(Id, FieldNames);
+  ++ShapeVersion;
 }
 
 void TypeStore::setStructFieldNames(TypeId Id, llvm::ArrayRef<NameId> Names) {

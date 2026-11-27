@@ -292,3 +292,24 @@ TEST(SemIR, AttributesAreInterned) {
   EXPECT_EQ(M.Attributes.add(Attribute).getRawEncoding(), 2u);
   EXPECT_EQ(M.Attributes.size(), 3u);
 }
+
+TEST(SemIR, LayoutQueriesTrackTypeUpdates) {
+  Module M;
+  TypeId I8 = M.Types.addInteger(8);
+  TypeId I32 = M.Types.addInteger(32);
+  TypeId Array = M.Types.addArray(I8, 4);
+  TypeId Struct = M.Types.addNamedStruct(M.Names.add("S"));
+  M.Types.setStructBody(Struct, {I32, Array}, false);
+  EXPECT_EQ(getTypeSize(M, Struct, 64), 8u);
+  EXPECT_EQ(getTypeAlign(M, Struct, 64), 4u);
+
+  // Adding unrelated types must not invalidate the cached layout types.
+  M.Types.addInteger(64);
+  EXPECT_EQ(getTypeSize(M, Struct, 64), 8u);
+
+  // Rewriting an existing body must.
+  TypeId I64 = M.Types.addInteger(64);
+  M.Types.setStructBody(Struct, {I32, I64}, false);
+  EXPECT_EQ(getTypeSize(M, Struct, 64), 16u);
+  EXPECT_EQ(getTypeAlign(M, Struct, 64), 8u);
+}
