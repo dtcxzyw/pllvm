@@ -1,0 +1,6 @@
+; RUN: %python -c "p=r'%t'; open(p+'.h','w').write('int x = ' + '~'*1000 + '1;\n'); open(p+'.pll','w').write('importC \"' + p + '.h\" as c\n')"
+; RUN: not %pllvm --check %t.pll 2>&1 | %FileCheck %s
+; CHECK: error: C header nesting exceeds 256 levels
+
+; A long chain of prefix operators recurses once per token in clang's
+; expression parser and overflows the stack inside the importer.

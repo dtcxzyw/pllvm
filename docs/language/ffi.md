@@ -57,7 +57,9 @@ lowering. Use a wrapper if a C-facing function needs different target settings.
 
 `importC` parses C headers with clang's C frontend and lowers declarations with
 clang's target ABI information. A header that produces any error is rejected,
-because clang's recovery AST contains error types that cannot be lowered. If a
+because clang's recovery AST contains error types that cannot be lowered.
+Headers with pathologically deep expression nesting are rejected before clang
+parses them, because its C parser does not bound that recursion. If a
 declaration uses an ABI shape that cannot be represented but its logical
 signature consists of first-class values, the importer emits a `C ABI fallback`
 warning and keeps the logical signature; that call may not match the C

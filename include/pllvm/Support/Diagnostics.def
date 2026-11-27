@@ -76,6 +76,8 @@ PLLVM_DIAG(err_target_attribute, Error, "invalid target attribute: {0}")
 PLLVM_DIAG(err_c_abi, Error, "C interoperability error: {0}")
 PLLVM_DIAG(err_c_import_scope_token, Error,
            "'::' is not valid in C outside a C23 attribute specification")
+PLLVM_DIAG(err_c_import_nesting_too_deep, Error,
+           "C header nesting exceeds {0} levels")
 PLLVM_DIAG(err_invalid_intrinsic, Error, "invalid intrinsic: {0}")
 PLLVM_DIAG(err_inline_asm, Error, "invalid inline assembly: {0}")
 PLLVM_DIAG(err_unsupported, Error, "unsupported: {0}")

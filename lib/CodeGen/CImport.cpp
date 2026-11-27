@@ -829,24 +829,62 @@ CImporter::Impl::makeInvocation(llvm::StringRef Path, bool DetailedRecord) {
   return Invocation;
 }
 
-/// Clang's C parser loops forever on a `::` token in a parenthesized
-/// expression: the type-specifier lookahead delegates to the scope annotator,
-/// which does nothing in C, and then recurses on the unchanged token
-/// (llvm/llvm-project#195367). Reject such a header before invoking the
-/// parser. `::` is only valid as an attribute-namespace qualifier inside a C23
-/// attribute specification, so tokens at that nesting level are accepted.
-static bool hasStrayScopeToken(llvm::StringRef Path,
-                               const clang::LangOptions &LangOpts,
-                               DiagnosticEngine &Diagnostics) {
+/// Whether a token can begin a chain of prefix operators. Clang's expression
+/// parser recurses once per token in such a chain.
+static bool isPrefixOperatorToken(const clang::Token &Tok) {
+  switch (Tok.getKind()) {
+  case clang::tok::plus:
+  case clang::tok::minus:
+  case clang::tok::tilde:
+  case clang::tok::exclaim:
+  case clang::tok::star:
+  case clang::tok::amp:
+  case clang::tok::plusplus:
+  case clang::tok::minusminus:
+  case clang::tok::kw_sizeof:
+  case clang::tok::kw__Alignof:
+  case clang::tok::kw_alignof:
+  case clang::tok::kw_typeof:
+  case clang::tok::kw_typeof_unqual:
+  case clang::tok::kw___extension__:
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// Reject headers that clang's C parser cannot handle safely. A `::` token in
+/// a parenthesized expression loops forever: the type-specifier lookahead
+/// delegates to the scope annotator, which does nothing in C, and then
+/// recurses on the unchanged token (llvm/llvm-project#195367). Deeply nested
+/// expressions overflow the parser stack because prefix operators and open
+/// delimiters recurse without a depth check. Both are diagnosed before clang
+/// runs. `::` is only valid as an attribute-namespace qualifier inside a C23
+/// attribute specification, so those tokens are accepted.
+static bool hasUnsupportedCHeader(llvm::StringRef Path,
+                                  const clang::LangOptions &LangOpts,
+                                  DiagnosticEngine &Diagnostics) {
   auto Buffer = llvm::MemoryBuffer::getFile(Path);
   if (!Buffer)
     return false;
   llvm::StringRef Data = (*Buffer)->getBuffer();
   clang::Lexer Lexer(clang::SourceLocation(), LangOpts, Data.begin(),
                      Data.begin(), Data.end());
+  // Well beyond any real header, and below the depth that overflows the stack
+  // even when the parser is built with sanitizers.
+  constexpr unsigned MaxNesting = 256;
+  unsigned DelimiterDepth = 0;
+  unsigned PrefixRun = 0;
   unsigned SquareDepth = 0;
   unsigned ConsecutiveSquares = 0;
   unsigned AttributeDepth = 0;
+  auto TooDeep = [&] {
+    if (DelimiterDepth + PrefixRun <= MaxNesting)
+      return false;
+    Diagnostics.report(DiagnosticID::err_c_import_nesting_too_deep,
+                       SourceLocation(), {std::to_string(MaxNesting)});
+    return true;
+  };
   clang::Token Tok;
   for (;;) {
     Lexer.LexFromRawLexer(Tok);
@@ -854,20 +892,38 @@ static bool hasStrayScopeToken(llvm::StringRef Path,
       return false;
     if (Tok.is(clang::tok::l_square)) {
       ++SquareDepth;
+      ++DelimiterDepth;
       ++ConsecutiveSquares;
       // A `[[` pair opens a C23 attribute specifier, the only place where a
       // scope qualifier is legal in C. Brackets that merely continue an
       // earlier unbalanced declarator must not be mistaken for one.
       if (ConsecutiveSquares >= 2 && AttributeDepth == 0)
         AttributeDepth = SquareDepth;
+      if (TooDeep())
+        return true;
       continue;
     }
     ConsecutiveSquares = 0;
     if (Tok.is(clang::tok::r_square)) {
       if (SquareDepth != 0)
         --SquareDepth;
+      if (DelimiterDepth != 0)
+        --DelimiterDepth;
       if (AttributeDepth != 0 && SquareDepth < AttributeDepth)
         AttributeDepth = 0;
+      PrefixRun = 0;
+      continue;
+    }
+    if (Tok.is(clang::tok::l_paren) || Tok.is(clang::tok::l_brace)) {
+      ++DelimiterDepth;
+      if (TooDeep())
+        return true;
+      continue;
+    }
+    if (Tok.is(clang::tok::r_paren) || Tok.is(clang::tok::r_brace)) {
+      if (DelimiterDepth != 0)
+        --DelimiterDepth;
+      PrefixRun = 0;
       continue;
     }
     if (Tok.is(clang::tok::coloncolon) && AttributeDepth == 0) {
@@ -875,6 +931,13 @@ static bool hasStrayScopeToken(llvm::StringRef Path,
                          SourceLocation(), {});
       return true;
     }
+    if (isPrefixOperatorToken(Tok)) {
+      ++PrefixRun;
+      if (TooDeep())
+        return true;
+      continue;
+    }
+    PrefixRun = 0;
   }
 }
 
@@ -893,7 +956,7 @@ CImporter::Impl::parseTranslationUnit(llvm::StringRef Path,
   auto Invocation = Result->Invocation;
   auto FileMgr = llvm::IntrusiveRefCntPtr<clang::FileManager>(
       new clang::FileManager(clang::FileSystemOptions()));
-  if (hasStrayScopeToken(Path, Invocation->getLangOpts(), Diagnostics))
+  if (hasUnsupportedCHeader(Path, Invocation->getLangOpts(), Diagnostics))
     return nullptr;
   Result->Unit = clang::ASTUnit::LoadFromCompilerInvocation(
       Invocation, Result->PCHContainerOps, DiagOpts, Result->Diagnostics,
@@ -1774,7 +1837,7 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
     bool Rejected = false;
     if (Resolved.size() > 1)
       for (const llvm::SmallString<256> &Path : Resolved)
-        if (hasStrayScopeToken(Path, clang::LangOptions(), Diagnostics)) {
+        if (hasUnsupportedCHeader(Path, clang::LangOptions(), Diagnostics)) {
           Rejected = true;
           break;
         }

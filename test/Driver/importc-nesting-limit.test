@@ -1,0 +1,6 @@
+; RUN: %python -c "p=r'%t'; open(p+'.h','w').write('int x = ' + '('*300 + '1' + ')'*300 + ';\n'); open(p+'.pll','w').write('importC \"' + p + '.h\" as c\n')"
+; RUN: not %pllvm --check %t.pll 2>&1 | %FileCheck %s
+; CHECK: error: C header nesting exceeds 256 levels
+
+; Clang's C parser recurses without a depth check on open delimiters, so a
+; header that nests deeply enough overflows the stack inside the importer.
