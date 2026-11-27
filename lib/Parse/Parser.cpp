@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Parse/Parser.h"
 
+#include "TokenLineResolver.h"
+
 #include "pllvm/Parse/Lexer.h"
 #include "pllvm/Syntax/Attributes.h"
 #include "llvm/ADT/StringSet.h"
@@ -96,7 +98,7 @@ public:
              DiagnosticEngine &Diagnostics,
              llvm::ArrayRef<MacroInsertion> MacroInsertions)
       : Tokens(std::move(TokenBuffer)), Diagnostics(Diagnostics),
-        Cursor(Tokens) {
+        Cursor(Tokens), LineSource(Tokens) {
     (void)SourceManager;
     for (const MacroInsertion &Insertion : MacroInsertions)
       Insertions[Insertion.TokenStart].push_back(&Insertion);
@@ -105,15 +107,27 @@ public:
   ParsedFile parse();
 
 private:
-  uint32_t lineOf(TokenIndex Index) const { return Tokens.getLine(Index); }
+  uint32_t lineOf(TokenIndex Index) { return LineSource.lineOf(Index); }
+  bool isAttributeName(llvm::StringRef Name) {
+    // An empty spelling is not an attribute and cannot key the cache because
+    // DenseMap<StringRef> reserves empty strings for its sentinels.
+    if (Name.empty())
+      return isKnownAttributeName(Name);
+    auto It = AttributeNames.find(Name);
+    if (It != AttributeNames.end())
+      return It->second;
+    bool Known = isKnownAttributeName(Name);
+    AttributeNames.try_emplace(Name, Known);
+    return Known;
+  }
 
   bool atItemStart(TokenIndex Index) const;
-  bool continuesInstruction(TokenIndex Start, TokenIndex Index) const;
+  bool continuesInstruction(TokenIndex Start, TokenIndex Index);
   void skipToNextItem();
 
   TokenIndex findMatching(TokenKind Open, TokenKind Close,
                           TokenIndex Start) const;
-  TokenIndex findEndOfLine(TokenIndex Start, bool TrackAngles = true) const;
+  TokenIndex findEndOfLine(TokenIndex Start, bool TrackAngles = true);
   TokenIndex findFirstOf(TokenKind Kind, TokenIndex Start) const;
   void diagnoseExpected(llvm::StringRef Expected);
   void diagnoseRejected(TokenIndex Index);
@@ -163,12 +177,17 @@ private:
   TokenizedBuffer Tokens;
   DiagnosticEngine &Diagnostics;
   TokenCursor Cursor;
+  TokenLineResolver LineSource;
   ParseTree Tree;
   llvm::SmallVector<NodeId, 0> Items;
   llvm::DenseMap<uint32_t, llvm::SmallVector<const MacroInsertion *, 2>>
       Insertions;
   llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 8> LastTypeRanges;
   llvm::StringSet<> TypeNames;
+  /// Caches whether a spelling names a known attribute. Attribute lookups walk
+  /// long name tables, and instruction scanning asks repeatedly for the same
+  /// keywords. Keys point into the token buffer, which outlives the parser.
+  llvm::DenseMap<llvm::StringRef, bool> AttributeNames;
 };
 
 } // namespace
@@ -189,8 +208,7 @@ bool ParserImpl::atItemStart(TokenIndex Index) const {
   }
 }
 
-bool ParserImpl::continuesInstruction(TokenIndex Start,
-                                      TokenIndex Index) const {
+bool ParserImpl::continuesInstruction(TokenIndex Start, TokenIndex Index) {
   const Token &Token = Tokens.getToken(Index);
   bool HasNext = Index.getRawEncoding() + 1 < Tokens.size();
   TokenKind Next =
@@ -217,8 +235,7 @@ bool ParserImpl::continuesInstruction(TokenIndex Start,
     // Debug records and conditional-compilation attributes start new units.
     return false;
   case TokenKind::Identifier: {
-    if (isTypeKeywordToken(Index) ||
-        isKnownAttributeName(Tokens.getSpelling(Index)))
+    if (isTypeKeywordToken(Index) || isAttributeName(Tokens.getSpelling(Index)))
       return true;
     // Remaining instruction words can only be a continuation of the previous
     // line: clause keywords, fast-math and instruction flags, and atomics
@@ -320,7 +337,7 @@ TokenIndex ParserImpl::findFirstOf(TokenKind Kind, TokenIndex Start) const {
   return Cursor.getIndex();
 }
 
-TokenIndex ParserImpl::findEndOfLine(TokenIndex Start, bool TrackAngles) const {
+TokenIndex ParserImpl::findEndOfLine(TokenIndex Start, bool TrackAngles) {
   TokenCursor Cursor(Tokens, Start);
   uint32_t StartLine = lineOf(Start);
   unsigned Depth = 0;
@@ -605,8 +622,7 @@ void ParserImpl::parseAttributeRange(TokenIndex Start, TokenIndex End,
       Scan.advance();
       continue;
     }
-    if (Kind != TokenKind::Identifier ||
-        !isKnownAttributeName(Scan.spelling())) {
+    if (Kind != TokenKind::Identifier || !isAttributeName(Scan.spelling())) {
       Scan.advance();
       continue;
     }
@@ -671,7 +687,7 @@ void ParserImpl::parseInstructionOperands(TokenIndex Start, TokenIndex End) {
   llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> Attachments;
   llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> Bundles;
   llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> BlockLists;
-  std::string OpcodeName;
+  llvm::StringRef OpcodeName;
   auto AddOperand = [&](TokenIndex Begin, TokenIndex Finish, bool Literal) {
     if (!FirstOperand.isValid()) {
       FirstOperand = Begin;
@@ -710,7 +726,7 @@ void ParserImpl::parseInstructionOperands(TokenIndex Start, TokenIndex End) {
     }
     if (!SawOpcode && Kind == TokenKind::Identifier) {
       SawOpcode = true;
-      OpcodeName = Tokens.getSpelling(Scan.getIndex()).str();
+      OpcodeName = Tokens.getSpelling(Scan.getIndex());
       Scan.advance();
       continue;
     }
@@ -977,7 +993,7 @@ NodeId ParserImpl::parseTypeNode(TokenIndex Limit) {
         break;
       }
       if (Cursor.at(TokenKind::Identifier)) {
-        std::string Word = Cursor.spelling().str();
+        llvm::StringRef Word = Cursor.spelling();
         Cursor.advance();
         if (Word == "ptr" && Cursor.atKeyword("addrspace")) {
           Cursor.advance();
@@ -999,8 +1015,8 @@ NodeId ParserImpl::parseTypeNode(TokenIndex Limit) {
           Kind = TypeNodeKind::Pointer;
         else if (Word == "target" || Word == "str" || Word == "list")
           Kind = TypeNodeKind::TargetExt;
-        else if (llvm::StringRef(Word).starts_with("i") && Word.size() > 1 &&
-                 llvm::all_of(llvm::StringRef(Word).drop_front(),
+        else if (Word.starts_with("i") && Word.size() > 1 &&
+                 llvm::all_of(Word.drop_front(),
                               [](char C) { return C >= '0' && C <= '9'; }))
           Kind = TypeNodeKind::Integer;
         else if (Word == "half" || Word == "bfloat" || Word == "float" ||
@@ -1426,12 +1442,13 @@ void ParserImpl::parseDeclaration(bool IsDefinition) {
       if (Kind == TokenKind::RBrace &&
           (Depth == 0 || Body.getIndex() == BodyEnd))
         break;
+      uint32_t Line = lineOf(Body.getIndex());
       // An instruction may span several lines, for example a `switch` whose
       // case list is closed on a later line or an `invoke` whose destination
       // is written on the next line.  A new instruction starts only when the
       // first token on a line can begin one.
       if (Depth == 0 && Body.getIndex() != InstructionStart &&
-          lineOf(Body.getIndex()) > PreviousLine &&
+          Line > PreviousLine &&
           !continuesInstruction(InstructionStart, Body.getIndex()))
         break;
       if (Kind == TokenKind::LParen || Kind == TokenKind::LBracket ||
@@ -1442,7 +1459,7 @@ void ParserImpl::parseDeclaration(bool IsDefinition) {
         if (Depth != 0)
           --Depth;
       }
-      PreviousLine = lineOf(Body.getIndex());
+      PreviousLine = Line;
       InstructionEnd = Body.getIndex();
       Body.advance();
     }
