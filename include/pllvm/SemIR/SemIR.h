@@ -803,6 +803,7 @@ private:
 
 class AttributeStore {
 public:
+  /// Attributes are immutable once stored, so identical records share one id.
   AttributeId add(Attribute Attribute);
   const Attribute &get(AttributeId Id) const {
     return Attributes[Id.getRawEncoding()];
@@ -811,6 +812,8 @@ public:
 
 private:
   llvm::SmallVector<Attribute, 0> Attributes;
+  /// Hash to the first id holding a structurally equal attribute.
+  llvm::DenseMap<uint64_t, llvm::SmallVector<AttributeId, 1>> Lookup;
 };
 
 class MetadataStore {

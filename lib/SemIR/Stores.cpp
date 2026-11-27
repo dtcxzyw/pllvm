@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/SemIR/SemIR.h"
 
+#include "llvm/ADT/Hashing.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/Support/ErrorHandling.h"
 
@@ -520,9 +521,35 @@ BlockId BlockStore::add(NameId Name, FunctionId Parent) {
   return BlockId(Id);
 }
 
+static uint64_t attributeHash(const Attribute &Attribute) {
+  uint64_t Key = llvm::hash_combine(
+      static_cast<unsigned>(Attribute.Kind), Attribute.Name.getRawEncoding(),
+      Attribute.Value, Attribute.Type.getRawEncoding(), Attribute.Data0,
+      Attribute.Data1, Attribute.Text.getRawEncoding(), Attribute.Values.size(),
+      Attribute.Types.size());
+  for (uint64_t Value : Attribute.Values)
+    Key = llvm::hash_combine(Key, Value);
+  for (TypeId Type : Attribute.Types)
+    Key = llvm::hash_combine(Key, Type.getRawEncoding());
+  return Key;
+}
+
+static bool attributesEqual(const Attribute &Lhs, const Attribute &Rhs) {
+  return Lhs.Kind == Rhs.Kind && Lhs.Name == Rhs.Name &&
+         Lhs.Value == Rhs.Value && Lhs.Type == Rhs.Type &&
+         Lhs.Values == Rhs.Values && Lhs.Types == Rhs.Types &&
+         Lhs.Data0 == Rhs.Data0 && Lhs.Data1 == Rhs.Data1 &&
+         Lhs.Text == Rhs.Text;
+}
+
 AttributeId AttributeStore::add(Attribute Attribute) {
+  llvm::SmallVector<AttributeId, 1> &Bucket = Lookup[attributeHash(Attribute)];
+  for (AttributeId Existing : Bucket)
+    if (attributesEqual(Attributes[Existing.getRawEncoding()], Attribute))
+      return Existing;
   uint32_t Id = static_cast<uint32_t>(Attributes.size());
   Attributes.push_back(std::move(Attribute));
+  Bucket.push_back(AttributeId(Id));
   return AttributeId(Id);
 }
 

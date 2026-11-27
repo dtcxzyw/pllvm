@@ -273,3 +273,22 @@ TEST(SemIR, InterfaceRoundTripsVisibleFacts) {
   ASSERT_EQ(Parsed.MetaItems.size(), 1u);
   EXPECT_EQ(Parsed.MetaItems[0].Kind, MetaItemKind::Template);
 }
+
+TEST(SemIR, AttributesAreInterned) {
+  Module M;
+  Attribute Attribute;
+  Attribute.Kind = AttributeKind::Enum;
+  Attribute.Name = M.Names.add("nounwind");
+  AttributeId First = M.Attributes.add(Attribute);
+  EXPECT_EQ(M.Attributes.add(Attribute), First);
+  EXPECT_EQ(M.Attributes.size(), 1u);
+
+  Attribute.Value = 4;
+  AttributeId Second = M.Attributes.add(Attribute);
+  EXPECT_NE(Second, First);
+  EXPECT_EQ(M.Attributes.size(), 2u);
+
+  Attribute.Values.push_back(7);
+  EXPECT_EQ(M.Attributes.add(Attribute).getRawEncoding(), 2u);
+  EXPECT_EQ(M.Attributes.size(), 3u);
+}
