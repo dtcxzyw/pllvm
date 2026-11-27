@@ -431,17 +431,17 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
   };
   for (const std::string &Pattern : Options.RpassRemarks)
     if (llvm::Error Error = ValidatePattern(Pattern, "-Rpass="))
-      return std::move(Error);
+      return Error;
   for (const std::string &Pattern : Options.RpassMissedRemarks)
     if (llvm::Error Error = ValidatePattern(Pattern, "-Rpass-missed="))
-      return std::move(Error);
+      return Error;
   for (const std::string &Pattern : Options.RpassAnalysisRemarks)
     if (llvm::Error Error = ValidatePattern(Pattern, "-Rpass-analysis="))
-      return std::move(Error);
+      return Error;
   if (!Options.OptimizationRecordPasses.empty())
     if (llvm::Error Error = ValidatePattern(Options.OptimizationRecordPasses,
                                             "-foptimization-record-passes="))
-      return std::move(Error);
+      return Error;
   return Options;
 }
 

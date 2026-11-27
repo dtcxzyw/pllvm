@@ -1299,10 +1299,12 @@ llvm::Metadata *Lowering::getDebugNode(semir::DebugMetadataId Id) {
   llvm::DICompositeType *Forward = nullptr;
   unsigned CompositeTag = 0;
   if (Node.Kind == semir::DebugMetadataKind::CompositeType) {
-    CompositeTag = Node.FromSource
-                       ? Node.Tag
-                       : (Node.Tag == 1 ? llvm::dwarf::DW_TAG_union_type
-                                        : llvm::dwarf::DW_TAG_structure_type);
+    CompositeTag =
+        Node.FromSource
+            ? Node.Tag
+            : (Node.Tag == 1
+                   ? static_cast<unsigned>(llvm::dwarf::DW_TAG_union_type)
+                   : static_cast<unsigned>(llvm::dwarf::DW_TAG_structure_type));
     Forward = DebugBuilder->createReplaceableCompositeType(
         CompositeTag, Sem.Names.get(Node.Name), getDebugScope(Node.Scope),
         getDebugFile(Node.File), Node.Line, Node.Language, Node.SizeInBits,
@@ -1345,7 +1347,9 @@ llvm::Metadata *Lowering::getDebugNode(semir::DebugMetadataId Id) {
   }
   case semir::DebugMetadataKind::CompileUnit:
     Result = DebugBuilder->createCompileUnit(
-        Node.Language ? Node.Language : llvm::dwarf::DW_LANG_C_plus_plus_14,
+        Node.Language
+            ? Node.Language
+            : static_cast<unsigned>(llvm::dwarf::DW_LANG_C_plus_plus_14),
         getDebugFile(Node.File), Sem.Names.get(Node.Producer), Node.IsOptimized,
         Sem.Names.get(Node.Flags), Node.RuntimeVersion, {},
         static_cast<llvm::DICompileUnit::DebugEmissionKind>(Node.EmissionKind));
@@ -1424,7 +1428,9 @@ llvm::Metadata *Lowering::getDebugNode(semir::DebugMetadataId Id) {
         getDebugType(Node.Type));
     break;
   case semir::DebugMetadataKind::DerivedType: {
-    unsigned Tag = Node.FromSource ? Node.Tag : llvm::dwarf::DW_TAG_typedef;
+    unsigned Tag = Node.FromSource
+                       ? Node.Tag
+                       : static_cast<unsigned>(llvm::dwarf::DW_TAG_typedef);
     if (Tag == llvm::dwarf::DW_TAG_typedef ||
         (!Node.FromSource && Node.Tag == 1))
       Result = DebugBuilder->createTypedef(
@@ -2584,8 +2590,10 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
   }
   for (size_t I = 0; I != Sem.Types.size(); ++I)
     (void)getType(semir::TypeId(static_cast<uint32_t>(I)));
-  if (PendingError)
-    return std::move(PendingError);
+  if (PendingError) {
+    llvm::Error Error = std::move(PendingError);
+    return Error;
+  }
 
   if (Options.DebugInfo || Options.DebugLineTablesOnly ||
       !Sem.DebugMetadata.empty()) {
@@ -2821,7 +2829,8 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
                                    "module verification failed: %s",
                                    Error.c_str());
   }
-  return std::move(Out);
+  std::unique_ptr<llvm::Module> Result = std::move(Out);
+  return Result;
 }
 
 llvm::Expected<std::unique_ptr<llvm::Module>>

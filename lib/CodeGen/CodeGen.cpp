@@ -247,7 +247,7 @@ createTargetMachine(const TargetSettings &Settings,
   if (!Machine)
     return makeError("cannot create target machine for '" +
                      llvm::Twine(TripleName) + "'");
-  return std::move(Machine);
+  return Machine;
 }
 
 void applyTargetAttributes(llvm::Module &Module,

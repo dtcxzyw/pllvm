@@ -663,13 +663,13 @@ public:
     case 'i': {
       uint64_t Bits = 0;
       if (llvm::Error Error = parseNumber(Bits))
-        return std::move(Error);
+        return Error;
       return M.Types.addInteger(static_cast<unsigned>(Bits));
     }
     case 'b': {
       uint64_t Bits = 0;
       if (llvm::Error Error = parseNumber(Bits))
-        return std::move(Error);
+        return Error;
       return M.Types.addByte(static_cast<unsigned>(Bits));
     }
     case 'A':
@@ -677,13 +677,13 @@ public:
     case 'f': {
       uint64_t Value = 0;
       if (llvm::Error Error = parseNumber(Value))
-        return std::move(Error);
+        return Error;
       return M.Types.addFloat(static_cast<FloatKind>(Value));
     }
     case 'p': {
       uint64_t AddressSpace = 0;
       if (llvm::Error Error = parseNumber(AddressSpace))
-        return std::move(Error);
+        return Error;
       return M.Types.addPointer(static_cast<unsigned>(AddressSpace));
     }
     case 'a':
@@ -691,7 +691,7 @@ public:
     case 'X': {
       uint64_t Count = 0;
       if (llvm::Error Error = parseNumber(Count))
-        return std::move(Error);
+        return Error;
       if (Position >= Text.size() || Text[Position++] != '_')
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed interface aggregate");
@@ -705,7 +705,7 @@ public:
     case '{': {
       llvm::SmallVector<TypeId, 0> Fields;
       if (llvm::Error Error = parseFields('}', Fields))
-        return std::move(Error);
+        return Error;
       return M.Types.addStruct(Fields, false, NameId());
     }
     case '<': {
@@ -714,7 +714,7 @@ public:
                                        "malformed packed struct");
       llvm::SmallVector<TypeId, 0> Fields;
       if (llvm::Error Error = parseFields('}', Fields))
-        return std::move(Error);
+        return Error;
       if (Position >= Text.size() || Text[Position++] != '>')
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed packed struct");
@@ -753,7 +753,7 @@ public:
         while (Position < Text.size() && Text[Position] != ')') {
           uint64_t Value = 0;
           if (llvm::Error Error = parseNumber(Value))
-            return std::move(Error);
+            return Error;
           Integers.push_back(static_cast<uint32_t>(Value));
           if (Position < Text.size() && Text[Position] == ',')
             ++Position;

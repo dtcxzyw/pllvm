@@ -211,8 +211,9 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
     Load->setVolatile((Facts.Flags & 16) != 0);
     if (Facts.Flags & 32)
       Load->setAtomic(static_cast<llvm::AtomicOrdering>(Facts.Predicate),
-                      Facts.SyncScope == ~0u ? llvm::SyncScope::System
-                                             : Facts.SyncScope);
+                      Facts.SyncScope == ~0u
+                          ? llvm::SyncScope::System
+                          : static_cast<llvm::SyncScope::ID>(Facts.SyncScope));
   }
   if (auto *Store = llvm::dyn_cast<llvm::StoreInst>(Inst)) {
     if (Facts.Alignment)
@@ -220,8 +221,9 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
     Store->setVolatile((Facts.Flags & 16) != 0);
     if (Facts.Flags & 32)
       Store->setAtomic(static_cast<llvm::AtomicOrdering>(Facts.Predicate),
-                       Facts.SyncScope == ~0u ? llvm::SyncScope::System
-                                              : Facts.SyncScope);
+                       Facts.SyncScope == ~0u
+                           ? llvm::SyncScope::System
+                           : static_cast<llvm::SyncScope::ID>(Facts.SyncScope));
   }
   if (auto *Call = llvm::dyn_cast<llvm::CallBase>(Inst)) {
     Call->setCallingConv(static_cast<llvm::CallingConv::ID>(Facts.CallingConv));
@@ -4161,7 +4163,8 @@ void Builder::clearError() { P->Error.clear(); }
 std::unique_ptr<llvm::Module> Builder::takeModule() {
   finalizeDebugInfoImpl();
   DebugBuilder.reset();
-  return std::move(Module);
+  std::unique_ptr<llvm::Module> Result = std::move(Module);
+  return Result;
 }
 
 Builder *Builder::setCurrent() {
