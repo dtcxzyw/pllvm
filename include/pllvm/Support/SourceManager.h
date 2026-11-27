@@ -126,9 +126,14 @@ private:
     std::string Name;
     llvm::SmallVector<char, 0> Data;
     llvm::SmallVector<uint32_t, 0> LineStarts;
+    /// Line index of the most recent lookup into this buffer. Callers usually
+    /// walk locations in source order, so remembering the previous line lets
+    /// most queries avoid the binary search.
+    mutable uint32_t LastLineIndex = 0;
   };
 
   std::string remapPath(llvm::StringRef Path) const;
+  uint32_t getLineIndex(const Buffer &Buffer, uint32_t Offset) const;
 
   llvm::SmallVector<std::unique_ptr<Buffer>, 4> Buffers;
   llvm::SmallVector<std::string, 4> SearchPaths;

@@ -84,15 +84,37 @@ SourceRange SourceManager::getRange(FileID File, uint32_t Begin,
   return SourceRange(getLocation(File, Begin), getLocation(File, End));
 }
 
+uint32_t SourceManager::getLineIndex(const Buffer &Buffer,
+                                     uint32_t Offset) const {
+  uint32_t Last = Buffer.LastLineIndex;
+  uint32_t LineCount = static_cast<uint32_t>(Buffer.LineStarts.size());
+  if (Offset >= Buffer.LineStarts[Last] &&
+      (Last + 1 >= LineCount || Offset < Buffer.LineStarts[Last + 1]))
+    return Last;
+  if (Last + 1 < LineCount && Offset >= Buffer.LineStarts[Last + 1] &&
+      (Last + 2 >= LineCount || Offset < Buffer.LineStarts[Last + 2])) {
+    Buffer.LastLineIndex = Last + 1;
+    return Last + 1;
+  }
+  if (Last > 0 && Offset >= Buffer.LineStarts[Last - 1] &&
+      Offset < Buffer.LineStarts[Last]) {
+    Buffer.LastLineIndex = Last - 1;
+    return Last - 1;
+  }
+  const auto *It = llvm::upper_bound(Buffer.LineStarts, Offset);
+  uint32_t LineIndex =
+      static_cast<uint32_t>(It - Buffer.LineStarts.begin()) - 1;
+  Buffer.LastLineIndex = LineIndex;
+  return LineIndex;
+}
+
 LineCol SourceManager::getLineCol(SourceLocation Location) const {
   if (!hasBuffer(Location.getFile()))
     return {};
   const Buffer &Buffer = *Buffers[Location.getFile().getRawEncoding()];
   uint32_t Offset =
       std::min<uint32_t>(Location.getOffset(), Buffer.Data.size());
-  const auto *It = llvm::upper_bound(Buffer.LineStarts, Offset);
-  uint32_t LineIndex =
-      static_cast<uint32_t>(It - Buffer.LineStarts.begin()) - 1;
+  uint32_t LineIndex = getLineIndex(Buffer, Offset);
   return {LineIndex + 1, Offset - Buffer.LineStarts[LineIndex] + 1};
 }
 
@@ -102,9 +124,7 @@ SourceLocation SourceManager::getLineStart(SourceLocation Location) const {
   const Buffer &Buffer = *Buffers[Location.getFile().getRawEncoding()];
   uint32_t Offset =
       std::min<uint32_t>(Location.getOffset(), Buffer.Data.size());
-  const auto *It = llvm::upper_bound(Buffer.LineStarts, Offset);
-  uint32_t LineIndex =
-      static_cast<uint32_t>(It - Buffer.LineStarts.begin()) - 1;
+  uint32_t LineIndex = getLineIndex(Buffer, Offset);
   return SourceLocation(Location.getFile(), Buffer.LineStarts[LineIndex]);
 }
 
@@ -114,9 +134,7 @@ llvm::StringRef SourceManager::getLine(SourceLocation Location) const {
   const Buffer &Buffer = *Buffers[Location.getFile().getRawEncoding()];
   uint32_t Offset =
       std::min<uint32_t>(Location.getOffset(), Buffer.Data.size());
-  const auto *It = llvm::upper_bound(Buffer.LineStarts, Offset);
-  uint32_t LineIndex =
-      static_cast<uint32_t>(It - Buffer.LineStarts.begin()) - 1;
+  uint32_t LineIndex = getLineIndex(Buffer, Offset);
   uint32_t Begin = Buffer.LineStarts[LineIndex];
   uint32_t End = LineIndex + 1 < Buffer.LineStarts.size()
                      ? Buffer.LineStarts[LineIndex + 1]
