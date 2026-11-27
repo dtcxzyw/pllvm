@@ -7019,8 +7019,7 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
     }
   }
 
-  std::string Mangled = Key;
-  semir::NameId NameId = Module.Names.add(Mangled);
+  semir::NameId NameId = Module.Names.add(Key);
   semir::TypeId FunctionType =
       Module.Types.addFunction(ReturnType, ParamTypes, VarArg);
   semir::Function Function;
@@ -15163,15 +15162,16 @@ semir::ConstantId Sema::Impl::parseTemplateReference(semir::TypeId Expected,
     error(DiagnosticID::err_expected_token, Cursor.getIndex(), {"<", Name});
     return Module.Constants.addSimple(semir::ConstantKind::Undef, Expected);
   }
+  const TemplateDef *Definition = findTemplateDefinition(Name);
   size_t ParameterIndex = 0;
-  while (templateParamIsType(Name, ParameterIndex) ||
-         templateParamType(Name, ParameterIndex).isValid()) {
-    if (templateParamIsType(Name, ParameterIndex)) {
+  while (Definition && ParameterIndex < Definition->Params.size()) {
+    const TemplateParam &Param = Definition->Params[ParameterIndex];
+    if (Param.ParamKind != TemplateParam::Kind::Type && !Param.Type.isValid())
+      break;
+    if (Param.ParamKind == TemplateParam::Kind::Type) {
       TypeArgs.push_back(parseType(Cursor, Depth));
     } else {
-      semir::TypeId ValueType = templateParamType(Name, ParameterIndex);
-      if (!ValueType.isValid())
-        ValueType = Module.Types.addInteger(64);
+      semir::TypeId ValueType = Param.Type;
       if (Module.Types.get(ValueType).Kind == semir::TypeKind::Integer) {
         TokenIndex Next;
         ValueArgs.push_back(parseTemplateIntExpression(
