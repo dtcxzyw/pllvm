@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Meta/Reflection.h"
 
+#include "llvm/ADT/StringMap.h"
+
 namespace pllvm::meta {
 
 namespace {
@@ -47,10 +49,14 @@ const MetaFunction Functions[] = {
 llvm::ArrayRef<MetaFunction> getMetaFunctions() { return Functions; }
 
 const MetaFunction *findMetaFunction(llvm::StringRef Name) {
-  for (const MetaFunction &Function : Functions)
-    if (Function.Name == Name)
-      return &Function;
-  return nullptr;
+  static const llvm::StringMap<const MetaFunction *> Index = [] {
+    llvm::StringMap<const MetaFunction *> Map;
+    for (const MetaFunction &Function : Functions)
+      Map[Function.Name] = &Function;
+    return Map;
+  }();
+  auto Found = Index.find(Name);
+  return Found == Index.end() ? nullptr : Found->second;
 }
 
 } // namespace pllvm::meta
