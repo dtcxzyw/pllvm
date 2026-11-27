@@ -330,6 +330,10 @@ object or assembly output (`-c`, `-S`, or the default). `--emit-llvm` and
 `--emit-llvm-text` do not run that pipeline and do not produce remarks; use
 `opt` on the emitted IR when you need pass remarks for IR output.
 
+Remarks use the debug locations in the emitted IR. Add `-g` or
+`-gline-tables-only` (`-gmlt`) to map them to `.pll` file, line, and column;
+without a debug location clang prints `<unknown>:0:0`.
+
 ## Checklist
 
 - Are function-scoped allocas at the top of the entry block, before calls?
