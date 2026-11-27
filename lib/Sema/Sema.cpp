@@ -3655,6 +3655,8 @@ void Sema::Impl::resolveDeferredFunctions() {
 }
 
 void Sema::Impl::preinstantiateTemplates() {
+  if (Templates.empty())
+    return;
   for (const FunctionInfo &Info : FunctionInfos) {
     if (!Info.HasBody || !Info.ID.isValid())
       continue;
@@ -5812,11 +5814,18 @@ void Sema::Impl::evaluateFunctionConstants(const FunctionInfo &Info) {
         LocalConstScopes.pop_back();
       continue;
     }
+    // Only declarations at the start of a line are hoisted.  Check the
+    // token kind and spelling first because computing a token's line requires
+    // a binary search over the file's line table, and these words are rare.
+    if (Kind != TokenKind::Identifier)
+      continue;
+    llvm::StringRef Word = this->syntax().Tokens.getSpelling(CurrentTokenIndex);
+    if (Word != "const" && Word != "static_assert")
+      continue;
     bool LineStart = Index == Begin ||
                      this->syntax().Tokens.getLine(CurrentTokenIndex) >
                          this->syntax().Tokens.getLine(TokenIndex(Index - 1));
-    llvm::StringRef Word = this->syntax().Tokens.getSpelling(CurrentTokenIndex);
-    if (!LineStart || (Word != "const" && Word != "static_assert"))
+    if (!LineStart)
       continue;
     uint32_t Last = Index;
     uint32_t Line = this->syntax().Tokens.getLine(CurrentTokenIndex);
