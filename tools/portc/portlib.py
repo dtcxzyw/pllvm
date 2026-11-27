@@ -78,10 +78,38 @@ def run(
     return result
 
 
+_STRING_LITERAL = re.compile(r'("(?:\\.|[^"\\])*")')
+
+
+def strip_extension_hints(line: str) -> str:
+    """Drop signext/zeroext while leaving string literals untouched.
+
+    clang emits these as parameter/return hints for the native calling
+    convention. pllvm's ABI lowering chooses the extension for the selected
+    target, so keeping the source target's hints would leak one target's
+    choice into a portable module.
+    """
+    if line.lstrip().startswith(";"):
+        return line
+    parts = _STRING_LITERAL.split(line)
+    changed = False
+    for index in range(0, len(parts), 2):
+        part = parts[index]
+        stripped = re.sub(r"(?<!\w)(?:signext|zeroext)(?!\w)\s*", "", part)
+        if stripped != part:
+            changed = True
+            part = stripped
+        if changed:
+            part = re.sub(r"[ \t]+([,\)\]\}])", r"\1", part)
+        parts[index] = part
+    return "".join(parts)
+
+
 def normalize(ir: str) -> str:
     """Drop host-specific module state while preserving loop metadata."""
     lines: list[str] = []
     for line in ir.splitlines():
+        line = strip_extension_hints(line)
         if line.startswith(
             (
                 "; ModuleID",

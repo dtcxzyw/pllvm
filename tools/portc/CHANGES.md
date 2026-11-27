@@ -108,3 +108,9 @@ These files live under `work/` and are not committed.
 - The macro pass also maps `DeclRefExpr` uses of C enum constants to named
   pllvm constants. Attribution uses the source offset and verifies the
   identifier bytes, so unrelated same-value literals stay numeric.
+
+## Native extension hints
+
+- `normalize` now removes `signext` and `zeroext` from generated calls,
+  declarations, and definitions. They record the native target's choice for a
+  narrow C argument, which must not be baked into a portable pllvm module.

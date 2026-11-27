@@ -146,3 +146,20 @@ def test_annotate_skips_only_the_failed_comment_location(tmp_path, monkeypatch, 
     assert "first" not in annotated
     assert "second" in annotated
     assert "skipped 1 comment location" in capsys.readouterr().err
+
+
+def test_normalize_strips_native_extension_hints():
+    ir = """\
+define zeroext i1 @flag(i8 signext %value) {
+entry:
+  ret i1 true
+}
+
+declare void @consume(i8 zeroext)
+"""
+
+    normalized = portlib.normalize(ir)
+
+    assert "zeroext" not in normalized
+    assert "signext" not in normalized
+    assert portlib.strip_extension_hints('!0 = !{!"signext"}') == '!0 = !{!"signext"}'
