@@ -875,21 +875,35 @@ static bool hasUnsupportedCHeader(llvm::StringRef Path,
   constexpr unsigned MaxNesting = 256;
   unsigned DelimiterDepth = 0;
   unsigned PrefixRun = 0;
+  unsigned ChainRun = 0;
   unsigned SquareDepth = 0;
   unsigned ConsecutiveSquares = 0;
   unsigned AttributeDepth = 0;
   auto TooDeep = [&] {
-    if (DelimiterDepth + PrefixRun <= MaxNesting)
+    if (DelimiterDepth + PrefixRun + ChainRun <= MaxNesting)
       return false;
     Diagnostics.report(DiagnosticID::err_c_import_nesting_too_deep,
                        SourceLocation(), {std::to_string(MaxNesting)});
     return true;
   };
   clang::Token Tok;
+  bool AfterCloser = false;
   for (;;) {
     Lexer.LexFromRawLexer(Tok);
     if (Tok.is(clang::tok::eof))
       return false;
+    // A `(` that directly follows a closing delimiter continues a chain of
+    // cast-like groups, which clang parses recursively.
+    if (AfterCloser && Tok.is(clang::tok::l_paren)) {
+      ++ChainRun;
+      if (TooDeep())
+        return true;
+    }
+    if (Tok.isOneOf(clang::tok::semi, clang::tok::comma, clang::tok::l_brace,
+                    clang::tok::r_brace))
+      ChainRun = 0;
+    AfterCloser = Tok.isOneOf(clang::tok::r_paren, clang::tok::r_square,
+                              clang::tok::r_brace);
     if (Tok.is(clang::tok::l_square)) {
       ++SquareDepth;
       ++DelimiterDepth;

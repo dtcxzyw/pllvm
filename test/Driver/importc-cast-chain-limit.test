@@ -1,0 +1,9 @@
+; RUN: %python -c "p=r'%t'; open(p+'.cast.h','w').write('int x = ' + '(int)'*1000 + '1;\n'); open(p+'.cast.pll','w').write('importC \"' + p + '.cast.h\" as c\n')"
+; RUN: not %pllvm --check %t.cast.pll 2>&1 | %FileCheck %s
+; CHECK: error: C header nesting exceeds 256 levels
+
+; A chain of cast-like groups recurses once per group in clang's expression
+; parser. Groups in separate expressions reset the count, so a header with many
+; function-pointer calls still imports.
+; RUN: %python -c "p=r'%t'; open(p+'.fp.h','w').write('typedef int (*FP)(int);\n' + ''.join('int f%d(FP P) { return (*P)(%d); }\n' % (i, i) for i in range(300))); open(p+'.fp.pll','w').write('importC \"' + p + '.fp.h\" as c\n')"
+; RUN: %pllvm --check %t.fp.pll
