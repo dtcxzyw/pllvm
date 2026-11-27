@@ -2512,7 +2512,7 @@ ExpandedTokens expandHygienicMacros(TokenizedBuffer Tokens,
     }
   }
   if (!HasMacroWork)
-    return ExpandedTokens{std::move(Tokens), {}};
+    return ExpandedTokens{std::move(Tokens), {}, true};
 
   llvm::StringMap<MacroDefinition> Macros;
   llvm::StringMap<MetaDefinition> MetaFunctions;
@@ -2526,6 +2526,8 @@ ExpandedTokens expandHygienicMacros(TokenizedBuffer Tokens,
     if (!Expander.didExpand()) {
       if (Last && Last->Tokens.size() == Next.Tokens.size())
         return std::move(*Last);
+      // Removing macro definitions already changed the stream, so this result
+      // is never identical to the input token sequence.
       return Next;
     }
     Inherited = Next.Insertions;

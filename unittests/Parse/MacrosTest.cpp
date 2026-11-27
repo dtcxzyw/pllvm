@@ -443,3 +443,32 @@ TEST(Macros, ExpandsNestedInvocationInsideModuleFunction) {
           SawModuleFunction = true;
   EXPECT_TRUE(SawModuleFunction);
 }
+
+TEST(Macros, ReportsUnchangedTokenStream) {
+  SourceManager Source;
+  DiagnosticEngine Diagnostics(Source);
+  FileID File = Source.addBuffer("test.pll", "define void @f() {\n"
+                                             "entry:\n"
+                                             "  ret void\n"
+                                             "}\n");
+  TokenizedBuffer Lexed = Lexer::tokenize(Source, File, Diagnostics);
+  ExpandedTokens Expanded = expandHygienicMacros(Lexed, Diagnostics);
+  ASSERT_FALSE(Diagnostics.hasErrors());
+  EXPECT_TRUE(Expanded.Unchanged);
+  EXPECT_TRUE(Expanded.Insertions.empty());
+}
+
+TEST(Macros, RemovingDefinitionsIsNotAnUnchangedStream) {
+  SourceManager Source;
+  DiagnosticEngine Diagnostics(Source);
+  FileID File =
+      Source.addBuffer("test.pll", "macro @unused() -> code { quote { } }\n"
+                                   "define void @f() {\n"
+                                   "entry:\n"
+                                   "  ret void\n"
+                                   "}\n");
+  TokenizedBuffer Lexed = Lexer::tokenize(Source, File, Diagnostics);
+  ExpandedTokens Expanded = expandHygienicMacros(std::move(Lexed), Diagnostics);
+  ASSERT_FALSE(Diagnostics.hasErrors());
+  EXPECT_FALSE(Expanded.Unchanged);
+}

@@ -1179,6 +1179,9 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
                   : collectMacroSources(Tokens);
   llvm::SmallVector<MacroSource, 0> ImportedMacroSources;
   std::optional<ExpandedTokens> ExpandedHolder;
+  std::unique_ptr<ParsedFile> ProbeStorage;
+  bool ReuseProbe = false;
+  bool Relexed = false;
   if (!BuiltinLibc) {
     TokenizedBuffer ProbeTokens = Tokens;
     DiagnosticEngine ProbeDiagnostics(SourceManagerRef);
@@ -1259,20 +1262,30 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
       FileID CombinedFile = SourceManagerRef.addBuffer(
           SourceManagerRef.getDisplayName(File), Combined);
       Tokens = Lexer::tokenize(SourceManagerRef, CombinedFile, Diagnostics);
+      Relexed = true;
     }
     ExpandedHolder = expandHygienicMacros(std::move(Tokens), Diagnostics,
                                           Origins, DataLayout);
+    // The probe parse is discarded when it produced diagnostics; the final
+    // parse must report them. Otherwise it is a valid parse of the same token
+    // stream whenever expansion left the stream untouched.
+    ReuseProbe = ProbeDiagnostics.getDiagnostics().empty();
+    ProbeStorage = std::make_unique<ParsedFile>(std::move(Probe));
   } else {
     ExpandedHolder =
         expandHygienicMacros(std::move(Tokens), Diagnostics, {}, DataLayout);
   }
   ExpandedTokens Expanded = std::move(*ExpandedHolder);
-  ParsedFile Parsed =
-      Parser::parseTokens(SourceManagerRef, std::move(Expanded.Tokens),
-                          Diagnostics, Expanded.Insertions);
+  std::unique_ptr<ParsedFile> Parsed;
+  if (ReuseProbe && !Relexed && Expanded.Unchanged)
+    Parsed = std::move(ProbeStorage);
+  else
+    Parsed = std::make_unique<ParsedFile>(
+        Parser::parseTokens(SourceManagerRef, std::move(Expanded.Tokens),
+                            Diagnostics, Expanded.Insertions));
   if (Diagnostics.hasErrors())
     return nullptr;
-  Unit.Parsed = std::make_unique<ParsedFile>(std::move(Parsed));
+  Unit.Parsed = std::move(Parsed);
 
   if (!OptsRef.CacheDir.empty()) {
     llvm::SmallVector<std::string, 0> CHeaders;

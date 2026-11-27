@@ -27,6 +27,10 @@ struct MacroInsertion {
 struct ExpandedTokens {
   TokenizedBuffer Tokens;
   llvm::SmallVector<MacroInsertion, 0> Insertions;
+  /// True when expansion made no change at all, so the result has the same
+  /// token sequence as the input. Callers that already parsed the input can
+  /// reuse that parse instead of parsing the result again.
+  bool Unchanged = false;
 };
 
 /// Expands hygienic `macro` definitions and `@name!(...)` invocations over the
