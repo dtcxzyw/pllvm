@@ -12498,10 +12498,14 @@ void Sema::Impl::parseAttributes(
       continue;
     }
     semir::AttributeId Attr = parseSingleAttribute(Cursor);
-    if (Attr.isValid())
+    if (Attr.isValid()) {
       Attrs.push_back(Attr);
-    else if (!Cursor.atEnd() && !Cursor.at(TokenKind::LBrace) &&
-             !Cursor.at(TokenKind::Comma))
+      continue;
+    }
+    // Any token that parseSingleAttribute did not consume must be skipped.
+    // Leaving a `{` in place here would spin forever when StopAtBrace is
+    // false, which malformed parse trees can reach.
+    if (!Cursor.atEnd())
       Cursor.advance();
   }
 }
