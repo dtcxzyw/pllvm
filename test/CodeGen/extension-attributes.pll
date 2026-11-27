@@ -4,16 +4,19 @@
 ; RUN: %FileCheck %s --check-prefix=AARCH64 --input-file=%t.aarch64.ll
 ; RUN: %pllvm --target riscv64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.riscv.ll
 ; RUN: %FileCheck %s --check-prefix=RISCV --input-file=%t.riscv.ll
-; X86: define zeroext i1 @bool_ret(i1 %x)
+; pllvm definitions and pllvm module imports do not get implicit extension
+; attributes. Only explicit attributes or C ABI lowering add them.
+; X86: define i1 @bool_ret(i1 %x)
 ; X86: define i8 @small(i8 %x)
 ; X86: call i8 @module_small(i8 %x)
 ; AARCH64: define i1 @bool_ret(i1 %x)
 ; AARCH64: define i8 @small(i8 %x)
 ; AARCH64: call i8 @module_small(i8 %x)
-; RISCV: define zeroext i1 @bool_ret(i1 zeroext %x)
-; RISCV: define signext i8 @small(i8 signext %x)
-; RISCV: call signext i8 @module_small(i8 signext %x)
-; RISCV-NOT: noext
+; RISCV: define i1 @bool_ret(i1 %x)
+; RISCV: define i8 @small(i8 %x)
+; RISCV: call i8 @module_small(i8 %x)
+; RISCV-NOT: signext
+; RISCV-NOT: zeroext
 
 import extension_module
 

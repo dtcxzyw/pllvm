@@ -279,10 +279,8 @@ struct CImporter::Impl {
   void importCHeaders(llvm::ArrayRef<std::string> Headers,
                       llvm::StringRef NameSpace);
 
-  semir::AttributeId makeCAbiExtensionAttribute(semir::TypeId Type);
   void addABIAttributes(semir::Function &Function, const CAbiInfo &ReturnAbi,
                         llvm::ArrayRef<CAbiInfo> ParameterAbi);
-  void addTargetExtensionAttributes(semir::Function &Function);
 
   void createCExportWrapper(semir::FunctionId SourceId,
                             llvm::ArrayRef<CAbiInfo> ParameterAbi,
@@ -2182,28 +2180,6 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
   return WrapperId;
 }
 
-semir::AttributeId
-CImporter::Impl::makeCAbiExtensionAttribute(semir::TypeId Type) {
-  const semir::Type &Record = Module.Types.get(Type);
-  if (Record.Kind != semir::TypeKind::Integer)
-    return semir::AttributeId();
-  llvm::StringRef Name;
-  if (TargetTriple.isRISCV()) {
-    if (Record.Data0 == 1)
-      Name = "zeroext";
-    else if (Record.Data0 > 1 && Record.Data0 < 32)
-      Name = "signext";
-  } else if (TargetTriple.isX86() && Record.Data0 == 1) {
-    Name = "zeroext";
-  }
-  if (Name.empty())
-    return semir::AttributeId();
-  semir::Attribute Attribute;
-  Attribute.Kind = semir::AttributeKind::Enum;
-  Attribute.Name = Module.Names.add(Name);
-  return Module.Attributes.add(Attribute);
-}
-
 void CImporter::Impl::addABIAttributes(semir::Function &Function,
                                        const CAbiInfo &ReturnAbi,
                                        llvm::ArrayRef<CAbiInfo> ParameterAbi) {
@@ -2285,55 +2261,11 @@ void CImporter::Impl::addABIAttributes(semir::Function &Function,
   }
 }
 
-void CImporter::Impl::addTargetExtensionAttributes(semir::Function &Function) {
-  if (Function.IsDeclaration || Function.HasCExport)
-    return;
-  auto Add = [&](llvm::SmallVectorImpl<semir::AttributeId> &Attrs,
-                 semir::TypeId Type, bool Parameter) {
-    for (semir::AttributeId Id : Attrs) {
-      llvm::StringRef Name = Module.Names.get(Module.Attributes.get(Id).Name);
-      if (Name == "signext" || Name == "zeroext")
-        return;
-    }
-    const semir::Type &Record = Module.Types.get(Type);
-    if (Record.Kind != semir::TypeKind::Integer)
-      return;
-    llvm::StringRef Name;
-    if (TargetTriple.isRISCV() && TargetTriple.isArch64Bit()) {
-      if (Record.Data0 == 1)
-        Name = "zeroext";
-      else if (Record.Data0 > 1 && Record.Data0 < 32)
-        Name = "signext";
-    } else if (TargetTriple.isX86() && TargetTriple.isArch64Bit() &&
-               !TargetTriple.isOSWindows() && !Parameter && Record.Data0 == 1) {
-      Name = "zeroext";
-    }
-    if (Name.empty())
-      return;
-    semir::Attribute Attribute;
-    Attribute.Kind = semir::AttributeKind::Enum;
-    Attribute.Name = Module.Names.add(Name);
-    Attrs.push_back(Module.Attributes.add(Attribute));
-  };
-  const semir::Type &FunctionType = Module.Types.get(Function.Type);
-  Add(Function.ReturnAttributes, semir::TypeId(FunctionType.Data0), false);
-  Function.ParamAttributes.resize(Function.Params.size());
-  for (size_t I = 0; I != Function.Params.size(); ++I)
-    Add(Function.ParamAttributes[I], Module.Values.get(Function.Params[I]).Type,
-        true);
-}
-
 bool CImporter::Impl::classifyCAbiSignature(
     semir::TypeId ReturnType, llvm::ArrayRef<semir::TypeId> Params,
     CAbiInfo &ReturnAbi, llvm::SmallVectorImpl<CAbiInfo> &ParameterAbi) {
   llvm::SmallVector<semir::TypeId, 0> LogicalParams(Params.begin(),
                                                     Params.end());
-  bool Aggregate = isCAbiAggregate(ReturnType);
-  for (semir::TypeId Param : LogicalParams)
-    Aggregate |= isCAbiAggregate(Param);
-  if (!Aggregate)
-    return true;
-
   std::string Source;
   std::string Error;
   if (!buildCAbiSource(ReturnType, Params, Source, Error)) {
@@ -2415,16 +2347,14 @@ void CImporter::createCExportWrapper(semir::FunctionId SourceFunction,
   Implementation->createCExportWrapper(SourceFunction, ParameterAbi, ReturnAbi);
 }
 
-semir::AttributeId CImporter::makeCAbiExtensionAttribute(semir::TypeId Type) {
-  return Implementation->makeCAbiExtensionAttribute(Type);
+void CImporter::addCAbiAttributes(semir::Function &Function,
+                                  const CAbiInfo &ReturnAbi,
+                                  llvm::ArrayRef<CAbiInfo> ParameterAbi) {
+  Implementation->addABIAttributes(Function, ReturnAbi, ParameterAbi);
 }
 
 bool CImporter::queryLayouts(llvm::StringRef Source, CImportLayouts &Layouts) {
   return Implementation->collectLayouts(Source, Layouts);
-}
-
-void CImporter::addTargetExtensionAttributes(semir::Function &Function) {
-  Implementation->addTargetExtensionAttributes(Function);
 }
 
 uint64_t CImporter::headerSetFingerprint(const CImportOptions &Options,

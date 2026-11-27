@@ -149,12 +149,9 @@ public:
                             llvm::ArrayRef<CAbiInfo> ParameterAbi,
                             CAbiInfo ReturnAbi);
 
-  /// Creates a zeroext/signext attribute for an exported type, if required by
-  /// the target ABI.
-  semir::AttributeId makeCAbiExtensionAttribute(semir::TypeId Type);
-
-  /// Adds target ABI extension attributes to a parsed function.
-  void addTargetExtensionAttributes(semir::Function &Function);
+  /// Adds the ABI attributes selected by clang to an exported signature.
+  void addCAbiAttributes(semir::Function &Function, const CAbiInfo &ReturnAbi,
+                         llvm::ArrayRef<CAbiInfo> ParameterAbi);
 
   /// Parses a synthetic C declaration source and returns record, enum, and
   /// typedef layouts for validating C export signatures.

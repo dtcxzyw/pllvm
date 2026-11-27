@@ -85,7 +85,7 @@ def strip_extension_hints(line: str) -> str:
     """Drop signext/zeroext while leaving string literals untouched.
 
     clang emits these as parameter/return hints for the native calling
-    convention. pllvm's ABI lowering chooses the extension for the selected
+    convention. LLVM's target lowering chooses the extension for the selected
     target, so keeping the source target's hints would leak one target's
     choice into a portable module.
     """

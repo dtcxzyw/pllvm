@@ -176,43 +176,20 @@ They are directional:
 
 The attributes do not have to match on both sides. A mismatch can be
 well-defined when the lowered ABI is compatible, but matching them is
-recommended. If no extension attribute is present, the extension kind is
-target-specific; some targets require one.
+recommended. If no extension attribute is present, LLVM's target lowering
+chooses how to extend the value.
 
-pllvm separates external and non-external functions:
-
-- Non-external functions are functions defined in pllvm and functions imported
-  from pllvm modules. The compiler selects `signext` or `zeroext` for their
-  small integer parameters and returns based on the target. The selection is
-  used consistently at definitions and call sites and, for functions visible to
-  importers, recorded in the module interface. Source code does not write these
-  attributes.
-- External functions are `importC` declarations, `#[c_export]` definitions, and
-  hand-written `declare` statements. `importC` and `#[c_export]` follow the C
-  ABI. A hand-written `declare` gets no implicit extension attribute; write
-  `signext` or `zeroext` at the declaration and call sites if the external ABI
-  requires it.
+pllvm does not infer extension attributes. Non-external functions and calls use
+only the attributes written in the source or imported from a pllvm module
+interface; the compiler does not add a target-specific default. This keeps the
+module independent of the host target. `importC` and `#[c_export]` use clang's
+C ABI information, so their external boundary carries whatever `signext` or
+`zeroext` the C ABI requires. A hand-written `declare` also gets no implicit
+attribute; write one at the declaration and call sites if the external ABI
+requires it.
 
 pllvm does not emit `noext`. For an external boundary, do not choose a different
 extension per target as a performance knob; use the target ABI.
-
-The compiler-selected extension policy for signless integers is:
-
-| Target | `i1` | `i8`, `i16`, and other widths below 32 |
-|---|---|---|
-| x86_64 | `zeroext` on returns | no implicit attribute |
-| aarch64 | no implicit attribute | no implicit attribute |
-| riscv64 | `zeroext` on parameters and returns | `signext` on parameters and returns |
-| other | no implicit attribute | no implicit attribute |
-
-The RISC-V rule follows the target ABI, which requires a definite extension for
-sub-word arguments and results. Because pllvm integers are signless, the
-internal pllvm ABI uses sign extension for widths above one. On x86_64 and
-AArch64 the target ABI does not require an extension attribute for sub-word
-parameters, and pllvm does not add one. The selection is applied to the
-definition, to every call site, and to the exported interface record for a
-non-external function. Importing a pllvm module therefore observes the same
-attributes that the defining module recorded.
 
 ```llvm
 declare void @take_signed(i8 signext)

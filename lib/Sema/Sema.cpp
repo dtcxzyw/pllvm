@@ -5266,29 +5266,17 @@ void Sema::Impl::createCExportWrappers() {
                           "' with aggregate parameters or return"});
       continue;
     }
-    if (!Aggregate) {
-      if (ExportName != SourceName)
-        Function.Name = Module.Names.add(ExportName);
-      semir::AttributeId ReturnExtension =
-          Importer.makeCAbiExtensionAttribute(ReturnType);
-      if (ReturnExtension.isValid())
-        Function.ReturnAttributes.push_back(ReturnExtension);
-      for (size_t I = 0; I != Params.size(); ++I) {
-        semir::AttributeId Extension =
-            Importer.makeCAbiExtensionAttribute(Params[I]);
-        if (!Extension.isValid())
-          continue;
-        if (Function.ParamAttributes.size() <= I)
-          Function.ParamAttributes.resize(Params.size());
-        Function.ParamAttributes[I].push_back(Extension);
-      }
-      continue;
-    }
     codegen::CAbiInfo ReturnAbi;
     llvm::SmallVector<codegen::CAbiInfo, 0> ParameterAbi;
     if (!Importer.classifyCAbiSignature(ReturnType, Params, ReturnAbi,
                                         ParameterAbi))
       continue;
+    if (!Aggregate) {
+      if (ExportName != SourceName)
+        Function.Name = Module.Names.add(ExportName);
+      Importer.addCAbiAttributes(Function, ReturnAbi, ParameterAbi);
+      continue;
+    }
     Importer.createCExportWrapper(Info.ID, ParameterAbi, ReturnAbi);
   }
 }
@@ -7002,7 +6990,6 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
   for (const auto &Attributes : Stored.ParamAttributes)
     validateTargetAttributeTargets(Attributes, DefinitionToken);
   applyDefaultAttributes(Stored);
-  getCImporter().addTargetExtensionAttributes(Stored);
   validateTargetSettings(Definition.Node, Stored);
 
   llvm::StringMap<semir::ValueId> SavedValues;
@@ -13423,7 +13410,6 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
     CheckTarget("amdgpu_", "amdgcn");
   }
   applyDefaultAttributes(Stored);
-  getCImporter().addTargetExtensionAttributes(Stored);
 }
 
 void Sema::Impl::applyDefaultAttributes(semir::Function &Function,
