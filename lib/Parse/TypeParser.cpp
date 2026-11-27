@@ -258,7 +258,7 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
     return Module.Types.addVector(Element, Count, Scalable);
   }
   if (Cursor.at(TokenKind::Identifier)) {
-    std::string Word = Cursor.spelling().str();
+    llvm::StringRef Word = Cursor.spelling();
     Cursor.advance();
     if (Word == "void")
       return Module.VoidType;
@@ -270,18 +270,20 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
       return Module.MetadataType;
     if (isIntegerTypeSpelling(Word)) {
       uint64_t Bits = 0;
-      llvm::StringRef(Word).drop_front().getAsInteger(10, Bits);
+      Word.drop_front().getAsInteger(10, Bits);
       if (Bits == 0 || Bits > (1u << 23)) {
-        Host.reportTypeError(DiagnosticID::err_invalid_type, Start, {Word});
+        Host.reportTypeError(DiagnosticID::err_invalid_type, Start,
+                             {Word.str()});
         Bits = 32;
       }
       return Module.Types.addInteger(static_cast<unsigned>(Bits));
     }
     if (isByteTypeSpelling(Word)) {
       uint64_t Bits = 0;
-      llvm::StringRef(Word).drop_front().getAsInteger(10, Bits);
+      Word.drop_front().getAsInteger(10, Bits);
       if (Bits == 0 || Bits > (1u << 23)) {
-        Host.reportTypeError(DiagnosticID::err_invalid_type, Start, {Word});
+        Host.reportTypeError(DiagnosticID::err_invalid_type, Start,
+                             {Word.str()});
         Bits = 8;
       }
       return Module.Types.addByte(static_cast<unsigned>(Bits));
@@ -337,7 +339,7 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
     semir::TypeId Binding = Host.lookupTypeBinding(Word);
     if (Binding.isValid())
       return Binding;
-    Host.reportTypeError(DiagnosticID::err_unknown_type, Start, {Word});
+    Host.reportTypeError(DiagnosticID::err_unknown_type, Start, {Word.str()});
     return Module.VoidType;
   }
   Host.reportTypeError(DiagnosticID::err_expected_type, Start, {});

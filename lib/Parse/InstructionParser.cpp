@@ -909,17 +909,18 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     return;
   }
   TokenIndex OpcodeToken = Cursor.getIndex();
-  std::string OpcodeName = Cursor.spelling().str();
+  llvm::StringRef OpcodeName = Cursor.spelling();
   Cursor.advance();
 
   auto ReportInvalidInstructionFlags = [&](uint16_t Flags) {
     uint16_t Invalid = Flags & ~allowedInstructionFlags(OpcodeName);
     if (!Invalid)
       return;
-    Context.Host.reportError(DiagnosticID::err_invalid_instruction, OpcodeToken,
-                             {"instruction flag '" +
-                              firstInstructionFlagName(Invalid).str() +
-                              "' is not valid on '" + OpcodeName + "'"});
+    Context.Host.reportError(
+        DiagnosticID::err_invalid_instruction, OpcodeToken,
+        {("instruction flag '" + firstInstructionFlagName(Invalid) +
+          "' is not valid on '" + OpcodeName + "'")
+             .str()});
   };
 
   std::function<semir::MetadataId(TokenCursor &)> ParseMetadataValue;
@@ -1110,7 +1111,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     if (HasFastMath && !FastMathApplicable) {
       Context.Host.reportError(
           DiagnosticID::err_invalid_instruction, OpcodeToken,
-          {"fast-math flags are not valid on '" + OpcodeName + "'"});
+          {("fast-math flags are not valid on '" + OpcodeName + "'").str()});
       EffectiveFastMath = 0;
       ExplicitFastMath = false;
     }
@@ -1510,7 +1511,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
       HasFastMath = true;
     }
     TokenIndex PredicateToken = Cursor.getIndex();
-    std::string PredicateName = Cursor.spelling().str();
+    llvm::StringRef PredicateName = Cursor.spelling();
     Cursor.advance();
     semir::TypeId OperandType = ParseInstructionType(Cursor);
     semir::ValueId Lhs = ParseInstructionValue(OperandType, Cursor);
@@ -1521,7 +1522,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     if (!Predicate) {
       Context.Host.reportError(
           DiagnosticID::err_invalid_instruction, PredicateToken,
-          {std::string(OpcodeName) + " predicate '" + PredicateName + "'"});
+          {(OpcodeName + " predicate '" + PredicateName + "'").str()});
       return;
     }
     InstructionEmission &Inst =
@@ -2525,7 +2526,7 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
 
   Context.Host.reportError(DiagnosticID::err_unsupported,
                            Context.Tree.getTokenIndex(Node),
-                           {"instruction '" + OpcodeName + "'"});
+                           {("instruction '" + OpcodeName + "'").str()});
 }
 
 } // namespace pllvm

@@ -220,7 +220,7 @@ static NodeId parseAggregate(ParseTree &Tree, TokenCursor &Cursor,
 static NodeId parseExpression(ParseTree &Tree, TokenCursor &Cursor,
                               unsigned Depth) {
   TokenIndex Begin = Cursor.getIndex();
-  std::string Opcode = Cursor.spelling().str();
+  llvm::StringRef Opcode = Cursor.spelling();
   Cursor.advance();
   uint32_t FirstChild = static_cast<uint32_t>(Tree.size());
   bool HasRange = false;
