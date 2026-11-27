@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Meta/JITExecutor.h"
 
+#include "EngineCache.h"
 #include "Layout.h"
 
 #include "pllvm/IR/Builder.h"
@@ -8,6 +9,7 @@
 #include "pllvm/Meta/ValueABI.h"
 
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
@@ -15,6 +17,7 @@
 #include "llvm/IR/Instruction.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/raw_ostream.h"
 
 #include <functional>
 #include <optional>
@@ -393,6 +396,30 @@ static std::string tokenText(const TokenizedBuffer &Tokens, TokenIndex Begin,
   return Text;
 }
 
+/// Serializes everything that determines the module a definition lowers to.
+/// The runtime is fixed for a cache, and the definition name never reaches the
+/// generated code, so neither participates in the key.
+static void appendDefinitionKey(llvm::SmallVectorImpl<char> &Key,
+                                const FunctionDefinition &Definition) {
+  llvm::raw_svector_ostream Stream(Key);
+  Stream << reinterpret_cast<uintptr_t>(Definition.Tokens) << ':'
+         << Definition.BodyOpen.getRawEncoding() << ':'
+         << Definition.BodyClose.getRawEncoding() << ':'
+         << Definition.ParamsBegin.getRawEncoding() << ':'
+         << Definition.ParamsEnd.getRawEncoding() << ':'
+         << static_cast<unsigned>(Definition.ReturnKind) << ':'
+         << Definition.ReturnBits << ':' << Definition.AccumulateQuoteStatements
+         << ':';
+  for (const Parameter &Parameter : Definition.Parameters)
+    Stream << Parameter.Name.size() << ',' << Parameter.Name << ','
+           << static_cast<unsigned>(Parameter.ParamKind) << ','
+           << Parameter.Bits << ','
+           << static_cast<unsigned>(Parameter.HandleKind) << ';';
+  Stream << '|';
+  for (const auto &Template : Definition.QuoteTemplates)
+    Stream << Template.first << '=' << Template.second << ';';
+}
+
 namespace {
 
 class Compiler {
@@ -401,7 +428,9 @@ public:
       : RuntimeRef(Runtime), Layout(Runtime.dataLayout()), Builder(Builder) {}
 
   llvm::Expected<Value> compile(const FunctionDefinition &Definition,
-                                llvm::ArrayRef<Value> Arguments);
+                                llvm::ArrayRef<Value> Arguments,
+                                llvm::StringRef FunctionName,
+                                unsigned &ParameterCount);
 
 private:
   builder::Handle makeString(llvm::StringRef Text);
@@ -451,7 +480,8 @@ private:
   llvm::Expected<bool> compileBody(const FunctionDefinition &Definition,
                                    builder::Handle Function,
                                    builder::Handle Entry,
-                                   llvm::ArrayRef<Value> Arguments);
+                                   llvm::ArrayRef<Value> Arguments,
+                                   unsigned &ParameterCount);
 
   Runtime &RuntimeRef;
   MetaLayout Layout;
@@ -463,6 +493,8 @@ private:
   llvm::StringMap<builder::Handle> Values;
   llvm::StringMap<builder::Handle> Blocks;
   llvm::StringMap<builder::Handle> Declarations;
+  /// String literals emitted for this module, keyed by their contents.
+  llvm::StringMap<builder::Handle> StringGlobals;
   struct DeferredPhiIncoming {
     builder::Handle Phi;
     unsigned Index;
@@ -474,6 +506,9 @@ private:
   llvm::DenseSet<builder::Handle> RawPointers;
   builder::Handle Current = builder::InvalidHandle;
   const FunctionDefinition *CurrentDefinition = nullptr;
+  /// JIT symbol of the function being compiled; names string globals so
+  /// several meta modules can share one JIT dylib.
+  llvm::StringRef FunctionName;
   unsigned StringCounter = 0;
   std::string CompileError;
 };
@@ -481,10 +516,14 @@ private:
 } // namespace
 
 builder::Handle Compiler::makeString(llvm::StringRef Text) {
+  auto Existing = StringGlobals.find(Text);
+  if (Existing != StringGlobals.end())
+    return Existing->second;
   builder::Handle ArrayType = Builder.arrayType(I8, Text.size() + 1);
   if (ArrayType == builder::InvalidHandle)
     return builder::InvalidHandle;
-  std::string Name = "__pllvm_meta_str_" + std::to_string(StringCounter++);
+  std::string Name =
+      FunctionName.str() + "_str_" + std::to_string(StringCounter++);
   builder::Handle Global = Builder.global(ArrayType, Name);
   if (Global == builder::InvalidHandle)
     return builder::InvalidHandle;
@@ -492,6 +531,7 @@ builder::Handle Compiler::makeString(llvm::StringRef Text) {
   if (Initializer == builder::InvalidHandle ||
       !Builder.setGlobalInitializer(Global, Initializer))
     return builder::InvalidHandle;
+  StringGlobals[Text] = Global;
   return Global;
 }
 
@@ -1051,17 +1091,21 @@ builder::Handle Compiler::evaluateQuote(TokenCursor &Cursor,
 llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
                                            builder::Handle Function,
                                            builder::Handle Entry,
-                                           llvm::ArrayRef<Value> Arguments) {
+                                           llvm::ArrayRef<Value> Arguments,
+                                           unsigned &ParameterCount) {
   (void)Function;
   CurrentDefinition = &Definition;
-  llvm::SmallVector<Parameter, 0> ParameterList = Definition.Parameters;
+  llvm::ArrayRef<Parameter> ParameterList = Definition.Parameters;
+  llvm::SmallVector<Parameter, 0> ParsedParameters;
   if (ParameterList.empty()) {
     auto Parsed = parseParameters(*Definition.Tokens, Definition.ParamsBegin,
                                   Definition.ParamsEnd, false);
     if (!Parsed)
       return Parsed.takeError();
-    ParameterList = std::move(*Parsed);
+    ParsedParameters = std::move(*Parsed);
+    ParameterList = ParsedParameters;
   }
+  ParameterCount = ParameterList.size();
   if (ParameterList.size() != Arguments.size())
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "meta argument count mismatch");
@@ -1867,8 +1911,11 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
 }
 
 llvm::Expected<Value> Compiler::compile(const FunctionDefinition &Definition,
-                                        llvm::ArrayRef<Value> Arguments) {
+                                        llvm::ArrayRef<Value> Arguments,
+                                        llvm::StringRef FunctionName,
+                                        unsigned &ParameterCount) {
   CompileError.clear();
+  this->FunctionName = FunctionName;
   I8 = Builder.integerType(8);
   I1 = Builder.integerType(1);
   I64 = Builder.integerType(64);
@@ -1878,7 +1925,7 @@ llvm::Expected<Value> Compiler::compile(const FunctionDefinition &Definition,
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "cannot create meta JIT types");
   builder::Handle FunctionType = Builder.functionType(I64, {Ptr});
-  builder::Handle Function = Builder.function(FunctionType, "__pllvm_meta_jit");
+  builder::Handle Function = Builder.function(FunctionType, FunctionName);
   if (Function == builder::InvalidHandle)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "cannot create meta JIT function");
@@ -1886,7 +1933,8 @@ llvm::Expected<Value> Compiler::compile(const FunctionDefinition &Definition,
   if (Entry == builder::InvalidHandle)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "cannot create meta JIT entry");
-  auto Compiled = compileBody(Definition, Function, Entry, Arguments);
+  auto Compiled =
+      compileBody(Definition, Function, Entry, Arguments, ParameterCount);
   if (!Compiled)
     return Compiled.takeError();
   if (!*Compiled)
@@ -1917,25 +1965,54 @@ JITExecutor::JITExecutor(Runtime &Runtime, DiagnosticEngine &Diagnostics)
 
 llvm::Expected<Value> JITExecutor::execute(const FunctionDefinition &Definition,
                                            llvm::ArrayRef<Value> Arguments) {
-  auto JitOrErr = JIT::create();
-  if (!JitOrErr)
-    return JitOrErr.takeError();
-  std::unique_ptr<JIT> Jit = std::move(*JitOrErr);
-  builder::Builder Builder(Jit->getContext(), "pllvm-meta");
-  Compiler Compiler(RuntimeRef, Builder);
-  auto Compiled = Compiler.compile(Definition, Arguments);
-  if (!Compiled)
-    return Compiled.takeError();
-  auto Module = Builder.takeModule();
-  if (llvm::Error Error = Jit->addModule(std::move(Module)))
-    return std::move(Error);
-  std::vector<uint64_t> Boxed;
+  EngineCache Cache;
+  return executeWithCache(RuntimeRef, Cache, Definition, Arguments);
+}
+
+llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
+                                       const FunctionDefinition &Definition,
+                                       llvm::ArrayRef<Value> Arguments) {
+  if (!Cache.Jit) {
+    auto JitOrErr = JIT::create();
+    if (!JitOrErr)
+      return JitOrErr.takeError();
+    Cache.Jit = std::move(*JitOrErr);
+  }
+
+  llvm::SmallString<128> Key;
+  appendDefinitionKey(Key, Definition);
+  auto Cached = Cache.Functions.find(Key);
+  std::string SymbolName;
+  if (Cached != Cache.Functions.end()) {
+    // The parameter count is fixed by the definition, so a cached body only
+    // accepts the argument count it was compiled with.
+    if (Cached->second.ParameterCount != Arguments.size())
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "meta argument count mismatch");
+    SymbolName = Cached->second.Symbol;
+  } else {
+    SymbolName = "__pllvm_meta_jit_" + std::to_string(Cache.NextFunctionId++);
+    builder::Builder Builder(Cache.Jit->getContext(), "pllvm-meta");
+    Compiler Compiler(Runtime, Builder);
+    unsigned ParameterCount = 0;
+    auto Compiled =
+        Compiler.compile(Definition, Arguments, SymbolName, ParameterCount);
+    if (!Compiled)
+      return Compiled.takeError();
+    auto Module = Builder.takeModule();
+    if (llvm::Error Error = Cache.Jit->addModule(std::move(Module)))
+      return std::move(Error);
+    Cache.Functions.try_emplace(Key,
+                                CompiledDefinition{SymbolName, ParameterCount});
+  }
+
+  llvm::SmallVector<uint64_t, 8> Boxed;
   Boxed.reserve(Arguments.size());
   for (const Value &Argument : Arguments)
     Boxed.push_back(boxValue(Argument));
   pllvmMetaJitResetError();
-  auto Result = Jit->callUInt(
-      "__pllvm_meta_jit",
+  auto Result = Cache.Jit->callUInt(
+      SymbolName,
       {static_cast<uint64_t>(reinterpret_cast<uintptr_t>(Boxed.data()))});
   if (!Result)
     return Result.takeError();

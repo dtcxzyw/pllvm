@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef PLLVM_META_ENGINECACHE_H
+#define PLLVM_META_ENGINECACHE_H
+
+#include "pllvm/Meta/Engine.h"
+#include "pllvm/Meta/JIT.h"
+
+#include "llvm/ADT/StringMap.h"
+
+#include <memory>
+#include <string>
+
+namespace pllvm::meta {
+
+/// One compiled meta definition and the JIT symbol naming its entry point.
+struct CompiledDefinition {
+  std::string Symbol;
+  unsigned ParameterCount = 0;
+};
+
+/// State shared by every execution of one engine. A meta definition lowers to
+/// the same JIT module whenever its tokens, parameters, and return type are
+/// unchanged, so compiled bodies are keyed by that content and reused across
+/// invocations. Compile-time host queries are baked into the module, which is
+/// why a cache only ever serves the runtime it was created with.
+struct EngineCache {
+  std::unique_ptr<JIT> Jit;
+  /// Compiled definition key to the symbol that implements it.
+  llvm::StringMap<CompiledDefinition> Functions;
+  unsigned NextFunctionId = 0;
+};
+
+/// Executes \p Definition through \p Cache, compiling it on first use. The
+/// runtime must outlive the cache.
+llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
+                                       const FunctionDefinition &Definition,
+                                       llvm::ArrayRef<Value> Arguments);
+
+} // namespace pllvm::meta
+
+#endif // PLLVM_META_ENGINECACHE_H

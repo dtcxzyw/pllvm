@@ -21,6 +21,8 @@
 
 namespace pllvm::meta {
 
+struct EngineCache;
+
 /// Compile-time value categories shared by meta functions, hygienic macros,
 /// and procedural macros.
 enum class ValueKind : uint8_t {
@@ -248,7 +250,8 @@ public:
 
 private:
   Runtime &RuntimeRef;
-  DiagnosticEngine &Diagnostics;
+  /// JIT state and compiled meta bodies; created on first execution.
+  std::unique_ptr<EngineCache> Cache;
 };
 
 /// Parses a compile-time parameter list. Exposed so hosts can type-check

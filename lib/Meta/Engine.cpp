@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Meta/Engine.h"
 
-#include "pllvm/Meta/JITExecutor.h"
+#include "EngineCache.h"
 
 #include "pllvm/Meta/ValueABI.h"
 
@@ -345,14 +345,17 @@ static bool parseTypeSpec(TokenCursor &Cursor, TypeSpec &Type) {
 }
 
 Engine::Engine(Runtime &Runtime, DiagnosticEngine &Diagnostics)
-    : RuntimeRef(Runtime), Diagnostics(Diagnostics) {}
+    : RuntimeRef(Runtime) {
+  (void)Diagnostics;
+}
 
 Engine::~Engine() = default;
 
 llvm::Expected<Value> Engine::execute(const FunctionDefinition &Definition,
                                       llvm::ArrayRef<Value> Arguments) {
-  JITExecutor Executor(RuntimeRef, Diagnostics);
-  return Executor.execute(Definition, Arguments);
+  if (!Cache)
+    Cache = std::make_unique<EngineCache>();
+  return executeWithCache(RuntimeRef, *Cache, Definition, Arguments);
 }
 
 llvm::Expected<llvm::SmallVector<Parameter, 0>>
