@@ -2323,12 +2323,17 @@ void Lowering::orderBlocks(semir::Function &Function,
   // the SemIR block list follows the input order and a dominating definition
   // can appear in a later block after an unreachable predecessor. Lower blocks
   // in reverse postorder so dominating values exist before their uses.
-  llvm::SmallVector<semir::BlockId, 0> PostOrder;
-  llvm::DenseSet<uint32_t> Seen;
-  llvm::SmallVector<std::pair<semir::BlockId, unsigned>, 16> Stack;
-  llvm::SmallVector<semir::BlockId, 8> Successors;
-  auto CollectSuccessors = [&](semir::BlockId Id) {
-    Successors.clear();
+  //
+  // Every stack frame owns the successors of its block. Decoding the block
+  // terminator requires a scan of its operands, so caching the result in the
+  // frame keeps the traversal linear in the number of edges.
+  struct Frame {
+    semir::BlockId Id;
+    unsigned Next = 0;
+    llvm::SmallVector<semir::BlockId, 2> Successors;
+  };
+  auto CollectSuccessors = [&](semir::BlockId Id,
+                               llvm::SmallVectorImpl<semir::BlockId> &Out) {
     const semir::Block &Block = Sem.Blocks.get(Id);
     if (Block.Insts.empty())
       return;
@@ -2337,29 +2342,37 @@ void Lowering::orderBlocks(semir::Function &Function,
       if (Value.Kind != semir::ValueKind::BasicBlock)
         continue;
       semir::BlockId Successor(Value.Data);
-      if (llvm::find(Successors, Successor) == Successors.end())
-        Successors.push_back(Successor);
+      if (llvm::find(Out, Successor) == Out.end())
+        Out.push_back(Successor);
     }
   };
 
+  llvm::SmallVector<semir::BlockId, 0> PostOrder;
+  PostOrder.reserve(Function.Blocks.size());
+  llvm::DenseSet<uint32_t> Seen;
+  Seen.reserve(Function.Blocks.size());
+  llvm::SmallVector<Frame, 16> Stack;
+
   semir::BlockId Entry = Function.Blocks.front();
   Seen.insert(Entry.getRawEncoding());
-  Stack.push_back({Entry, 0});
+  Stack.push_back({Entry, 0, {}});
+  CollectSuccessors(Entry, Stack.back().Successors);
   while (!Stack.empty()) {
-    auto &Top = Stack.back();
-    CollectSuccessors(Top.first);
+    Frame &Top = Stack.back();
     bool Pushed = false;
-    while (Top.second != Successors.size()) {
-      semir::BlockId Successor = Successors[Top.second++];
-      if (Seen.insert(Successor.getRawEncoding()).second) {
-        Stack.push_back({Successor, 0});
-        Pushed = true;
-        break;
-      }
+    while (Top.Next != Top.Successors.size()) {
+      semir::BlockId Successor = Top.Successors[Top.Next++];
+      if (!Seen.insert(Successor.getRawEncoding()).second)
+        continue;
+      // Pushing may reallocate the stack, so `Top` is not used afterwards.
+      Stack.push_back({Successor, 0, {}});
+      CollectSuccessors(Successor, Stack.back().Successors);
+      Pushed = true;
+      break;
     }
     if (Pushed)
       continue;
-    PostOrder.push_back(Top.first);
+    PostOrder.push_back(Top.Id);
     Stack.pop_back();
   }
 
