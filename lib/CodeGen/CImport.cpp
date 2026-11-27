@@ -889,6 +889,12 @@ CImporter::Impl::parseTranslationUnit(llvm::StringRef Path,
       FileMgr, /*OnlyLocalDecls=*/false, clang::CaptureDiagsKind::None);
   if (!Result->Unit)
     return nullptr;
+  // Clang builds a partial AST after a diagnostic error, and declarations in
+  // it can carry error types. Code generation and ABI classification assume a
+  // well-formed AST and crash on those types, so refuse to import a header
+  // that does not compile.
+  if (Result->Diagnostics->hasErrorOccurred())
+    return nullptr;
   initializeCodeGen(*Result);
   return Result;
 }

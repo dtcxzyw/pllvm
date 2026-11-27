@@ -1,0 +1,9 @@
+; RUN: not %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: error: C interoperability error: C header: expected function body after function declarator
+; CHECK: error: C interoperability error: cannot parse C header 'c_error.h'
+
+; A header that does not compile produces a partial AST with error types.
+; Importing declarations from it would hand invalid types to code generation
+; and ABI classification, so the import fails instead.
+
+importC "c_error.h" as c

@@ -1,0 +1,6 @@
+struct Point { int x; int y; };
+typedef struct Point Point;
+extern Point make_point(int x, int y);
+extern int take_point(Point p);
+extern int add(int a, int b);
+extern const char *describe(Point p);
