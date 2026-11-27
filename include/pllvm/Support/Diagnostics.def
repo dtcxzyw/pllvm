@@ -63,10 +63,10 @@ PLLVM_DIAG(err_import_not_found, Error, "cannot resolve module '{0}'")
 PLLVM_DIAG(err_unknown_libc_area, Error, "unknown pllvm.libc area '{0}'")
 PLLVM_DIAG(err_compile_time_type, Error,
            "type '{0}' is only available at compile time")
-PLLVM_DIAG(err_invalid_interface, Error,
-           "cannot read interface '{0}': {1}")
-PLLVM_DIAG(err_dialect_mismatch, Error,
-           "source requires LLVM dialect {0}, but the compiler targets LLVM {1}")
+PLLVM_DIAG(err_invalid_interface, Error, "cannot read interface '{0}': {1}")
+PLLVM_DIAG(
+    err_dialect_mismatch, Error,
+    "source requires LLVM dialect {0}, but the compiler targets LLVM {1}")
 PLLVM_DIAG(err_import_cycle, Error, "cyclic import involving module '{0}'")
 PLLVM_DIAG(err_duplicate_import, Error, "duplicate import of '{0}'")
 PLLVM_DIAG(err_invalid_module_path, Error, "invalid module path '{0}'")
@@ -74,6 +74,8 @@ PLLVM_DIAG(err_conflicting_attributes, Error,
            "'{0}' cannot be combined with '{1}'")
 PLLVM_DIAG(err_target_attribute, Error, "invalid target attribute: {0}")
 PLLVM_DIAG(err_c_abi, Error, "C interoperability error: {0}")
+PLLVM_DIAG(err_c_import_scope_token, Error,
+           "'::' is not valid in C outside a C23 attribute specification")
 PLLVM_DIAG(err_invalid_intrinsic, Error, "invalid intrinsic: {0}")
 PLLVM_DIAG(err_inline_asm, Error, "invalid inline assembly: {0}")
 PLLVM_DIAG(err_unsupported, Error, "unsupported: {0}")
@@ -91,8 +93,7 @@ PLLVM_DIAG(err_expected_local, Error, "expected a local symbol")
 PLLVM_DIAG(err_expected_metadata, Error, "expected metadata")
 PLLVM_DIAG(err_expected_constant, Error, "expected a constant")
 PLLVM_DIAG(err_unexpected_eof, Error, "unexpected end of file")
-PLLVM_DIAG(err_unsupported_construct, Error,
-           "'{0}' is not supported by pllvm")
+PLLVM_DIAG(err_unsupported_construct, Error, "'{0}' is not supported by pllvm")
 PLLVM_DIAG(err_invalid_module_flag, Error, "invalid module flag: {0}")
 PLLVM_DIAG(err_duplicate_comdat, Error, "duplicate comdat '{0}'")
 PLLVM_DIAG(err_invalid_layout, Error, "invalid data layout: {0}")
@@ -108,8 +109,7 @@ PLLVM_DIAG(err_constant_cycle, Error,
            "cyclic constant definition involving '{0}'")
 PLLVM_DIAG(err_variable_init_constant, Error,
            "global variable initializer is not a constant")
-PLLVM_DIAG(err_missing_terminator, Error,
-           "basic block '{0}' has no terminator")
+PLLVM_DIAG(err_missing_terminator, Error, "basic block '{0}' has no terminator")
 PLLVM_DIAG(err_block_redefinition, Error, "redefinition of block '{0}'")
 PLLVM_DIAG(err_invalid_phi, Error, "invalid phi node: {0}")
 PLLVM_DIAG(err_invalid_gep, Error, "invalid getelementptr: {0}")
@@ -144,8 +144,7 @@ PLLVM_DIAG(warn_import_placement, Warning,
 PLLVM_DIAG(warn_import_unused, Warning, "unused import '{0}'")
 PLLVM_DIAG(warn_c_macro_skipped, Warning,
            "C macro '{0}' cannot be evaluated and was skipped")
-PLLVM_DIAG(warn_c_abi_fallback, Warning,
-           "C ABI fallback for '{0}': {1}")
+PLLVM_DIAG(warn_c_abi_fallback, Warning, "C ABI fallback for '{0}': {1}")
 PLLVM_DIAG(note_previous_definition, Note,
            "previous definition of '{0}' is here")
 PLLVM_DIAG(note_declared_here, Note, "'{0}' declared here")
@@ -169,8 +168,7 @@ PLLVM_DIAG(err_import_name_not_found, Error,
 PLLVM_DIAG(err_template_constraint_unknown, Error,
            "unknown template constraint '{0}'")
 PLLVM_DIAG(err_template_parameter, Error, "invalid template parameter: {0}")
-PLLVM_DIAG(err_template_not_template, Error,
-           "'{0}' is not a template")
+PLLVM_DIAG(err_template_not_template, Error, "'{0}' is not a template")
 PLLVM_DIAG(err_template_too_many_args, Error,
            "template '{0}' has too many arguments")
 PLLVM_DIAG(err_template_name_collision, Error,

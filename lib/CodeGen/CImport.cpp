@@ -829,6 +829,44 @@ CImporter::Impl::makeInvocation(llvm::StringRef Path, bool DetailedRecord) {
   return Invocation;
 }
 
+/// Clang's C parser loops forever on a `::` token in a parenthesized
+/// expression: the type-specifier lookahead delegates to the scope annotator,
+/// which does nothing in C, and then recurses on the unchanged token
+/// (llvm/llvm-project#195367). Reject such a header before invoking the
+/// parser. `::` is only valid as an attribute-namespace qualifier inside a C23
+/// attribute specification, so tokens at that nesting level are accepted.
+static bool hasStrayScopeToken(llvm::StringRef Path,
+                               const clang::LangOptions &LangOpts,
+                               DiagnosticEngine &Diagnostics) {
+  auto Buffer = llvm::MemoryBuffer::getFile(Path);
+  if (!Buffer)
+    return false;
+  llvm::StringRef Data = (*Buffer)->getBuffer();
+  clang::Lexer Lexer(clang::SourceLocation(), LangOpts, Data.begin(),
+                     Data.begin(), Data.end());
+  unsigned SquareDepth = 0;
+  clang::Token Tok;
+  for (;;) {
+    Lexer.LexFromRawLexer(Tok);
+    if (Tok.is(clang::tok::eof))
+      return false;
+    if (Tok.is(clang::tok::l_square)) {
+      ++SquareDepth;
+      continue;
+    }
+    if (Tok.is(clang::tok::r_square)) {
+      if (SquareDepth != 0)
+        --SquareDepth;
+      continue;
+    }
+    if (Tok.is(clang::tok::coloncolon) && SquareDepth < 2) {
+      Diagnostics.report(DiagnosticID::err_c_import_scope_token,
+                         SourceLocation(), {});
+      return true;
+    }
+  }
+}
+
 std::unique_ptr<ParsedUnit>
 CImporter::Impl::parseTranslationUnit(llvm::StringRef Path,
                                       llvm::StringRef DiagnosticPrefix,
@@ -844,6 +882,8 @@ CImporter::Impl::parseTranslationUnit(llvm::StringRef Path,
   auto Invocation = Result->Invocation;
   auto FileMgr = llvm::IntrusiveRefCntPtr<clang::FileManager>(
       new clang::FileManager(clang::FileSystemOptions()));
+  if (hasStrayScopeToken(Path, Invocation->getLangOpts(), Diagnostics))
+    return nullptr;
   Result->Unit = clang::ASTUnit::LoadFromCompilerInvocation(
       Invocation, Result->PCHContainerOps, DiagOpts, Result->Diagnostics,
       FileMgr, /*OnlyLocalDecls=*/false, clang::CaptureDiagsKind::None);
@@ -1668,9 +1708,21 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
     }
   }
   if (!ParsedUnit) {
-    ParsedUnit = parseTranslationUnit(ParsePath, "C header: ", true, false);
-    if (Options.Verbose && !CachePath.empty())
-      llvm::errs() << "pllvm: importC cache miss for '" << HeaderText << "'\n";
+    // An umbrella source contains only include directives, so the headers it
+    // names have to be checked on their own.
+    bool Rejected = false;
+    if (Resolved.size() > 1)
+      for (const llvm::SmallString<256> &Path : Resolved)
+        if (hasStrayScopeToken(Path, clang::LangOptions(), Diagnostics)) {
+          Rejected = true;
+          break;
+        }
+    if (!Rejected) {
+      ParsedUnit = parseTranslationUnit(ParsePath, "C header: ", true, false);
+      if (Options.Verbose && !CachePath.empty())
+        llvm::errs() << "pllvm: importC cache miss for '" << HeaderText
+                     << "'\n";
+    }
   }
   if (!ParsedUnit) {
     Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),

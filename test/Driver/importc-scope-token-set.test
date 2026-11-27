@@ -1,0 +1,8 @@
+; RUN: not %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: error: C interoperability error: cannot parse C header 'c_scope_ok.h, c_scope_token.h'
+; CHECK: error: '::' is not valid in C outside a C23 attribute specification
+
+; The umbrella translation unit only contains include directives, so headers
+; listed together must be checked individually.
+
+importC ["c_scope_ok.h", "c_scope_token.h"] as c

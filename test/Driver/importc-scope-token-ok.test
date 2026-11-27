@@ -1,0 +1,8 @@
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: @CScopeAligned = external global i32
+
+; `::` is valid inside a C23 attribute namespace and harmless in comments and
+; string literals, so those headers must keep importing.
+
+importC "c_scope_ok.h" as c
