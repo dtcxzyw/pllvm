@@ -19,7 +19,6 @@ public:
            Tokens->getToken(Current).Kind == TokenKind::Eof;
   }
   TokenIndex getIndex() const { return Current; }
-  TokenIndex getEnd() const { return End; }
   const Token &peek(size_t Offset = 0) const {
     uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
     if (Index > End.getRawEncoding())

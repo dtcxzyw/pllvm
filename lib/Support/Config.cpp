@@ -84,10 +84,6 @@ bool Config::evaluate(llvm::StringRef Expression) const {
       }
       return false;
     }
-    bool atEnd() {
-      skip();
-      return Position >= Text.size();
-    }
     std::optional<std::string> parseString() {
       skip();
       if (Position >= Text.size())

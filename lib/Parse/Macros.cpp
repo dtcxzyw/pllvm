@@ -189,7 +189,6 @@ private:
                       const meta::Parameter &Parameter, TokenIndex Location);
   std::shared_ptr<const CodeFragment>
   argumentFragment(const Argument &Argument) const;
-  CodeFragment buildFragment(const Argument &Argument) const;
   Argument fragmentArgument(const CodeFragment &Fragment) const;
   void materialize(const CodeFragment &Fragment, llvm::StringRef ExpansionId,
                    TokenIndex Invocation, llvm::SmallVectorImpl<Token> &Output,
@@ -1052,13 +1051,6 @@ Expander::argumentFragment(const Argument &Argument) const {
     Piece.Line = I < Argument.Lines.size() ? Argument.Lines[I] : 0;
     Fragment->Pieces.push_back(std::move(Piece));
   }
-  return Fragment;
-}
-
-CodeFragment Expander::buildFragment(const Argument &Argument) const {
-  CodeFragment Fragment;
-  for (const CodeFragment::Piece &Piece : argumentFragment(Argument)->Pieces)
-    Fragment.Pieces.push_back(Piece);
   return Fragment;
 }
 

@@ -318,7 +318,6 @@ public:
                         const clang::Diagnostic &Info) override {
     if (Level < clang::DiagnosticsEngine::Error)
       return;
-    HadError = true;
     if (!ReportErrors)
       return;
     llvm::SmallString<256> Message;
@@ -327,14 +326,10 @@ public:
                        {Prefix + Message.str().str()});
   }
 
-  bool hadError() const { return HadError; }
-  void clearError() { HadError = false; }
-
 private:
   DiagnosticEngine &Diagnostics;
   std::string Prefix;
   bool ReportErrors;
-  bool HadError = false;
 };
 
 struct NullCImportHooks : CImportHooks {

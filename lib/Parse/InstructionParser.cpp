@@ -93,10 +93,6 @@ public:
   bool atKeyword(llvm::StringRef Text) const {
     return peek().Kind == TokenKind::Identifier && spelling() == Text;
   }
-  bool atKeyword(size_t Offset, llvm::StringRef Text) const {
-    return peek(Offset).Kind == TokenKind::Identifier &&
-           spelling(Offset) == Text;
-  }
   void advance() {
     if (!atEnd())
       Current = TokenIndex(Current.getRawEncoding() + 1);
@@ -127,7 +123,6 @@ public:
   }
   TokenIndex getIndex() const { return Current; }
   TokenIndex getEnd() const { return End; }
-  const TokenizedBuffer &getTokens() const { return *Tokens; }
 
 private:
   const TokenizedBuffer *Tokens;

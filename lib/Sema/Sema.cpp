@@ -332,10 +332,6 @@ public:
   bool atKeyword(llvm::StringRef Text) const {
     return peek().Kind == TokenKind::Identifier && spelling() == Text;
   }
-  bool atKeyword(size_t Offset, llvm::StringRef Text) const {
-    return peek(Offset).Kind == TokenKind::Identifier &&
-           spelling(Offset) == Text;
-  }
   void advance() {
     if (!atEnd())
       Current = TokenIndex(Current.getRawEncoding() + 1);
@@ -1402,7 +1398,6 @@ struct Sema::Impl : codegen::CImportHooks,
   void executeProcMacro(llvm::StringRef Name, TokenCursor &Invocation,
                         semir::BlockId CurrentBlock, TokenIndex Location);
   ProcValue evalProcArg(TokenCursor &Cursor);
-  ProcValue evalProcCall(llvm::StringRef Name, TokenCursor &Cursor);
   ProcValue evalProcCallValues(llvm::StringRef Name,
                                llvm::ArrayRef<ProcValue> Args,
                                TokenIndex Location);
@@ -1474,8 +1469,6 @@ struct Sema::Impl : codegen::CImportHooks,
   bool parseMetadataAttachment(
       TokenCursor &Cursor,
       llvm::SmallVectorImpl<semir::MetadataAttachment> &Attachments);
-  std::pair<semir::TypeId, semir::ValueId> parseTypedValue(TokenCursor &Cursor,
-                                                           unsigned Depth = 0);
   semir::ValueId makeConstantValue(semir::TypeId Type,
                                    semir::ConstantId Constant) override;
   semir::ValueId makeBlockValue(semir::BlockId Block);
@@ -1500,8 +1493,6 @@ struct Sema::Impl : codegen::CImportHooks,
   bool parseFastMath(TokenCursor &Cursor, uint16_t &Flags);
   bool parseFastMathFlags(TokenCursor &Cursor, uint16_t &Flags);
   void prepareFastMathDefault();
-  llvm::StringRef parseGlobalName(TokenCursor &Cursor);
-  llvm::StringRef parseLocalName(TokenCursor &Cursor);
   std::string parseString(TokenCursor &Cursor);
   std::string sourceText(const TokenizedBuffer &Tokens, TokenIndex Begin,
                          TokenIndex End);
@@ -1561,7 +1552,6 @@ struct Sema::Impl : codegen::CImportHooks,
   bool importTemplateDependencyFunction(llvm::StringRef Name);
   bool importTemplateDependencyTemplate(llvm::StringRef Name);
   std::string dependencyTemplateKey(llvm::StringRef Name);
-  bool evaluateAssertion(TokenCursor &Cursor);
   bool isTerminatorNode(NodeId Node) const {
     return this->syntax().Tree.getNodeKind(Node) == NodeKind::Terminator;
   }
@@ -8015,25 +8005,6 @@ Sema::Impl::ProcValue Sema::Impl::evalProcArg(TokenCursor &Cursor) {
   }
   Cursor.advance();
   return Value;
-}
-
-Sema::Impl::ProcValue Sema::Impl::evalProcCall(llvm::StringRef Callee,
-                                               TokenCursor &Cursor) {
-  ProcValue Result;
-  if (!Cursor.consume(TokenKind::LParen)) {
-    error(DiagnosticID::err_macro_invalid, Cursor.getIndex(),
-          {"expected '(' in builder call"});
-    return Result;
-  }
-  llvm::SmallVector<ProcValue, 8> Args;
-  while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
-    Args.push_back(evalProcArg(Cursor));
-    if (!Cursor.consume(TokenKind::Comma))
-      break;
-  }
-  TokenIndex Location = Cursor.getIndex();
-  Cursor.consume(TokenKind::RParen);
-  return evalProcCallValues(Callee, Args, Location);
 }
 
 Sema::Impl::ProcValue
@@ -15300,13 +15271,6 @@ semir::ValueId Sema::Impl::parseValue(semir::TypeId Type, TokenCursor &Cursor,
   return Result;
 }
 
-std::pair<semir::TypeId, semir::ValueId>
-Sema::Impl::parseTypedValue(TokenCursor &Cursor, unsigned Depth) {
-  semir::TypeId Type = parseType(Cursor, Depth);
-  semir::ValueId Value = parseValue(Type, Cursor, Depth);
-  return {Type, Value};
-}
-
 semir::Opcode Sema::Impl::parseOpcode(llvm::StringRef Spelling) const {
   return llvm::StringSwitch<semir::Opcode>(Spelling)
       .Case("ret", semir::Opcode::Ret)
@@ -15483,26 +15447,6 @@ void Sema::Impl::prepareFastMathDefault() {
     FileFastMathSeen = true;
     FileFastMathFlags = Flags;
   }
-}
-
-llvm::StringRef Sema::Impl::parseGlobalName(TokenCursor &Cursor) {
-  if (!Cursor.at(TokenKind::GlobalName)) {
-    error(DiagnosticID::err_expected_global, Cursor.getIndex());
-    return {};
-  }
-  std::string Name = stripSigil(Cursor.spelling());
-  Cursor.advance();
-  return Module.Names.get(Module.Names.add(Name));
-}
-
-llvm::StringRef Sema::Impl::parseLocalName(TokenCursor &Cursor) {
-  if (!Cursor.at(TokenKind::LocalName)) {
-    error(DiagnosticID::err_expected_local, Cursor.getIndex());
-    return {};
-  }
-  std::string Name = stripSigil(Cursor.spelling());
-  Cursor.advance();
-  return Module.Names.get(Module.Names.add(Name));
 }
 
 std::string Sema::Impl::sourceText(const TokenizedBuffer &Tokens,

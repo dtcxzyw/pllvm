@@ -132,7 +132,6 @@ struct TypeSpec {
   uint64_t ArrayCount = 0;
   bool Packed = false;
 
-  bool isVoid() const { return TypeKind == Kind::Void; }
   bool isInteger() const { return TypeKind == Kind::Integer; }
   bool isFloat() const { return TypeKind == Kind::Float; }
   bool isAggregate() const { return TypeKind == Kind::Aggregate; }
@@ -145,12 +144,6 @@ public:
       : Tokens(&Tokens), Current(Begin), End(End) {}
 
   bool atEnd() const { return Current.getRawEncoding() > End.getRawEncoding(); }
-  TokenIndex getIndex() const { return Current; }
-  TokenIndex previousIndex() const {
-    return Current.getRawEncoding() == 0
-               ? TokenIndex(0)
-               : TokenIndex(Current.getRawEncoding() - 1);
-  }
   const Token &peek(size_t Offset = 0) const {
     uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
     if (Index > End.getRawEncoding())
@@ -187,7 +180,6 @@ public:
     advance();
     return true;
   }
-  const TokenizedBuffer &getTokens() const { return *Tokens; }
 
 private:
   const TokenizedBuffer *Tokens;

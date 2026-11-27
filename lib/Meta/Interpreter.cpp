@@ -196,7 +196,6 @@ public:
     advance();
     return true;
   }
-  const TokenizedBuffer &getTokens() const { return *Tokens; }
 
 private:
   const TokenizedBuffer *Tokens;

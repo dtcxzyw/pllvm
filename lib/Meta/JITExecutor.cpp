@@ -468,7 +468,6 @@ private:
   builder::Handle emitRuntimeCall(llvm::StringRef Callee,
                                   llvm::ArrayRef<builder::Handle> Arguments,
                                   TokenIndex Location);
-  builder::Handle emitLookup(llvm::StringRef Name, TokenIndex Location);
   builder::Handle emitType(llvm::StringRef Text, TokenIndex Location);
   builder::Handle evaluateQuote(TokenCursor &Cursor, TokenIndex Location,
                                 builder::Handle &ImplicitQuote,
@@ -752,18 +751,6 @@ Compiler::emitRuntimeCall(llvm::StringRef Callee,
   return emitHostCall(
       "pllvm_meta_jit_call", I64, {I64, Ptr, I64, Ptr, I64, I64},
       {Runtime, CalleeString, Length, Array, Count, LocationValue});
-}
-
-builder::Handle Compiler::emitLookup(llvm::StringRef Name,
-                                     TokenIndex Location) {
-  builder::Handle NameString = makeString(Name);
-  builder::Handle Length = Builder.constantInteger(I64, Name.size());
-  builder::Handle Runtime =
-      Builder.constantInteger(I64, reinterpret_cast<uint64_t>(&RuntimeRef));
-  builder::Handle LocationValue =
-      Builder.constantInteger(I64, Location.getRawEncoding());
-  return emitHostCall("pllvm_meta_jit_lookup", I64, {I64, Ptr, I64, I64},
-                      {Runtime, NameString, Length, LocationValue});
 }
 
 builder::Handle Compiler::emitType(llvm::StringRef Text, TokenIndex Location) {
