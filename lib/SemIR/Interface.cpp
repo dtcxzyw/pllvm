@@ -4,11 +4,14 @@
 #include "pllvm/Support/Mangling.h"
 #include "pllvm/Support/Version.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/Twine.h"
 #include "llvm/Config/llvm-config.h"
+
+#include <utility>
 
 namespace pllvm::semir {
 
@@ -639,9 +642,15 @@ bool interfaceIsCompatible(llvm::StringRef Header, llvm::StringRef ModulePath,
 }
 namespace {
 
+/// Named struct lookups performed while reading one interface. Struct
+/// references are repeated in signatures and constants, so remember the result
+/// of each (name, defining module) pair instead of rescanning the type list.
+using NamedTypeCache = llvm::DenseMap<std::pair<uint32_t, uint32_t>, TypeId>;
+
 class TypeReader {
 public:
-  TypeReader(llvm::StringRef Text, Module &Module) : Text(Text), M(Module) {}
+  TypeReader(llvm::StringRef Text, Module &Module, NamedTypeCache &NamedTypes)
+      : Text(Text), M(Module), NamedTypes(NamedTypes) {}
 
   llvm::Expected<TypeId> parse() {
     if (Position >= Text.size())
@@ -805,6 +814,18 @@ public:
     NameId LocalName = M.Names.add(Name);
     NameId ModuleId =
         DefiningModule.empty() ? NameId() : M.Names.add(DefiningModule);
+    auto Key =
+        std::make_pair(LocalName.getRawEncoding(), ModuleId.getRawEncoding());
+    auto It = NamedTypes.find(Key);
+    if (It != NamedTypes.end())
+      return It->second;
+    TypeId Result = findOrCreateNamedType(LocalName, ModuleId);
+    NamedTypes.insert({Key, Result});
+    return Result;
+  }
+
+private:
+  TypeId findOrCreateNamedType(NameId LocalName, NameId ModuleId) {
     for (size_t I = 0; I != M.Types.size(); ++I) {
       TypeId Id(static_cast<uint32_t>(I));
       const Type &Type = M.Types.get(Id);
@@ -821,7 +842,6 @@ public:
     return Result;
   }
 
-private:
   llvm::Error parseNumber(uint64_t &Value) {
     size_t Start = Position;
     while (Position < Text.size() && llvm::isDigit(Text[Position]))
@@ -866,6 +886,7 @@ private:
 
   llvm::StringRef Text;
   Module &M;
+  NamedTypeCache &NamedTypes;
   size_t Position = 0;
 };
 
@@ -873,8 +894,9 @@ class ConstantReader {
 public:
   ConstantReader(llvm::StringRef Text, Module &Module,
                  llvm::StringMap<FunctionId> &Functions,
-                 llvm::StringMap<GlobalId> &Globals)
-      : Text(Text), M(Module), Functions(Functions), Globals(Globals) {}
+                 llvm::StringMap<GlobalId> &Globals, NamedTypeCache &NamedTypes)
+      : Text(Text), M(Module), Functions(Functions), Globals(Globals),
+        NamedTypes(NamedTypes) {}
 
   llvm::Expected<ConstantId> parse(TypeId Expected) {
     if (Text.empty())
@@ -981,7 +1003,7 @@ public:
         llvm::StringRef ElementText;
         if (!takeLength(Values, ElementText))
           return error("truncated splat constant");
-        ConstantReader Reader(ElementText, M, Functions, Globals);
+        ConstantReader Reader(ElementText, M, Functions, Globals, NamedTypes);
         auto Element = Reader.parse(TypeId(Type.Data0));
         if (!Element)
           return Element.takeError();
@@ -1025,7 +1047,7 @@ public:
         llvm::StringRef ElementText;
         if (!takeLength(Values, ElementText))
           return error("truncated aggregate constant");
-        ConstantReader Reader(ElementText, M, Functions, Globals);
+        ConstantReader Reader(ElementText, M, Functions, Globals, NamedTypes);
         TypeId ElementType;
         if (ElementTypes.empty())
           ElementType = Expected;
@@ -1095,11 +1117,11 @@ public:
         if (!takeLength(Values, TypeEncoded) ||
             !takeLength(Values, ConstantText))
           return error("truncated expression constant");
-        TypeReader TypeReader(TypeEncoded, M);
+        TypeReader TypeReader(TypeEncoded, M, NamedTypes);
         auto Type = TypeReader.parse();
         if (!Type)
           return Type.takeError();
-        ConstantReader Reader(ConstantText, M, Functions, Globals);
+        ConstantReader Reader(ConstantText, M, Functions, Globals, NamedTypes);
         auto Operand = Reader.parse(*Type);
         if (!Operand)
           return Operand.takeError();
@@ -1153,6 +1175,7 @@ private:
   Module &M;
   llvm::StringMap<FunctionId> &Functions;
   llvm::StringMap<GlobalId> &Globals;
+  NamedTypeCache &NamedTypes;
 };
 
 } // namespace
@@ -1190,6 +1213,7 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
 
   // Types first so recursive references and signatures resolve.
   llvm::StringMap<TypeId> ExportedTypesByName;
+  NamedTypeCache NamedTypes;
   for (llvm::StringRef Line : Lines) {
     if (!Line.starts_with("type "))
       continue;
@@ -1200,7 +1224,7 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
                                      "malformed interface type");
     llvm::StringRef Name = Line.take_front(Space);
     llvm::StringRef Body = Line.drop_front(Space + 1);
-    TypeReader NamedReader(Body, *NewModule);
+    TypeReader NamedReader(Body, *NewModule, NamedTypes);
     TypeId Named = NamedReader.getNamedType(Name, NewModule->ModulePath);
     NameId NameId = NewModule->Names.add(Name);
     NewModule->ExportedTypes.push_back({NameId, Named});
@@ -1209,7 +1233,7 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
       NewModule->Types.setStructOpaque(Named, true);
       continue;
     }
-    TypeReader BodyReader(Body, *NewModule);
+    TypeReader BodyReader(Body, *NewModule, NamedTypes);
     auto BodyType = BodyReader.parse();
     if (!BodyType)
       return BodyType.takeError();
@@ -1371,7 +1395,7 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
                                      "malformed interface declaration");
     llvm::StringRef Name = Line.take_front(Space);
     llvm::StringRef TypeEncoded = Line.drop_front(Space + 1);
-    TypeReader TypeReader(TypeEncoded, *NewModule);
+    TypeReader TypeReader(TypeEncoded, *NewModule, NamedTypes);
     auto Type = TypeReader.parse();
     if (!Type)
       return Type.takeError();
@@ -1410,11 +1434,12 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
       continue;
     llvm::StringRef TypeEncoded = Line.take_front(TypeSpace);
     llvm::StringRef ValueText = Line.drop_front(TypeSpace + 1);
-    TypeReader TypeReader(TypeEncoded, *NewModule);
+    TypeReader TypeReader(TypeEncoded, *NewModule, NamedTypes);
     auto Type = TypeReader.parse();
     if (!Type)
       return Type.takeError();
-    ConstantReader Reader(ValueText, *NewModule, Functions, Globals);
+    ConstantReader Reader(ValueText, *NewModule, Functions, Globals,
+                          NamedTypes);
     auto Value = Reader.parse(*Type);
     if (!Value)
       return Value.takeError();
@@ -1532,7 +1557,7 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
     if (Fields.size() < 12)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed alias record");
-    TypeReader TypeReader(Fields[1], *NewModule);
+    TypeReader TypeReader(Fields[1], *NewModule, NamedTypes);
     auto Type = TypeReader.parse();
     if (!Type)
       return Type.takeError();
@@ -1607,7 +1632,7 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
     } else if (Kind == "t") {
       Attribute.Kind = AttributeKind::Type;
       Attribute.Name = NewModule->Names.add(Name);
-      TypeReader TypeReader(Value, *NewModule);
+      TypeReader TypeReader(Value, *NewModule, NamedTypes);
       auto Type = TypeReader.parse();
       if (!Type)
         return Type.takeError();
@@ -1670,7 +1695,7 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
       }
       Attribute.Kind = AttributeKind::Range;
       Attribute.Name = NewModule->Names.add(Name);
-      TypeReader TypeReader(TypePart, *NewModule);
+      TypeReader TypeReader(TypePart, *NewModule, NamedTypes);
       auto Type = TypeReader.parse();
       if (!Type)
         return Type.takeError();
@@ -1687,7 +1712,7 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
     } else if (Kind == "E") {
       Attribute.Name = NewModule->Names.add(Name);
       Attribute.Kind = AttributeKind::ElementType;
-      TypeReader TypeReader(Value, *NewModule);
+      TypeReader TypeReader(Value, *NewModule, NamedTypes);
       auto Type = TypeReader.parse();
       if (!Type)
         return Type.takeError();
@@ -1730,7 +1755,7 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
                        : Kind == "R" ? AttributeKind::StructRet
                        : Kind == "P" ? AttributeKind::Preallocated
                                      : AttributeKind::InAlloca;
-      TypeReader TypeReader(Value, *NewModule);
+      TypeReader TypeReader(Value, *NewModule, NamedTypes);
       auto Type = TypeReader.parse();
       if (!Type)
         return Type.takeError();
