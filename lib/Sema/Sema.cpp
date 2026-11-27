@@ -472,6 +472,22 @@ static std::string stripSigil(llvm::StringRef Text) {
   return unquote(Text);
 }
 
+/// Calls stripSigil but avoids materializing the name when it is unquoted,
+/// which is the common case for operand names.  Quoted names are unescaped
+/// into \p Storage and the returned view points at it.
+static llvm::StringRef stripSigilRef(llvm::StringRef Text,
+                                     std::string &Storage) {
+  if (!Text.empty() && (Text.front() == '@' || Text.front() == '%' ||
+                        Text.front() == '$' || Text.front() == '!'))
+    Text = Text.drop_front();
+  if (Text.starts_with("c\"") ||
+      (Text.size() >= 2 && Text.front() == '"' && Text.back() == '"')) {
+    Storage = unquote(Text);
+    return Storage;
+  }
+  return Text;
+}
+
 static bool isIntegerTypeName(llvm::StringRef Name) {
   if (Name.size() < 2 || Name[0] != 'i')
     return false;
@@ -13780,7 +13796,7 @@ semir::TypeId Sema::Impl::lookupNamedType(llvm::StringRef Name,
                                           TokenIndex Location) {
   if (ImportedSymbols.contains(Name))
     UsedImportedSymbols.insert(Name);
-  auto It = NamedTypes.find(Name.str());
+  auto It = NamedTypes.find(Name);
   if (It != NamedTypes.end()) {
     ensureTypeBody(Name);
     return It->second;
@@ -13795,12 +13811,12 @@ semir::TypeId Sema::Impl::lookupNamedType(llvm::StringRef Name,
 }
 
 semir::TypeId Sema::Impl::lookupTypeBinding(llvm::StringRef Name) {
-  auto It = TypeBindings.find(Name.str());
+  auto It = TypeBindings.find(Name);
   return It == TypeBindings.end() ? semir::TypeId() : It->second;
 }
 
 bool Sema::Impl::lookupMetaInteger(llvm::StringRef Name, uint64_t &Value) {
-  auto Constant = getConstValue(Name.str());
+  auto Constant = getConstValue(Name);
   if (!Constant)
     return false;
   const semir::Constant &Record = Module.Constants.get(*Constant);
@@ -15212,12 +15228,17 @@ semir::ValueId Sema::Impl::parseValue(semir::TypeId Type, TokenCursor &Cursor,
   TokenKind Kind = this->syntax().Tokens.getToken(Start).Kind;
   bool Leaf = this->syntax().Tree.getNode(Node).Flags ==
               static_cast<uint16_t>(ConstantNodeKind::Leaf);
+  std::string NameStorage;
+  llvm::StringRef Name;
+  if (Leaf && (Kind == TokenKind::LocalName || Kind == TokenKind::GlobalName ||
+               Kind == TokenKind::MetaName))
+    Name = stripSigilRef(this->syntax().Tokens.getSpelling(Start), NameStorage);
   if (Leaf && Kind == TokenKind::GlobalName &&
       Start.getRawEncoding() + 1 < this->syntax().Tokens.size() &&
       this->syntax()
               .Tokens.getToken(TokenIndex(Start.getRawEncoding() + 1))
               .Kind == TokenKind::Less &&
-      hasTemplate(stripSigil(this->syntax().Tokens.getSpelling(Start)))) {
+      hasTemplate(Name)) {
     TokenCursor ReferenceCursor(this->syntax().Tokens, Start, Cursor.getEnd());
     semir::ConstantId Constant =
         parseTemplateReference(Type, ReferenceCursor, Depth);
@@ -15226,17 +15247,14 @@ semir::ValueId Sema::Impl::parseValue(semir::TypeId Type, TokenCursor &Cursor,
   }
   semir::ValueId Result;
   if (Leaf && Kind == TokenKind::LocalName) {
-    Result = lookupValue(stripSigil(this->syntax().Tokens.getSpelling(Start)),
-                         Start, Type);
+    Result = lookupValue(Name, Start, Type);
   } else if (Leaf && Kind == TokenKind::GlobalName) {
-    Result = lookupGlobal(stripSigil(this->syntax().Tokens.getSpelling(Start)),
-                          Start, Type);
+    Result = lookupGlobal(Name, Start, Type);
   } else if (Leaf && Kind == TokenKind::MetaName) {
-    std::string Name = stripSigil(this->syntax().Tokens.getSpelling(Start));
     if (auto Value = getConstValue(Name))
       Result = makeConstantValue(Type, *Value);
     else {
-      error(DiagnosticID::err_unknown_symbol, Start, {Name});
+      error(DiagnosticID::err_unknown_symbol, Start, {Name.str()});
       Result = makeConstantValue(
           Type, Module.Constants.addSimple(semir::ConstantKind::Undef, Type));
     }
