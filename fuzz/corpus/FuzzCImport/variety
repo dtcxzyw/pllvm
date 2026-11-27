@@ -1,0 +1,19 @@
+union U { int i; float f; char c[4]; };
+struct Bits { unsigned a : 3; unsigned b : 5; };
+struct __attribute__((packed)) Packed { char c; int i; };
+enum Color { Red, Green = 7, Blue };
+typedef int (*Callback)(void *, int);
+typedef int Array4[4];
+extern Callback makeCallback(void);
+extern int callWith(Array4 A, int N);
+extern int variadic(const char *Fmt, ...);
+extern __int128 wideValue;
+extern long double longValue;
+extern int pointerToArray[3][4];
+extern const char *names[2];
+extern int (*table[3])(int);
+#define ANSWER 42
+#define NAME "pllvm"
+static int internalValue = 3;
+extern int exportedValue;
+static inline int helper(int V) { return V + 1; }
