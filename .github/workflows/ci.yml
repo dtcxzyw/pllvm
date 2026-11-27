@@ -140,10 +140,9 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Build fuzzers
         run: |
-          cmake -S . -B build/fuzz -G Ninja \
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DPLLVM_ENABLE_FUZZERS=ON
-          cmake --build build/fuzz --parallel "$PLLVM_CI_JOBS" --target FuzzLexer FuzzParser FuzzSema \
+          # The fuzz preset pins clang++; libFuzzer is not available in GCC.
+          cmake --preset fuzz
+          cmake --build --preset fuzz --parallel "$PLLVM_CI_JOBS" --target FuzzLexer FuzzParser FuzzSema \
             FuzzBuilder FuzzMacros FuzzTemplates FuzzCImport FuzzCodeGen
       - name: Short fuzz run
         run: |

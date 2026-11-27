@@ -2,6 +2,16 @@ if(NOT PLLVM_ENABLE_FUZZERS)
   return()
 endif()
 
+# libFuzzer is a compiler-rt feature of Clang. The system default compiler is
+# often GCC, which rejects -fsanitize=fuzzer, so fail at configure time with an
+# actionable message instead of a confusing compiler error. The fuzz preset
+# pins clang++.
+if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  message(FATAL_ERROR
+    "PLLVM_ENABLE_FUZZERS requires Clang; configure with the fuzz preset or pass "
+    "-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang")
+endif()
+
 set(FUZZ_SOURCES
   FuzzBuilder.cpp
   FuzzLexer.cpp

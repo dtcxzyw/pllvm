@@ -44,6 +44,16 @@
       "cacheVariables": {
         "PLLVM_ENABLE_UBSAN": "ON"
       }
+    },
+    {
+      "name": "fuzz",
+      "inherits": "dev",
+      "displayName": "libFuzzer",
+      "binaryDir": "${sourceDir}/build/fuzz",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "PLLVM_ENABLE_FUZZERS": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -62,6 +72,10 @@
     {
       "name": "ubsan",
       "configurePreset": "ubsan"
+    },
+    {
+      "name": "fuzz",
+      "configurePreset": "fuzz"
     }
   ],
   "testPresets": [
