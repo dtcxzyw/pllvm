@@ -1451,15 +1451,16 @@ CImporter::Impl::collectDependencies(ParsedUnit &Parsed) {
     llvm::StringRef Path = It->first.getName();
     // Prefer the buffer clang already loaded; reading every transitive include
     // again after parsing is otherwise a second pass over the header set.
-    std::optional<llvm::StringRef> Contents =
-        It->second->getBufferDataIfLoaded();
-    if (!Contents) {
-      auto Buffer = llvm::MemoryBuffer::getFile(Path);
-      if (!Buffer)
-        continue;
-      Contents = (*Buffer)->getBuffer();
+    if (std::optional<llvm::StringRef> Contents =
+            It->second->getBufferDataIfLoaded()) {
+      Dependencies.push_back({Path.str(), hashHeaderContents(*Contents)});
+      continue;
     }
-    Dependencies.push_back({Path.str(), hashHeaderContents(*Contents)});
+    auto Buffer = llvm::MemoryBuffer::getFile(Path);
+    if (!Buffer)
+      continue;
+    Dependencies.push_back(
+        {Path.str(), hashHeaderContents((*Buffer)->getBuffer())});
   }
   llvm::sort(Dependencies,
              [](const auto &A, const auto &B) { return A.first < B.first; });
