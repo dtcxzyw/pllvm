@@ -340,6 +340,12 @@ per-module records into one file named after the executable (`app` becomes
 optimization step. Optimization remarks bypass `--cache-dir`, so a cached
 module does not hide its remarks on a later build.
 
+`pllvm build`, `run`, `test`, and `bench` accept the same remark and record
+options and forward them to every package compiler invocation. Remark builds
+bypass the package artifact cache for the same reason. Place these options
+before a target name or `--` so the package tool does not treat them as program
+arguments.
+
 Remarks use the debug locations in the emitted IR. Add `-g` or
 `-gline-tables-only` (`-gmlt`) to map them to `.pll` file, line, and column;
 without a debug location clang prints `<unknown>:0:0`.

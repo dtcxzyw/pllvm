@@ -331,6 +331,85 @@ def test_dependency_name_mismatch_is_rejected(tmp_path):
         raise AssertionError("dependency name mismatch was accepted")
 
 
+def test_build_parser_accepts_remark_options():
+    args = cli.build_parser().parse_args(
+        cli._normalize_remark_arguments(
+            [
+                "build",
+                "-Rpass=inline",
+                "-Rpass-missed=loop",
+                "-Rinline",
+                "-fsave-optimization-record=bitstream",
+                "-foptimization-record-file=remarks.yaml",
+                "-foptimization-record-passes=loop",
+                "-fdiagnostics-show-hotness",
+                "-fno-diagnostics-show-hotness",
+                "-fno-save-optimization-record",
+            ]
+        )
+    )
+    assert args.remark_options == [
+        "-Rpass=inline",
+        "-Rpass-missed=loop",
+        "-Rinline",
+        "-fsave-optimization-record=bitstream",
+        "-foptimization-record-file=remarks.yaml",
+        "-foptimization-record-passes=loop",
+        "-fdiagnostics-show-hotness",
+        "-fno-diagnostics-show-hotness",
+        "-fno-save-optimization-record",
+    ]
+
+
+def test_build_forwards_remark_options(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    root = tmp_path / "demo"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "main.pll").write_text(
+        "define i32 @main() {\nentry:\n  ret i32 0\n}\n"
+    )
+    (root / "pllvm.toml").write_text(
+        '[package]\nname = "demo"\nversion = "0.1.0"\n'
+        '[[bin]]\nname = "demo"\npath = "src/main.pll"\n'
+    )
+    calls = []
+
+    def fake_run(command, cwd=None, env=None):
+        calls.append(list(command))
+        if "-o" in command:
+            output = Path(command[command.index("-o") + 1])
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text("binary")
+        if "--emit-header-dir" in command:
+            directory = Path(command[command.index("--emit-header-dir") + 1])
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "demo.h").write_text("/* header */")
+
+        class Result:
+            returncode = 0
+
+        return Result()
+
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    monkeypatch.chdir(root)
+    remarks = [
+        "-Rpass=inline",
+        "-Rpass-missed=loop",
+        "-Rinline",
+        "-fsave-optimization-record=bitstream",
+        "-foptimization-record-file=remarks.yaml",
+        "-foptimization-record-passes=loop",
+        "-fdiagnostics-show-hotness",
+    ]
+    assert cli.main(["build", *remarks]) == 0
+    compiler_calls = [call for call in calls if call and call[0] == "pllvm"]
+    assert compiler_calls
+    command = compiler_calls[0]
+    start = command.index("-Rpass=inline")
+    assert command[start : start + len(remarks)] == remarks
+
+
 def test_build_context_compile_and_link(tmp_path, monkeypatch):
     root = tmp_path / "pkg"
     (root / "src").mkdir(parents=True)

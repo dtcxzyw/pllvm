@@ -2805,6 +2805,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
 
     check_mode = bool(getattr(args, "check", False))
     check_flags = ["--check"] if check_mode else []
+    remark_options = _remark_options(args)
 
     build_config = document.get("build", {})
     if isinstance(build_config, dict):
@@ -3087,6 +3088,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                 "--module-path",
                 module_path,
                 *group_flags,
+                *remark_options,
             ]
             if is_library:
                 interface = output_dir / "cache" / f"{name}.plli"
@@ -3100,7 +3102,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         artifact = artifact_cache_path(
             root, profile, args.target, name, source, group_flags, profile_config
         )
-        if artifact.is_dir():
+        if artifact.is_dir() and not remark_options:
             cached_output = artifact / "output"
             if cached_output.exists():
                 shutil.copy2(cached_output, output)
@@ -3129,6 +3131,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             "--cache-dir",
             str(cache_dir),
             *group_flags,
+            *remark_options,
         ]
         if is_library:
             command.insert(2, "--emit-obj")
@@ -3277,6 +3280,7 @@ def command_run(args: argparse.Namespace) -> int:
         package=getattr(args, "package", []),
         workspace=getattr(args, "workspace", False),
         single_package=False,
+        remark_options=_remark_options(args),
     )
     if command_build(build_args) != 0:
         return 1
@@ -3354,6 +3358,7 @@ def _run_target_command(args: argparse.Namespace, kind: str) -> int:
         package=getattr(args, "package", []),
         workspace=getattr(args, "workspace", False),
         single_package=False,
+        remark_options=_remark_options(args),
     )
     if command_build(build_args) != 0:
         return 1
@@ -3904,6 +3909,108 @@ def _add_target_selection(
     parser.add_argument("--all-targets", action="store_true")
 
 
+def _append_remark_option(namespace: argparse.Namespace, option: str) -> None:
+    options = getattr(namespace, "remark_options", None)
+    if options is None:
+        options = []
+        namespace.remark_options = options
+    options.append(option)
+
+
+class _RemarkValueAction(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        _append_remark_option(namespace, f"{option_string}={values}")
+
+
+class _RemarkGroupAction(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        _append_remark_option(namespace, f"-R{values}")
+
+
+class _RemarkFlagAction(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        _append_remark_option(namespace, option_string)
+
+
+class _RemarkFormatAction(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        _append_remark_option(namespace, f"-fsave-optimization-record={values}")
+
+
+def _add_remark_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "-Rpass",
+        action=_RemarkValueAction,
+        metavar="<regex>",
+        help="report transformations performed by matching passes",
+    )
+    parser.add_argument(
+        "-Rpass-missed",
+        action=_RemarkValueAction,
+        metavar="<regex>",
+        help="report transformations that were not performed",
+    )
+    parser.add_argument(
+        "-Rpass-analysis",
+        action=_RemarkValueAction,
+        metavar="<regex>",
+        help="report the analysis behind a transformation decision",
+    )
+    parser.add_argument(
+        "-R",
+        dest="remark_group",
+        action=_RemarkGroupAction,
+        metavar="<remark>",
+        help="enable the specified remark group",
+    )
+    parser.add_argument(
+        "-fsave-optimization-record",
+        action=_RemarkFlagAction,
+        nargs=0,
+        help="write an optimization record",
+    )
+    parser.add_argument(
+        "-fno-save-optimization-record",
+        action=_RemarkFlagAction,
+        nargs=0,
+        help="disable an optimization record",
+    )
+    parser.add_argument(
+        "-foptimization-record-file",
+        action=_RemarkValueAction,
+        metavar="<file>",
+        help="write the optimization record to a specific file",
+    )
+    parser.add_argument(
+        "-foptimization-record-passes",
+        action=_RemarkValueAction,
+        metavar="<regex>",
+        help="restrict the optimization record to matching passes",
+    )
+    parser.add_argument(
+        "-fdiagnostics-show-hotness",
+        action=_RemarkFlagAction,
+        nargs=0,
+        help="include profile hotness in remarks",
+    )
+    parser.add_argument(
+        "-fno-diagnostics-show-hotness",
+        action=_RemarkFlagAction,
+        nargs=0,
+        help="disable profile hotness in remarks",
+    )
+    parser.add_argument(
+        "--save-optimization-record-format",
+        action=_RemarkFormatAction,
+        metavar="<format>",
+        help=argparse.SUPPRESS,
+    )
+
+
+def _remark_options(args: argparse.Namespace) -> list[str]:
+    return list(getattr(args, "remark_options", []) or [])
+
+
 def _add_workspace_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("-p", "--package", action="append", default=[])
     parser.add_argument("--workspace", "--all", dest="workspace", action="store_true")
@@ -3929,6 +4036,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_target_selection(build)
     _add_feature_options(build)
     _add_workspace_options(build)
+    _add_remark_options(build)
     build.set_defaults(func=command_build, check=False)
     check = subcommands.add_parser("check", help="type-check the package")
     check.add_argument("--release", action="store_true")
@@ -3952,6 +4060,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--offline", action="store_true")
     _add_feature_options(run)
     _add_workspace_options(run)
+    _add_remark_options(run)
     run.add_argument("args", nargs=argparse.REMAINDER)
     run.set_defaults(func=command_run)
     test = subcommands.add_parser("test", help="build and run tests")
@@ -3965,6 +4074,7 @@ def build_parser() -> argparse.ArgumentParser:
     test.add_argument("--no-run", action="store_true")
     _add_feature_options(test)
     _add_workspace_options(test)
+    _add_remark_options(test)
     test.add_argument("args", nargs=argparse.REMAINDER)
     test.set_defaults(func=command_test)
     bench = subcommands.add_parser("bench", help="build and run benchmarks")
@@ -3978,6 +4088,7 @@ def build_parser() -> argparse.ArgumentParser:
     bench.add_argument("--no-run", action="store_true")
     _add_feature_options(bench)
     _add_workspace_options(bench)
+    _add_remark_options(bench)
     bench.add_argument("args", nargs=argparse.REMAINDER)
     bench.set_defaults(func=command_bench)
     metadata = subcommands.add_parser("metadata", help="print package metadata as JSON")
@@ -4014,7 +4125,24 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _normalize_remark_arguments(argv: list[str]) -> list[str]:
+    normalized: list[str] = []
+    for index, argument in enumerate(argv):
+        if argument == "--":
+            normalized.extend(argv[index:])
+            break
+        if argument.startswith("-fsave-optimization-record="):
+            normalized.append(
+                "--save-optimization-record-format=" + argument.split("=", 1)[1]
+            )
+        else:
+            normalized.append(argument)
+    return normalized
+
+
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_normalize_remark_arguments(list(argv)))
     return args.func(args)
