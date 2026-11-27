@@ -1141,7 +1141,13 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::SmallVector<std::unique_ptr<ParsedFile>, 0> ImportedFiles;
   const ParseTree *TypeIndexTree = nullptr;
   size_t TypeIndexSize = 0;
-  llvm::DenseMap<uint32_t, llvm::SmallVector<NodeId, 1>> TypeNodesAt;
+  /// Type node with the widest token range that starts at each token.  Nodes
+  /// are appended in postorder, so a wider node sharing a start token is
+  /// always indexed after the narrower ones.
+  llvm::DenseMap<uint32_t, NodeId> WidestTypeNodeAt;
+  /// Narrower type nodes sharing a start token with a wider one.  A cursor
+  /// that ends inside the wider node still needs the narrower candidates.
+  llvm::DenseMap<uint32_t, llvm::SmallVector<NodeId, 2>> NarrowerTypeNodesAt;
 
   struct ProcValue {
     enum class Kind {
@@ -13701,13 +13707,24 @@ void Sema::Impl::refreshTypeIndex() {
   if (TypeIndexTree != &Tree) {
     TypeIndexTree = &Tree;
     TypeIndexSize = 0;
-    TypeNodesAt.clear();
+    WidestTypeNodeAt.clear();
+    NarrowerTypeNodesAt.clear();
   }
   for (size_t I = TypeIndexSize; I != Tree.size(); ++I) {
     NodeId Node(static_cast<uint32_t>(I));
     if (Tree.getNodeKind(Node) != NodeKind::Type)
       continue;
-    TypeNodesAt[Tree.getTokenIndex(Node).getRawEncoding()].push_back(Node);
+    uint32_t Start = Tree.getTokenIndex(Node).getRawEncoding();
+    auto Inserted = WidestTypeNodeAt.try_emplace(Start, Node);
+    if (Inserted.second)
+      continue;
+    if (Tree.getEndTokenIndex(Node).getRawEncoding() >
+        Tree.getEndTokenIndex(Inserted.first->second).getRawEncoding()) {
+      NarrowerTypeNodesAt[Start].push_back(Inserted.first->second);
+      Inserted.first->second = Node;
+    } else {
+      NarrowerTypeNodesAt[Start].push_back(Node);
+    }
   }
   TypeIndexSize = Tree.size();
 }
@@ -13724,18 +13741,26 @@ semir::TypeId Sema::Impl::parseType(TokenCursor &Cursor, unsigned Depth) {
   refreshTypeIndex();
   TokenIndex Begin = Cursor.getIndex();
   TokenIndex End = Cursor.getEnd();
-  auto Found = TypeNodesAt.find(Begin.getRawEncoding());
-  if (Found != TypeNodesAt.end()) {
-    NodeId Best;
-    uint32_t BestEnd = 0;
-    for (NodeId Candidate : Found->second) {
-      TokenIndex CandidateEnd = this->syntax().Tree.getEndTokenIndex(Candidate);
-      if (CandidateEnd.getRawEncoding() > End.getRawEncoding())
-        continue;
-      if (!Best.isValid() || CandidateEnd.getRawEncoding() > BestEnd) {
-        Best = Candidate;
-        BestEnd = CandidateEnd.getRawEncoding();
-      }
+  auto Found = WidestTypeNodeAt.find(Begin.getRawEncoding());
+  if (Found != WidestTypeNodeAt.end()) {
+    NodeId Best = Found->second;
+    uint32_t BestEnd =
+        this->syntax().Tree.getEndTokenIndex(Best).getRawEncoding();
+    if (BestEnd > End.getRawEncoding()) {
+      Best = NodeId();
+      BestEnd = 0;
+      auto Narrower = NarrowerTypeNodesAt.find(Begin.getRawEncoding());
+      if (Narrower != NarrowerTypeNodesAt.end())
+        for (NodeId Candidate : Narrower->second) {
+          uint32_t CandidateEnd =
+              this->syntax().Tree.getEndTokenIndex(Candidate).getRawEncoding();
+          if (CandidateEnd > End.getRawEncoding())
+            continue;
+          if (!Best.isValid() || CandidateEnd > BestEnd) {
+            Best = Candidate;
+            BestEnd = CandidateEnd;
+          }
+        }
     }
     if (Best.isValid()) {
       semir::TypeId Type = parseNodeType(Best);
