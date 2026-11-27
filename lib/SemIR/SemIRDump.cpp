@@ -16,11 +16,11 @@ void dumpSemIR(const Module &Module, llvm::raw_ostream &Os) {
     for (BlockId BlockIdValue : Function.Blocks) {
       const Block &B = Module.Blocks.get(BlockIdValue);
       Os << "  block " << Module.Names.get(B.Name) << "\n";
-      for (InstId Inst : B.Insts) {
-        Os << "    " << getOpcodeName(Module.Insts.get(Inst).Kind);
-        Os << " operands=" << Module.Insts.getOperandCount(Inst);
-        Os << " node=" << Module.Insts.getParseNode(Inst).getRawEncoding()
-           << "\n";
+      for (InstId InstIdValue : B.Insts) {
+        const Inst &Instruction = Module.Insts.get(InstIdValue);
+        Os << "    " << getOpcodeName(Instruction.Kind);
+        Os << " operands=" << Module.Insts.getOperandCount(InstIdValue);
+        Os << " node=" << Instruction.ParseNode.getRawEncoding() << "\n";
       }
     }
   }

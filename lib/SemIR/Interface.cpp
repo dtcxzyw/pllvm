@@ -6,6 +6,7 @@
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/Twine.h"
 #include "llvm/Config/llvm-config.h"
 
@@ -604,6 +605,8 @@ bool interfaceIsCompatible(llvm::StringRef Header, llvm::StringRef ModulePath,
   if (Lines.empty() ||
       Lines[0] != ("pllvm-interface " + llvm::Twine(InterfaceVersion)).str())
     return false;
+  const std::string ExpectedMangling =
+      ("mangling " + llvm::Twine(ManglingVersion)).str();
   bool SawModule = false;
   bool SawTarget = false;
   bool SawDataLayout = false;
@@ -614,13 +617,15 @@ bool interfaceIsCompatible(llvm::StringRef Header, llvm::StringRef ModulePath,
       if (!ModulePath.empty() && Line.drop_front(7) != ModulePath)
         return false;
       SawModule = true;
-    } else if (Line == ("target " + Target).str()) {
+    } else if (Line.starts_with("target ") && Line.drop_front(7) == Target) {
       SawTarget = true;
-    } else if (Line == ("datalayout " + DataLayout).str()) {
+    } else if (Line.starts_with("datalayout ") &&
+               Line.drop_front(11) == DataLayout) {
       SawDataLayout = true;
-    } else if (Line == ("config " + Configuration).str()) {
+    } else if (Line.starts_with("config ") &&
+               Line.drop_front(7) == Configuration) {
       SawConfiguration = true;
-    } else if (Line == ("mangling " + llvm::Twine(ManglingVersion)).str()) {
+    } else if (Line == ExpectedMangling) {
       SawMangling = true;
     } else if (Line.starts_with("llvm-version ")) {
       unsigned Major = 0;
@@ -1184,6 +1189,7 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
   }
 
   // Types first so recursive references and signatures resolve.
+  llvm::StringMap<TypeId> ExportedTypesByName;
   for (llvm::StringRef Line : Lines) {
     if (!Line.starts_with("type "))
       continue;
@@ -1196,7 +1202,9 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
     llvm::StringRef Body = Line.drop_front(Space + 1);
     TypeReader NamedReader(Body, *NewModule);
     TypeId Named = NamedReader.getNamedType(Name, NewModule->ModulePath);
-    NewModule->ExportedTypes.push_back({NewModule->Names.add(Name), Named});
+    NameId NameId = NewModule->Names.add(Name);
+    NewModule->ExportedTypes.push_back({NameId, Named});
+    ExportedTypesByName.try_emplace(NewModule->Names.get(NameId), Named);
     if (Body == "opaque") {
       NewModule->Types.setStructOpaque(Named, true);
       continue;
@@ -1228,17 +1236,12 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
                                      "malformed interface fields");
     llvm::StringRef TypeName = Line.take_front(Space);
     llvm::StringRef Rest = Line.drop_front(Space + 1).trim();
-    TypeId Named;
-    for (const ExportedType &Exported : NewModule->ExportedTypes) {
-      if (NewModule->Names.get(Exported.Name) == TypeName) {
-        Named = Exported.Type;
-        break;
-      }
-    }
-    if (!Named.isValid())
+    auto Found = ExportedTypesByName.find(TypeName);
+    if (Found == ExportedTypesByName.end() || !Found->second.isValid())
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "interface fields reference an unknown "
                                      "type");
+    TypeId Named = Found->second;
     llvm::SmallVector<NameId, 0> FieldNames;
     while (!Rest.empty()) {
       llvm::StringRef Word = Rest.split(' ').first;
