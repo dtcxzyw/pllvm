@@ -256,10 +256,36 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
     case OPT_O:
       Options.OptLevel = llvm::StringRef(Arg->getValue()).str();
       break;
+    case OPT_Rpass:
+      Options.RpassRemarks.push_back(Arg->getValue());
+      break;
+    case OPT_Rpass_missed:
+      Options.RpassMissedRemarks.push_back(Arg->getValue());
+      break;
+    case OPT_Rpass_analysis:
+      Options.RpassAnalysisRemarks.push_back(Arg->getValue());
+      break;
+    case OPT_fsave_optimization_record_EQ:
+      Options.SaveOptimizationRecord = true;
+      Options.OptimizationRecordFormatSet = true;
+      Options.OptimizationRecordFormat = Arg->getValue();
+      break;
+    case OPT_foptimization_record_file:
+      Options.SaveOptimizationRecord = true;
+      Options.OptimizationRecordFile = Arg->getValue();
+      break;
+    case OPT_foptimization_record_passes:
+      Options.OptimizationRecordPasses = Arg->getValue();
+      break;
     default:
       break;
     }
   }
+
+  Options.SaveOptimizationRecord |=
+      hasArg(Parsed, OPT_fsave_optimization_record);
+  Options.DiagnosticsShowHotness =
+      hasArg(Parsed, OPT_fdiagnostics_show_hotness);
 
   unsigned OutputModes = 0;
   OutputModes += !Options.EmitLLVM ? 0 : 1;

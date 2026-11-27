@@ -41,6 +41,9 @@ struct Options {
   unsigned TemplateDepth = 256;
   bool PgoGenerate = false;
   bool PgoContextSensitive = false;
+  bool SaveOptimizationRecord = false;
+  bool DiagnosticsShowHotness = false;
+  bool OptimizationRecordFormatSet = false;
   bool Verbose = false;
   bool EmitHeaderFlag = false;
 
@@ -61,6 +64,12 @@ struct Options {
   std::string PgoUse;
   std::string PgoSample;
   std::string PgoKind;
+  std::string OptimizationRecordFile;
+  std::string OptimizationRecordPasses;
+  std::string OptimizationRecordFormat;
+  llvm::SmallVector<std::string, 0> RpassRemarks;
+  llvm::SmallVector<std::string, 0> RpassMissedRemarks;
+  llvm::SmallVector<std::string, 0> RpassAnalysisRemarks;
   std::string Iface;
   std::string Pgo;
   std::string CStandard;

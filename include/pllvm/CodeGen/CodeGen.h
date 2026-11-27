@@ -55,6 +55,16 @@ struct EmissionSettings {
   bool DebugLineTablesOnly = false;
   bool DebugCodeView = false;
   llvm::SmallVector<std::string, 0> Sanitizers;
+  /// clang optimization remark selectors, passed through unchanged.
+  llvm::SmallVector<std::string, 0> RpassRemarks;
+  llvm::SmallVector<std::string, 0> RpassMissedRemarks;
+  llvm::SmallVector<std::string, 0> RpassAnalysisRemarks;
+  bool SaveOptimizationRecord = false;
+  bool DiagnosticsShowHotness = false;
+  bool OptimizationRecordFormatSet = false;
+  std::string OptimizationRecordFormat;
+  std::string OptimizationRecordFile;
+  std::string OptimizationRecordPasses;
 };
 
 /// How linkExecutable invokes clang.

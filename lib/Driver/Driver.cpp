@@ -138,6 +138,18 @@ static codegen::EmissionSettings makeEmissionSettings(const Options &Opts) {
   Settings.DebugLineTablesOnly = Opts.DebugLineTablesOnly;
   Settings.DebugCodeView = Opts.DebugCodeView;
   Settings.Sanitizers.assign(Opts.Sanitizers.begin(), Opts.Sanitizers.end());
+  Settings.RpassRemarks.assign(Opts.RpassRemarks.begin(),
+                               Opts.RpassRemarks.end());
+  Settings.RpassMissedRemarks.assign(Opts.RpassMissedRemarks.begin(),
+                                     Opts.RpassMissedRemarks.end());
+  Settings.RpassAnalysisRemarks.assign(Opts.RpassAnalysisRemarks.begin(),
+                                       Opts.RpassAnalysisRemarks.end());
+  Settings.SaveOptimizationRecord = Opts.SaveOptimizationRecord;
+  Settings.DiagnosticsShowHotness = Opts.DiagnosticsShowHotness;
+  Settings.OptimizationRecordFormatSet = Opts.OptimizationRecordFormatSet;
+  Settings.OptimizationRecordFormat = Opts.OptimizationRecordFormat;
+  Settings.OptimizationRecordFile = Opts.OptimizationRecordFile;
+  Settings.OptimizationRecordPasses = Opts.OptimizationRecordPasses;
   return Settings;
 }
 

@@ -302,6 +302,34 @@ A useful sanity check when changing the compiler is to run the optimized IR
 through the `-O2` pipeline again. A noticeable improvement usually means the
 pass order needs work.
 
+## Optimization remarks
+
+`pllvm compile` accepts clang's optimization-remark options and passes them to
+the clang driver:
+
+| Option | Meaning |
+|---|---|
+| `-Rpass=<regex>` | Report transformations performed by matching passes. |
+| `-Rpass-missed=<regex>` | Report transformations that were not performed. |
+| `-Rpass-analysis=<regex>` | Report the analysis behind a decision. |
+| `-fsave-optimization-record` | Write a YAML record next to the output. |
+| `-fsave-optimization-record=<format>` | Choose the record format. |
+| `-foptimization-record-file=<file>` | Write the record to a specific file; implies the previous option. |
+| `-foptimization-record-passes=<regex>` | Restrict the record to matching passes. |
+| `-fdiagnostics-show-hotness` | Include profile hotness in remarks. |
+
+For example:
+
+```sh
+pllvm compile -O2 -Rpass=loop-vectorize -Rpass-missed=loop-vectorize loop.pll -o loop.o
+pllvm compile -O2 -foptimization-record-file=loop.yaml loop.pll -o loop.o
+```
+
+Remarks are produced by the clang optimization pipeline, so they require an
+object or assembly output (`-c`, `-S`, or the default). `--emit-llvm` and
+`--emit-llvm-text` do not run that pipeline and do not produce remarks; use
+`opt` on the emitted IR when you need pass remarks for IR output.
+
 ## Checklist
 
 - Are function-scoped allocas at the top of the entry block, before calls?

@@ -165,4 +165,40 @@ def pgo_sample_use : JoinedOrSeparate<["--"], "pgo-sample-use">, MetaVarName<"<p
 def pgo_cs : Flag<["--"], "pgo-cs">,
              HelpText<"Enable context-sensitive PGO (alias for --pgo-context-sensitive)">;
 
+def Rpass : Joined<["-"], "Rpass=">, MetaVarName<"<value>">,
+            HelpText<"Report transformations performed by optimization passes "
+                     "whose name matches the given POSIX regular expression">;
+def Rpass_missed : Joined<["-"], "Rpass-missed=">, MetaVarName<"<value>">,
+                   HelpText<"Report missed transformations by optimization "
+                            "passes whose name matches the given POSIX regular "
+                            "expression">;
+def Rpass_analysis : Joined<["-"], "Rpass-analysis=">, MetaVarName<"<value>">,
+                     HelpText<"Report transformation analysis from "
+                              "optimization passes whose name matches the "
+                              "given POSIX regular expression">;
+def fsave_optimization_record : Flag<["-"], "fsave-optimization-record">,
+                                HelpText<"Generate a YAML optimization "
+                                         "record file">;
+def fsave_optimization_record_EQ : Joined<["-"],
+                                         "fsave-optimization-record=">,
+                                   MetaVarName<"<format>">,
+                                   HelpText<"Generate an optimization record "
+                                            "file in the given format">;
+def foptimization_record_file : Joined<["-"],
+                                       "foptimization-record-file=">,
+                                MetaVarName<"<file>">,
+                                HelpText<"Specify the output name of the file "
+                                         "containing the optimization remarks. "
+                                         "Implies -fsave-optimization-record">;
+def foptimization_record_passes : Joined<["-"],
+                                         "foptimization-record-passes=">,
+                                  MetaVarName<"<regex>">,
+                                  HelpText<"Only include passes which match a "
+                                           "specified regular expression in "
+                                           "the generated optimization "
+                                           "record">;
+def fdiagnostics_show_hotness : Flag<["-"], "fdiagnostics-show-hotness">,
+                                HelpText<"Enable profile hotness information "
+                                         "in diagnostic messages">;
+
 def v : Flag<["-"], "v">, HelpText<"Print the commands being run">;

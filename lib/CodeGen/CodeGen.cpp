@@ -370,6 +370,26 @@ static llvm::Error writeModuleWithClang(llvm::Module &Module,
   if (!Settings.PgoSample.empty())
     Arguments.push_back("-fprofile-sample-use=" + Settings.PgoSample);
 
+  for (const std::string &Remark : Settings.RpassRemarks)
+    Arguments.push_back("-Rpass=" + Remark);
+  for (const std::string &Remark : Settings.RpassMissedRemarks)
+    Arguments.push_back("-Rpass-missed=" + Remark);
+  for (const std::string &Remark : Settings.RpassAnalysisRemarks)
+    Arguments.push_back("-Rpass-analysis=" + Remark);
+  if (Settings.OptimizationRecordFormatSet)
+    Arguments.push_back("-fsave-optimization-record=" +
+                        Settings.OptimizationRecordFormat);
+  else if (Settings.SaveOptimizationRecord)
+    Arguments.push_back("-fsave-optimization-record");
+  if (!Settings.OptimizationRecordFile.empty())
+    Arguments.push_back("-foptimization-record-file=" +
+                        Settings.OptimizationRecordFile);
+  if (!Settings.OptimizationRecordPasses.empty())
+    Arguments.push_back("-foptimization-record-passes=" +
+                        Settings.OptimizationRecordPasses);
+  if (Settings.DiagnosticsShowHotness)
+    Arguments.push_back("-fdiagnostics-show-hotness");
+
   auto Result = runInProcess(*ClangOrErr, Arguments, false);
   if (!Result) {
     llvm::sys::fs::remove(BitcodePath);

@@ -1,0 +1,42 @@
+; RUN: %pllvm compile -O2 -Rpass=inline %s -o %t.o 2>&1 | %FileCheck %s --check-prefix=PASS
+; RUN: %pllvm compile -O3 -Rpass-missed=loop-vectorize %s -o %t.o 2>&1 | %FileCheck %s --check-prefix=MISSED
+; RUN: %pllvm compile -O3 -Rpass-analysis=loop-vectorize %s -o %t.o 2>&1 | %FileCheck %s --check-prefix=ANALYSIS
+; RUN: %pllvm compile -O3 -foptimization-record-file=%t.yaml -foptimization-record-passes=loop-vectorize %s -o %t.o
+; RUN: %FileCheck %s --check-prefix=RECORD < %t.yaml
+; RUN: %pllvm compile -O3 -fsave-optimization-record=yaml -foptimization-record-file=%t.fmt.yaml -foptimization-record-passes=loop-vectorize %s -o %t.o
+; RUN: %FileCheck %s --check-prefix=RECORD < %t.fmt.yaml
+
+; PASS: remark: {{.*}}'callee' inlined into 'caller'
+; MISSED: remark: {{.*}}loop not vectorized
+; ANALYSIS: remark: {{.*}}loop not vectorized: call instruction cannot be vectorized
+; RECORD: --- !Missed
+; RECORD: Pass:            loop-vectorize
+
+define internal i32 @callee(i32 %x) alwaysinline {
+entry:
+  %r = add i32 %x, 1
+  ret i32 %r
+}
+
+define i32 @caller(i32 %x) {
+entry:
+  %r = call i32 @callee(i32 %x)
+  ret i32 %r
+}
+
+declare void @opaque()
+
+define void @novec(ptr %a) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %i.next, %loop ]
+  %p = getelementptr i32, ptr %a, i64 %i
+  call void @opaque()
+  store i32 1, ptr %p, align 4
+  %i.next = add nuw nsw i64 %i, 1
+  %done = icmp eq i64 %i.next, 1024
+  br i1 %done, label %exit, label %loop
+exit:
+  ret void
+}

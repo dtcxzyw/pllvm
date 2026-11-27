@@ -76,6 +76,50 @@ TEST(Options, ParsesDocumentedCAndPgoSpellings) {
   EXPECT_EQ(JoinedParsed->CStandard, "c11");
 }
 
+TEST(Options, OptimizationRemarks) {
+  const char *Args[] = {"-Rpass=inline",
+                        "-Rpass=loop-vectorize",
+                        "-Rpass-missed=loop-vectorize",
+                        "-Rpass-analysis=loop-vectorize",
+                        "-fsave-optimization-record=yaml",
+                        "-foptimization-record-file=remarks.yaml",
+                        "-foptimization-record-passes=loop",
+                        "-fdiagnostics-show-hotness",
+                        "in.pll"};
+  auto Parsed = parse(Args);
+  ASSERT_TRUE(static_cast<bool>(Parsed)) << llvm::toString(Parsed.takeError());
+  ASSERT_EQ(Parsed->RpassRemarks.size(), 2u);
+  EXPECT_EQ(Parsed->RpassRemarks[0], "inline");
+  EXPECT_EQ(Parsed->RpassRemarks[1], "loop-vectorize");
+  ASSERT_EQ(Parsed->RpassMissedRemarks.size(), 1u);
+  EXPECT_EQ(Parsed->RpassMissedRemarks[0], "loop-vectorize");
+  ASSERT_EQ(Parsed->RpassAnalysisRemarks.size(), 1u);
+  EXPECT_EQ(Parsed->RpassAnalysisRemarks[0], "loop-vectorize");
+  EXPECT_TRUE(Parsed->SaveOptimizationRecord);
+  EXPECT_TRUE(Parsed->OptimizationRecordFormatSet);
+  EXPECT_EQ(Parsed->OptimizationRecordFormat, "yaml");
+  EXPECT_EQ(Parsed->OptimizationRecordFile, "remarks.yaml");
+  EXPECT_EQ(Parsed->OptimizationRecordPasses, "loop");
+  EXPECT_TRUE(Parsed->DiagnosticsShowHotness);
+}
+
+TEST(Options, OptimizationRecordFileImpliesSave) {
+  const char *Args[] = {"-foptimization-record-file=remarks.yaml", "in.pll"};
+  auto Parsed = parse(Args);
+  ASSERT_TRUE(static_cast<bool>(Parsed)) << llvm::toString(Parsed.takeError());
+  EXPECT_TRUE(Parsed->SaveOptimizationRecord);
+  EXPECT_EQ(Parsed->OptimizationRecordFile, "remarks.yaml");
+}
+
+TEST(Options, SaveOptimizationRecordFlag) {
+  const char *Args[] = {"-fsave-optimization-record", "in.pll"};
+  auto Parsed = parse(Args);
+  ASSERT_TRUE(static_cast<bool>(Parsed)) << llvm::toString(Parsed.takeError());
+  EXPECT_TRUE(Parsed->SaveOptimizationRecord);
+  EXPECT_TRUE(Parsed->OptimizationRecordFormat.empty());
+  EXPECT_FALSE(Parsed->OptimizationRecordFormatSet);
+}
+
 TEST(Options, RejectsUnknownAndMissingArguments) {
   const char *Unknown[] = {"--not-a-real-option", "in.pll"};
   auto UnknownResult = parse(Unknown);
