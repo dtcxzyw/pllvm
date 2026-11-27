@@ -126,7 +126,30 @@ private:
   llvm::Function *getFunction(semir::FunctionId Id);
   llvm::GlobalVariable *getGlobal(semir::GlobalId Id);
   llvm::BasicBlock *getBlock(semir::BlockId Id);
-  llvm::Attribute getAttribute(semir::AttributeId Id);
+  /// Lazily computed facts about a SemIR attribute: the `llvm::Attribute`
+  /// handle and the pseudo-attribute classification that call lowering
+  /// consults at every use site.
+  struct AttributeInfo {
+    llvm::Attribute Value;
+    uint8_t Flags = 0;
+  };
+  enum : uint8_t {
+    AttributeInitialized = 1,
+    AttributePseudo = 2,
+    AttributeMayUnwind = 4,
+  };
+  AttributeInfo &getAttributeInfo(semir::AttributeId Id) {
+    uint32_t Index = Id.getRawEncoding();
+    if (Index < AttributeCache.size() &&
+        (AttributeCache[Index].Flags & AttributeInitialized))
+      return AttributeCache[Index];
+    return computeAttributeInfo(Id);
+  }
+  AttributeInfo &computeAttributeInfo(semir::AttributeId Id);
+  llvm::Attribute computeAttribute(semir::AttributeId Id);
+  llvm::Attribute getAttribute(semir::AttributeId Id) {
+    return getAttributeInfo(Id).Value;
+  }
   llvm::AttributeSet getAttributeSet(llvm::ArrayRef<semir::AttributeId>);
   llvm::AttributeList getAttributeList(const semir::Function &Function);
   void applyAttributes(const semir::Function &Function, llvm::Function *LlvmFn);
@@ -180,6 +203,10 @@ private:
   llvm::SmallVector<llvm::GlobalValue *, 0> Aliases;
   llvm::SmallVector<llvm::BasicBlock *, 0> Blocks;
   llvm::StringMap<llvm::Comdat *> Comdats;
+  /// Lazily computed `llvm::Attribute` handles, indexed by SemIR attribute.
+  /// Call lowering consults the same handle at several points of one use site,
+  /// and rebuilding a handle can parse an attribute payload.
+  llvm::SmallVector<AttributeInfo, 0> AttributeCache;
   llvm::Error PendingError = llvm::Error::success();
   std::unique_ptr<llvm::DIBuilder> DebugBuilder;
   llvm::DICompileUnit *CompileUnit = nullptr;
@@ -204,8 +231,11 @@ private:
   llvm::SmallVector<llvm::MDNode *, 4> UnresolvedMetadata;
   llvm::SmallVector<llvm::Metadata *, 0> DebugNodes;
   llvm::DenseMap<uint32_t, llvm::InlineAsm *> InlineAsms;
-  llvm::DenseMap<uint32_t, llvm::SmallVector<semir::ValueId, 2>>
-      InstructionResultValues;
+  /// SemIR normally has one value per instruction, so the result of an
+  /// instruction is found through a direct index. Values that alias the same
+  /// instruction (forward references) are chained through `NextResultValue`.
+  llvm::SmallVector<uint32_t, 0> FirstResultValue;
+  llvm::SmallVector<uint32_t, 0> NextResultValue;
   struct PendingPhiValue {
     llvm::PHINode *Phi;
     unsigned Index;
@@ -411,19 +441,18 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
     llvm::StringRef Text = Sem.Constants.getString(Id);
     llvm::ArrayType *ArrayType = llvm::dyn_cast<llvm::ArrayType>(Type);
     if (ArrayType && ArrayType->getElementType()->isIntegerTy(8)) {
-      bool AddNull = ArrayType->getNumElements() != Text.size();
-      if (AddNull)
-        Result = llvm::ConstantDataArray::getString(Context, Text, true);
-      else
-        Result = llvm::ConstantDataArray::getString(Context, Text, false);
+      Result = llvm::ConstantDataArray::getString(
+          Context, Text, ArrayType->getNumElements() != Text.size());
       if (Result->getType() != ArrayType) {
-        llvm::SmallVector<llvm::Constant *, 0> Elements;
+        llvm::Type *I8 = llvm::Type::getInt8Ty(Context);
+        llvm::Constant *Zero = llvm::ConstantInt::get(I8, 0);
+        llvm::SmallVector<llvm::Constant *, 16> Elements;
+        Elements.reserve(ArrayType->getNumElements());
         for (char C : Text)
-          Elements.push_back(llvm::ConstantInt::get(
-              llvm::Type::getInt8Ty(Context), static_cast<unsigned char>(C)));
-        while (Elements.size() < ArrayType->getNumElements())
           Elements.push_back(
-              llvm::ConstantInt::get(llvm::Type::getInt8Ty(Context), 0));
+              llvm::ConstantInt::get(I8, static_cast<unsigned char>(C)));
+        if (Elements.size() < ArrayType->getNumElements())
+          Elements.append(ArrayType->getNumElements() - Elements.size(), Zero);
         Result = llvm::ConstantArray::get(ArrayType, Elements);
       }
     } else {
@@ -746,7 +775,22 @@ llvm::Value *Lowering::getValue(semir::ValueId Id) {
   return Result;
 }
 
-llvm::Attribute Lowering::getAttribute(semir::AttributeId Id) {
+Lowering::AttributeInfo &Lowering::computeAttributeInfo(semir::AttributeId Id) {
+  if (AttributeCache.empty())
+    AttributeCache.resize(Sem.Attributes.size());
+  AttributeInfo &Info = AttributeCache[Id.getRawEncoding()];
+  llvm::StringRef Name = Sem.Names.get(Sem.Attributes.get(Id).Name);
+  Info.Flags = AttributeInitialized;
+  if (Name == "may_unwind") {
+    Info.Flags |= AttributePseudo | AttributeMayUnwind;
+  } else if (Name == "maybe_undef" || Name == "no_default_attributes") {
+    Info.Flags |= AttributePseudo;
+  }
+  Info.Value = computeAttribute(Id);
+  return Info;
+}
+
+llvm::Attribute Lowering::computeAttribute(semir::AttributeId Id) {
   const semir::Attribute &Attr = Sem.Attributes.get(Id);
   llvm::StringRef Name = Sem.Names.get(Attr.Name);
   switch (Attr.Kind) {
@@ -1889,18 +1933,15 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
     }
     llvm::CallBase *Call = nullptr;
     if (Inst.Kind == semir::Opcode::Call) {
-      llvm::SmallVector<llvm::Value *, 8> Arguments(ArgumentValues.begin(),
-                                                    ArgumentValues.end());
-      Call = Builder.CreateCall(FunctionType, Callee, Arguments, BundleDefs);
+      Call =
+          Builder.CreateCall(FunctionType, Callee, ArgumentValues, BundleDefs);
     } else if (Inst.Kind == semir::Opcode::Invoke) {
       if (Values.size() < 2 + ArgumentCount + 1)
         return nullptr;
       auto *Normal = llvm::cast<llvm::BasicBlock>(Values[1 + ArgumentCount]);
       auto *Unwind = llvm::cast<llvm::BasicBlock>(Values[2 + ArgumentCount]);
-      llvm::SmallVector<llvm::Value *, 8> Arguments(ArgumentValues.begin(),
-                                                    ArgumentValues.end());
       Call = Builder.CreateInvoke(FunctionType, Callee, Normal, Unwind,
-                                  Arguments, BundleDefs);
+                                  ArgumentValues, BundleDefs);
     } else {
       if (Values.size() < 2 + ArgumentCount)
         return nullptr;
@@ -1909,10 +1950,8 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
       llvm::SmallVector<llvm::BasicBlock *, 4> IndirectDests;
       for (size_t I = 2 + ArgumentCount; I < Values.size(); ++I)
         IndirectDests.push_back(llvm::cast<llvm::BasicBlock>(Values[I]));
-      llvm::SmallVector<llvm::Value *, 8> Arguments(ArgumentValues.begin(),
-                                                    ArgumentValues.end());
       Call = Builder.CreateCallBr(FunctionType, Callee, DefaultDest,
-                                  IndirectDests, Arguments, BundleDefs);
+                                  IndirectDests, ArgumentValues, BundleDefs);
     }
     if (Extra.CallingConv != 0)
       Call->setCallingConv(
@@ -1930,14 +1969,13 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
       Call->removeFnAttr(llvm::Attribute::OptimizeNone);
     }
     auto IsPseudoAttribute = [&](semir::AttributeId Id) {
-      llvm::StringRef Name = Sem.Names.get(Sem.Attributes.get(Id).Name);
-      return Name == "may_unwind" || Name == "maybe_undef" ||
-             Name == "no_default_attributes";
+      return (getAttributeInfo(Id).Flags & AttributePseudo) != 0;
     };
+    llvm::ArrayRef<semir::AttributeId> CallAttributes =
+        Sem.Insts.getAttributes(InstId);
     bool SiteMayUnwind = false;
-    for (semir::AttributeId Id : Sem.Insts.getAttributes(InstId))
-      if (Sem.Names.get(Sem.Attributes.get(Id).Name) == "may_unwind")
-        SiteMayUnwind = true;
+    for (semir::AttributeId Id : CallAttributes)
+      SiteMayUnwind |= (getAttributeInfo(Id).Flags & AttributeMayUnwind) != 0;
     if (SiteMayUnwind || Inst.Kind == semir::Opcode::Invoke)
       Call->removeFnAttr(llvm::Attribute::NoUnwind);
     if (Options.DefaultNounwind && Inst.Kind == semir::Opcode::Call &&
@@ -1949,8 +1987,6 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
         Call->addFnAttr(llvm::Attribute::NoUnwind);
       }
     }
-    llvm::ArrayRef<semir::AttributeId> CallAttributes =
-        Sem.Insts.getAttributes(InstId);
     for (semir::AttributeId Id : CallAttributes) {
       if (IsPseudoAttribute(Id))
         continue;
@@ -2245,6 +2281,10 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
   if (!LlvmBlock)
     return;
   llvm::IRBuilder<> Builder(LlvmBlock);
+  // The subprogram of the enclosing function cannot change while its blocks
+  // are lowered, so look it up once per block instead of per instruction.
+  llvm::DISubprogram *Subprogram =
+      DebugBuilder ? Subprograms.lookup(LlvmFn) : nullptr;
   for (semir::InstId InstId : Block.Insts) {
     llvm::Value *Value = lowerInstruction(InstId, Builder, Function, Reachable);
     const semir::Inst &Inst = Sem.Insts.get(InstId);
@@ -2254,7 +2294,6 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
           auto LocationIt = InstId.getRawEncoding() < Sem.InstDebugLocs.size()
                                 ? Sem.InstDebugLocs[InstId.getRawEncoding()]
                                 : semir::DebugLocation();
-          llvm::DISubprogram *Subprogram = Subprograms.lookup(LlvmFn);
           if (InstId.getRawEncoding() < Sem.Insts.size()) {
             uint32_t DebugLocation = Sem.Insts.getExtra(InstId).DebugLocation;
             if (DebugLocation != ~0u) {
@@ -2300,10 +2339,9 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
         Sem.Types.get(Inst.Type).Kind != semir::TypeKind::Void) {
       // Both the result value and any resolved forward-reference placeholders
       // point at this instruction, so update every alias.
-      auto ResultIt = InstructionResultValues.find(InstId.getRawEncoding());
-      if (ResultIt != InstructionResultValues.end())
-        for (semir::ValueId Result : ResultIt->second)
-          Values[Result.getRawEncoding()] = Value;
+      for (uint32_t Result = FirstResultValue[InstId.getRawEncoding()];
+           Result != ~0u; Result = NextResultValue[Result])
+        Values[Result] = Value;
     }
   }
   flushPendingDebugValues(LlvmBlock);
@@ -2487,6 +2525,7 @@ void Lowering::lowerFunction(semir::FunctionId Id) {
 
   PendingPhiValues.clear();
   Blocks.resize(Sem.Blocks.size(), nullptr);
+  Values.resize(Sem.Values.size(), nullptr);
   for (semir::BlockId BlockId : Function.Blocks) {
     semir::Block &Block = Sem.Blocks.get(BlockId);
     llvm::BasicBlock *LlvmBlock =
@@ -2495,7 +2534,6 @@ void Lowering::lowerFunction(semir::FunctionId Id) {
   }
   for (size_t I = 0; I != Function.Params.size(); ++I) {
     if (I < LlvmFn->arg_size()) {
-      Values.resize(Sem.Values.size(), nullptr);
       Values[Function.Params[I].getRawEncoding()] = LlvmFn->getArg(I);
       if (I < Function.ParamNames.size() && Function.ParamNames[I].isValid())
         LlvmFn->getArg(I)->setName(Sem.Names.get(Function.ParamNames[I]));
@@ -2534,10 +2572,15 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
   Types.resize(Sem.Types.size(), nullptr);
   Values.resize(Sem.Values.size(), nullptr);
   Constants.resize(Sem.Constants.size(), nullptr);
+  FirstResultValue.assign(Sem.Insts.size(), ~0u);
+  NextResultValue.assign(Sem.Values.size(), ~0u);
   for (size_t I = 0; I != Sem.Values.size(); ++I) {
     const semir::Value &Value = Sem.Values.get(semir::ValueId(I));
-    if (Value.Kind == semir::ValueKind::Instruction)
-      InstructionResultValues[Value.Data].push_back(semir::ValueId(I));
+    if (Value.Kind != semir::ValueKind::Instruction ||
+        Value.Data >= FirstResultValue.size())
+      continue;
+    NextResultValue[I] = FirstResultValue[Value.Data];
+    FirstResultValue[Value.Data] = static_cast<uint32_t>(I);
   }
   for (size_t I = 0; I != Sem.Types.size(); ++I)
     (void)getType(semir::TypeId(static_cast<uint32_t>(I)));

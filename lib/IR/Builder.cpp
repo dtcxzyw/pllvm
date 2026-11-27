@@ -1388,14 +1388,15 @@ Handle Builder::constantString(Handle Type, llvm::StringRef Value) {
           Module->getContext(), Value,
           ArrayType->getNumElements() != Value.size());
       if (Constant->getType() != ArrayType) {
+        llvm::Type *I8 = llvm::Type::getInt8Ty(Module->getContext());
+        llvm::Constant *Zero = llvm::ConstantInt::get(I8, 0);
         llvm::SmallVector<llvm::Constant *, 16> Elements;
+        Elements.reserve(ArrayType->getNumElements());
         for (char C : Value)
-          Elements.push_back(llvm::ConstantInt::get(
-              llvm::Type::getInt8Ty(Module->getContext()),
-              static_cast<unsigned char>(C)));
-        while (Elements.size() < ArrayType->getNumElements())
-          Elements.push_back(llvm::ConstantInt::get(
-              llvm::Type::getInt8Ty(Module->getContext()), 0));
+          Elements.push_back(
+              llvm::ConstantInt::get(I8, static_cast<unsigned char>(C)));
+        if (Elements.size() < ArrayType->getNumElements())
+          Elements.append(ArrayType->getNumElements() - Elements.size(), Zero);
         Constant = llvm::ConstantArray::get(ArrayType, Elements);
       }
     }
