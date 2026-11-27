@@ -21,6 +21,7 @@
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Metadata.h"
+#include "llvm/IR/NoFolder.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/ModRef.h"
@@ -135,6 +136,9 @@ private:
                    llvm::DenseSet<uint32_t> &Unreachable);
   void lowerBlock(semir::Function &Function, semir::BlockId Block,
                   llvm::Function *LlvmFn, bool Reachable);
+  template <typename BuilderT>
+  llvm::Value *lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
+                                    semir::Function &Function, bool Reachable);
   llvm::Value *lowerInstruction(semir::InstId InstId,
                                 llvm::IRBuilder<> &Builder,
                                 semir::Function &Function, bool Reachable);
@@ -194,6 +198,10 @@ private:
   llvm::DenseMap<uint32_t, llvm::Metadata *> MetadataCache;
   llvm::DenseMap<uint32_t, llvm::MDNode *> MetadataTemporaries;
   llvm::DenseSet<uint32_t> MetadataInProgress;
+  /// Uniqued nodes that still contain unresolved placeholders after their
+  /// operands were rebuilt. They need resolveCycles() once the outermost
+  /// metadata lookup finishes.
+  llvm::SmallVector<llvm::MDNode *, 4> UnresolvedMetadata;
   llvm::SmallVector<llvm::Metadata *, 0> DebugNodes;
   llvm::DenseMap<uint32_t, llvm::InlineAsm *> InlineAsms;
   llvm::DenseMap<uint32_t, llvm::SmallVector<semir::ValueId, 2>>
@@ -1174,6 +1182,12 @@ llvm::Metadata *Lowering::getMetadata(semir::MetadataId Id) {
     else if (llvm::Function *Function =
                  Out->getFunction(Sem.Names.get(Node.Name)))
       Result = llvm::ValueAsMetadata::get(Function);
+    else if (llvm::GlobalAlias *Alias =
+                 Out->getNamedAlias(Sem.Names.get(Node.Name)))
+      Result = llvm::ValueAsMetadata::get(Alias);
+    else if (llvm::GlobalIFunc *IFunc =
+                 Out->getNamedIFunc(Sem.Names.get(Node.Name)))
+      Result = llvm::ValueAsMetadata::get(IFunc);
     break;
   case semir::MetadataKind::FunctionValue:
     if (llvm::Function *Function = Out->getFunction(Sem.Names.get(Node.Name)))
@@ -1214,6 +1228,15 @@ llvm::Metadata *Lowering::getMetadata(semir::MetadataId Id) {
     llvm::MDNode::deleteTemporary(Seeded->second);
     MetadataTemporaries.erase(Seeded);
   }
+  if (auto *Node = llvm::dyn_cast_or_null<llvm::MDNode>(Result))
+    if (!Node->isResolved())
+      UnresolvedMetadata.push_back(Node);
+  if (MetadataInProgress.empty()) {
+    for (llvm::MDNode *Node : UnresolvedMetadata)
+      if (!Node->isResolved())
+        Node->resolveCycles();
+    UnresolvedMetadata.clear();
+  }
   return Result;
 }
 
@@ -1226,6 +1249,22 @@ llvm::Metadata *Lowering::getDebugNode(semir::DebugMetadataId Id) {
   if (DebugNodes.size() <= Index)
     DebugNodes.resize(Index + 1, nullptr);
   const semir::DebugMetadata &Node = Sem.DebugMetadata.get(Id);
+  // A composite type can contain a member whose type points back to the
+  // composite. Seed the cache with a forward declaration before building the
+  // elements so recursive references resolve to it.
+  llvm::DICompositeType *Forward = nullptr;
+  unsigned CompositeTag = 0;
+  if (Node.Kind == semir::DebugMetadataKind::CompositeType) {
+    CompositeTag = Node.FromSource
+                       ? Node.Tag
+                       : (Node.Tag == 1 ? llvm::dwarf::DW_TAG_union_type
+                                        : llvm::dwarf::DW_TAG_structure_type);
+    Forward = DebugBuilder->createReplaceableCompositeType(
+        CompositeTag, Sem.Names.get(Node.Name), getDebugScope(Node.Scope),
+        getDebugFile(Node.File), Node.Line, Node.Language, Node.SizeInBits,
+        Node.AlignInBits);
+    DebugNodes[Index] = Forward;
+  }
   auto AppendMetadataElements =
       [&](llvm::SmallVectorImpl<llvm::Metadata *> &Out,
           semir::MetadataId TupleId) {
@@ -1300,10 +1339,7 @@ llvm::Metadata *Lowering::getDebugNode(semir::DebugMetadataId Id) {
     }
     AppendMetadataElements(Elements, Node.ElementsMetadata);
     llvm::DINodeArray ElementArray = DebugBuilder->getOrCreateArray(Elements);
-    unsigned Tag = Node.FromSource
-                       ? Node.Tag
-                       : (Node.Tag == 1 ? llvm::dwarf::DW_TAG_union_type
-                                        : llvm::dwarf::DW_TAG_structure_type);
+    unsigned Tag = CompositeTag;
     if (Tag == llvm::dwarf::DW_TAG_union_type) {
       Result = DebugBuilder->createUnionType(
           getDebugScope(Node.Scope), Sem.Names.get(Node.Name),
@@ -1451,14 +1487,18 @@ llvm::Metadata *Lowering::getDebugNode(semir::DebugMetadataId Id) {
         Node.Column, false, std::nullopt);
     break;
   }
+  if (Forward && Result) {
+    Forward->replaceAllUsesWith(llvm::cast<llvm::DICompositeType>(Result));
+    llvm::MDNode::deleteTemporary(Forward);
+  }
   DebugNodes[Index] = Result;
   return Result;
 }
 
-llvm::Value *Lowering::lowerInstruction(semir::InstId InstId,
-                                        llvm::IRBuilder<> &Builder,
-                                        semir::Function &Function,
-                                        bool Reachable) {
+template <typename BuilderT>
+llvm::Value *
+Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
+                               semir::Function &Function, bool Reachable) {
   const semir::Inst &Inst = Sem.Insts.get(InstId);
   llvm::ArrayRef<semir::ValueId> Operands = Sem.Insts.getOperands(InstId);
   llvm::SmallVector<llvm::Value *, 8> Values;
@@ -2002,6 +2042,19 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId InstId,
     llvm_unreachable("constant-expression opcode cannot be an instruction");
   }
   llvm_unreachable("lowering does not support an accepted instruction");
+}
+
+llvm::Value *Lowering::lowerInstruction(semir::InstId InstId,
+                                        llvm::IRBuilder<> &Builder,
+                                        semir::Function &Function,
+                                        bool Reachable) {
+  // Constant folding would erase an instruction and its metadata attachments.
+  // Build instructions that carry metadata without folding, matching LLVM IR.
+  if (!Sem.Insts.getMetadataAttachments(InstId).empty()) {
+    llvm::IRBuilder<llvm::NoFolder> NoFolderBuilder(Builder.GetInsertPoint());
+    return lowerInstructionImpl(InstId, NoFolderBuilder, Function, Reachable);
+  }
+  return lowerInstructionImpl(InstId, Builder, Function, Reachable);
 }
 
 llvm::StringRef Lowering::getInstName(semir::InstId Id) {

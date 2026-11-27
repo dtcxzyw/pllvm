@@ -1,0 +1,23 @@
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: error: builder operation failed: metadata attachment expects a metadata node
+
+; A metadata string cannot be attached directly to an instruction; only
+; metadata nodes are valid attachments.
+
+proc_macro define void @gen() {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type(i32, [i32, i32], i1 0)
+  $f = call function @pllvm.function($m, @f, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  call void @pllvm.set_insertion_point(@pllvm.insertion_point_at_end($bb))
+  $a = call value @pllvm.param($bb, i32, "a")
+  $b = call value @pllvm.param($bb, i32, "b")
+  $x = call value @pllvm.add($a, $b, i64 0)
+  $s = call metadata @pllvm.metadata_string("not-a-node")
+  call void @pllvm.attach_metadata($x, "test.bad", $s)
+  call void @pllvm.ret($x)
+  ret void
+}
+
+@gen!()

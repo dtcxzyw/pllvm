@@ -1,0 +1,12 @@
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; Named metadata may only contain metadata nodes, not scalar values.
+
+; CHECK: named metadata operand must be a metadata node
+
+define void @f() {
+entry:
+  ret void
+}
+
+!named = !{i32 1}

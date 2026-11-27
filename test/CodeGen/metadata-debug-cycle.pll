@@ -1,0 +1,24 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; A composite debug type may contain a member that points back to the same
+; composite. The cycle must use a resolved node, not a null element.
+
+; CHECK: call void @g(), {{.*}}!custom
+; CHECK-DAG: ![[COMPOSITE:[0-9]+]] = !DICompositeType(tag: DW_TAG_structure_type, name: "S", elements: ![[ELEMENTS:[0-9]+]])
+; CHECK-DAG: ![[ELEMENTS]] = !{![[MEMBER:[0-9]+]]}
+; CHECK-DAG: ![[MEMBER]] = !DIDerivedType(tag: DW_TAG_member, name: "next", baseType: ![[POINTER:[0-9]+]])
+; CHECK-DAG: ![[POINTER]] = !DIDerivedType(tag: DW_TAG_pointer_type, baseType: ![[COMPOSITE]])
+
+declare void @g()
+
+define void @f() {
+entry:
+  call void @g(), !custom !0
+  ret void
+}
+
+!0 = distinct !DICompositeType(tag: DW_TAG_structure_type, name: "S", elements: !{!1})
+!1 = !DIDerivedType(tag: DW_TAG_member, name: "next", baseType: !2)
+!2 = !DIDerivedType(tag: DW_TAG_pointer_type, baseType: !0)

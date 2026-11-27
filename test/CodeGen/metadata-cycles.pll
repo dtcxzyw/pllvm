@@ -1,0 +1,23 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; Uniqued metadata may form cycles. They must be resolved before verification,
+; and a self-cycle becomes distinct as it does in LLVM's parser.
+
+; CHECK: call void @g(), !two ![[TWO:[0-9]+]], !self ![[SELF:[0-9]+]]
+; CHECK: ![[A:[0-9]+]] = !{![[B:[0-9]+]]}
+; CHECK: ![[B]] = !{![[A]]}
+; CHECK: ![[SELF]] = distinct !{![[SELF]]}
+
+declare void @g()
+
+define void @f() {
+entry:
+  call void @g(), !two !0, !self !2
+  ret void
+}
+
+!0 = !{!1}
+!1 = !{!0}
+!2 = !{!2}

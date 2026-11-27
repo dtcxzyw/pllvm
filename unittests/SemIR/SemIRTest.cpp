@@ -58,6 +58,57 @@ TEST(SemIR, InstructionHeaderAndSideTables) {
   EXPECT_FALSE(isTerminator(Opcode::Add));
 }
 
+TEST(SemIR, InterleavedInstructionAttachmentsStayWithTheirInstruction) {
+  Module M;
+  TypeId VoidType = M.Types.addVoid();
+  InstId A = M.Insts.add(Opcode::Add, VoidType, {}, NodeId(1));
+  InstId B = M.Insts.add(Opcode::Add, VoidType, {}, NodeId(2));
+
+  NameId Kind1 = M.Names.add("kind1");
+  NameId Kind2 = M.Names.add("kind2");
+  MetadataId Metadata(0);
+  M.Insts.addMetadataAttachment(A, {Metadata, Kind1});
+  M.Insts.addMetadataAttachment(B, {Metadata, Kind2});
+  M.Insts.addMetadataAttachment(A, {Metadata, Kind2});
+
+  llvm::ArrayRef<MetadataAttachment> Attachments =
+      M.Insts.getMetadataAttachments(A);
+  ASSERT_EQ(Attachments.size(), 2u);
+  EXPECT_EQ(Attachments[0].Kind, Kind1);
+  EXPECT_EQ(Attachments[1].Kind, Kind2);
+  Attachments = M.Insts.getMetadataAttachments(B);
+  ASSERT_EQ(Attachments.size(), 1u);
+  EXPECT_EQ(Attachments[0].Kind, Kind2);
+
+  NameId Tag1 = M.Names.add("tag1");
+  NameId Tag2 = M.Names.add("tag2");
+  NameId Tag3 = M.Names.add("tag3");
+  M.Insts.addOperandBundle(A, Tag1, {});
+  M.Insts.addOperandBundle(B, Tag2, {});
+  M.Insts.addOperandBundle(A, Tag3, {});
+  llvm::ArrayRef<OperandBundle> Bundles = M.Insts.getOperandBundles(A);
+  ASSERT_EQ(Bundles.size(), 2u);
+  EXPECT_EQ(Bundles[0].Tag, Tag1);
+  EXPECT_EQ(Bundles[1].Tag, Tag3);
+  Bundles = M.Insts.getOperandBundles(B);
+  ASSERT_EQ(Bundles.size(), 1u);
+  EXPECT_EQ(Bundles[0].Tag, Tag2);
+
+  AttributeId Attribute1(1);
+  AttributeId Attribute2(2);
+  AttributeId Attribute3(3);
+  M.Insts.addAttribute(A, Attribute1);
+  M.Insts.addAttribute(B, Attribute2);
+  M.Insts.addAttribute(A, Attribute3);
+  llvm::ArrayRef<AttributeId> Attributes = M.Insts.getAttributes(A);
+  ASSERT_EQ(Attributes.size(), 2u);
+  EXPECT_EQ(Attributes[0], Attribute1);
+  EXPECT_EQ(Attributes[1], Attribute3);
+  Attributes = M.Insts.getAttributes(B);
+  ASSERT_EQ(Attributes.size(), 1u);
+  EXPECT_EQ(Attributes[0], Attribute2);
+}
+
 TEST(SemIR, TypesAndConstants) {
   Module Original;
   TypeId I32 = Original.Types.addInteger(32);

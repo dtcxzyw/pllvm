@@ -1,0 +1,13 @@
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; Instruction attachments must reference defined metadata and must use a
+; metadata node, not a string or other scalar.
+
+; CHECK: error: invalid reference: undefined metadata '!99'
+; CHECK: error: invalid instruction: metadata attachment expects a metadata node
+
+define i32 @f(ptr %p) {
+entry:
+  %v = load i32, ptr %p, !noundef !99, !custom !"string"
+  ret i32 %v
+}

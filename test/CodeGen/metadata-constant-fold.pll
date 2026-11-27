@@ -1,0 +1,23 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; Instructions whose operands are constants must not be folded away when they
+; carry metadata attachments.
+
+; CHECK: %[[X:[0-9]+]] = add i32 1, 2, !custom ![[NODE:[0-9]+]]
+; CHECK: %[[P:[0-9]+]] = getelementptr i8, ptr @value, i64 4, !custom ![[NODE]]
+; CHECK: ![[NODE]] = !{!"tag"}
+
+@value = global i32 0
+
+define i32 @f() {
+entry:
+  %x = add i32 1, 2, !custom !0
+  %p = getelementptr i32, ptr @value, i64 1, !custom !0
+  %v = load i32, ptr %p
+  %r = add i32 %x, %v
+  ret i32 %r
+}
+
+!0 = !{!"tag"}

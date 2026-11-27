@@ -1,11 +1,14 @@
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
-; CHECK: call void @f() [ "deopt"(i32 1) ]
+; CHECK: call void @f() [ "deopt"(i32 1) ], !custom ![[NODE:[0-9]+]]
+; CHECK: ![[NODE]] = !{i32 7}
 
 declare void @f()
 
 define void @g() {
 entry:
-  call void @f() [ "deopt"(i32 1) ]
+  call void @f() [ "deopt"(i32 1) ], !custom !0
   ret void
 }
+
+!0 = !{i32 7}

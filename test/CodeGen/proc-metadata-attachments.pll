@@ -1,0 +1,35 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; Attaching metadata to existing instructions in an interleaved order must not
+; give one instruction another instruction's attachment.
+
+; CHECK: %[[X:[0-9]+]] = add nuw i32 %a, %b, !test.x1 ![[M1:[0-9]+]], !test.x2 ![[M1]]
+; CHECK: %[[Y:[0-9]+]] = add nsw i32 %a, %b, !test.y ![[M2:[0-9]+]]
+; CHECK-DAG: ![[M1]] = !{i32 1}
+; CHECK-DAG: ![[M2]] = !{i32 2}
+
+proc_macro define void @gen() {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type(i32, [i32, i32], i1 0)
+  $f = call function @pllvm.function($m, @f, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  call void @pllvm.set_insertion_point(@pllvm.insertion_point_at_end($bb))
+  $a = call value @pllvm.param($bb, i32, "a")
+  $b = call value @pllvm.param($bb, i32, "b")
+  $x = call value @pllvm.add($a, $b, i64 1)
+  $y = call value @pllvm.add($a, $b, i64 2)
+  $i1 = call metadata @pllvm.metadata_int(1)
+  $i2 = call metadata @pllvm.metadata_int(2)
+  $m1 = call metadata @pllvm.metadata_node([$i1])
+  $m2 = call metadata @pllvm.metadata_node([$i2])
+  call void @pllvm.attach_metadata($x, "!test.x1", $m1)
+  call void @pllvm.attach_metadata($y, "test.y", $m2)
+  call void @pllvm.attach_metadata($x, "!test.x2", $m1)
+  call void @pllvm.ret($x)
+  ret void
+}
+
+@gen!()

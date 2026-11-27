@@ -63,6 +63,18 @@
 
 namespace pllvm {
 
+static bool isMetadataNodeKind(semir::MetadataKind Kind) {
+  switch (Kind) {
+  case semir::MetadataKind::Node:
+  case semir::MetadataKind::DistinctNode:
+  case semir::MetadataKind::Debug:
+  case semir::MetadataKind::DIExpression:
+    return true;
+  default:
+    return false;
+  }
+}
+
 static void addRequiredFeature(llvm::SmallVectorImpl<llvm::StringRef> &Features,
                                llvm::StringRef Feature) {
   for (llvm::StringRef Existing : Features)
@@ -8566,18 +8578,38 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
         Args[2].ValueKind != ProcValue::Kind::Metadata)
       return Result;
     semir::MetadataId Metadata(Args[2].ID);
+    if (!isMetadataNodeKind(Module.Metadata.get(Metadata).Kind)) {
+      error(DiagnosticID::err_builder, Location,
+            {"metadata attachment expects a metadata node"});
+      return Result;
+    }
     std::string Kind = Args[1].Text;
+    if (!Kind.empty() && Kind.front() == '!')
+      Kind.erase(0, 1);
+    if (Kind.empty()) {
+      error(DiagnosticID::err_builder, Location,
+            {"metadata attachment kind must not be empty"});
+      return Result;
+    }
     if (Args[0].ValueKind == ProcValue::Kind::Function) {
       Module.Functions[Args[0].ID].MetadataAttachments.push_back(
           {Metadata, Module.Names.add(Kind)});
     } else if (Args[0].ValueKind == ProcValue::Kind::Global) {
       Module.Globals[Args[0].ID].MetadataAttachments.push_back(
           {Metadata, Module.Names.add(Kind)});
+    } else if (Args[0].ValueKind == ProcValue::Kind::Alias) {
+      if (Args[0].ID < Module.Aliases.size())
+        Module.Aliases[Args[0].ID].MetadataAttachments.push_back(
+            {Metadata, Module.Names.add(Kind)});
     } else if (Args[0].ValueKind == ProcValue::Kind::Value) {
       const semir::Value &Value = Module.Values.get(semir::ValueId(Args[0].ID));
-      if (Value.Kind == semir::ValueKind::Instruction)
-        Module.Insts.addMetadataAttachment(semir::InstId(Value.Data),
-                                           {Metadata, Module.Names.add(Kind)});
+      if (Value.Kind != semir::ValueKind::Instruction) {
+        error(DiagnosticID::err_builder, Location,
+              {"metadata attachment expects an instruction"});
+        return Result;
+      }
+      Module.Insts.addMetadataAttachment(semir::InstId(Value.Data),
+                                         {Metadata, Module.Names.add(Kind)});
     }
     Result.ValueKind = ProcValue::Kind::Invalid;
     return Result;
@@ -10451,8 +10483,15 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     Node.Kind = semir::MetadataKind::Named;
     Node.Name = Module.Names.add(SymbolText(0));
     if (Args.size() > 1 && Args[1].ValueKind == ProcValue::Kind::List)
-      for (uint64_t Id : Args[1].Elements)
-        Node.Operands.push_back(semir::MetadataId(static_cast<uint32_t>(Id)));
+      for (uint64_t Id : Args[1].Elements) {
+        semir::MetadataId Operand(static_cast<uint32_t>(Id));
+        if (!isMetadataNodeKind(Module.Metadata.get(Operand).Kind)) {
+          error(DiagnosticID::err_builder, Location,
+                {"named metadata operand must be a metadata node"});
+          return Result;
+        }
+        Node.Operands.push_back(Operand);
+      }
     Result.ValueKind = ProcValue::Kind::Metadata;
     Result.ID = Module.Metadata.add(std::move(Node)).getRawEncoding();
     return Result;
@@ -12226,7 +12265,13 @@ void Sema::Impl::prepareMetadata() {
       Node.Kind = semir::MetadataKind::Named;
       Node.Name = Module.Names.add(Entry.Name.substr(1));
       while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
-        Node.Operands.push_back(ParseMetadataValue(Cursor));
+        semir::MetadataId Operand = ParseMetadataValue(Cursor);
+        if (!isMetadataNodeKind(Module.Metadata.get(Operand).Kind)) {
+          error(DiagnosticID::err_invalid_reference, Cursor.getIndex(),
+                {"named metadata operand must be a metadata node"});
+          break;
+        }
+        Node.Operands.push_back(Operand);
         if (!Cursor.consume(TokenKind::Comma))
           break;
       }

@@ -1,0 +1,22 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; Metadata operands may refer to aliases and ifuncs, not only globals and
+; functions. The operand must not disappear.
+
+; CHECK: call void @use(), !custom ![[NODE:[0-9]+]]
+; CHECK: ![[NODE]] = !{ptr @alias, i32 7}
+
+@value = global i32 0
+@alias = alias i32, ptr @value
+
+declare void @use()
+
+define void @f() {
+entry:
+  call void @use(), !custom !0
+  ret void
+}
+
+!0 = !{ptr @alias, i32 7}

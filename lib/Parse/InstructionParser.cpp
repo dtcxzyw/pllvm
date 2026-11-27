@@ -967,10 +967,13 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
         }
         return Module.Metadata.add(Node);
       }
+      TokenIndex NameToken = MetadataCursor.getIndex();
       MetadataCursor.advance();
       auto Found = Context.MetadataDefs.find(Name);
       if (Found != Context.MetadataDefs.end())
         return Found->second;
+      Context.Host.reportError(DiagnosticID::err_invalid_reference, NameToken,
+                               {"undefined metadata '" + Name + "'"});
       semir::Metadata Node;
       Node.Kind = semir::MetadataKind::Node;
       return Module.Metadata.add(Node);
@@ -1145,7 +1148,22 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     if (Node.isValid()) {
       uint32_t EndToken = Context.Tree.getEndTokenIndex(Node).getRawEncoding();
       uint32_t StartToken = Context.Tree.getTokenIndex(Node).getRawEncoding();
+      unsigned GroupDepth = 0;
       for (uint32_t I = StartToken; I + 1 <= EndToken; ++I) {
+        TokenKind Kind = Context.Tokens.getToken(TokenIndex(I)).Kind;
+        if (Kind == TokenKind::LParen || Kind == TokenKind::LBracket) {
+          ++GroupDepth;
+          continue;
+        }
+        if (Kind == TokenKind::RParen || Kind == TokenKind::RBracket) {
+          if (GroupDepth != 0)
+            --GroupDepth;
+          continue;
+        }
+        // Metadata inside an argument list or operand bundle is an operand,
+        // not an attachment. Attachments follow the last group.
+        if (GroupDepth != 0)
+          continue;
         if (!Context.Tokens.getToken(TokenIndex(I)).is(TokenKind::Comma) ||
             !Context.Tokens.getToken(TokenIndex(I + 1))
                  .is(TokenKind::MetadataName))
@@ -1158,6 +1176,23 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
         TokenCursor MetadataCursor(Context.Tokens, ValueStart,
                                    TokenIndex(EndToken));
         semir::MetadataId Metadata = ParseMetadataValue(MetadataCursor);
+        bool IsNode = false;
+        switch (Context.Module.Metadata.get(Metadata).Kind) {
+        case semir::MetadataKind::Node:
+        case semir::MetadataKind::DistinctNode:
+        case semir::MetadataKind::Debug:
+        case semir::MetadataKind::DIExpression:
+          IsNode = true;
+          break;
+        default:
+          break;
+        }
+        if (!IsNode) {
+          Context.Host.reportError(
+              DiagnosticID::err_invalid_instruction, ValueStart,
+              {"metadata attachment expects a metadata node"});
+          break;
+        }
         if (MetadataHasLocalValue(Metadata, 0)) {
           Context.Host.reportError(
               DiagnosticID::err_unsupported_construct, ValueStart,
@@ -1241,6 +1276,10 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     }
     InstructionEmission &Inst =
         Add(RecordKind, Context.Module.VoidType, Operands);
+    if (!Inst.Metadata.empty())
+      Context.Host.reportError(
+          DiagnosticID::err_invalid_instruction, KindToken,
+          {"debug records do not accept metadata attachments"});
     // The record arguments are operands, not instruction attachments.
     Inst.Metadata.clear();
     Inst.MetadataRanges.clear();

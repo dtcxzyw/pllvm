@@ -382,13 +382,34 @@ InstId InstStore::add(Opcode Kind, TypeId Type,
   return InstId(InstIndex);
 }
 
+/// Appends \p Element to the range an instruction owns in \p Storage.
+///
+/// Attachments can be added to existing instructions in any order, for example
+/// by a proc macro that interleaves calls for different instructions. The
+/// backing storage is append-only, so an earlier slice may no longer end at
+/// the end of the storage; move it before appending so every slice stays
+/// contiguous.
+template <typename T>
+static void appendToInstructionRange(llvm::SmallVectorImpl<T> &Storage,
+                                     uint32_t &Start, uint32_t &Count,
+                                     const T &Element) {
+  if (Count == 0) {
+    Start = static_cast<uint32_t>(Storage.size());
+  } else if (Start + Count != Storage.size()) {
+    llvm::SmallVector<T, 4> Existing(Storage.begin() + Start,
+                                     Storage.begin() + Start + Count);
+    Start = static_cast<uint32_t>(Storage.size());
+    Storage.append(Existing.begin(), Existing.end());
+  }
+  ++Count;
+  Storage.push_back(Element);
+}
+
 void InstStore::addMetadataAttachment(InstId Id,
                                       MetadataAttachment Attachment) {
   InstExtra &Extra = getExtra(Id);
-  if (Extra.MetadataCount == 0)
-    Extra.MetadataStart = static_cast<uint32_t>(MetadataAttachments.size());
-  ++Extra.MetadataCount;
-  MetadataAttachments.push_back(Attachment);
+  appendToInstructionRange(MetadataAttachments, Extra.MetadataStart,
+                           Extra.MetadataCount, Attachment);
 }
 
 void InstStore::addOperandBundle(InstId Id, NameId Tag,
@@ -399,18 +420,14 @@ void InstStore::addOperandBundle(InstId Id, NameId Tag,
   Bundle.InputStart = static_cast<uint32_t>(BundleInputs.size());
   Bundle.InputCount = static_cast<uint32_t>(NewInputs.size());
   BundleInputs.append(NewInputs.begin(), NewInputs.end());
-  if (Extra.BundleCount == 0)
-    Extra.BundleStart = static_cast<uint32_t>(OperandBundles.size());
-  ++Extra.BundleCount;
-  OperandBundles.push_back(Bundle);
+  appendToInstructionRange(OperandBundles, Extra.BundleStart, Extra.BundleCount,
+                           Bundle);
 }
 
 void InstStore::addAttribute(InstId Id, AttributeId Attribute) {
   InstExtra &Extra = getExtra(Id);
-  if (Extra.AttributeCount == 0)
-    Extra.AttributeStart = static_cast<uint32_t>(InstructionAttributes.size());
-  ++Extra.AttributeCount;
-  InstructionAttributes.push_back(Attribute);
+  appendToInstructionRange(InstructionAttributes, Extra.AttributeStart,
+                           Extra.AttributeCount, Attribute);
 }
 
 llvm::ArrayRef<AttributeId> InstStore::getAttributes(InstId Id) const {
