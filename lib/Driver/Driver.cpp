@@ -351,6 +351,13 @@ struct ModuleUnit {
   llvm::SmallVector<std::unique_ptr<TokenizedBuffer>, 0> MetaBuffers;
 };
 
+/// The interface and canonical spelling of a source path, resolved once per
+/// invocation so repeated probes of the same module skip the filesystem.
+struct ResolvedSource {
+  std::string Canonical;
+  std::string InterfacePath;
+};
+
 class ModuleCompiler {
 public:
   ModuleCompiler(const Options &Opts, SourceManager &SourceManager,
@@ -389,7 +396,7 @@ private:
     mutable bool Resolved = false;
   };
 
-  std::string canonicalPath(llvm::StringRef Path) const;
+  const ResolvedSource &resolveSource(llvm::StringRef Path);
   std::string resolveImport(llvm::StringRef Importer,
                             llvm::StringRef ModulePath,
                             llvm::StringRef LocalPath) const;
@@ -413,6 +420,7 @@ private:
   llvm::SmallVector<std::unique_ptr<ModuleUnit>, 0> Units;
   llvm::StringMap<std::string> ModuleSources;
   llvm::StringMap<std::string> SourceModules;
+  llvm::StringMap<ResolvedSource> ResolvedSources;
   llvm::StringMap<llvm::SmallVector<PackageRoot, 1>> Packages;
   mutable std::string CacheConfiguration;
   mutable std::string TargetTripleCache;
@@ -425,11 +433,34 @@ private:
 
 } // namespace
 
-std::string ModuleCompiler::canonicalPath(llvm::StringRef Path) const {
-  llvm::SmallString<256> Resolved;
-  if (!llvm::sys::fs::real_path(Path, Resolved))
-    return Resolved.str().str();
-  return Path.str();
+const ResolvedSource &ModuleCompiler::resolveSource(llvm::StringRef Path) {
+  auto [It, Inserted] = ResolvedSources.try_emplace(Path);
+  if (!Inserted)
+    return It->second;
+  ResolvedSource &Resolved = It->second;
+  if (llvm::sys::fs::is_directory(Path)) {
+    llvm::SmallString<256> Candidate(Path);
+    llvm::sys::path::append(Candidate, "lib.plli");
+    if (llvm::sys::fs::exists(Candidate)) {
+      Resolved.InterfacePath = Candidate.str().str();
+    } else {
+      Candidate = Path;
+      llvm::sys::path::append(Candidate, "root.plli");
+      if (llvm::sys::fs::exists(Candidate))
+        Resolved.InterfacePath = Candidate.str().str();
+    }
+  } else if (Path.ends_with(".plli")) {
+    Resolved.InterfacePath = Path.str();
+  }
+  llvm::StringRef Source = Resolved.InterfacePath.empty()
+                               ? Path
+                               : llvm::StringRef(Resolved.InterfacePath);
+  llvm::SmallString<256> Real;
+  if (!llvm::sys::fs::real_path(Source, Real))
+    Resolved.Canonical = Real.str().str();
+  else
+    Resolved.Canonical = Source.str();
+  return Resolved;
 }
 
 llvm::SmallVector<ImportSpec, 0>
@@ -1030,26 +1061,15 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   if (wantsOptimizationRemarks(OptsRef))
     AllowCache = false;
   bool BuiltinLibc = libc::isLibcPackage(Path);
+  std::string Canonical;
   std::string InterfacePath;
-  if (!BuiltinLibc) {
-    if (llvm::sys::fs::is_directory(Path)) {
-      llvm::SmallString<256> Candidate(Path);
-      llvm::sys::path::append(Candidate, "lib.plli");
-      if (llvm::sys::fs::exists(Candidate))
-        InterfacePath = Candidate.str().str();
-      if (InterfacePath.empty()) {
-        Candidate = Path;
-        llvm::sys::path::append(Candidate, "root.plli");
-        if (llvm::sys::fs::exists(Candidate))
-          InterfacePath = Candidate.str().str();
-      }
-    } else if (llvm::StringRef(Path).ends_with(".plli")) {
-      InterfacePath = Path.str();
-    }
+  if (BuiltinLibc) {
+    Canonical = Path.str();
+  } else {
+    const ResolvedSource &Resolved = resolveSource(Path);
+    Canonical = Resolved.Canonical;
+    InterfacePath = Resolved.InterfacePath;
   }
-  std::string Canonical =
-      BuiltinLibc ? Path.str()
-                  : canonicalPath(InterfacePath.empty() ? Path : InterfacePath);
   std::string ModulePathText = ModulePath.str();
   if (!InterfacePath.empty()) {
     if (auto It = ByPath.find(Canonical); It != ByPath.end()) {
