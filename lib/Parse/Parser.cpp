@@ -5,6 +5,7 @@
 
 #include "pllvm/Parse/Lexer.h"
 #include "pllvm/Syntax/Attributes.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/StringSwitch.h"
 
@@ -100,8 +101,17 @@ public:
       : Tokens(std::move(TokenBuffer)), Diagnostics(Diagnostics),
         Cursor(Tokens), LineSource(Tokens) {
     (void)SourceManager;
-    for (const MacroInsertion &Insertion : MacroInsertions)
+    SortedInsertions.reserve(MacroInsertions.size());
+    for (const MacroInsertion &Insertion : MacroInsertions) {
       Insertions[Insertion.TokenStart].push_back(&Insertion);
+      SortedInsertions.push_back(&Insertion);
+    }
+    llvm::sort(SortedInsertions,
+               [](const MacroInsertion *Lhs, const MacroInsertion *Rhs) {
+                 if (Lhs->TokenStart != Rhs->TokenStart)
+                   return Lhs->TokenStart < Rhs->TokenStart;
+                 return Lhs->TokenEnd > Rhs->TokenEnd;
+               });
   }
 
   ParsedFile parse();
@@ -185,6 +195,10 @@ private:
   llvm::SmallVector<NodeId, 0> Items;
   llvm::DenseMap<uint32_t, llvm::SmallVector<const MacroInsertion *, 2>>
       Insertions;
+  /// Insertions sorted by start token (and widest first), so a nested-splice
+  /// query visits only the insertions inside the requested token range instead
+  /// of every insertion in the module.
+  llvm::SmallVector<const MacroInsertion *, 0> SortedInsertions;
   llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 8> LastTypeRanges;
   llvm::StringSet<> TypeNames;
   /// Caches whether a spelling names a known attribute. Attribute lookups walk
@@ -1627,25 +1641,23 @@ llvm::SmallVector<const MacroInsertion *, 2>
 ParserImpl::nestedInsertions(const MacroInsertion &Outer, uint32_t Begin,
                              uint32_t End) const {
   llvm::SmallVector<const MacroInsertion *, 2> Candidates;
-  for (const auto &Entry : Insertions) {
-    uint32_t Start = Entry.first;
-    if (Start < Begin || Start >= End)
+  // The index is sorted by start token, so only insertions that can begin in
+  // [Begin, End) need to be examined.
+  const auto *First =
+      llvm::lower_bound(SortedInsertions, Begin,
+                        [](const MacroInsertion *Candidate, uint32_t Start) {
+                          return Candidate->TokenStart < Start;
+                        });
+  for (const auto *It = First;
+       It != SortedInsertions.end() && (*It)->TokenStart < End; ++It) {
+    const MacroInsertion *Candidate = *It;
+    if (Candidate == &Outer || !Candidate->FunctionBody || !Candidate->Parsed)
       continue;
-    for (const MacroInsertion *Candidate : Entry.second) {
-      if (Candidate == &Outer || !Candidate->FunctionBody || !Candidate->Parsed)
-        continue;
-      if (Candidate->TokenStart < Outer.TokenStart ||
-          Candidate->TokenEnd > Outer.TokenEnd || Candidate->TokenEnd >= End)
-        continue;
-      Candidates.push_back(Candidate);
-    }
+    if (Candidate->TokenStart < Outer.TokenStart ||
+        Candidate->TokenEnd > Outer.TokenEnd || Candidate->TokenEnd >= End)
+      continue;
+    Candidates.push_back(Candidate);
   }
-  llvm::sort(Candidates,
-             [](const MacroInsertion *Lhs, const MacroInsertion *Rhs) {
-               if (Lhs->TokenStart != Rhs->TokenStart)
-                 return Lhs->TokenStart < Rhs->TokenStart;
-               return Lhs->TokenEnd > Rhs->TokenEnd;
-             });
   llvm::SmallVector<const MacroInsertion *, 2> Result;
   for (const MacroInsertion *Candidate : Candidates) {
     bool Contained = false;
