@@ -14149,10 +14149,48 @@ semir::TypeId Sema::Impl::parseNodeType(NodeId Node) {
         VarArg = true;
     return Module.Types.addFunction(Result, Params, VarArg);
   }
+  // Scalar types are a single token and account for most type nodes.  Lower
+  // them without entering the general type grammar, which re-reads the same
+  // spelling and dispatches over every type form.
+  TokenIndex Begin = Tree.getTokenIndex(Node);
+  TokenIndex End = Tree.getEndTokenIndex(Node);
+  if (Begin == End) {
+    llvm::StringRef Word = Tokens.getSpelling(Begin);
+    switch (Kind) {
+    case TypeNodeKind::Void:
+      return Module.VoidType;
+    case TypeNodeKind::Integer: {
+      uint64_t Bits = 0;
+      Word.drop_front().getAsInteger(10, Bits);
+      // A zero width is not an integer type spelling to TypeParser, which
+      // reports it as an unknown type instead of an invalid width.
+      if (Bits == 0)
+        break;
+      if (Bits > (1u << 23)) {
+        reportTypeError(DiagnosticID::err_invalid_type, Begin, {Word.str()});
+        Bits = 32;
+      }
+      return Module.Types.addInteger(static_cast<unsigned>(Bits));
+    }
+    case TypeNodeKind::Float:
+      return Module.Types.addFloat(getFloatKind(Word));
+    case TypeNodeKind::Pointer:
+      return Module.Types.addPointer(0);
+    case TypeNodeKind::Named:
+      if (Tokens.getToken(Begin).Kind == TokenKind::LocalName) {
+        if (Word.starts_with("%"))
+          Word = Word.drop_front();
+        semir::TypeId Type = lookupNamedType(Word, Begin);
+        return Type.isValid() ? Type : Module.VoidType;
+      }
+      break;
+    default:
+      break;
+    }
+  }
   TypeParser Parser(Tokens, Module, *this);
   TokenIndex Next;
-  return Parser.parse(Tree.getTokenIndex(Node), Tree.getEndTokenIndex(Node),
-                      Next);
+  return Parser.parse(Begin, End, Next);
 }
 
 semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
