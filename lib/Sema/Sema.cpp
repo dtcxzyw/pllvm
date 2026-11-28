@@ -13619,34 +13619,39 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
   }
 
   // Pre-register blocks so forward branches and phi nodes resolve.
-  llvm::DenseSet<uint32_t> DuplicateBlocks;
-  llvm::StringMap<NodeId> FirstBlockForLabel;
+  const ParseTree &Tree = this->syntax().Tree;
+  const TokenizedBuffer &Tokens = this->syntax().Tokens;
   auto BlockLabelName = [&](NodeId Block) -> std::string {
-    TokenIndex LabelIndex = this->syntax().Tree.getTokenIndex(Block);
+    TokenIndex LabelIndex = Tree.getTokenIndex(Block);
     bool HasLabel =
-        LabelIndex.getRawEncoding() + 1 < this->syntax().Tokens.size() &&
-        this->syntax()
-                .Tokens.getToken(TokenIndex(LabelIndex.getRawEncoding() + 1))
-                .Kind == TokenKind::Colon;
+        LabelIndex.getRawEncoding() + 1 < Tokens.size() &&
+        Tokens.getToken(TokenIndex(LabelIndex.getRawEncoding() + 1)).Kind ==
+            TokenKind::Colon;
     if (!HasLabel)
       return {};
-    return stripSigil(this->syntax().Tokens.getSpelling(LabelIndex));
+    return stripSigil(Tokens.getSpelling(LabelIndex));
   };
-  for (NodeId Child : this->syntax().Tree.children(Item)) {
-    if (this->syntax().Tree.getNodeKind(Child) != NodeKind::BasicBlock)
+  struct BlockEntry {
+    NodeId Child;
+    semir::BlockId Block;
+  };
+  llvm::SmallVector<BlockEntry, 0> Blocks;
+  for (NodeId Child : Tree.children(Item)) {
+    if (Tree.getNodeKind(Child) != NodeKind::BasicBlock)
       continue;
-    TokenIndex LabelIndex = this->syntax().Tree.getTokenIndex(Child);
+    TokenIndex LabelIndex = Tree.getTokenIndex(Child);
     std::string Label = BlockLabelName(Child);
-    auto Inserted = FirstBlockForLabel.try_emplace(Label, Child);
+    // NamedBlocks is cleared above, so it also detects duplicate labels.
+    auto Inserted = NamedBlocks.try_emplace(Label, semir::BlockId());
     if (!Inserted.second) {
       error(DiagnosticID::err_duplicate_definition, LabelIndex, {Label});
-      DuplicateBlocks.insert(Child.getRawEncoding());
       continue;
     }
     semir::NameId Name = Module.Names.add(Label);
     semir::BlockId Block = Module.Blocks.add(Name, Info.ID);
     Function.Blocks.push_back(Block);
-    NamedBlocks[Label] = Block;
+    Inserted.first->second = Block;
+    Blocks.push_back({Child, Block});
   }
 
   if (Function.Blocks.empty()) {
@@ -13655,41 +13660,31 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
     return;
   }
 
-  for (NodeId Child : this->syntax().Tree.children(Item)) {
-    if (this->syntax().Tree.getNodeKind(Child) != NodeKind::BasicBlock ||
-        DuplicateBlocks.contains(Child.getRawEncoding()))
-      continue;
-    std::string Label = BlockLabelName(Child);
-    auto BlockIt = NamedBlocks.find(Label);
-    if (BlockIt == NamedBlocks.end())
-      continue;
-    semir::BlockId Block = BlockIt->second;
+  for (const BlockEntry &Entry : Blocks) {
+    NodeId Child = Entry.Child;
+    semir::BlockId Block = Entry.Block;
     llvm::SmallVector<semir::BlockId, 2> CheckBlocks{Block};
     bool SawTerminator = false;
-    for (NodeId Instruction : this->syntax().Tree.children(Child)) {
+    for (NodeId Instruction : Tree.children(Child)) {
       if (!isInstructionEnabled(Instruction))
         continue;
       if (SawTerminator) {
         error(DiagnosticID::err_terminator_not_last, Instruction);
         continue;
       }
-      TokenIndex InstructionStart =
-          this->syntax().Tree.getTokenIndex(Instruction);
-      llvm::StringRef InstructionWord =
-          this->syntax().Tokens.getSpelling(InstructionStart);
-      if (InstructionWord == "const" || InstructionWord == "static_assert")
-        continue;
-      if (this->syntax().Tokens.getToken(InstructionStart).Kind ==
-              TokenKind::GlobalName &&
-          InstructionStart.getRawEncoding() + 1 <
-              this->syntax().Tokens.size() &&
-          this->syntax()
-                  .Tokens
-                  .getToken(TokenIndex(InstructionStart.getRawEncoding() + 1))
+      TokenIndex InstructionStart = Tree.getTokenIndex(Instruction);
+      TokenKind StartKind = Tokens.getToken(InstructionStart).Kind;
+      if (StartKind == TokenKind::Identifier) {
+        llvm::StringRef InstructionWord = Tokens.getSpelling(InstructionStart);
+        if (InstructionWord == "const" || InstructionWord == "static_assert")
+          continue;
+      }
+      if (StartKind == TokenKind::GlobalName &&
+          InstructionStart.getRawEncoding() + 1 < Tokens.size() &&
+          Tokens.getToken(TokenIndex(InstructionStart.getRawEncoding() + 1))
                   .Kind == TokenKind::Exclaim) {
-        TokenCursor Invocation(
-            this->syntax().Tokens, InstructionStart,
-            this->syntax().Tree.getEndTokenIndex(Instruction));
+        TokenCursor Invocation(Tokens, InstructionStart,
+                               Tree.getEndTokenIndex(Instruction));
         std::string MacroName = stripSigil(Invocation.spelling());
         Invocation.advance(2);
         llvm::SmallVector<meta::Value, 4> Arguments;
@@ -13719,6 +13714,7 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
       if (!Record.Insts.empty() &&
           semir::isTerminator(Module.Insts.get(Record.Insts.back()).Kind))
         continue;
+      std::string Label = BlockLabelName(Child);
       error(DiagnosticID::err_expected_terminator, Child,
             {Label.empty() ? "entry" : Label});
     }
