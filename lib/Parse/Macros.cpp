@@ -276,6 +276,17 @@ static llvm::StringRef argumentSpelling(const Argument &Argument,
   return {};
 }
 
+/// Returns a view of the synthetic spelling recorded for one output token, or
+/// an empty view when there is none. DenseMap::lookup copies the stored string
+/// for every query, including the many tokens without an entry.
+static llvm::StringRef
+syntheticSpelling(const llvm::DenseMap<uint32_t, std::string> &Synthetics,
+                  uint32_t Index) {
+  auto It = Synthetics.find(Index);
+  return It == Synthetics.end() ? llvm::StringRef()
+                                : llvm::StringRef(It->second);
+}
+
 /// Counts the tokens a code fragment contributes without materializing it.
 static uint32_t fragmentTokenCount(const CodeFragment &Fragment) {
   uint32_t Count = 0;
@@ -713,7 +724,7 @@ void Expander::collectMacroDefinitions() {
       continue;
 
     MacroDefinition Macro;
-    Macro.Name = spelling(NameIndex).substr(1);
+    Macro.Name = Tokens.getSpelling(TokenIndex(NameIndex)).drop_front().str();
     uint32_t TokenOffset = Tokens.getToken(TokenIndex(NameIndex)).Offset;
     for (const MacroOrigin &Origin : Origins)
       if (TokenOffset >= Origin.BeginOffset &&
@@ -846,7 +857,8 @@ void Expander::collectMetaDefinitions() {
       continue;
 
     MetaDefinition Definition;
-    Definition.Name = spelling(NameIndex).substr(1);
+    Definition.Name =
+        Tokens.getSpelling(TokenIndex(NameIndex)).drop_front().str();
     Definition.Buffer = std::move(Buffer);
     Definition.ParamsBegin = LocalParamsBegin;
     Definition.ParamsEnd = LocalParamsEnd;
@@ -888,12 +900,12 @@ void Expander::collectMetaDefinitions() {
         Definition.ReturnBits = 0;
       }
     }
-    if (MetaFunctions.count(Definition.Name)) {
-      const MetaDefinition &Existing =
-          MetaFunctions.find(Definition.Name)->second;
-      if (Existing.Buffer->size() != Definition.Buffer->size() ||
-          joinSpellings(*Existing.Buffer, 0,
-                        static_cast<uint32_t>(Existing.Buffer->size()) - 1) !=
+    auto Existing = MetaFunctions.find(Definition.Name);
+    if (Existing != MetaFunctions.end()) {
+      if (Existing->second.Buffer->size() != Definition.Buffer->size() ||
+          joinSpellings(*Existing->second.Buffer, 0,
+                        static_cast<uint32_t>(Existing->second.Buffer->size()) -
+                            1) !=
               joinSpellings(*Definition.Buffer, 0,
                             static_cast<uint32_t>(Definition.Buffer->size()) -
                                 1)) {
@@ -1129,12 +1141,6 @@ Argument Expander::fragmentArgument(const CodeFragment &Fragment) const {
 Value Expander::argumentValue(const Argument &Argument,
                               const meta::Parameter &Parameter,
                               TokenIndex Location) {
-  std::string Text;
-  for (size_t I = 0; I != Argument.Tokens.size(); ++I) {
-    if (!Text.empty())
-      Text += " ";
-    Text += argumentSpelling(Argument, I);
-  }
   auto SpellingAt = [&](size_t Index) -> llvm::StringRef {
     return argumentSpelling(Argument, Index);
   };
@@ -1218,6 +1224,13 @@ Value Expander::argumentValue(const Argument &Argument,
         StringValue.back() == '"')
       StringValue = StringValue.drop_front().drop_back();
     return Value::text(ValueKind::String, StringValue.str());
+  }
+  // Only the aggregate cases below need the space-joined argument text.
+  std::string Text;
+  for (size_t I = 0; I != Argument.Tokens.size(); ++I) {
+    if (!Text.empty())
+      Text += " ";
+    Text += argumentSpelling(Argument, I);
   }
   switch (Argument.Kind) {
   case meta::Parameter::Kind::Type: {
@@ -1312,7 +1325,7 @@ llvm::Expected<Value> Expander::findConstant(llvm::StringRef Name) {
     if (ValueIndex >= Tokens.size())
       break;
     if (at(ValueIndex, TokenKind::Integer)) {
-      llvm::APInt IntValue(64, spelling(ValueIndex), 10);
+      llvm::APInt IntValue(64, Tokens.getSpelling(TokenIndex(ValueIndex)), 10);
       if (Negative)
         IntValue = -IntValue;
       Value Converted = Value::integer(std::move(IntValue));
@@ -1322,7 +1335,8 @@ llvm::Expected<Value> Expander::findConstant(llvm::StringRef Name) {
     if (at(ValueIndex, TokenKind::Float)) {
       llvm::APFloat FloatValue(llvm::APFloat::IEEEdouble());
       auto Status = FloatValue.convertFromString(
-          spelling(ValueIndex), llvm::APFloat::rmNearestTiesToEven);
+          Tokens.getSpelling(TokenIndex(ValueIndex)),
+          llvm::APFloat::rmNearestTiesToEven);
       if (!Status) {
         llvm::consumeError(Status.takeError());
         break;
@@ -1344,7 +1358,7 @@ llvm::Expected<Value> Expander::findConstant(llvm::StringRef Name) {
         at(ValueIndex + 1, TokenKind::LParen)) {
       uint32_t Close =
           findMatching(ValueIndex + 1, TokenKind::LParen, TokenKind::RParen);
-      std::string Callee = spelling(ValueIndex);
+      llvm::StringRef Callee = Tokens.getSpelling(TokenIndex(ValueIndex));
       llvm::SmallVector<Value, 2> Arguments;
       uint32_t ArgumentIndex = ValueIndex + 2;
       while (ArgumentIndex < Close) {
@@ -1355,12 +1369,12 @@ llvm::Expected<Value> Expander::findConstant(llvm::StringRef Name) {
         for (uint32_t J = ArgumentIndex; J < ArgumentEnd; ++J) {
           if (!Text.empty())
             Text += " ";
-          Text += spelling(J);
+          Text += Tokens.getSpelling(TokenIndex(J));
         }
         if (!Text.empty()) {
           if (at(ArgumentIndex, TokenKind::Integer))
-            Arguments.push_back(
-                Value::integer(llvm::APInt(64, spelling(ArgumentIndex), 10)));
+            Arguments.push_back(Value::integer(llvm::APInt(
+                64, Tokens.getSpelling(TokenIndex(ArgumentIndex)), 10)));
           else
             Arguments.push_back(Value::text(ValueKind::Value, Text));
         }
@@ -1708,8 +1722,8 @@ SyntaxBuilder::ParsedCodeArgument Expander::buildParsedCodeArgument(
   SyntaxBuilder Builder;
   SyntaxFragment Fragment;
   for (uint32_t I = 0; I != ArgumentTokens.size(); ++I)
-    Builder.append(Fragment, ArgumentTokens[I], Synthetics.lookup(I),
-                   Lines.lookup(I));
+    Builder.append(Fragment, ArgumentTokens[I],
+                   syntheticSpelling(Synthetics, I), Lines.lookup(I));
 
   llvm::SmallVector<SyntaxBuilder::TemplateSlot, 0> Slots;
   uint32_t Cursor = 0;
@@ -1786,8 +1800,8 @@ SyntaxBuilder::ParsedCodeArgument Expander::buildParsedCodeArgument(
       uint32_t SectionTemplateId = Argument.Pieces[PieceBegin].TemplateId;
       if (SectionTemplateId == 0) {
         for (uint32_t Raw = RawBegin; Raw != RawEnd; ++Raw)
-          Builder.append(Section, Fragment.Tokens[Raw], Synthetics.lookup(Raw),
-                         Lines.lookup(Raw));
+          Builder.append(Section, Fragment.Tokens[Raw],
+                         syntheticSpelling(Synthetics, Raw), Lines.lookup(Raw));
         SyntaxBuilder::FragmentContext SectionContext =
             SectionSlots.front().FunctionBodyContext
                 ? SyntaxBuilder::FragmentContext::FunctionBody
@@ -1969,7 +1983,7 @@ void Expander::appendExpansion(
   }
   SyntaxBuilder Builder;
   for (uint32_t I = 0; I != FragmentTokens.size(); ++I) {
-    std::string Spelling = FragmentSynthetic.lookup(I);
+    llvm::StringRef Spelling = syntheticSpelling(FragmentSynthetic, I);
     if (RemapDiagnostics) {
       if (I != 0 && FragmentLines.lookup(I) != FragmentLines.lookup(I - 1))
         DiagnosticText += '\n';
@@ -2035,7 +2049,7 @@ void Expander::appendExpansion(
       for (uint32_t Raw = SectionRawBegin; Raw != SectionRawEnd; ++Raw) {
         uint32_t Index = static_cast<uint32_t>(Section.Tokens.size());
         Builder.append(Section, FragmentTokens[Raw],
-                       FragmentSynthetic.lookup(Raw),
+                       syntheticSpelling(FragmentSynthetic, Raw),
                        FragmentLines.lookup(Raw));
         SectionSynthetics[Index] = FragmentSynthetic.lookup(Raw);
         SectionLines[Index] = FragmentLines.lookup(Raw);
@@ -2333,7 +2347,7 @@ ExpandedTokens Expander::run() {
       continue;
     if (at(I, TokenKind::GlobalName) && I + 1 < Tokens.size() &&
         at(I + 1, TokenKind::Exclaim)) {
-      std::string Name = spelling(I).substr(1);
+      llvm::StringRef Name = Tokens.getSpelling(TokenIndex(I)).drop_front();
       auto Macro = Macros.find(Name);
       if (Macro != Macros.end()) {
         uint32_t End = I;
@@ -2345,12 +2359,13 @@ ExpandedTokens Expander::run() {
           continue;
         }
         if (Arguments.size() != Macro->second.Parameters.size()) {
-          Diagnostics.report(DiagnosticID::err_macro_invalid,
-                             Tokens.getLocation(TokenIndex(I)),
-                             {"macro '" + Name + "' expects " +
-                              std::to_string(Macro->second.Parameters.size()) +
-                              " arguments, got " +
-                              std::to_string(Arguments.size())});
+          Diagnostics.report(
+              DiagnosticID::err_macro_invalid,
+              Tokens.getLocation(TokenIndex(I)),
+              {("macro '" + Name + "' expects " +
+                llvm::Twine(Macro->second.Parameters.size()) +
+                " arguments, got " + llvm::Twine(Arguments.size()))
+                   .str()});
           I = End;
           continue;
         }
@@ -2378,7 +2393,7 @@ ExpandedTokens Expander::run() {
           continue;
         }
         meta::FunctionDefinition Function;
-        Function.Name = Name;
+        Function.Name = Name.str();
         Function.Tokens = Macro->second.Buffer.get();
         Function.Parameters = Macro->second.Parameters;
         Function.BodyOpen = Macro->second.BodyOpen;
@@ -2401,9 +2416,10 @@ ExpandedTokens Expander::run() {
           continue;
         }
         if (Result->Kind != ValueKind::Code || !Result->Fragment) {
-          Diagnostics.report(DiagnosticID::err_macro_invalid,
-                             Tokens.getLocation(TokenIndex(I)),
-                             {"macro '" + Name + "' did not produce code"});
+          Diagnostics.report(
+              DiagnosticID::err_macro_invalid,
+              Tokens.getLocation(TokenIndex(I)),
+              {("macro '" + Name + "' did not produce code").str()});
           I = End;
           continue;
         }

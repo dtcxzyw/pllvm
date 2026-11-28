@@ -171,6 +171,13 @@ bool SyntaxBuilder::buildTemplateFragment(
     ParsedToRaw.push_back(Raw);
     return Index;
   };
+  // DenseMap::lookup returns an owning string for every token, including the
+  // many without a synthetic spelling.
+  auto SyntheticAt = [&](uint32_t Index) -> llvm::StringRef {
+    auto It = Synthetics.find(Index);
+    return It == Synthetics.end() ? llvm::StringRef()
+                                  : llvm::StringRef(It->second);
+  };
 
   for (uint32_t Index = 0; Index != ParsedTemplate->Tokens.size(); ++Index) {
     uint32_t TemplateToken = ParsedToTemplate[Index];
@@ -196,7 +203,7 @@ bool SyntaxBuilder::buildTemplateFragment(
         SlotFinalBegin[SlotIndex] = static_cast<uint32_t>(ParsedTokens.size());
         for (uint32_t Raw = Runtime.RawBegin; Raw != Runtime.RawEnd; ++Raw) {
           uint32_t Position = AppendParsedToken(
-              FinalTokens[Raw], Synthetics.lookup(Raw), Lines.lookup(Raw), Raw);
+              FinalTokens[Raw], SyntheticAt(Raw), Lines.lookup(Raw), Raw);
           RawToFinal[Raw] = Position;
         }
         SlotFinalEnd[SlotIndex] =
