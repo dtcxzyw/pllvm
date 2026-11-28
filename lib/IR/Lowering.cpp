@@ -2115,13 +2115,47 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   llvm_unreachable("lowering does not support an accepted instruction");
 }
 
+/// Returns true when a metadata-carrying instruction of this opcode must be
+/// built without folding. For these opcodes the IRBuilder creation path can
+/// replace the instruction with a constant, which would drop its metadata
+/// attachments.
+static bool mayFoldWhenLowered(semir::Opcode Opcode) {
+  switch (Opcode) {
+  // Terminators, memory accesses, and other instructions whose builder
+  // creation path always inserts a new instruction.
+  case semir::Opcode::Ret:
+  case semir::Opcode::Br:
+  case semir::Opcode::Switch:
+  case semir::Opcode::IndirectBr:
+  case semir::Opcode::Unreachable:
+  case semir::Opcode::Resume:
+  case semir::Opcode::CatchSwitch:
+  case semir::Opcode::CatchRet:
+  case semir::Opcode::CleanupRet:
+  case semir::Opcode::LandingPad:
+  case semir::Opcode::Load:
+  case semir::Opcode::Store:
+  case semir::Opcode::Fence:
+  case semir::Opcode::AtomicRMW:
+  case semir::Opcode::CmpXchg:
+  case semir::Opcode::Alloca:
+  case semir::Opcode::VAArg:
+  case semir::Opcode::Phi:
+  case semir::Opcode::Freeze:
+    return false;
+  default:
+    return true;
+  }
+}
+
 llvm::Value *Lowering::lowerInstruction(semir::InstId InstId,
                                         llvm::IRBuilder<> &Builder,
                                         semir::Function &Function,
                                         bool Reachable) {
   // Constant folding would erase an instruction and its metadata attachments.
   // Build instructions that carry metadata without folding, matching LLVM IR.
-  if (!Sem.Insts.getMetadataAttachments(InstId).empty()) {
+  if (!Sem.Insts.getMetadataAttachments(InstId).empty() &&
+      mayFoldWhenLowered(Sem.Insts.get(InstId).Kind)) {
     llvm::IRBuilder<llvm::NoFolder> NoFolderBuilder(Builder.GetInsertPoint());
     return lowerInstructionImpl(InstId, NoFolderBuilder, Function, Reachable);
   }
