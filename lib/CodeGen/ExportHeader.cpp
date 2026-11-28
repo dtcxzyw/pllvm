@@ -58,6 +58,7 @@ static std::string getStructDefinition(const semir::Module &Module,
   llvm::ArrayRef<semir::TypeId> Fields = Module.Types.getTypeList(
       Module.Types.get(Id).Data0, Module.Types.get(Id).Data1);
   std::string FieldsText;
+  FieldsText.reserve(Fields.size() * 16);
   for (size_t I = 0; I != Fields.size(); ++I) {
     if (I)
       FieldsText += " ";
@@ -68,9 +69,15 @@ static std::string getStructDefinition(const semir::Module &Module,
   if (Packed)
     State.Declarations += "#pragma pack(push, 1)\n";
   State.Declarations += "typedef struct";
-  if (!Name.starts_with("__pllvm_struct_"))
-    State.Declarations += " " + Name.str();
-  State.Declarations += " { " + FieldsText + " } " + Name.str() + ";\n";
+  if (!Name.starts_with("__pllvm_struct_")) {
+    State.Declarations += ' ';
+    State.Declarations += Name;
+  }
+  State.Declarations += " { ";
+  State.Declarations += FieldsText;
+  State.Declarations += " } ";
+  State.Declarations += Name;
+  State.Declarations += ";\n";
   if (Packed)
     State.Declarations += "#pragma pack(pop)\n";
   return Name.str();
@@ -79,16 +86,30 @@ static std::string getStructDefinition(const semir::Module &Module,
 static std::string getCType(const semir::Module &Module, semir::TypeId Id,
                             CTypeState &State) {
   const semir::Type &Type = Module.Types.get(Id);
+  // Aggregate spellings go through the CTypeNames lookups and generated-name
+  // counters below; a type that was already spelled can be returned directly.
+  bool Cacheable = Type.Kind == semir::TypeKind::Array ||
+                   Type.Kind == semir::TypeKind::Struct;
+  if (Cacheable) {
+    auto Generated = State.Generated.find(Id.getRawEncoding());
+    if (Generated != State.Generated.end())
+      return Generated->second;
+  }
   if (auto Named = Module.CTypeNamesByType.find(Id.getRawEncoding());
-      Named != Module.CTypeNamesByType.end())
+      Named != Module.CTypeNamesByType.end()) {
+    if (Cacheable)
+      State.Generated[Id.getRawEncoding()] = Named->second;
     return Named->second;
+  }
   if (Type.Kind == semir::TypeKind::Struct &&
       semir::NameId(static_cast<uint32_t>(Type.Data2)).isValid()) {
     llvm::StringRef LlvmName =
         Module.Names.get(semir::NameId(static_cast<uint32_t>(Type.Data2)));
     auto CName = Module.CTypeNames.find(LlvmName);
-    if (CName != Module.CTypeNames.end())
+    if (CName != Module.CTypeNames.end()) {
+      State.Generated[Id.getRawEncoding()] = CName->second;
       return CName->second;
+    }
   }
   switch (Type.Kind) {
   case semir::TypeKind::Void:
@@ -125,9 +146,6 @@ static std::string getCType(const semir::Module &Module, semir::TypeId Id,
   case semir::TypeKind::Pointer:
     return "void *";
   case semir::TypeKind::Array: {
-    auto Generated = State.Generated.find(Id.getRawEncoding());
-    if (Generated != State.Generated.end())
-      return Generated->second;
     std::string Name = "__pllvm_array_" + std::to_string(State.Counter++);
     State.Generated[Id.getRawEncoding()] = Name;
     std::string Element = getCType(Module, semir::TypeId(Type.Data0), State);
@@ -136,9 +154,6 @@ static std::string getCType(const semir::Module &Module, semir::TypeId Id,
     return Name;
   }
   case semir::TypeKind::Struct: {
-    auto Generated = State.Generated.find(Id.getRawEncoding());
-    if (Generated != State.Generated.end())
-      return Generated->second;
     std::string Name = getStructName(Module, Type, State);
     return getStructDefinition(Module, Id, State, Name);
   }
@@ -159,6 +174,7 @@ llvm::Error writeCHeader(const semir::Module &Module, llvm::raw_ostream &Os,
   Guard += "_H";
   CTypeState State;
   std::string Declarations;
+  Declarations.reserve(Module.Functions.size() * 8 + Module.Globals.size() * 8);
   for (const semir::Function &Function : Module.Functions) {
     if (!Function.HasCExport)
       continue;
@@ -169,14 +185,17 @@ llvm::Error writeCHeader(const semir::Module &Module, llvm::raw_ostream &Os,
     llvm::StringRef ExportName = Function.CExportName.isValid()
                                      ? Module.Names.get(Function.CExportName)
                                      : Module.Names.get(Function.Name);
-    Declarations +=
-        getCType(Module, ReturnType, State) + " " + ExportName.str() + "(";
+    Declarations += getCType(Module, ReturnType, State);
+    Declarations += ' ';
+    Declarations += ExportName;
+    Declarations += '(';
     for (size_t I = 0; I != Params.size(); ++I) {
       if (I)
         Declarations += ", ";
-      Declarations += getCType(Module, Params[I], State) + " ";
+      Declarations += getCType(Module, Params[I], State);
+      Declarations += ' ';
       if (I < Function.ParamNames.size())
-        Declarations += Module.Names.get(Function.ParamNames[I]).str();
+        Declarations += Module.Names.get(Function.ParamNames[I]);
       else
         Declarations += "arg" + std::to_string(I);
     }
@@ -190,8 +209,11 @@ llvm::Error writeCHeader(const semir::Module &Module, llvm::raw_ostream &Os,
     llvm::StringRef Name = Global.CExportName.isValid()
                                ? Module.Names.get(Global.CExportName)
                                : Module.Names.get(Global.Name);
-    Declarations += "extern " + getCType(Module, Global.Type, State) + " " +
-                    Name.str() + ";\n";
+    Declarations += "extern ";
+    Declarations += getCType(Module, Global.Type, State);
+    Declarations += ' ';
+    Declarations += Name;
+    Declarations += ";\n";
   }
   if (!State.Unsupported.empty())
     return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
