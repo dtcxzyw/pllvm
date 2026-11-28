@@ -1158,11 +1158,10 @@ struct Sema::Impl : codegen::CImportHooks,
   size_t TypeIndexSize = 0;
   /// Type node with the widest token range that starts at each token.  Nodes
   /// are appended in postorder, so a wider node sharing a start token is
-  /// always indexed after the narrower ones.
+  /// always indexed after the narrower ones.  Narrower nodes that start at
+  /// the same token are descendants of this node and are found in its
+  /// subtree when a cursor ends inside it.
   llvm::DenseMap<uint32_t, NodeId> WidestTypeNodeAt;
-  /// Narrower type nodes sharing a start token with a wider one.  A cursor
-  /// that ends inside the wider node still needs the narrower candidates.
-  llvm::DenseMap<uint32_t, llvm::SmallVector<NodeId, 2>> NarrowerTypeNodesAt;
 
   struct ProcValue {
     enum class Kind {
@@ -13732,7 +13731,6 @@ void Sema::Impl::refreshTypeIndex() {
     TypeIndexTree = &Tree;
     TypeIndexSize = 0;
     WidestTypeNodeAt.clear();
-    NarrowerTypeNodesAt.clear();
   }
   for (size_t I = TypeIndexSize; I != Tree.size(); ++I) {
     NodeId Node(static_cast<uint32_t>(I));
@@ -13740,15 +13738,10 @@ void Sema::Impl::refreshTypeIndex() {
       continue;
     uint32_t Start = Tree.getTokenIndex(Node).getRawEncoding();
     auto Inserted = WidestTypeNodeAt.try_emplace(Start, Node);
-    if (Inserted.second)
-      continue;
-    if (Tree.getEndTokenIndex(Node).getRawEncoding() >
-        Tree.getEndTokenIndex(Inserted.first->second).getRawEncoding()) {
-      NarrowerTypeNodesAt[Start].push_back(Inserted.first->second);
+    if (!Inserted.second &&
+        Tree.getEndTokenIndex(Node).getRawEncoding() >
+            Tree.getEndTokenIndex(Inserted.first->second).getRawEncoding())
       Inserted.first->second = Node;
-    } else {
-      NarrowerTypeNodesAt[Start].push_back(Node);
-    }
   }
   TypeIndexSize = Tree.size();
 }
@@ -13771,20 +13764,31 @@ semir::TypeId Sema::Impl::parseType(TokenCursor &Cursor, unsigned Depth) {
     uint32_t BestEnd =
         this->syntax().Tree.getEndTokenIndex(Best).getRawEncoding();
     if (BestEnd > End.getRawEncoding()) {
+      // The cursor ends inside the widest type node, so the type it selects
+      // must be a nested type node that starts at the same token.  Those
+      // nodes are descendants of the widest node; nodes that start at the
+      // same token but are not descendants end at the widest node's end and
+      // cannot fit inside the cursor.
+      const ParseTree &Tree = this->syntax().Tree;
+      uint32_t WidestIndex = Found->second.getRawEncoding();
+      uint32_t First =
+          WidestIndex - Tree.getNode(Found->second).SubtreeSize + 1;
       Best = NodeId();
       BestEnd = 0;
-      auto Narrower = NarrowerTypeNodesAt.find(Begin.getRawEncoding());
-      if (Narrower != NarrowerTypeNodesAt.end())
-        for (NodeId Candidate : Narrower->second) {
-          uint32_t CandidateEnd =
-              this->syntax().Tree.getEndTokenIndex(Candidate).getRawEncoding();
-          if (CandidateEnd > End.getRawEncoding())
-            continue;
-          if (!Best.isValid() || CandidateEnd > BestEnd) {
-            Best = Candidate;
-            BestEnd = CandidateEnd;
-          }
+      for (uint32_t I = First; I != WidestIndex; ++I) {
+        NodeId Candidate(I);
+        if (Tree.getNodeKind(Candidate) != NodeKind::Type ||
+            Tree.getTokenIndex(Candidate) != Begin)
+          continue;
+        uint32_t CandidateEnd =
+            Tree.getEndTokenIndex(Candidate).getRawEncoding();
+        if (CandidateEnd > End.getRawEncoding())
+          continue;
+        if (!Best.isValid() || CandidateEnd > BestEnd) {
+          Best = Candidate;
+          BestEnd = CandidateEnd;
         }
+      }
     }
     if (Best.isValid()) {
       semir::TypeId Type = parseNodeType(Best);
