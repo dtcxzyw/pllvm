@@ -411,6 +411,8 @@ private:
   const std::string &expandedTargetFeatures() const;
   const Config &moduleConfig() const;
   const std::string &cacheKeyDigest(llvm::StringRef ModulePath) const;
+  unsigned dwarfVersion() const;
+  uint16_t defaultFastMathFlags() const;
 
   const Options &OptsRef;
   SourceManager &SourceManagerRef;
@@ -431,10 +433,14 @@ private:
   mutable std::string CacheKeyDigest;
   mutable std::string CacheKeyModulePath;
   mutable std::optional<Config> ModuleConfigCache;
+  mutable unsigned DwarfVersionCache = 4;
+  mutable uint16_t DefaultFastMathFlagsCache = 0;
   mutable bool CacheConfigurationReady = false;
   mutable bool TargetTripleReady = false;
   mutable bool ExpandedFeaturesReady = false;
   mutable bool CacheKeyDigestReady = false;
+  mutable bool DwarfVersionReady = false;
+  mutable bool DefaultFastMathFlagsReady = false;
 };
 
 } // namespace
@@ -817,6 +823,48 @@ const Config &ModuleCompiler::moduleConfig() const {
     ModuleConfigCache = std::move(Configuration);
   }
   return *ModuleConfigCache;
+}
+
+unsigned ModuleCompiler::dwarfVersion() const {
+  if (!DwarfVersionReady) {
+    if (!OptsRef.DwarfVersion.empty()) {
+      unsigned Version = 4;
+      llvm::StringRef(OptsRef.DwarfVersion).getAsInteger(10, Version);
+      DwarfVersionCache = Version;
+    }
+    DwarfVersionReady = true;
+  }
+  return DwarfVersionCache;
+}
+
+uint16_t ModuleCompiler::defaultFastMathFlags() const {
+  if (!DefaultFastMathFlagsReady) {
+    uint16_t Flags = 0;
+    llvm::SmallVector<llvm::StringRef, 8> Parts;
+    llvm::StringRef(OptsRef.DefaultFastMath).split(Parts, ',');
+    for (llvm::StringRef Part : Parts) {
+      Part = Part.trim();
+      if (Part == "fast")
+        Flags |= 0x7f;
+      else if (Part == "nnan")
+        Flags |= 1 << 1;
+      else if (Part == "ninf")
+        Flags |= 1 << 2;
+      else if (Part == "nsz")
+        Flags |= 1 << 3;
+      else if (Part == "arcp")
+        Flags |= 1 << 4;
+      else if (Part == "contract")
+        Flags |= 1 << 5;
+      else if (Part == "afn")
+        Flags |= 1 << 6;
+      else if (Part == "reassoc")
+        Flags |= 1;
+    }
+    DefaultFastMathFlagsCache = Flags;
+    DefaultFastMathFlagsReady = true;
+  }
+  return DefaultFastMathFlagsCache;
 }
 
 const std::string &ModuleCompiler::cacheConfiguration() const {
@@ -1584,38 +1632,12 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     Unit.SplitDwarfName = llvm::sys::path::filename(DwoPath).str();
     LoweringOptions.SplitDwarfFile = Unit.SplitDwarfName;
   }
-  if (!OptsRef.DwarfVersion.empty()) {
-    unsigned Version = 4;
-    llvm::StringRef(OptsRef.DwarfVersion).getAsInteger(10, Version);
-    LoweringOptions.DwarfVersion = Version;
-  }
+  if (!OptsRef.DwarfVersion.empty())
+    LoweringOptions.DwarfVersion = dwarfVersion();
   LoweringOptions.DefaultNounwind = OptsRef.DefaultNounwind;
   LoweringOptions.DefaultNoundef = OptsRef.DefaultNoundef;
-  if (!OptsRef.DefaultFastMath.empty()) {
-    uint16_t Flags = 0;
-    llvm::SmallVector<llvm::StringRef, 8> Parts;
-    llvm::StringRef(OptsRef.DefaultFastMath).split(Parts, ',');
-    for (llvm::StringRef Part : Parts) {
-      Part = Part.trim();
-      if (Part == "fast")
-        Flags |= 0x7f;
-      else if (Part == "nnan")
-        Flags |= 1 << 1;
-      else if (Part == "ninf")
-        Flags |= 1 << 2;
-      else if (Part == "nsz")
-        Flags |= 1 << 3;
-      else if (Part == "arcp")
-        Flags |= 1 << 4;
-      else if (Part == "contract")
-        Flags |= 1 << 5;
-      else if (Part == "afn")
-        Flags |= 1 << 6;
-      else if (Part == "reassoc")
-        Flags |= 1;
-    }
-    LoweringOptions.DefaultFastMathFlags = Flags;
-  }
+  if (!OptsRef.DefaultFastMath.empty())
+    LoweringOptions.DefaultFastMathFlags = defaultFastMathFlags();
   auto ModuleOrErr = lowerToLLVM(*Unit.Interface, Context, LoweringOptions);
   if (!ModuleOrErr) {
     llvm::errs() << "pllvm: " << llvm::toString(ModuleOrErr.takeError())
