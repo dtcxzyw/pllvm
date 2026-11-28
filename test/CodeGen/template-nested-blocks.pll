@@ -1,0 +1,33 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Instantiating the inner template parses a function body, which resets the
+; block-label arena used by the outer template body. The outer label must
+; survive the nested instantiation and still resolve the following branch.
+
+template define i32 @inner<T>(i32 %x) {
+entry:
+  br label %inner_block_that_overwrites_labels
+inner_block_that_overwrites_labels:
+  ret i32 %x
+}
+
+template define i32 @outer_template<T>(i32 %x) {
+entry:
+  %r = call i32 @inner<i32>(i32 %x)
+  br label %outer_label_after_nested_instantiation
+outer_label_after_nested_instantiation:
+  ret i32 %r
+}
+
+define i32 @use() {
+entry:
+  %r = call i32 @outer_template<i32>(i32 7)
+  ret i32 %r
+}
+
+; CHECK-DAG: call i32 @{{.*}}inner{{.*}}(i32 %x)
+; CHECK-DAG: br label %outer_label_after_nested_instantiation
+; CHECK-DAG: outer_label_after_nested_instantiation:
+; CHECK-DAG: br label %inner_block_that_overwrites_labels
+; CHECK-DAG: inner_block_that_overwrites_labels:
