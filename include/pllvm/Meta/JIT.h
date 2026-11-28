@@ -34,6 +34,11 @@ public:
                                   llvm::ArrayRef<int64_t> Arguments);
   llvm::Expected<uint64_t> callUInt(llvm::StringRef Name,
                                     llvm::ArrayRef<uint64_t> Arguments);
+  /// Calls an already-resolved symbol address with the callUInt ABI. The
+  /// address must come from lookup on this JIT and stays valid while the JIT
+  /// owns the module that defines it.
+  llvm::Expected<uint64_t> callUInt(uint64_t Address,
+                                    llvm::ArrayRef<uint64_t> Arguments);
 
   /// Number of successful integer calls made through JIT instances. This is
   /// exposed for tests that verify meta execution really uses the JIT.

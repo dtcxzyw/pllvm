@@ -8,13 +8,13 @@
 #include "llvm/ADT/StringMap.h"
 
 #include <memory>
-#include <string>
 
 namespace pllvm::meta {
 
-/// One compiled meta definition and the JIT symbol naming its entry point.
+/// One compiled meta definition and the resolved JIT entry address.
 struct CompiledDefinition {
-  std::string Symbol;
+  /// Resolved entry address; valid while the owning JIT is alive.
+  uint64_t Address = 0;
   unsigned ParameterCount = 0;
 };
 
@@ -28,7 +28,7 @@ struct CompiledDefinition {
 /// created with.
 struct EngineCache {
   std::unique_ptr<JIT> Jit;
-  /// Compiled definition key to the symbol that implements it.
+  /// Compiled definition key to its resolved entry address.
   llvm::StringMap<CompiledDefinition> Functions;
   unsigned NextFunctionId = 0;
 };

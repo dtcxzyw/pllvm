@@ -1969,19 +1969,18 @@ llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
   llvm::SmallString<128> Key;
   appendDefinitionKey(Key, Definition);
   auto Cached = Cache.Functions.find(Key);
-  llvm::StringRef SymbolName;
-  llvm::SmallString<32> NewSymbolName;
+  uint64_t Address = 0;
   if (Cached != Cache.Functions.end()) {
     // The parameter count is fixed by the definition, so a cached body only
     // accepts the argument count it was compiled with.
     if (Cached->second.ParameterCount != Arguments.size())
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "meta argument count mismatch");
-    SymbolName = Cached->second.Symbol;
+    Address = Cached->second.Address;
   } else {
-    llvm::raw_svector_ostream(NewSymbolName)
+    llvm::SmallString<32> SymbolName;
+    llvm::raw_svector_ostream(SymbolName)
         << "__pllvm_meta_jit_" << Cache.NextFunctionId++;
-    SymbolName = NewSymbolName;
     builder::Builder Builder(Cache.Jit->getContext(), "pllvm-meta");
     Compiler Compiler(Runtime, Builder);
     unsigned ParameterCount = 0;
@@ -1992,8 +1991,14 @@ llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
     auto Module = Builder.takeModule();
     if (llvm::Error Error = Cache.Jit->addModule(std::move(Module)))
       return Error;
-    Cache.Functions.try_emplace(
-        Key, CompiledDefinition{SymbolName.str(), ParameterCount});
+    // Resolve the entry once so warm executions do not repeat the symbol
+    // lookup.
+    auto AddressOrErr = Cache.Jit->lookup(SymbolName);
+    if (!AddressOrErr)
+      return AddressOrErr.takeError();
+    Address = *AddressOrErr;
+    Cache.Functions.try_emplace(Key,
+                                CompiledDefinition{Address, ParameterCount});
   }
 
   llvm::SmallVector<uint64_t, 8> Boxed;
@@ -2002,7 +2007,7 @@ llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
     Boxed.push_back(boxValue(Argument));
   pllvmMetaJitResetError();
   auto Result = Cache.Jit->callUInt(
-      SymbolName,
+      Address,
       {static_cast<uint64_t>(reinterpret_cast<uintptr_t>(Boxed.data()))});
   if (!Result)
     return Result.takeError();

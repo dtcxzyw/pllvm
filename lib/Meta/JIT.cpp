@@ -466,8 +466,13 @@ llvm::Expected<uint64_t> JIT::callUInt(llvm::StringRef Name,
   auto AddressOrErr = lookup(Name);
   if (!AddressOrErr)
     return AddressOrErr.takeError();
+  return callUInt(*AddressOrErr, Arguments);
+}
+
+llvm::Expected<uint64_t> JIT::callUInt(uint64_t Address,
+                                       llvm::ArrayRef<uint64_t> Arguments) {
   using FunctionType = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t);
-  auto *FunctionPtr = reinterpret_cast<FunctionType>(*AddressOrErr);
+  auto *FunctionPtr = reinterpret_cast<FunctionType>(Address);
   uint64_t Values[4] = {0, 0, 0, 0};
   for (size_t I = 0; I != Arguments.size() && I != 4; ++I)
     Values[I] = Arguments[I];
