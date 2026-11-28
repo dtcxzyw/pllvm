@@ -216,28 +216,28 @@ uint64_t pllvmMetaQuoteSplice(uint64_t Quote, uint64_t Value, uint64_t Line) {
     Fragment->Pieces.push_back(std::move(Piece));
     return 1;
   }
-  std::string Text = Boxed->Text;
-  pllvm::TokenKind Kind = pllvm::meta::classifyText(Text);
+  llvm::StringRef Text = Boxed->Text;
+  pllvm::TokenKind Kind = pllvm::TokenKind::Identifier;
+  llvm::SmallString<64> Rendered;
   if (Boxed->Kind == pllvm::meta::ValueKind::Integer) {
-    llvm::SmallString<64> Rendered;
     Boxed->Integer.toString(Rendered, 10, true);
-    Text = Rendered.str().str();
+    Text = Rendered;
     Kind = pllvm::TokenKind::Integer;
   } else if (Boxed->Kind == pllvm::meta::ValueKind::Float) {
-    llvm::SmallString<64> Rendered;
     Boxed->Float.toString(Rendered);
-    Text = Rendered.str().str();
+    Text = Rendered;
     Kind = pllvm::TokenKind::Float;
   } else if (Boxed->Kind == pllvm::meta::ValueKind::Null) {
     Text = "null";
-    Kind = pllvm::TokenKind::Identifier;
+  } else {
+    Kind = pllvm::meta::classifyText(Text);
   }
   if (Text.empty())
     return 0;
   pllvm::meta::CodeFragment::Piece Piece;
   Piece.Tok.Kind = Kind;
   Piece.Tok.Length = static_cast<uint32_t>(Text.size());
-  Piece.Spelling = std::move(Text);
+  Piece.Spelling.assign(Text.begin(), Text.end());
   Piece.Line = static_cast<uint32_t>(Line);
   Piece.IsSplice = true;
   Piece.SpliceKind = Boxed->Kind;
@@ -252,6 +252,7 @@ uint64_t pllvmMetaQuoteMerge(uint64_t Quote, uint64_t Fragment) {
   auto *Source = pllvm::meta::getFragment(Fragment);
   if (!Target || !Source)
     return 0;
+  Target->Pieces.reserve(Target->Pieces.size() + Source->Pieces.size());
   Target->Pieces.insert(Target->Pieces.end(), Source->Pieces.begin(),
                         Source->Pieces.end());
   return 1;
@@ -265,6 +266,8 @@ uint64_t pllvmMetaQuoteMergeValues(uint64_t Left, uint64_t Right) {
       !Rhs->Fragment)
     return 0;
   auto Combined = std::make_shared<pllvm::meta::CodeFragment>();
+  Combined->Pieces.reserve(Lhs->Fragment->Pieces.size() +
+                           Rhs->Fragment->Pieces.size());
   Combined->Pieces.insert(Combined->Pieces.end(), Lhs->Fragment->Pieces.begin(),
                           Lhs->Fragment->Pieces.end());
   Combined->Pieces.insert(Combined->Pieces.end(), Rhs->Fragment->Pieces.begin(),
