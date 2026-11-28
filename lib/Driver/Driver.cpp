@@ -1353,6 +1353,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
       llvm::SmallString<256> CSourcePath(Canonical);
       llvm::sys::path::remove_filename(CSourcePath);
       COptions.SourceDirectory = CSourcePath.str().str();
+      COptions.IncludePaths.reserve(OptsRef.SearchPaths.size() +
+                                    OptsRef.CIncludePaths.size());
       COptions.IncludePaths.assign(OptsRef.SearchPaths.begin(),
                                    OptsRef.SearchPaths.end());
       COptions.IncludePaths.append(OptsRef.CIncludePaths.begin(),
@@ -1489,6 +1491,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   llvm::sys::path::remove_filename(SourcePath);
   SemaOptions.SourceDirectory = SourcePath.str().str();
   SemaOptions.SourceFilename = SourceManagerRef.getDisplayName(File);
+  SemaOptions.CIncludePaths.reserve(OptsRef.SearchPaths.size() +
+                                    OptsRef.CIncludePaths.size());
   SemaOptions.CIncludePaths.assign(OptsRef.SearchPaths.begin(),
                                    OptsRef.SearchPaths.end());
   SemaOptions.CIncludePaths.append(OptsRef.CIncludePaths.begin(),
@@ -1503,7 +1507,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   SemaOptions.DefaultNounwind = OptsRef.DefaultNounwind;
   SemaOptions.DefaultNoundef = OptsRef.DefaultNoundef;
   SemaOptions.TemplateInstantiationDepth = OptsRef.TemplateDepth;
-  SemaOptions.ImportedModules = Interfaces;
+  SemaOptions.ImportedModules = std::move(Interfaces);
 
   Sema Sema(SourceManagerRef, *Unit.Parsed, Diagnostics, SemaOptions);
   auto SemaResult = Sema.run();
