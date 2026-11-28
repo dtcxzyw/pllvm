@@ -18,3 +18,5 @@ of the LLVM IR abstract machine.
   tables, PGO instrumentation/use, and cross-target code generation.
 - CMake/Ninja builds, lit and GoogleTest suites, sanitizer presets, and a
   tomlkit-based package tool.
+- `pllvm export` writes preprocessed LLVM IR and a clang-only Makefile for a
+  package graph.

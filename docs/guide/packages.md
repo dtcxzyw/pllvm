@@ -295,6 +295,43 @@ modules and targets may compile in parallel after their imports' interfaces
 exist. `-j N` limits the total number of concurrent compiler invocations across
 the build, including dependencies and workspace members.
 
+## Exporting as LLVM IR
+
+`pllvm export` writes the selected package graph as fully preprocessed LLVM IR
+plus a Makefile. The result builds with only clang (and `ar` for library
+archives) and make; it does not need pllvm, the manifest, or the package tool.
+
+```sh
+pllvm export --release -o dist
+pllvm export --release --workspace -o dist
+pllvm export --release --features fast -o dist
+```
+
+Without `-o`, the tree is written to `export/<profile>`. A directory created by
+a previous export is replaced automatically; `--force` is required to replace
+another non-empty directory.
+
+The output tree contains:
+
+- `ir/<module>.ll`: every module after cfg pruning, macro expansion, template
+  instantiation, and procedural macro execution.
+- `include/<package>/*.h`: generated C API headers.
+- `profiles/`: PGO profiles named by the active profile, when it uses them.
+- `native/`: local `[build].link-search` directories copied into the tree.
+- `Makefile` and `README.md`.
+
+`make` builds all libraries, binaries, tests, benches, and examples.
+`make bin`, `make tests`, `make benches`, `make examples`, `make test`,
+`make bench`, `make clean`, and `make distclean` select smaller units.
+`CLANG` and `AR` can be overridden on the command line. Library archives are
+produced with `ar`; everything else goes through clang.
+
+The export is profile- and target-specific: the IR already contains the target
+triple, data layout, CPU, feature, and tuning attributes. PGO use/sample profile
+files and local link-search directories are copied so the tree is self-contained
+on the target. Custom build scripts are rejected because they can generate
+arbitrary code and objects; runtime data files are not copied.
+
 ## Custom builds
 
 `[build].script` names a Python 3.11+ file that exports `build(ctx)`. Without
@@ -338,6 +375,9 @@ pllvm build [--profile <name>] [--target <triple>] [-j N]
             [--bin NAME|--bins|--lib|--tests|--benches|--examples|--all-targets]
             [--features LIST|--all-features|--no-default-features]
             [-p NAME|--workspace]
+pllvm export [--profile <name>] [--target <triple>] [-j N] [-o DIR] [--force]
+             [--features LIST|--all-features|--no-default-features]
+             [-p NAME|--workspace]
 pllvm check [same target and workspace options]
 pllvm run [--profile <name>] [--bin NAME|--example NAME] [-p NAME] [-- args]
 pllvm test [NAME] [--no-run] [--features LIST] [-p NAME|--workspace] [-- args]

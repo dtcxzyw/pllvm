@@ -20,7 +20,7 @@ static bool isPackageCommand(llvm::StringRef Argument) {
          Argument == "add" || Argument == "remove" || Argument == "tree" ||
          Argument == "clean" || Argument == "vendor" || Argument == "fetch" ||
          Argument == "update" || Argument == "test" || Argument == "bench" ||
-         Argument == "check" || Argument == "metadata";
+         Argument == "check" || Argument == "metadata" || Argument == "export";
 }
 
 static void setEnvVar(const char *Name, llvm::StringRef Value) {
