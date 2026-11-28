@@ -55,23 +55,22 @@ void Lexer::skipWhitespaceAndComments() {
       continue;
     }
     if (C == ';') {
-      while (!atEnd() && peek() != '\n')
-        ++Position;
+      size_t Newline = Buffer.find('\n', Position);
+      Position = Newline == llvm::StringRef::npos ? Buffer.size() : Newline;
       continue;
     }
     // LLVM's textual IR also permits C-style block comments, and clang uses
     // them in generated operand annotations such as
     // `@llvm.is.fpclass.f64(..., /* (nan) */ i32 3)`.
     if (C == '/' && peek(1) == '*') {
-      Position += 2;
-      while (!atEnd() && !(peek() == '*' && peek(1) == '/'))
-        ++Position;
-      if (atEnd()) {
+      size_t End = Buffer.find("*/", Position + 2);
+      if (End == llvm::StringRef::npos) {
+        Position = Buffer.size();
         Diagnostics.report(DiagnosticID::err_unterminated_comment,
                            SourceManagerRef.getLocation(File, Position));
         break;
       }
-      Position += 2;
+      Position = End + 2;
       continue;
     }
     break;
@@ -79,6 +78,10 @@ void Lexer::skipWhitespaceAndComments() {
 }
 
 void Lexer::run() {
+  // Tokens average several source bytes. Reserve a bounded estimate so that an
+  // ordinary module does not reallocate its token vector repeatedly, without
+  // over-reserving for a file with few, very long tokens.
+  Tokens.reserve(std::min<size_t>(Buffer.size() / 8 + 1, 1u << 16));
   while (true) {
     skipWhitespaceAndComments();
     if (atEnd())
@@ -195,10 +198,8 @@ bool Lexer::lexSpecialFloat() {
     if (Cursor >= Buffer.size() || Buffer[Cursor] != '(')
       return false;
     size_t PayloadBegin = Cursor + 1;
-    size_t Close = PayloadBegin;
-    while (Close < Buffer.size() && Buffer[Close] != ')')
-      ++Close;
-    if (Close >= Buffer.size()) {
+    size_t Close = Buffer.find(')', PayloadBegin);
+    if (Close == llvm::StringRef::npos) {
       emit(TokenKind::Float, Begin, Buffer.size());
       return true;
     }
@@ -227,14 +228,14 @@ void Lexer::lexString(bool IsCString) {
   // LLVM string tokens end at the next double quote.  Escape sequences are
   // decoded later; a backslash does not hide a quote, and newlines are ordinary
   // characters.
-  while (!atEnd() && peek() != '"')
-    ++Position;
-  if (!atEnd()) {
-    ++Position;
+  size_t Quote = Buffer.find('"', Position);
+  if (Quote != llvm::StringRef::npos) {
+    Position = Quote + 1;
     emit(IsCString ? TokenKind::CString : TokenKind::String, Begin, Position);
     return;
   }
 
+  Position = Buffer.size();
   Diagnostics.report(DiagnosticID::err_unterminated_string,
                      SourceManagerRef.getLocation(File, Begin));
   emit(IsCString ? TokenKind::CString : TokenKind::String, Begin, Position);
