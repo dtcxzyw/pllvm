@@ -408,6 +408,7 @@ private:
   const std::string &targetTriple() const;
   const std::string &expandedTargetFeatures() const;
   const Config &moduleConfig() const;
+  const std::string &cacheKeyDigest(llvm::StringRef ModulePath) const;
 
   const Options &OptsRef;
   SourceManager &SourceManagerRef;
@@ -425,10 +426,13 @@ private:
   mutable std::string CacheConfiguration;
   mutable std::string TargetTripleCache;
   mutable std::string ExpandedFeaturesCache;
+  mutable std::string CacheKeyDigest;
+  mutable std::string CacheKeyModulePath;
   mutable std::optional<Config> ModuleConfigCache;
   mutable bool CacheConfigurationReady = false;
   mutable bool TargetTripleReady = false;
   mutable bool ExpandedFeaturesReady = false;
+  mutable bool CacheKeyDigestReady = false;
 };
 
 } // namespace
@@ -734,6 +738,19 @@ uint64_t ModuleCompiler::sourceHash(llvm::StringRef Path) {
   return hashContents((*BufferOrErr)->getBuffer());
 }
 
+const std::string &
+ModuleCompiler::cacheKeyDigest(llvm::StringRef ModulePath) const {
+  if (CacheKeyDigestReady && CacheKeyModulePath == ModulePath)
+    return CacheKeyDigest;
+  uint64_t ConfigurationHash = llvm::hash_value(
+      (cacheConfiguration() + "|" + ModulePath.str() + "|" + targetTriple() +
+       "|" + DataLayout + "|" + std::string(pllvm::version())));
+  CacheKeyDigest = llvm::utohexstr(ConfigurationHash);
+  CacheKeyModulePath = ModulePath.str();
+  CacheKeyDigestReady = true;
+  return CacheKeyDigest;
+}
+
 llvm::SmallString<256>
 ModuleCompiler::cachePath(llvm::StringRef Canonical, llvm::StringRef ModulePath,
                           llvm::StringRef Suffix,
@@ -748,10 +765,8 @@ ModuleCompiler::cachePath(llvm::StringRef Canonical, llvm::StringRef ModulePath,
   }
   llvm::sys::path::append(Result, Encoded);
   Result += "." + llvm::Twine(SourceHashValue).str();
-  uint64_t ConfigurationHash = llvm::hash_value(
-      (cacheConfiguration() + "|" + ModulePath.str() + "|" + targetTriple() +
-       "|" + DataLayout + "|" + std::string(pllvm::version())));
-  Result += "." + llvm::utohexstr(ConfigurationHash);
+  Result += ".";
+  Result += cacheKeyDigest(ModulePath);
   Result += Suffix;
   return Result;
 }
