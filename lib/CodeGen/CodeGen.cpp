@@ -298,6 +298,7 @@ static llvm::Error writeModuleWithClang(llvm::Module &Module,
   if (Triple.empty())
     Triple = llvm::sys::getDefaultTargetTriple();
   llvm::SmallVector<std::string, 16> Arguments;
+  Arguments.reserve(32);
   Arguments.push_back(*ClangOrErr);
   Arguments.push_back("-x");
   Arguments.push_back("ir");
@@ -534,6 +535,9 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
                             : llvm::Triple(Settings.Triple);
 
   llvm::SmallVector<std::string, 16> Arguments;
+  Arguments.reserve(16 + Objects.size() + Settings.ExtraObjects.size() +
+                    Settings.SearchPaths.size() + Settings.Libraries.size() +
+                    Settings.LinkArgs.size());
   Arguments.push_back(*ClangOrErr);
   if (Settings.Freestanding)
     Arguments.push_back("-nostdlib");
