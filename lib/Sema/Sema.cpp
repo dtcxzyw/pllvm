@@ -1065,7 +1065,13 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::StringSet<> ImportedSymbols;
   llvm::StringSet<> UsedImportedSymbols;
   llvm::StringMap<semir::ValueId> NamedValues;
-  llvm::StringMap<semir::BlockId> NamedBlocks;
+  /// Block labels are looked up for every branch and, unlike named values,
+  /// their keys are not needed after the function body is lowered.  Keep the
+  /// owning label strings in a vector that is reserved up front and use a dense
+  /// map from those stable views to block ids, so registering a block does not
+  /// allocate a hash-map entry.
+  std::vector<std::string> NamedBlockLabels;
+  llvm::DenseMap<llvm::StringRef, semir::BlockId> NamedBlocks;
   struct DeferredLocalUse {
     semir::ValueId Placeholder;
     TokenIndex Location;
@@ -2234,7 +2240,8 @@ void Sema::Impl::run() {
   {
     llvm::StringMap<semir::ValueId> SavedValues;
     SavedValues.swap(NamedValues);
-    llvm::StringMap<semir::BlockId> SavedBlocks;
+    std::vector<std::string> SavedBlockLabels = std::move(NamedBlockLabels);
+    llvm::DenseMap<llvm::StringRef, semir::BlockId> SavedBlocks;
     SavedBlocks.swap(NamedBlocks);
     for (NodeId Item : Parsed.Items) {
       if (this->syntax().Tree.getNodeKind(Item) != NodeKind::MetaItem)
@@ -2253,6 +2260,7 @@ void Sema::Impl::run() {
     }
     NamedValues.swap(SavedValues);
     NamedBlocks.swap(SavedBlocks);
+    NamedBlockLabels = std::move(SavedBlockLabels);
   }
 
   reportUnresolvedDeferredLocals();
@@ -7067,7 +7075,11 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
 
   llvm::StringMap<semir::ValueId> SavedValues;
   SavedValues.swap(NamedValues);
-  llvm::StringMap<semir::BlockId> SavedBlocks;
+  // Block labels are views into the per-function label storage, which the
+  // template body replaces. Move the caller's storage out so its labels stay
+  // valid while the template body is parsed, then restore both together.
+  std::vector<std::string> SavedBlockLabels = std::move(NamedBlockLabels);
+  llvm::DenseMap<llvm::StringRef, semir::BlockId> SavedBlocks;
   SavedBlocks.swap(NamedBlocks);
   llvm::StringMap<ConstValue> SavedConsts = ConstValues;
   const semir::Module *SavedTemplateModule = ActiveTemplateModule;
@@ -7121,6 +7133,7 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
   ConstValues = std::move(SavedConsts);
   NamedValues.swap(SavedValues);
   NamedBlocks.swap(SavedBlocks);
+  NamedBlockLabels = std::move(SavedBlockLabels);
 
   ActiveFile = SavedFile;
   --InstantiationDepth;
@@ -13621,6 +13634,7 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
   NodeId Item = Info.Node;
   NamedValues.clear();
   NamedBlocks.clear();
+  NamedBlockLabels.clear();
   semir::FunctionId SavedFunction = CurrentFunction;
   CurrentFunction = Info.ID;
   llvm::scope_exit RestoreFunction([&] { CurrentFunction = SavedFunction; });
@@ -13654,18 +13668,24 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
     semir::BlockId Block;
   };
   llvm::SmallVector<BlockEntry, 0> Blocks;
+  NamedBlockLabels.reserve(Tree.getChildCount(Item));
   for (NodeId Child : Tree.children(Item)) {
     if (Tree.getNodeKind(Child) != NodeKind::BasicBlock)
       continue;
     TokenIndex LabelIndex = Tree.getTokenIndex(Child);
     std::string Label = BlockLabelName(Child);
-    // NamedBlocks is cleared above, so it also detects duplicate labels.
-    auto Inserted = NamedBlocks.try_emplace(Label, semir::BlockId());
+    // Reserve above keeps these owning views stable. NamedBlocks is cleared
+    // above, so it also detects duplicate labels.
+    NamedBlockLabels.push_back(std::move(Label));
+    llvm::StringRef StoredLabel = NamedBlockLabels.back();
+    auto Inserted = NamedBlocks.try_emplace(StoredLabel, semir::BlockId());
     if (!Inserted.second) {
-      error(DiagnosticID::err_duplicate_definition, LabelIndex, {Label});
+      error(DiagnosticID::err_duplicate_definition, LabelIndex,
+            {StoredLabel.str()});
+      NamedBlockLabels.pop_back();
       continue;
     }
-    semir::NameId Name = Module.Names.add(Label);
+    semir::NameId Name = Module.Names.add(StoredLabel);
     semir::BlockId Block = Module.Blocks.add(Name, Info.ID);
     Function.Blocks.push_back(Block);
     Inserted.first->second = Block;
