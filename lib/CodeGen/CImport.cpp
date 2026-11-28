@@ -613,9 +613,8 @@ semir::TypeId CImporter::Impl::getEnumType(clang::EnumDecl *Decl) {
 
 void CImporter::Impl::fillRecordType(clang::RecordDecl *Decl,
                                      semir::TypeId Type) {
-  if (!Decl->isCompleteDefinition() || FilledRecords.contains(Decl))
+  if (!Decl->isCompleteDefinition() || !FilledRecords.insert(Decl).second)
     return;
-  FilledRecords.insert(Decl);
   CRecordLayout Layout = buildCRecordLayout(Decl);
   Module.Types.setStructBody(Type, Layout.Fields, Layout.Packed,
                              Layout.FieldNames);
@@ -2697,8 +2696,7 @@ std::pair<bool, bool> CImporter::Impl::targetExtension(semir::TypeId Type,
     const CAbiInfo &Info = IsReturn ? ReturnAbi : ParameterAbi[0];
     Result = {Info.SignExt, Info.ZeroExt};
   }
-  ExtensionCache[Key] = Result;
-  return Result;
+  return ExtensionCache.try_emplace(Key, Result).first->second;
 }
 
 void CImporter::Impl::addTargetExtensionAttributes(semir::Function &Function) {
