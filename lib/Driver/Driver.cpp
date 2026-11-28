@@ -26,6 +26,7 @@
 #include "clang/Basic/TargetOptions.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/Hashing.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
@@ -624,9 +625,9 @@ std::string ModuleCompiler::packageNameFor(llvm::StringRef ModulePath,
 std::string ModuleCompiler::resolveImport(llvm::StringRef Importer,
                                           llvm::StringRef ModulePath,
                                           llvm::StringRef LocalPath) const {
-  auto TryCandidate = [&](llvm::SmallString<256> Candidate) -> std::string {
+  auto TryCandidate = [](llvm::StringRef Candidate) -> std::string {
     if (llvm::sys::fs::exists(Candidate))
-      return Candidate.str().str();
+      return Candidate.str();
     return {};
   };
 
@@ -639,55 +640,54 @@ std::string ModuleCompiler::resolveImport(llvm::StringRef Importer,
   for (char &C : Relative)
     if (C == '.')
       C = '/';
+  bool ModuleHasDot = ModulePath.contains('.');
 
   // Package mappings.
-  std::string PackageName = ModulePath.split('.').first.str();
-  auto PackageIt = Packages.find(PackageName);
+  auto PackageIt = Packages.find(ModulePath.split('.').first);
   if (PackageIt != Packages.end())
     for (const PackageRoot &Package : PackageIt->second) {
       llvm::StringRef Root = Package.Path;
-      llvm::SmallVector<llvm::SmallString<256>, 6> Candidates;
-      if (!ModulePath.contains('.') && Root.ends_with(".plli"))
+      if (!ModuleHasDot && Root.ends_with(".plli"))
         return Root.str();
       llvm::SmallString<256> Candidate(Root);
       llvm::sys::path::append(Candidate, "src");
       llvm::sys::path::append(Candidate, Relative);
       llvm::sys::path::replace_extension(Candidate, ".pll");
-      Candidates.push_back(Candidate);
+      if (std::string Result = TryCandidate(Candidate); !Result.empty())
+        return Result;
       Candidate = Root;
       llvm::sys::path::append(Candidate, Relative);
       llvm::sys::path::replace_extension(Candidate, ".pll");
-      Candidates.push_back(Candidate);
-      if (!ModulePath.contains('.')) {
+      if (std::string Result = TryCandidate(Candidate); !Result.empty())
+        return Result;
+      if (!ModuleHasDot) {
         Candidate = Root;
         llvm::sys::path::append(Candidate, "src");
         llvm::sys::path::append(Candidate, "lib.pll");
-        Candidates.push_back(Candidate);
+        if (std::string Result = TryCandidate(Candidate); !Result.empty())
+          return Result;
         Candidate = Root;
         llvm::sys::path::append(Candidate, "src");
         llvm::sys::path::append(Candidate, "root.pll");
-        Candidates.push_back(Candidate);
+        if (std::string Result = TryCandidate(Candidate); !Result.empty())
+          return Result;
         Candidate = Root;
         llvm::sys::path::append(Candidate, "lib.plli");
-        Candidates.push_back(Candidate);
+        if (std::string Result = TryCandidate(Candidate); !Result.empty())
+          return Result;
       }
       Candidate = Root;
       llvm::sys::path::append(Candidate, "src");
       llvm::sys::path::append(Candidate, Relative);
       llvm::sys::path::replace_extension(Candidate, ".plli");
-      Candidates.push_back(Candidate);
-      for (const auto &Path : Candidates)
-        if (std::string Result = TryCandidate(Path); !Result.empty())
-          return Result;
+      if (std::string Result = TryCandidate(Candidate); !Result.empty())
+        return Result;
     }
 
   // Search paths.
-  llvm::SmallVector<llvm::StringRef, 8> SearchPaths;
-  for (const std::string &Path : OptsRef.SearchPaths)
-    SearchPaths.push_back(Path);
-  for (const std::string &Path : OptsRef.SystemSearchPaths)
-    SearchPaths.push_back(Path);
-  for (llvm::StringRef Directory : SearchPaths) {
+  for (const std::string &Path : llvm::concat<const std::string>(
+           OptsRef.SearchPaths, OptsRef.SystemSearchPaths)) {
+    llvm::StringRef Directory = Path;
     llvm::SmallString<256> Candidate(Directory);
     llvm::sys::path::append(Candidate, Relative);
     llvm::sys::path::replace_extension(Candidate, ".pll");
@@ -707,7 +707,7 @@ std::string ModuleCompiler::resolveImport(llvm::StringRef Importer,
     llvm::sys::path::replace_extension(Candidate, ".plli");
     if (std::string Result = TryCandidate(Candidate); !Result.empty())
       return Result;
-    if (!ModulePath.contains('.')) {
+    if (!ModuleHasDot) {
       Candidate = Directory;
       llvm::sys::path::append(Candidate, "lib.pll");
       if (std::string Result = TryCandidate(Candidate); !Result.empty())
@@ -1693,25 +1693,35 @@ resolveInterfaceModule(llvm::StringRef Module,
       continue;
     llvm::StringRef Name = llvm::StringRef(Mapping).take_front(Equals);
     llvm::StringRef Root = llvm::StringRef(Mapping).drop_front(Equals + 1);
-    if (Module != Name && !Module.starts_with((Name + ".").str()))
+    if (Module != Name &&
+        !(Module.size() > Name.size() && Module.starts_with(Name) &&
+          Module[Name.size()] == '.'))
       continue;
     llvm::StringRef Relative = Module.drop_front(Name.size());
     if (Relative.starts_with("."))
       Relative = Relative.drop_front();
-    llvm::SmallVector<llvm::SmallString<256>, 4> Candidates;
+    auto TryCandidate = [](llvm::StringRef Candidate) -> std::string {
+      if (llvm::sys::fs::exists(Candidate))
+        return Candidate.str();
+      return {};
+    };
     if (Relative.empty()) {
       if (Root.ends_with(".plli"))
-        Candidates.emplace_back(Root);
+        if (std::string Result = TryCandidate(Root); !Result.empty())
+          return Result;
       llvm::SmallString<256> Candidate(Root);
       llvm::sys::path::append(Candidate, "lib.plli");
-      Candidates.push_back(Candidate);
+      if (std::string Result = TryCandidate(Candidate); !Result.empty())
+        return Result;
       Candidate = Root;
       llvm::sys::path::append(Candidate, "src");
       llvm::sys::path::append(Candidate, "lib.plli");
-      Candidates.push_back(Candidate);
+      if (std::string Result = TryCandidate(Candidate); !Result.empty())
+        return Result;
       Candidate = Root;
       llvm::sys::path::append(Candidate, "root.plli");
-      Candidates.push_back(Candidate);
+      if (std::string Result = TryCandidate(Candidate); !Result.empty())
+        return Result;
     } else {
       llvm::SmallString<128> Path(Relative);
       for (char &C : Path)
@@ -1720,15 +1730,14 @@ resolveInterfaceModule(llvm::StringRef Module,
       llvm::SmallString<256> Candidate(Root);
       llvm::sys::path::append(Candidate, "src", Path);
       llvm::sys::path::replace_extension(Candidate, ".plli");
-      Candidates.push_back(Candidate);
+      if (std::string Result = TryCandidate(Candidate); !Result.empty())
+        return Result;
       Candidate = Root;
       llvm::sys::path::append(Candidate, Path);
       llvm::sys::path::replace_extension(Candidate, ".plli");
-      Candidates.push_back(Candidate);
+      if (std::string Result = TryCandidate(Candidate); !Result.empty())
+        return Result;
     }
-    for (const auto &Candidate : Candidates)
-      if (llvm::sys::fs::exists(Candidate))
-        return Candidate.str().str();
   }
   return {};
 }
