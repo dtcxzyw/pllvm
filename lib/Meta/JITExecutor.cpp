@@ -1133,12 +1133,13 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
           Scan.peek(1).Kind == TokenKind::Colon) {
         llvm::StringRef Label = Scan.spelling();
         Scan.advance(2);
-        if (!Blocks.count(Label)) {
+        auto Inserted = Blocks.try_emplace(Label);
+        if (Inserted.second) {
           builder::Handle Block = Builder.block(Function, Label);
           if (Block == builder::InvalidHandle)
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            "cannot create meta block");
-          Blocks[Label] = Block;
+          Inserted.first->second = Block;
         }
         continue;
       }
@@ -1597,11 +1598,16 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         while (Body.consume(TokenKind::LBracket)) {
           builder::Handle IncomingValue = builder::InvalidHandle;
           llvm::StringRef DeferredName;
-          if ((Body.at(TokenKind::LocalName) || Body.at(TokenKind::MetaName)) &&
-              !Values.count(stripSigil(Body.spelling()))) {
-            DeferredName = stripSigil(Body.spelling());
+          if (Body.at(TokenKind::LocalName) || Body.at(TokenKind::MetaName)) {
+            llvm::StringRef Name = stripSigil(Body.spelling());
+            auto Found = Values.find(Name);
             Body.advance();
-            IncomingValue = Builder.constantInteger(I64, 0);
+            if (Found != Values.end()) {
+              IncomingValue = Found->second;
+            } else {
+              DeferredName = Name;
+              IncomingValue = Builder.constantInteger(I64, 0);
+            }
           } else {
             auto Operand = operand(Body, PhiBits, PhiFloat);
             if (!Operand)
