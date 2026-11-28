@@ -50,6 +50,7 @@
 #include "llvm/Transforms/Instrumentation/PGOInstrumentation.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -399,6 +400,7 @@ private:
                              llvm::StringRef Canonical) const;
   const std::string &targetTriple() const;
   const std::string &expandedTargetFeatures() const;
+  const Config &moduleConfig() const;
 
   const Options &OptsRef;
   SourceManager &SourceManagerRef;
@@ -415,6 +417,7 @@ private:
   mutable std::string CacheConfiguration;
   mutable std::string TargetTripleCache;
   mutable std::string ExpandedFeaturesCache;
+  mutable std::optional<Config> ModuleConfigCache;
   mutable bool CacheConfigurationReady = false;
   mutable bool TargetTripleReady = false;
   mutable bool ExpandedFeaturesReady = false;
@@ -739,6 +742,31 @@ const std::string &ModuleCompiler::expandedTargetFeatures() const {
     ExpandedFeaturesReady = true;
   }
   return ExpandedFeaturesCache;
+}
+
+const Config &ModuleCompiler::moduleConfig() const {
+  if (!ModuleConfigCache) {
+    Config Configuration;
+    Configuration.setTarget(targetTriple());
+    Configuration.setTargetCPU(OptsRef.TargetCPU);
+    Configuration.setTargetFeatures(expandedTargetFeatures());
+    for (const std::string &Definition : OptsRef.CFG) {
+      size_t Equals = Definition.find('=');
+      if (Equals == std::string::npos) {
+        Configuration.define(Definition);
+        continue;
+      }
+      llvm::StringRef Name = llvm::StringRef(Definition).take_front(Equals);
+      llvm::StringRef Value =
+          llvm::StringRef(Definition).drop_front(Equals + 1);
+      if (Name == "feature")
+        Configuration.defineFeature(Value);
+      else
+        Configuration.define(Name, Value);
+    }
+    ModuleConfigCache = std::move(Configuration);
+  }
+  return *ModuleConfigCache;
 }
 
 const std::string &ModuleCompiler::cacheConfiguration() const {
@@ -1152,25 +1180,9 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   uint64_t CacheSourceHash =
       BuiltinLibc ? static_cast<uint64_t>(llvm::hash_value(Source))
                   : hashContents(Source);
-  Config Config;
-  Config.setTarget(targetTriple());
-  Config.setTargetCPU(OptsRef.TargetCPU);
-  Config.setTargetFeatures(expandedTargetFeatures());
-  for (const std::string &Definition : OptsRef.CFG) {
-    size_t Equals = Definition.find('=');
-    if (Equals == std::string::npos) {
-      Config.define(Definition);
-      continue;
-    }
-    llvm::StringRef Name = llvm::StringRef(Definition).take_front(Equals);
-    llvm::StringRef Value = llvm::StringRef(Definition).drop_front(Equals + 1);
-    if (Name == "feature")
-      Config.defineFeature(Value);
-    else
-      Config.define(Name, Value);
-  }
   TokenizedBuffer Tokens = Lexer::tokenize(SourceManagerRef, File, Diagnostics);
-  Tokens = pruneConditionalTokens(std::move(Tokens), Config, Diagnostics);
+  Tokens =
+      pruneConditionalTokens(std::move(Tokens), moduleConfig(), Diagnostics);
   bool CacheDependencies = !OptsRef.EmitLLVM && !OptsRef.EmitLLVMText &&
                            !OptsRef.EmitAsm && !OptsRef.EmitObj &&
                            !OptsRef.Compile && OptsRef.LTO.empty();
