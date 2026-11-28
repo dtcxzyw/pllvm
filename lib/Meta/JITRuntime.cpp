@@ -539,12 +539,8 @@ uint64_t pllvmMetaJitShuffle(uint64_t FirstHandle, uint64_t SecondHandle,
     setError("invalid shufflevector operands");
     return 0;
   }
-  std::vector<Value> Combined;
-  Combined.reserve(First->Elements.size() + Second->Elements.size());
-  Combined.insert(Combined.end(), First->Elements.begin(),
-                  First->Elements.end());
-  Combined.insert(Combined.end(), Second->Elements.begin(),
-                  Second->Elements.end());
+  size_t FirstCount = First->Elements.size();
+  size_t CombinedCount = FirstCount + Second->Elements.size();
   std::vector<Value> Result;
   Result.reserve(Mask->Elements.size());
   for (const Value &Index : Mask->Elements) {
@@ -556,22 +552,28 @@ uint64_t pllvmMetaJitShuffle(uint64_t FirstHandle, uint64_t SecondHandle,
     // deterministic zero for it, so use a zero of the element's kind here
     // instead of rejecting the instruction.
     if (Index.Integer.isAllOnes()) {
-      if (Combined.empty() || Combined.front().Kind == ValueKind::Integer)
-        Result.push_back(Value::integer(llvm::APInt(
-            Combined.empty() ? 64 : Combined.front().Integer.getBitWidth(),
-            0)));
-      else if (Combined.front().Kind == ValueKind::Float)
+      const Value *Front =
+          FirstCount != 0
+              ? &First->Elements[0]
+              : (CombinedCount != 0 ? &Second->Elements[0] : nullptr);
+      if (!Front || Front->Kind == ValueKind::Integer)
+        Result.push_back(Value::integer(
+            llvm::APInt(Front ? Front->Integer.getBitWidth() : 64, 0)));
+      else if (Front->Kind == ValueKind::Float)
         Result.push_back(Value::floating(
-            llvm::APFloat::getZero(Combined.front().Float.getSemantics())));
+            llvm::APFloat::getZero(Front->Float.getSemantics())));
       else
         Result.push_back(Value::aggregate({}));
       continue;
     }
-    if (Index.Integer.getZExtValue() >= Combined.size()) {
+    uint64_t Position = Index.Integer.getZExtValue();
+    if (Position >= CombinedCount) {
       setError("invalid shufflevector mask");
       return 0;
     }
-    Result.push_back(Combined[Index.Integer.getZExtValue()]);
+    Result.push_back(Position < FirstCount
+                         ? First->Elements[Position]
+                         : Second->Elements[Position - FirstCount]);
   }
   return box(Value::list(std::move(Result)));
 }
