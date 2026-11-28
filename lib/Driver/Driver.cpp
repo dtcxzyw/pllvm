@@ -407,8 +407,8 @@ private:
       ParsedFile &Parsed, bool WarnPlacement,
       llvm::SmallVectorImpl<SourceLocation> *PlacementWarnings = nullptr) const;
   bool isMappedPackage(llvm::StringRef Name) const;
-  std::string packageNameFor(llvm::StringRef ModulePath,
-                             llvm::StringRef Canonical) const;
+  llvm::StringRef packageNameFor(llvm::StringRef ModulePath,
+                                 llvm::StringRef Canonical) const;
   const std::string &targetTriple() const;
   const std::string &expandedTargetFeatures() const;
   const Config &moduleConfig() const;
@@ -598,12 +598,13 @@ bool ModuleCompiler::isMappedPackage(llvm::StringRef Name) const {
   return Packages.contains(Name);
 }
 
-std::string ModuleCompiler::packageNameFor(llvm::StringRef ModulePath,
-                                           llvm::StringRef Canonical) const {
+llvm::StringRef
+ModuleCompiler::packageNameFor(llvm::StringRef ModulePath,
+                               llvm::StringRef Canonical) const {
   if (ModulePath.contains('.'))
-    return ModulePath.split('.').first.str();
+    return ModulePath.split('.').first;
   if (!OptsRef.ModulePath.empty() && OptsRef.ModulePath == ModulePath)
-    return ModulePath.str();
+    return ModulePath;
   auto Mappings = Packages.find(ModulePath);
   if (Mappings == Packages.end())
     return {};
@@ -621,11 +622,11 @@ std::string ModuleCompiler::packageNameFor(llvm::StringRef ModulePath,
       continue;
     const std::string &RootPath = Root.ResolvedPath;
     if (Canonical == RootPath)
-      return ModulePath.str();
+      return ModulePath;
     if (Canonical.starts_with(RootPath) && Canonical.size() > RootPath.size() &&
         (Canonical[RootPath.size()] == '/' ||
          Canonical[RootPath.size()] == '\\'))
-      return ModulePath.str();
+      return ModulePath;
   }
   return {};
 }
@@ -1285,7 +1286,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   std::unique_ptr<ParsedFile> ProbeStorage;
   bool ReuseProbe = false;
   bool Relexed = false;
-  std::string CurrentPackage = packageNameFor(ModulePathText, Canonical);
+  llvm::StringRef CurrentPackage = packageNameFor(ModulePathText, Canonical);
   if (!BuiltinLibc) {
     TokenizedBuffer ProbeTokens = Tokens;
     DiagnosticEngine ProbeDiagnostics(SourceManagerRef);
@@ -1302,7 +1303,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
         if (isMappedPackage(Prefix))
           LocalPath = llvm::StringRef(Spec.Path).drop_front(Prefix.size() + 1);
       } else if (!CurrentPackage.empty() && !isMappedPackage(Spec.Path)) {
-        FullPath = CurrentPackage + "." + Spec.Path;
+        FullPath = (llvm::Twine(CurrentPackage) + "." + Spec.Path).str();
       }
       Spec.ResolvedPath = resolveImport(Canonical, FullPath, LocalPath);
       if (Spec.ResolvedPath.empty() && FullPath != Spec.Path)
@@ -1464,7 +1465,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
       if (isMappedPackage(Prefix))
         LocalPath = llvm::StringRef(Spec.Path).drop_front(Prefix.size() + 1);
     } else if (!CurrentPackage.empty() && !isMappedPackage(Spec.Path)) {
-      FullPath = CurrentPackage + "." + Spec.Path;
+      FullPath = (llvm::Twine(CurrentPackage) + "." + Spec.Path).str();
     }
     std::string Resolved = ReusedParse
                                ? Spec.ResolvedPath
