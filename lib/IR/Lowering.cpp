@@ -120,6 +120,14 @@ public:
 
 private:
   llvm::Type *getType(semir::TypeId Id);
+  /// Returns the lowered form of an already-warmed type without an
+  /// out-of-line call. The type table is filled before functions are lowered.
+  llvm::Type *getCachedType(semir::TypeId Id) {
+    uint32_t Index = Id.getRawEncoding();
+    if (Index < Types.size() && Types[Index])
+      return Types[Index];
+    return getType(Id);
+  }
   llvm::Constant *getConstant(semir::ConstantId Id);
   llvm::InlineAsm *getInlineAsm(semir::ConstantId Id);
   llvm::Value *getValue(semir::ValueId Id);
@@ -1594,7 +1602,14 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   llvm::ArrayRef<semir::ValueId> Operands = Sem.Insts.getOperands(InstId);
   llvm::SmallVector<llvm::Value *, 8> Values;
   for (semir::ValueId Operand : Operands) {
-    llvm::Value *OperandValue = getValue(Operand);
+    // Nearly every operand is a value that was already lowered, so check the
+    // value table inline before calling the out-of-line resolver.
+    uint32_t OperandIndex = Operand.getRawEncoding();
+    llvm::Value *OperandValue = OperandIndex < this->Values.size()
+                                    ? this->Values[OperandIndex]
+                                    : nullptr;
+    if (!OperandValue)
+      OperandValue = getValue(Operand);
     if (!OperandValue && !Reachable && Inst.Kind != semir::Opcode::Phi) {
       // Dominance is only required in reachable blocks. Values defined by
       // other unreachable blocks may never be lowered, so use undef here.
@@ -1615,7 +1630,7 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   else if (usesFastMath(Inst.Kind))
     Builder.setFastMathFlags(
         getFastMath(InstId, Function, /*AllowDefaults=*/true));
-  llvm::Type *Type = getType(Inst.Type);
+  llvm::Type *Type = getCachedType(Inst.Type);
 
   auto Require = [&](size_t Count) -> bool {
     if (Values.size() < Count) {
@@ -1795,7 +1810,7 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
         Values[0], Values[1]);
   }
   case semir::Opcode::Alloca: {
-    llvm::Type *Allocated = getType(semir::TypeId(Extra.Extra0));
+    llvm::Type *Allocated = getCachedType(semir::TypeId(Extra.Extra0));
     llvm::Value *Count = Values.empty() ? nullptr : Values[0];
     auto *PointerType = llvm::dyn_cast<llvm::PointerType>(getType(Inst.Type));
     unsigned AddressSpace = PointerType ? PointerType->getAddressSpace() : 0;
@@ -1869,7 +1884,7 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
     if (Values.empty())
       return nullptr;
     llvm::Value *Gep =
-        Builder.CreateGEP(getType(semir::TypeId(Extra.Extra0)), Values[0],
+        Builder.CreateGEP(getCachedType(semir::TypeId(Extra.Extra0)), Values[0],
                           llvm::ArrayRef<llvm::Value *>(Values).drop_front());
     if (auto *GepInst = llvm::dyn_cast<llvm::GetElementPtrInst>(Gep)) {
       unsigned Raw = 0;
