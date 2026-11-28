@@ -127,7 +127,7 @@ struct TypeSpec {
   unsigned Bits = 64;
   FloatType Float = FloatType::Double;
   ValueKind Meta = ValueKind::Value;
-  std::string Spelling;
+  llvm::StringRef Spelling;
   std::vector<TypeSpec> Elements;
   uint64_t ArrayCount = 0;
   bool Packed = false;
@@ -287,7 +287,7 @@ static bool parseTypeSpec(TokenCursor &Cursor, TypeSpec &Type) {
   }
   if (Cursor.at(TokenKind::LocalName)) {
     Type.TypeKind = TypeSpec::Kind::Aggregate;
-    Type.Spelling = Cursor.spelling().str();
+    Type.Spelling = Cursor.spelling();
     Cursor.advance();
     return true;
   }
@@ -299,7 +299,7 @@ static bool parseTypeSpec(TokenCursor &Cursor, TypeSpec &Type) {
   if (isIntegerName(Spelling, Bits) || isByteName(Spelling, Bits)) {
     Type.TypeKind = TypeSpec::Kind::Integer;
     Type.Bits = Bits;
-    Type.Spelling = Spelling.str();
+    Type.Spelling = Spelling;
     Cursor.advance();
     return true;
   }
@@ -308,14 +308,14 @@ static bool parseTypeSpec(TokenCursor &Cursor, TypeSpec &Type) {
     Type.TypeKind = TypeSpec::Kind::Float;
     Type.Float = FloatType;
     Type.Bits = llvm::APFloat::semanticsSizeInBits(floatSemantics(FloatType));
-    Type.Spelling = Spelling.str();
+    Type.Spelling = Spelling;
     Cursor.advance();
     return true;
   }
   if (auto Meta = metaKindForName(Spelling)) {
     Type.TypeKind = TypeSpec::Kind::Meta;
     Type.Meta = *Meta;
-    Type.Spelling = Spelling.str();
+    Type.Spelling = Spelling;
     Cursor.advance();
     return true;
   }
@@ -329,7 +329,7 @@ static bool parseTypeSpec(TokenCursor &Cursor, TypeSpec &Type) {
   }
   // Named or target-extension type spelling.
   Type.TypeKind = TypeSpec::Kind::Aggregate;
-  Type.Spelling = Spelling.str();
+  Type.Spelling = Spelling;
   Cursor.advance();
   if (Cursor.at(TokenKind::LParen))
     skipBalanced(Cursor, TokenKind::LParen, TokenKind::RParen);
@@ -387,14 +387,16 @@ parseParameters(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End,
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "macro parameter requires a name");
         // A bare `$name` parameter is code, as documented.
-        std::string Name = Parameter.Name;
-        Parameters.push_back(std::move(Parameter));
-        if (Cursor.consume(TokenKind::Comma))
+        if (Cursor.consume(TokenKind::Comma)) {
+          Parameters.push_back(std::move(Parameter));
           continue;
+        }
         if (!Cursor.atEnd())
           return llvm::createStringError(
               llvm::inconvertibleErrorCode(),
-              "unexpected token after macro parameter '$" + Name + "'");
+              "unexpected token after macro parameter '$" + Parameter.Name +
+                  "'");
+        Parameters.push_back(std::move(Parameter));
         break;
       }
       llvm::StringRef Kind = Cursor.spelling();
@@ -446,14 +448,15 @@ parseParameters(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End,
       if (Parameter.Name.empty())
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "macro parameter requires a name");
-      std::string Name = Parameter.Name;
-      Parameters.push_back(std::move(Parameter));
-      if (Cursor.consume(TokenKind::Comma))
+      if (Cursor.consume(TokenKind::Comma)) {
+        Parameters.push_back(std::move(Parameter));
         continue;
+      }
       if (!Cursor.atEnd())
         return llvm::createStringError(
             llvm::inconvertibleErrorCode(),
-            "unexpected token after macro parameter '$" + Name + "'");
+            "unexpected token after macro parameter '$" + Parameter.Name + "'");
+      Parameters.push_back(std::move(Parameter));
       break;
     }
 
@@ -509,14 +512,15 @@ parseParameters(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End,
     } else {
       Cursor.advance();
     }
-    std::string Name = Parameter.Name;
-    Parameters.push_back(std::move(Parameter));
-    if (Cursor.consume(TokenKind::Comma))
+    if (Cursor.consume(TokenKind::Comma)) {
+      Parameters.push_back(std::move(Parameter));
       continue;
+    }
     if (!Cursor.atEnd())
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "unexpected token after parameter '" +
-                                         Name + "'");
+                                         Parameter.Name + "'");
+    Parameters.push_back(std::move(Parameter));
     break;
   }
   return Parameters;
