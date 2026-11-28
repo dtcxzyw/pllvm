@@ -849,6 +849,13 @@ static bool hasStrayScopeToken(llvm::StringRef Path,
   if (!Buffer)
     return false;
   llvm::StringRef Data = (*Buffer)->getBuffer();
+  // A coloncolon token is spelled by two adjacent ':' bytes that a backslash
+  // newline could make adjacent in a buffer that does not spell "::", and a
+  // trigraph could introduce that backslash. Skip the lexer only when none of
+  // those spellings can occur.
+  if (!Data.contains(':') || (!Data.contains("::") && !Data.contains('\\') &&
+                              !(LangOpts.Trigraphs && Data.contains('?'))))
+    return false;
   clang::Lexer Lexer(clang::SourceLocation(), LangOpts, Data.begin(),
                      Data.begin(), Data.end());
   unsigned SquareDepth = 0;
