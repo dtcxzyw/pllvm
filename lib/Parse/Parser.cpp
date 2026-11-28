@@ -124,6 +124,9 @@ private:
   bool atItemStart(TokenIndex Index) const;
   bool continuesInstruction(TokenIndex Start, TokenIndex Index);
   void skipToNextItem();
+  /// True when the global name at NameIndex lies inside the declaration that
+  /// starts at Start, so clamping it against the declaration end is a no-op.
+  bool nameIsInDeclaration(TokenIndex Start, TokenIndex NameIndex);
 
   TokenIndex findMatching(TokenKind Open, TokenKind Close,
                           TokenIndex Start) const;
@@ -310,6 +313,35 @@ void ParserImpl::skipToNextItem() {
     if (lineOf(Cursor.getIndex()) > Line && atItemStart(Cursor.getIndex()))
       return;
   }
+}
+
+bool ParserImpl::nameIsInDeclaration(TokenIndex Start, TokenIndex NameIndex) {
+  if (!Tokens.getToken(NameIndex).is(TokenKind::GlobalName))
+    return false;
+  // Mirror findEndOfLine's break rules but stop at the name: if the scan
+  // reaches the name without breaking, the declaration end is at or after it.
+  uint32_t StartLine = lineOf(Start);
+  unsigned Depth = 0;
+  for (uint32_t I = Start.getRawEncoding() + 1; I < NameIndex.getRawEncoding();
+       ++I) {
+    TokenIndex Index(I);
+    TokenKind Kind = Tokens.getToken(Index).Kind;
+    if (Kind == TokenKind::RBrace && Depth == 0)
+      return false;
+    if (Depth == 0 && lineOf(Index) > StartLine)
+      return false;
+    if (Kind == TokenKind::LParen || Kind == TokenKind::LBracket ||
+        Kind == TokenKind::LBrace || Kind == TokenKind::Less)
+      ++Depth;
+    else if (Kind == TokenKind::RParen || Kind == TokenKind::RBracket ||
+             Kind == TokenKind::RBrace || Kind == TokenKind::Greater) {
+      if (Depth != 0)
+        --Depth;
+    }
+  }
+  // findEndOfLine also tests the name token itself before including it. A name
+  // inside brackets is not affected by the line break.
+  return Depth != 0 || lineOf(NameIndex) <= StartLine;
 }
 
 TokenIndex ParserImpl::findMatching(TokenKind Open, TokenKind Close,
@@ -1354,12 +1386,22 @@ void ParserImpl::parseDeclaration(bool IsDefinition) {
   TokenIndex Start = Cursor.getIndex();
   Cursor.advance(); // define or declare
 
-  TokenIndex End = findEndOfLine(Start);
+  // The declaration ends at the first line break outside brackets. A function
+  // definition's body keeps the bracket depth nonzero until it closes, so that
+  // scan would walk the whole body. It only decides whether the name belongs to
+  // the declaration; a name reached before the end needs no clamp, so skip the
+  // scan unless the header has no name.
   TokenIndex NameIndex = findFirstOf(TokenKind::GlobalName, Start);
-  if (NameIndex.getRawEncoding() > End.getRawEncoding())
-    NameIndex = Start;
+  TokenIndex End;
+  bool EndKnown = false;
+  if (!IsDefinition || !nameIsInDeclaration(Start, NameIndex)) {
+    End = findEndOfLine(Start);
+    EndKnown = true;
+    if (NameIndex.getRawEncoding() > End.getRawEncoding())
+      NameIndex = Start;
+  }
   TokenIndex BodyOpen;
-  TokenIndex HeaderEnd = End;
+  TokenIndex HeaderEnd;
   if (IsDefinition) {
     TokenIndex Search = NameIndex;
     TokenIndex Params = findFirstOf(TokenKind::LParen, Search);
@@ -1369,9 +1411,11 @@ void ParserImpl::parseDeclaration(bool IsDefinition) {
       Search = TokenIndex(ParamsEnd.getRawEncoding() + 1);
     }
     BodyOpen = findFirstOf(TokenKind::LBrace, Search);
-    if (Tokens.getToken(BodyOpen).Kind == TokenKind::LBrace) {
-      HeaderEnd = TokenIndex(BodyOpen.getRawEncoding() - 1);
-    }
+    HeaderEnd = Tokens.getToken(BodyOpen).Kind == TokenKind::LBrace
+                    ? TokenIndex(BodyOpen.getRawEncoding() - 1)
+                    : (EndKnown ? End : findEndOfLine(Start));
+  } else {
+    HeaderEnd = End;
   }
   uint32_t FirstChild = static_cast<uint32_t>(Tree.size());
   if (NameIndex.isValid() && NameIndex != Start)
