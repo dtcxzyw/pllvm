@@ -1825,46 +1825,48 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
   for (size_t I = 1; I != Headers.size(); ++I)
     HeaderText += ", " + Headers[I];
 
-  llvm::SmallVector<std::string, 8> ArgumentStorage;
-  ArgumentStorage.push_back("-x");
-  ArgumentStorage.push_back("c-header");
-  std::string TargetTriple = Options.TargetTriple;
-  if (TargetTriple.empty())
-    TargetTriple = llvm::sys::getDefaultTargetTriple();
-  ArgumentStorage.push_back("-target");
-  ArgumentStorage.push_back(TargetTriple);
-  for (const std::string &Path : Options.IncludePaths)
-    ArgumentStorage.push_back("-I" + Path);
-  for (const std::string &Path : Options.SystemIncludePaths)
-    ArgumentStorage.push_back("-isystem" + Path);
-  ArgumentStorage.push_back("-isystem/usr/local/include");
-  ArgumentStorage.push_back("-isystem/usr/include/x86_64-linux-gnu");
-  ArgumentStorage.push_back("-isystem/usr/include");
-  for (const std::string &Define : Options.Defines)
-    ArgumentStorage.push_back("-D" + Define);
-  if (!Options.Standard.empty())
-    ArgumentStorage.push_back("-std=" + Options.Standard);
-
   uint64_t CacheKey = 1469598103934665603ull;
-  auto Mix = [&](llvm::StringRef Value) {
-    CacheKey ^= Value.size();
-    CacheKey *= 1099511628211ull;
-    for (char C : Value) {
-      CacheKey ^= static_cast<unsigned char>(C);
+  if (!Options.CacheDir.empty()) {
+    llvm::SmallVector<std::string, 8> ArgumentStorage;
+    ArgumentStorage.push_back("-x");
+    ArgumentStorage.push_back("c-header");
+    std::string TargetTriple = Options.TargetTriple;
+    if (TargetTriple.empty())
+      TargetTriple = llvm::sys::getDefaultTargetTriple();
+    ArgumentStorage.push_back("-target");
+    ArgumentStorage.push_back(TargetTriple);
+    for (const std::string &Path : Options.IncludePaths)
+      ArgumentStorage.push_back("-I" + Path);
+    for (const std::string &Path : Options.SystemIncludePaths)
+      ArgumentStorage.push_back("-isystem" + Path);
+    ArgumentStorage.push_back("-isystem/usr/local/include");
+    ArgumentStorage.push_back("-isystem/usr/include/x86_64-linux-gnu");
+    ArgumentStorage.push_back("-isystem/usr/include");
+    for (const std::string &Define : Options.Defines)
+      ArgumentStorage.push_back("-D" + Define);
+    if (!Options.Standard.empty())
+      ArgumentStorage.push_back("-std=" + Options.Standard);
+
+    auto Mix = [&](llvm::StringRef Value) {
+      CacheKey ^= Value.size();
       CacheKey *= 1099511628211ull;
+      for (char C : Value) {
+        CacheKey ^= static_cast<unsigned char>(C);
+        CacheKey *= 1099511628211ull;
+      }
+    };
+    Mix("pllvm.importC.v3");
+    Mix(pllvm::version());
+    Mix(clang::getClangFullVersion());
+    Mix(std::to_string(Resolved.size()));
+    for (const llvm::SmallString<256> &Path : Resolved) {
+      Mix(Path);
+      if (auto HeaderBuffer = llvm::MemoryBuffer::getFile(Path))
+        Mix((*HeaderBuffer)->getBuffer());
     }
-  };
-  Mix("pllvm.importC.v3");
-  Mix(pllvm::version());
-  Mix(clang::getClangFullVersion());
-  Mix(std::to_string(Resolved.size()));
-  for (const llvm::SmallString<256> &Path : Resolved) {
-    Mix(Path);
-    if (auto HeaderBuffer = llvm::MemoryBuffer::getFile(Path))
-      Mix((*HeaderBuffer)->getBuffer());
+    for (const std::string &Argument : ArgumentStorage)
+      Mix(Argument);
   }
-  for (const std::string &Argument : ArgumentStorage)
-    Mix(Argument);
 
   llvm::SmallString<256> CachePath;
   llvm::SmallString<256> UmbrellaPath;
