@@ -291,13 +291,19 @@ uint32_t Expander::findMatching(uint32_t Open, TokenKind OpenKind,
 std::shared_ptr<TokenizedBuffer> Expander::copyRange(uint32_t Begin,
                                                      uint32_t End) {
   llvm::SmallVector<Token, 0> CopiedTokens;
+  CopiedTokens.reserve(End - Begin + 2);
   llvm::DenseMap<uint32_t, std::string> Spellings;
   llvm::DenseMap<uint32_t, uint32_t> Lines;
   for (uint32_t I = Begin; I <= End; ++I) {
     uint32_t Index = static_cast<uint32_t>(CopiedTokens.size());
     CopiedTokens.push_back(Tokens.getToken(TokenIndex(I)));
-    Spellings[Index] = spelling(I);
-    Lines[Index] = Tokens.getLine(TokenIndex(I));
+    // A copied token keeps its source offset, so the copied buffer resolves the
+    // spelling and line from the source unless an earlier expansion replaced
+    // them. Record only those overrides.
+    if (Tokens.hasSyntheticSpelling(TokenIndex(I)))
+      Spellings.try_emplace(Index, spelling(I));
+    if (Tokens.hasSyntheticLine(TokenIndex(I)))
+      Lines.try_emplace(Index, Tokens.getLine(TokenIndex(I)));
   }
   CopiedTokens.push_back(Token{TokenKind::Eof, 0, 0});
   return std::make_shared<TokenizedBuffer>(

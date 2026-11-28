@@ -108,6 +108,9 @@ public:
     return SyntheticSpellings.contains(Index.getRawEncoding());
   }
   bool hasAnySyntheticLines() const { return !SyntheticLines.empty(); }
+  bool hasSyntheticLine(TokenIndex Index) const {
+    return SyntheticLines.contains(Index.getRawEncoding());
+  }
   uint32_t getLine(TokenIndex Index) const {
     auto It = SyntheticLines.find(Index.getRawEncoding());
     if (It != SyntheticLines.end())
