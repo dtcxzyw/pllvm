@@ -43,11 +43,11 @@ static std::string takePendingMetaJitError() {
   return Message;
 }
 
-static std::string stripSigil(llvm::StringRef Spelling) {
+static llvm::StringRef stripSigil(llvm::StringRef Spelling) {
   if (!Spelling.empty() && (Spelling.front() == '@' ||
                             Spelling.front() == '%' || Spelling.front() == '$'))
     Spelling = Spelling.drop_front();
-  return Spelling.str();
+  return Spelling;
 }
 
 /// Parses an LLVM integer literal spelling at the declared bit width. The
@@ -385,15 +385,14 @@ static bool readConstantIndex(TokenCursor &Cursor, uint64_t &Value) {
   return true;
 }
 
-static std::string tokenText(const TokenizedBuffer &Tokens, TokenIndex Begin,
-                             TokenIndex End) {
-  std::string Text;
+static void tokenText(const TokenizedBuffer &Tokens, TokenIndex Begin,
+                      TokenIndex End, llvm::SmallVectorImpl<char> &Text) {
   for (uint32_t I = Begin.getRawEncoding(); I <= End.getRawEncoding(); ++I) {
     if (!Text.empty())
-      Text += ' ';
-    Text += Tokens.getSpelling(TokenIndex(I));
+      Text.push_back(' ');
+    llvm::StringRef Spelling = Tokens.getSpelling(TokenIndex(I));
+    Text.append(Spelling.begin(), Spelling.end());
   }
-  return Text;
 }
 
 /// Serializes everything that determines the module a definition lowers to.
@@ -497,7 +496,7 @@ private:
   struct DeferredPhiIncoming {
     builder::Handle Phi;
     unsigned Index;
-    std::string Name;
+    llvm::StringRef Name;
   };
   llvm::SmallVector<DeferredPhiIncoming, 0> DeferredPhiIncomings;
   /// Values that are real LLVM pointers (currently alloca results) rather than
@@ -692,16 +691,16 @@ bool Compiler::parseVectorType(TokenCursor &Cursor, uint64_t &Count,
     return false;
   if (!Probe.at(TokenKind::Identifier))
     return false;
-  std::string Element = Probe.spelling().str();
+  llvm::StringRef Element = Probe.spelling();
   Probe.advance();
   unsigned Width = 64;
   bool Floats = Element == "float" || Element == "double" ||
                 Element == "half" || Element == "bfloat" ||
                 Element == "x86_fp80" || Element == "fp128" ||
                 Element == "ppc_fp128";
-  if (llvm::StringRef(Element).starts_with("i")) {
+  if (Element.starts_with("i")) {
     uint64_t Parsed = 0;
-    if (!llvm::StringRef(Element).drop_front().getAsInteger(10, Parsed))
+    if (!Element.drop_front().getAsInteger(10, Parsed))
       Width = static_cast<unsigned>(Parsed);
   }
   if (!Probe.consume(TokenKind::Greater))
@@ -771,7 +770,7 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
   if (Negative)
     Cursor.advance();
   if (Cursor.at(TokenKind::LocalName) || Cursor.at(TokenKind::MetaName)) {
-    std::string Name = stripSigil(Cursor.spelling());
+    llvm::StringRef Name = stripSigil(Cursor.spelling());
     Cursor.advance();
     auto Found = Values.find(Name);
     if (Found == Values.end())
@@ -846,15 +845,16 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
     TokenIndex End = Cursor.previousIndex();
     if (Begin.getRawEncoding() > End.getRawEncoding())
       return std::nullopt;
-    std::string Text = tokenText(Cursor.getTokens(), Begin, End);
+    llvm::SmallString<64> Text;
+    tokenText(Cursor.getTokens(), Begin, End, Text);
     return emitType(Text, Begin);
   }
   if (Cursor.atKeyword("symbol")) {
     Cursor.advance();
     if (Cursor.at(TokenKind::GlobalName) || Cursor.at(TokenKind::LocalName)) {
-      std::string Text = stripSigil(Cursor.spelling());
+      llvm::StringRef Text = stripSigil(Cursor.spelling());
       Cursor.advance();
-      return boxConstant(Value::text(ValueKind::Symbol, std::move(Text)));
+      return boxConstant(Value::text(ValueKind::Symbol, Text.str()));
     }
     if (Cursor.at(TokenKind::String) || Cursor.at(TokenKind::CString)) {
       llvm::StringRef Text = Cursor.spelling();
@@ -866,7 +866,7 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
     return std::nullopt;
   }
   if (Cursor.at(TokenKind::GlobalName)) {
-    std::string Name = stripSigil(Cursor.spelling());
+    llvm::StringRef Name = stripSigil(Cursor.spelling());
     TokenIndex Location = Cursor.getIndex();
     Cursor.advance();
     if (Cursor.at(TokenKind::LParen)) {
@@ -884,7 +884,7 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
         return std::nullopt;
       return emitRuntimeCall(Name, Arguments, Location);
     }
-    return boxConstant(Value::text(ValueKind::Symbol, Name));
+    return boxConstant(Value::text(ValueKind::Symbol, Name.str()));
   }
   if (Cursor.at(TokenKind::Less)) {
     uint64_t Count = 0;
@@ -966,7 +966,8 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
         Cursor.advance();
       }
       TokenIndex End = Cursor.previousIndex();
-      std::string Text = tokenText(Cursor.getTokens(), Begin, End);
+      llvm::SmallString<64> Text;
+      tokenText(Cursor.getTokens(), Begin, End, Text);
       auto Result = RuntimeRef.evaluatePredicate(Text, Begin);
       if (!Result)
         return std::nullopt;
@@ -983,8 +984,8 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
                     Next == TokenKind::RBracket || Next == TokenKind::RBrace ||
                     Cursor.atEnd();
     if (BareType) {
-      std::string Text =
-          tokenText(Cursor.getTokens(), TypeBegin, Cursor.previousIndex());
+      llvm::SmallString<64> Text;
+      tokenText(Cursor.getTokens(), TypeBegin, Cursor.previousIndex(), Text);
       return emitType(Text, TypeBegin);
     }
     return operand(Cursor, LiteralBits, LiteralFloat);
@@ -1033,10 +1034,10 @@ builder::Handle Compiler::evaluateQuote(TokenCursor &Cursor,
       return builder::InvalidHandle;
     }
     if (Tokens.getToken(Token).Kind == TokenKind::MetaName) {
-      std::string Name = stripSigil(Tokens.getSpelling(Token));
+      llvm::StringRef Name = stripSigil(Tokens.getSpelling(Token));
       auto Found = Values.find(Name);
       if (Found == Values.end()) {
-        CompileError = "unknown macro parameter '$" + Name + "'";
+        CompileError = ("unknown macro parameter '$" + Name + "'").str();
         return builder::InvalidHandle;
       }
       builder::Handle Line =
@@ -1047,7 +1048,7 @@ builder::Handle Compiler::evaluateQuote(TokenCursor &Cursor,
       (void)Splice;
       continue;
     }
-    std::string Spelling = Tokens.getSpelling(Token).str();
+    llvm::StringRef Spelling = Tokens.getSpelling(Token);
     builder::Handle Text = makeString(Spelling);
     builder::Handle Kind = Builder.constantInteger(
         I64, static_cast<uint64_t>(Tokens.getToken(Token).Kind));
@@ -1130,7 +1131,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
       }
       if (Scan.at(TokenKind::Identifier) &&
           Scan.peek(1).Kind == TokenKind::Colon) {
-        std::string Label = Scan.spelling().str();
+        llvm::StringRef Label = Scan.spelling();
         Scan.advance(2);
         if (!Blocks.count(Label)) {
           builder::Handle Block = Builder.block(Function, Label);
@@ -1156,7 +1157,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
   while (!Body.atEnd()) {
     if (Body.at(TokenKind::Identifier) &&
         Body.peek(1).Kind == TokenKind::Colon) {
-      std::string Label = Body.spelling().str();
+      llvm::StringRef Label = Body.spelling();
       auto Found = Blocks.find(Label);
       if (Found == Blocks.end())
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
@@ -1269,7 +1270,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         if (!Body.at(TokenKind::LocalName))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "expected branch target");
-        std::string Target = stripSigil(Body.spelling());
+        llvm::StringRef Target = stripSigil(Body.spelling());
         Body.advance();
         auto Found = Blocks.find(Target);
         if (Found == Blocks.end() ||
@@ -1286,13 +1287,13 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
             !Body.consumeKeyword("label") || !Body.at(TokenKind::LocalName))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed conditional branch");
-        std::string YesName = stripSigil(Body.spelling());
+        llvm::StringRef YesName = stripSigil(Body.spelling());
         Body.advance();
         if (!Body.consume(TokenKind::Comma) || !Body.consumeKeyword("label") ||
             !Body.at(TokenKind::LocalName))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed conditional branch");
-        std::string NoName = stripSigil(Body.spelling());
+        llvm::StringRef NoName = stripSigil(Body.spelling());
         Body.advance();
         auto Yes = Blocks.find(YesName);
         auto No = Blocks.find(NoName);
@@ -1316,7 +1317,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         Body.advance();
         continue;
       }
-      std::string Result = stripSigil(Body.spelling());
+      llvm::StringRef Result = stripSigil(Body.spelling());
       uint32_t Line = Body.getTokens().getLine(Body.getIndex());
       Body.advance(2);
       if (Body.atKeyword("quote")) {
@@ -1334,7 +1335,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
           Body.advance();
         continue;
       }
-      std::string Opcode = Body.spelling().str();
+      llvm::StringRef Opcode = Body.spelling();
       Body.advance();
       builder::Handle Value = builder::InvalidHandle;
       if (Opcode == "alloca") {
@@ -1353,7 +1354,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
                                          "malformed load");
         Value = Builder.load(Current, I64, *Pointer);
       } else if (Opcode == "icmp") {
-        std::string Predicate = Body.spelling().str();
+        llvm::StringRef Predicate = Body.spelling();
         Body.advance();
         unsigned OperandBits = 0;
         unsigned OperandFloat = static_cast<unsigned>(FloatKind::Double);
@@ -1392,7 +1393,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
                                          "unknown icmp predicate");
         Value = emitICmp(Pred, *Lhs, *Rhs);
       } else if (Opcode == "fcmp") {
-        std::string Predicate = Body.spelling().str();
+        llvm::StringRef Predicate = Body.spelling();
         Body.advance();
         unsigned OperandBits = 0;
         unsigned OperandFloat = static_cast<unsigned>(FloatKind::Double);
@@ -1566,7 +1567,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         if (!Body.at(TokenKind::GlobalName))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "expected meta callee");
-        std::string Callee = stripSigil(Body.spelling());
+        llvm::StringRef Callee = stripSigil(Body.spelling());
         TokenIndex Location = Body.getIndex();
         Body.advance();
         if (!Body.consume(TokenKind::LParen))
@@ -1592,10 +1593,10 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         readScalarType(Body, PhiBits, PhiFloat);
         llvm::SmallVector<builder::Handle, 4> Incoming;
         llvm::SmallVector<builder::Handle, 4> IncomingBlocks;
-        llvm::SmallVector<std::pair<unsigned, std::string>, 4> Deferred;
+        llvm::SmallVector<std::pair<unsigned, llvm::StringRef>, 4> Deferred;
         while (Body.consume(TokenKind::LBracket)) {
           builder::Handle IncomingValue = builder::InvalidHandle;
-          std::string DeferredName;
+          llvm::StringRef DeferredName;
           if ((Body.at(TokenKind::LocalName) || Body.at(TokenKind::MetaName)) &&
               !Values.count(stripSigil(Body.spelling()))) {
             DeferredName = stripSigil(Body.spelling());
@@ -1611,7 +1612,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
           if (!Body.consume(TokenKind::Comma) || !Body.at(TokenKind::LocalName))
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            "malformed phi");
-          std::string Label = stripSigil(Body.spelling());
+          llvm::StringRef Label = stripSigil(Body.spelling());
           Body.advance();
           if (!Body.consume(TokenKind::RBracket))
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
@@ -1633,8 +1634,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "cannot create phi");
         for (auto &Entry : Deferred)
-          DeferredPhiIncomings.push_back(
-              {Phi, Entry.first, std::move(Entry.second)});
+          DeferredPhiIncomings.push_back({Phi, Entry.first, Entry.second});
         Value = Phi;
       } else if (Opcode == "getelementptr") {
         while (Body.at(TokenKind::Identifier) &&
@@ -1732,11 +1732,11 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
                  Opcode == "fpext" || Opcode == "ptrtoint" ||
                  Opcode == "ptrtoaddr" || Opcode == "inttoptr" ||
                  Opcode == "addrspacecast") {
-        std::string SourceType;
+        llvm::StringRef SourceType;
         unsigned SourceFloat = static_cast<unsigned>(FloatKind::Double);
         unsigned SourceBits = 0;
         if (Body.at(TokenKind::Identifier)) {
-          SourceType = Body.spelling().str();
+          SourceType = Body.spelling();
           floatKindForName(SourceType, SourceFloat);
           (void)integerTypeBits(SourceType, SourceBits);
           skipType(Body);
@@ -1747,7 +1747,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
                                          "malformed cast");
         unsigned TargetFloat = static_cast<unsigned>(FloatKind::Double);
         unsigned Bits = 64;
-        std::string Target = Body.spelling().str();
+        llvm::StringRef Target = Body.spelling();
         Body.advance();
         bool TargetIsFloat = floatKindForName(Target, TargetFloat);
         if (!TargetIsFloat)
@@ -1821,9 +1821,9 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         else if (Opcode == "frem")
           InstructionOpcode = llvm::Instruction::FRem;
         else
-          return llvm::createStringError(
-              llvm::inconvertibleErrorCode(),
-              ("unsupported meta opcode '" + Opcode + "'").c_str());
+          return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                         "unsupported meta opcode '" + Opcode +
+                                             "'");
         unsigned OperandBits = 0;
         unsigned OperandFloat = static_cast<unsigned>(FloatKind::Double);
         readScalarType(Body, OperandBits, OperandFloat);
@@ -1853,7 +1853,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
       if (!Body.at(TokenKind::GlobalName))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "expected meta callee");
-      std::string Callee = stripSigil(Body.spelling());
+      llvm::StringRef Callee = stripSigil(Body.spelling());
       TokenIndex Location = Body.getIndex();
       Body.advance();
       if (!Body.consume(TokenKind::LParen))
