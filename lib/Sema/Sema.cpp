@@ -1156,12 +1156,14 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::SmallVector<std::unique_ptr<ParsedFile>, 0> ImportedFiles;
   const ParseTree *TypeIndexTree = nullptr;
   size_t TypeIndexSize = 0;
-  /// Type node with the widest token range that starts at each token.  Nodes
-  /// are appended in postorder, so a wider node sharing a start token is
-  /// always indexed after the narrower ones.  Narrower nodes that start at
-  /// the same token are descendants of this node and are found in its
-  /// subtree when a cursor ends inside it.
-  llvm::DenseMap<uint32_t, NodeId> WidestTypeNodeAt;
+  /// Type node with the widest token range that starts at each token, indexed
+  /// by the token so that a lookup does not hash a dense small integer.  A
+  /// slot holds the raw node encoding plus one and is zero when the token
+  /// starts no type.  Nodes are appended in postorder, so a wider node
+  /// sharing a start token is always indexed after the narrower ones.
+  /// Narrower nodes that start at the same token are descendants of this node
+  /// and are found in its subtree when a cursor ends inside it.
+  llvm::SmallVector<uint32_t, 0> WidestTypeNodeAt;
 
   struct ProcValue {
     enum class Kind {
@@ -13726,18 +13728,24 @@ void Sema::Impl::refreshTypeIndex() {
   if (TypeIndexTree != &Tree) {
     TypeIndexTree = &Tree;
     TypeIndexSize = 0;
-    WidestTypeNodeAt.clear();
+    WidestTypeNodeAt.assign(this->syntax().Tokens.size() + 1, 0);
   }
   for (size_t I = TypeIndexSize; I != Tree.size(); ++I) {
     NodeId Node(static_cast<uint32_t>(I));
     if (Tree.getNodeKind(Node) != NodeKind::Type)
       continue;
     uint32_t Start = Tree.getTokenIndex(Node).getRawEncoding();
-    auto Inserted = WidestTypeNodeAt.try_emplace(Start, Node);
-    if (!Inserted.second &&
-        Tree.getEndTokenIndex(Node).getRawEncoding() >
-            Tree.getEndTokenIndex(Inserted.first->second).getRawEncoding())
-      Inserted.first->second = Node;
+    if (Start >= WidestTypeNodeAt.size())
+      continue;
+    uint32_t &Slot = WidestTypeNodeAt[Start];
+    if (Slot == 0) {
+      Slot = Node.getRawEncoding() + 1;
+      continue;
+    }
+    NodeId Widest(Slot - 1);
+    if (Tree.getEndTokenIndex(Node).getRawEncoding() >
+        Tree.getEndTokenIndex(Widest).getRawEncoding())
+      Slot = Node.getRawEncoding() + 1;
   }
   TypeIndexSize = Tree.size();
 }
@@ -13754,9 +13762,11 @@ semir::TypeId Sema::Impl::parseType(TokenCursor &Cursor, unsigned Depth) {
   refreshTypeIndex();
   TokenIndex Begin = Cursor.getIndex();
   TokenIndex End = Cursor.getEnd();
-  auto Found = WidestTypeNodeAt.find(Begin.getRawEncoding());
-  if (Found != WidestTypeNodeAt.end()) {
-    NodeId Best = Found->second;
+  uint32_t Found = Begin.getRawEncoding() < WidestTypeNodeAt.size()
+                       ? WidestTypeNodeAt[Begin.getRawEncoding()]
+                       : 0;
+  if (Found != 0) {
+    NodeId Best = NodeId(Found - 1);
     uint32_t BestEnd =
         this->syntax().Tree.getEndTokenIndex(Best).getRawEncoding();
     if (BestEnd > End.getRawEncoding()) {
@@ -13766,9 +13776,8 @@ semir::TypeId Sema::Impl::parseType(TokenCursor &Cursor, unsigned Depth) {
       // same token but are not descendants end at the widest node's end and
       // cannot fit inside the cursor.
       const ParseTree &Tree = this->syntax().Tree;
-      uint32_t WidestIndex = Found->second.getRawEncoding();
-      uint32_t First =
-          WidestIndex - Tree.getNode(Found->second).SubtreeSize + 1;
+      uint32_t WidestIndex = Best.getRawEncoding();
+      uint32_t First = WidestIndex - Tree.getNode(Best).SubtreeSize + 1;
       Best = NodeId();
       BestEnd = 0;
       for (uint32_t I = First; I != WidestIndex; ++I) {
