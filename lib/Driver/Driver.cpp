@@ -332,6 +332,8 @@ struct ImportSpec {
   SourceRange Range;
   std::string Path;
   std::string Alias;
+  /// Filled by the probe phase so a reused parse need not resolve again.
+  std::string ResolvedPath;
   llvm::SmallVector<std::pair<std::string, std::string>, 0> Selected;
   llvm::SmallVector<SourceRange, 0> SelectedRanges;
   bool Glob = false;
@@ -1290,7 +1292,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     ParsedFile Probe = Parser::parseTokens(
         SourceManagerRef, std::move(ProbeTokens), ProbeDiagnostics);
     ProbeImports = collectImports(Probe, false, &ProbePlacementWarnings);
-    for (const ImportSpec &Spec : ProbeImports) {
+    for (ImportSpec &Spec : ProbeImports) {
       if (libc::isLibcPackage(Spec.Path))
         continue;
       std::string FullPath = Spec.Path;
@@ -1302,13 +1304,13 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
       } else if (!CurrentPackage.empty() && !isMappedPackage(Spec.Path)) {
         FullPath = CurrentPackage + "." + Spec.Path;
       }
-      std::string Resolved = resolveImport(Canonical, FullPath, LocalPath);
-      if (Resolved.empty() && FullPath != Spec.Path)
-        Resolved = resolveImport(Canonical, Spec.Path, Spec.Path);
-      if (Resolved.empty())
+      Spec.ResolvedPath = resolveImport(Canonical, FullPath, LocalPath);
+      if (Spec.ResolvedPath.empty() && FullPath != Spec.Path)
+        Spec.ResolvedPath = resolveImport(Canonical, Spec.Path, Spec.Path);
+      if (Spec.ResolvedPath.empty())
         continue;
       ModuleUnit *Dependency =
-          compile(Resolved, FullPath, CacheDependencies, !LinkMode);
+          compile(Spec.ResolvedPath, FullPath, CacheDependencies, !LinkMode);
       if (!Dependency || !Dependency->Interface)
         continue;
       for (const semir::MetaItem &Item : Dependency->Interface->MetaItems) {
@@ -1464,8 +1466,10 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     } else if (!CurrentPackage.empty() && !isMappedPackage(Spec.Path)) {
       FullPath = CurrentPackage + "." + Spec.Path;
     }
-    std::string Resolved = resolveImport(Canonical, FullPath, LocalPath);
-    if (Resolved.empty() && FullPath != Spec.Path)
+    std::string Resolved = ReusedParse
+                               ? Spec.ResolvedPath
+                               : resolveImport(Canonical, FullPath, LocalPath);
+    if (!ReusedParse && Resolved.empty() && FullPath != Spec.Path)
       Resolved = resolveImport(Canonical, Spec.Path, Spec.Path);
     if (Resolved.empty()) {
       Diagnostics.report(DiagnosticID::err_import_not_found, Spec.Location,
