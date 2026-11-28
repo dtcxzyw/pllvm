@@ -804,7 +804,7 @@ struct Interpreter::Impl {
           if (Aggregate->Kind != Value::Kind::Aggregate ||
               Index >= Aggregate->Elements.size())
             return errorAt("extractvalue index out of range", Location);
-          Values[ResultName] = Aggregate->Elements[Index];
+          Values[ResultName] = std::move(Aggregate->Elements[Index]);
           continue;
         }
         if (Opcode == "insertvalue") {
@@ -830,7 +830,7 @@ struct Interpreter::Impl {
           Cursor.advance();
           if (Aggregate->Kind != Value::Kind::Aggregate)
             return errorAt("insertvalue requires an aggregate", Location);
-          std::vector<Value> Elements = Aggregate->Elements;
+          std::vector<Value> Elements = std::move(Aggregate->Elements);
           while (Elements.size() <= Index)
             Elements.push_back(zeroValue(TypeInfo()));
           Elements[Index] = std::move(*Element);
@@ -860,7 +860,7 @@ struct Interpreter::Impl {
           uint64_t Position = Index->Integer.getZExtValue();
           if (Position >= Vector->Elements.size())
             return errorAt("extractelement index out of range", Location);
-          Values[ResultName] = Vector->Elements[Position];
+          Values[ResultName] = std::move(Vector->Elements[Position]);
           continue;
         }
         if (Opcode == "insertelement") {
@@ -892,7 +892,7 @@ struct Interpreter::Impl {
             return errorAt("insertelement requires a vector and an integer",
                            Location);
           uint64_t Position = Index->Integer.getZExtValue();
-          std::vector<Value> Elements = Vector->Elements;
+          std::vector<Value> Elements = std::move(Vector->Elements);
           while (Elements.size() <= Position)
             Elements.push_back(zeroValue(TypeInfo()));
           Elements[Position] = std::move(*Element);
@@ -928,12 +928,8 @@ struct Interpreter::Impl {
               Mask->Kind != Value::Kind::Aggregate)
             return errorAt("shufflevector requires vectors and a mask",
                            Location);
-          std::vector<Value> Combined;
-          Combined.reserve(First->Elements.size() + Second->Elements.size());
-          Combined.insert(Combined.end(), First->Elements.begin(),
-                          First->Elements.end());
-          Combined.insert(Combined.end(), Second->Elements.begin(),
-                          Second->Elements.end());
+          size_t FirstCount = First->Elements.size();
+          size_t CombinedCount = FirstCount + Second->Elements.size();
           std::vector<Value> Result;
           Result.reserve(Mask->Elements.size());
           for (const Value &Entry : Mask->Elements) {
@@ -942,11 +938,13 @@ struct Interpreter::Impl {
             uint64_t Index = Entry.Integer.getZExtValue();
             if ((Entry.Integer.getBitWidth() > 0 &&
                  Entry.Integer.isAllOnes()) ||
-                Index >= Combined.size()) {
+                Index >= CombinedCount) {
               Result.push_back(zeroValue(TypeInfo()));
               continue;
             }
-            Result.push_back(Combined[Index]);
+            Result.push_back(Index < FirstCount
+                                 ? First->Elements[Index]
+                                 : Second->Elements[Index - FirstCount]);
           }
           Values[ResultName] = Value::aggregate(std::move(Result));
           continue;
