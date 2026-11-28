@@ -127,6 +127,19 @@ static std::string decodeCStringLiteral(llvm::StringRef Text) {
   return Result;
 }
 
+/// Sets Out to the name importC registers for a declaration: the namespace, a
+/// '.', and the declaration name. Type declarations keep the separator even
+/// for an empty namespace; value declarations drop it.
+static void setQualifiedName(llvm::SmallVectorImpl<char> &Out,
+                             llvm::StringRef NameSpace, llvm::StringRef Name,
+                             bool AlwaysSeparate) {
+  Out.clear();
+  Out.append(NameSpace.begin(), NameSpace.end());
+  if (AlwaysSeparate || !NameSpace.empty())
+    Out.push_back('.');
+  Out.append(Name.begin(), Name.end());
+}
+
 /// Directories searched for a header named by importC, in lookup order.
 static void
 collectHeaderDirectories(const CImportOptions &Options,
@@ -560,32 +573,40 @@ semir::TypeId CImporter::Impl::convertLLVMType(llvm::Type *Type) {
 
 semir::TypeId CImporter::Impl::getRecordType(clang::RecordDecl *Decl) {
   llvm::StringMap<semir::TypeId> &ByNamespace = RecordTypes[Decl];
-  auto Existing = ByNamespace.find(CRecordNamespace);
-  if (Existing != ByNamespace.end())
+  auto [Existing, Inserted] = ByNamespace.try_emplace(CRecordNamespace);
+  if (!Inserted)
     return Existing->second;
-  std::string Name = Decl->getNameAsString();
+  llvm::StringRef Name = Decl->getName();
+  llvm::SmallString<64> Qualified;
   semir::NameId QualifiedName;
-  if (!Name.empty())
-    QualifiedName = Module.Names.add(CRecordNamespace + "." + Name);
+  if (!Name.empty()) {
+    setQualifiedName(Qualified, CRecordNamespace, Name,
+                     /*AlwaysSeparate=*/true);
+    QualifiedName = Module.Names.add(Qualified);
+  }
   semir::TypeId Type = Module.Types.addNamedStruct(QualifiedName);
-  ByNamespace[CRecordNamespace] = Type;
+  Existing->second = Type;
   if (!Name.empty())
-    Hooks.addNamedType(CRecordNamespace + "." + Name, Type);
+    Hooks.addNamedType(Qualified, Type);
   return Type;
 }
 
 semir::TypeId CImporter::Impl::getEnumType(clang::EnumDecl *Decl) {
   llvm::StringMap<semir::TypeId> &ByNamespace = EnumTypes[Decl];
-  auto Existing = ByNamespace.find(CRecordNamespace);
-  if (Existing != ByNamespace.end())
+  auto [Existing, Inserted] = ByNamespace.try_emplace(CRecordNamespace);
+  if (!Inserted)
     return Existing->second;
   clang::QualType Underlying = Decl->getIntegerType();
   semir::TypeId Type = Underlying.isNull() ? Module.Types.addInteger(32)
                                            : convertCType(Underlying);
-  ByNamespace[CRecordNamespace] = Type;
-  std::string Name = Decl->getNameAsString();
-  if (!Name.empty())
-    Hooks.addNamedType(CRecordNamespace + "." + Name, Type);
+  Existing->second = Type;
+  llvm::StringRef Name = Decl->getName();
+  if (!Name.empty()) {
+    llvm::SmallString<64> Qualified;
+    setQualifiedName(Qualified, CRecordNamespace, Name,
+                     /*AlwaysSeparate=*/true);
+    Hooks.addNamedType(Qualified, Type);
+  }
   return Type;
 }
 
@@ -1428,7 +1449,7 @@ void CImporter::Impl::importCRecord(clang::RecordDecl *Decl,
                                     llvm::StringRef NameSpace) {
   if (Decl->getName().empty())
     return;
-  CRecordNamespace = NameSpace.str();
+  CRecordNamespace.assign(NameSpace.begin(), NameSpace.end());
   semir::TypeId Type = getRecordType(Decl);
   if (Decl->isCompleteDefinition())
     fillRecordType(Decl, Type);
@@ -1438,30 +1459,34 @@ void CImporter::Impl::importCRecord(clang::RecordDecl *Decl,
 
 void CImporter::Impl::importCEnum(clang::EnumDecl *Decl,
                                   llvm::StringRef NameSpace) {
-  CRecordNamespace = NameSpace.str();
+  CRecordNamespace.assign(NameSpace.begin(), NameSpace.end());
   semir::TypeId Type = getEnumType(Decl);
   unsigned Bits = Module.Types.get(Type).Kind == semir::TypeKind::Integer
                       ? Module.Types.get(Type).Data0
                       : 32;
+  llvm::SmallString<64> Qualified;
   for (clang::EnumConstantDecl *Constant : Decl->enumerators()) {
-    std::string Name = Constant->getNameAsString();
+    llvm::StringRef Name = Constant->getName();
     if (Name.empty())
       continue;
     llvm::APInt Value = Constant->getInitVal();
     semir::ConstantId Id =
         Module.Constants.addInteger(Type, Value.sextOrTrunc(Bits));
-    Hooks.addConstant(NameSpace.str() + "." + Name, Type, Id);
+    setQualifiedName(Qualified, NameSpace, Name, /*AlwaysSeparate=*/true);
+    Hooks.addConstant(Qualified, Type, Id);
   }
 }
 
 void CImporter::Impl::importCTypedef(clang::TypedefNameDecl *Decl,
                                      llvm::StringRef NameSpace) {
-  std::string Name = Decl->getNameAsString();
+  llvm::StringRef Name = Decl->getName();
   if (Name.empty())
     return;
-  CRecordNamespace = NameSpace.str();
+  CRecordNamespace.assign(NameSpace.begin(), NameSpace.end());
   semir::TypeId Type = convertCType(Decl->getUnderlyingType());
-  Hooks.addNamedType(NameSpace.str() + "." + Name, Type);
+  llvm::SmallString<64> Qualified;
+  setQualifiedName(Qualified, NameSpace, Name, /*AlwaysSeparate=*/true);
+  Hooks.addNamedType(Qualified, Type);
 }
 
 void CImporter::Impl::importCVar(clang::VarDecl *Decl,
@@ -1471,14 +1496,14 @@ void CImporter::Impl::importCVar(clang::VarDecl *Decl,
   if (Decl->getFormalLinkage() == clang::Linkage::Internal ||
       Decl->getFormalLinkage() == clang::Linkage::None)
     return;
-  std::string Name = Decl->getNameAsString();
+  llvm::StringRef Name = Decl->getName();
   if (Name.empty())
     return;
-  std::string Qualified =
-      NameSpace.empty() ? Name : (NameSpace + "." + Name).str();
+  llvm::SmallString<64> Qualified;
+  setQualifiedName(Qualified, NameSpace, Name, /*AlwaysSeparate=*/false);
   if (Hooks.hasGlobal(Qualified))
     return;
-  CRecordNamespace = NameSpace.str();
+  CRecordNamespace.assign(NameSpace.begin(), NameSpace.end());
   semir::Global Global;
   Global.Name = Module.Names.add(Name);
   Global.Type = convertCType(Decl->getType());
@@ -1492,8 +1517,8 @@ void CImporter::Impl::importCVar(clang::VarDecl *Decl,
 
 void CImporter::Impl::importCMacro(clang::MacroInfo *Info, llvm::StringRef Name,
                                    llvm::StringRef NameSpace) {
-  std::string Qualified =
-      NameSpace.empty() ? Name.str() : (NameSpace + "." + Name).str();
+  llvm::SmallString<64> Qualified;
+  setQualifiedName(Qualified, NameSpace, Name, /*AlwaysSeparate=*/false);
   if (Info->isFunctionLike()) {
     SkippedMacros.insert(Qualified);
     return;
@@ -1501,6 +1526,7 @@ void CImporter::Impl::importCMacro(clang::MacroInfo *Info, llvm::StringRef Name,
   if (Hooks.hasConstant(Qualified))
     return;
   llvm::SmallVector<std::string, 8> Spellings;
+  Spellings.reserve(Info->getNumTokens());
   clang::SourceManager &SourceManager = Parsed->Unit->getSourceManager();
   const clang::LangOptions &LangOpts = Parsed->Unit->getLangOpts();
   for (const clang::Token &Token : Info->tokens())
@@ -1510,7 +1536,7 @@ void CImporter::Impl::importCMacro(clang::MacroInfo *Info, llvm::StringRef Name,
     SkippedMacros.insert(Qualified);
     if (!Name.starts_with("__"))
       Diagnostics.report(DiagnosticID::warn_c_macro_skipped, SourceLocation(),
-                         {Qualified});
+                         {Qualified.str().str()});
     return;
   }
 
@@ -1530,7 +1556,7 @@ void CImporter::Impl::importCMacro(clang::MacroInfo *Info, llvm::StringRef Name,
     SkippedMacros.insert(Qualified);
     if (!Name.starts_with("__"))
       Diagnostics.report(DiagnosticID::warn_c_macro_skipped, SourceLocation(),
-                         {Qualified});
+                         {Qualified.str().str()});
     return;
   }
   CMacroIntegers[Name] = *Value;
@@ -1547,11 +1573,12 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
   if (Decl->getFormalLinkage() == clang::Linkage::Internal ||
       Decl->getFormalLinkage() == clang::Linkage::None)
     return;
-  std::string FunctionName = Decl->getNameAsString();
+  llvm::StringRef FunctionName = Decl->getName();
   if (FunctionName.empty())
     return;
-  std::string QualifiedName =
-      NameSpace.empty() ? FunctionName : (NameSpace + "." + FunctionName).str();
+  llvm::SmallString<64> QualifiedName;
+  setQualifiedName(QualifiedName, NameSpace, FunctionName,
+                   /*AlwaysSeparate=*/false);
   if (Hooks.hasFunction(QualifiedName))
     return;
 
@@ -1566,11 +1593,11 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
     Incomplete |= IsIncompleteByValue(Param->getType());
   if (Incomplete) {
     Diagnostics.report(DiagnosticID::warn_c_function_skipped, SourceLocation(),
-                       {FunctionName, "a by-value type is incomplete"});
+                       {FunctionName.str(), "a by-value type is incomplete"});
     return;
   }
 
-  CRecordNamespace = NameSpace.str();
+  CRecordNamespace.assign(NameSpace.begin(), NameSpace.end());
   semir::TypeId LogicalReturn = convertCType(Decl->getReturnType());
   llvm::SmallVector<semir::TypeId, 0> LogicalParams;
   for (clang::ParmVarDecl *Param : Decl->parameters())
@@ -1596,7 +1623,7 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
     if (!Representable) {
       Diagnostics.report(
           DiagnosticID::warn_c_function_skipped, SourceLocation(),
-          {FunctionName, "its ABI has no representable lowering"});
+          {FunctionName.str(), "its ABI has no representable lowering"});
       return;
     }
     warnFallback(FunctionName,
@@ -2713,7 +2740,9 @@ bool CImporter::Impl::classifyCAbiSignature(
         }
   }
   size_t TypesBefore = Module.Types.size();
-  llvm::SmallVector<semir::TypeId, 0> LogicalParams(Params.begin(),
+  // Classification can append to the module type list, so keep a stable copy
+  // when Params views that list.
+  llvm::SmallVector<semir::TypeId, 8> LogicalParams(Params.begin(),
                                                     Params.end());
   std::string Source;
   std::string Error;
@@ -2733,7 +2762,7 @@ bool CImporter::Impl::classifyCAbiSignature(
   clang::FunctionDecl *Function = nullptr;
   for (clang::Decl *Decl : AST->getTranslationUnitDecl()->decls()) {
     auto *Candidate = llvm::dyn_cast<clang::FunctionDecl>(Decl);
-    if (Candidate && Candidate->getNameAsString() == "__pllvm_export_abi") {
+    if (Candidate && Candidate->getName() == "__pllvm_export_abi") {
       Function = Candidate;
       break;
     }
