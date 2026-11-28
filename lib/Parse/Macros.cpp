@@ -186,7 +186,8 @@ private:
   bool parseInvocation(uint32_t Start, uint32_t &End,
                        llvm::ArrayRef<meta::Parameter> Parameters,
                        llvm::SmallVector<Argument, 0> &Arguments) const;
-  bool isInsideFunction(uint32_t Index) const;
+  void buildEnclosingBraces();
+  bool isInsideFunction(uint32_t Index);
   Value argumentValue(const Argument &Argument,
                       const meta::Parameter &Parameter, TokenIndex Location);
   std::shared_ptr<const CodeFragment>
@@ -247,6 +248,15 @@ private:
   llvm::DenseMap<uint64_t, std::shared_ptr<QuoteTemplate>> Templates;
   llvm::StringSet<> ActiveCalls;
   llvm::SmallVector<bool, 0> Removed;
+  /// For every token, the innermost brace opened before it, or InvalidIndex.
+  /// Built on the first function-body query so macro-heavy modules answer each
+  /// invocation in constant time instead of scanning backwards to the start of
+  /// the enclosing function.
+  llvm::SmallVector<uint32_t, 0> EnclosingBraces;
+  /// Owner kind of each brace: -1 unknown, 0 not a function body, 1 function
+  /// body.
+  llvm::SmallVector<int8_t, 0> BraceOwners;
+  bool BracesBuilt = false;
   unsigned ExpansionCounter = 0;
   bool DidExpand = false;
 };
@@ -914,26 +924,55 @@ void Expander::collectNamedTypes() {
   }
 }
 
-bool Expander::isInsideFunction(uint32_t Index) const {
-  unsigned Depth = 0;
-  for (uint32_t I = Index; I-- > 0;) {
-    if (at(I, TokenKind::RBrace)) {
-      ++Depth;
-    } else if (at(I, TokenKind::LBrace)) {
-      if (Depth != 0) {
-        --Depth;
-        continue;
-      }
-      for (uint32_t J = I; J-- > 0;) {
-        if (keyword(J, "define") || keyword(J, "declare"))
-          return keyword(J, "define");
-        if (at(J, TokenKind::LBrace) || at(J, TokenKind::RBrace))
-          break;
-      }
-      return false;
+void Expander::buildEnclosingBraces() {
+  BracesBuilt = true;
+  EnclosingBraces.assign(Tokens.size(), TokenIndex::InvalidIndex);
+  BraceOwners.assign(Tokens.size(), -1);
+  llvm::SmallVector<uint32_t, 0> Open;
+  for (uint32_t I = 0; I < Tokens.size(); ++I) {
+    if (!Open.empty())
+      EnclosingBraces[I] = Open.back();
+    switch (Tokens.getToken(TokenIndex(I)).Kind) {
+    case TokenKind::LBrace:
+      Open.push_back(I);
+      break;
+    case TokenKind::RBrace:
+      if (!Open.empty())
+        Open.pop_back();
+      break;
+    default:
+      break;
     }
   }
-  return false;
+}
+
+bool Expander::isInsideFunction(uint32_t Index) {
+  if (!BracesBuilt)
+    buildEnclosingBraces();
+  if (Index >= EnclosingBraces.size())
+    return false;
+  uint32_t Brace = EnclosingBraces[Index];
+  if (Brace == TokenIndex::InvalidIndex)
+    return false;
+  int8_t &Owner = BraceOwners[Brace];
+  if (Owner < 0) {
+    // A function body's opening brace is preceded by its header's `define`
+    // before any other brace. Single-line declarations such as `declare` do not
+    // open a body.
+    Owner = 0;
+    for (uint32_t J = Brace; J-- > 0;) {
+      if (keyword(J, "define")) {
+        Owner = 1;
+        break;
+      }
+      if (keyword(J, "declare"))
+        break;
+      TokenKind Kind = Tokens.getToken(TokenIndex(J)).Kind;
+      if (Kind == TokenKind::LBrace || Kind == TokenKind::RBrace)
+        break;
+    }
+  }
+  return Owner == 1;
 }
 
 bool Expander::parseInvocation(
