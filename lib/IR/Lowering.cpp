@@ -180,6 +180,10 @@ private:
   llvm::AtomicOrdering getAtomicOrdering(uint16_t Encoded) const;
   llvm::SyncScope::ID getSyncScope(uint32_t Encoded) const;
   llvm::Metadata *getMetadata(semir::MetadataId Id);
+  /// Returns the LLVMContext kind id of a SemIR metadata kind name. The
+  /// context lookup takes a lock and hashes the name, and metadata is attached
+  /// to a large fraction of the instructions.
+  unsigned getMetadataKindID(semir::NameId Kind);
   llvm::Metadata *getDebugNode(semir::DebugMetadataId Id);
   llvm::DIType *getDebugType(semir::DebugMetadataId Id) {
     return llvm::dyn_cast_or_null<llvm::DIType>(getDebugNode(Id));
@@ -223,6 +227,8 @@ private:
   };
   llvm::SmallVector<PendingDebugValue, 4> PendingDebugValues;
   llvm::DenseMap<uint32_t, llvm::Metadata *> MetadataCache;
+  /// Cached metadata kind ids, indexed by SemIR name id.
+  llvm::DenseMap<uint32_t, unsigned> MetadataKindIDs;
   llvm::DenseMap<uint32_t, llvm::MDNode *> MetadataTemporaries;
   llvm::DenseSet<uint32_t> MetadataInProgress;
   /// Uniqued nodes that still contain unresolved placeholders after their
@@ -1167,6 +1173,16 @@ llvm::SyncScope::ID Lowering::getSyncScope(uint32_t Encoded) const {
   if (Encoded == semir::NameId::Invalid)
     return llvm::SyncScope::System;
   return Context.getOrInsertSyncScopeID(Sem.Names.get(semir::NameId(Encoded)));
+}
+
+unsigned Lowering::getMetadataKindID(semir::NameId Kind) {
+  uint32_t Index = Kind.getRawEncoding();
+  auto It = MetadataKindIDs.find(Index);
+  if (It != MetadataKindIDs.end())
+    return It->second;
+  unsigned ID = Context.getMDKindID(Sem.Names.get(Kind));
+  MetadataKindIDs.try_emplace(Index, ID);
+  return ID;
 }
 
 llvm::Metadata *Lowering::getMetadata(semir::MetadataId Id) {
@@ -2399,7 +2415,7 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
              Sem.Insts.getMetadataAttachments(InstId)) {
           if (auto *Metadata = llvm::dyn_cast_or_null<llvm::MDNode>(
                   getMetadata(Attachment.ID)))
-            LoweredInstruction->setMetadata(Sem.Names.get(Attachment.Kind),
+            LoweredInstruction->setMetadata(getMetadataKindID(Attachment.Kind),
                                             Metadata);
         }
       }
