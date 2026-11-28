@@ -44,7 +44,10 @@ static llvm::StringRef severityName(Severity Level) {
 static std::string formatMessage(llvm::StringRef Format,
                                  llvm::ArrayRef<std::string> Args) {
   std::string Result;
-  Result.reserve(Format.size() + 16);
+  size_t Reserve = Format.size();
+  for (const std::string &Arg : Args)
+    Reserve += Arg.size();
+  Result.reserve(Reserve);
   for (size_t I = 0; I != Format.size(); ++I) {
     char C = Format[I];
     if (C == '{' && I + 1 < Format.size() && Format[I + 1] == '{') {
@@ -69,7 +72,7 @@ static std::string formatMessage(llvm::StringRef Format,
     llvm::StringRef IndexText = Format.slice(I + 1, Close).trim();
     unsigned Index = 0;
     if (IndexText.getAsInteger(10, Index) || Index >= Args.size()) {
-      Result.append(Format.slice(I, Close + 1).str());
+      Result.append(Format.data() + I, Close + 1 - I);
     } else {
       Result += Args[Index];
     }
