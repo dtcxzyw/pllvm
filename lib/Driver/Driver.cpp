@@ -400,8 +400,9 @@ private:
   std::string resolveImport(llvm::StringRef Importer,
                             llvm::StringRef ModulePath,
                             llvm::StringRef LocalPath) const;
-  llvm::SmallVector<ImportSpec, 0> collectImports(ParsedFile &Parsed,
-                                                  bool WarnPlacement) const;
+  llvm::SmallVector<ImportSpec, 0> collectImports(
+      ParsedFile &Parsed, bool WarnPlacement,
+      llvm::SmallVectorImpl<SourceLocation> *PlacementWarnings = nullptr) const;
   bool isMappedPackage(llvm::StringRef Name) const;
   std::string packageNameFor(llvm::StringRef ModulePath,
                              llvm::StringRef Canonical) const;
@@ -467,8 +468,9 @@ const ResolvedSource &ModuleCompiler::resolveSource(llvm::StringRef Path) {
   return Resolved;
 }
 
-llvm::SmallVector<ImportSpec, 0>
-ModuleCompiler::collectImports(ParsedFile &Parsed, bool WarnPlacement) const {
+llvm::SmallVector<ImportSpec, 0> ModuleCompiler::collectImports(
+    ParsedFile &Parsed, bool WarnPlacement,
+    llvm::SmallVectorImpl<SourceLocation> *PlacementWarnings) const {
   llvm::SmallVector<ImportSpec, 0> Imports;
   bool SawNonImport = false;
   for (NodeId Item : Parsed.Items) {
@@ -477,11 +479,13 @@ ModuleCompiler::collectImports(ParsedFile &Parsed, bool WarnPlacement) const {
       SawNonImport = true;
       continue;
     }
-    if ((ItemKind == NodeKind::MetaImport ||
-         ItemKind == NodeKind::MetaImportC) &&
-        SawNonImport && WarnPlacement)
-      Diagnostics.report(DiagnosticID::warn_import_placement,
-                         Parsed.Tree.getLocation(Parsed.Tokens, Item));
+    if (SawNonImport) {
+      SourceLocation Location = Parsed.Tree.getLocation(Parsed.Tokens, Item);
+      if (WarnPlacement)
+        Diagnostics.report(DiagnosticID::warn_import_placement, Location);
+      else if (PlacementWarnings)
+        PlacementWarnings->push_back(Location);
+    }
     if (ItemKind != NodeKind::MetaImport)
       continue;
     TokenIndex Start = Parsed.Tree.getTokenIndex(Item);
@@ -1225,17 +1229,20 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
       BuiltinLibc ? llvm::SmallVector<MacroSource, 0>()
                   : collectMacroSources(Tokens);
   llvm::SmallVector<MacroSource, 0> ImportedMacroSources;
+  llvm::SmallVector<ImportSpec, 0> ProbeImports;
+  llvm::SmallVector<SourceLocation, 0> ProbePlacementWarnings;
   std::optional<ExpandedTokens> ExpandedHolder;
   std::unique_ptr<ParsedFile> ProbeStorage;
   bool ReuseProbe = false;
   bool Relexed = false;
+  std::string CurrentPackage = packageNameFor(ModulePathText, Canonical);
   if (!BuiltinLibc) {
     TokenizedBuffer ProbeTokens = Tokens;
     DiagnosticEngine ProbeDiagnostics(SourceManagerRef);
     ParsedFile Probe = Parser::parseTokens(
         SourceManagerRef, std::move(ProbeTokens), ProbeDiagnostics);
-    std::string ProbePackage = packageNameFor(ModulePathText, Canonical);
-    for (const ImportSpec &Spec : collectImports(Probe, false)) {
+    ProbeImports = collectImports(Probe, false, &ProbePlacementWarnings);
+    for (const ImportSpec &Spec : ProbeImports) {
       if (libc::isLibcPackage(Spec.Path))
         continue;
       std::string FullPath = Spec.Path;
@@ -1244,8 +1251,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
         llvm::StringRef Prefix = llvm::StringRef(Spec.Path).split('.').first;
         if (isMappedPackage(Prefix))
           LocalPath = llvm::StringRef(Spec.Path).drop_front(Prefix.size() + 1);
-      } else if (!ProbePackage.empty() && !isMappedPackage(Spec.Path)) {
-        FullPath = ProbePackage + "." + Spec.Path;
+      } else if (!CurrentPackage.empty() && !isMappedPackage(Spec.Path)) {
+        FullPath = CurrentPackage + "." + Spec.Path;
       }
       std::string Resolved = resolveImport(Canonical, FullPath, LocalPath);
       if (Resolved.empty() && FullPath != Spec.Path)
@@ -1324,7 +1331,10 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   }
   ExpandedTokens Expanded = std::move(*ExpandedHolder);
   std::unique_ptr<ParsedFile> Parsed;
-  if (ReuseProbe && !Relexed && Expanded.Unchanged)
+  // The probe parsed the same token stream when expansion left it untouched,
+  // so its imports are also the imports of the final parse.
+  bool ReusedParse = ReuseProbe && !Relexed && Expanded.Unchanged;
+  if (ReusedParse)
     Parsed = std::move(ProbeStorage);
   else
     Parsed = std::make_unique<ParsedFile>(
@@ -1359,8 +1369,15 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   }
 
   llvm::SmallVector<ImportedModule, 0> Interfaces;
-  std::string CurrentPackage = packageNameFor(ModulePathText, Canonical);
-  for (const ImportSpec &Spec : collectImports(*Unit.Parsed, true)) {
+  llvm::SmallVector<ImportSpec, 0> Imports;
+  if (ReusedParse) {
+    Imports = std::move(ProbeImports);
+    for (SourceLocation Location : ProbePlacementWarnings)
+      Diagnostics.report(DiagnosticID::warn_import_placement, Location);
+  } else {
+    Imports = collectImports(*Unit.Parsed, true);
+  }
+  for (const ImportSpec &Spec : Imports) {
     if (libc::isLibcPackage(Spec.Path)) {
       llvm::Triple ParsedTriple(targetTriple());
       if (OptsRef.Freestanding ||
