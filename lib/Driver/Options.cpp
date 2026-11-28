@@ -139,10 +139,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
     Options.DebugInfo = true;
   Options.DebugPubnames = hasArg(Parsed, OPT_gpubnames);
   Options.DebugCodeView = hasArg(Parsed, OPT_gcodeview);
-  Options.DebugCompression = getValue(Parsed, OPT_gz).str();
-  if (!Options.DebugCompression.empty() &&
-      Options.DebugCompression.front() == '=')
-    Options.DebugCompression.erase(0, 1);
+  Options.DebugCompression = getFlagValue(Parsed, OPT_gz);
   Options.DebugCompilationDir =
       getFlagValue(Parsed, OPT_fdebug_compilation_dir);
   Options.DefaultNounwind = hasArg(Parsed, OPT_default_nounwind);
@@ -281,34 +278,24 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
     case OPT_fsave_optimization_record_EQ:
       Options.OptimizationRecordFormatSet = true;
       Options.OptimizationRecordFormat = Arg->getValue();
+      Options.SaveOptimizationRecord = true;
       break;
     case OPT_foptimization_record_file:
       Options.OptimizationRecordFile = Arg->getValue();
+      Options.SaveOptimizationRecord =
+          !llvm::StringRef(Arg->getValue()).empty();
       break;
     case OPT_foptimization_record_passes:
       Options.OptimizationRecordPasses = Arg->getValue();
+      Options.SaveOptimizationRecord = true;
       break;
-
-    default:
-      break;
-    }
-  }
-
-  // The save and hotness flags have negated forms, so process them in command
-  // line order instead of combining independent hasArg queries.
-  for (const llvm::opt::Arg *Arg : Parsed) {
-    switch (Arg->getOption().getID()) {
+    // The save and hotness flags have negated forms, so they are handled in
+    // command line order rather than through independent hasArg queries.
     case OPT_fsave_optimization_record:
-    case OPT_fsave_optimization_record_EQ:
-    case OPT_foptimization_record_passes:
       Options.SaveOptimizationRecord = true;
       break;
     case OPT_fno_save_optimization_record:
       Options.SaveOptimizationRecord = false;
-      break;
-    case OPT_foptimization_record_file:
-      Options.SaveOptimizationRecord =
-          !llvm::StringRef(Arg->getValue()).empty();
       break;
     case OPT_fdiagnostics_show_hotness:
       Options.DiagnosticsShowHotness = true;
@@ -316,6 +303,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
     case OPT_fno_diagnostics_show_hotness:
       Options.DiagnosticsShowHotness = false;
       break;
+
     default:
       break;
     }
@@ -402,7 +390,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
       Options.RunArgs.push_back(Args[I]);
   }
 
-  llvm::StringMap<std::string> CfgValues;
+  llvm::StringMap<llvm::StringRef> CfgValues;
   for (const std::string &Definition : Options.CFG) {
     llvm::StringRef Name(Definition);
     llvm::StringRef Value = "1";
@@ -413,7 +401,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
     }
     if (Name == "feature")
       continue;
-    auto Inserted = CfgValues.try_emplace(Name, Value.str());
+    auto Inserted = CfgValues.try_emplace(Name, Value);
     if (!Inserted.second && Inserted.first->second != Value)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "duplicate --cfg '%s'",
