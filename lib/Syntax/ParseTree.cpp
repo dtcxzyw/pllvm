@@ -12,6 +12,7 @@ ParseTree::appendSubtree(const ParseTree &Source, NodeId Root,
     return NodeId();
   uint32_t End = Root.getRawEncoding();
   uint32_t Start = End - Source.Nodes[End].SubtreeSize + 1;
+  Nodes.reserve(Nodes.size() + (End - Start) + 1);
   uint32_t NewRoot = static_cast<uint32_t>(Nodes.size()) + (End - Start);
   for (uint32_t Index = Start; Index <= End; ++Index) {
     Node Node = Source.Nodes[Index];
@@ -49,7 +50,16 @@ ChildRange ParseTree::children(NodeId Id) const {
 }
 
 uint32_t ParseTree::getChildCount(NodeId Id) const {
-  return static_cast<uint32_t>(children(Id).size());
+  uint32_t Parent = Id.getRawEncoding();
+  uint32_t ParentStart = Parent - Nodes[Parent].SubtreeSize + 1;
+  uint32_t Cursor = Parent;
+  uint32_t Count = 0;
+  while (Cursor > ParentStart) {
+    uint32_t Child = Cursor - 1;
+    ++Count;
+    Cursor = Child - Nodes[Child].SubtreeSize + 1;
+  }
+  return Count;
 }
 
 std::pair<TokenIndex, TokenIndex> ParseTree::getTokenRange(NodeId Id) const {
