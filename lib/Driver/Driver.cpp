@@ -2028,6 +2028,12 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
                      : Opts.OptimizationRecordFile;
   llvm::SmallVector<std::string, 0> RecordPaths;
 
+  // Every unit emits with the same options; only the split-DWARF output and
+  // the optimization record are per-unit.
+  codegen::EmissionSettings UnitSettings = makeEmissionSettings(Opts);
+  applyOutputKind(UnitSettings, Opts,
+                  Lto ? codegen::OutputKind::Bitcode
+                      : codegen::OutputKind::Object);
   for (auto &UnitPtr : Compiler.getUnits()) {
     ModuleUnit &Unit = *UnitPtr;
     if (!Unit.ObjectPath.empty()) {
@@ -2036,10 +2042,6 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
     }
     if (!Unit.LLVM)
       continue;
-    codegen::EmissionSettings UnitSettings = makeEmissionSettings(Opts);
-    applyOutputKind(UnitSettings, Opts,
-                    Lto ? codegen::OutputKind::Bitcode
-                        : codegen::OutputKind::Object);
     auto WritePartition = [&](llvm::Module &Partition) -> llvm::Error {
       llvm::SmallString<128> ObjectPath;
       if (std::error_code Error = llvm::sys::fs::createTemporaryFile(
