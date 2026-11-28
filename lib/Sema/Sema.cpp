@@ -602,6 +602,22 @@ static llvm::APInt parseMetadataInteger(llvm::StringRef Text, unsigned Width) {
   return Negative ? Value.sextOrTrunc(Width) : Value.zextOrTrunc(Width);
 }
 
+/// Fills \p Children with the direct children of \p Id in source order.  The
+/// caller reuses one buffer so lowering a function does not allocate a fresh
+/// child list for every basic block.
+static void collectChildNodes(const ParseTree &Tree, NodeId Id,
+                              llvm::SmallVectorImpl<NodeId> &Children) {
+  Children.clear();
+  uint32_t Parent = Id.getRawEncoding();
+  uint32_t ParentStart = Parent - Tree.getNode(Id).SubtreeSize + 1;
+  for (uint32_t Cursor = Parent; Cursor > ParentStart;) {
+    uint32_t Child = Cursor - 1;
+    Children.push_back(NodeId(Child));
+    Cursor = Child - Tree.getNode(NodeId(Child)).SubtreeSize + 1;
+  }
+  std::reverse(Children.begin(), Children.end());
+}
+
 struct Sema::Impl : codegen::CImportHooks,
                     meta::InterpreterHost,
                     InstructionParserHost,
@@ -13662,12 +13678,14 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
     return;
   }
 
+  llvm::SmallVector<NodeId, 32> BlockInstructions;
   for (const BlockEntry &Entry : Blocks) {
     NodeId Child = Entry.Child;
     semir::BlockId Block = Entry.Block;
     llvm::SmallVector<semir::BlockId, 2> CheckBlocks{Block};
     bool SawTerminator = false;
-    for (NodeId Instruction : Tree.children(Child)) {
+    collectChildNodes(Tree, Child, BlockInstructions);
+    for (NodeId Instruction : BlockInstructions) {
       if (!isInstructionEnabled(Instruction))
         continue;
       if (SawTerminator) {
