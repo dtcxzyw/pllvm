@@ -688,6 +688,7 @@ void pllvmMetaJitResetError() { JITError.clear(); }
 void registerJITRuntimeSymbols(llvm::orc::LLJIT &Jit) {
   llvm::orc::ExecutionSession &Session = Jit.getExecutionSession();
   llvm::orc::SymbolMap Symbols;
+  Symbols.reserve(21);
   auto Add = [&](llvm::StringRef Name, auto *Function) {
     llvm::orc::ExecutorAddr Address =
         llvm::orc::ExecutorAddr::fromPtr(Function);

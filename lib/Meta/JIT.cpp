@@ -7,6 +7,7 @@
 #include "pllvm/IR/BuilderABI.h"
 #include "pllvm/Meta/ValueABI.h"
 
+#include "llvm/ADT/SmallString.h"
 #include "llvm/ExecutionEngine/Orc/AbsoluteSymbols.h"
 #include "llvm/ExecutionEngine/Orc/Core.h"
 #include "llvm/ExecutionEngine/Orc/ExecutorProcessControl.h"
@@ -66,6 +67,7 @@ struct BuilderThunk<Function> {
 static void registerBuilderSymbols(llvm::orc::LLJIT &Jit) {
   llvm::orc::ExecutionSession &Session = Jit.getExecutionSession();
   llvm::orc::SymbolMap Symbols;
+  Symbols.reserve(600);
   auto Add = [&](llvm::StringRef Name, auto *Function) {
     llvm::orc::ExecutorAddr Address =
         llvm::orc::ExecutorAddr::fromPtr(Function);
@@ -76,7 +78,8 @@ static void registerBuilderSymbols(llvm::orc::LLJIT &Jit) {
     Add(Dotted, Function);
     Add(Plain, Function);
     if (Dotted.starts_with("pllvm.")) {
-      std::string Meta = ("pllvm.meta." + Dotted.drop_front(6)).str();
+      llvm::SmallString<64> Meta("pllvm.meta.");
+      Meta.append(Dotted.begin() + 6, Dotted.end());
       Add(Meta, Function);
     }
   };
