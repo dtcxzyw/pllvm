@@ -1545,6 +1545,31 @@ llvm::Metadata *Lowering::getDebugNode(semir::DebugMetadataId Id) {
   return Result;
 }
 
+/// Returns true for the opcodes whose created instruction reads the
+/// IRBuilder's fast-math flags: the floating-point arithmetic, comparison,
+/// conversion, phi, and select instructions, which are LLVM float-math
+/// operators.
+static bool usesFastMath(semir::Opcode Opcode) {
+  switch (Opcode) {
+  case semir::Opcode::FAdd:
+  case semir::Opcode::FSub:
+  case semir::Opcode::FMul:
+  case semir::Opcode::FDiv:
+  case semir::Opcode::FRem:
+  case semir::Opcode::FNeg:
+  case semir::Opcode::FCmp:
+  case semir::Opcode::FPTrunc:
+  case semir::Opcode::FPExt:
+  case semir::Opcode::UIToFP:
+  case semir::Opcode::SIToFP:
+  case semir::Opcode::Phi:
+  case semir::Opcode::Select:
+    return true;
+  default:
+    return false;
+  }
+}
+
 template <typename BuilderT>
 llvm::Value *
 Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
@@ -1563,14 +1588,18 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
     Values.push_back(OperandValue);
   }
   const semir::InstExtra &Extra = Sem.Insts.getExtra(InstId);
-  bool AllowFastMathDefaults = Inst.Kind != semir::Opcode::Call &&
-                               Inst.Kind != semir::Opcode::Invoke &&
-                               Inst.Kind != semir::Opcode::CallBr;
-  llvm::FastMathFlags Fmf =
-      getFastMath(InstId, Function, AllowFastMathDefaults);
-  Builder.setFastMathFlags(Fmf);
+  // The builder's fast-math flags are only read when a floating-point
+  // instruction or a call is created. Calls must see the call-site flags (with
+  // no defaults), and every other instruction never observes the flags, so
+  // skip computing them there.
+  if (Inst.Kind == semir::Opcode::Call || Inst.Kind == semir::Opcode::Invoke ||
+      Inst.Kind == semir::Opcode::CallBr)
+    Builder.setFastMathFlags(
+        getFastMath(InstId, Function, /*AllowDefaults=*/false));
+  else if (usesFastMath(Inst.Kind))
+    Builder.setFastMathFlags(
+        getFastMath(InstId, Function, /*AllowDefaults=*/true));
   llvm::Type *Type = getType(Inst.Type);
-  (void)Function;
 
   auto Require = [&](size_t Count) -> bool {
     if (Values.size() < Count) {
