@@ -1969,7 +1969,8 @@ llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
   llvm::SmallString<128> Key;
   appendDefinitionKey(Key, Definition);
   auto Cached = Cache.Functions.find(Key);
-  std::string SymbolName;
+  llvm::StringRef SymbolName;
+  llvm::SmallString<32> NewSymbolName;
   if (Cached != Cache.Functions.end()) {
     // The parameter count is fixed by the definition, so a cached body only
     // accepts the argument count it was compiled with.
@@ -1978,7 +1979,9 @@ llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
                                      "meta argument count mismatch");
     SymbolName = Cached->second.Symbol;
   } else {
-    SymbolName = "__pllvm_meta_jit_" + std::to_string(Cache.NextFunctionId++);
+    llvm::raw_svector_ostream(NewSymbolName)
+        << "__pllvm_meta_jit_" << Cache.NextFunctionId++;
+    SymbolName = NewSymbolName;
     builder::Builder Builder(Cache.Jit->getContext(), "pllvm-meta");
     Compiler Compiler(Runtime, Builder);
     unsigned ParameterCount = 0;
@@ -1989,8 +1992,8 @@ llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
     auto Module = Builder.takeModule();
     if (llvm::Error Error = Cache.Jit->addModule(std::move(Module)))
       return Error;
-    Cache.Functions.try_emplace(Key,
-                                CompiledDefinition{SymbolName, ParameterCount});
+    Cache.Functions.try_emplace(
+        Key, CompiledDefinition{SymbolName.str(), ParameterCount});
   }
 
   llvm::SmallVector<uint64_t, 8> Boxed;
