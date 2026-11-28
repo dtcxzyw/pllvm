@@ -3,6 +3,7 @@
 
 #include "pllvm/Support/Version.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Config/llvm-config.h"
@@ -35,8 +36,17 @@ void Config::setTargetFeatures(llvm::StringRef FeatureList) {
   for (llvm::StringRef Part : Parts) {
     Part = Part.trim();
     if (!Part.empty())
-      Features.push_back(Part.str());
+      defineFeature(Part);
   }
+}
+
+void Config::addFeatureKey(llvm::StringRef Key) {
+  auto *It = llvm::lower_bound(
+      Features, Key, [](const std::string &Candidate, llvm::StringRef Value) {
+        return llvm::StringRef(Candidate) < Value;
+      });
+  if (It == Features.end() || llvm::StringRef(*It) != Key)
+    Features.insert(It, Key.str());
 }
 
 void Config::define(llvm::StringRef Name, llvm::StringRef Value) {
@@ -53,15 +63,12 @@ std::optional<llvm::StringRef> Config::get(llvm::StringRef Name) const {
 }
 
 bool Config::hasFeature(llvm::StringRef Feature) const {
-  for (const std::string &Candidate : Features) {
-    llvm::StringRef Text(Candidate);
-    if (Text == Feature)
-      return true;
-    if (Text.size() == Feature.size() + 1 && Text.front() == '+' &&
-        Text.drop_front() == Feature)
-      return true;
-  }
-  return false;
+  const auto *It = llvm::lower_bound(
+      Features, Feature,
+      [](const std::string &Candidate, llvm::StringRef Value) {
+        return llvm::StringRef(Candidate) < Value;
+      });
+  return It != Features.end() && llvm::StringRef(*It) == Feature;
 }
 
 bool Config::evaluate(llvm::StringRef Expression) const {

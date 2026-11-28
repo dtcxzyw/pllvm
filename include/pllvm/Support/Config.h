@@ -29,7 +29,9 @@ public:
 
   /// Enables a package feature tested by `#[cfg(feature = "...")]`.
   void defineFeature(llvm::StringRef Feature) {
-    Features.push_back(Feature.str());
+    addFeatureKey(Feature);
+    if (Feature.starts_with('+'))
+      addFeatureKey(Feature.drop_front());
   }
 
   bool has(llvm::StringRef Name) const;
@@ -57,6 +59,7 @@ public:
 private:
   bool evaluateAtom(llvm::StringRef Expression) const;
   bool hasFeature(llvm::StringRef Feature) const;
+  void addFeatureKey(llvm::StringRef Key);
 
   llvm::StringMap<std::string> Values;
   std::string TargetTriple;
@@ -65,6 +68,9 @@ private:
   std::string Arch;
   std::string OS;
   std::string Environment;
+  /// Feature spellings, plus the spelling without a leading '+' for each one,
+  /// kept sorted for lookup. A feature and its '+' form both enable the bare
+  /// name, matching the target feature lists accepted on the command line.
   llvm::SmallVector<std::string, 0> Features;
   unsigned PointerWidth = 64;
   unsigned LLVMVersion = 24;
