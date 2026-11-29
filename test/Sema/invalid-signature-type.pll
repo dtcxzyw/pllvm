@@ -1,0 +1,34 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; LLVM cannot represent label or metadata returns, void/label/function
+; parameters, or aggregates of those types. Diagnose the type instead of
+; crashing in the IR builder or emitting IR that llvm-as rejects.
+
+; CHECK-DAG: error: invalid type 'label'
+; CHECK-DAG: error: invalid type 'metadata'
+; CHECK-DAG: error: invalid type 'void'
+; CHECK-DAG: error: invalid type 'void ()'
+
+define label @ret_label() {
+entry:
+  ret label zeroinitializer
+}
+
+define metadata @ret_metadata() {
+entry:
+  ret metadata zeroinitializer
+}
+
+%F = type void ()
+
+declare void @param_label(label)
+declare void @param_void(void)
+declare void @param_function(%F)
+
+define void @aggregates() {
+entry:
+  %a = alloca [2 x label]
+  %b = alloca { label }
+  %c = alloca <2 x { i32 }>
+  ret void
+}

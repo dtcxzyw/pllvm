@@ -1,0 +1,14 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; A named struct that contains itself is not a valid LLVM type: recursion is
+; only allowed through a pointer, and SemIR pointers have no pointee. This
+; used to overflow the stack while checking the type.
+
+; CHECK: error: invalid type '%Direct (recursive)'
+; CHECK: error: invalid type '%Mutual (recursive)'
+
+%Direct = type { [2 x %Direct] }
+%Mutual = type { %Other }
+%Other = type { %Mutual }
+
+@g = global %Direct zeroinitializer
