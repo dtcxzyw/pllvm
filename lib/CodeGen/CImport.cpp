@@ -1845,6 +1845,15 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
                                      llvm::StringRef NameSpace) {
   if (Headers.empty())
     return;
+  // Every importC statement parses its own translation unit. Drop the state
+  // that is only meaningful while converting one unit so a later statement
+  // cannot resolve macros or reuse clang declaration addresses from an earlier
+  // one.
+  CRecordNamespace.clear();
+  RecordTypes.clear();
+  EnumTypes.clear();
+  FilledRecords.clear();
+  CMacroIntegers.clear();
   llvm::SmallVector<llvm::StringRef, 16> Directories;
   collectHeaderDirectories(Options, Directories);
   llvm::SmallVector<llvm::SmallString<256>, 0> Resolved;

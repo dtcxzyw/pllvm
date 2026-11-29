@@ -1,0 +1,15 @@
+; RUN: not %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
+; Each importC statement is its own translation unit. A macro from the first
+; header must not be visible while evaluating a macro from the second.
+; CHECK: error: use of undeclared symbol 'b.CHAIN_ALIAS'
+; CHECK: warning: C macro 'b.CHAIN_ALIAS' cannot be evaluated and was skipped
+
+importC "c_macro_chain_a.h" as a
+importC "c_macro_chain_b.h" as b
+
+@value = global i32 $b.CHAIN_ALIAS
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
