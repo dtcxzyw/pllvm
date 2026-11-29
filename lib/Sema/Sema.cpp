@@ -14310,6 +14310,8 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
     };
     std::optional<std::string> PendingField;
     bool Named = false;
+    bool Positional = false;
+    bool Mixed = false;
     llvm::SmallVector<semir::ConstantId, 0> NamedElements;
     llvm::SmallVector<bool, 0> SeenFields;
     if (Module.Types.get(Type).Kind == semir::TypeKind::Struct) {
@@ -14326,6 +14328,13 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
           static_cast<uint16_t>(ConstantNodeKind::NamedField)) {
         TokenIndex FieldStart = Tree.getTokenIndex(Child);
         TokenIndex FieldEnd = Tree.getEndTokenIndex(Child);
+        // A positional element before the first named element is a mix. Report
+        // it here instead of silently discarding the positional values when
+        // the named list replaces them.
+        if (Positional && !Mixed) {
+          error(DiagnosticID::err_mixed_initializer, FieldStart, {});
+          Mixed = true;
+        }
         if (FieldStart.getRawEncoding() + 1 <= FieldEnd.getRawEncoding())
           PendingField =
               Tokens.getSpelling(TokenIndex(FieldStart.getRawEncoding() + 1))
@@ -14369,9 +14378,15 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
         NamedElements[*Field] = Value;
         PendingField.reset();
       } else {
-        if (Named)
-          error(DiagnosticID::err_mixed_initializer, Tree.getTokenIndex(Child),
-                {});
+        if (Named) {
+          if (!Mixed) {
+            error(DiagnosticID::err_mixed_initializer,
+                  Tree.getTokenIndex(Child), {});
+            Mixed = true;
+          }
+        } else {
+          Positional = true;
+        }
         semir::TypeId ElementType = LastType;
         if (!ElementType.isValid())
           ElementType = Index < ElementTypes.size() ? ElementTypes[Index]
@@ -14393,7 +14408,7 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
         llvm::ArrayRef<semir::TypeId> Fields = Module.Types.getTypeList(
             Module.Types.get(Type).Data0, Module.Types.get(Type).Data1);
         for (unsigned I = 0; I != Fields.size(); ++I) {
-          if (!SeenFields[I])
+          if (!SeenFields[I] && !Mixed)
             error(DiagnosticID::err_missing_initializer_field,
                   Tree.getTokenIndex(Node),
                   {DisplayType(Type),

@@ -1,0 +1,21 @@
+; RUN: not %pllvm --check %s 2>&1 | %FileCheck %s --implicit-check-not="is missing field"
+
+; CHECK-COUNT-5: cannot mix named and positional elements in one aggregate initializer
+
+%One = type { i32 a }
+%Two = type { i32 a, i32 b }
+
+; Positional elements before the first named element used to be accepted and
+; then silently discarded when the named list replaced them.
+@one = global %One { i32 1, .a = i32 2 }
+@two = global %Two { i32 1, .b = i32 2 }
+
+; The reverse order is also a mix.
+@reverse = global %Two { .b = i32 2, i32 1 }
+
+const $C = %Two { i32 1, .b = i32 2 }
+
+define %Two @ret_mix() {
+entry:
+  ret %Two { i32 1, .b = i32 2 }
+}
