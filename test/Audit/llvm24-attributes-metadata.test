@@ -8,7 +8,7 @@ attributes #0 = { nounwind }
 
 declare void @mem(ptr) memory(argmem: read)
 declare ptr @alloc(i64, i64) allocsize(0, 1)
-declare void @caps(ptr captures(ret: address, provenance))
+declare ptr @caps(ptr captures(ret: address, provenance))
 declare void @bounded(i32 range(i32 0, 10)) vscale_range(1, 16)
 declare void @classes(float nofpclass(nan inf), ptr dereferenceable_or_null(8))
 declare ptr @alloc_kind() allockind("alloc,zeroed")

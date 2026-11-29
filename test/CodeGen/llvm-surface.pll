@@ -7,7 +7,7 @@
 
 declare void @memory_only(ptr) memory(argmem: read)
 declare ptr @allocate(i64, i64) allocsize(0, 1)
-declare void @captures(ptr captures(ret: address, provenance))
+declare ptr @captures(ptr captures(ret: address, provenance))
 declare void @bounded(i32 range(i32 0, 10)) vscale_range(1, 16)
 declare void @float_classes(float nofpclass(nan inf), ptr dereferenceable_or_null(8))
 
@@ -25,7 +25,7 @@ entry:
 ; CHECK: @meta_global = global i32 0, !pllvm.test !0
 ; CHECK: declare void @memory_only(ptr)
 ; CHECK: declare ptr @allocate(i64, i64)
-; CHECK: declare void @captures(ptr captures(ret: address, provenance))
+; CHECK: declare ptr @captures(ptr captures(ret: address, provenance))
 ; CHECK: declare void @bounded(i32 range(i32 0, 10))
 ; CHECK: declare void @float_classes(float nofpclass(nan inf), ptr dereferenceable_or_null(8))
 ; CHECK: define dso_local preserve_mostcc i32 @entry(i32 %x) local_unnamed_addr section ".text.entry" !pllvm.test !0

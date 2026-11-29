@@ -1160,7 +1160,7 @@
   {
     "kind": "attribute",
     "name": "captures",
-    "source": "declare void @f(ptr captures(address, ret: provenance))\n",
+    "source": "declare ptr @f(ptr captures(address, ret: provenance))\n",
     "expect": "captures"
   },
   {
