@@ -1,7 +1,7 @@
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
 
-@image = global target("spirv.Image", i32, 1) zeroinitializer
+@image = global target("spirv.Image", i32, 1) undef
 @tls = dso_local thread_local(localexec) local_unnamed_addr externally_initialized global i32 0, align 8
 @meta_global = global i32 0, !pllvm.test !0
 
@@ -20,7 +20,7 @@ entry:
 
 !0 = !{i32 42}
 
-; CHECK: @image = global target("spirv.Image", i32, 1) zeroinitializer
+; CHECK: @image = global target("spirv.Image", i32, 1) undef
 ; CHECK: @tls = dso_local thread_local(localexec) local_unnamed_addr externally_initialized global i32 0, align 8
 ; CHECK: @meta_global = global i32 0, !pllvm.test !0
 ; CHECK: declare void @memory_only(ptr)
