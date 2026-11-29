@@ -74,7 +74,8 @@ cmake -S . -B build/custom -G Ninja \
   -DPLLVM_LLVM_PREFIX=/path/to/llvm
 ```
 
-Passing `LLVM_DIR`, `Clang_DIR`, and `MLIR_DIR` explicitly also works. The
+Passing `LLVM_DIR`, `Clang_DIR`, and `MLIR_DIR` explicitly also works;
+`llvm-config` still supplies the toolchain prefix and the C++ standard. The
 compiler invokes the clang driver installed next to the linked LLVM for code
 generation and linking; set `PLLVM_CLANG` to override it.
 
