@@ -1,0 +1,36 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; CHECK-DAG: call graalcc void @f()
+; CHECK-DAG: call m68k_rtdcc void @f()
+; CHECK-DAG: call wasm_emscripten_invokecc void @f()
+; CHECK-DAG: call amdgpu_gfx void @f()
+; CHECK-DAG: call aarch64_sve_vector_pcs void @f()
+; CHECK-DAG: call x86_intrcc void @f()
+; CHECK-DAG: call cc42 void @f()
+; CHECK-DAG: invoke fastcc void @f()
+; CHECK-DAG: callbr spir_func void asm
+
+declare void @f()
+declare i32 @personality(...)
+
+define void @g(i1 %c) personality ptr @personality {
+entry:
+  call graalcc void @f()
+  call m68k_rtdcc void @f()
+  call wasm_emscripten_invokecc void @f()
+  call amdgpu_gfx void @f()
+  call aarch64_sve_vector_pcs void @f()
+  call x86_intrcc void @f()
+  call cc 42 void @f()
+  invoke fastcc void @f() to label %ok unwind label %err
+ok:
+  callbr spir_func void asm sideeffect "nop", "!i"() to label %fall [label %ind]
+fall:
+  ret void
+ind:
+  ret void
+err:
+  %lp = landingpad { ptr, i32 } cleanup
+  resume { ptr, i32 } %lp
+}

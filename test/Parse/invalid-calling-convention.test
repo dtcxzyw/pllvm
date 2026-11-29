@@ -1,0 +1,18 @@
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+; CHECK: unknown calling convention 'ptx_kernelcc'
+; CHECK: unknown calling convention 'ptx_devicecc'
+; CHECK: unknown calling convention 'spir_funccc'
+; CHECK: unknown calling convention 'spir_kernelcc'
+; CHECK: unknown calling convention 'fastccx'
+
+declare void @f()
+
+define void @g() {
+entry:
+  call ptx_kernelcc void @f()
+  call ptx_devicecc void @f()
+  call spir_funccc void @f()
+  call spir_kernelcc void @f()
+  call fastccx void @f()
+  ret void
+}

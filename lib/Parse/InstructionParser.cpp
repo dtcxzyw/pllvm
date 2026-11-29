@@ -204,6 +204,59 @@ static bool parseFastMath(TokenCursor &Cursor, uint16_t &Flags) {
   return Any;
 }
 
+/// LLVM 24's textual calling convention names. Keep this table in sync with
+/// the function-definition table in Sema.
+static std::optional<uint16_t> parseCallingConvName(llvm::StringRef Name) {
+  return llvm::StringSwitch<std::optional<uint16_t>>(Name)
+      .Case("ccc", 0)
+      .Case("fastcc", 8)
+      .Case("coldcc", 9)
+      .Case("ghccc", 10)
+      .Case("anyregcc", 13)
+      .Case("preserve_mostcc", 14)
+      .Case("preserve_allcc", 15)
+      .Case("swiftcc", 16)
+      .Case("cxx_fast_tlscc", 17)
+      .Case("tailcc", 18)
+      .Case("cfguard_checkcc", 19)
+      .Case("swifttailcc", 20)
+      .Case("preserve_nonecc", 21)
+      .Case("x86_stdcallcc", 64)
+      .Case("x86_fastcallcc", 65)
+      .Case("arm_apcscc", 66)
+      .Case("arm_aapcscc", 67)
+      .Case("arm_aapcs_vfpcc", 68)
+      .Case("msp430_intrcc", 69)
+      .Case("x86_thiscallcc", 70)
+      .Case("ptx_kernel", 71)
+      .Case("ptx_device", 72)
+      .Case("spir_func", 75)
+      .Case("spir_kernel", 76)
+      .Case("intel_ocl_bicc", 77)
+      .Case("x86_64_sysvcc", 78)
+      .Case("win64cc", 79)
+      .Case("x86_vectorcallcc", 80)
+      .Case("x86_intrcc", 83)
+      .Case("avr_intrcc", 84)
+      .Case("avr_signalcc", 85)
+      .Case("amdgpu_vs", 87)
+      .Case("amdgpu_gs", 88)
+      .Case("amdgpu_ps", 89)
+      .Case("amdgpu_cs", 90)
+      .Case("amdgpu_kernel", 91)
+      .Case("x86_regcallcc", 92)
+      .Case("amdgpu_hs", 93)
+      .Case("amdgpu_ls", 95)
+      .Case("amdgpu_es", 96)
+      .Case("aarch64_vector_pcs", 97)
+      .Case("aarch64_sve_vector_pcs", 98)
+      .Case("wasm_emscripten_invokecc", 99)
+      .Case("amdgpu_gfx", 100)
+      .Case("m68k_rtdcc", 106)
+      .Case("graalcc", 107)
+      .Default(std::nullopt);
+}
+
 static uint16_t parseInstructionFlags(TokenCursor &Cursor) {
   uint16_t Flags = 0;
   while (true) {
@@ -1896,41 +1949,26 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
         Cursor.advance();
         continue;
       }
-      auto Named = llvm::StringSwitch<std::optional<unsigned>>(Convention)
-                       .Case("ccc", 0)
-                       .Case("fastcc", 8)
-                       .Case("coldcc", 9)
-                       .Case("ghccc", 10)
-                       .Case("anyregcc", 13)
-                       .Case("preserve_mostcc", 14)
-                       .Case("preserve_allcc", 15)
-                       .Case("swiftcc", 16)
-                       .Case("cxx_fast_tlscc", 17)
-                       .Case("tailcc", 18)
-                       .Case("cfguard_checkcc", 19)
-                       .Case("swifttailcc", 20)
-                       .Case("preserve_nonecc", 21)
-                       .Case("x86_stdcallcc", 64)
-                       .Case("x86_fastcallcc", 65)
-                       .Case("arm_apcscc", 66)
-                       .Case("arm_aapcscc", 67)
-                       .Case("arm_aapcs_vfpcc", 68)
-                       .Case("msp430_intrcc", 69)
-                       .Case("x86_thiscallcc", 70)
-                       .Case("ptx_kernelcc", 71)
-                       .Case("ptx_devicecc", 72)
-                       .Case("spir_funccc", 75)
-                       .Case("spir_kernelcc", 76)
-                       .Case("intel_ocl_bicc", 77)
-                       .Case("x86_64_sysvcc", 78)
-                       .Case("win64cc", 79)
-                       .Case("x86_vectorcallcc", 80)
-                       .Case("x86_regcallcc", 92)
-                       .Default(std::nullopt);
-      if (!Named)
-        break;
-      CallingConv = static_cast<uint16_t>(*Named);
-      Cursor.advance();
+      auto Named = parseCallingConvName(Convention);
+      if (Named) {
+        CallingConv = *Named;
+        Cursor.advance();
+        continue;
+      }
+      // Anything else is either a return attribute or the start of the return
+      // type. An identifier in neither position is a misspelled convention;
+      // report it instead of treating it as a string attribute.
+      if (Cursor.at(TokenKind::Identifier) &&
+          !isKnownAttributeName(Convention) && !IsTypeKeyword() &&
+          !IsValueKeyword(Convention) && !Cursor.atKeyword("addrspace")) {
+        std::string Message = "unknown calling convention '";
+        Message += Convention.str();
+        Message += "'";
+        Context.Host.reportError(DiagnosticID::err_invalid_instruction,
+                                 Cursor.getIndex(), {Message});
+        Cursor.advance();
+      }
+      break;
     }
     llvm::SmallVector<semir::AttributeId, 4> ReturnAttributes;
     llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4>
