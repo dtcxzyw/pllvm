@@ -436,16 +436,18 @@ private:
     return false;
   }
 
-  bool cfgAttribute(uint32_t Hash, uint32_t Close, bool &HasCfg) const {
+  bool cfgAttribute(uint32_t Hash, uint32_t Close, bool &HasCfg,
+                    bool Report = true) const {
     for (uint32_t J = Hash + 1; J < Close; ++J) {
       if (!keyword(J, "cfg"))
         continue;
       HasCfg = true;
       uint32_t Open = J + 1;
       if (Open >= Close || !at(Open, TokenKind::LParen)) {
-        Diagnostics.report(DiagnosticID::err_cfg_predicate,
-                           Tokens.getLocation(TokenIndex(J)),
-                           {"cfg", "expected '(' after 'cfg'"});
+        if (Report)
+          Diagnostics.report(DiagnosticID::err_cfg_predicate,
+                             Tokens.getLocation(TokenIndex(J)),
+                             {"cfg", "expected '(' after 'cfg'"});
         return false;
       }
       unsigned Depth = 1;
@@ -466,10 +468,18 @@ private:
         Predicate += Tokens.getSpelling(TokenIndex(K)).str();
       }
       if (!Closed) {
-        Diagnostics.report(DiagnosticID::err_cfg_predicate,
-                           Tokens.getLocation(TokenIndex(Open)),
-                           {diagnosticText(Predicate), "expected ')'"});
+        if (Report)
+          Diagnostics.report(DiagnosticID::err_cfg_predicate,
+                             Tokens.getLocation(TokenIndex(Open)),
+                             {diagnosticText(Predicate), "expected ')'"});
         return false;
+      }
+      if (!Report) {
+        // Collection only needs the decision; the conditional pass reports
+        // malformed predicates at their source location later.
+        if (!ConfigRef.evaluate(Predicate))
+          return false;
+        continue;
       }
       llvm::Expected<bool> Evaluated = ConfigRef.evaluateChecked(Predicate);
       if (!Evaluated) {
@@ -513,6 +523,15 @@ private:
           --Brackets;
       } else if (Kind == TokenKind::LBrace && Parens == 0 && Brackets == 0) {
         uint32_t Close = findMatching(I, TokenKind::LBrace, TokenKind::RBrace);
+        // A disabled `meta if` owns its else branch too.
+        uint32_t Next = Close + 1;
+        if (keyword(Start, "meta") && keyword(Start + 1, "if") && Next < End &&
+            keyword(Next, "else") && Next + 1 < End &&
+            at(Next + 1, TokenKind::LBrace)) {
+          uint32_t ElseClose =
+              findMatching(Next + 1, TokenKind::LBrace, TokenKind::RBrace);
+          return ElseClose + 1;
+        }
         return Close + 1;
       }
     }
@@ -674,7 +693,11 @@ private:
     }
   }
 
-  bool hasCfgAttributeBefore(uint32_t Index) const {
+  /// Returns the first token of the attribute run that immediately precedes
+  /// `Index`, or `Index` itself when the item has no attributes. The scan
+  /// walks whole `#[...]` groups so their contents are never treated as items.
+  uint32_t attributeRunStart(uint32_t Index) const {
+    uint32_t Start = Index;
     uint32_t I = Index;
     while (I > 0 && at(I - 1, TokenKind::RBracket)) {
       uint32_t Close = I - 1;
@@ -690,16 +713,29 @@ private:
           --Depth;
         }
       }
-      if (!at(Open, TokenKind::LBracket))
-        return false;
-      for (uint32_t J = Open + 1; J < Close; ++J)
-        if (keyword(J, "cfg"))
-          return true;
-      I = Open;
-      if (I > 0 && at(I - 1, TokenKind::Hash))
-        --I;
+      if (!at(Open, TokenKind::LBracket) || Open == 0 ||
+          !at(Open - 1, TokenKind::Hash))
+        break;
+      Start = Open - 1;
+      I = Start;
     }
-    return false;
+    return Start;
+  }
+
+  /// Evaluates the `cfg` predicates of the attribute run [Begin, End) without
+  /// emitting diagnostics. Every predicate must hold for the item to exist.
+  bool attributeRunEnabled(uint32_t Begin, uint32_t End) const {
+    for (uint32_t K = Begin; K < End;) {
+      if (!at(K, TokenKind::Hash) || !at(K + 1, TokenKind::LBracket))
+        return true;
+      uint32_t Close =
+          findMatching(K + 1, TokenKind::LBracket, TokenKind::RBracket);
+      bool HasCfg = false;
+      if (!cfgAttribute(K, Close, HasCfg, /*Report=*/false))
+        return false;
+      K = Close + 1;
+    }
+    return true;
   }
 
   void collectConfigFunctions() {
@@ -716,7 +752,11 @@ private:
       }
       if (BraceDepth != 0 || !keyword(I, "meta") || !keyword(I + 1, "define"))
         continue;
-      if (hasCfgAttributeBefore(I))
+      // A guarded definition exists only when its cfg predicates hold. The
+      // scan above is textual, so the condition is evaluated here; the
+      // conditional pass itself may not run before collection.
+      uint32_t GuardStart = attributeRunStart(I);
+      if (GuardStart < I && !attributeRunEnabled(GuardStart, I))
         continue;
       uint32_t Limit = headerLimit(I);
       uint32_t NameIndex = I + 2;

@@ -1,0 +1,69 @@
+; RUN: %pllvm --emit-llvm-text --cfg enabled %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; A config function behind an enabled cfg is visible to `meta if`, and a
+; non-cfg attribute in the same run does not hide the definition.
+; CHECK-DAG: define void @guarded()
+; CHECK-DAG: define void @with_target()
+; CHECK-NOT: @unguarded
+; CHECK-NOT: @no_target
+
+; The guarded `meta if` is skipped without evaluating its condition, and its
+; else branch is not left behind in the token stream.
+; CHECK-NOT: @disabled_meta_if
+; CHECK-NOT: @disabled_meta_else
+
+#[cfg(enabled)]
+meta define i1 @pred() {
+entry:
+  ret i1 1
+}
+
+#[cfg(enabled)]
+#[target(cpu = "generic")]
+meta define i1 @pred_with_target() {
+entry:
+  ret i1 1
+}
+
+meta if @pred() {
+define void @guarded() {
+entry:
+  ret void
+}
+} else {
+define void @unguarded() {
+entry:
+  ret void
+}
+}
+
+meta if @pred_with_target() {
+define void @with_target() {
+entry:
+  ret void
+}
+} else {
+define void @no_target() {
+entry:
+  ret void
+}
+}
+
+#[cfg(use_pred)]
+meta if @pred() {
+define void @disabled_meta_if() {
+entry:
+  ret void
+}
+} else {
+define void @disabled_meta_else() {
+entry:
+  ret void
+}
+}
+
+define void @main() {
+entry:
+  ret void
+}

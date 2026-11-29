@@ -1,0 +1,35 @@
+; A conditionally defined config function does not exist when its cfg is off.
+; The guarded `meta if` is skipped entirely in that case.
+; RUN: %pllvm --emit-llvm-text %s -o %t.none.ll
+; RUN: %FileCheck %s --check-prefix=NONE --input-file=%t.none.ll
+; NONE: define void @main()
+; NONE-NOT: @a
+; NONE-NOT: @b
+
+; An enabled `meta if` that references the missing function is an error.
+; RUN: %not %pllvm --emit-llvm-text --cfg use_pred %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: error: use of undeclared symbol 'pred'
+
+#[cfg(enabled)]
+meta define i1 @pred() {
+entry:
+  ret i1 1
+}
+
+#[cfg(use_pred)]
+meta if @pred() {
+define void @a() {
+entry:
+  ret void
+}
+} else {
+define void @b() {
+entry:
+  ret void
+}
+}
+
+define void @main() {
+entry:
+  ret void
+}
