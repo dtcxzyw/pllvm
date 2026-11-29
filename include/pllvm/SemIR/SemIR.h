@@ -449,6 +449,11 @@ struct Global {
   bool DsoLocal = false;
   bool ExternallyInitialized = false;
   uint8_t UnnamedAddr = 0; // 0 none, 1 unnamed_addr, 2 local_unnamed_addr
+  /// Sanitizer metadata bits: 1 no_sanitize_address, 2 no_sanitize_hwaddress,
+  /// 4 sanitize_memtag, 8 sanitize_address_dyninit.
+  uint8_t SanitizerMetadata = 0;
+  /// llvm::CodeModel::Model, or -1 when the global does not set one.
+  int8_t CodeModel = -1;
   llvm::SmallVector<AttributeId, 0> Attributes;
   llvm::SmallVector<MetadataAttachment, 0> MetadataAttachments;
 };

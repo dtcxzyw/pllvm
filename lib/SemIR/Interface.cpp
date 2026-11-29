@@ -513,7 +513,8 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
         !Global.IsThreadLocal && !Global.DsoLocal && Global.UnnamedAddr == 0 &&
         !Global.ExternallyInitialized && Global.Alignment == 0 &&
         Global.AddressSpace == 0 && !Global.Section.isValid() &&
-        !Global.Comdat.isValid() && !Global.Partition.isValid())
+        !Global.Comdat.isValid() && !Global.Partition.isValid() &&
+        Global.SanitizerMetadata == 0 && Global.CodeModel < 0)
       continue;
     Os << "global-props " << Module.Names.get(Global.Name) << " "
        << static_cast<unsigned>(Global.Link) << " "
@@ -535,6 +536,9 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
        << (Global.Partition.isValid()
                ? hexEncode(Module.Names.get(Global.Partition))
                : std::string("-"))
+       << " " << static_cast<unsigned>(Global.SanitizerMetadata) << " "
+       << (Global.CodeModel < 0 ? std::string("-")
+                                : std::to_string(Global.CodeModel))
        << "\n";
   }
   for (const Alias &Alias : Module.Aliases) {
@@ -1502,8 +1506,8 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
     if (!Line.starts_with("global-props "))
       continue;
     Line = Line.drop_front(13);
-    llvm::SmallVector<llvm::StringRef, 16> Fields;
-    Line.split(Fields, ' ', 15, true);
+    llvm::SmallVector<llvm::StringRef, 18> Fields;
+    Line.split(Fields, ' ', 16, true);
     if (Fields.size() < 15)
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "malformed global properties");
@@ -1544,6 +1548,16 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
       std::string Decoded;
       if (hexDecode(Fields[14], Decoded))
         Global.Partition = NewModule->Names.add(Decoded);
+    }
+    if (Fields.size() >= 16) {
+      Fields[15].getAsInteger(10, Number);
+      Global.SanitizerMetadata = static_cast<uint8_t>(Number);
+    }
+    if (Fields.size() >= 17 && Fields[16] != "-") {
+      int64_t CodeModel = -1;
+      if (!Fields[16].getAsInteger(10, CodeModel) && CodeModel >= 0 &&
+          CodeModel <= 4)
+        Global.CodeModel = static_cast<int8_t>(CodeModel);
     }
   }
   for (llvm::StringRef Line : Lines) {

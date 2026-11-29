@@ -3142,6 +3142,17 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
       if (It != Comdats.end())
         Variable->setComdat(It->second);
     }
+    if (Global.SanitizerMetadata) {
+      llvm::GlobalValue::SanitizerMetadata Metadata;
+      Metadata.NoAddress = (Global.SanitizerMetadata & 1) != 0;
+      Metadata.NoHWAddress = (Global.SanitizerMetadata & 2) != 0;
+      Metadata.Memtag = (Global.SanitizerMetadata & 4) != 0;
+      Metadata.IsDynInit = (Global.SanitizerMetadata & 8) != 0;
+      Variable->setSanitizerMetadata(Metadata);
+    }
+    if (Global.CodeModel >= 0)
+      Variable->setCodeModel(
+          static_cast<llvm::CodeModel::Model>(Global.CodeModel));
     Globals[I] = Variable;
   }
 

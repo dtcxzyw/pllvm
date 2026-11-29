@@ -4230,16 +4230,47 @@ void Sema::Impl::parseGlobal(NodeId Node) {
                  Cursor.atKeyword("code_model") ||
                  Cursor.atKeyword("toc-data")) {
         // These are global properties in LLVM 24, not attribute-set entries.
-        // They need dedicated SemIR fields and lowering; reject them instead
-        // of silently dropping them.
-        std::string Property = Cursor.spelling().str();
-        error(DiagnosticID::err_invalid_attribute, Cursor.getIndex(),
-              {"global property '" + Property +
-               "' is not supported yet; it needs the global lowering path"});
+        llvm::StringRef Property = Cursor.spelling();
+        TokenIndex PropertyLocation = Cursor.getIndex();
         Cursor.advance();
-        if ((Property == "code_model" || Property == "toc-data") &&
-            (Cursor.at(TokenKind::String) || Cursor.at(TokenKind::CString)))
-          Cursor.advance();
+        if (Property == "no_sanitize_address")
+          Global.SanitizerMetadata |= 1;
+        else if (Property == "no_sanitize_hwaddress")
+          Global.SanitizerMetadata |= 2;
+        else if (Property == "sanitize_memtag")
+          Global.SanitizerMetadata |= 4;
+        else if (Property == "sanitize_address_dyninit")
+          Global.SanitizerMetadata |= 8;
+        else if (Property == "code_model") {
+          llvm::StringRef Model;
+          if (Cursor.at(TokenKind::String) || Cursor.at(TokenKind::CString))
+            Model = Cursor.spelling();
+          if (Model.size() >= 2 && Model.front() == '"' && Model.back() == '"')
+            Model = Model.slice(1, Model.size() - 1);
+          // llvm::CodeModel::Model order.
+          std::optional<int> CodeModel =
+              llvm::StringSwitch<std::optional<int>>(Model)
+                  .Case("tiny", 0)
+                  .Case("small", 1)
+                  .Case("kernel", 2)
+                  .Case("medium", 3)
+                  .Case("large", 4)
+                  .Default(std::nullopt);
+          if (!CodeModel) {
+            error(DiagnosticID::err_invalid_attribute, PropertyLocation,
+                  {"unknown code model '" + Model.str() + "'"});
+          } else {
+            Global.CodeModel = static_cast<int8_t>(*CodeModel);
+          }
+          if (Cursor.at(TokenKind::String) || Cursor.at(TokenKind::CString))
+            Cursor.advance();
+        } else {
+          // LLVM 24 has no textual representation for toc-data.
+          error(DiagnosticID::err_invalid_attribute, PropertyLocation,
+                {"global property 'toc-data' is not supported in LLVM 24"});
+          if (Cursor.at(TokenKind::String) || Cursor.at(TokenKind::CString))
+            Cursor.advance();
+        }
         Cursor.consume(TokenKind::RParen);
       } else {
         Cursor.advance();

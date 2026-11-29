@@ -1,18 +1,20 @@
-; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
 
-; LLVM 24 global properties are not attribute-set entries. Reject them until
-; the global lowering path preserves them instead of silently dropping them.
+; LLVM 24 global properties are not attribute-set entries; they are preserved
+; on the global value and survive assembly.
 
-; CHECK: global property 'no_sanitize_address' is not supported
-; CHECK: global property 'no_sanitize_hwaddress' is not supported
-; CHECK: global property 'sanitize_memtag' is not supported
-; CHECK: global property 'sanitize_address_dyninit' is not supported
-; CHECK: global property 'code_model' is not supported
-; CHECK: global property 'toc-data' is not supported
+; CHECK: @g = global i32 0, no_sanitize_address
+; CHECK: @h = global i32 0, no_sanitize_hwaddress
+; CHECK: @i = global i32 0, sanitize_memtag
+; CHECK: @j = global i32 0, sanitize_address_dyninit
+; CHECK: @k = global i32 0, code_model "small"
+; CHECK: @m = global i32 0, code_model "large", no_sanitize_address
 
 @g = global i32 0, no_sanitize_address
 @h = global i32 0, no_sanitize_hwaddress
 @i = global i32 0, sanitize_memtag
 @j = global i32 0, sanitize_address_dyninit
 @k = global i32 0, code_model "small"
-@l = global i32 0, toc-data
+@m = global i32 0, no_sanitize_address, code_model "large"

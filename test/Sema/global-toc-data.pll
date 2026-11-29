@@ -1,0 +1,7 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; LLVM 24 has no textual representation for the toc-data global property.
+
+; CHECK: global property 'toc-data' is not supported in LLVM 24
+
+@g = global i32 0, toc-data
