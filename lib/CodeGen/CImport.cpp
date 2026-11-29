@@ -424,6 +424,10 @@ struct CImporter::Impl {
   llvm::StringSet<> SkippedMacros;
   llvm::StringMap<int64_t> CMacroIntegers;
   std::string CRecordNamespace;
+  /// Set when convertCType had to substitute a placeholder for a C type it
+  /// cannot represent. Callers skip the declaration instead of exporting the
+  /// placeholder.
+  bool UnsupportedCType = false;
 
   llvm::DenseMap<const clang::RecordDecl *, llvm::StringMap<semir::TypeId>>
       RecordTypes;
@@ -643,12 +647,26 @@ void CImporter::Impl::fillRecordType(clang::RecordDecl *Decl,
 
 semir::TypeId CImporter::Impl::convertCType(clang::QualType Type) {
   Type = Type.getCanonicalType();
-  if (Type.isNull())
+  if (Type.isNull()) {
+    UnsupportedCType = true;
     return Module.Types.addInteger(32);
+  }
   if (Type->isVoidType())
     return Module.VoidType;
   if (Type->isBooleanType())
     return Module.Types.addInteger(1);
+  // Atomic types have the same representation and ABI as their value type.
+  if (auto *Atomic = Type->getAs<clang::AtomicType>())
+    return convertCType(Atomic->getValueType());
+  // C complex values are two adjacent real components. Clang's ABI
+  // classification still sees the original C type, so an anonymous struct
+  // keeps the logical size and alignment without losing ABI information.
+  if (auto *Complex = Type->getAs<clang::ComplexType>()) {
+    semir::TypeId Element = convertCType(Complex->getElementType());
+    if (UnsupportedCType)
+      return Element;
+    return Module.Types.addStruct({Element, Element}, false, semir::NameId());
+  }
   if (Type->isIntegerType()) {
     if (Type->isEnumeralType()) {
       auto *Enum = llvm::cast<clang::EnumType>(Type)->getDecl();
@@ -662,7 +680,8 @@ semir::TypeId CImporter::Impl::convertCType(clang::QualType Type) {
   }
   if (Type->isRealFloatingType()) {
     const llvm::fltSemantics *Semantics = nullptr;
-    if (Type->isSpecificBuiltinType(clang::BuiltinType::Half))
+    if (Type->isSpecificBuiltinType(clang::BuiltinType::Half) ||
+        Type->isSpecificBuiltinType(clang::BuiltinType::Float16))
       return Module.Types.addFloat(semir::FloatKind::Half);
     if (Type->isSpecificBuiltinType(clang::BuiltinType::BFloat16))
       return Module.Types.addFloat(semir::FloatKind::BFloat);
@@ -721,11 +740,10 @@ semir::TypeId CImporter::Impl::convertCType(clang::QualType Type) {
     return Module.Types.addFunction(convertCType(Function->getReturnType()),
                                     Params, Function->isVariadic());
   }
-  if (Type->isFunctionType()) {
-    auto *Function = Type->castAs<clang::FunctionProtoType>();
+  if (auto *Function = Type->getAs<clang::FunctionNoProtoType>())
     return Module.Types.addFunction(convertCType(Function->getReturnType()), {},
                                     true);
-  }
+  UnsupportedCType = true;
   return Module.Types.addInteger(32);
 }
 
@@ -746,10 +764,13 @@ CImporter::Impl::buildCRecordLayout(clang::RecordDecl *Decl) {
   };
   llvm::SmallVector<Field, 8> Fields;
   Fields.reserve(Decl->getNumFields());
+  bool Unsupported = false;
   for (clang::FieldDecl *FieldDecl : Decl->fields()) {
     clang::QualType FieldType = FieldDecl->getType();
     Field Field;
+    UnsupportedCType = false;
     Field.Type = convertCType(FieldType);
+    Unsupported |= UnsupportedCType;
     if (!FieldDecl->getName().empty())
       Field.Name = Module.Names.add(FieldDecl->getName());
     Field.Size = AST->getTypeSizeInChars(FieldType).getQuantity();
@@ -766,9 +787,12 @@ CImporter::Impl::buildCRecordLayout(clang::RecordDecl *Decl) {
     if (Field.Size == 0)
       HasFlexible = true;
   }
-  if (IsUnion || HasBitField || Fields.empty() || Size == 0 || HasFlexible) {
+  if (Unsupported || IsUnion || HasBitField || Fields.empty() || Size == 0 ||
+      HasFlexible) {
     makeStorageFields(Size, Align, Layout.Fields);
     Layout.Packed = false;
+    // The record itself is representable: its bytes and alignment are kept.
+    UnsupportedCType = false;
     return Layout;
   }
 
@@ -800,6 +824,7 @@ CImporter::Impl::buildCRecordLayout(clang::RecordDecl *Decl) {
   } else if (!(NaturalMatches && Size == NaturalSize && Align == MaxAlign)) {
     makeStorageFields(Size, Align, Layout.Fields);
     Layout.Packed = false;
+    UnsupportedCType = false;
     return Layout;
   }
   Layout.Fields.reserve(Fields.size());
@@ -808,6 +833,7 @@ CImporter::Impl::buildCRecordLayout(clang::RecordDecl *Decl) {
     Layout.Fields.push_back(Field.Type);
     Layout.FieldNames.push_back(Field.Name);
   }
+  UnsupportedCType = false;
   return Layout;
 }
 
@@ -1509,7 +1535,12 @@ void CImporter::Impl::importCTypedef(clang::TypedefNameDecl *Decl,
   if (Name.empty())
     return;
   CRecordNamespace.assign(NameSpace.begin(), NameSpace.end());
+  UnsupportedCType = false;
   semir::TypeId Type = convertCType(Decl->getUnderlyingType());
+  // A typedef for a type pllvm cannot represent has no usable named type;
+  // leave it out so uses of the name are reported as undeclared.
+  if (UnsupportedCType)
+    return;
   llvm::SmallString<64> Qualified;
   setQualifiedName(Qualified, NameSpace, Name, /*AlwaysSeparate=*/true);
   Hooks.addNamedType(Qualified, Type);
@@ -1532,7 +1563,12 @@ void CImporter::Impl::importCVar(clang::VarDecl *Decl,
   CRecordNamespace.assign(NameSpace.begin(), NameSpace.end());
   semir::Global Global;
   Global.Name = Module.Names.add(Name);
+  UnsupportedCType = false;
   Global.Type = convertCType(Decl->getType());
+  // Skip a global whose type has no pllvm representation rather than exposing
+  // the placeholder type.
+  if (UnsupportedCType)
+    return;
   Global.Link = semir::Linkage::External;
   Global.IsDeclaration = true;
   Global.IsConstant = Decl->getType().isConstQualified();
@@ -1624,11 +1660,24 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
   }
 
   CRecordNamespace.assign(NameSpace.begin(), NameSpace.end());
+  UnsupportedCType = false;
   semir::TypeId LogicalReturn = convertCType(Decl->getReturnType());
+  bool Unsupported = UnsupportedCType;
   llvm::SmallVector<semir::TypeId, 8> LogicalParams;
   LogicalParams.reserve(Decl->getNumParams());
-  for (clang::ParmVarDecl *Param : Decl->parameters())
+  for (clang::ParmVarDecl *Param : Decl->parameters()) {
+    UnsupportedCType = false;
     LogicalParams.push_back(convertCType(Param->getType()));
+    Unsupported |= UnsupportedCType;
+  }
+  UnsupportedCType = false;
+  if (Unsupported) {
+    Diagnostics.report(
+        DiagnosticID::warn_c_function_skipped, SourceLocation(),
+        {FunctionName.str(),
+         "its signature uses a C type that cannot be represented"});
+    return;
+  }
   bool VarArg = Decl->isVariadic();
 
   CAbiInfo ReturnAbi;

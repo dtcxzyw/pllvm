@@ -1,0 +1,13 @@
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; _Float16 is a 16-bit floating-point type, not float. Atomic types use the
+; ABI of their value type.
+; CHECK: declare half @f16_id(half)
+; CHECK: declare i32 @atomic_id(i32)
+
+importC "c_float16.h" as c
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
