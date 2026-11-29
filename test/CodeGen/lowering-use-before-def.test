@@ -1,10 +1,10 @@
 ; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
 
 ; A procedural macro can place its insertion point before a value that has not
-; been lowered yet, so the add sees a null operand. Lowering must report an
-; error instead of passing the null value to the IRBuilder.
+; been lowered yet. The frontend rejects the operation before lowering, and the
+; compiler must report a source-located diagnostic instead of crashing.
 
-; CHECK: error:
+; CHECK: error: builder operation failed: operand is not defined before the insertion point
 ; CHECK-NOT: PLEASE submit a bug report
 ; CHECK-NOT: Stack dump
 

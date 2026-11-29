@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; A named type alias may name a non-struct type such as a function type. The
+; alias must not corrupt the structural data of the surrounding type records.
+
+%A = type { i32 }
+%F = type i32 (i32)
+
+define void @f() {
+entry:
+  ret void
+}
+
+; CHECK: define void @f() {
+; CHECK: ret void

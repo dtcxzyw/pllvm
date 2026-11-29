@@ -227,3 +227,44 @@ entry:
   EXPECT_EQ(Aexp->getDLLStorageClass(),
             llvm::GlobalValue::DLLExportStorageClass);
 }
+
+TEST(Lowering, MalformedTypeRecordReportsError) {
+  // A corrupt or user-supplied interface can contain a type record whose
+  // type-list range points outside the store. Lowering must report an error
+  // instead of slicing the list out of range.
+  SourceManager Source;
+  DiagnosticEngine Diagnostics(Source);
+  FileID File = Source.addBuffer("test.pll", R"(%S = type { i32 }
+define void @f() {
+entry:
+  ret void
+}
+)");
+  ParsedFile Parsed = Parser::parse(Source, File, Diagnostics);
+  Sema Sema(Source, Parsed, Diagnostics, SemaOptions());
+  auto SemResult = Sema.run();
+  ASSERT_TRUE(bool(SemResult));
+  semir::Module Module = std::move(*SemResult);
+
+  semir::TypeId StructId;
+  for (size_t I = 0; I != Module.Types.size(); ++I) {
+    auto Id = semir::TypeId(static_cast<uint32_t>(I));
+    if (Module.Types.get(Id).Kind == semir::TypeKind::Struct) {
+      StructId = Id;
+      break;
+    }
+  }
+  ASSERT_TRUE(StructId.isValid());
+  semir::Type &Record = Module.Types.get(StructId);
+  Record.Data0 = static_cast<uint32_t>(Module.Types.typeListSize() + 1);
+  Record.Data1 = 1;
+
+  llvm::LLVMContext Context;
+  LoweringOptions Options;
+  Options.TargetTriple = "x86_64-unknown-linux-gnu";
+  auto Lowered = lowerToLLVM(Module, Context, Options);
+  ASSERT_FALSE(bool(Lowered));
+  std::string Error = llvm::toString(Lowered.takeError());
+  EXPECT_NE(Error.find("malformed type record"), std::string::npos) << Error;
+  EXPECT_NE(Error.find("out of range"), std::string::npos) << Error;
+}
