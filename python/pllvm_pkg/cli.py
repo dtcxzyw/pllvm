@@ -194,6 +194,29 @@ def compiler() -> str:
     return os.environ.get("PLLVM_COMPILER", "pllvm")
 
 
+_HOST_TRIPLE: str | None = None
+
+
+def host_target_triple() -> str:
+    """Return the clang host triple used for native builds."""
+    global _HOST_TRIPLE
+    if _HOST_TRIPLE is not None:
+        return _HOST_TRIPLE
+    candidate = os.environ.get("PLLVM_CLANG") or shutil.which("clang")
+    if not candidate:
+        _HOST_TRIPLE = ""
+        return _HOST_TRIPLE
+    try:
+        result = subprocess.run(
+            [candidate, "-dumpmachine"], capture_output=True, text=True
+        )
+    except OSError:
+        _HOST_TRIPLE = ""
+        return _HOST_TRIPLE
+    _HOST_TRIPLE = result.stdout.strip() if result.returncode == 0 else ""
+    return _HOST_TRIPLE
+
+
 def find_manifest(start: Path) -> Path:
     current = start.resolve()
     while True:
@@ -2526,7 +2549,7 @@ def _build_environment(
         "PLLVM_PKG_DIALECT": str(package.get("dialect", "")),
         "PLLVM_OUT_DIR": "",
         "PLLVM_TARGET": target or "",
-        "PLLVM_HOST": "",
+        "PLLVM_HOST": host_target_triple(),
         "PLLVM_PROFILE": profile,
         "PLLVM_OPT_LEVEL": str(profile_config.get("opt-level", "")),
         "PLLVM_DEBUG": str(profile_config.get("debug", "")),

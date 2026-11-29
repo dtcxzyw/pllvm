@@ -375,7 +375,7 @@ def test_build_forwards_remark_options(tmp_path, monkeypatch):
     )
     calls = []
 
-    def fake_run(command, cwd=None, env=None):
+    def fake_run(command, cwd=None, env=None, **kwargs):
         calls.append(list(command))
         if "-o" in command:
             output = Path(command[command.index("-o") + 1])
@@ -388,6 +388,7 @@ def test_build_forwards_remark_options(tmp_path, monkeypatch):
 
         class Result:
             returncode = 0
+            stdout = ""
 
         return Result()
 
@@ -1128,3 +1129,10 @@ def test_weak_dependency_features_apply_after_strong_requests(tmp_path):
     selection = cli.resolve_features(document, ["weak"])
     assert "opt" not in selection.enabled_dependencies
     assert "opt" not in selection.dep_features
+
+
+def test_build_environment_reports_host_triple(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "host_target_triple", lambda: "x86_64-test-linux")
+    document = {"package": {"name": "app", "version": "0.1.0"}}
+    environment = cli._build_environment(document, tmp_path, "dev", {}, None, 2)
+    assert environment["PLLVM_HOST"] == "x86_64-test-linux"
