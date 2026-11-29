@@ -7,8 +7,8 @@ LLVM IR. It keeps the IR explicit while adding the structure needed for larger
 programs, and defines its semantics on the LLVM IR abstract machine.
 
 The [language manual](docs/README.md) covers the language and toolchain. The
-compiler is under active development; the manual describes the intended
-language.
+compiler is under active development; the manual describes the language and
+toolchain behavior implemented in this tree.
 
 ## Development setup
 
