@@ -93,6 +93,20 @@ def main():
         if missing:
             return fail("missing instruction form rows: " + ", ".join(sorted(missing)))
 
+    instruction_form_groups = coverage.get("instructionFormGroups")
+    if instruction_form_groups:
+        instruction_names = {name for kind, name in seen if kind == "instruction"}
+        metadata_names = {name for kind, name in seen if kind == "metadata"}
+        for group, names in instruction_form_groups.items():
+            if not names:
+                return fail(f"instruction form group {group} is empty")
+            for name in names:
+                if name not in instruction_names and name not in metadata_names:
+                    return fail(
+                        f"instruction form group {group} names unknown "
+                        f"manifest row {name}"
+                    )
+
     forms = coverage["forms"]
     for category in ("type", "constant", "metadata", "module"):
         if category not in forms:

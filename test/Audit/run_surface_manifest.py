@@ -4,7 +4,10 @@
 
 Each valid row is compiled on its own. The emitted textual IR must contain the
 row's expected construct and, when llvm-as is available, must assemble with the
-pinned LLVM toolchain. Invalid rows pin the diagnostic for a rejected form.
+pinned LLVM toolchain. When a row claims to describe an LLVM 24 construct, its
+source must also assemble with llvm-as, so a row cannot pass by relying on
+syntax that the pinned LLVM rejects. Rows for pllvm-only syntax opt out with
+`skip_source_assemble`. Invalid rows pin the diagnostic for a rejected form.
 Rows are the source of truth: adding a construct to the manifest adds a test.
 """
 
@@ -20,9 +23,24 @@ def run(pllvm, llvm_as, row):
     with tempfile.TemporaryDirectory(prefix="pllvm-surface-") as directory:
         directory = Path(directory)
         source = directory / "case.pll"
-        output = directory / "case.ll"
+        llvm_source = directory / "case.ll"
+        output = directory / "case.out.ll"
         object_file = directory / "case.bc"
         source.write_text(row["source"])
+
+        if llvm_as and "error" not in row and not row.get("skip_source_assemble"):
+            llvm_source.write_text(row["source"])
+            assembled_source = subprocess.run(
+                [llvm_as, str(llvm_source), "-o", str(object_file)],
+                capture_output=True,
+                text=True,
+            )
+            if assembled_source.returncode != 0:
+                return (
+                    "llvm-as rejected the row source; the row does not "
+                    "describe LLVM 24 IR:\n" + assembled_source.stderr
+                )
+
         result = subprocess.run(
             [pllvm, "--emit-llvm-text", str(source), "-o", str(output)],
             capture_output=True,
@@ -39,8 +57,9 @@ def run(pllvm, llvm_as, row):
         if result.returncode != 0:
             return f"compilation failed:\n{result.stderr}"
         text = output.read_text()
-        if row["expect"] not in text:
-            return f"expected {row['expect']!r} not found in:\n{text}"
+        for expected in row.get("expect_all", [row["expect"]]):
+            if expected not in text:
+                return f"expected {expected!r} not found in:\n{text}"
         if llvm_as and not row.get("skip_assemble"):
             assembled = subprocess.run(
                 [llvm_as, str(output), "-o", str(object_file)],

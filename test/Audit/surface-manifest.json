@@ -224,9 +224,8 @@
   {
     "kind": "type",
     "name": "target_ext",
-    "source": "@v = global target(\"spirv.Image\", i32, 1) zeroinitializer\n",
-    "expect": "target(\"spirv.Image\", i32, 1)",
-    "skip_assemble": true
+    "source": "define target(\"spirv.Image\", i32, 1) @f(target(\"spirv.Image\", i32, 1) %x) {\nentry:\n  ret target(\"spirv.Image\", i32, 1) %x\n}\n",
+    "expect": "ret target(\"spirv.Image\", i32, 1) %x"
   },
   {
     "kind": "constant",
@@ -729,7 +728,7 @@
   {
     "kind": "instruction",
     "name": "store",
-    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  store i32 %x, ptr %p\n  ret i64 0\n}\n",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  store i64 %x, ptr %p\n  ret i64 0\n}\n",
     "expect": "store i64 %x, ptr %p, align 8"
   },
   {
@@ -855,7 +854,7 @@
   {
     "kind": "instruction",
     "name": "extractelement",
-    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = extractelement <4 x i32> zeroinitializer, i32 %x\n  ret i64 0\n}\n",
+    "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = extractelement <4 x i32> zeroinitializer, i64 %x\n  ret i64 0\n}\n",
     "expect": "%0 = extractelement <4 x i32> zeroinitializer, i64 %x"
   },
   {
@@ -1839,7 +1838,7 @@
   {
     "kind": "module",
     "name": "function_properties",
-    "source": "define dso_local i32 @f() section \".text.f\" unnamed_addr {\nentry:\n  ret i32 0\n}\n",
+    "source": "define dso_local i32 @f() unnamed_addr section \".text.f\" {\nentry:\n  ret i32 0\n}\n",
     "expect": "section \".text.f\""
   },
   {
@@ -2158,9 +2157,697 @@
     "kind": "constant",
     "name": "list",
     "source": "const $XS = list<i32> [1, 2, 3]\n\ndefine i32 @main() {\nentry:\n  ret i32 0\n}\n",
-    "expect": "define i32 @main"
+    "expect": "define i32 @main",
+    "skip_source_assemble": true
   },
-  {"kind": "instruction", "name": "dbgvalue", "source": "define i32 @f(i32 %x) !dbg !4 {\nentry:\n  %y = add i32 %x, 1\n  #dbg_value(i32 %y, !6, !DIExpression(), !5)\n  ret i32 %y\n}\n!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !1, producer: \"pllvm\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)\n!1 = !DIFile(filename: \"case.pll\", directory: \".\")\n!2 = !DIBasicType(name: \"int\", size: 32, encoding: DW_ATE_signed)\n!3 = !DISubroutineType(types: !7)\n!4 = distinct !DISubprogram(name: \"f\", scope: !1, file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition, scopeLine: 1)\n!5 = !DILocation(line: 3, column: 3, scope: !4)\n!6 = !DILocalVariable(name: \"y\", scope: !4, file: !1, line: 3, type: !2)\n!7 = !{!2, !2}\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!8, !9}\n!8 = !{i32 7, !\"Dwarf Version\", i32 5}\n!9 = !{i32 2, !\"Debug Info Version\", i32 3}\n", "expect": "#dbg_value(i32 %y"},
-  {"kind": "instruction", "name": "dbgdeclare", "source": "define i32 @f(i32 %x) !dbg !4 {\nentry:\n  %slot = alloca i32, align 4\n  #dbg_declare(ptr %slot, !6, !DIExpression(), !5)\n  store i32 %x, ptr %slot, align 4\n  ret i32 %x\n}\n!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !1, producer: \"pllvm\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)\n!1 = !DIFile(filename: \"case.pll\", directory: \".\")\n!2 = !DIBasicType(name: \"int\", size: 32, encoding: DW_ATE_signed)\n!3 = !DISubroutineType(types: !7)\n!4 = distinct !DISubprogram(name: \"f\", scope: !1, file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition, scopeLine: 1)\n!5 = !DILocation(line: 3, column: 3, scope: !4)\n!6 = !DILocalVariable(name: \"y\", scope: !4, file: !1, line: 3, type: !2)\n!7 = !{!2, !2}\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!8, !9}\n!8 = !{i32 7, !\"Dwarf Version\", i32 5}\n!9 = !{i32 2, !\"Debug Info Version\", i32 3}\n", "expect": "#dbg_declare(ptr %slot"},
-  {"kind": "instruction", "name": "dbglabel", "source": "define void @f() !dbg !4 {\nentry:\n  #dbg_label(!6, !5)\n  ret void\n}\n!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !1, producer: \"pllvm\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)\n!1 = !DIFile(filename: \"case.pll\", directory: \".\")\n!2 = !DIBasicType(name: \"int\", size: 32, encoding: DW_ATE_signed)\n!3 = !DISubroutineType(types: !7)\n!4 = distinct !DISubprogram(name: \"f\", scope: !1, file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition, scopeLine: 1)\n!5 = !DILocation(line: 3, column: 3, scope: !4)\n!6 = !DILabel(scope: !4, name: \"L\", file: !1, line: 3)\n!7 = !{null}\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!8, !9}\n!8 = !{i32 7, !\"Dwarf Version\", i32 5}\n!9 = !{i32 2, !\"Debug Info Version\", i32 3}\n", "expect": "#dbg_label("}
+  {
+    "kind": "instruction",
+    "name": "dbgvalue",
+    "source": "define i32 @f(i32 %x) !dbg !4 {\nentry:\n  %y = add i32 %x, 1\n  #dbg_value(i32 %y, !6, !DIExpression(), !5)\n  ret i32 %y\n}\n!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !1, producer: \"pllvm\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)\n!1 = !DIFile(filename: \"case.pll\", directory: \".\")\n!2 = !DIBasicType(name: \"int\", size: 32, encoding: DW_ATE_signed)\n!3 = !DISubroutineType(types: !7)\n!4 = distinct !DISubprogram(name: \"f\", scope: !1, file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition, scopeLine: 1)\n!5 = !DILocation(line: 3, column: 3, scope: !4)\n!6 = !DILocalVariable(name: \"y\", scope: !4, file: !1, line: 3, type: !2)\n!7 = !{!2, !2}\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!8, !9}\n!8 = !{i32 7, !\"Dwarf Version\", i32 5}\n!9 = !{i32 2, !\"Debug Info Version\", i32 3}\n",
+    "expect": "#dbg_value(i32 %y"
+  },
+  {
+    "kind": "instruction",
+    "name": "dbgdeclare",
+    "source": "define i32 @f(i32 %x) !dbg !4 {\nentry:\n  %slot = alloca i32, align 4\n  #dbg_declare(ptr %slot, !6, !DIExpression(), !5)\n  store i32 %x, ptr %slot, align 4\n  ret i32 %x\n}\n!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !1, producer: \"pllvm\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)\n!1 = !DIFile(filename: \"case.pll\", directory: \".\")\n!2 = !DIBasicType(name: \"int\", size: 32, encoding: DW_ATE_signed)\n!3 = !DISubroutineType(types: !7)\n!4 = distinct !DISubprogram(name: \"f\", scope: !1, file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition, scopeLine: 1)\n!5 = !DILocation(line: 3, column: 3, scope: !4)\n!6 = !DILocalVariable(name: \"y\", scope: !4, file: !1, line: 3, type: !2)\n!7 = !{!2, !2}\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!8, !9}\n!8 = !{i32 7, !\"Dwarf Version\", i32 5}\n!9 = !{i32 2, !\"Debug Info Version\", i32 3}\n",
+    "expect": "#dbg_declare(ptr %slot"
+  },
+  {
+    "kind": "instruction",
+    "name": "dbglabel",
+    "source": "define void @f() !dbg !4 {\nentry:\n  #dbg_label(!6, !5)\n  ret void\n}\n!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !1, producer: \"pllvm\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)\n!1 = !DIFile(filename: \"case.pll\", directory: \".\")\n!2 = !DIBasicType(name: \"int\", size: 32, encoding: DW_ATE_signed)\n!3 = !DISubroutineType(types: !7)\n!4 = distinct !DISubprogram(name: \"f\", scope: !1, file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition, scopeLine: 1)\n!5 = !DILocation(line: 3, column: 3, scope: !4)\n!6 = !DILabel(scope: !4, name: \"L\", file: !1, line: 3)\n!7 = !{null}\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!8, !9}\n!8 = !{i32 7, !\"Dwarf Version\", i32 5}\n!9 = !{i32 2, !\"Debug Info Version\", i32 3}\n",
+    "expect": "#dbg_label("
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_fastcc",
+    "source": "define fastcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define fastcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_coldcc",
+    "source": "define coldcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define coldcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_ghccc",
+    "source": "define ghccc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define ghccc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_anyregcc",
+    "source": "define anyregcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define anyregcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_preserve_mostcc",
+    "source": "define preserve_mostcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define preserve_mostcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_preserve_allcc",
+    "source": "define preserve_allcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define preserve_allcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_swiftcc",
+    "source": "define swiftcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define swiftcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_cxx_fast_tlscc",
+    "source": "define cxx_fast_tlscc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define cxx_fast_tlscc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_tailcc",
+    "source": "define tailcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define tailcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_cfguard_checkcc",
+    "source": "define cfguard_checkcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define cfguard_checkcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_swifttailcc",
+    "source": "define swifttailcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define swifttailcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_preserve_nonecc",
+    "source": "define preserve_nonecc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define preserve_nonecc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_x86_stdcallcc",
+    "source": "define x86_stdcallcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define x86_stdcallcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_x86_fastcallcc",
+    "source": "define x86_fastcallcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define x86_fastcallcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_arm_apcscc",
+    "source": "define arm_apcscc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define arm_apcscc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_arm_aapcscc",
+    "source": "define arm_aapcscc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define arm_aapcscc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_arm_aapcs_vfpcc",
+    "source": "define arm_aapcs_vfpcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define arm_aapcs_vfpcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_msp430_intrcc",
+    "source": "define msp430_intrcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define msp430_intrcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_x86_thiscallcc",
+    "source": "define x86_thiscallcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define x86_thiscallcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_intel_ocl_bicc",
+    "source": "define intel_ocl_bicc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define intel_ocl_bicc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_x86_64_sysvcc",
+    "source": "define x86_64_sysvcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define x86_64_sysvcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_win64cc",
+    "source": "define win64cc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define win64cc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_x86_vectorcallcc",
+    "source": "define x86_vectorcallcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define x86_vectorcallcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_x86_regcallcc",
+    "source": "define x86_regcallcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define x86_regcallcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "load_atomic_unordered",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %v = load atomic i32, ptr %p unordered, align 4\n  ret i32 %v\n}\n",
+    "expect": "load atomic i32, ptr %p unordered, align 4"
+  },
+  {
+    "kind": "instruction",
+    "name": "load_atomic_monotonic",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %v = load atomic i32, ptr %p monotonic, align 4\n  ret i32 %v\n}\n",
+    "expect": "load atomic i32, ptr %p monotonic, align 4"
+  },
+  {
+    "kind": "instruction",
+    "name": "load_atomic_acquire",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %v = load atomic i32, ptr %p acquire, align 4\n  ret i32 %v\n}\n",
+    "expect": "load atomic i32, ptr %p acquire, align 4"
+  },
+  {
+    "kind": "instruction",
+    "name": "load_atomic_seq_cst",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %v = load atomic i32, ptr %p seq_cst, align 4\n  ret i32 %v\n}\n",
+    "expect": "load atomic i32, ptr %p seq_cst, align 4"
+  },
+  {
+    "kind": "instruction",
+    "name": "store_atomic_monotonic",
+    "source": "define void @f(ptr %p, i32 %v) {\nentry:\n  store atomic i32 %v, ptr %p monotonic, align 4\n  ret void\n}\n",
+    "expect": "store atomic i32 %v, ptr %p monotonic, align 4"
+  },
+  {
+    "kind": "instruction",
+    "name": "store_atomic_release",
+    "source": "define void @f(ptr %p, i32 %v) {\nentry:\n  store atomic i32 %v, ptr %p release, align 4\n  ret void\n}\n",
+    "expect": "store atomic i32 %v, ptr %p release, align 4"
+  },
+  {
+    "kind": "instruction",
+    "name": "store_atomic_seq_cst",
+    "source": "define void @f(ptr %p, i32 %v) {\nentry:\n  store atomic i32 %v, ptr %p seq_cst, align 4\n  ret void\n}\n",
+    "expect": "store atomic i32 %v, ptr %p seq_cst, align 4"
+  },
+  {
+    "kind": "instruction",
+    "name": "fence_acquire",
+    "source": "define void @f() {\nentry:\n  fence acquire\n  ret void\n}\n",
+    "expect": "fence acquire"
+  },
+  {
+    "kind": "instruction",
+    "name": "fence_release",
+    "source": "define void @f() {\nentry:\n  fence release\n  ret void\n}\n",
+    "expect": "fence release"
+  },
+  {
+    "kind": "instruction",
+    "name": "fence_acq_rel",
+    "source": "define void @f() {\nentry:\n  fence acq_rel\n  ret void\n}\n",
+    "expect": "fence acq_rel"
+  },
+  {
+    "kind": "instruction",
+    "name": "fence_seq_cst",
+    "source": "define void @f() {\nentry:\n  fence seq_cst\n  ret void\n}\n",
+    "expect": "fence seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "load_atomic_volatile",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %v = load atomic volatile i32, ptr %p seq_cst, align 4\n  ret i32 %v\n}\n",
+    "expect": "load atomic volatile i32"
+  },
+  {
+    "kind": "instruction",
+    "name": "load_elementwise",
+    "source": "define <4 x i32> @f(ptr %p) {\nentry:\n  %v = load atomic elementwise <4 x i32>, ptr %p monotonic, align 16\n  ret <4 x i32> %v\n}\n",
+    "expect": "load atomic elementwise <4 x i32>"
+  },
+  {
+    "kind": "instruction",
+    "name": "store_elementwise",
+    "source": "define void @f(ptr %p, <4 x i32> %v) {\nentry:\n  store atomic elementwise <4 x i32> %v, ptr %p monotonic, align 16\n  ret void\n}\n",
+    "expect": "store atomic elementwise <4 x i32>"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_elementwise",
+    "source": "define <4 x i32> @f(ptr %p, <4 x i32> %v) {\nentry:\n  %r = atomicrmw elementwise add ptr %p, <4 x i32> %v monotonic\n  ret <4 x i32> %r\n}\n",
+    "expect": "atomicrmw elementwise add"
+  },
+  {
+    "kind": "instruction",
+    "name": "load_syncscope",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %v = load atomic i32, ptr %p syncscope(\"singlethread\") seq_cst, align 4\n  ret i32 %v\n}\n",
+    "expect": "syncscope(\"singlethread\") seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "store_syncscope",
+    "source": "define void @f(ptr %p, i32 %v) {\nentry:\n  store atomic i32 %v, ptr %p syncscope(\"singlethread\") seq_cst, align 4\n  ret void\n}\n",
+    "expect": "syncscope(\"singlethread\") seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_syncscope",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw add ptr %p, i32 1 syncscope(\"singlethread\") seq_cst\n  ret i32 %r\n}\n",
+    "expect": "syncscope(\"singlethread\") seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "cmpxchg_syncscope",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = cmpxchg ptr %p, i32 1, i32 2 syncscope(\"singlethread\") seq_cst seq_cst\n  ret i32 0\n}\n",
+    "expect": "syncscope(\"singlethread\") seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "fence_syncscope",
+    "source": "define void @f() {\nentry:\n  fence syncscope(\"singlethread\") seq_cst\n  ret void\n}\n",
+    "expect": "fence syncscope(\"singlethread\") seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_xchg",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw xchg ptr %p, i32 1 seq_cst\n  ret i32 %r\n}\n",
+    "expect": "atomicrmw xchg ptr %p, i32 1 seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_add",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw add ptr %p, i32 1 seq_cst\n  ret i32 %r\n}\n",
+    "expect": "atomicrmw add ptr %p, i32 1 seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_sub",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw sub ptr %p, i32 1 seq_cst\n  ret i32 %r\n}\n",
+    "expect": "atomicrmw sub ptr %p, i32 1 seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_and",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw and ptr %p, i32 1 seq_cst\n  ret i32 %r\n}\n",
+    "expect": "atomicrmw and ptr %p, i32 1 seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_nand",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw nand ptr %p, i32 1 seq_cst\n  ret i32 %r\n}\n",
+    "expect": "atomicrmw nand ptr %p, i32 1 seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_or",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw or ptr %p, i32 1 seq_cst\n  ret i32 %r\n}\n",
+    "expect": "atomicrmw or ptr %p, i32 1 seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_xor",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw xor ptr %p, i32 1 seq_cst\n  ret i32 %r\n}\n",
+    "expect": "atomicrmw xor ptr %p, i32 1 seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_max",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw max ptr %p, i32 1 seq_cst\n  ret i32 %r\n}\n",
+    "expect": "atomicrmw max ptr %p, i32 1 seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_min",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw min ptr %p, i32 1 seq_cst\n  ret i32 %r\n}\n",
+    "expect": "atomicrmw min ptr %p, i32 1 seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_umax",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw umax ptr %p, i32 1 seq_cst\n  ret i32 %r\n}\n",
+    "expect": "atomicrmw umax ptr %p, i32 1 seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_umin",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw umin ptr %p, i32 1 seq_cst\n  ret i32 %r\n}\n",
+    "expect": "atomicrmw umin ptr %p, i32 1 seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_uinc_wrap",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw uinc_wrap ptr %p, i32 1 seq_cst\n  ret i32 %r\n}\n",
+    "expect": "atomicrmw uinc_wrap ptr %p, i32 1 seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_udec_wrap",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw udec_wrap ptr %p, i32 1 seq_cst\n  ret i32 %r\n}\n",
+    "expect": "atomicrmw udec_wrap ptr %p, i32 1 seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_usub_cond",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw usub_cond ptr %p, i32 1 seq_cst\n  ret i32 %r\n}\n",
+    "expect": "atomicrmw usub_cond ptr %p, i32 1 seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_usub_sat",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %r = atomicrmw usub_sat ptr %p, i32 1 seq_cst\n  ret i32 %r\n}\n",
+    "expect": "atomicrmw usub_sat ptr %p, i32 1 seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_fadd",
+    "source": "define float @f(ptr %p, float %v) {\nentry:\n  %r = atomicrmw fadd ptr %p, float %v seq_cst\n  ret float %r\n}\n",
+    "expect": "atomicrmw fadd ptr %p, float %v seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_fsub",
+    "source": "define float @f(ptr %p, float %v) {\nentry:\n  %r = atomicrmw fsub ptr %p, float %v seq_cst\n  ret float %r\n}\n",
+    "expect": "atomicrmw fsub ptr %p, float %v seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_fmax",
+    "source": "define float @f(ptr %p, float %v) {\nentry:\n  %r = atomicrmw fmax ptr %p, float %v seq_cst\n  ret float %r\n}\n",
+    "expect": "atomicrmw fmax ptr %p, float %v seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_fmin",
+    "source": "define float @f(ptr %p, float %v) {\nentry:\n  %r = atomicrmw fmin ptr %p, float %v seq_cst\n  ret float %r\n}\n",
+    "expect": "atomicrmw fmin ptr %p, float %v seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_fmaximum",
+    "source": "define float @f(ptr %p, float %v) {\nentry:\n  %r = atomicrmw fmaximum ptr %p, float %v seq_cst\n  ret float %r\n}\n",
+    "expect": "atomicrmw fmaximum ptr %p, float %v seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_fminimum",
+    "source": "define float @f(ptr %p, float %v) {\nentry:\n  %r = atomicrmw fminimum ptr %p, float %v seq_cst\n  ret float %r\n}\n",
+    "expect": "atomicrmw fminimum ptr %p, float %v seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_fmaximumnum",
+    "source": "define float @f(ptr %p, float %v) {\nentry:\n  %r = atomicrmw fmaximumnum ptr %p, float %v seq_cst\n  ret float %r\n}\n",
+    "expect": "atomicrmw fmaximumnum ptr %p, float %v seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "atomicrmw_fminimumnum",
+    "source": "define float @f(ptr %p, float %v) {\nentry:\n  %r = atomicrmw fminimumnum ptr %p, float %v seq_cst\n  ret float %r\n}\n",
+    "expect": "atomicrmw fminimumnum ptr %p, float %v seq_cst"
+  },
+  {
+    "kind": "instruction",
+    "name": "fadd_reassoc",
+    "source": "define float @f(float %a, float %b) {\nentry:\n  %r = fadd reassoc float %a, %b\n  ret float %r\n}\n",
+    "expect": "fadd reassoc float %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "fadd_nnan",
+    "source": "define float @f(float %a, float %b) {\nentry:\n  %r = fadd nnan float %a, %b\n  ret float %r\n}\n",
+    "expect": "fadd nnan float %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "fadd_ninf",
+    "source": "define float @f(float %a, float %b) {\nentry:\n  %r = fadd ninf float %a, %b\n  ret float %r\n}\n",
+    "expect": "fadd ninf float %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "fadd_nsz",
+    "source": "define float @f(float %a, float %b) {\nentry:\n  %r = fadd nsz float %a, %b\n  ret float %r\n}\n",
+    "expect": "fadd nsz float %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "fadd_arcp",
+    "source": "define float @f(float %a, float %b) {\nentry:\n  %r = fadd arcp float %a, %b\n  ret float %r\n}\n",
+    "expect": "fadd arcp float %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "fadd_contract",
+    "source": "define float @f(float %a, float %b) {\nentry:\n  %r = fadd contract float %a, %b\n  ret float %r\n}\n",
+    "expect": "fadd contract float %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "fadd_afn",
+    "source": "define float @f(float %a, float %b) {\nentry:\n  %r = fadd afn float %a, %b\n  ret float %r\n}\n",
+    "expect": "fadd afn float %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "fadd_fast",
+    "source": "define float @f(float %a, float %b) {\nentry:\n  %r = fadd fast float %a, %b\n  ret float %r\n}\n",
+    "expect": "fadd fast float %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "fptrunc_fast",
+    "source": "define float @f(double %a) {\nentry:\n  %r = fptrunc fast double %a to float\n  ret float %r\n}\n",
+    "expect": "fptrunc fast double"
+  },
+  {
+    "kind": "instruction",
+    "name": "fpext_fast",
+    "source": "define double @f(float %a) {\nentry:\n  %r = fpext fast float %a to double\n  ret double %r\n}\n",
+    "expect": "fpext fast float"
+  },
+  {
+    "kind": "instruction",
+    "name": "uitofp_fast",
+    "source": "define float @f(i32 %a) {\nentry:\n  %r = uitofp fast i32 %a to float\n  ret float %r\n}\n",
+    "expect": "uitofp fast i32"
+  },
+  {
+    "kind": "instruction",
+    "name": "sitofp_fast",
+    "source": "define double @f(i32 %a) {\nentry:\n  %r = sitofp fast i32 %a to double\n  ret double %r\n}\n",
+    "expect": "sitofp fast i32"
+  },
+  {
+    "kind": "instruction",
+    "name": "select_fast",
+    "source": "define float @f(i1 %c, float %a, float %b) {\nentry:\n  %r = select fast i1 %c, float %a, float %b\n  ret float %r\n}\n",
+    "expect": "select fast i1"
+  },
+  {
+    "kind": "instruction",
+    "name": "add_nuw",
+    "source": "define i32 @f(i32 %a, i32 %b) {\nentry:\n  %r = add nuw i32 %a, %b\n  ret i32 %r\n}\n",
+    "expect": "add nuw i32 %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "add_nsw",
+    "source": "define i32 @f(i32 %a, i32 %b) {\nentry:\n  %r = add nsw i32 %a, %b\n  ret i32 %r\n}\n",
+    "expect": "add nsw i32 %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "add_nuw_nsw",
+    "source": "define i32 @f(i32 %a, i32 %b) {\nentry:\n  %r = add nuw nsw i32 %a, %b\n  ret i32 %r\n}\n",
+    "expect": "add nuw nsw i32 %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "sub_nuw_nsw",
+    "source": "define i32 @f(i32 %a, i32 %b) {\nentry:\n  %r = sub nuw nsw i32 %a, %b\n  ret i32 %r\n}\n",
+    "expect": "sub nuw nsw i32 %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "mul_nuw_nsw",
+    "source": "define i32 @f(i32 %a, i32 %b) {\nentry:\n  %r = mul nuw nsw i32 %a, %b\n  ret i32 %r\n}\n",
+    "expect": "mul nuw nsw i32 %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "shl_nuw_nsw",
+    "source": "define i32 @f(i32 %a, i32 %b) {\nentry:\n  %r = shl nuw nsw i32 %a, %b\n  ret i32 %r\n}\n",
+    "expect": "shl nuw nsw i32 %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "udiv_exact",
+    "source": "define i32 @f(i32 %a, i32 %b) {\nentry:\n  %r = udiv exact i32 %a, %b\n  ret i32 %r\n}\n",
+    "expect": "udiv exact i32 %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "sdiv_exact",
+    "source": "define i32 @f(i32 %a, i32 %b) {\nentry:\n  %r = sdiv exact i32 %a, %b\n  ret i32 %r\n}\n",
+    "expect": "sdiv exact i32 %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "lshr_exact",
+    "source": "define i32 @f(i32 %a, i32 %b) {\nentry:\n  %r = lshr exact i32 %a, %b\n  ret i32 %r\n}\n",
+    "expect": "lshr exact i32 %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "ashr_exact",
+    "source": "define i32 @f(i32 %a, i32 %b) {\nentry:\n  %r = ashr exact i32 %a, %b\n  ret i32 %r\n}\n",
+    "expect": "ashr exact i32 %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "or_disjoint",
+    "source": "define i32 @f(i32 %a, i32 %b) {\nentry:\n  %r = or disjoint i32 %a, %b\n  ret i32 %r\n}\n",
+    "expect": "or disjoint i32 %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "zext_nneg",
+    "source": "define i64 @f(i32 %a) {\nentry:\n  %r = zext nneg i32 %a to i64\n  ret i64 %r\n}\n",
+    "expect": "zext nneg i32 %a to i64"
+  },
+  {
+    "kind": "instruction",
+    "name": "uitofp_nneg",
+    "source": "define float @f(i32 %a) {\nentry:\n  %r = uitofp nneg i32 %a to float\n  ret float %r\n}\n",
+    "expect": "uitofp nneg i32 %a to float"
+  },
+  {
+    "kind": "instruction",
+    "name": "icmp_samesign",
+    "source": "define i1 @f(i32 %a, i32 %b) {\nentry:\n  %r = icmp samesign ult i32 %a, %b\n  ret i1 %r\n}\n",
+    "expect": "icmp samesign ult i32 %a, %b"
+  },
+  {
+    "kind": "instruction",
+    "name": "gep_inbounds",
+    "source": "define ptr @f(ptr %p) {\nentry:\n  %r = getelementptr inbounds i8, ptr %p, i64 1\n  ret ptr %r\n}\n",
+    "expect": "getelementptr inbounds i8, ptr %p, i64 1"
+  },
+  {
+    "kind": "instruction",
+    "name": "gep_nuw",
+    "source": "define ptr @f(ptr %p) {\nentry:\n  %r = getelementptr nuw i8, ptr %p, i64 1\n  ret ptr %r\n}\n",
+    "expect": "getelementptr nuw i8, ptr %p, i64 1"
+  },
+  {
+    "kind": "instruction",
+    "name": "gep_nusw",
+    "source": "define ptr @f(ptr %p) {\nentry:\n  %r = getelementptr nusw i8, ptr %p, i64 1\n  ret ptr %r\n}\n",
+    "expect": "getelementptr nusw i8, ptr %p, i64 1"
+  },
+  {
+    "kind": "instruction",
+    "name": "gep_inbounds_nuw_nusw",
+    "source": "define ptr @f(ptr %p) {\nentry:\n  %r = getelementptr inbounds nuw nusw i8, ptr %p, i64 1\n  ret ptr %r\n}\n",
+    "expect": "getelementptr inbounds nuw i8, ptr %p, i64 1"
+  },
+  {
+    "kind": "instruction",
+    "name": "alloca_align",
+    "source": "define ptr @f() {\nentry:\n  %p = alloca i32, align 32\n  ret ptr %p\n}\n",
+    "expect": "alloca i32, align 32"
+  },
+  {
+    "kind": "instruction",
+    "name": "load_volatile",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %v = load volatile i32, ptr %p, align 4\n  ret i32 %v\n}\n",
+    "expect": "load volatile i32"
+  },
+  {
+    "kind": "instruction",
+    "name": "store_volatile",
+    "source": "define void @f(ptr %p, i32 %v) {\nentry:\n  store volatile i32 %v, ptr %p, align 4\n  ret void\n}\n",
+    "expect": "store volatile i32"
+  },
+  {
+    "kind": "metadata",
+    "name": "prof_branch_weights",
+    "source": "define void @f(i1 %c) {\nentry:\n  br i1 %c, label %a, label %b, !prof !0\na:\n  ret void\nb:\n  ret void\n}\n!0 = !{!\"branch_weights\", i32 1, i32 1000}\n",
+    "expect": "!prof !"
+  },
+  {
+    "kind": "metadata",
+    "name": "tbaa_access_tag",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %v = load i32, ptr %p, align 4, !tbaa !0\n  ret i32 %v\n}\n!0 = !{!1, !1, i64 0}\n!1 = !{!\"int\", !2, i64 0}\n!2 = !{!\"Simple C/C++ TBAA\"}\n",
+    "expect": "!tbaa !"
+  },
+  {
+    "kind": "metadata",
+    "name": "alias_scope",
+    "source": "define void @f(ptr %p, ptr %q) {\nentry:\n  %v = load i32, ptr %p, align 4, !alias.scope !0\n  store i32 %v, ptr %q, align 4, !noalias !0\n  ret void\n}\n!0 = !{!1}\n!1 = !{!1, !2}\n!2 = !{!2, i1 false}\n",
+    "expect": "!alias.scope !"
+  },
+  {
+    "kind": "metadata",
+    "name": "nontemporal",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %v = load i32, ptr %p, align 4, !nontemporal !0\n  ret i32 %v\n}\n!0 = !{i32 1}\n",
+    "expect": "!nontemporal !"
+  },
+  {
+    "kind": "metadata",
+    "name": "invariant_load",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %v = load i32, ptr %p, align 4, !invariant.load !0\n  ret i32 %v\n}\n!0 = !{}\n",
+    "expect": "!invariant.load !"
+  },
+  {
+    "kind": "metadata",
+    "name": "llvm_loop",
+    "source": "define void @f(i32 %n) {\nentry:\n  br label %loop\nloop:\n  %i = phi i32 [ 0, %entry ], [ %next, %loop ]\n  %next = add i32 %i, 1\n  %c = icmp slt i32 %next, %n\n  br i1 %c, label %loop, label %exit, !llvm.loop !0\nexit:\n  ret void\n}\n!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.unroll.disable\"}\n",
+    "expect": "!llvm.loop !"
+  },
+  {
+    "kind": "metadata",
+    "name": "range",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %v = load i32, ptr %p, align 4, !range !0\n  ret i32 %v\n}\n!0 = !{i32 0, i32 100}\n",
+    "expect": "!range !"
+  },
+  {
+    "kind": "metadata",
+    "name": "noundef",
+    "source": "define i32 @f(ptr %p) {\nentry:\n  %v = load i32, ptr %p, align 4, !noundef !0\n  ret i32 %v\n}\n!0 = !{}\n",
+    "expect": "!noundef !"
+  },
+  {
+    "kind": "metadata",
+    "name": "annotation",
+    "source": "define void @f() {\nentry:\n  ret void, !annotation !0\n}\n!0 = !{!\"note\"}\n",
+    "expect": "!annotation !"
+  },
+  {
+    "kind": "metadata",
+    "name": "absolute_symbol",
+    "source": "@g = global [4 x i8] zeroinitializer, !absolute_symbol !0\n!0 = !{i64 0, i64 4}\n",
+    "expect": "!absolute_symbol !"
+  },
+  {
+    "kind": "metadata",
+    "name": "callback",
+    "source": "@g = global ptr null, !callback !0\n!0 = !{ptr @f, i32 0, ptr null}\ndeclare void @f()\n",
+    "expect": "!callback !"
+  }
 ]
