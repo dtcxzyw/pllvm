@@ -479,6 +479,16 @@ void Expander::buildQuoteTemplates(
       TokenKind Kind = Buffer.getToken(Token).Kind;
       llvm::StringRef Spelling = Buffer.getSpelling(Token);
       uint32_t Line = Buffer.getLine(Token);
+      // Reject nesting while collecting the definition so an unusable macro is
+      // diagnosed at its own quote instead of only when it is invoked.
+      if (Kind == TokenKind::Identifier && Spelling == "quote" &&
+          J + 1 < Close &&
+          Buffer.getToken(TokenIndex(J + 1)).Kind == TokenKind::LBrace) {
+        Diagnostics.report(DiagnosticID::err_macro_invalid,
+                           Buffer.getLocation(Token), {"quotes do not nest"});
+        Valid = false;
+        break;
+      }
       const bool ModuleBodyContext = InsideFunctionBody;
       if (Kind == TokenKind::Identifier && Spelling == "define" &&
           FunctionDepth == 0) {

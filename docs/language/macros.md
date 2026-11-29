@@ -212,7 +212,8 @@ Inside a quote, `$x` inserts a meta value into a syntactic position:
 - integer or floating-point values as constants or literal parameters.
 
 The splice context determines the expected fragment kind. A mismatch is a
-compile-time error. Quotes do not nest; a meta function may call another meta
+compile-time error. Quotes do not nest; a nested `quote` is rejected when its
+enclosing definition is collected. A meta function may call another meta
 function that returns `code` and splice the result.
 
 ## Meta functions
