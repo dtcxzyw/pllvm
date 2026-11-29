@@ -1107,3 +1107,24 @@ def test_vendor_rejects_path_dependency_that_contains_vendor(tmp_path, monkeypat
         assert "overlaps the vendor directory" in str(error)
     else:
         raise AssertionError("vendor copied a dependency that contains vendor")
+
+
+def test_weak_dependency_features_apply_after_strong_requests(tmp_path):
+    manifest = tmp_path / "pllvm.toml"
+    manifest.write_text(
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[dependencies]\nopt = { path = "../opt", optional = true }\n'
+        "[features]\n"
+        "default = []\n"
+        'weak = ["opt?/fancy"]\n'
+        'strong = ["dep:opt"]\n'
+    )
+    document = cli.load_manifest(manifest)
+    selection = cli.resolve_features(document, ["weak", "strong"])
+    assert "opt" in selection.enabled_dependencies
+    assert selection.dep_features["opt"] == {"fancy"}
+
+    # A weak request without an enabling request stays disabled.
+    selection = cli.resolve_features(document, ["weak"])
+    assert "opt" not in selection.enabled_dependencies
+    assert "opt" not in selection.dep_features

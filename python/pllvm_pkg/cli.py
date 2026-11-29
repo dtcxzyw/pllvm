@@ -1727,6 +1727,7 @@ def resolve_features(
     }
 
     queue: list[str] = []
+    deferred_weak: list[str] = []
 
     def enable_dependency(name: str) -> None:
         if name not in optional and name not in dependencies:
@@ -1758,12 +1759,19 @@ def resolve_features(
                     f"'{dependency}'"
                 )
             if weak and dependency not in selection.enabled_dependencies:
+                # The dependency may still be enabled by a feature that has
+                # not been processed yet, so retry after the queue drains.
+                deferred_weak.append(token)
                 return
             enable_dependency(dependency)
             if feature:
                 selection.dep_features.setdefault(dependency, set()).add(feature)
             return
         activate(token)
+
+    def drain_queue() -> None:
+        while queue:
+            request(queue.pop(0))
 
     if all_features:
         for feature in sorted(available):
@@ -1772,9 +1780,18 @@ def resolve_features(
         queue.append("default")
     for token in _split_feature_list(requested):
         request(token)
-    while queue:
-        token = queue.pop(0)
-        request(token)
+    drain_queue()
+    while deferred_weak:
+        before = (set(selection.active), set(selection.enabled_dependencies))
+        pending, deferred_weak[:] = list(deferred_weak), []
+        for token in pending:
+            request(token)
+        drain_queue()
+        if (
+            set(selection.active),
+            set(selection.enabled_dependencies),
+        ) == before and deferred_weak:
+            break
     for name in available:
         if name in selection.active and name in implicit:
             selection.enabled_dependencies.add(name)
