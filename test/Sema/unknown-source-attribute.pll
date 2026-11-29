@@ -1,0 +1,20 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; The #[...] surface is closed. Unknown names are typos, and silently
+; ignoring them changes nothing.
+
+; CHECK: error: invalid attribute: inline
+; CHECK: note: source attributes are
+; CHECK: error: invalid attribute: nonsense
+
+#[inline]
+define void @f() {
+entry:
+  ret void
+}
+
+#[nonsense]
+define void @g() {
+entry:
+  ret void
+}

@@ -1,0 +1,18 @@
+; RUN: %python -c "print('const \$X = i32 ' + '('*100000 + '1' + ')'*100000)" > %t.paren.pll
+; RUN: not %pllvm --emit-llvm-text %t.paren.pll -o %t.paren.ll 2>&1 | %FileCheck %s --check-prefix=EXPR --implicit-check-not="PLEASE submit a bug report"
+; RUN: %python -c "print('const \$X = i32 ' + '-'*100000 + '1')" > %t.unary.pll
+; RUN: not %pllvm --emit-llvm-text %t.unary.pll -o %t.unary.ll 2>&1 | %FileCheck %s --check-prefix=EXPR --implicit-check-not="PLEASE submit a bug report"
+; RUN: %python -c "print('%T = type ' + '[1 x '*100000 + 'i32' + ']'*100000)" > %t.array.pll
+; RUN: not %pllvm --emit-llvm-text %t.array.pll -o %t.array.ll 2>&1 | %FileCheck %s --check-prefix=TYPE --implicit-check-not="PLEASE submit a bug report"
+; RUN: %python -c "print('%T = type ' + '{'*100000 + 'i32' + '}'*100000)" > %t.struct.pll
+; RUN: not %pllvm --emit-llvm-text %t.struct.pll -o %t.struct.ll 2>&1 | %FileCheck %s --check-prefix=TYPE --implicit-check-not="PLEASE submit a bug report"
+
+; Deeply nested syntax must be rejected at a bounded depth instead of
+; overflowing the stack.
+
+; EXPR: constant expression exceeds the implementation limit
+; TYPE: unsupported: type nesting is too deep
+
+; Nesting below the bound still works.
+; RUN: %python -c "print('const \$X = i32 ' + '('*100 + '1' + ')'*100)" > %t.ok.pll
+; RUN: %pllvm --emit-llvm-text %t.ok.pll -o %t.ok.ll

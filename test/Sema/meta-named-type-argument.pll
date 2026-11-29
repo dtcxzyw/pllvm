@@ -1,0 +1,26 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; A user meta function with a `type` parameter accepts named types, not only
+; builtin spellings and literal aggregates.
+
+; CHECK: %Alias = type { i32, i64 }
+; CHECK: @sz = global i64 16
+; CHECK: @is = global i1 true
+
+meta define type @identity(type %T) {
+entry:
+  ret type %T
+}
+
+%Pair = type { i32, i64 }
+%Opaque = type opaque
+%Alias = type @identity(%Pair)
+%Named = type @identity(%Opaque)
+
+const $SZ = i64 @pllvm.meta.type_size(@identity(%Pair))
+const $IS = i1 @pllvm.meta.type_is_struct(@identity(%Pair))
+
+@pair = global %Alias zeroinitializer
+@sz = global i64 $SZ
+@is = global i1 $IS

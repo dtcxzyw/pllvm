@@ -1,0 +1,19 @@
+; RUN: rm -rf %t.dir && mkdir -p %t.dir
+; RUN: %pllvm --emit-interface %t.dir/dep.plli --emit-obj %S/Inputs/dep.pll -o %t.dir/dep.o
+; RUN: %pllvm --package dep=%t.dir/dep.plli --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Qualified imported named types are valid meta type arguments.
+
+; CHECK: @a = global %A zeroinitializer
+
+import dep::{A}
+
+meta define type @identity(type %T) {
+entry:
+  ret type %T
+}
+
+%Local = type @identity(%dep.A)
+
+@a = global %A zeroinitializer

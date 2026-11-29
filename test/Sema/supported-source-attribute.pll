@@ -1,0 +1,48 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Every supported source attribute still parses.
+
+; CHECK: @pllvm_counter = global i32 0
+; CHECK: define i32 @pllvm_add(i32 %a, i32 %b)
+; CHECK: define void @unwind() {
+
+#[c_header("attrs.h")]
+#[c_include("<stdint.h>")]
+#[c_struct("Pair", { a: u32, b: u32 })]
+%Pair = type { i32, i32 }
+
+#[c_typedef("handle_t", ptr)]
+%handle = type ptr
+
+#[c_enum("Color", { RED = 0, GREEN = 1 })]
+%Color = type i32
+
+#[c_union("Number", { i: i32 })]
+%Number = type { i32 }
+
+#[c_export("pllvm_add")]
+define i32 @add(i32 %a, i32 %b) {
+entry:
+  %r = add i32 %a, %b
+  ret i32 %r
+}
+
+#[c_global("pllvm_counter")]
+@counter = global i32 0
+
+#[may_unwind]
+#[maybe_undef]
+#[no_default_attributes]
+#[fastmath_default]
+define void @unwind() {
+entry:
+  ret void
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target(cpu = "x86-64-v3")]
+define void @tuned() {
+entry:
+  ret void
+}

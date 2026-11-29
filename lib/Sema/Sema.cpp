@@ -1389,6 +1389,7 @@ struct Sema::Impl : codegen::CImportHooks,
 
   void run();
   void prepareTypes();
+  void validateSourceAttributes();
   void prepareAttributeGroups();
   void collectCDeclarations();
   void validateCApi();
@@ -1496,7 +1497,7 @@ struct Sema::Impl : codegen::CImportHooks,
                                            TokenCursor &Cursor, unsigned Depth);
   semir::ConstantId lowerConstant(NodeId Node, semir::TypeId Type,
                                   unsigned Depth);
-  semir::TypeId parseNodeType(NodeId Node);
+  semir::TypeId parseNodeType(NodeId Node, unsigned Depth = 0);
   std::pair<semir::TypeId, semir::ConstantId>
   parseTypedConstant(TokenCursor &Cursor, unsigned Depth = 0);
   semir::ValueId parseValue(semir::TypeId Type, TokenCursor &Cursor,
@@ -1602,7 +1603,7 @@ struct Sema::Impl : codegen::CImportHooks,
   bool evaluateMetaPredicate(llvm::StringRef Function, TokenCursor &Cursor,
                              bool &Condition);
   llvm::APInt parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
-                               unsigned MinPrecedence = 0);
+                               unsigned MinPrecedence = 0, unsigned Depth = 0);
   std::optional<semir::ConstantId> getConstValue(llvm::StringRef Name);
   bool sameType(semir::TypeId Lhs, semir::TypeId Rhs) const;
   bool importTemplateDependencyType(llvm::StringRef Name);
@@ -2101,7 +2102,70 @@ bool Sema::Impl::isEnabled(NodeId Item) const {
   return true;
 }
 
+void Sema::Impl::validateSourceAttributes() {
+  auto IsSourceAttribute = [](llvm::StringRef Name) {
+    return llvm::StringSwitch<bool>(Name)
+        .Cases({"cfg", "target", "c_header", "c_include", "c_struct", "c_union",
+                "c_enum", "c_typedef", "c_export", "c_global",
+                "fastmath_default", "may_unwind", "maybe_undef",
+                "no_default_attributes"},
+               true)
+        .Default(false);
+  };
+  const ParseTree &Tree = this->syntax().Tree;
+  const TokenizedBuffer &Tokens = this->syntax().Tokens;
+  llvm::DenseSet<uint32_t> Checked;
+  for (uint32_t I = 0; I != Tree.size(); ++I) {
+    uint32_t Position = Tree.getTokenIndex(NodeId(I)).getRawEncoding();
+    while (Position >= 2) {
+      uint32_t Close = Position - 1;
+      if (Tokens.getToken(TokenIndex(Close)).Kind != TokenKind::RBracket)
+        break;
+      unsigned Depth = 0;
+      uint32_t Open = Close;
+      for (; Open > 0; --Open) {
+        TokenKind Kind = Tokens.getToken(TokenIndex(Open)).Kind;
+        if (Kind == TokenKind::RBracket)
+          ++Depth;
+        else if (Kind == TokenKind::LBracket) {
+          if (--Depth == 0)
+            break;
+        }
+      }
+      if (Open == 0 ||
+          Tokens.getToken(TokenIndex(Open - 1)).Kind != TokenKind::Hash)
+        break;
+      if (!Checked.insert(Open).second) {
+        Position = Open - 1;
+        continue;
+      }
+      std::string Name;
+      for (uint32_t J = Open + 1; J < Close; ++J) {
+        TokenKind Kind = Tokens.getToken(TokenIndex(J)).Kind;
+        if (Kind == TokenKind::Identifier) {
+          Name = Tokens.getSpelling(TokenIndex(J)).str();
+          break;
+        }
+      }
+      if (!IsSourceAttribute(Name)) {
+        SourceLocation Location = Tokens.getLocation(TokenIndex(Open));
+        std::string AttributeName = Name.empty() ? "unknown" : Name;
+        DiagnosticBuilder Builder = Diagnostics.report(
+            DiagnosticID::err_invalid_attribute, Location, {AttributeName});
+        Builder.addNote(Location,
+                        "source attributes are cfg, target, c_header, "
+                        "c_include, c_struct, c_union, c_enum, c_typedef, "
+                        "c_export, c_global, fastmath_default, may_unwind, "
+                        "maybe_undef, and no_default_attributes; write LLVM "
+                        "attributes on the definition instead");
+      }
+      Position = Open - 1;
+    }
+  }
+}
+
 void Sema::Impl::run() {
+  validateSourceAttributes();
   prepareTypes();
   bool HasCHeader = false;
   llvm::StringSet<> CIncludes;
@@ -5510,6 +5574,21 @@ bool Sema::Impl::parseMetaArgument(TokenCursor &Cursor, meta::Value &Value,
     Cursor.advance();
     return true;
   }
+  if ((Cursor.at(TokenKind::LocalName) || Cursor.at(TokenKind::GlobalName)) &&
+      Cursor.peek(1).Kind != TokenKind::LParen) {
+    // A named type used as a meta type argument: %Pair, %dep.Pair, or a
+    // template type binding. Only treat the token as a type when the name is
+    // already known, so a stray SSA name does not produce a type diagnostic.
+    std::string Name = stripSigil(Cursor.spelling());
+    if (TypeBindings.contains(Name) || NamedTypes.contains(Name)) {
+      semir::TypeId Type = lookupTypeBinding(Name);
+      if (!Type.isValid())
+        Type = lookupNamedType(Name, Cursor.getIndex());
+      Cursor.advance();
+      Value = meta::Value::handle(meta::ValueKind::Type, Type.getRawEncoding());
+      return true;
+    }
+  }
   if (Cursor.at(TokenKind::MetaName)) {
     std::string Name = stripSigil(Cursor.spelling());
     Cursor.advance();
@@ -6142,14 +6221,34 @@ void Sema::Impl::evaluateFunctionConstants(const FunctionInfo &Info) {
 }
 
 llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
-                                         unsigned MinPrecedence) {
+                                         unsigned MinPrecedence,
+                                         unsigned Depth) {
   // Values carry their own width: Width is only the minimum evaluation width.
   // Literals and operations widen as needed so evaluation is arbitrary
   // precision and never wraps, matching the documented language semantics.
+  if (Depth > 256) {
+    error(DiagnosticID::err_constant_limit, Cursor.getIndex());
+    return llvm::APInt(Width, 0);
+  }
   auto ParsePrimary = [&]() -> llvm::APInt {
     if (Cursor.at(TokenKind::LParen)) {
       Cursor.advance();
-      llvm::APInt Value = parseMetaIntExpr(Cursor, Width, 0);
+      // Bound nesting here so the balanced group is consumed even when the
+      // limit is hit; otherwise the caller would see the inner '(' where it
+      // expects ')'.
+      if (Depth + 1 > 256) {
+        error(DiagnosticID::err_constant_limit, Cursor.getIndex());
+        unsigned Nesting = 1;
+        while (!Cursor.atEnd() && Nesting != 0) {
+          if (Cursor.at(TokenKind::LParen))
+            ++Nesting;
+          else if (Cursor.at(TokenKind::RParen))
+            --Nesting;
+          Cursor.advance();
+        }
+        return llvm::APInt(Width, 0);
+      }
+      llvm::APInt Value = parseMetaIntExpr(Cursor, Width, 0, Depth + 1);
       expect(Cursor, TokenKind::RParen, ")");
       return Value;
     }
@@ -6158,7 +6257,7 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
       bool Negative = Cursor.at(TokenKind::Minus);
       bool Complement = Cursor.at(TokenKind::Tilde);
       Cursor.advance();
-      llvm::APInt Value = parseMetaIntExpr(Cursor, Width, 12);
+      llvm::APInt Value = parseMetaIntExpr(Cursor, Width, 12, Depth + 1);
       if (Negative)
         return -Value.sext(Value.getBitWidth() + 1);
       if (Complement)
@@ -6307,7 +6406,8 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
     if (Precedence < MinPrecedence)
       break;
     Cursor.advance();
-    llvm::APInt Rhs = parseMetaIntExpr(Cursor, Width, Precedence + 1);
+    llvm::APInt Rhs =
+        parseMetaIntExpr(Cursor, Width, Precedence + 1, Depth + 1);
     if (Op == "|" || Op == "^" || Op == "&") {
       unsigned Bits = std::max(Lhs.getBitWidth(), Rhs.getBitWidth());
       Lhs = Lhs.sext(Bits);
@@ -14564,9 +14664,15 @@ Sema::Impl::parseTypedConstant(TokenCursor &Cursor, unsigned Depth) {
   return {Type, Constant};
 }
 
-semir::TypeId Sema::Impl::parseNodeType(NodeId Node) {
+semir::TypeId Sema::Impl::parseNodeType(NodeId Node, unsigned Depth) {
   if (!Node.isValid())
     return Module.VoidType;
+  if (Depth > 256) {
+    error(DiagnosticID::err_unsupported,
+          this->syntax().Tree.getTokenIndex(Node),
+          {"type nesting is too deep"});
+    return Module.VoidType;
+  }
   const ParseTree &Tree = this->syntax().Tree;
   const TokenizedBuffer &Tokens = this->syntax().Tokens;
   uint16_t Flags = Tree.getNode(Node).Flags;
@@ -14606,7 +14712,7 @@ semir::TypeId Sema::Impl::parseNodeType(NodeId Node) {
     }
     uint64_t Count = 0;
     (void)TokenCount(CountNode, Count);
-    semir::TypeId Element = parseNodeType(ElementNode);
+    semir::TypeId Element = parseNodeType(ElementNode, Depth + 1);
     if (ElementNode.isValid())
       validateTypePosition(Element, TypePosition::ArrayElement,
                            Tree.getTokenIndex(ElementNode));
@@ -14628,7 +14734,7 @@ semir::TypeId Sema::Impl::parseNodeType(NodeId Node) {
       if (Tokens.getToken(Index).Kind == TokenKind::Greater)
         break;
     }
-    semir::TypeId Element = parseNodeType(ElementNode);
+    semir::TypeId Element = parseNodeType(ElementNode, Depth + 1);
     if (ElementNode.isValid())
       validateTypePosition(Element, TypePosition::VectorElement,
                            Tree.getTokenIndex(ElementNode));
@@ -14637,7 +14743,7 @@ semir::TypeId Sema::Impl::parseNodeType(NodeId Node) {
   if (Kind == TypeNodeKind::Struct) {
     llvm::SmallVector<semir::TypeId, 0> Fields;
     auto AddField = [&](NodeId FieldNode) {
-      semir::TypeId Field = parseNodeType(FieldNode);
+      semir::TypeId Field = parseNodeType(FieldNode, Depth + 1);
       validateTypePosition(Field, TypePosition::StructField,
                            Tree.getTokenIndex(FieldNode));
       Fields.push_back(Field);
@@ -14660,7 +14766,7 @@ semir::TypeId Sema::Impl::parseNodeType(NodeId Node) {
     llvm::SmallVector<semir::TypeId, 0> Params;
     bool SawResult = false;
     auto AddParameter = [&](NodeId Child) {
-      semir::TypeId Type = parseNodeType(Child);
+      semir::TypeId Type = parseNodeType(Child, Depth + 1);
       if (!SawResult) {
         Result = Type;
         SawResult = true;
