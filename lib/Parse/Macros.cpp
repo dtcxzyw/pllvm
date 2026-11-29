@@ -1285,7 +1285,9 @@ Value Expander::argumentValue(const Argument &Argument,
     if (StringValue.size() >= 2 && StringValue.front() == '"' &&
         StringValue.back() == '"')
       StringValue = StringValue.drop_front().drop_back();
-    return Value::text(ValueKind::String, StringValue.str());
+    Value StringResult = Value::text(ValueKind::String, StringValue.str());
+    StringResult.Fragment = argumentFragment(Argument);
+    return StringResult;
   }
   // Only the aggregate cases below need the space-joined argument text.
   std::string Text;
@@ -1487,6 +1489,36 @@ llvm::Expected<Value> Expander::callFunction(llvm::StringRef Callee,
   std::string Name = Callee.str();
   if (llvm::StringRef(Name).starts_with("@"))
     Name.erase(0, 1);
+  // Pure string/integer helpers cannot mutate the module, so hygienic macro
+  // bodies may use them even though builder intrinsics stay unavailable.
+  if (Name == "pllvm.str_eq" || Name == "pllvm.str_concat" ||
+      Name == "pllvm.int_to_str") {
+    auto IsText = [](const Value &Argument) {
+      return Argument.Kind == ValueKind::String ||
+             Argument.Kind == ValueKind::Symbol;
+    };
+    if (Name == "pllvm.str_eq") {
+      bool Equal = Arguments.size() >= 2 &&
+                   Arguments[0].Kind == ValueKind::String &&
+                   Arguments[1].Kind == ValueKind::String &&
+                   Arguments[0].Text == Arguments[1].Text;
+      return Value::integer(llvm::APInt(1, Equal ? 1 : 0));
+    }
+    if (Name == "pllvm.str_concat") {
+      if (Arguments.size() < 2 || !IsText(Arguments[0]) ||
+          !IsText(Arguments[1]))
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "str_concat expects two strings");
+      return Value::text(ValueKind::String,
+                         Arguments[0].Text + Arguments[1].Text);
+    }
+    if (Arguments.empty() || Arguments[0].Kind != ValueKind::Integer)
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "int_to_str expects an integer");
+    llvm::SmallString<32> Text;
+    Arguments[0].Integer.toString(Text, 10, /*Signed=*/true);
+    return Value::text(ValueKind::String, Text.str().str());
+  }
   if (llvm::StringRef(Name).starts_with("pllvm."))
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(),

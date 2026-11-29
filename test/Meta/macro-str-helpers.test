@@ -1,0 +1,25 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; String and integer helpers are pure, so a hygienic macro may use them even
+; though builder intrinsics are unavailable during expansion. A computed string
+; splices as a string literal.
+
+; CHECK: @g = global i32 7
+; CHECK: !named = !{![[NODE:[0-9]+]]}
+; CHECK: ![[NODE]] = !{!"hi!", !"3"}
+
+macro @m($s: str, $g: symbol) -> code {
+entry:
+  %n = call str @pllvm.str_concat($s, "!")
+  %i = call str @pllvm.int_to_str(i64 3)
+  %e = call i1 @pllvm.str_eq(%n, "hi!")
+  %v = select i1 %e, i32 7, i32 8
+  quote {
+    $g = global i32 $v
+    !named = !{ !0 }
+    !0 = !{ ! $n, ! $i }
+  }
+}
+
+@m!("hi", symbol @g)

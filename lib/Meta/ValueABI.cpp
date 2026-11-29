@@ -3,8 +3,10 @@
 
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/StringExtras.h"
 
 #include "llvm/ADT/SmallString.h"
+#include "llvm/Support/raw_ostream.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -227,6 +229,21 @@ uint64_t pllvmMetaQuoteSplice(uint64_t Quote, uint64_t Value, uint64_t Line) {
     Boxed->Float.toString(Rendered);
     Text = Rendered;
     Kind = pllvm::TokenKind::Float;
+  } else if (Boxed->Kind == pllvm::meta::ValueKind::String) {
+    // A string splice is a string literal, not an identifier that happens to
+    // start with the text. String constants resolved by the expander already
+    // carry their quotes.
+    if (Text.starts_with("\"") || Text.starts_with("c\"")) {
+      Kind = Text.starts_with("c\"") ? pllvm::TokenKind::CString
+                                     : pllvm::TokenKind::String;
+    } else {
+      llvm::raw_svector_ostream Stream(Rendered);
+      Stream << '"';
+      llvm::printEscapedString(Text, Stream);
+      Stream << '"';
+      Text = Rendered;
+      Kind = pllvm::TokenKind::String;
+    }
   } else if (Boxed->Kind == pllvm::meta::ValueKind::Null) {
     Text = "null";
   } else {
