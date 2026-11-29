@@ -1,0 +1,38 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; An untyped aggregate type literal is a type argument in const expressions,
+; including when another argument follows. The `type` prefix is accepted
+; uniformly.
+
+; CHECK-DAG: @size = global i64 16
+; CHECK-DAG: @align = global i64 8
+; CHECK-DAG: @size_is = global i1 true
+; CHECK-DAG: @align_is = global i1 true
+; CHECK-DAG: @size_le = global i1 true
+; CHECK-DAG: @prefixed_size = global i64 16
+; CHECK-DAG: @is_struct = global i1 true
+; CHECK-DAG: @prefixed_is_struct = global i1 true
+; CHECK-DAG: @array_size = global i64 8
+
+const $SIZE = i64 @pllvm.meta.type_size({ i32, i64 })
+const $ALIGN = i64 @pllvm.meta.type_align({ i32, i64 })
+const $SIZE_IS = i1 @pllvm.meta.size_is({ i32, i64 }, i64 16)
+const $ALIGN_IS = i1 @pllvm.meta.align_is({ i32, i64 }, i64 8)
+const $SIZE_LE = i1 @pllvm.meta.size_le({ i32, i64 }, i64 16)
+const $PREFIXED_SIZE = i64 @pllvm.meta.type_size(type { i32, i64 })
+const $IS_STRUCT = i1 @pllvm.meta.type_is_struct({ i32, i64 })
+const $PREFIXED_IS_STRUCT = i1 @pllvm.meta.type_is_struct(type { i32, i64 })
+const $ARRAY_SIZE = i64 @pllvm.meta.type_size([2 x i32])
+
+static_assert @pllvm.meta.size_is({ i32, i64 }, 16), "aggregate size"
+
+@size = global i64 $SIZE
+@align = global i64 $ALIGN
+@size_is = global i1 $SIZE_IS
+@align_is = global i1 $ALIGN_IS
+@size_le = global i1 $SIZE_LE
+@prefixed_size = global i64 $PREFIXED_SIZE
+@is_struct = global i1 $IS_STRUCT
+@prefixed_is_struct = global i1 $PREFIXED_IS_STRUCT
+@array_size = global i64 $ARRAY_SIZE

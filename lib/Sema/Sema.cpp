@@ -5682,6 +5682,23 @@ bool Sema::Impl::parseMetaArgument(TokenCursor &Cursor, meta::Value &Value,
     Value = *Result;
     return true;
   }
+  auto StartsTypeLiteral = [&]() -> bool {
+    if (Cursor.at(TokenKind::LBrace) || Cursor.at(TokenKind::Less))
+      return true;
+    if (Cursor.at(TokenKind::LBracket)) {
+      TokenKind First = Cursor.peek(1).Kind;
+      bool CountStart =
+          First == TokenKind::Integer || First == TokenKind::MetaName;
+      return CountStart && Cursor.peek(2).Kind == TokenKind::Identifier &&
+             Cursor.spelling(2) == "x";
+    }
+    return false;
+  };
+  if (StartsTypeLiteral()) {
+    semir::TypeId Type = parseType(Cursor);
+    Value = meta::Value::handle(meta::ValueKind::Type, Type.getRawEncoding());
+    return true;
+  }
   if (Cursor.at(TokenKind::LBracket)) {
     Cursor.advance();
     llvm::SmallVector<meta::Value, 4> Elements;
@@ -6127,77 +6144,54 @@ void Sema::Impl::parseConst(NodeId Node) {
       Cursor.peek(1).Kind == TokenKind::LParen) {
     std::string FunctionName = stripSigil(Cursor.spelling());
     TokenIndex CallLocation = Cursor.getIndex();
-    const meta::MetaFunction *Helper = meta::findMetaFunction(FunctionName);
-    std::optional<llvm::APInt> Result;
-    if (Helper && Helper->Return == meta::MetaReturnKind::Integer) {
-      Cursor.advance();
-      Cursor.consume(TokenKind::LParen);
-      semir::TypeId Argument = parseType(Cursor);
-      Cursor.consume(TokenKind::RParen);
-      uint64_t Number = 0;
-      if (FunctionName == "pllvm.meta.type_size")
-        Number = getTypeSize(Argument);
-      else if (FunctionName == "pllvm.meta.type_align")
-        Number = getTypeAlign(Argument);
-      else
-        Helper = nullptr;
-      if (Helper) {
-        Result = llvm::APInt(64, Number);
-        Value =
-            Module.Constants.addInteger(Type, Result->sextOrTrunc(TypeData0));
-        storeConstant(Name, ConstValue{Type, Value}, NameIndex);
-        return;
-      }
-    } else {
-      Cursor.advance();
-      llvm::SmallVector<meta::Value, 4> Arguments;
-      bool Parsed = parseMetaArguments(Cursor, Arguments);
-      auto Evaluated =
-          Parsed ? callCompileTime(FunctionName, Arguments, CallLocation, false)
-                 : llvm::Expected<meta::Value>(llvm::createStringError(
-                       llvm::inconvertibleErrorCode(),
-                       "malformed meta call arguments"));
-      if (!Evaluated) {
-        std::string Message = llvm::toString(Evaluated.takeError());
-        error(DiagnosticID::err_meta_diagnostic, CallLocation, {Message});
+    Cursor.advance();
+    llvm::SmallVector<meta::Value, 4> Arguments;
+    bool Parsed = parseMetaArguments(Cursor, Arguments);
+    auto Evaluated =
+        Parsed ? callCompileTime(FunctionName, Arguments, CallLocation, false)
+               : llvm::Expected<meta::Value>(
+                     llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                             "malformed meta call arguments"));
+    if (!Evaluated) {
+      std::string Message = llvm::toString(Evaluated.takeError());
+      error(DiagnosticID::err_meta_diagnostic, CallLocation, {Message});
+      Value = Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
+    } else if (TypeKind == semir::TypeKind::Integer) {
+      if (Evaluated->Kind != meta::ValueKind::Integer) {
+        error(DiagnosticID::err_meta_type, CallLocation,
+              {"integer meta function result", FunctionName});
         Value = Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
-      } else if (TypeKind == semir::TypeKind::Integer) {
-        if (Evaluated->Kind != meta::ValueKind::Integer) {
-          error(DiagnosticID::err_meta_type, CallLocation,
-                {"integer meta function result", FunctionName});
-          Value = Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
-        } else {
-          Value = Module.Constants.addInteger(
-              Type, Evaluated->Integer.sextOrTrunc(TypeData0));
-        }
-      } else if (TypeKind == semir::TypeKind::Float) {
-        if (Evaluated->Kind == meta::ValueKind::Float) {
-          Value = Module.Constants.addFloat(Type, Evaluated->Float);
-        } else if (Evaluated->Kind == meta::ValueKind::Integer) {
-          llvm::APFloat Floating(getFloatSemantics(
-              static_cast<semir::FloatKind>(Module.Types.get(Type).Data0)));
-          Floating.convertFromAPInt(Evaluated->Integer, false,
-                                    llvm::APFloat::rmNearestTiesToEven);
-          Value = Module.Constants.addFloat(Type, Floating);
-        } else {
-          error(DiagnosticID::err_meta_type, CallLocation,
-                {"floating-point meta function result", FunctionName});
-          Value = Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
-        }
-      } else if (TypeKind == semir::TypeKind::TargetExt &&
-                 Module.Names.get(semir::NameId(TypeData0)) == "str") {
-        if (Evaluated->Kind == meta::ValueKind::String) {
-          Value = Module.Constants.addString(Type, Evaluated->Text);
-        } else {
-          error(DiagnosticID::err_meta_type, CallLocation,
-                {"string meta function result", FunctionName});
-          Value = Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
-        }
+      } else {
+        Value = Module.Constants.addInteger(
+            Type, Evaluated->Integer.sextOrTrunc(TypeData0));
+      }
+    } else if (TypeKind == semir::TypeKind::Float) {
+      if (Evaluated->Kind == meta::ValueKind::Float) {
+        Value = Module.Constants.addFloat(Type, Evaluated->Float);
+      } else if (Evaluated->Kind == meta::ValueKind::Integer) {
+        llvm::APFloat Floating(getFloatSemantics(
+            static_cast<semir::FloatKind>(Module.Types.get(Type).Data0)));
+        Floating.convertFromAPInt(Evaluated->Integer, false,
+                                  llvm::APFloat::rmNearestTiesToEven);
+        Value = Module.Constants.addFloat(Type, Floating);
       } else {
         error(DiagnosticID::err_meta_type, CallLocation,
-              {"scalar meta function result", FunctionName});
+              {"floating-point meta function result", FunctionName});
         Value = Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
       }
+    } else if (TypeKind == semir::TypeKind::TargetExt &&
+               Module.Names.get(semir::NameId(TypeData0)) == "str") {
+      if (Evaluated->Kind == meta::ValueKind::String) {
+        Value = Module.Constants.addString(Type, Evaluated->Text);
+      } else {
+        error(DiagnosticID::err_meta_type, CallLocation,
+              {"string meta function result", FunctionName});
+        Value = Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
+      }
+    } else {
+      error(DiagnosticID::err_meta_type, CallLocation,
+            {"scalar meta function result", FunctionName});
+      Value = Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
     }
     storeConstant(Name, ConstValue{Type, Value}, NameIndex);
     return;
@@ -8378,6 +8372,23 @@ Sema::Impl::ProcValue Sema::Impl::evalProcArg(TokenCursor &Cursor) {
     Value.ValueKind = ProcValue::Kind::String;
     Value.Text = unquote(Cursor.spelling());
     Cursor.advance();
+    return Value;
+  }
+  auto StartsTypeLiteral = [&]() -> bool {
+    if (Cursor.at(TokenKind::LBrace) || Cursor.at(TokenKind::Less))
+      return true;
+    if (Cursor.at(TokenKind::LBracket)) {
+      TokenKind First = Cursor.peek(1).Kind;
+      bool CountStart =
+          First == TokenKind::Integer || First == TokenKind::MetaName;
+      return CountStart && Cursor.peek(2).Kind == TokenKind::Identifier &&
+             Cursor.spelling(2) == "x";
+    }
+    return false;
+  };
+  if (StartsTypeLiteral()) {
+    Value.ValueKind = ProcValue::Kind::Type;
+    Value.ID = parseType(Cursor).getRawEncoding();
     return Value;
   }
   if (Cursor.at(TokenKind::LBracket)) {
