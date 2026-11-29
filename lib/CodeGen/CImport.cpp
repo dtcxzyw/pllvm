@@ -550,10 +550,19 @@ void CImporter::Impl::makeStorageFields(
     Size = 1;
   semir::TypeId Byte = Module.Types.addInteger(8);
   Fields.push_back(Module.Types.addArray(Byte, Size));
-  if (Align <= 1 || (Align != 2 && Align != 4 && Align != 8 && Align != 16))
+  if (Align <= 1 || (Align & (Align - 1)) != 0)
     return;
-  semir::TypeId Unit =
-      Module.Types.addInteger(static_cast<unsigned>(Align * 8));
+  semir::TypeId Unit;
+  if (Align <= 16) {
+    Unit = Module.Types.addInteger(static_cast<unsigned>(Align * 8));
+  } else {
+    // Integer types stop at 128 bits; a vector of bytes gives the data layout
+    // a zero-length field with an alignment above 16 bytes. LLVM vectors are
+    // limited to 2^23 elements.
+    if (Align > (1u << 23))
+      return;
+    Unit = Module.Types.addVector(Byte, static_cast<unsigned>(Align), false);
+  }
   Fields.push_back(Module.Types.addArray(Unit, 0));
 }
 

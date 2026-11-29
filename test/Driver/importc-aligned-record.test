@@ -1,0 +1,23 @@
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: @a_align = global i64 32
+; CHECK: @b_align = global i64 32
+; CHECK: @b_size = global i64 64
+; CHECK: @d_off = global i64 32
+
+importC "c_aligned_record.h" as c
+
+const $a_align = i64 alignof(%c.Aligned)
+const $b_align = i64 alignof(%c.Holder)
+const $b_size = i64 sizeof(%c.Holder)
+const $d_off = i64 offsetof(%c.Holder, .D)
+
+@a_align = global i64 $a_align
+@b_align = global i64 $b_align
+@b_size = global i64 $b_size
+@d_off = global i64 $d_off
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
