@@ -2,6 +2,7 @@
 ; RUN: %FileCheck %s --input-file=%t.ll
 
 ; Every supported source attribute still parses.
+fastmath_default(nnan)
 
 ; CHECK: @pllvm_counter = global i32 0
 ; CHECK: define i32 @pllvm_add(i32 %a, i32 %b)
@@ -31,11 +32,17 @@ entry:
 #[c_global("pllvm_counter")]
 @counter = global i32 0
 
-#[may_unwind]
-#[maybe_undef]
-#[no_default_attributes]
-#[fastmath_default]
-define void @unwind() {
+define void @unwind() may_unwind {
+entry:
+  ret void
+}
+
+define i32 @undef(maybe_undef i32 %x) maybe_undef {
+entry:
+  ret i32 %x
+}
+
+define void @nodefault() no_default_attributes {
 entry:
   ret void
 }

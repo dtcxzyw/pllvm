@@ -1,0 +1,34 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; Obsolete spellings and typos are diagnosed instead of silently using ccc.
+
+; CHECK: unknown calling convention 'ptx_kernelcc'
+; CHECK: unknown calling convention 'ptx_devicecc'
+; CHECK: unknown calling convention 'spir_funccc'
+; CHECK: unknown calling convention 'spir_kernelcc'
+; CHECK: unknown calling convention 'fastccx'
+
+define ptx_kernelcc void @a() {
+entry:
+  ret void
+}
+
+define ptx_devicecc void @b() {
+entry:
+  ret void
+}
+
+define spir_funccc void @c() {
+entry:
+  ret void
+}
+
+define spir_kernelcc void @d() {
+entry:
+  ret void
+}
+
+define fastccx void @e() {
+entry:
+  ret void
+}

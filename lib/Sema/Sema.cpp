@@ -1390,6 +1390,8 @@ struct Sema::Impl : codegen::CImportHooks,
   void run();
   void prepareTypes();
   void validateSourceAttributes();
+  void prepareFunctionNames();
+  void prepareGlobalNames();
   void prepareAttributeGroups();
   void collectCDeclarations();
   void validateCApi();
@@ -2106,11 +2108,20 @@ void Sema::Impl::validateSourceAttributes() {
   auto IsSourceAttribute = [](llvm::StringRef Name) {
     return llvm::StringSwitch<bool>(Name)
         .Cases({"cfg", "target", "c_header", "c_include", "c_struct", "c_union",
-                "c_enum", "c_typedef", "c_export", "c_global",
-                "fastmath_default", "may_unwind", "maybe_undef",
-                "no_default_attributes"},
+                "c_enum", "c_typedef", "c_export", "c_global"},
                true)
         .Default(false);
+  };
+  auto MisplacedPseudoAttribute = [](llvm::StringRef Name) -> const char * {
+    if (Name == "may_unwind")
+      return "may_unwind is written after the function signature";
+    if (Name == "maybe_undef")
+      return "maybe_undef is written on a parameter or return";
+    if (Name == "no_default_attributes")
+      return "no_default_attributes is written after the function signature";
+    if (Name == "fastmath_default")
+      return "fastmath_default is a file directive, not a #[...] attribute";
+    return nullptr;
   };
   const ParseTree &Tree = this->syntax().Tree;
   const TokenizedBuffer &Tokens = this->syntax().Tokens;
@@ -2149,15 +2160,17 @@ void Sema::Impl::validateSourceAttributes() {
       }
       if (!IsSourceAttribute(Name)) {
         SourceLocation Location = Tokens.getLocation(TokenIndex(Open));
-        std::string AttributeName = Name.empty() ? "unknown" : Name;
+        const char *Misplaced = MisplacedPseudoAttribute(Name);
+        std::string AttributeName = Misplaced
+                                        ? (Name + " (" + Misplaced + ")")
+                                        : (Name.empty() ? "unknown" : Name);
         DiagnosticBuilder Builder = Diagnostics.report(
             DiagnosticID::err_invalid_attribute, Location, {AttributeName});
         Builder.addNote(Location,
                         "source attributes are cfg, target, c_header, "
                         "c_include, c_struct, c_union, c_enum, c_typedef, "
-                        "c_export, c_global, fastmath_default, may_unwind, "
-                        "maybe_undef, and no_default_attributes; write LLVM "
-                        "attributes on the definition instead");
+                        "c_export, and c_global; write LLVM attributes on the "
+                        "definition instead");
       }
       Position = Open - 1;
     }
@@ -2221,6 +2234,8 @@ void Sema::Impl::run() {
     ensureTypeBody(stripSigil(spelling(NameIndex)));
   }
   prepareMetadata();
+  prepareFunctionNames();
+  prepareGlobalNames();
   prepareFunctions();
   prepareGlobals();
   prepareBuiltinGlobals();
@@ -3851,7 +3866,7 @@ void Sema::Impl::preinstantiateTemplates() {
   }
 }
 
-void Sema::Impl::prepareGlobals() {
+void Sema::Impl::prepareGlobalNames() {
   for (NodeId Item : Parsed.Items) {
     if (this->syntax().Tree.getNodeKind(Item) != NodeKind::Global)
       continue;
@@ -3891,6 +3906,9 @@ void Sema::Impl::prepareGlobals() {
     Module.Globals.push_back(Placeholder);
     GlobalNames[Name] = Id;
   }
+}
+
+void Sema::Impl::prepareGlobals() {
   for (NodeId Item : Parsed.Items) {
     NodeKind Kind = this->syntax().Tree.getNodeKind(Item);
     if (!isEnabled(Item))
@@ -4205,6 +4223,24 @@ void Sema::Impl::parseGlobal(NodeId Node) {
         }
       } else if (Cursor.at(TokenKind::MetadataName)) {
         parseMetadataAttachment(Cursor, Global.MetadataAttachments);
+      } else if (Cursor.atKeyword("no_sanitize_address") ||
+                 Cursor.atKeyword("no_sanitize_hwaddress") ||
+                 Cursor.atKeyword("sanitize_memtag") ||
+                 Cursor.atKeyword("sanitize_address_dyninit") ||
+                 Cursor.atKeyword("code_model") ||
+                 Cursor.atKeyword("toc-data")) {
+        // These are global properties in LLVM 24, not attribute-set entries.
+        // They need dedicated SemIR fields and lowering; reject them instead
+        // of silently dropping them.
+        std::string Property = Cursor.spelling().str();
+        error(DiagnosticID::err_invalid_attribute, Cursor.getIndex(),
+              {"global property '" + Property +
+               "' is not supported yet; it needs the global lowering path"});
+        Cursor.advance();
+        if ((Property == "code_model" || Property == "toc-data") &&
+            (Cursor.at(TokenKind::String) || Cursor.at(TokenKind::CString)))
+          Cursor.advance();
+        Cursor.consume(TokenKind::RParen);
       } else {
         Cursor.advance();
       }
@@ -9487,9 +9523,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
         Attribute.Data0 = static_cast<uint32_t>(Number);
       } else if (Name == "uwtable") {
         Attribute.Kind = semir::AttributeKind::UWTable;
-        // Attribute groups spell the sync form as a bare "uwtable"; only
-        // async carries an explicit value.
-        Attribute.Value = Args.size() > 1 ? Number : 1;
+        // Bare "uwtable" is the async form in LLVM 24; sync carries an
+        // explicit value.
+        Attribute.Value = Args.size() > 1 ? Number : 2;
       } else if (Name == "memory") {
         Attribute.Kind = semir::AttributeKind::Memory;
         Attribute.Data0 = static_cast<uint32_t>(Number);
@@ -12932,6 +12968,42 @@ void Sema::Impl::prepareMetadata() {
     ParseDebugEntry(Entry);
 }
 
+void Sema::Impl::prepareFunctionNames() {
+  // Register every function name before parsing headers so a prefix or
+  // prologue constant can reference a function defined later in the module.
+  // parseFunctionHeader replaces these placeholders with the definition.
+  for (NodeId Item : Parsed.Items) {
+    NodeKind Kind = this->syntax().Tree.getNodeKind(Item);
+    if (Kind != NodeKind::FunctionDecl && Kind != NodeKind::FunctionDefinition)
+      continue;
+    if (!isEnabled(Item))
+      continue;
+    TokenCursor Cursor(this->syntax().Tokens,
+                       this->syntax().Tree.getTokenIndex(Item),
+                       this->syntax().Tree.getEndTokenIndex(Item));
+    while (!Cursor.atEnd() && !Cursor.at(TokenKind::GlobalName) &&
+           !Cursor.at(TokenKind::LBrace))
+      Cursor.advance();
+    if (!Cursor.at(TokenKind::GlobalName))
+      continue;
+    std::string Name = stripSigil(Cursor.spelling());
+    if (Name.empty() || FunctionNames.count(Name) ||
+        ImportedSymbols.contains(Name) || GlobalNames.count(Name) ||
+        AliasNames.contains(Name))
+      continue;
+    semir::TypeId Type = Module.Types.addFunction(Module.VoidType, {}, false);
+    semir::Function Function;
+    Function.Name = Module.Names.add(Name);
+    Function.Type = Type;
+    Function.IsDeclaration = true;
+    Function.IsExternal = true;
+    Function.IsPlaceholder = true;
+    semir::FunctionId Id(static_cast<uint32_t>(Module.Functions.size()));
+    Module.Functions.push_back(Function);
+    FunctionNames[Name] = Id;
+  }
+}
+
 void Sema::Impl::prepareFunctions() {
   for (NodeId Item : Parsed.Items) {
     NodeKind Kind = this->syntax().Tree.getNodeKind(Item);
@@ -13090,6 +13162,11 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
   TokenIndex AttributeLocation = Cursor.getIndex();
   std::string Name = Cursor.spelling().str();
   Cursor.advance();
+  if (Name == "readwrite") {
+    error(DiagnosticID::err_invalid_attribute, AttributeLocation,
+          {"'readwrite' is not a valid LLVM 24 attribute; use memory(...)"});
+    return {};
+  }
   if (const DialectFeature *Feature = findDialectFeature(Name)) {
     if (!dialectFeatureAvailable(Name, ConfigData.getLLVMVersion(), channel()))
       error(DiagnosticID::err_feature_requires_llvm, AttributeLocation,
@@ -13101,9 +13178,9 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
   Attr.Name = Module.Names.add(Name);
   if (Name == "uwtable") {
     Attr.Kind = semir::AttributeKind::UWTable;
-    // Bare "uwtable" is the sync form. Zero means no unwind table and would
-    // silently remove the information backtrace() relies on.
-    Attr.Value = 1;
+    // Bare "uwtable" is the async form in LLVM 24. Zero means no unwind table
+    // and would silently remove the information backtrace() relies on.
+    Attr.Value = 2;
   } else if (Name == "denormal_fpenv")
     Attr.Kind = semir::AttributeKind::DenormalFPEnv;
   else if (Name == "dead_on_return")
@@ -13352,9 +13429,10 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
       Attr.Text = Module.Names.add(Payload);
     } else if (Name == "uwtable") {
       Attr.Kind = semir::AttributeKind::UWTable;
-      // The bare spelling is the sync form; only async needs an explicit
-      // value. Dropping it removes the unwind tables that backtrace() uses.
-      Attr.Value = 1;
+      // The bare spelling is the async form in LLVM 24; explicit sync/async
+      // keep their spelling. Dropping it removes unwind tables that
+      // backtrace() uses.
+      Attr.Value = 2;
       if (Cursor.atKeyword("sync")) {
         Attr.Value = 1;
         Cursor.advance();
@@ -13509,18 +13587,46 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
                      .Case("arm_aapcs_vfpcc", 68)
                      .Case("msp430_intrcc", 69)
                      .Case("x86_thiscallcc", 70)
-                     .Case("ptx_kernelcc", 71)
-                     .Case("ptx_devicecc", 72)
-                     .Case("spir_funccc", 75)
-                     .Case("spir_kernelcc", 76)
+                     .Case("ptx_kernel", 71)
+                     .Case("ptx_device", 72)
+                     .Case("spir_func", 75)
+                     .Case("spir_kernel", 76)
                      .Case("intel_ocl_bicc", 77)
                      .Case("x86_64_sysvcc", 78)
                      .Case("win64cc", 79)
                      .Case("x86_vectorcallcc", 80)
+                     .Case("x86_intrcc", 83)
+                     .Case("avr_intrcc", 84)
+                     .Case("avr_signalcc", 85)
+                     .Case("amdgpu_vs", 87)
+                     .Case("amdgpu_gs", 88)
+                     .Case("amdgpu_ps", 89)
+                     .Case("amdgpu_cs", 90)
+                     .Case("amdgpu_kernel", 91)
                      .Case("x86_regcallcc", 92)
+                     .Case("amdgpu_hs", 93)
+                     .Case("amdgpu_ls", 95)
+                     .Case("amdgpu_es", 96)
+                     .Case("aarch64_vector_pcs", 97)
+                     .Case("aarch64_sve_vector_pcs", 98)
+                     .Case("wasm_emscripten_invokecc", 99)
+                     .Case("amdgpu_gfx", 100)
+                     .Case("m68k_rtdcc", 106)
+                     .Case("graalcc", 107)
                      .Default(std::nullopt);
-    if (!Named)
+    if (!Named) {
+      // An identifier between the linkage and the return type that looks like
+      // a calling convention is a misspelling. Do not silently fall back to
+      // ccc, but do not treat type spellings such as x86_amx as conventions.
+      bool LooksLikeCallingConv =
+          Convention.ends_with("cc") || Convention.ends_with("ccx");
+      if (Cursor.at(TokenKind::Identifier) && LooksLikeCallingConv &&
+          !isAttributeKeyword(Convention) && !isTypeKeyword(Convention) &&
+          isTypeStart(Cursor.peek()))
+        error(DiagnosticID::err_invalid_instruction, Cursor.getIndex(),
+              {"unknown calling convention '" + Convention.str() + "'"});
       break;
+    }
     Cc = static_cast<semir::CallingConv>(*Named);
     Cursor.advance();
   }
@@ -13967,6 +14073,12 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
                 {"personality must be a function or null"});
         }
       }
+      continue;
+    }
+    if (Cursor.atKeyword("readwrite")) {
+      error(DiagnosticID::err_invalid_attribute, Cursor.getIndex(),
+            {"'readwrite' is not a valid LLVM 24 attribute; use memory(...)"});
+      Cursor.advance();
       continue;
     }
     Cursor.advance();
@@ -14720,19 +14832,53 @@ semir::TypeId Sema::Impl::parseNodeType(NodeId Node, unsigned Depth) {
   }
   if (Kind == TypeNodeKind::Vector) {
     NodeId ElementNode;
-    for (NodeId Child : Tree.children(Node))
-      if (Tree.getNodeKind(Child) == NodeKind::Type)
+    NodeId CountNode;
+    for (NodeId Child : Tree.children(Node)) {
+      if (Tree.getNodeKind(Child) == NodeKind::Type) {
         ElementNode = Child;
+      } else if (Tree.getNodeKind(Child) == NodeKind::Constant &&
+                 !CountNode.isValid()) {
+        CountNode = Child;
+      }
+    }
     TokenIndex Begin = Tree.getTokenIndex(Node);
     TokenIndex End = Tree.getEndTokenIndex(Node);
     uint64_t Count = 0;
+    bool HasCount = CountNode.isValid() && TokenCount(CountNode, Count);
     bool Scalable = (Flags & 0x100) != 0;
-    for (uint32_t I = Begin.getRawEncoding(); I <= End.getRawEncoding(); ++I) {
-      TokenIndex Index(I);
-      if (Tokens.getToken(Index).Kind == TokenKind::Integer)
-        Tokens.getSpelling(Index).getAsInteger(10, Count);
-      if (Tokens.getToken(Index).Kind == TokenKind::Greater)
-        break;
+    if (!HasCount) {
+      for (uint32_t I = Begin.getRawEncoding(); I <= End.getRawEncoding();
+           ++I) {
+        TokenIndex Index(I);
+        TokenKind TokenKindOfCount = Tokens.getToken(Index).Kind;
+        if (TokenKindOfCount == TokenKind::Integer) {
+          HasCount = !Tokens.getSpelling(Index).getAsInteger(10, Count);
+          break;
+        }
+        if (TokenKindOfCount == TokenKind::MetaName) {
+          std::string Name = stripSigil(Tokens.getSpelling(Index));
+          if (auto Constant = getConstValue(Name);
+              Constant && Module.Constants.get(*Constant).Kind ==
+                              semir::ConstantKind::Integer) {
+            Count = Module.Constants.getInteger(*Constant).getZExtValue();
+            HasCount = true;
+          }
+          break;
+        }
+        if (TokenKindOfCount == TokenKind::Greater)
+          break;
+      }
+    }
+    if (!HasCount || Count == 0) {
+      std::string Spelling;
+      for (uint32_t I = Begin.getRawEncoding(); I <= End.getRawEncoding();
+           ++I) {
+        if (!Spelling.empty())
+          Spelling += ' ';
+        Spelling += Tokens.getSpelling(TokenIndex(I)).str();
+      }
+      error(DiagnosticID::err_invalid_type, Begin, {Spelling});
+      Count = 1;
     }
     semir::TypeId Element = parseNodeType(ElementNode, Depth + 1);
     if (ElementNode.isValid())
@@ -15348,6 +15494,26 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
     if (!StringMetaType && Expected.Kind != semir::TypeKind::Array) {
       semir::TypeId I8 = Module.Types.addInteger(8);
       StringType = Module.Types.addArray(I8, Value.size() + 1);
+    } else if (Expected.Kind == semir::TypeKind::Array) {
+      // LLVM requires a C-string constant for [N x i8] to have exactly N
+      // decoded bytes; it never adds implicit padding.
+      const semir::Type &Element =
+          Module.Types.get(semir::TypeId(Expected.Data0));
+      bool I8Element = (Element.Kind == semir::TypeKind::Integer ||
+                        Element.Kind == semir::TypeKind::Byte) &&
+                       Element.Data0 == 8;
+      if (I8Element) {
+        if (Value.size() > Expected.Data1) {
+          error(DiagnosticID::err_invalid_constant, Start,
+                {"string literal has " + std::to_string(Value.size()) +
+                 " bytes but the array type has " +
+                 std::to_string(Expected.Data1) + " elements"});
+          return Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
+        }
+        // LLVM's textual c"..." literal carries exactly the bytes it spells.
+        // Pad shorter initializers explicitly so the emitted IR is valid.
+        Value.append(Expected.Data1 - Value.size(), '\0');
+      }
     }
     return Module.Constants.addString(StringType, Value);
   }

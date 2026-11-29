@@ -1,0 +1,7 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; A zero or missing vector count is not a valid LLVM vector.
+
+; CHECK: error: invalid type '< 0 x i32 >'
+
+%V = type <0 x i32>

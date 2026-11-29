@@ -1,0 +1,25 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o /dev/null
+
+; Bare uwtable is async in LLVM 24; explicit sync and async keep their
+; spelling.
+
+; CHECK-DAG: attributes #{{[0-9]+}} = { uwtable }
+; CHECK-DAG: attributes #{{[0-9]+}} = { uwtable(sync) }
+; CHECK-DAG: define void @async_explicit() #{{[0-9]+}}
+
+define void @bare() uwtable {
+entry:
+  ret void
+}
+
+define void @sync_explicit() uwtable(sync) {
+entry:
+  ret void
+}
+
+define void @async_explicit() uwtable(async) {
+entry:
+  ret void
+}

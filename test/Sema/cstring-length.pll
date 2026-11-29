@@ -1,0 +1,12 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o /dev/null
+
+; A C-string initializer shorter than [N x i8] is padded explicitly so the
+; emitted IR is valid. A longer one is rejected (checked separately).
+
+; CHECK-DAG: @exact = global [3 x i8] c"hi\00"
+; CHECK-DAG: @padded = global [8 x i8] c"hi\00\00\00\00\00\00"
+
+@exact = global [3 x i8] c"hi\00"
+@padded = global [8 x i8] c"hi"

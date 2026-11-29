@@ -1,0 +1,37 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o /dev/null
+
+; Modern LLVM 24 calling-convention spellings on declarations and definitions.
+
+; CHECK-DAG: declare ptx_kernel void @k()
+; CHECK-DAG: declare ptx_device void @d()
+; CHECK-DAG: declare spir_func void @s()
+; CHECK-DAG: declare spir_kernel void @sk()
+; CHECK-DAG: declare aarch64_vector_pcs void @a()
+; CHECK-DAG: declare aarch64_sve_vector_pcs void @as()
+; CHECK-DAG: declare amdgpu_gfx void @ag()
+; CHECK-DAG: declare m68k_rtdcc void @m()
+; CHECK-DAG: declare graalcc void @g()
+; CHECK-DAG: define amdgpu_kernel void @ak()
+; CHECK-DAG: define x86_vectorcallcc void @xv()
+
+declare ptx_kernel void @k()
+declare ptx_device void @d()
+declare spir_func void @s()
+declare spir_kernel void @sk()
+declare aarch64_vector_pcs void @a()
+declare aarch64_sve_vector_pcs void @as()
+declare amdgpu_gfx void @ag()
+declare m68k_rtdcc void @m()
+declare graalcc void @g()
+
+define amdgpu_kernel void @ak() {
+entry:
+  ret void
+}
+
+define x86_vectorcallcc void @xv() {
+entry:
+  ret void
+}

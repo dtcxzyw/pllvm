@@ -1,0 +1,23 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o /dev/null
+
+; Vector counts resolve meta constants, including function-local ones.
+
+; CHECK-DAG: @v = global <4 x i32> zeroinitializer
+; CHECK-DAG: alloca <2 x i32>
+; CHECK-DAG: alloca <8 x i32>
+
+const $N = i64 4
+
+%V = type <$N x i32>
+
+@v = global %V zeroinitializer
+
+define void @f() {
+entry:
+  const $M = i64 2
+  %local = alloca <$M x i32>
+  %literal = alloca <8 x i32>
+  ret void
+}

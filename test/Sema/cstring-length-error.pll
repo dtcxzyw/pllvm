@@ -1,0 +1,8 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; A C-string longer than its array is not representable and is rejected.
+
+; CHECK: error: invalid constant: string literal has 3 bytes
+; CHECK-SAME: array type has 2 elements
+
+@too_long = global [2 x i8] c"hey"

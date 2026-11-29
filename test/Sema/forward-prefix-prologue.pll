@@ -1,0 +1,26 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Prefix and prologue constants may reference a function or global defined
+; later in the module.
+
+; CHECK: @forward_global = global i32 7
+; CHECK: define void @with_prefix() prefix ptr @forward_global {
+; CHECK: define void @with_prologue() prologue ptr @forward_function {
+
+define void @with_prefix() prefix ptr @forward_global {
+entry:
+  ret void
+}
+
+define void @with_prologue() prologue ptr @forward_function {
+entry:
+  ret void
+}
+
+define void @forward_function() {
+entry:
+  ret void
+}
+
+@forward_global = global i32 7
