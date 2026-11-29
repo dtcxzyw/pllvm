@@ -1925,20 +1925,23 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
       Opts.EmitHeaderPath.empty() && Opts.EmitObj && !Opts.NoEmitHeader &&
       (MainUnit->Interface->CHeaderName.size() != 0 ||
        MainUnit->Interface->HasCExports)) {
-    llvm::StringRef ModuleName = llvm::StringRef(ModulePath).rsplit('.').second;
-    if (ModuleName.empty())
-      ModuleName = ModulePath;
-    llvm::SmallString<256> Path(Output);
-    if (MainUnit->Interface->CHeaderName.empty())
-      Path = ModuleName;
-    llvm::sys::path::replace_extension(Path, "h");
-    if (MainUnit->Interface->CHeaderName.empty()) {
+    if (!MainUnit->Interface->CHeaderName.empty()) {
+      llvm::SmallString<256> Path(Output);
+      llvm::sys::path::remove_filename(Path);
+      llvm::sys::path::append(Path, MainUnit->Interface->CHeaderName);
+      HeaderPath = Path.str().str();
+    } else {
+      llvm::StringRef ModuleName =
+          llvm::StringRef(ModulePath).rsplit('.').second;
+      if (ModuleName.empty())
+        ModuleName = ModulePath;
+      llvm::SmallString<256> Path(ModuleName);
+      llvm::sys::path::replace_extension(Path, "h");
       llvm::SmallString<256> OutputDir(Output);
       llvm::sys::path::remove_filename(OutputDir);
       llvm::sys::path::append(OutputDir, Path);
-      Path = OutputDir;
+      HeaderPath = OutputDir.str().str();
     }
-    HeaderPath = Path.str().str();
   }
   if (HeaderPath.empty() && !Opts.EmitHeaderDir.empty()) {
     std::string HeaderName = MainUnit->Interface->CHeaderName;
