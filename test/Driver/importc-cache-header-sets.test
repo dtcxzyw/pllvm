@@ -1,0 +1,18 @@
+; RUN: rm -rf %t.dir %t.cache && mkdir -p %t.dir/pkg/src %t.dir/app/src
+; RUN: cp %S/../Inputs/c_import_set_a.h %t.dir/a.h
+; RUN: cp %S/../Inputs/c_import_set_b.h %t.dir/b.h
+; RUN: printf '%%s\n' 'importC "a.h" as a' 'importC "b.h" as b' '' 'define i32 @get() {' 'entry:' '  %%p = alloca %%a.Set' '  %%v = load i32, ptr %%p' '  ret i32 %%v' '}' > %t.dir/pkg/src/util.pll
+; RUN: printf '%%s\n' 'import foo.util' '' 'define i32 @main() {' 'entry:' '  %%r = call i32 @get()' '  ret i32 %%r' '}' > %t.dir/app/src/lib.pll
+; RUN: %pllvm --package foo=%t.dir/pkg --cache-dir %t.cache -I %t.dir -v %t.dir/app/src/lib.pll -o %t.first 2>&1 | %FileCheck %s --check-prefix=MISS
+; RUN: %pllvm --package foo=%t.dir/pkg --cache-dir %t.cache -I %t.dir -v %t.dir/app/src/lib.pll -o %t.second 2>&1 | %FileCheck %s --check-prefix=HIT
+; Each importC statement is its own translation unit, and a.h and b.h cannot
+; be combined into one. Changing a.h must still invalidate foo.util's cached
+; interface and object, which the union fingerprint failed to do.
+; RUN: printf 'struct Set { long x; };\n' > %t.dir/a.h
+; RUN: %pllvm --package foo=%t.dir/pkg --cache-dir %t.cache -I %t.dir -v %t.dir/app/src/lib.pll -o %t.third 2>&1 | %FileCheck %s --check-prefix=MISS
+; RUN: %t.first
+; RUN: %t.second
+; RUN: %t.third
+; HIT: cache hit for {{.*}}util.pll
+; MISS: importC cache miss
+; MISS-NOT: cache hit for {{.*}}util.pll

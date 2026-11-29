@@ -84,14 +84,20 @@ static std::string defaultOutputPath(llvm::StringRef Input,
   return "a.out";
 }
 
-static void collectImportCHeaders(const ParsedFile &Parsed,
-                                  llvm::SmallVectorImpl<std::string> &Headers) {
+/// One importC statement's header set. Each statement is parsed as its own
+/// translation unit, so the cache fingerprint must be computed per set rather
+/// than over every header imported by the module.
+using CHeaderSet = llvm::SmallVector<std::string, 2>;
+
+static void
+collectImportCHeaders(const ParsedFile &Parsed,
+                      llvm::SmallVectorImpl<CHeaderSet> &HeaderSets) {
   for (NodeId Item : Parsed.Items) {
     if (Parsed.Tree.getNodeKind(Item) != NodeKind::MetaImportC)
       continue;
     TokenIndex Start = Parsed.Tree.getTokenIndex(Item);
     TokenIndex End = Parsed.Tree.getEndTokenIndex(Item);
-    bool SawHeader = false;
+    CHeaderSet Headers;
     for (TokenIndex Index = Start;
          Index.getRawEncoding() <= End.getRawEncoding();
          Index = TokenIndex(Index.getRawEncoding() + 1)) {
@@ -106,10 +112,9 @@ static void collectImportCHeaders(const ParsedFile &Parsed,
           Spelling.back() == '"')
         Spelling = Spelling.slice(1, Spelling.size() - 1);
       Headers.push_back(Spelling.str());
-      SawHeader = true;
     }
-    if (!SawHeader)
-      continue;
+    if (!Headers.empty())
+      HeaderSets.push_back(std::move(Headers));
   }
 }
 
@@ -1396,9 +1401,9 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   Unit.Parsed = std::move(Parsed);
 
   if (!OptsRef.CacheDir.empty()) {
-    llvm::SmallVector<std::string, 0> CHeaders;
-    collectImportCHeaders(*Unit.Parsed, CHeaders);
-    if (!CHeaders.empty()) {
+    llvm::SmallVector<CHeaderSet, 2> CHeaderSets;
+    collectImportCHeaders(*Unit.Parsed, CHeaderSets);
+    if (!CHeaderSets.empty()) {
       codegen::CImportOptions COptions;
       COptions.TargetTriple = targetTriple();
       llvm::SmallString<256> CSourcePath(Canonical);
@@ -1414,10 +1419,12 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
                                          OptsRef.SystemSearchPaths.end());
       COptions.Defines.assign(OptsRef.CDefines.begin(), OptsRef.CDefines.end());
       COptions.Standard = OptsRef.CStandard;
-      uint64_t CHash =
-          codegen::CImporter::headerSetFingerprint(COptions, CHeaders);
-      if (CHash != 0)
-        CacheSourceHash = llvm::hash_combine(CacheSourceHash, CHash);
+      for (llvm::ArrayRef<std::string> CHeaders : CHeaderSets) {
+        uint64_t CHash =
+            codegen::CImporter::headerSetFingerprint(COptions, CHeaders);
+        if (CHash != 0)
+          CacheSourceHash = llvm::hash_combine(CacheSourceHash, CHash);
+      }
     }
   }
 
