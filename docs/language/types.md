@@ -14,7 +14,7 @@ A named struct may give its fields names:
 %Conn = type {
   i32 fd,
   ptr addr,
-  i64 bytes_read,
+  i64 bytes_read
 }
 
 %p = getelementptr %Conn, ptr %c, i32 0, i32 .bytes_read
@@ -117,7 +117,7 @@ address, and it is erased before code generation.
 const $PAGE_SIZE  = i64 4096
 const $MASK       = i32 0xFF
 const $GREETING   = str "hello"
-const $TYPES      = [i32, i64]
+const $WIDTHS     = list<i64> [8, 16]
 
 @buffer = global [ $PAGE_SIZE x i8 ] zeroinitializer
 
@@ -274,8 +274,11 @@ the message, source location, and template arguments. Conditions support `!`,
 LLVM target extension types are written with their LLVM spelling:
 
 ```llvm
-@image = global target("spirv.Image", i32, 1) zeroinitializer
+@image = external global target("spirv.Image", i32, 1)
 ```
+
+Target extension types have no null or zero constant, so a global declaration
+has no initializer.
 
 Type parameters and integer parameters are preserved in SemIR, interfaces, and
 mangled template arguments, and lower to `llvm::TargetExtType`. C import and
