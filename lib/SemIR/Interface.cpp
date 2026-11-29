@@ -604,7 +604,8 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
 
 bool interfaceIsCompatible(llvm::StringRef Header, llvm::StringRef ModulePath,
                            llvm::StringRef Target, llvm::StringRef DataLayout,
-                           llvm::StringRef Configuration) {
+                           llvm::StringRef Configuration,
+                           bool RequireConfiguration) {
   llvm::SmallVector<llvm::StringRef, 16> Lines;
   Header.split(Lines, "\n");
   if (Lines.empty() ||
@@ -639,8 +640,8 @@ bool interfaceIsCompatible(llvm::StringRef Header, llvm::StringRef ModulePath,
         return false;
     }
   }
-  return SawModule && SawTarget && SawDataLayout && SawConfiguration &&
-         SawMangling;
+  return SawModule && SawTarget && SawDataLayout && SawMangling &&
+         (SawConfiguration || !RequireConfiguration);
 }
 namespace {
 

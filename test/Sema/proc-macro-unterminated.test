@@ -1,0 +1,8 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; A proc macro definition without its closing brace used to be registered and
+; silently ignored.
+
+; CHECK: error: expected '}', found 'end of file'
+
+proc_macro define void @m() {

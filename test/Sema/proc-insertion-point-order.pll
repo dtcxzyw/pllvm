@@ -1,0 +1,20 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; An instruction inserted before a value it uses would be lowered with an
+; operand that does not exist yet and crashed the IR builder.
+
+; CHECK: builder operation failed: operand is not defined before the insertion point
+
+proc_macro define void @m(value $a) {
+entry:
+  call void @pllvm.set_insertion_point(@pllvm.insertion_point_before($a))
+  $x = call value @pllvm.add($a, $a)
+  ret void
+}
+
+define i32 @f(i32 %v) {
+entry:
+  %a = add i32 %v, 1
+  @m!(value %a)
+  ret i32 %a
+}

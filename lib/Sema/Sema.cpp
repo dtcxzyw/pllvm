@@ -19,6 +19,7 @@
 #include "pllvm/Support/Mangling.h"
 #include "pllvm/Support/Version.h"
 #include "pllvm/Syntax/Attributes.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 
 #include "clang/Basic/Diagnostic.h"
@@ -7585,8 +7586,17 @@ void Sema::Impl::parseProcMacroDefinition(NodeId Node) {
     Cursor.advance();
   if (!Cursor.at(TokenKind::LBrace))
     return;
+  TokenIndex Last = this->syntax().Tree.getEndTokenIndex(Node);
+  if (this->syntax().Tokens.getToken(Last).Kind != TokenKind::RBrace) {
+    std::string Actual =
+        this->syntax().Tokens.getToken(Last).Kind == TokenKind::Eof
+            ? "end of file"
+            : this->syntax().Tokens.getSpelling(Last).str();
+    error(DiagnosticID::err_expected_token, Last, {"}", Actual});
+    return;
+  }
   Definition.BodyOpen = Cursor.getIndex();
-  Definition.BodyClose = this->syntax().Tree.getEndTokenIndex(Node);
+  Definition.BodyClose = Last;
   auto Existing = ProcMacros.find(Definition.Name);
   if (Existing != ProcMacros.end() &&
       Existing->second.Tokens == &this->syntax().Tokens) {
@@ -7618,6 +7628,28 @@ Sema::Impl::ProcValue Sema::Impl::emitProcInstruction(
     return {};
   }
   InsertionPoint &Point = InsertionPoints[InsertionPointId];
+  // An operand that is itself an instruction in the target block must already
+  // precede the insertion point. A later definition would make lowering use a
+  // value that does not exist yet.
+  const semir::Block &TargetBlock = Module.Blocks.get(Point.Block);
+  for (semir::ValueId Operand : Operands) {
+    if (!Operand.isValid())
+      continue;
+    const semir::Value &Record = Module.Values.get(Operand);
+    if (Record.Kind != semir::ValueKind::Instruction)
+      continue;
+    semir::InstId Definition(Record.Data);
+    const auto *Position = llvm::find(TargetBlock.Insts, Definition);
+    if (Position == TargetBlock.Insts.end())
+      continue;
+    size_t DefinitionIndex =
+        static_cast<size_t>(Position - TargetBlock.Insts.begin());
+    if (DefinitionIndex >= Point.Index) {
+      error(DiagnosticID::err_builder, Location,
+            {"operand is not defined before the insertion point"});
+      return {};
+    }
+  }
   InstructionEmission Emission;
   Emission.Kind = Kind;
   Emission.Type = Type;
@@ -11453,6 +11485,12 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
 
   std::function<builder::Handle(const MetaFunctionDef &)> CompileFunction;
   CompileFunction = [&](const MetaFunctionDef &Def) -> builder::Handle {
+    // An active compilation means the function calls itself, directly or
+    // through another meta function. Refuse to compile it so the interpreter
+    // reports the recursion instead of emitting a self-call that recurses
+    // forever at JIT time.
+    if (Compiling.contains(Def.Name))
+      return builder::InvalidHandle;
     auto Existing = FunctionHandles.find(Def.Name);
     if (Existing != FunctionHandles.end())
       return Existing->second;

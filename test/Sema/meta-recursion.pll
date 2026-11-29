@@ -1,0 +1,31 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; The integer meta-function JIT path used to compile a self-call into real IR
+; and recurse forever. Both direct and mutual recursion must report the same
+; diagnostic as the interpreted path.
+
+; CHECK: recursive meta function 'direct'
+; CHECK: recursive meta function 'first'
+
+meta define i64 @direct(i64 %n) {
+entry:
+  %v = call i64 @direct(i64 %n)
+  ret i64 %v
+}
+
+meta define i64 @first(i64 %n) {
+entry:
+  %v = call i64 @second(i64 %n)
+  ret i64 %v
+}
+
+meta define i64 @second(i64 %n) {
+entry:
+  %v = call i64 @first(i64 %n)
+  ret i64 %v
+}
+
+const $A = i64 @direct(1)
+const $B = i64 @first(1)
+@g = global i64 $A
+@h = global i64 $B
