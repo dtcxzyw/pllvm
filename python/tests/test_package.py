@@ -1299,3 +1299,13 @@ def test_vendor_reports_missing_path_dependency(tmp_path, monkeypatch):
         assert "does not exist" in str(error)
     else:
         raise AssertionError("vendor accepted a missing path dependency")
+
+
+def test_new_rejects_both_lib_and_bin(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    try:
+        cli.main(["new", "app", "--lib", "--bin"])
+    except SystemExit as error:
+        assert "choose --lib or --bin" in str(error)
+    else:
+        raise AssertionError("new accepted both --lib and --bin")

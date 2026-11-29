@@ -248,6 +248,8 @@ def save_manifest(path: Path, document: tomlkit.TOMLDocument) -> None:
 
 
 def command_new(args: argparse.Namespace) -> int:
+    if getattr(args, "new_lib", False) and getattr(args, "new_bin", False):
+        raise SystemExit("pllvm: choose --lib or --bin, not both")
     root = Path(args.path)
     if root.exists() and not root.is_dir():
         raise SystemExit(f"pllvm: '{root}' already exists and is not a directory")
