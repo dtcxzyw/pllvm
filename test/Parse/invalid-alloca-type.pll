@@ -1,0 +1,13 @@
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+; CHECK-COUNT-6: alloca requires a sized type
+
+define void @f() {
+entry:
+  %a = alloca void
+  %b = alloca float (i32)
+  %c = alloca token
+  %d = alloca metadata
+  %e = alloca [4 x void]
+  %g = alloca {i32, void}
+  ret void
+}

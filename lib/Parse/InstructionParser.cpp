@@ -702,6 +702,32 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
       return semir::TypeId(Record.Data0);
     return semir::TypeId();
   };
+  // `alloca` of an unsized type would assert inside LLVM when the allocation
+  // is built. Reject it here so malformed input produces a diagnostic.
+  std::function<bool(semir::TypeId)> IsSizedType = [&](semir::TypeId Id) {
+    const semir::Type &Record = Context.Module.Types.get(Id);
+    switch (Record.Kind) {
+    case semir::TypeKind::Void:
+    case semir::TypeKind::Label:
+    case semir::TypeKind::Token:
+    case semir::TypeKind::Metadata:
+    case semir::TypeKind::Function:
+      return false;
+    case semir::TypeKind::Array:
+    case semir::TypeKind::Vector:
+      return IsSizedType(semir::TypeId(Record.Data0));
+    case semir::TypeKind::Struct:
+      if ((Record.Flags & 2) != 0)
+        return false;
+      for (semir::TypeId Field :
+           Context.Module.Types.getTypeList(Record.Data0, Record.Data1))
+        if (!IsSizedType(Field))
+          return false;
+      return true;
+    default:
+      return true;
+    }
+  };
   auto ResolveField = [&](semir::TypeId Type, llvm::StringRef Name,
                           TokenIndex Location) -> std::optional<unsigned> {
     if (!Type.isValid() ||
@@ -1530,7 +1556,14 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   if (OpcodeName == "alloca") {
     uint16_t Flags = parseInstructionFlags(Cursor);
     ReportInvalidInstructionFlags(Flags);
+    TokenIndex AllocatedTypeLocation = Cursor.getIndex();
     semir::TypeId AllocatedType = ParseInstructionType(Cursor);
+    if (!IsSizedType(AllocatedType)) {
+      Context.Host.reportError(DiagnosticID::err_invalid_instruction,
+                               AllocatedTypeLocation,
+                               {"alloca requires a sized type"});
+      return;
+    }
     llvm::SmallVector<semir::ValueId, 4> Operands;
     uint32_t ExtraAlignment = 0;
     bool HasAlignment = false;
