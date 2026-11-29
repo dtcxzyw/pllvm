@@ -1,0 +1,26 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; A named type alias to a function type copies the function record, whose
+; Data2 is the parameter count. Restoring the placeholder's name id there
+; corrupted the type and crashed lowering. Struct aliases still take their
+; name from the defining placeholder.
+
+%A = type { i32 }
+%F = type i32 (i32)
+%B = type { %A, i32 }
+
+define %A @first(%A %a) {
+entry:
+  ret %A %a
+}
+
+define %B @second(%B %b) {
+entry:
+  ret %B %b
+}
+
+; CHECK: %A = type { i32 }
+; CHECK: %B = type { %A, i32 }
+; CHECK: define %A @first(%A %a)
+; CHECK: define %B @second(%B %b)

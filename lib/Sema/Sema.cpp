@@ -4316,12 +4316,15 @@ void Sema::Impl::parseTypeBody(NodeId Node) {
     expect(Cursor, TokenKind::Greater, ">");
   } else {
     // A type alias to an existing type. Copy the resolved record so every
-    // reference through the alias has the aliased type's kind and layout.
+    // reference through the alias has the aliased type's kind and layout. Only
+    // struct records store a name in Data2; other kinds use it for structural
+    // data such as a function type's parameter count, which must be preserved.
     semir::TypeId Alias = parseType(Cursor);
     if (Alias.isValid()) {
-      uint32_t OriginalName = Module.Types.get(TypeId).Data2;
-      Module.Types.get(TypeId) = Module.Types.get(Alias);
-      Module.Types.get(TypeId).Data2 = OriginalName;
+      semir::Type AliasRecord = Module.Types.get(Alias);
+      if (AliasRecord.Kind == semir::TypeKind::Struct)
+        AliasRecord.Data2 = Module.Types.get(TypeId).Data2;
+      Module.Types.get(TypeId) = AliasRecord;
       Module.Types.copyStructFieldNames(Alias, TypeId);
     }
     CheckLiteralUses();
