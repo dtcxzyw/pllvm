@@ -2486,12 +2486,15 @@ void CImporter::Impl::createCExportWrapper(
   auto ReturnVoid = [&]() {
     AddInstruction(semir::Opcode::Ret, Module.VoidType, {});
   };
-  if (ReturnAbi.SRet) {
+  if (ReturnAbi.Ignored) {
+    // The C prototype returns void; the source function's value is discarded.
+    ReturnVoid();
+  } else if (ReturnAbi.SRet) {
     Store(Call.second, Stored.Params[0]);
     ReturnVoid();
   } else if (ReturnAbi.Aggregate) {
     if (ReturnAbi.ReturnParts.empty()) {
-      AddInstruction(semir::Opcode::Ret, Module.VoidType, {Call.second});
+      ReturnVoid();
     } else {
       semir::ValueId Memory = MakeAggregateAlloca(
           ReturnAbi.LogicalType, ReturnAbi.Align, ReturnAbi.StorageSize);
@@ -2654,7 +2657,21 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
   Module.Insts.getExtra(Call.first).Extra1 =
       static_cast<uint32_t>(CallArguments.size());
 
-  if (ReturnAbi.SRet) {
+  if (ReturnAbi.Ignored) {
+    if (Module.Types.get(ReturnAbi.LogicalType).Kind == semir::TypeKind::Void) {
+      AddInstruction(semir::Opcode::Ret, Module.VoidType, {});
+    } else {
+      // The C ABI discards this return value, but the wrapper's pllvm
+      // signature still returns the logical type, so produce an arbitrary
+      // value of it.
+      semir::ValueId Undef = Module.Values.add(
+          semir::ValueKind::Constant, ReturnAbi.LogicalType,
+          Module.Constants
+              .addSimple(semir::ConstantKind::Poison, ReturnAbi.LogicalType)
+              .getRawEncoding());
+      AddInstruction(semir::Opcode::Ret, Module.VoidType, {Undef});
+    }
+  } else if (ReturnAbi.SRet) {
     semir::ValueId Result = Load(ReturnAbi.LogicalType, CallArguments[0]);
     AddInstruction(semir::Opcode::Ret, Module.VoidType, {Result});
   } else if (ReturnAbi.Aggregate) {

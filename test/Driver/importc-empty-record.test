@@ -1,0 +1,20 @@
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o /dev/null
+; An ignored aggregate return must not be passed as an operand to ret void, and
+; the pllvm-facing wrapper must still return a value of the logical type.
+; CHECK: %c.Empty = type { [1 x i8] }
+; CHECK: declare void @empty_ret()
+; CHECK: define internal %c.Empty @{{.*}}empty_ret()
+; CHECK: ret %c.Empty poison
+; CHECK: declare void @empty_id()
+; CHECK: define internal %c.Empty @{{.*}}empty_id(%c.Empty %arg0)
+
+importC "c_empty_record.h" as c
+
+define i32 @main() {
+entry:
+  %a = call %c.Empty @c.empty_ret()
+  %b = call %c.Empty @c.empty_id(%c.Empty poison)
+  ret i32 0
+}
