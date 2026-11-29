@@ -1,0 +1,16 @@
+; A diagnostic on a very long source line shows a window around the caret
+; instead of echoing the whole line.
+; RUN: %python -c 'print("#[cfg(foo &&)]" + " " * 100000)' > %t.pll
+; RUN: %not %pllvm --check %t.pll 2> %t.err
+; RUN: %FileCheck %s --input-file=%t.err
+; CHECK: error: invalid configuration predicate
+; CHECK: ...
+; RUN: %python -c 'import sys; lines=open(sys.argv[1]).read().splitlines(); m=max(len(l) for l in lines); assert m < 600, m' %t.err
+
+; A caret far into the line keeps a prefix window and still reports its column.
+; RUN: %python -c 'print(" " * 5000 + "#[cfg(foo &&)]")' > %t.mid.pll
+; RUN: %not %pllvm --check %t.mid.pll 2> %t.mid.err
+; RUN: %FileCheck %s --check-prefix=MID --input-file=%t.mid.err
+; MID: :5006: error: invalid configuration predicate
+; MID: ...
+; RUN: %python -c 'import sys; lines=open(sys.argv[1]).read().splitlines(); m=max(len(l) for l in lines); assert m < 600, m' %t.mid.err

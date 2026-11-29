@@ -240,10 +240,33 @@ void printDiagnostic(llvm::raw_ostream &Os, const SourceManager &SourceManager,
 
   if (HasLocation) {
     llvm::StringRef Line = SourceManager.getLine(Diagnostic.Location);
-    Os << Line << '\n';
-    unsigned Column = LocationLineCol.Column ? LocationLineCol.Column - 1 : 0;
-    for (unsigned I = 0; I != Column; ++I)
-      Os << (I < Line.size() && Line[I] == '\t' ? '\t' : ' ');
+    size_t Column = LocationLineCol.Column ? LocationLineCol.Column - 1 : 0;
+    // Show a window around the caret instead of echoing a very long line.
+    constexpr size_t MaxLineColumns = 240;
+    constexpr size_t ContextBefore = 80;
+    size_t Start = 0;
+    size_t End = Line.size();
+    bool TruncatedBefore = false;
+    bool TruncatedAfter = false;
+    if (Line.size() > MaxLineColumns) {
+      size_t CaretColumn = std::min(Column, Line.size());
+      if (CaretColumn > ContextBefore) {
+        Start = CaretColumn - ContextBefore;
+        TruncatedBefore = true;
+      }
+      End = std::min(Line.size(), Start + MaxLineColumns);
+      TruncatedAfter = End < Line.size();
+    }
+    if (TruncatedBefore)
+      Os << "...";
+    Os << Line.substr(Start, End - Start);
+    if (TruncatedAfter)
+      Os << "...";
+    Os << '\n';
+    if (TruncatedBefore)
+      Os << "   ";
+    for (size_t I = Start; I < Column && I < Line.size(); ++I)
+      Os << (Line[I] == '\t' ? '\t' : ' ');
     Os << "^\n";
   }
 
