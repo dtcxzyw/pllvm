@@ -1,0 +1,28 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; Every instruction flag that the parser accepts must reach the emitted
+; instruction, including `nneg` on `uitofp`.
+
+define void @flags(i32 %a, i32 %b, i1 %c, ptr %p) {
+entry:
+  %1 = add nuw nsw i32 %a, %b
+  %2 = udiv exact i32 %a, %b
+  %3 = or disjoint i32 %a, %b
+  %4 = icmp samesign ult i32 %a, %b
+  %5 = zext nneg i32 %a to i64
+  %6 = uitofp nneg i32 %a to float
+  %7 = trunc nuw nsw i64 %5 to i32
+  %8 = getelementptr inbounds nuw nusw i8, ptr %p, i64 1
+  ret void
+}
+
+; CHECK: add nuw nsw i32 %a, %b
+; CHECK: udiv exact i32 %a, %b
+; CHECK: or disjoint i32 %a, %b
+; CHECK: icmp samesign ult i32 %a, %b
+; CHECK: zext nneg i32 %a to i64
+; CHECK: uitofp nneg i32 %a to float
+; CHECK: trunc nuw nsw i64
+; CHECK: getelementptr inbounds nuw i8, ptr %p, i64 1

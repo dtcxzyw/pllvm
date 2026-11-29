@@ -1940,7 +1940,8 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   case semir::Opcode::FPToSI:
     return Builder.CreateFPToSI(Values[0], Type);
   case semir::Opcode::UIToFP:
-    return Builder.CreateUIToFP(Values[0], Type);
+    return Builder.CreateUIToFP(Values[0], Type, "",
+                                (Inst.Flags & (1u << 10)) != 0);
   case semir::Opcode::SIToFP:
     return Builder.CreateSIToFP(Values[0], Type);
   case semir::Opcode::PtrToInt:
