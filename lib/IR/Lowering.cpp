@@ -2403,9 +2403,21 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
   // are lowered, so look it up once per block instead of per instruction.
   llvm::DISubprogram *Subprogram =
       DebugBuilder ? Subprograms.lookup(LlvmFn) : nullptr;
+  // A debug record may name an instruction that appears later in the block.
+  // Lower such a record after the block so the referenced value exists.
+  llvm::SmallVector<semir::InstId, 2> DeferredDebugRecords;
   for (semir::InstId InstId : Block.Insts) {
-    llvm::Value *Value = lowerInstruction(InstId, Builder, Function, Reachable);
     const semir::Inst &Inst = Sem.Insts.get(InstId);
+    bool IsDebugRecord = Inst.Kind == semir::Opcode::DbgValue ||
+                         Inst.Kind == semir::Opcode::DbgDeclare;
+    if (IsDebugRecord) {
+      llvm::ArrayRef<semir::ValueId> Operands = Sem.Insts.getOperands(InstId);
+      if (!Operands.empty() && !getValue(Operands[0])) {
+        DeferredDebugRecords.push_back(InstId);
+        continue;
+      }
+    }
+    llvm::Value *Value = lowerInstruction(InstId, Builder, Function, Reachable);
     if (Value) {
       if (auto *LoweredInstruction = llvm::dyn_cast<llvm::Instruction>(Value)) {
         if (DebugBuilder) {
@@ -2461,6 +2473,14 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
            Result != ~0u; Result = NextResultValue[Result])
         Values[Result] = Value;
     }
+  }
+  if (!DeferredDebugRecords.empty()) {
+    // Records cannot trail a block, so anchor them before the terminator.
+    llvm::IRBuilder<> TailBuilder(LlvmBlock);
+    if (llvm::Instruction *Terminator = LlvmBlock->getTerminator())
+      TailBuilder.SetInsertPoint(Terminator);
+    for (semir::InstId InstId : DeferredDebugRecords)
+      (void)lowerInstruction(InstId, TailBuilder, Function, Reachable);
   }
   flushPendingDebugValues(LlvmBlock);
   (void)Function;
