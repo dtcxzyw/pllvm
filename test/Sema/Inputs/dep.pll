@@ -1,0 +1,15 @@
+; SPDX-License-Identifier: Apache-2.0
+;
+; Named type aliases to non-struct types, mixed with struct aliases. The
+; interface writer exports each body as written and the reader must preserve
+; them.
+
+%A = type { i32 }
+%F = type i32 (i32)
+%S = type i64
+%G = type { %S }
+%X = type target("spirv.Image", i32, 1)
+
+@a = external global %A
+@g = external global %G
+@x = external global %X

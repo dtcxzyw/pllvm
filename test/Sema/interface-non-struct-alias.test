@@ -1,0 +1,25 @@
+; RUN: rm -rf %t.dir && mkdir -p %t.dir
+; RUN: %pllvm --emit-interface %t.dir/dep.plli --emit-obj %S/Inputs/dep.pll -o %t.dir/dep.o
+; RUN: %pllvm --package dep=%t.dir/dep.plli --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Interfaces exported from modules with named non-struct type aliases must be
+; readable. Previously the reader rejected any body that was not a struct.
+
+import dep::{A, S, G, X}
+
+@s = global %dep.S zeroinitializer
+@x = global %dep.X zeroinitializer
+
+define i64 @use() {
+entry:
+  %a = alloca %dep.A
+  %g = alloca %dep.G
+  %v = load %dep.S, ptr @s
+  ret i64 %v
+}
+
+; CHECK-DAG: %A = type { i32 }
+; CHECK-DAG: %G = type { i64 }
+; CHECK-DAG: @x = global target("spirv.Image", i32, 1)
+; CHECK: define i64 @use()

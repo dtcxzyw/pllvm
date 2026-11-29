@@ -1238,9 +1238,14 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
     if (!BodyType)
       return BodyType.takeError();
     const Type &Record = NewModule->Types.get(*BodyType);
-    if (Record.Kind != TypeKind::Struct)
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "interface type body is not a struct");
+    if (Record.Kind != TypeKind::Struct) {
+      // A named alias to a non-struct type. Keep the placeholder's identity so
+      // references already resolved through the name observe the aliased type,
+      // and copy its record, including the structural fields of Data2.
+      Type AliasRecord = Record;
+      NewModule->Types.get(Named) = AliasRecord;
+      continue;
+    }
     llvm::SmallVector<TypeId, 0> Fields;
     for (TypeId Field :
          NewModule->Types.getTypeList(Record.Data0, Record.Data1))
