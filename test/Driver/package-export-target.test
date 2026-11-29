@@ -1,0 +1,8 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: cd %t/app && %pllvm export --target aarch64-unknown-linux-gnu -o %t/out
+; RUN: %FileCheck %s --input-file=%t/out/Makefile
+; CHECK: CFLAGS_pkg0 := --target=aarch64-unknown-linux-gnu
+; CHECK: LDFLAGS_pkg0 := --target=aarch64-unknown-linux-gnu
+; RUN: make -C %t/out build/app.main.o CLANG=%clang
+; RUN: %llvm-readobj --file-headers %t/out/build/app.main.o | %FileCheck %s --check-prefix=MACHINE
+; MACHINE: Machine: EM_AARCH64
