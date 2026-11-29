@@ -1,0 +1,9 @@
+; RUN: rm -rf %t && mkdir -p %t/app/src/bin %t/app/tests
+; RUN: printf '[package]\nname = "app"\nversion = "0.1.0"\n' > %t/app/pllvm.toml
+; RUN: printf 'define i32 @main() {\nentry:\n  ret i32 0\n}\n' > %t/app/src/bin/tool.pll
+; RUN: cp %t/app/src/bin/tool.pll %t/app/tests/tool.pll
+; RUN: cd %t/app && %pllvm export --release -o %t/out
+; RUN: test -f %t/out/ir/app.tool.ll
+; RUN: test -f %t/out/ir/app.test.tool.ll
+; RUN: make -C %t/out CLANG=%clang
+; RUN: test -x %t/out/bin/app/tool

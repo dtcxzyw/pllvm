@@ -3497,12 +3497,27 @@ def _collect_export_package(
             "target": target,
         }
 
+    def unique_target_module(target: Target, kind: str) -> str:
+        # Two target kinds may share a source stem; the exported IR files and
+        # objects need distinct names even though target modules are never
+        # imported by other modules. Keep the file stem as the last segment so
+        # the compiler accepts the module path.
+        module = _export_target_module(name, target)
+        if module not in package.modules:
+            return module
+        candidate = f"{name}.{kind}.{target.source.stem}"
+        index = 1
+        while candidate in package.modules:
+            index += 1
+            candidate = f"{name}.{kind}{index}.{target.source.stem}"
+        return candidate
+
     if package.lib is not None:
         package.lib_module = name
         add_module(package.lib.source, name, "lib", package.lib)
         package.target_modules[("lib", package.lib.name)] = name
     for target in package.bins:
-        module = _export_target_module(name, target)
+        module = unique_target_module(target, "bin")
         add_module(target.source, module, "bin", target)
         package.target_modules[("bin", target.name)] = module
     for kind, targets in (
@@ -3511,7 +3526,7 @@ def _collect_export_package(
         ("example", package.examples),
     ):
         for target in targets:
-            module = _export_target_module(name, target)
+            module = unique_target_module(target, kind)
             add_module(target.source, module, kind, target)
             package.target_modules[(kind, target.name)] = module
 
