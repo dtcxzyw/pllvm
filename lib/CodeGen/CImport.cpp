@@ -482,6 +482,8 @@ struct CImporter::Impl {
                         CAbiInfo &Result, bool IsReturn);
   bool sameShape(semir::TypeId A, semir::TypeId B) const;
   bool isHFA(semir::TypeId Type, unsigned &Members) const;
+  bool isHFAImpl(semir::TypeId Type, unsigned &Members,
+                 std::optional<semir::FloatKind> &Base) const;
   void warnFallback(llvm::StringRef Name, llvm::StringRef Reason) {
     Diagnostics.report(DiagnosticID::warn_c_abi_fallback, SourceLocation(),
                        {Name.str(), Reason.str()});
@@ -1349,33 +1351,6 @@ bool CImporter::Impl::classifyValue(const clang::CodeGen::ABIArgInfo &Info,
   return false;
 }
 
-bool CImporter::Impl::isHFA(semir::TypeId Type, unsigned &Members) const {
-  const semir::Type &Record = Module.Types.get(Type);
-  if (Record.Kind == semir::TypeKind::Float) {
-    Members = 1;
-    return true;
-  }
-  if (Record.Kind == semir::TypeKind::Array) {
-    unsigned ElementMembers = 0;
-    if (!isHFA(semir::TypeId(Record.Data0), ElementMembers))
-      return false;
-    Members = static_cast<unsigned>(Record.Data1) * ElementMembers;
-    return Members <= 4;
-  }
-  if (Record.Kind != semir::TypeKind::Struct)
-    return false;
-  unsigned Count = 0;
-  for (semir::TypeId Field :
-       Module.Types.getTypeList(Record.Data0, Record.Data1)) {
-    unsigned FieldMembers = 0;
-    if (!isHFA(Field, FieldMembers))
-      return false;
-    Count += FieldMembers;
-  }
-  Members = Count;
-  return Count <= 4;
-}
-
 bool CImporter::Impl::sameShape(semir::TypeId A, semir::TypeId B) const {
   if (A == B)
     return true;
@@ -1399,15 +1374,51 @@ bool CImporter::Impl::sameShape(semir::TypeId A, semir::TypeId B) const {
   if (TA.Kind == semir::TypeKind::Vector)
     return TA.Data1 == TB.Data1 &&
            sameShape(semir::TypeId(TA.Data0), semir::TypeId(TB.Data0));
-  if (TA.Kind == semir::TypeKind::Pointer)
-    return true;
   return true;
+}
+
+bool CImporter::Impl::isHFA(semir::TypeId Type, unsigned &Members) const {
+  std::optional<semir::FloatKind> Base;
+  return isHFAImpl(Type, Members, Base);
+}
+
+bool CImporter::Impl::isHFAImpl(semir::TypeId Type, unsigned &Members,
+                                std::optional<semir::FloatKind> &Base) const {
+  const semir::Type &Record = Module.Types.get(Type);
+  if (Record.Kind == semir::TypeKind::Float) {
+    // A homogeneous aggregate uses one floating-point type throughout; mixing
+    // float and double members is an ordinary composite, not an HFA.
+    semir::FloatKind Kind = static_cast<semir::FloatKind>(Record.Data0);
+    if (Base && *Base != Kind)
+      return false;
+    Base = Kind;
+    Members = 1;
+    return true;
+  }
+  if (Record.Kind == semir::TypeKind::Array) {
+    unsigned ElementMembers = 0;
+    if (!isHFAImpl(semir::TypeId(Record.Data0), ElementMembers, Base))
+      return false;
+    Members = static_cast<unsigned>(Record.Data1) * ElementMembers;
+    return Members != 0 && Members <= 4;
+  }
+  if (Record.Kind != semir::TypeKind::Struct)
+    return false;
+  unsigned Count = 0;
+  for (semir::TypeId Field :
+       Module.Types.getTypeList(Record.Data0, Record.Data1)) {
+    unsigned FieldMembers = 0;
+    if (!isHFAImpl(Field, FieldMembers, Base))
+      return false;
+    Count += FieldMembers;
+  }
+  Members = Count;
+  return Count != 0 && Count <= 4;
 }
 
 bool CImporter::Impl::fillCoercedParts(llvm::Type *Coerced,
                                        semir::TypeId Logical, CAbiInfo &Result,
                                        bool IsReturn) {
-  (void)Logical;
   semir::TypeId CoercedType = convertLLVMType(Coerced);
   if (!CoercedType.isValid())
     return false;
@@ -1438,7 +1449,11 @@ bool CImporter::Impl::fillCoercedParts(llvm::Type *Coerced,
         Parts.push_back(CAbiPart{Fields[I], Layout->getElementOffset(I)});
       return true;
     }
-    if (!TargetTriple.isRISCV() && sameShape(Logical, CoercedType)) {
+    // A named coerce struct is the record type clang passes as one argument
+    // (for example an ARM HFA). A literal coerce struct is expanded into one
+    // argument per element (the x86, mips64, and loongarch64 convention).
+    if (!TargetTriple.isRISCV() && Struct->hasName() &&
+        sameShape(Logical, CoercedType)) {
       if (IsReturn)
         Result.AbiReturn = Logical;
       Parts.push_back(CAbiPart{Logical, 0});

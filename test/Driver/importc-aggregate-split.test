@@ -1,0 +1,29 @@
+; RUN: %pllvm --target x86_64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.x64.ll
+; RUN: %FileCheck %s --check-prefix=X64 --input-file=%t.x64.ll
+; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.aarch64.ll
+; RUN: %FileCheck %s --check-prefix=AARCH64 --input-file=%t.aarch64.ll
+; RUN: %pllvm --target riscv64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.riscv64.ll
+; RUN: %FileCheck %s --check-prefix=RISCV64 --input-file=%t.riscv64.ll
+
+; Two-eightbyte aggregates are passed one argument per element even when the
+; coerced type has the same shape as the logical struct.
+; X64: declare { double, double } @split_doubles(double, double)
+; X64: declare { double, float } @split_mixed(double, float)
+; X64: declare { double, double } @complex_id(double, double)
+
+; AArch64 passes the double pair in two vector registers.
+; AARCH64: declare {{.*}} @split_doubles([2 x double] alignstack(8))
+; AARCH64: declare [2 x i64] @split_mixed([2 x i64])
+; AARCH64: declare { double, double } @complex_id([2 x double] alignstack(8))
+
+; RISCV64 uses the same split for these HFAs.
+; RISCV64: declare { double, double } @split_doubles(double, double)
+; RISCV64: declare { double, float } @split_mixed(double, float)
+; RISCV64: declare { double, double } @complex_id(double, double)
+
+importC "c_aggregate_split.h" as c
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
