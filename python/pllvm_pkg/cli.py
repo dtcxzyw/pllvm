@@ -2731,6 +2731,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
 
     dependencies_roots = dependency_roots("dependencies", True)
     build_roots = dependency_roots("build-dependencies", False)
+    build_root_keys = {root.resolve() for root in build_roots}
     all_roots = list(dict.fromkeys(dependencies_roots + build_roots))
     stack = tuple(getattr(args, "build_stack", ()))
     if all_roots:
@@ -2777,7 +2778,11 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                     command="build",
                     release=args.release,
                     profile=getattr(args, "profile", None),
-                    target=getattr(args, "target", None),
+                    target=(
+                        None
+                        if dependency_root.resolve() in build_root_keys
+                        else getattr(args, "target", None)
+                    ),
                     offline=getattr(args, "offline", False),
                     jobs=getattr(args, "jobs", None),
                     python=getattr(args, "python", None),
@@ -2984,8 +2989,10 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             character if character.isalnum() else "_" for character in dep_name
         ).upper()
         environment[f"PLLVM_BUILD_DEP_{key}_DIR"] = str(build_root)
+        # Build dependencies run on the host, even when the package is
+        # cross-compiled.
         environment[f"PLLVM_BUILD_DEP_{key}_BUILD"] = str(
-            package_output_dir(build_root, profile, args.target)
+            package_output_dir(build_root, profile, None)
         )
     context_cfgs = _profile_cfg_flags(profile, profile_config)
     context_cfgs.extend(_feature_cfgs(selection))

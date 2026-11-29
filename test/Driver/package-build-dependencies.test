@@ -1,0 +1,15 @@
+; RUN: rm -rf %t && mkdir -p %t/gen/src %t/app/src
+; RUN: printf '[package]\nname = "gen"\nversion = "0.1.0"\n[lib]\nname = "gen"\npath = "src/lib.pll"\n' > %t/gen/pllvm.toml
+; RUN: printf 'define i32 @gen_value() {\nentry:\n  ret i32 0\n}\n' > %t/gen/src/lib.pll
+; RUN: printf '[package]\nname = "app"\nversion = "0.1.0"\n[lib]\nname = "app"\npath = "src/lib.pll"\n[build-dependencies]\ngen = { path = "../gen" }\n[build]\nscript = "build.py"\n' > %t/app/pllvm.toml
+; RUN: printf 'define i32 @app_value() {\nentry:\n  ret i32 0\n}\n' > %t/app/src/lib.pll
+; RUN: printf 'import os\nfrom pathlib import Path\n\ndef build(ctx):\n    Path("env.txt").write_text("\\n".join([\n        ctx.build_dependencies.get("gen", "missing"),\n        os.environ.get("PLLVM_BUILD_DEP_GEN_DIR", "missing"),\n        os.environ.get("PLLVM_BUILD_DEP_GEN_BUILD", "missing"),\n    ]))\n    ctx.default_build()\n' > %t/app/build.py
+; RUN: cd %t/app && %pllvm build --target aarch64-unknown-linux-gnu
+; RUN: %FileCheck %s --input-file=%t/app/env.txt
+; RUN: %llvm-readobj --file-headers %t/gen/build/dev/gen | %FileCheck %s --check-prefix=HOST
+; RUN: %llvm-readobj --file-headers %t/app/build/dev/aarch64-unknown-linux-gnu/app | %FileCheck %s --check-prefix=TARGET
+; CHECK: {{.*}}/gen
+; CHECK-NEXT: {{.*}}/gen
+; CHECK-NEXT: {{.*}}/gen/build/dev
+; HOST: Machine: EM_X86_64
+; TARGET: Machine: EM_AARCH64
