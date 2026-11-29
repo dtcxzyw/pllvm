@@ -12,3 +12,9 @@
 ; RUN: printf 'define i32 @main() {\nentry:\n  ret i32 0\n}\n' > %t.renamed/src/tool.pll
 ; RUN: cd %t.renamed && %pllvm build
 ; RUN: test -x %t.renamed/build/dev/custom
+
+; A discovered binary is the default run target when no [[bin]] is declared.
+; RUN: rm -rf %t.discovered && mkdir -p %t.discovered/src/bin
+; RUN: printf '[package]\nname = "discovered"\nversion = "0.1.0"\n' > %t.discovered/pllvm.toml
+; RUN: printf 'define i32 @main() {\nentry:\n  ret i32 0\n}\n' > %t.discovered/src/bin/tool.pll
+; RUN: cd %t.discovered && %pllvm run

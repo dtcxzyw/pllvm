@@ -4348,13 +4348,18 @@ def command_run(args: argparse.Namespace) -> int:
             package_output_dir(root, profile, args.target) / "examples" / name
         )
     else:
-        bins = document.get("bin", [])
-        if isinstance(bins, dict):
-            bins = [bins]
+        bins = [
+            target.name for target in collect_targets(document, root, kinds=("bin",))
+        ]
         default_run = document.get("package", {}).get("default-run")
-        name = args.bin or str(
-            default_run or (bins[0].get("name", package_name) if bins else package_name)
-        )
+        if args.bin:
+            name = args.bin
+        elif default_run:
+            name = str(default_run)
+        elif bins:
+            name = package_name if package_name in bins else bins[0]
+        else:
+            name = package_name
         binary = host_executable(package_output_dir(root, profile, args.target) / name)
     if not binary.exists():
         raise SystemExit(f"pllvm: binary '{binary}' was not built")
