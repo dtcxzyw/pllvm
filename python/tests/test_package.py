@@ -1281,3 +1281,21 @@ def test_offline_vendored_dependency_missing_commit_is_reported(tmp_path, monkey
         raise AssertionError(
             "offline build accepted a vendored checkout at the wrong commit"
         )
+
+
+def test_vendor_reports_missing_path_dependency(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["new", "app", "--bin"]) == 0
+    root = tmp_path / "app"
+    manifest = root / "pllvm.toml"
+    manifest.write_text(
+        manifest.read_text() + '\n[dependencies]\nmissing = { path = "../missing" }\n'
+    )
+    monkeypatch.chdir(root)
+    try:
+        cli.main(["vendor"])
+    except SystemExit as error:
+        assert "path dependency 'missing'" in str(error)
+        assert "does not exist" in str(error)
+    else:
+        raise AssertionError("vendor accepted a missing path dependency")

@@ -4780,8 +4780,8 @@ def command_tree(args: argparse.Namespace) -> int:
 def command_clean(args: argparse.Namespace) -> int:
     manifest_path = find_manifest(Path.cwd())
     build = lock_root(manifest_path.parent) / "build"
-    if build.exists():
-        shutil.rmtree(build)
+    if build.exists() or build.is_symlink():
+        _remove_path(build)
     print("removed build directory")
     return 0
 
@@ -4869,6 +4869,11 @@ def command_vendor(args: argparse.Namespace) -> int:
         for name, spec in dependencies.items():
             if isinstance(spec, dict) and "path" in spec and "git" not in spec:
                 source = (root / str(spec["path"])).resolve()
+                if not source.is_dir():
+                    raise SystemExit(
+                        f"pllvm: path dependency '{name}' directory "
+                        f"'{source}' does not exist"
+                    )
                 target = vendor / name
                 resolved_target = target.resolve()
                 if (
