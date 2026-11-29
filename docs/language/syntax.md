@@ -184,7 +184,9 @@ contents.
 ## Disambiguation
 
 - After a global symbol in callee or reference position, `<` starts a template
-  argument list. In type position, `<N x T>` is a vector type.
+  argument list. In type position, `<N x T>` is a vector type. A vector template
+  argument needs spaces on both sides so the delimiters are not lexed as shift
+  operators: `@f< <4 x i32> >`.
 - `!` after a global symbol marks a macro or procedural macro invocation.
 - `[` in meta expression context starts a list literal; `[N x T]` in type
   context is an array type.
