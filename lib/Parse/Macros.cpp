@@ -4,6 +4,7 @@
 #include "TokenLineResolver.h"
 
 #include "pllvm/Meta/Engine.h"
+#include "pllvm/Parse/Lexer.h"
 #include "pllvm/Parse/Parser.h"
 #include "pllvm/Parse/SyntaxBuilder.h"
 
@@ -157,6 +158,7 @@ public:
   llvm::Expected<Value> callFunction(llvm::StringRef Callee,
                                      llvm::ArrayRef<Value> Arguments,
                                      TokenIndex Location);
+  llvm::Expected<Value> resolveType(llvm::StringRef Spelling);
   llvm::StringRef dataLayout() const { return DataLayout; }
 
 private:
@@ -1306,6 +1308,32 @@ Value Expander::argumentValue(const Argument &Argument,
     break;
   }
   return Value::code(argumentFragment(Argument));
+}
+
+llvm::Expected<Value> Expander::resolveType(llvm::StringRef Spelling) {
+  Value Result = Value::text(ValueKind::Type, Spelling.str());
+  // A quote splice reproduces a type from its token structure. Scalar names
+  // are already a single token, but a composite spelling such as
+  // `{ i32, i64 }` must stay several tokens so the spliced template keeps a
+  // valid type node instead of one identifier containing spaces.
+  if (!Spelling.contains(' '))
+    return Result;
+  SourceManager &SourceManagerRef =
+      const_cast<SourceManager &>(Tokens.getSourceManager());
+  FileID File = SourceManagerRef.addBuffer("<meta-type>", Spelling);
+  TokenizedBuffer Buffer = Lexer::tokenize(SourceManagerRef, File, Diagnostics);
+  if (Buffer.size() < 2)
+    return Result;
+  auto Fragment = std::make_shared<CodeFragment>();
+  for (uint32_t I = 0; I + 1 < Buffer.size(); ++I) {
+    CodeFragment::Piece Piece;
+    Piece.Tok = Buffer.getToken(TokenIndex(I));
+    Piece.Spelling = Buffer.getSpelling(TokenIndex(I)).str();
+    Piece.Line = 1;
+    Fragment->Pieces.push_back(std::move(Piece));
+  }
+  Result.Fragment = std::move(Fragment);
+  return Result;
 }
 
 llvm::Expected<Value> Expander::findConstant(llvm::StringRef Name) {
@@ -2537,7 +2565,7 @@ llvm::Expected<Value> ExpansionRuntime::call(llvm::StringRef Callee,
 llvm::Expected<Value> ExpansionRuntime::resolveType(llvm::StringRef Spelling,
                                                     TokenIndex Location) {
   (void)Location;
-  return Value::text(ValueKind::Type, Spelling.str());
+  return ExpanderRef.resolveType(Spelling);
 }
 
 llvm::StringRef ExpansionRuntime::dataLayout() const {

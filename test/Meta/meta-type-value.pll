@@ -1,0 +1,20 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; A meta function with a `type` result returns a meta type value, including
+; when the type is an aggregate spelling with several tokens.
+
+; CHECK: define i64 @size()
+; CHECK: ret i64 16
+
+meta define type @pair() {
+entry:
+  ret type { i32, i64 }
+}
+
+const $PAIR_SIZE = i64 @pllvm.meta.type_size(@pair())
+
+define i64 @size() {
+entry:
+  ret i64 $PAIR_SIZE
+}

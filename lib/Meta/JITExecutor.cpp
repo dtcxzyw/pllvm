@@ -1210,7 +1210,18 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
       } else {
         unsigned ValueBits = 0;
         unsigned ValueFloat = static_cast<unsigned>(FloatKind::Double);
-        readScalarType(Body, ValueBits, ValueFloat);
+        // `ret type <spelling>` returns the type as a meta value. Parsing it
+        // through the scalar-type path would consume the `type` keyword and
+        // leave an aggregate spelling to be read as a value list. A `%value`
+        // after `type` is a meta handle, not a type spelling.
+        bool TypeKeyword = Body.atKeyword("type");
+        bool TypeValue =
+            TypeKeyword && (Body.peek(1).Kind == TokenKind::MetaName ||
+                            Body.peek(1).Kind == TokenKind::LocalName);
+        if (TypeValue)
+          Body.advance();
+        else if (!TypeKeyword)
+          readScalarType(Body, ValueBits, ValueFloat);
         if (Body.atKeyword("quote")) {
           builder::Handle Quote = evaluateQuote(Body, Location, ImplicitQuote,
                                                 HasImplicitQuote, false);

@@ -1,0 +1,21 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; A computed meta type keeps its token structure when a quote splices it, so
+; an aggregate spelling is not collapsed into a single identifier.
+
+; CHECK: @pair = global { i32, i64 } zeroinitializer
+
+meta define type @pair() {
+entry:
+  ret type { i32, i64 }
+}
+
+macro @emit($name: symbol) -> code {
+  $type = call type @pair()
+  quote {
+    $name = global $type zeroinitializer
+  }
+}
+
+@emit!(symbol @pair)
