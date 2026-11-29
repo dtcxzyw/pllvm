@@ -30,7 +30,10 @@ class BuildContext:
         self.link_search_paths: list[str] = []
         self.rerun_paths: list[str] = []
         self.rerun_env: list[str] = []
-        self.build_dependencies: dict[str, str] = {}
+        self.build_dependencies = {
+            str(key): str(value)
+            for key, value in data.get("build_dependencies", {}).items()
+        }
         self.default_called = False
         self._root = Path(data["root"])
         self._flags = [str(item) for item in data["flags"]]

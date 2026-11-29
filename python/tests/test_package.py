@@ -1227,3 +1227,25 @@ def test_profile_cfg_flags_include_debug_assertions():
         )
         == overridden
     )
+
+
+def test_build_script_receives_build_dependencies(tmp_path):
+    root = tmp_path / "app"
+    root.mkdir()
+    script = root / "build.py"
+    script.write_text(
+        "from pathlib import Path\n\n"
+        "def build(ctx):\n"
+        "    Path('deps.txt').write_text(\n"
+        "        ','.join(sorted(ctx.build_dependencies)) + ':'\n"
+        "        + ctx.build_dependencies.get('gen', '')\n"
+        "    )\n"
+    )
+    out_dir = root / "build"
+    context = cli.BuildContext(
+        root, "app", "dev", None, out_dir, ["profile=dev"], {}, []
+    )
+    dependency = root / "gen"
+    context.build_dependencies = {"gen": str(dependency)}
+    cli.run_build_script(script, context, cli.resolve_build_python(None))
+    assert (root / "deps.txt").read_text() == f"gen:{dependency}"

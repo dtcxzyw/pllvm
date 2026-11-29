@@ -1671,6 +1671,7 @@ def run_build_script(
                     "flags": context._flags,
                     "compiler": compiler(),
                     "targets": context.targets,
+                    "build_dependencies": context.build_dependencies,
                 }
             )
         )
