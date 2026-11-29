@@ -1,0 +1,12 @@
+; RUN: not %pllvm --target aarch64-unknown-linux-gnu --emit-obj --emit-header %t.aarch64.h %s -o %t.aarch64.o 2>&1 | %FileCheck %s --check-prefix=REJECT
+; RUN: not %pllvm --target x86_64-pc-windows-msvc --emit-obj --emit-header %t.win64.h %s -o %t.win64.o 2>&1 | %FileCheck %s --check-prefix=REJECT
+; RUN: %pllvm --target x86_64-unknown-linux-gnu --emit-obj --emit-header %t.x64.h %s -o %t.x64.o
+; RUN: %FileCheck %s --input-file=%t.x64.h
+; REJECT: C export does not support x86_fp80 on a target whose long double is not x87 extended
+; CHECK: long double ld_id(long double x);
+
+#[c_export]
+define x86_fp80 @ld_id(x86_fp80 %x) {
+entry:
+  ret x86_fp80 %x
+}

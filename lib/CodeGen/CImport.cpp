@@ -2868,6 +2868,26 @@ void CImporter::Impl::addTargetExtensionAttributes(semir::Function &Function) {
     Add(Function.ParamAttributes[I], targetExtension(Params[I], false));
 }
 
+static bool containsX86FP80(const semir::Module &Module, semir::TypeId Type) {
+  const semir::Type &Record = Module.Types.get(Type);
+  switch (Record.Kind) {
+  case semir::TypeKind::Float:
+    return static_cast<semir::FloatKind>(Record.Data0) ==
+           semir::FloatKind::X86_FP80;
+  case semir::TypeKind::Array:
+  case semir::TypeKind::Vector:
+    return containsX86FP80(Module, semir::TypeId(Record.Data0));
+  case semir::TypeKind::Struct:
+    for (semir::TypeId Field :
+         Module.Types.getTypeList(Record.Data0, Record.Data1))
+      if (containsX86FP80(Module, Field))
+        return true;
+    return false;
+  default:
+    return false;
+  }
+}
+
 bool CImporter::Impl::classifyCAbiSignature(
     semir::TypeId ReturnType, llvm::ArrayRef<semir::TypeId> Params,
     CAbiInfo &ReturnAbi, llvm::SmallVectorImpl<CAbiInfo> &ParameterAbi) {
@@ -2908,6 +2928,20 @@ bool CImporter::Impl::classifyCAbiSignature(
   }
   Parsed = Unit.get();
   AST = &Unit->Unit->getASTContext();
+  // `long double` names x86_fp80 only on targets whose C long double uses the
+  // x87 format. Elsewhere the header would promise a different ABI.
+  bool HasX86FP80 = containsX86FP80(Module, ReturnType);
+  for (semir::TypeId Param : Params)
+    HasX86FP80 |= containsX86FP80(Module, Param);
+  if (HasX86FP80 && &AST->getTargetInfo().getLongDoubleFormat() !=
+                        &llvm::APFloat::x87DoubleExtended()) {
+    Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
+                       {"C export does not support x86_fp80 on a target whose "
+                        "long double is not x87 extended"});
+    Parsed = nullptr;
+    AST = nullptr;
+    return false;
+  }
   clang::FunctionDecl *Function = nullptr;
   for (clang::Decl *Decl : AST->getTranslationUnitDecl()->decls()) {
     auto *Candidate = llvm::dyn_cast<clang::FunctionDecl>(Decl);
