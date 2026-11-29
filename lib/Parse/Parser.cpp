@@ -1392,6 +1392,17 @@ void ParserImpl::parseSimpleItem(NodeKind Kind) {
   TokenIndex End = Kind == NodeKind::MetaStaticAssert
                        ? findEndOfLine(Start, false)
                        : findEndOfLine(Start);
+  // A static assertion may put its message on the line after the separating
+  // comma.
+  if (Kind == NodeKind::MetaStaticAssert) {
+    while (Tokens.getToken(End).is(TokenKind::Comma)) {
+      TokenIndex Next = TokenIndex(End.getRawEncoding() + 1);
+      if (Next.getRawEncoding() >= Tokens.size() ||
+          Tokens.getToken(Next).is(TokenKind::Eof))
+        break;
+      End = findEndOfLine(Next, false);
+    }
+  }
   Cursor.advancePast(End);
   addItem(Kind, Start, End);
 }

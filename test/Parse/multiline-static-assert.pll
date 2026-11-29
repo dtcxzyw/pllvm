@@ -1,0 +1,19 @@
+; RUN: %pllvm --check %s
+; RUN: %pllvm --dump-parse-tree %s | %FileCheck %s
+
+; A static assertion may break the line after the comma before its message.
+; CHECK: MetaStaticAssert 'static_assert' [13..23]
+; CHECK: MetaStaticAssert 'static_assert' [24..34]
+
+%Conn = type { i32 fd, ptr addr, i64 bytes_read }
+
+static_assert @pllvm.meta.field_index_is(%Conn, "bytes_read", 2),
+              "bytes_read moved"
+
+static_assert @pllvm.meta.field_offset_is(%Conn, "bytes_read", 16),
+              "bytes_read layout changed"
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
