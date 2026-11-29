@@ -11,7 +11,9 @@ GoogleTest for the C++ unit tests.
 The compiler targets the pinned LLVM nightly development branch, currently 24.
 On Linux the setup script installs it from apt.llvm.org and works around
 incomplete MLIR APT packages by creating placeholder files for tool paths
-referenced by LLVM's CMake target files.
+referenced by LLVM's CMake target files. Nightly packages advance, so rerun
+`./setup.sh` (or upgrade the installed llvm/clang packages) before testing to
+keep local builds on the same snapshot as CI.
 
 On macOS, `setup.sh` uses a matching Homebrew `llvm` formula when one exists.
 Because Homebrew only packages LLVM releases, a nightly toolchain can be

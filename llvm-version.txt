@@ -1,3 +1,5 @@
 # Pinned development toolchain. The major version must match pllvm's major
-# version; nightly CI tracks LLVM main separately.
+# version. The nightly channel advances, so rerun ./setup.sh (or upgrade the
+# installed llvm/clang nightly packages) before testing to keep local builds on
+# the same snapshot as CI.
 24
