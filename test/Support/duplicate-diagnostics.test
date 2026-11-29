@@ -1,0 +1,22 @@
+; Template calls are pre-instantiated and then parsed again. An exact repeated
+; diagnostic must be printed once, while distinct failures stay separate.
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s --implicit-check-not="error:"
+; CHECK-COUNT-1: error: type argument 'f' does not satisfy constraint 'integer'
+; CHECK-COUNT-1: error: type argument 'i32' does not satisfy constraint 'ptr'
+
+template define i32 @t<T: integer>() {
+entry:
+  ret i32 0
+}
+
+template define i32 @u<T: ptr>() {
+entry:
+  ret i32 0
+}
+
+define i32 @f() {
+entry:
+  %a = call i32 @t<float>()
+  %b = call i32 @u<i32>()
+  ret i32 %a
+}

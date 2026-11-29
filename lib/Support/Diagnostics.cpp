@@ -151,6 +151,16 @@ DiagnosticBuilder DiagnosticEngine::report(DiagnosticID Id,
                                            SourceLocation Location,
                                            llvm::ArrayRef<std::string> Args) {
   Severity Level = getDiagnosticSeverity(Id);
+  std::string Message = formatMessage(getDiagnosticMessage(Id), Args);
+  // Template calls are pre-instantiated and then parsed again, which can
+  // report the same failure twice in a row. Drop an exact adjacent repeat but
+  // keep distinct diagnostics and non-adjacent repeats.
+  if (!Diagnostics.empty()) {
+    const Diagnostic &Previous = Diagnostics.back();
+    if (Previous.ID == Id && Previous.Level == Level &&
+        Previous.Location == Location && Previous.Message == Message)
+      return {};
+  }
   if (!shouldEmit(Level)) {
     if ((Level == Severity::Error || Level == Severity::Fatal) &&
         !LimitReported) {
@@ -169,7 +179,7 @@ DiagnosticBuilder DiagnosticEngine::report(DiagnosticID Id,
   Diagnostic.ID = Id;
   Diagnostic.Level = Level;
   Diagnostic.Location = Location;
-  Diagnostic.Message = formatMessage(getDiagnosticMessage(Id), Args);
+  Diagnostic.Message = std::move(Message);
   Diagnostics.push_back(std::move(Diagnostic));
   Finalized = false;
   return DiagnosticBuilder(*this,
@@ -185,6 +195,26 @@ void DiagnosticEngine::finalize() {
                         return Lhs.Location < Rhs.Location;
                       return Lhs.ID < Rhs.ID;
                     });
+  // Sorting by location can bring repeated diagnostics together even when
+  // another diagnostic separated them at reporting time. Merge an exact
+  // repeat into its neighbour so the printed list has no adjacent duplicate,
+  // keeping every note and fix-it.
+  llvm::SmallVector<Diagnostic, 16> Deduped;
+  Deduped.reserve(Diagnostics.size());
+  for (Diagnostic &Entry : Diagnostics) {
+    if (!Deduped.empty()) {
+      Diagnostic &Previous = Deduped.back();
+      if (Previous.ID == Entry.ID && Previous.Level == Entry.Level &&
+          Previous.Location == Entry.Location &&
+          Previous.Message == Entry.Message) {
+        Previous.Notes.append(Entry.Notes.begin(), Entry.Notes.end());
+        Previous.FixIts.append(Entry.FixIts.begin(), Entry.FixIts.end());
+        continue;
+      }
+    }
+    Deduped.push_back(std::move(Entry));
+  }
+  Diagnostics = std::move(Deduped);
   Finalized = true;
 }
 
