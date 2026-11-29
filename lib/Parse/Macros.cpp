@@ -200,16 +200,15 @@ private:
                    llvm::DenseMap<uint32_t, std::string> &Synthetic,
                    llvm::DenseMap<uint32_t, uint32_t> &Lines,
                    uint32_t LineBase);
-  void materializeLiteral(const CodeFragment &Fragment,
-                          llvm::StringRef ExpansionId, bool RenameLocals,
-                          TokenIndex Invocation, unsigned &SpliceCounter,
-                          llvm::StringMap<std::string> &Renames,
-                          llvm::StringMap<std::string> &LabelRenames,
-                          const llvm::StringMap<std::string> &TypeRenames,
-                          llvm::SmallVectorImpl<Token> &Output,
-                          llvm::DenseMap<uint32_t, std::string> &Synthetic,
-                          llvm::DenseMap<uint32_t, uint32_t> &Lines,
-                          uint32_t LineBase);
+  void materializeLiteral(
+      const CodeFragment &Fragment, llvm::StringRef ExpansionId,
+      bool RenameLocals, TokenIndex Invocation, unsigned &SpliceCounter,
+      llvm::StringMap<std::string> &Renames,
+      llvm::StringMap<std::string> &LabelRenames,
+      const llvm::DenseMap<uint32_t, std::string> &TypeRenames,
+      llvm::SmallVectorImpl<Token> &Output,
+      llvm::DenseMap<uint32_t, std::string> &Synthetic,
+      llvm::DenseMap<uint32_t, uint32_t> &Lines, uint32_t LineBase);
   void appendSplice(const Argument &Argument, llvm::StringRef ExpansionId,
                     unsigned SpliceIndex, TokenIndex Invocation,
                     llvm::SmallVectorImpl<Token> &Output,
@@ -1583,13 +1582,17 @@ void Expander::appendSplice(const Argument &Argument,
                    I + 1 < Argument.Tokens.size() &&
                    Argument.Tokens[I + 1].Kind == TokenKind::Colon;
     llvm::StringRef Original = SpellingOf(I);
+    // A definition written inside the fragment owns its spelling even when the
+    // invocation module also declares a named type with the same name. Only
+    // references that stay outside the fragment are external type references.
+    bool LocallyDefined = Token.Kind == TokenKind::LocalName &&
+                          (DefinedLocals.contains(Original) ||
+                           (Original.size() > 1 &&
+                            DefinedLabels.contains(Original.drop_front())));
     bool IsNamedType = Token.Kind == TokenKind::LocalName &&
-                       Original.size() > 1 &&
+                       Original.size() > 1 && !LocallyDefined &&
                        NamedTypeNames.contains(Original.drop_front());
-    bool RenameLocal = Token.Kind == TokenKind::LocalName && !IsNamedType &&
-                       (DefinedLocals.contains(Original) ||
-                        (Original.size() > 1 &&
-                         DefinedLabels.contains(Original.drop_front())));
+    bool RenameLocal = LocallyDefined && !IsNamedType;
     if (Token.Kind == TokenKind::LocalName && !RenameLocal && !IsNamedType &&
         !(Original.size() > 1 &&
           DefinedLabels.contains(Original.drop_front()))) {
@@ -1630,7 +1633,7 @@ void Expander::materializeLiteral(
     bool RenameLocals, TokenIndex Invocation, unsigned &SpliceCounter,
     llvm::StringMap<std::string> &Renames,
     llvm::StringMap<std::string> &LabelRenames,
-    const llvm::StringMap<std::string> &TypeRenames,
+    const llvm::DenseMap<uint32_t, std::string> &TypeRenames,
     llvm::SmallVectorImpl<Token> &Output,
     llvm::DenseMap<uint32_t, std::string> &Synthetic,
     llvm::DenseMap<uint32_t, uint32_t> &Lines, uint32_t LineBase) {
@@ -1708,7 +1711,7 @@ void Expander::materializeLiteral(
       }
     }
     if (RenameLocals && Token.Kind == TokenKind::LocalName) {
-      auto TypeRename = TypeRenames.find(Piece.Spelling);
+      auto TypeRename = TypeRenames.find(static_cast<uint32_t>(I));
       if (TypeRename != TypeRenames.end()) {
         Output.push_back(Token);
         Synthetic[static_cast<uint32_t>(Output.size() - 1)] =
@@ -1758,7 +1761,20 @@ void Expander::materialize(const CodeFragment &Fragment,
   unsigned SpliceCounter = 0;
   llvm::StringMap<std::string> Renames;
   llvm::StringMap<std::string> LabelRenames;
-  llvm::StringMap<std::string> TypeRenames;
+  // Quote-template sections are the contiguous template ids that the parser
+  // instantiates separately. A named type defined in two sections must get a
+  // different fresh name in each, while references inside a section resolve to
+  // that section's definition. References from a section without a definition
+  // use the first definition of the spelling, which keeps the previous
+  // cross-section behavior.
+  llvm::SmallVector<uint32_t, 0> SectionOfPiece(Fragment.Pieces.size(), 0);
+  for (size_t I = 1; I < Fragment.Pieces.size(); ++I)
+    SectionOfPiece[I] =
+        SectionOfPiece[I - 1] +
+        (Fragment.Pieces[I].TemplateId != Fragment.Pieces[I - 1].TemplateId);
+  llvm::DenseMap<uint32_t, llvm::StringMap<std::string>> SectionTypeDefs;
+  llvm::StringMap<std::string> FirstTypeDef;
+  llvm::StringSet<> UsedTypeNames;
   for (size_t I = 0; I + 2 < Fragment.Pieces.size(); ++I) {
     const CodeFragment::Piece &Piece = Fragment.Pieces[I];
     if (Piece.Splice || Piece.Tok.Kind != TokenKind::LocalName ||
@@ -1769,8 +1785,35 @@ void Expander::materialize(const CodeFragment &Fragment,
     llvm::StringRef Base = Spelling;
     if (Base.starts_with("%"))
       Base = Base.drop_front();
-    TypeRenames[Spelling] =
+    std::string Fresh =
         ("%__pllvm_macro_" + ExpansionId + "_type_" + Base).str();
+    unsigned Ordinal = 1;
+    while (!UsedTypeNames.insert(Fresh).second)
+      Fresh = ("%__pllvm_macro_" + ExpansionId + "_type_" + Base +
+               llvm::Twine(Ordinal++))
+                  .str();
+    SectionTypeDefs[SectionOfPiece[I]][Spelling] = Fresh;
+    FirstTypeDef.try_emplace(Spelling, Fresh);
+  }
+  llvm::DenseMap<uint32_t, std::string> TypeRenames;
+  for (size_t I = 0; I < Fragment.Pieces.size(); ++I) {
+    const CodeFragment::Piece &Piece = Fragment.Pieces[I];
+    if (Piece.Splice || Piece.Tok.Kind != TokenKind::LocalName)
+      continue;
+    const std::string *Fresh = nullptr;
+    auto Section = SectionTypeDefs.find(SectionOfPiece[I]);
+    if (Section != SectionTypeDefs.end()) {
+      auto Definition = Section->second.find(Piece.Spelling);
+      if (Definition != Section->second.end())
+        Fresh = &Definition->second;
+    }
+    if (!Fresh) {
+      auto Definition = FirstTypeDef.find(Piece.Spelling);
+      if (Definition != FirstTypeDef.end())
+        Fresh = &Definition->second;
+    }
+    if (Fresh)
+      TypeRenames[static_cast<uint32_t>(I)] = *Fresh;
   }
   for (size_t I = 0; I + 1 < Fragment.Pieces.size(); ++I) {
     const CodeFragment::Piece &Piece = Fragment.Pieces[I];

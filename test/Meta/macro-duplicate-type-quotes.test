@@ -1,0 +1,23 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Each quote-template section gets its own fresh name for a named type, and
+; references to the type inside a section resolve to that section's name.
+
+; CHECK-DAG: %[[FIRST:__pllvm_macro_[0-9]+_type_T]] = type { i32 }
+; CHECK-DAG: %[[SECOND:__pllvm_macro_[0-9]+_type_T[0-9]+]] = type { i64 }
+; CHECK-DAG: @a = global %[[FIRST]] zeroinitializer
+; CHECK-DAG: @b = global %[[SECOND]] zeroinitializer
+
+macro @m($a: symbol, $b: symbol) -> code {
+  quote {
+    %T = type { i32 }
+    $a = global %T zeroinitializer
+  }
+  quote {
+    %T = type { i64 }
+    $b = global %T zeroinitializer
+  }
+}
+
+@m!(symbol @a, symbol @b)
