@@ -1,0 +1,29 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Builder property setters and named struct creation that the ABI exposes must
+; be available to procedural macros too, not only to the JIT.
+
+; CHECK: %Named = type { i32 }
+; CHECK: @named = global %Named zeroinitializer
+; CHECK: @gvar = externally_initialized global i32 7, section "gsec"
+; CHECK: declare i32 @made() section "mysec"
+
+proc_macro define void @gen() {
+entry:
+  $m = call module @pllvm.current_module()
+  $ty = call type @pllvm.integer_type(i64 32)
+  $ft = call type @pllvm.function_type($ty, [])
+  $f = call function @pllvm.function($m, @made, $ft)
+  call void @pllvm.set_function_section($f, "mysec")
+  $st = call type @pllvm.struct_type_named([$ty], i64 0, "Named")
+  $named = call global @pllvm.global($m, @named, $st)
+  $g = call global @pllvm.global($m, @gvar, $ty)
+  $c = call value @pllvm.constant_int($ty, i64 7)
+  call void @pllvm.set_global_initializer($g, $c)
+  call void @pllvm.set_global_section($g, "gsec")
+  call void @pllvm.set_global_externally_initialized($g, i64 1)
+  ret void
+}
+
+@gen!()

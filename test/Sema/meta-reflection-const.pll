@@ -1,0 +1,25 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; The boolean reflection helpers are available in constant initializers, not
+; only in static_assert. Aggregate type arguments use the `type` prefix.
+
+; CHECK-DAG: @size = global i1 true
+; CHECK-DAG: @size_le = global i1 true
+; CHECK-DAG: @align = global i1 true
+; CHECK-DAG: @is_struct = global i1 true
+; CHECK-DAG: @field = global i1 true
+
+%S = type { i32 a, i8 b }
+
+const $SIZE = i1 @pllvm.meta.size_is(i32, 4)
+const $SIZE_LE = i1 @pllvm.meta.size_le(i32, 8)
+const $ALIGN = i1 @pllvm.meta.align_is(i64, 8)
+const $IS_STRUCT = i1 @pllvm.meta.type_is_struct(type { i32, i8 })
+const $FIELD = i1 @pllvm.meta.field_index_is(type %S, "b", 1)
+
+@size = global i1 $SIZE
+@size_le = global i1 $SIZE_LE
+@align = global i1 $ALIGN
+@is_struct = global i1 $IS_STRUCT
+@field = global i1 $FIELD

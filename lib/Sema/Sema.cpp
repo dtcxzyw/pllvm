@@ -8389,6 +8389,58 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       }
       return Result;
     }
+    if (Suffix == "size_is" || Suffix == "size_le" || Suffix == "size_ge" ||
+        Suffix == "align_is" || Suffix == "align_le" || Suffix == "align_ge") {
+      std::optional<semir::TypeId> Type = TypeArgument(0);
+      if (!Type || Args.size() < 2 ||
+          Args[1].ValueKind != ProcValue::Kind::Integer) {
+        reportBuilderError(Location,
+                           {"meta reflection expects a type and an integer"});
+        return Result;
+      }
+      uint64_t Actual =
+          Suffix.starts_with("size") ? getTypeSize(*Type) : getTypeAlign(*Type);
+      llvm::APInt ExpectedValue = Args[1].Integer;
+      bool Matches;
+      if (Suffix.ends_with("_is"))
+        Matches = ExpectedValue == llvm::APInt(64, Actual);
+      else if (Suffix.ends_with("_le"))
+        Matches = llvm::APInt(64, Actual).ule(ExpectedValue);
+      else
+        Matches = llvm::APInt(64, Actual).uge(ExpectedValue);
+      Result.ValueKind = ProcValue::Kind::Integer;
+      Result.Integer = llvm::APInt(64, Matches ? 1 : 0);
+      return Result;
+    }
+    if (Suffix == "field_index_is" || Suffix == "field_offset_is") {
+      std::optional<semir::TypeId> Type = TypeArgument(0);
+      if (!Type || Args.size() < 3 ||
+          Args[1].ValueKind != ProcValue::Kind::String ||
+          Args[2].ValueKind != ProcValue::Kind::Integer) {
+        reportBuilderError(
+            Location,
+            {"field reflection expects a type, a field name, and an integer"});
+        return Result;
+      }
+      std::optional<unsigned> Index =
+          semir::findStructFieldIndex(Module, *Type, Args[1].Text);
+      if (!Index) {
+        error(DiagnosticID::err_unknown_field, Location,
+              {typeSpelling(*Type), Args[1].Text});
+        return Result;
+      }
+      bool Matches = false;
+      if (Suffix == "field_index_is") {
+        Matches = Args[2].Integer == llvm::APInt(64, *Index);
+      } else {
+        std::optional<uint64_t> Offset = semir::getStructFieldOffset(
+            Module, *Type, *Index, ConfigData.getPointerWidth());
+        Matches = Offset && Args[2].Integer == llvm::APInt(64, *Offset);
+      }
+      Result.ValueKind = ProcValue::Kind::Integer;
+      Result.Integer = llvm::APInt(64, Matches ? 1 : 0);
+      return Result;
+    }
     if (Suffix == "struct_field_count" || Suffix == "array_length" ||
         Suffix == "function_param_count") {
       std::optional<semir::TypeId> Type = TypeArgument(0);
@@ -9214,7 +9266,61 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
           static_cast<semir::DLLStorageClass>(procInt(Args[1]));
     return Result;
   }
-  if (Callee.starts_with("@pllvm.set_alias_")) {
+  if (Callee == "@pllvm.set_function_section" ||
+      Callee == "@pllvm.set_function_comdat") {
+    if (!Require(2) || !PropertyHandle(0, ProcValue::Kind::Function)) {
+      reportBuilderError(Location,
+                         {"function property expects a function handle"});
+      return Result;
+    }
+    semir::NameId Value = Module.Names.add(SymbolText(1));
+    if (Callee == "@pllvm.set_function_section")
+      Module.Functions[Args[0].ID].Section = Value;
+    else
+      Module.Functions[Args[0].ID].Comdat = Value;
+    return Result;
+  }
+  if (Callee == "@pllvm.set_global_section" ||
+      Callee == "@pllvm.set_global_comdat") {
+    if (!Require(2) || !PropertyHandle(0, ProcValue::Kind::Global)) {
+      reportBuilderError(Location, {"global property expects a global handle"});
+      return Result;
+    }
+    semir::NameId Value = Module.Names.add(SymbolText(1));
+    if (Callee == "@pllvm.set_global_section")
+      Module.Globals[Args[0].ID].Section = Value;
+    else
+      Module.Globals[Args[0].ID].Comdat = Value;
+    return Result;
+  }
+  if (Callee == "@pllvm.set_global_externally_initialized") {
+    if (!Require(2) || !PropertyHandle(0, ProcValue::Kind::Global)) {
+      reportBuilderError(Location, {"global property expects a global handle"});
+      return Result;
+    }
+    Module.Globals[Args[0].ID].ExternallyInitialized = procInt(Args[1]) != 0;
+    return Result;
+  }
+  if (Callee == "@pllvm.set_global_initializer") {
+    if (!Require(2) || !PropertyHandle(0, ProcValue::Kind::Global)) {
+      reportBuilderError(Location, {"global property expects a global handle"});
+      return Result;
+    }
+    semir::ConstantId Initializer = ConstantValue(1);
+    if (!Initializer.isValid()) {
+      reportBuilderError(Location,
+                         {"global initializer expects a constant operand"});
+      return Result;
+    }
+    Module.Globals[Args[0].ID].Init = Initializer;
+    return Result;
+  }
+  if (Callee == "@pllvm.set_alias_linkage" ||
+      Callee == "@pllvm.set_alias_visibility" ||
+      Callee == "@pllvm.set_alias_dso_local" ||
+      Callee == "@pllvm.set_alias_unnamed_addr" ||
+      Callee == "@pllvm.set_alias_partition" ||
+      Callee == "@pllvm.set_alias_thread_local") {
     if (!Require(1) || Args[0].ValueKind != ProcValue::Kind::Alias ||
         Args[0].ID >= Module.Aliases.size()) {
       reportBuilderError(Location, {"alias property expects an alias handle"});
@@ -10727,6 +10833,28 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
         Integers.push_back(static_cast<uint32_t>(Id));
     return toHandle(Module.Types.addTargetExt(Module.Names.add(SymbolText(0)),
                                               Types, Integers));
+  }
+  if (Callee == "@pllvm.struct_type_named") {
+    if (!Require(3) || Args[0].ValueKind != ProcValue::Kind::List ||
+        Args[1].ValueKind != ProcValue::Kind::Integer ||
+        Args[2].ValueKind != ProcValue::Kind::String || Args[2].Text.empty())
+      return Result;
+    semir::NameId Name = Module.Names.add(Args[2].Text);
+    semir::TypeId Type = Module.Types.addNamedStruct(Name);
+    if (!Options.ModulePath.empty())
+      Module.Types.setStructModule(Type, Module.Names.add(Options.ModulePath));
+    llvm::SmallVector<semir::TypeId, 0> Fields;
+    for (uint64_t Id : Args[0].Elements) {
+      semir::TypeId Field(static_cast<uint32_t>(Id));
+      validateTypePosition(Field, TypePosition::StructField, Location);
+      Fields.push_back(Field);
+    }
+    Module.Types.setStructBody(Type, Fields, procInt(Args[1]) != 0);
+    if (!NamedTypes.count(Args[2].Text)) {
+      NamedTypes[Args[2].Text] = Type;
+      Module.ExportedTypes.push_back({Name, Type});
+    }
+    return toHandle(Type);
   }
   if (Callee == "@pllvm.struct_type" && Args.size() > 2 &&
       Args[2].ValueKind == ProcValue::Kind::String && !Args[2].Text.empty()) {
