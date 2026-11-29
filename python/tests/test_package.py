@@ -1249,3 +1249,35 @@ def test_build_script_receives_build_dependencies(tmp_path):
     context.build_dependencies = {"gen": str(dependency)}
     cli.run_build_script(script, context, cli.resolve_build_python(None))
     assert (root / "deps.txt").read_text() == f"gen:{dependency}"
+
+
+def test_offline_vendored_dependency_missing_commit_is_reported(tmp_path, monkeypatch):
+    import subprocess
+
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["new", "app", "--bin"]) == 0
+    root = tmp_path / "app"
+    manifest = root / "pllvm.toml"
+    manifest.write_text(
+        manifest.read_text()
+        + '\n[dependencies]\ndep = { git = "https://example.invalid/dep", rev = "deadbeef" }\n'
+    )
+    vendor = root / "vendor" / "dep"
+    vendor.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=vendor, check=True)
+    (root / "pllvm.lock").write_text(
+        'version = 1\npackage = [{name = "dep", source = "git", '
+        'dependencies = [], git = "https://example.invalid/dep", '
+        'rev = "deadbeef", commit = "deadbeef"}]\n'
+    )
+    monkeypatch.chdir(root)
+    try:
+        cli.main(["build", "--offline"])
+    except SystemExit as error:
+        message = str(error)
+        assert "deadbeef" in message
+        assert "--offline" in message
+    else:
+        raise AssertionError(
+            "offline build accepted a vendored checkout at the wrong commit"
+        )
