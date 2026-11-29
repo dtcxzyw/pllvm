@@ -5,11 +5,18 @@
 
 ; A void return has no value for noundef to describe. Annotating it makes
 ; LLVM reject the module, so the default must apply to the parameters only.
+; Direct calls copy the callee's attributes, so the same holds for call sites.
 
 ; O0: define void @void_return(i32 noundef %x) #[[ATTRS:[0-9]+]] {
 ; O0: attributes #[[ATTRS]] = { noinline optnone }
 ; O2: define void @void_return(i32 noundef %x) {
 ; O2: define noundef i32 @value_return(i32 noundef %x) {
+; O2: define void @caller(ptr noundef %fp, ptr noundef %gp, i32 noundef %x) {
+; O2: call void @void_return(i32 noundef %x)
+; O2: call void %fp()
+; O2: call void %gp(i32 %x)
+; O2: call void @manual_void(i32 %x)
+; O2: declare void @manual_void(i32)
 ; O2: declare i32 @external(i32)
 ; O2-NOT: noundef void
 
@@ -23,4 +30,14 @@ entry:
   ret i32 %x
 }
 
+define void @caller(ptr %fp, ptr %gp, i32 %x) {
+entry:
+  call void @void_return(i32 %x)
+  call void %fp()
+  call void %gp(i32 %x)
+  call void @manual_void(i32 %x)
+  ret void
+}
+
+declare void @manual_void(i32)
 declare i32 @external(i32)

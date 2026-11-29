@@ -1,0 +1,46 @@
+; RUN: %pllvm --emit-llvm-text --default-nounwind -O0 %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; The nounwind default applies at -O0 as well, including declarations and
+; eligible call sites. `may_unwind` and `no_default_attributes` opt out.
+
+; CHECK: declare void @decl(i32) #[[DECL:[0-9]+]]
+; CHECK: declare void @decl_may(i32)
+; CHECK: define void @plain(i32 %x) #[[PLAIN:[0-9]+]] {
+; CHECK: define void @unwinds(i32 %x) #[[NONE:[0-9]+]] {
+; CHECK: define void @nodefaults(i32 %x) #[[NONE]] {
+; CHECK: define void @caller(ptr %fp, ptr %gp, i32 %x) #[[PLAIN]] {
+; CHECK: call void @plain(i32 %x) #[[DECL]]
+; CHECK: call void @plain(i32 %x)
+; CHECK: call void %fp(i32 %x) #[[DECL]]
+; CHECK: call void %gp(i32 %x)
+; CHECK-DAG: attributes #[[DECL]] = { nounwind }
+; CHECK-DAG: attributes #[[PLAIN]] = { noinline nounwind optnone }
+; CHECK-DAG: attributes #[[NONE]] = { noinline optnone }
+
+declare void @decl(i32)
+declare void @decl_may(i32) may_unwind
+
+define void @plain(i32 %x) {
+entry:
+  ret void
+}
+
+define void @unwinds(i32 %x) may_unwind {
+entry:
+  ret void
+}
+
+define void @nodefaults(i32 %x) no_default_attributes {
+entry:
+  ret void
+}
+
+define void @caller(ptr %fp, ptr %gp, i32 %x) {
+entry:
+  call void @plain(i32 %x)
+  call void @plain(i32 %x) may_unwind
+  call void %fp(i32 %x)
+  call void %gp(i32 %x) may_unwind
+  ret void
+}

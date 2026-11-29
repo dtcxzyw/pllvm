@@ -1,0 +1,20 @@
+; RUN: %pllvm --default-noundef --emit-llvm-text -I %S/Inputs %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Imported C declarations receive the noundef default like defined functions.
+; Their void returns must stay unannotated: every direct call copies the
+; callee's attributes, so a noundef void return also makes the call site
+; invalid.
+
+; CHECK: declare void @ndVoid(i32 noundef)
+; CHECK: declare noundef i32 @ndInt(i32 noundef)
+; CHECK: call void @__pllvm_c_abi_0_ndVoid(i32 %x)
+; CHECK-NOT: noundef void
+
+importC "default_noundef.h" as c
+
+define void @f(i32 %x) {
+entry:
+  call void @c.ndVoid(i32 %x)
+  ret void
+}
