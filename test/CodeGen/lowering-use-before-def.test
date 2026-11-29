@@ -1,0 +1,23 @@
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; A procedural macro can place its insertion point before a value that has not
+; been lowered yet, so the add sees a null operand. Lowering must report an
+; error instead of passing the null value to the IRBuilder.
+
+; CHECK: error:
+; CHECK-NOT: PLEASE submit a bug report
+; CHECK-NOT: Stack dump
+
+proc_macro define void @m(value $a) {
+entry:
+  call void @pllvm.set_insertion_point(@pllvm.insertion_point_before($a))
+  $x = call value @pllvm.add($a, $a)
+  ret void
+}
+
+define i32 @f(i32 %v) {
+entry:
+  %a = add i32 %v, 1
+  @m!(value %a)
+  ret i32 %a
+}

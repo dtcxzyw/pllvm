@@ -661,6 +661,8 @@ public:
   const Type &get(TypeId Id) const { return Types[Id.getRawEncoding()]; }
   Type &get(TypeId Id) { return Types[Id.getRawEncoding()]; }
   size_t size() const { return Types.size(); }
+  size_t typeListSize() const { return TypeList.size(); }
+  size_t targetExtIntegerCount() const { return TargetExtIntegers.size(); }
   llvm::ArrayRef<TypeId> getTypeList(uint32_t Start, uint32_t Count) const {
     return llvm::ArrayRef<TypeId>(TypeList).slice(Start, Count);
   }

@@ -1,0 +1,17 @@
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; A malformed type record can point outside the type store, either from a
+; corrupt interface or from broken lowering. Treat it as untrusted input and
+; report an error instead of slicing an array out of range.
+
+; CHECK: {{error:|malformed type record}}
+; CHECK-NOT: PLEASE submit a bug report
+; CHECK-NOT: Stack dump
+
+%A = type { i32 }
+%F = type i32 (i32)
+
+define void @f() {
+entry:
+  ret void
+}
