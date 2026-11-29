@@ -1,0 +1,15 @@
+; SPDX-License-Identifier: Apache-2.0
+;
+; A binary package that imports the library and uses both its function and its
+; non-struct aliases.
+
+import dep::{size_t, handle, double_it}
+
+define i64 @main() {
+entry:
+  %r = call i64 @double_it(i64 21)
+  %s = alloca %size_t
+  %h = alloca %handle
+  store i64 %r, ptr %s
+  ret i64 %r
+}

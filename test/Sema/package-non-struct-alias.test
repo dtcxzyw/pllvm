@@ -1,0 +1,17 @@
+; RUN: rm -rf %t.dir && mkdir -p %t.dir/dep/src %t.dir/dep/api/src %t.dir/bin/src
+; RUN: cp %S/Inputs/pkg_dep.pll %t.dir/dep/src/lib.pll
+; RUN: cp %S/Inputs/pkg_main.pll %t.dir/bin/src/lib.pll
+; RUN: %pllvm --module-path dep --emit-interface %t.dir/dep/api/src/dep.plli --emit-obj %t.dir/dep/src/lib.pll -o %t.dir/dep/api/dep.o
+; RUN: %pllvm --module-path bin --package dep=%t.dir/dep/api --emit-llvm-text %t.dir/bin/src/lib.pll -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %FileCheck %s --check-prefix=IFACE --input-file=%t.dir/dep/api/src/dep.plli
+
+; The package build publishes a library interface next to the package sources
+; and dependents import it through --package. A library that names alii to
+; non-struct types must not make the published interface unreadable.
+
+; IFACE: type size_t i64
+; IFACE: type handle p0
+; IFACE: type F Fi32(i32,)
+; CHECK: define i64 @main()
+; CHECK: call i64 @double_it(i64 21)

@@ -1,0 +1,19 @@
+; SPDX-License-Identifier: Apache-2.0
+;
+; A library package whose source defines named aliases to non-struct types
+; before exporting a function.
+
+%size_t = type i64
+%handle = type ptr
+%F = type i32 (i32)
+
+define i64 @double_it(i64 %x) {
+entry:
+  %r = mul i64 %x, 2
+  ret i64 %r
+}
+
+define %handle @identity(%handle %h) {
+entry:
+  ret %handle %h
+}
