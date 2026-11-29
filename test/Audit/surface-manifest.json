@@ -2324,6 +2324,132 @@
   },
   {
     "kind": "instruction",
+    "name": "cc_ptx_kernel",
+    "source": "define ptx_kernel void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define ptx_kernel void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_ptx_device",
+    "source": "define ptx_device void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define ptx_device void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_spir_func",
+    "source": "define spir_func void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define spir_func void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_spir_kernel",
+    "source": "define spir_kernel void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define spir_kernel void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_x86_intrcc",
+    "source": "define x86_intrcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define x86_intrcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_avr_intrcc",
+    "source": "define avr_intrcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define avr_intrcc"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_avr_signalcc",
+    "source": "define avr_signalcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define avr_signalcc"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_amdgpu_vs",
+    "source": "define amdgpu_vs void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define amdgpu_vs void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_amdgpu_gs",
+    "source": "define amdgpu_gs void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define amdgpu_gs void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_amdgpu_ps",
+    "source": "define amdgpu_ps void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define amdgpu_ps void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_amdgpu_cs",
+    "source": "define amdgpu_cs void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define amdgpu_cs void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_amdgpu_kernel",
+    "source": "define amdgpu_kernel void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define amdgpu_kernel void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_amdgpu_hs",
+    "source": "define amdgpu_hs void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define amdgpu_hs void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_amdgpu_ls",
+    "source": "define amdgpu_ls void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define amdgpu_ls void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_amdgpu_es",
+    "source": "define amdgpu_es void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define amdgpu_es void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_aarch64_vector_pcs",
+    "source": "define aarch64_vector_pcs void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define aarch64_vector_pcs void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_aarch64_sve_vector_pcs",
+    "source": "define aarch64_sve_vector_pcs void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define aarch64_sve_vector_pcs void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_wasm_emscripten_invokecc",
+    "source": "define wasm_emscripten_invokecc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define wasm_emscripten_invokecc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_amdgpu_gfx",
+    "source": "define amdgpu_gfx void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define amdgpu_gfx void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_m68k_rtdcc",
+    "source": "define m68k_rtdcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define m68k_rtdcc void @f()"
+  },
+  {
+    "kind": "instruction",
+    "name": "cc_graalcc",
+    "source": "define graalcc void @f() {\nentry:\n  ret void\n}\n",
+    "expect": "define graalcc void @f()"
+  },
+  {
+    "kind": "instruction",
     "name": "load_atomic_unordered",
     "source": "define i32 @f(ptr %p) {\nentry:\n  %v = load atomic i32, ptr %p unordered, align 4\n  ret i32 %v\n}\n",
     "expect": "load atomic i32, ptr %p unordered, align 4"
