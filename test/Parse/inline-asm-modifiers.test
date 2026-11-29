@@ -1,9 +1,10 @@
-; Inline assembly modifiers cannot be represented in SemIR yet, so they are
-; diagnosed instead of being silently dropped.
-; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
-; CHECK: unsupported: inline assembly modifier 'alignstack'
-; CHECK: unsupported: inline assembly modifier 'inteldialect'
-; CHECK: unsupported: inline assembly modifier 'unwind'
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; Inline assembly side-effect, align-stack, Intel-dialect, and can-throw
+; modifiers are preserved through SemIR and lowering.
+; CHECK: call void asm sideeffect alignstack inteldialect unwind "nop", ""()
 
 define void @f() {
 entry:

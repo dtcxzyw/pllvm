@@ -483,9 +483,13 @@ llvm::InlineAsm *Lowering::getInlineAsm(semir::ConstantId Id) {
       llvm::dyn_cast<llvm::FunctionType>(getType(Constant.Type));
   if (!FunctionType)
     return nullptr;
-  llvm::InlineAsm *Result = llvm::InlineAsm::get(
-      FunctionType, Sem.Constants.getString(Id),
-      Sem.Constants.getInlineAsmConstraints(Id), (Constant.Data2 & 1) != 0);
+  llvm::InlineAsm *Result =
+      llvm::InlineAsm::get(FunctionType, Sem.Constants.getString(Id),
+                           Sem.Constants.getInlineAsmConstraints(Id),
+                           (Constant.Data2 & 1) != 0, (Constant.Data2 & 2) != 0,
+                           (Constant.Data2 & 4) != 0 ? llvm::InlineAsm::AD_Intel
+                                                     : llvm::InlineAsm::AD_ATT,
+                           (Constant.Data2 & 8) != 0);
   InlineAsms[Id.getRawEncoding()] = Result;
   return Result;
 }

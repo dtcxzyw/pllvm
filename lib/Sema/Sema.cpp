@@ -5011,8 +5011,7 @@ Sema::Impl::importConstant(const semir::Module &Source,
   case semir::ConstantKind::InlineAsm:
     Result = Module.Constants.addInlineAsm(
         Type, Source.Constants.getString(Constant),
-        Source.Constants.getInlineAsmConstraints(Constant),
-        (Record.Data2 & 1) != 0);
+        Source.Constants.getInlineAsmConstraints(Constant), Record.Data2);
     break;
   case semir::ConstantKind::Expr: {
     llvm::SmallVector<semir::ConstantId, 0> Operands;

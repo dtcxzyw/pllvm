@@ -273,7 +273,7 @@ ConstantId ConstantStore::addGlobal(TypeId Type, GlobalId Global) {
 
 ConstantId ConstantStore::addInlineAsm(TypeId Type, llvm::StringRef AsmString,
                                        llvm::StringRef Constraints,
-                                       bool SideEffects) {
+                                       unsigned Flags) {
   uint32_t AsmIndex = static_cast<uint32_t>(Strings.size());
   Strings.push_back(AsmString.str());
   uint32_t ConstraintIndex = static_cast<uint32_t>(Strings.size());
@@ -283,7 +283,7 @@ ConstantId ConstantStore::addInlineAsm(TypeId Type, llvm::StringRef AsmString,
   Constant.Type = Type;
   Constant.Data0 = AsmIndex;
   Constant.Data1 = ConstraintIndex;
-  Constant.Data2 = SideEffects ? 1 : 0;
+  Constant.Data2 = Flags & 0xf;
   uint32_t Id = static_cast<uint32_t>(Constants.size());
   Constants.push_back(Constant);
   return ConstantId(Id);

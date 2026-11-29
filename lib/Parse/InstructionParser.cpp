@@ -2078,22 +2078,19 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
       TokenIndex AsmLocation = Cursor.getIndex();
       PendingRanges.push_back({AsmLocation, AsmLocation});
       Cursor.advance();
-      bool SideEffects = false;
+      unsigned AsmFlags = 0;
       while (!Cursor.atEnd()) {
         if (Cursor.atKeyword("sideeffect")) {
-          SideEffects = true;
+          AsmFlags |= 1;
           Cursor.advance();
-        } else if (Cursor.atKeyword("alignstack") ||
-                   Cursor.atKeyword("inteldialect") ||
-                   Cursor.atKeyword("unwind")) {
-          // SemIR stores only the side-effect bit of an inline asm constant,
-          // and lowering passes no align-stack, dialect, or can-throw flag.
-          // Reject the modifier until the constant carries all four bits.
-          std::string Message = "inline assembly modifier '";
-          Message += Cursor.spelling().str();
-          Message += "'";
-          Context.Host.reportError(DiagnosticID::err_unsupported,
-                                   Cursor.getIndex(), {Message});
+        } else if (Cursor.atKeyword("alignstack")) {
+          AsmFlags |= 2;
+          Cursor.advance();
+        } else if (Cursor.atKeyword("inteldialect")) {
+          AsmFlags |= 4;
+          Cursor.advance();
+        } else if (Cursor.atKeyword("unwind")) {
+          AsmFlags |= 8;
           Cursor.advance();
         } else {
           break;
@@ -2124,11 +2121,11 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
       CalleeType =
           Context.Module.Types.addFunction(ReturnType, ArgumentTypes, false);
       Context.Host.validateInlineAsm(CalleeType, Constraints, AsmLocation);
-      Operands.insert(Operands.begin(),
-                      makeConstantValue(Context.Module, CalleeType,
-                                        Context.Module.Constants.addInlineAsm(
-                                            CalleeType, AsmString, Constraints,
-                                            SideEffects)));
+      Operands.insert(
+          Operands.begin(),
+          makeConstantValue(Context.Module, CalleeType,
+                            Context.Module.Constants.addInlineAsm(
+                                CalleeType, AsmString, Constraints, AsmFlags)));
       ArgumentsParsed = true;
     } else if (Cursor.at(TokenKind::GlobalName) ||
                Cursor.at(TokenKind::LocalName)) {

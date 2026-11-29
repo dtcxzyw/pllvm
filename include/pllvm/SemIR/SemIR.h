@@ -700,8 +700,10 @@ public:
                           llvm::ArrayRef<ConstantId> Elements);
   ConstantId addGlobal(TypeId Type, GlobalId Global);
   ConstantId addFunction(TypeId Type, FunctionId Function);
+  /// `Flags` uses bit 0 for side effects, bit 1 for alignstack, bit 2 for the
+  /// Intel dialect, and bit 3 for can-throw.
   ConstantId addInlineAsm(TypeId Type, llvm::StringRef AsmString,
-                          llvm::StringRef Constraints, bool SideEffects);
+                          llvm::StringRef Constraints, unsigned Flags);
   ConstantId addExpr(TypeId Type, unsigned Opcode,
                      llvm::ArrayRef<ConstantId> Operands);
 
