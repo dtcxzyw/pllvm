@@ -20,13 +20,11 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
                     llvm::StringRef Target, llvm::StringRef DataLayout,
                     llvm::StringRef Configuration, llvm::raw_ostream &Os);
 
-/// Returns true when the header names the supported format and matching
-/// target/configuration. A missing or mismatched cache must fall back to the
-/// source.
 /// Returns whether an interface header is usable by a module built with the
 /// given target and configuration. Cache entries are configuration-specific;
 /// explicitly supplied interfaces only need a matching format, module, target,
-/// data layout, LLVM major, and mangling version.
+/// data layout, LLVM major, and mangling version. A missing or mismatched
+/// cache must fall back to the source.
 bool interfaceIsCompatible(llvm::StringRef Header, llvm::StringRef ModulePath,
                            llvm::StringRef Target, llvm::StringRef DataLayout,
                            llvm::StringRef Configuration,
