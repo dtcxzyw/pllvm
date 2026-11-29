@@ -1329,11 +1329,17 @@ struct Sema::Impl : codegen::CImportHooks,
     ConfigData.setTargetCPU(Options.TargetCPU);
     for (const std::string &Definition : Options.Config) {
       size_t Equals = Definition.find('=');
-      if (Equals == std::string::npos)
+      if (Equals == std::string::npos) {
         ConfigData.define(Definition);
+        continue;
+      }
+      llvm::StringRef Name = llvm::StringRef(Definition).take_front(Equals);
+      llvm::StringRef Value =
+          llvm::StringRef(Definition).drop_front(Equals + 1);
+      if (Name == "feature")
+        ConfigData.defineFeature(Value);
       else
-        ConfigData.define(llvm::StringRef(Definition).take_front(Equals),
-                          llvm::StringRef(Definition).drop_front(Equals + 1));
+        ConfigData.define(Name, Value);
     }
     Module.VoidType = Module.Types.addVoid();
     Module.LabelType = makeSimpleType(semir::TypeKind::Label);

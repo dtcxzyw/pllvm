@@ -1,0 +1,44 @@
+; RUN: %pllvm --emit-llvm-text --cfg feature=extra %s -o %t.on.ll
+; RUN: %FileCheck %s --check-prefix=ON --input-file=%t.on.ll
+; RUN: %pllvm --emit-llvm-text --cfg feature=+extra %s -o %t.plus.ll
+; RUN: %FileCheck %s --check-prefix=ON --input-file=%t.plus.ll
+; RUN: %pllvm --emit-llvm-text --cfg extra %s -o %t.off.ll
+; RUN: %FileCheck %s --check-prefix=OFF --input-file=%t.off.ll
+
+; `--cfg feature=<name>` enables `#[cfg(feature = "<name>")]` and
+; `@pllvm.feature("<name>")` in Sema as well as in the token pruner, and a
+; bare `--cfg <name>` does not.
+
+; ON: define i32 @selected() {
+; ON: define linkonce_odr i32 @_pllvm
+; ON-NOT: define i32 @negative() {
+; OFF: define i32 @negative() {
+; OFF-NOT: define i32 @selected() {
+
+#[cfg(feature = "extra")]
+define i32 @selected() {
+entry:
+  ret i32 1
+}
+
+#[cfg(!feature = "extra")]
+define i32 @negative() {
+entry:
+  ret i32 2
+}
+
+#[cfg(feature = "extra")]
+static_assert @pllvm.feature("extra"), "feature is required"
+
+#[cfg(feature = "extra")]
+define i32 @use() {
+entry:
+  %r = call i32 @check<i32>(i32 0)
+  ret i32 %r
+}
+
+template define i32 @check<T>(T %x) {
+entry:
+  static_assert @pllvm.feature("extra"), "feature is required in templates"
+  ret i32 0
+}
