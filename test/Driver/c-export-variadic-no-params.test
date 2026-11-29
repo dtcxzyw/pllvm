@@ -1,0 +1,10 @@
+; RUN: not %pllvm --emit-obj --emit-header %t.h %s -o %t.o 2>&1 | %FileCheck %s
+; CHECK: C export does not support variadic function 'only_va' without a named parameter
+; A C prototype cannot spell `(...)`, so the export is rejected instead of
+; writing a header that no C compiler accepts.
+
+#[c_export]
+define i32 @only_va(...) {
+entry:
+  ret i32 0
+}

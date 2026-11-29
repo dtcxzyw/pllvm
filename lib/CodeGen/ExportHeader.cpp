@@ -2,6 +2,7 @@
 #include "pllvm/CodeGen/ExportHeader.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/Error.h"
@@ -162,6 +163,45 @@ static std::string getCType(const semir::Module &Module, semir::TypeId Id,
   }
 }
 
+static bool isCIdentifier(llvm::StringRef Name) {
+  if (Name.empty())
+    return false;
+  auto Starts = [](char C) {
+    return (C >= 'a' && C <= 'z') || (C >= 'A' && C <= 'Z') || C == '_';
+  };
+  if (!Starts(Name.front()))
+    return false;
+  for (char C : Name.drop_front())
+    if (!Starts(C) && !(C >= '0' && C <= '9'))
+      return false;
+  return true;
+}
+
+/// C keywords cannot appear as parameter names. This mirrors the name check
+/// used for exported symbols and annotation names.
+static bool isCKeyword(llvm::StringRef Name) {
+  static constexpr llvm::StringLiteral Keywords[] = {
+      "auto",       "break",     "case",           "char",
+      "const",      "continue",  "default",        "do",
+      "double",     "else",      "enum",           "extern",
+      "float",      "for",       "goto",           "if",
+      "inline",     "int",       "long",           "register",
+      "restrict",   "return",    "short",          "signed",
+      "sizeof",     "static",    "struct",         "switch",
+      "typedef",    "union",     "unsigned",       "void",
+      "volatile",   "while",     "_Alignas",       "_Alignof",
+      "_Atomic",    "_Bool",     "_Complex",       "_Generic",
+      "_Imaginary", "_Noreturn", "_Static_assert", "_Thread_local",
+      "alignas",    "alignof",   "bool",           "constexpr",
+      "false",      "nullptr",   "static_assert",  "thread_local",
+      "true",       "typeof",    "typeof_unqual"};
+  return llvm::is_contained(Keywords, Name);
+}
+
+static bool isUsableParameterName(llvm::StringRef Name) {
+  return isCIdentifier(Name) && !isCKeyword(Name);
+}
+
 llvm::Error writeCHeader(const semir::Module &Module, llvm::raw_ostream &Os,
                          llvm::StringRef HeaderName) {
   std::string Guard = llvm::sys::path::stem(HeaderName).str();
@@ -185,6 +225,12 @@ llvm::Error writeCHeader(const semir::Module &Module, llvm::raw_ostream &Os,
     llvm::StringRef ExportName = Function.CExportName.isValid()
                                      ? Module.Names.get(Function.CExportName)
                                      : Module.Names.get(Function.Name);
+    if ((FunctionType.Flags & 1) != 0 && Params.empty())
+      return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
+          "C export does not support variadic function '%s' without a named "
+          "parameter",
+          ExportName.str().c_str());
     Declarations += getCType(Module, ReturnType, State);
     Declarations += ' ';
     Declarations += ExportName;
@@ -194,13 +240,18 @@ llvm::Error writeCHeader(const semir::Module &Module, llvm::raw_ostream &Os,
         Declarations += ", ";
       Declarations += getCType(Module, Params[I], State);
       Declarations += ' ';
-      if (I < Function.ParamNames.size())
-        Declarations += Module.Names.get(Function.ParamNames[I]);
-      else
-        Declarations += "arg" + std::to_string(I);
+      llvm::StringRef ParamName = I < Function.ParamNames.size()
+                                      ? Module.Names.get(Function.ParamNames[I])
+                                      : llvm::StringRef();
+      std::string FallbackName;
+      if (!isUsableParameterName(ParamName)) {
+        FallbackName = "arg" + std::to_string(I);
+        ParamName = FallbackName;
+      }
+      Declarations += ParamName;
     }
     if ((FunctionType.Flags & 1) != 0)
-      Declarations += (Params.empty() ? "..." : ", ...");
+      Declarations += ", ...";
     Declarations += ");\n";
   }
   for (const semir::Global &Global : Module.Globals) {

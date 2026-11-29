@@ -1,0 +1,22 @@
+; RUN: %pllvm --emit-obj --emit-header %t.h %s -o %t.o
+; RUN: %FileCheck %s --input-file=%t.h
+; RUN: echo '#include "%t.h"' > %t.c
+; RUN: echo 'int main(void) { return f(1, 2) + g(3); }' >> %t.c
+; RUN: %clang -c %t.c -o %t.c.o
+; Parameter names that are not usable C identifiers fall back to positional
+; names so the generated header stays valid.
+; CHECK: int32_t f(int32_t arg0, int32_t arg1);
+; CHECK: int32_t g(int32_t x);
+
+#[c_export]
+define i32 @f(i32 %int, i32 %struct) {
+entry:
+  %r = add i32 %int, %struct
+  ret i32 %r
+}
+
+#[c_export]
+define i32 @g(i32 %x) {
+entry:
+  ret i32 %x
+}
