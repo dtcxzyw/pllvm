@@ -1,0 +1,10 @@
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; Meta definitions are also collected before parsing, so a missing closing
+; brace is diagnosed during collection.
+
+; CHECK: error: invalid macro usage: expected '}' to close meta definition
+; CHECK-NEXT: meta define code @m() {
+
+meta define code @m() {
+  quote { ret void }

@@ -712,11 +712,31 @@ void Expander::collectMacroDefinitions() {
       }
       ++Cursor;
     }
+    // A definition is collected before parsing, so a missing brace would
+    // otherwise remove the broken definition without any diagnostic.
+    auto DiscardDefinition = [&]() {
+      for (uint32_t J = I; J < Tokens.size(); ++J)
+        Removed[J] = true;
+    };
     while (Cursor < Tokens.size() && !at(Cursor, TokenKind::LBrace))
       ++Cursor;
-    if (Cursor >= Tokens.size())
+    if (Cursor >= Tokens.size()) {
+      Diagnostics.report(DiagnosticID::err_macro_invalid,
+                         Tokens.getLocation(TokenIndex(NameIndex)),
+                         {"expected '{' to start macro definition"});
+      DiscardDefinition();
+      I = static_cast<uint32_t>(Tokens.size() - 1);
       continue;
+    }
     uint32_t Close = findMatching(Cursor, TokenKind::LBrace, TokenKind::RBrace);
+    if (!at(Close, TokenKind::RBrace)) {
+      Diagnostics.report(DiagnosticID::err_macro_invalid,
+                         Tokens.getLocation(TokenIndex(Cursor)),
+                         {"expected '}' to close macro definition"});
+      DiscardDefinition();
+      I = static_cast<uint32_t>(Tokens.size() - 1);
+      continue;
+    }
 
     std::shared_ptr<TokenizedBuffer> Buffer = copyRange(I, Close);
     uint32_t LocalName = 1;
@@ -838,12 +858,30 @@ void Expander::collectMetaDefinitions() {
       ParamsEnd = TokenIndex(BodyCursor - 1);
       ++BodyCursor;
     }
+    auto DiscardDefinition = [&]() {
+      for (uint32_t J = I; J < Tokens.size(); ++J)
+        Removed[J] = true;
+    };
     while (BodyCursor < Tokens.size() && !at(BodyCursor, TokenKind::LBrace))
       ++BodyCursor;
-    if (BodyCursor >= Tokens.size())
+    if (BodyCursor >= Tokens.size()) {
+      Diagnostics.report(DiagnosticID::err_macro_invalid,
+                         Tokens.getLocation(TokenIndex(NameIndex)),
+                         {"expected '{' to start meta definition"});
+      DiscardDefinition();
+      I = static_cast<uint32_t>(Tokens.size() - 1);
       continue;
+    }
     uint32_t Close =
         findMatching(BodyCursor, TokenKind::LBrace, TokenKind::RBrace);
+    if (!at(Close, TokenKind::RBrace)) {
+      Diagnostics.report(DiagnosticID::err_macro_invalid,
+                         Tokens.getLocation(TokenIndex(BodyCursor)),
+                         {"expected '}' to close meta definition"});
+      DiscardDefinition();
+      I = static_cast<uint32_t>(Tokens.size() - 1);
+      continue;
+    }
     std::shared_ptr<TokenizedBuffer> Buffer = copyRange(I, Close);
 
     // Find the name and body in the copied buffer.

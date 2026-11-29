@@ -1,0 +1,11 @@
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; Macro definitions are collected before parsing, so a missing closing brace
+; must be reported while collecting the definition instead of silently
+; dropping the rest of the file.
+
+; CHECK: error: invalid macro usage: expected '}' to close macro definition
+; CHECK-NEXT: macro @m() -> code {
+
+macro @m() -> code {
+  quote { ret void }
