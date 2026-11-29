@@ -381,6 +381,7 @@ static bool allowsFastMath(semir::Opcode Kind) {
   case semir::Opcode::FPExt:
   case semir::Opcode::UIToFP:
   case semir::Opcode::SIToFP:
+  case semir::Opcode::Phi:
   case semir::Opcode::Select:
   case semir::Opcode::Call:
   case semir::Opcode::Invoke:
@@ -1180,8 +1181,9 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
       ExplicitFastMath = true;
     }
     bool FastMathApplicable =
-        allowsFastMath(Kind) && (Kind != semir::Opcode::Select ||
-                                 isFloatingPointType(Context.Module, Type));
+        allowsFastMath(Kind) &&
+        ((Kind != semir::Opcode::Select && Kind != semir::Opcode::Phi) ||
+         isFloatingPointType(Context.Module, Type));
     if (HasFastMath && !FastMathApplicable) {
       Context.Host.reportError(
           DiagnosticID::err_invalid_instruction, OpcodeToken,
@@ -1893,6 +1895,11 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
   }
 
   if (OpcodeName == "phi") {
+    uint16_t InlineFlags = 0;
+    if (parseFastMath(Cursor, InlineFlags)) {
+      FastMath |= InlineFlags;
+      HasFastMath = true;
+    }
     semir::TypeId Type = ParseInstructionType(Cursor);
     llvm::SmallVector<semir::ValueId, 4> Operands;
     while (Cursor.consume(TokenKind::LBracket)) {
