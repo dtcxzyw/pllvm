@@ -41,6 +41,7 @@
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Type.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/VirtualFileSystem.h"
@@ -57,6 +58,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -252,8 +254,13 @@ private:
         auto Value = parseUnary();
         if (!Value)
           return std::nullopt;
-        if (Text == "-")
+        if (Text == "-") {
+          // Negating the most negative value is undefined; such a macro has no
+          // value the importer can represent.
+          if (*Value == std::numeric_limits<int64_t>::min())
+            return std::nullopt;
           return -*Value;
+        }
         if (Text == "+")
           return *Value;
         if (Text == "~")
@@ -291,25 +298,38 @@ private:
       auto Rhs = parseBinary(Precedence + 1);
       if (!Rhs)
         return std::nullopt;
-      if (Op == "*")
-        *Lhs *= *Rhs;
-      else if (Op == "/") {
-        if (*Rhs == 0)
+      int64_t Result = 0;
+      if (Op == "*") {
+        if (llvm::MulOverflow(*Lhs, *Rhs, Result))
+          return std::nullopt;
+        *Lhs = Result;
+      } else if (Op == "/") {
+        if (*Rhs == 0 ||
+            (*Lhs == std::numeric_limits<int64_t>::min() && *Rhs == -1))
           return std::nullopt;
         *Lhs /= *Rhs;
       } else if (Op == "%") {
-        if (*Rhs == 0)
+        if (*Rhs == 0 ||
+            (*Lhs == std::numeric_limits<int64_t>::min() && *Rhs == -1))
           return std::nullopt;
         *Lhs %= *Rhs;
-      } else if (Op == "+")
-        *Lhs += *Rhs;
-      else if (Op == "-")
-        *Lhs -= *Rhs;
-      else if (Op == "<<")
-        *Lhs <<= *Rhs;
-      else if (Op == ">>")
+      } else if (Op == "+") {
+        if (llvm::AddOverflow(*Lhs, *Rhs, Result))
+          return std::nullopt;
+        *Lhs = Result;
+      } else if (Op == "-") {
+        if (llvm::SubOverflow(*Lhs, *Rhs, Result))
+          return std::nullopt;
+        *Lhs = Result;
+      } else if (Op == "<<") {
+        if (*Rhs < 0 || *Rhs >= 64)
+          return std::nullopt;
+        *Lhs = static_cast<int64_t>(static_cast<uint64_t>(*Lhs) << *Rhs);
+      } else if (Op == ">>") {
+        if (*Rhs < 0 || *Rhs >= 64)
+          return std::nullopt;
         *Lhs >>= *Rhs;
-      else if (Op == "&")
+      } else if (Op == "&")
         *Lhs &= *Rhs;
       else if (Op == "^")
         *Lhs ^= *Rhs;
