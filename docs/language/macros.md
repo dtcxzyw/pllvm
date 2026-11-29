@@ -11,6 +11,8 @@ A hygienic macro is a compile-time function over `code`, `type`, and `symbol`
 values that returns `code`.
 
 ```llvm
+declare void @g()
+
 macro @twice($body: code) -> code {
   quote {
     $body
@@ -48,9 +50,11 @@ Expansion rules:
   in execution order and are concatenated before insertion.
 - Its result replaces the invocation before type checking.
 - Names introduced by the quote are fresh at every evaluation.
-- Bindings inside a spliced `code` value keep their original identity; splicing
-  the same fragment twice produces two independent copies.
-- There is no implicit capture between the quote and the invocation site.
+- Bindings inside a spliced `code` value keep their original identity within
+  their copy; splicing the same fragment twice produces two independent copies.
+- There is no implicit capture of local bindings between the quote and the
+  invocation site; symbols are referenced by name or supplied as `symbol`
+  splices.
 - There is no pattern matching and no syntax-rule language.
 
 ## Procedural macros
@@ -100,11 +104,11 @@ entry:
 }
 ```
 
-The generated adds are inserted at the invocation point, and `%sum` names the
-second result so the following instruction can use it. `value` arguments
-capture the caller's SSA handles at the call site; `symbol` arguments are
-plain names. The generated result becomes available to later instructions in
-the same block.
+The generated adds are inserted at the invocation point, and `%sum` is the
+name of the second result, so the following instruction can use it. `value`
+arguments capture the caller's SSA handles at the call site; `symbol` arguments
+are plain names. The generated result becomes available to later instructions
+in the same block.
 
 The builder keeps a current insertion point, starting at the invocation.
 Instruction constructors emit there and take no position argument. Move the
@@ -266,10 +270,9 @@ macros see a checked module and mutate it through the builder.
 ## Builder and errors
 
 Builder operations are declared as `@pllvm.*` external functions and are
-available only during compile-time execution. Handles cross the JIT boundary as
-opaque pointers. Strings are passed as pointer plus length; arrays as pointer
-plus count. Operations that can fail return an `i32` status (`1` on success,
-`0` on failure); creators return a handle or `0`. Failed operations store a message retrievable with
+available only during compile-time execution. Handles are opaque and
+compiler-owned, and creators return a handle or `0`. A failed operation reports
+a diagnostic and fails the compilation; the message is retrievable with
 `@pllvm.last_error`, and `@pllvm.error` aborts with an explicit message.
 Structural errors are caught by `@pllvm.verify_module`.
 
@@ -297,10 +300,10 @@ in constant expressions. Field position and offset are checked with the boolean
 forms:
 
 ```llvm
-static_assert @pllvm.meta.field_index_is(%Pair, "second", 1),
-              "field order changed"
-static_assert @pllvm.meta.field_offset_is(%Pair, "second", 8),
-              "field layout changed"
+%Pair = type { i32 first, i64 second }
+
+static_assert @pllvm.meta.field_index_is(%Pair, "second", 1), "field order changed"
+static_assert @pllvm.meta.field_offset_is(%Pair, "second", 8), "field layout changed"
 ```
 
 `@pllvm.meta.error` and `@pllvm.meta.warning` report source-located diagnostics
