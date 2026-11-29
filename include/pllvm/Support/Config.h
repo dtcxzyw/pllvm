@@ -5,6 +5,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/Error.h"
 
 #include <optional>
 #include <string>
@@ -40,7 +41,14 @@ public:
   /// Evaluates a configuration predicate expression. The grammar supports
   /// flag/cfg predicates, target and llvm_version comparisons, unary `!`,
   /// `&&`, `||`, and parentheses.
+  ///
+  /// Returns false for a malformed expression. Callers that evaluate source
+  /// text should use evaluateChecked so a typo is reported instead of
+  /// silently selecting the untaken branch.
   bool evaluate(llvm::StringRef Expression) const;
+
+  /// Evaluates a configuration predicate expression and reports parse errors.
+  llvm::Expected<bool> evaluateChecked(llvm::StringRef Expression) const;
 
   llvm::StringRef getTargetTriple() const { return TargetTriple; }
   llvm::StringRef getArch() const { return Arch; }

@@ -1,0 +1,64 @@
+; RUN: %pllvm --emit-llvm-text --cfg a --cfg feature=fast --cfg profile=release %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Parenthesized groups follow the documented precedence instead of being
+; flattened into `a || b && c`.
+; CHECK-DAG: define i32 @paren_kept()
+; CHECK-NOT: @paren_dropped
+
+; Calls work with whitespace and line breaks in the attribute.
+; CHECK-DAG: define i32 @call_kept()
+
+; CHECK-DAG: define i32 @feature_kept()
+; CHECK-DAG: define i32 @feature_negated()
+; CHECK-DAG: define i32 @cfg_value_kept()
+
+; CHECK-NOT: @feature_dropped
+
+#[cfg((a || b) && c)]
+define i32 @paren_dropped() {
+entry:
+  ret i32 1
+}
+
+#[cfg((a || b) && !c)]
+define i32 @paren_kept() {
+entry:
+  ret i32 2
+}
+
+#[cfg
+   (@pllvm.cfg("a") && (llvm_version >= 20) && target_arch == "x86_64")]
+define i32 @call_kept() {
+entry:
+  ret i32 3
+}
+
+#[cfg(feature = "fast")]
+define i32 @feature_kept() {
+entry:
+  ret i32 4
+}
+
+#[cfg(!feature = "slow")]
+define i32 @feature_negated() {
+entry:
+  ret i32 5
+}
+
+#[cfg(!feature = "fast")]
+define i32 @feature_dropped() {
+entry:
+  ret i32 6
+}
+
+#[cfg(cfg_value("profile") == "release")]
+define i32 @cfg_value_kept() {
+entry:
+  ret i32 7
+}
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

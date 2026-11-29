@@ -228,17 +228,21 @@ private:
       ++Begin;
     }
     if (Begin < End && at(Begin, TokenKind::GlobalName)) {
+      unsigned ErrorsBefore = Diagnostics.getErrorCount();
       auto Value = evaluateValue(Begin, End, UseIndex);
       if (!Value) {
         std::string Message = llvm::toString(Value.takeError());
-        if (Message.find("pllvm-config-reported") != std::string::npos)
+        // The runtime reports predicate and argument errors at their source
+        // locations; do not follow them with an engine-level message.
+        if (Message.find("pllvm-config-reported") != std::string::npos ||
+            Diagnostics.getErrorCount() != ErrorsBefore)
           return Negate;
-        Diagnostics.report(DiagnosticID::err_meta_type,
+        Diagnostics.report(DiagnosticID::err_meta_diagnostic,
                            Tokens.getLocation(TokenIndex(Begin)), {Message});
         return Negate;
       }
       if (Value->Kind != meta::ValueKind::Integer) {
-        Diagnostics.report(DiagnosticID::err_meta_type,
+        Diagnostics.report(DiagnosticID::err_meta_diagnostic,
                            Tokens.getLocation(TokenIndex(Begin)),
                            {"config condition must evaluate to an integer"});
         return Negate;
@@ -246,8 +250,15 @@ private:
       bool Result = Value->Integer.getBoolValue();
       return Negate ? !Result : Result;
     }
-    bool Result = ConfigRef.evaluate(conditionText(Begin, End));
-    return Negate ? !Result : Result;
+    std::string Text = conditionText(Begin, End);
+    llvm::Expected<bool> Evaluated = ConfigRef.evaluateChecked(Text);
+    if (!Evaluated) {
+      Diagnostics.report(DiagnosticID::err_cfg_predicate,
+                         Tokens.getLocation(TokenIndex(Begin)),
+                         {Text, llvm::toString(Evaluated.takeError())});
+      return false;
+    }
+    return Negate ? !*Evaluated : *Evaluated;
   }
 
   uint32_t endOfLine(uint32_t Start, uint32_t End) const {
@@ -258,30 +269,58 @@ private:
     return I;
   }
 
+  /// Returns whether the attribute group `#[...]` that starts at Hash and ends
+  /// at Close contains a `cfg` predicate.
+  bool hasCfgAttribute(uint32_t Hash, uint32_t Close) const {
+    for (uint32_t J = Hash + 1; J < Close; ++J)
+      if (keyword(J, "cfg"))
+        return true;
+    return false;
+  }
+
   bool cfgAttribute(uint32_t Hash, uint32_t Close, bool &HasCfg) const {
     for (uint32_t J = Hash + 1; J < Close; ++J) {
       if (!keyword(J, "cfg"))
         continue;
       HasCfg = true;
       uint32_t Open = J + 1;
-      if (Open >= Close || !at(Open, TokenKind::LParen))
-        continue;
+      if (Open >= Close || !at(Open, TokenKind::LParen)) {
+        Diagnostics.report(DiagnosticID::err_cfg_predicate,
+                           Tokens.getLocation(TokenIndex(J)),
+                           {"cfg", "expected '(' after 'cfg'"});
+        return false;
+      }
       unsigned Depth = 1;
+      bool Closed = false;
       std::string Predicate;
       for (uint32_t K = Open + 1; K < Close; ++K) {
         const Token &Token = Tokens.getToken(TokenIndex(K));
         if (Token.Kind == TokenKind::LParen)
           ++Depth;
         else if (Token.Kind == TokenKind::RParen) {
-          if (--Depth == 0)
+          if (--Depth == 0) {
+            Closed = true;
             break;
-        } else if (!Predicate.empty()) {
-          Predicate += ' ';
+          }
         }
-        if (Token.Kind != TokenKind::LParen && Token.Kind != TokenKind::RParen)
-          Predicate += Tokens.getSpelling(TokenIndex(K)).str();
+        if (!Predicate.empty())
+          Predicate += ' ';
+        Predicate += Tokens.getSpelling(TokenIndex(K)).str();
       }
-      if (!ConfigRef.evaluate(Predicate))
+      if (!Closed) {
+        Diagnostics.report(DiagnosticID::err_cfg_predicate,
+                           Tokens.getLocation(TokenIndex(Open)),
+                           {Predicate, "expected ')'"});
+        return false;
+      }
+      llvm::Expected<bool> Evaluated = ConfigRef.evaluateChecked(Predicate);
+      if (!Evaluated) {
+        Diagnostics.report(DiagnosticID::err_cfg_predicate,
+                           Tokens.getLocation(TokenIndex(Open)),
+                           {Predicate, llvm::toString(Evaluated.takeError())});
+        return false;
+      }
+      if (!*Evaluated)
         return false;
     }
     return true;
@@ -403,8 +442,19 @@ private:
             I = ConstructEnd;
             continue;
           }
-          for (uint32_t K = RunStart; K < Next; ++K)
-            Output.push_back(Tokens.getToken(TokenIndex(K)));
+          // The conditional pass is authoritative for `#[cfg]`: keep the
+          // other attributes of the run but drop the evaluated predicates so
+          // later phases do not evaluate the same source expression again
+          // with a lower-fidelity token reconstruction.
+          uint32_t Run = RunStart;
+          while (Run < Next) {
+            uint32_t Close =
+                findMatching(Run + 1, TokenKind::LBracket, TokenKind::RBracket);
+            if (!hasCfgAttribute(Run, Close))
+              for (uint32_t K = Run; K <= Close; ++K)
+                Output.push_back(Tokens.getToken(TokenIndex(K)));
+            Run = Close + 1;
+          }
           I = Next;
           continue;
         }
@@ -670,7 +720,7 @@ llvm::Expected<meta::Value> Pruner::callConfigFunction(
   }
   const ConfigFunction &Definition = It->second;
   if (!Definition.ReturnsBool) {
-    Diagnostics.report(DiagnosticID::err_meta_type, SourceLocation,
+    Diagnostics.report(DiagnosticID::err_meta_diagnostic, SourceLocation,
                        {"config function '@" + Name + "' must return i1"});
     return reportedError();
   }
@@ -717,7 +767,7 @@ Pruner::evaluateBuiltin(llvm::StringRef Name,
   };
   auto Invalid = [&](llvm::StringRef Expected) {
     Diagnostics.report(
-        DiagnosticID::err_meta_type, Location,
+        DiagnosticID::err_meta_diagnostic, Location,
         {"invalid arguments to '@" + Name.str() + "': " + Expected.str()});
     return reportedError();
   };
@@ -833,9 +883,16 @@ ConfigRuntime::call(llvm::StringRef Callee,
 llvm::Expected<meta::Value>
 ConfigRuntime::evaluatePredicate(llvm::StringRef Expression,
                                  TokenIndex Location) {
-  (void)Location;
-  return meta::Value::integer(
-      llvm::APInt(1, P->ConfigRef.evaluate(Expression) ? 1 : 0));
+  llvm::Expected<bool> Evaluated = P->ConfigRef.evaluateChecked(Expression);
+  if (!Evaluated) {
+    SourceLocation DiagnosticLocation =
+        Location.isValid() ? P->Tokens.getLocation(Location) : SourceLocation();
+    P->Diagnostics.report(
+        DiagnosticID::err_cfg_predicate, DiagnosticLocation,
+        {Expression.str(), llvm::toString(Evaluated.takeError())});
+    return Pruner::reportedError();
+  }
+  return meta::Value::integer(llvm::APInt(1, *Evaluated ? 1 : 0));
 }
 
 TokenizedBuffer pruneConditionalTokens(TokenizedBuffer Tokens,

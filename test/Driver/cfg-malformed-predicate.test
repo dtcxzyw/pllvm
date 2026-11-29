@@ -1,0 +1,62 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: invalid configuration predicate 'foo &&': expected a predicate value
+; CHECK: invalid configuration predicate '&& foo': expected a predicate value
+; CHECK: invalid configuration predicate 'feature =': expected a predicate value
+; CHECK: invalid configuration predicate 'nonsense ( foo )': unknown predicate 'nonsense'
+; CHECK: invalid configuration predicate 'foo bar': unexpected token after predicate
+; CHECK: invalid configuration predicate '( foo || )': expected a predicate value
+; CHECK: invalid configuration predicate 'cfg ( foo && )'
+
+#[cfg(foo &&)]
+define void @a() {
+entry:
+  ret void
+}
+
+#[cfg(&& foo)]
+define void @b() {
+entry:
+  ret void
+}
+
+#[cfg(feature =)]
+define void @c() {
+entry:
+  ret void
+}
+
+#[cfg(nonsense(foo))]
+define void @d() {
+entry:
+  ret void
+}
+
+#[cfg(foo bar)]
+define void @e() {
+entry:
+  ret void
+}
+
+meta if (foo || ) {
+  define void @f() {
+  entry:
+    ret void
+  }
+}
+
+meta define i1 @pred() {
+entry:
+  ret i1 cfg(foo &&)
+}
+
+meta if @pred() {
+  define void @g() {
+  entry:
+    ret void
+  }
+} else {
+  define void @h() {
+  entry:
+    ret void
+  }
+}

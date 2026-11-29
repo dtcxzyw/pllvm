@@ -104,12 +104,17 @@ bool Config::hasFeature(llvm::StringRef Feature) const {
   return It != Features.end() && llvm::StringRef(*It) == Feature;
 }
 
-bool Config::evaluate(llvm::StringRef Expression) const {
+llvm::Expected<bool> Config::evaluateChecked(llvm::StringRef Expression) const {
   struct Parser {
     const Config &Self;
     llvm::StringRef Text;
     size_t Position = 0;
+    std::string Error;
 
+    void fail(llvm::StringRef Reason) {
+      if (Error.empty())
+        Error = Reason.str();
+    }
     void skip() {
       while (Position < Text.size() &&
              (Text[Position] == ' ' || Text[Position] == '\t' ||
@@ -126,8 +131,10 @@ bool Config::evaluate(llvm::StringRef Expression) const {
     }
     std::optional<llvm::StringRef> parseString() {
       skip();
-      if (Position >= Text.size())
+      if (Position >= Text.size()) {
+        fail("expected a predicate value");
         return std::nullopt;
+      }
       if (Text[Position] == '"') {
         ++Position;
         size_t Start = Position;
@@ -143,8 +150,10 @@ bool Config::evaluate(llvm::StringRef Expression) const {
              (llvm::isAlnum(Text[Position]) || Text[Position] == '_' ||
               Text[Position] == '.' || Text[Position] == '-'))
         ++Position;
-      if (Start == Position)
+      if (Start == Position) {
+        fail("expected a predicate value");
         return std::nullopt;
+      }
       return Text.slice(Start, Position);
     }
     std::optional<llvm::StringRef> parseIdentifier() {
@@ -169,8 +178,10 @@ bool Config::evaluate(llvm::StringRef Expression) const {
         Args.push_back(*Value);
         if (consume(")"))
           break;
-        if (!consume(","))
+        if (!consume(",")) {
+          fail("expected ',' or ')' in predicate call");
           return std::nullopt;
+        }
       }
       return Args;
     }
@@ -191,7 +202,10 @@ bool Config::evaluate(llvm::StringRef Expression) const {
         return !evaluateUnary();
       if (consume("(")) {
         bool Value = evaluateOr();
-        (void)consume(")");
+        if (!consume(")")) {
+          fail("expected ')'");
+          return false;
+        }
         return Value;
       }
       return evaluateComparison();
@@ -218,8 +232,10 @@ bool Config::evaluate(llvm::StringRef Expression) const {
           return LeftText != RightText;
         unsigned Lhs = 0;
         unsigned Rhs = 0;
-        if (LeftText.getAsInteger(10, Lhs) || RightText.getAsInteger(10, Rhs))
+        if (LeftText.getAsInteger(10, Lhs) || RightText.getAsInteger(10, Rhs)) {
+          fail("ordered comparison requires integer operands");
           return false;
+        }
         if (Op == "<")
           return Lhs < Rhs;
         if (Op == "<=")
@@ -232,8 +248,10 @@ bool Config::evaluate(llvm::StringRef Expression) const {
     }
     std::optional<PredicateValue> parseValue() {
       skip();
-      if (Position >= Text.size())
+      if (Position >= Text.size()) {
+        fail("expected a predicate value");
         return std::nullopt;
+      }
       if (Text[Position] == '"') {
         auto Value = parseString();
         if (!Value)
@@ -243,8 +261,10 @@ bool Config::evaluate(llvm::StringRef Expression) const {
       if (Text[Position] == '@')
         ++Position;
       llvm::StringRef Name = parseIdentifier().value_or(llvm::StringRef());
-      if (Name.empty())
+      if (Name.empty()) {
+        fail("expected a predicate value");
         return std::nullopt;
+      }
       if (Name.starts_with("pllvm."))
         Name = Name.drop_front(6);
       if (consume("(")) {
@@ -285,9 +305,18 @@ bool Config::evaluate(llvm::StringRef Expression) const {
         if (Name == "target_feature" || Name == "feature")
           return PredicateValue::view(Self.hasFeature(First) ? "true"
                                                              : "false");
-        if (Name == "str_eq" && Args->size() == 2)
+        if (Name == "str_eq") {
+          if (Args->size() != 2) {
+            fail("'str_eq' expects two arguments");
+            return std::nullopt;
+          }
           return PredicateValue::view((*Args)[0] == (*Args)[1] ? "true"
                                                                : "false");
+        }
+        std::string Reason = "unknown predicate '";
+        Reason += Name.str();
+        Reason += "'";
+        fail(Reason);
         return std::nullopt;
       }
       bool Numeric = !Name.empty() && llvm::all_of(Name, [](char C) {
@@ -320,8 +349,26 @@ bool Config::evaluate(llvm::StringRef Expression) const {
       return PredicateValue::view(Self.has(Name) ? "true" : "false");
     }
   };
-  Parser Parser{*this, Expression};
-  return Parser.evaluateOr();
+  Parser Parser{*this, Expression, 0, {}};
+  bool Value = Parser.evaluateOr();
+  if (Parser.Error.empty()) {
+    Parser.skip();
+    if (Parser.Position != Parser.Text.size())
+      Parser.fail("unexpected token after predicate");
+  }
+  if (!Parser.Error.empty())
+    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
+                                   Parser.Error.c_str());
+  return Value;
+}
+
+bool Config::evaluate(llvm::StringRef Expression) const {
+  llvm::Expected<bool> Result = evaluateChecked(Expression);
+  if (!Result) {
+    llvm::consumeError(Result.takeError());
+    return false;
+  }
+  return *Result;
 }
 
 bool Config::evaluateAtom(llvm::StringRef Expression) const {
