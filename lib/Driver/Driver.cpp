@@ -1163,7 +1163,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     }
     llvm::StringRef Text = (*BufferOrErr)->getBuffer();
     if (!semir::interfaceIsCompatible(Text, ModulePath, targetTriple(),
-                                      DataLayout, cacheConfiguration())) {
+                                      DataLayout, cacheConfiguration(),
+                                      /*RequireConfiguration=*/false)) {
       Diagnostics.report(DiagnosticID::err_invalid_interface, SourceLocation(),
                          {InterfacePath, "incompatible target, configuration, "
                                          "or interface version"});

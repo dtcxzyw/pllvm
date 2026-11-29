@@ -1,0 +1,15 @@
+; RUN: rm -rf %t.dir && mkdir -p %t.dir
+; A prebuilt dependency interface carries the configuration it was built with,
+; but an importer may use different per-package cfg, optimization, and target
+; CPU settings. Only the format, target, data layout, module path, and mangling
+; version have to match.
+; RUN: %pllvm --module-path iface_config_dep --emit-obj %S/../Inputs/iface_config_dep.pll -o %t.dir/iface_config_dep.o --emit-interface %t.dir/iface_config_dep.plli --cfg feature=x -O2 --target-cpu x86-64
+; RUN: %pllvm --emit-llvm-text -I %t.dir %S/../Inputs/iface_config_import.pll -o %t.ll --cfg feature=y -O0 --target-cpu x86-64
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm --emit-llvm-text -I %t.dir %S/../Inputs/iface_config_import.pll -o %t.second.ll --cfg profile=dev
+; RUN: %FileCheck %s --input-file=%t.second.ll
+; The same interface is still rejected for a different target.
+; RUN: not %pllvm --emit-llvm-text -I %t.dir --target aarch64-unknown-linux-gnu %S/../Inputs/iface_config_import.pll -o %t.aarch64.ll 2>&1 | %FileCheck %s --check-prefix=MISMATCH
+; CHECK: declare i32 @dep_value()
+; CHECK: define i32 @main()
+; MISMATCH: incompatible target, configuration, or interface version
