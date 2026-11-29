@@ -1136,3 +1136,44 @@ def test_build_environment_reports_host_triple(tmp_path, monkeypatch):
     document = {"package": {"name": "app", "version": "0.1.0"}}
     environment = cli._build_environment(document, tmp_path, "dev", {}, None, 2)
     assert environment["PLLVM_HOST"] == "x86_64-test-linux"
+
+
+def test_fetch_reports_git_failure_without_traceback(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["new", "app", "--bin"]) == 0
+    root = tmp_path / "app"
+    manifest = root / "pllvm.toml"
+    manifest.write_text(
+        manifest.read_text()
+        + '\n[dependencies]\nmissing = { git = "/nonexistent/repo", tag = "v1" }\n'
+    )
+    monkeypatch.setenv("PLLVM_GIT_CACHE", str(tmp_path / "git-cache"))
+    monkeypatch.chdir(root)
+    try:
+        cli.main(["fetch"])
+    except SystemExit as error:
+        message = str(error)
+        assert "failed" in message
+        assert "cloning" in message or "fetching" in message or "check" in message
+    else:
+        raise AssertionError("fetch accepted an unreachable git remote")
+
+
+def test_offline_fetch_without_cache_reports_missing_dependency(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["new", "app", "--bin"]) == 0
+    root = tmp_path / "app"
+    manifest = root / "pllvm.toml"
+    manifest.write_text(
+        manifest.read_text()
+        + '\n[dependencies]\nmissing = { git = "/nonexistent/repo", tag = "v1" }\n'
+    )
+    monkeypatch.setenv("PLLVM_GIT_CACHE", str(tmp_path / "git-cache"))
+    monkeypatch.chdir(root)
+    try:
+        cli.main(["fetch", "--offline"])
+    except SystemExit as error:
+        assert "not vendored or cached" in str(error)
+        assert "--offline" in str(error)
+    else:
+        raise AssertionError("offline fetch accepted an uncached dependency")

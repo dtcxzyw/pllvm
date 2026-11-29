@@ -770,12 +770,15 @@ def git_revision(url: str, reference: str | None) -> str:
         candidates.append("refs/tags/" + ref + "^{}")
     candidates.append(ref)
     for candidate in candidates:
-        result = subprocess.run(
-            ["git", "ls-remote", url, candidate],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                ["git", "ls-remote", url, candidate],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except OSError as error:
+            raise SystemExit(f"pllvm: cannot run git: {error}") from None
         if result.returncode == 0 and result.stdout.strip():
             return result.stdout.splitlines()[0].split()[0]
     raise SystemExit(f"pllvm: cannot resolve git revision '{ref}' of {url}")
@@ -789,6 +792,20 @@ def git_cache_path(url: str) -> Path:
     return base / digest
 
 
+def _run_git(arguments: list[str], description: str) -> subprocess.CompletedProcess:
+    """Run git, converting process failures into a package-tool error."""
+    try:
+        result = subprocess.run(arguments, capture_output=True, text=True)
+    except OSError as error:
+        raise SystemExit(f"pllvm: cannot run git: {error}") from None
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        if detail:
+            detail = ": " + detail.splitlines()[-1]
+        raise SystemExit(f"pllvm: {description} failed{detail}")
+    return result
+
+
 def ensure_git_dependency(name: str, spec: dict, root: Path, offline: bool) -> Path:
     target = vendor_root(root) / "vendor" / name
     subdir = spec.get("path")
@@ -799,21 +816,27 @@ def ensure_git_dependency(name: str, spec: dict, root: Path, offline: bool) -> P
     )
     if (target / ".git").is_dir():
         if reference:
-            checkout = subprocess.run(
-                ["git", "-C", str(target), "checkout", str(reference)],
-                capture_output=True,
-            )
-            if checkout.returncode != 0:
-                if not offline:
-                    subprocess.run(
-                        ["git", "-C", str(target), "fetch", str(spec["git"])],
-                        check=True,
-                        capture_output=True,
-                    )
-                subprocess.run(
+            try:
+                checkout = subprocess.run(
                     ["git", "-C", str(target), "checkout", str(reference)],
-                    check=True,
                     capture_output=True,
+                    text=True,
+                )
+            except OSError as error:
+                raise SystemExit(f"pllvm: cannot run git: {error}") from None
+            if checkout.returncode != 0:
+                if offline:
+                    raise SystemExit(
+                        f"pllvm: vendored dependency '{name}' is not at "
+                        f"'{reference}' and --offline is set"
+                    )
+                _run_git(
+                    ["git", "-C", str(target), "fetch", str(spec["git"])],
+                    f"fetching dependency '{name}'",
+                )
+                _run_git(
+                    ["git", "-C", str(target), "checkout", str(reference)],
+                    f"checking out dependency '{name}'",
                 )
         return package_root
     url = str(spec["git"])
@@ -825,22 +848,26 @@ def ensure_git_dependency(name: str, spec: dict, root: Path, offline: bool) -> P
                 "--offline is set"
             )
         cache.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["git", "clone", url, str(cache)], check=True)
+        _run_git(
+            ["git", "clone", url, str(cache)],
+            f"cloning dependency '{name}' from {url}",
+        )
     elif not offline:
-        subprocess.run(
-            ["git", "-C", str(cache), "fetch", "--all"], check=True, capture_output=True
+        _run_git(
+            ["git", "-C", str(cache), "fetch", "--all"],
+            f"fetching dependency '{name}' from {url}",
         )
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists() or target.is_symlink():
         _remove_path(target)
-    subprocess.run(
-        ["git", "clone", str(cache), str(target)], check=True, capture_output=True
+    _run_git(
+        ["git", "clone", str(cache), str(target)],
+        f"checking out dependency '{name}'",
     )
     if reference:
-        subprocess.run(
+        _run_git(
             ["git", "-C", str(target), "checkout", str(reference)],
-            check=True,
-            capture_output=True,
+            f"checking out dependency '{name}'",
         )
     return package_root
 
@@ -4783,12 +4810,15 @@ def _verify_vendor(root: Path) -> None:
             )
         commit = entry.get("commit")
         if commit and (target / ".git").is_dir():
-            result = subprocess.run(
-                ["git", "-C", str(target), "rev-parse", "HEAD"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            try:
+                result = subprocess.run(
+                    ["git", "-C", str(target), "rev-parse", "HEAD"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            except OSError as error:
+                raise SystemExit(f"pllvm: cannot run git: {error}") from None
             if result.returncode != 0 or result.stdout.strip() != str(commit):
                 raise SystemExit(
                     f"pllvm: vendored package '{name}' is not at commit "
