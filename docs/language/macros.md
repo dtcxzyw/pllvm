@@ -31,7 +31,9 @@ entry:
 
 Macro parameters may be `code`, `type`, `symbol`, `value`, a scalar integer
 type (`iN`), a floating-point type, or `str`. Scalar arguments are written as
-literals and their kind is inferred from the corresponding parameter.
+literals and their kind is inferred from the corresponding parameter. `str`
+values can be combined and compared with the pure helpers
+`@pllvm.str_concat`, `@pllvm.str_eq`, and `@pllvm.int_to_str`.
 
 Expansion rules:
 
@@ -47,11 +49,18 @@ Expansion rules:
   function-body context, including when the quote itself is module-level. The
   main parser splices the trees instead of reparsing generated quote tokens.
 - Multiple quote expressions executed by one macro or meta function accumulate
-  in execution order and are concatenated before insertion.
+  in execution order and are concatenated before insertion. A named type
+  defined in one quote gets a distinct fresh name from the same name defined in
+  another quote.
 - Its result replaces the invocation before type checking.
-- Names introduced by the quote are fresh at every evaluation.
-- Bindings inside a spliced `code` value keep their original identity within
-  their copy; splicing the same fragment twice produces two independent copies.
+- Names defined by a quote are fresh at every evaluation: SSA values, block
+  labels, named types, and numbered metadata ids are renamed for each
+  expansion.
+- Bindings defined inside a spliced `code` value (SSA values, block labels,
+  and named types) are renamed per copy, so splicing the same fragment twice
+  produces two independent copies and each reference resolves inside its own
+  copy. Module-level symbols such as globals and functions keep their spelling;
+  supply them through `symbol` splices when several copies would collide.
 - There is no implicit capture of local bindings between the quote and the
   invocation site; symbols are referenced by name or supplied as `symbol`
   splices.
@@ -213,7 +222,8 @@ Inside a quote, `$x` inserts a meta value into a syntactic position:
 - `symbol` in a global, function, block, or attribute-name position;
 - `code` where an item, block, or instruction sequence is expected;
 - `value` as an operand;
-- integer or floating-point values as constants or literal parameters.
+- integer or floating-point values as constants or literal parameters;
+- `str` as a string literal.
 
 The splice context determines the expected fragment kind. A mismatch is a
 compile-time error. Quotes do not nest; a nested `quote` is rejected when its
