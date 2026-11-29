@@ -1,0 +1,25 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; An ifunc may carry metadata attachments. The attached nodes may name another
+; alias that appears later, so the metadata must be attached after every global
+; and alias exists. LLVM 24's AsmWriter does not print `unnamed_addr` on an
+; ifunc even though the parser records it, so only the metadata is checked.
+
+@g = global i32 0
+
+define ptr @resolver() {
+entry:
+  ret ptr null
+}
+
+@i = unnamed_addr ifunc i32 (), ptr @resolver, !foo !0, !bar !1
+@a = alias i32, ptr @g
+
+; CHECK: @i = ifunc i32 (), ptr @resolver, !foo ![[FOO:[0-9]+]], !bar ![[BAR:[0-9]+]]
+; CHECK-DAG: ![[FOO]] = !{i32 1}
+; CHECK-DAG: ![[BAR]] = !{ptr @a}
+
+!0 = !{i32 1}
+!1 = !{ptr @a}

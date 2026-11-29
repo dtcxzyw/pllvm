@@ -3185,6 +3185,19 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
               llvm::dyn_cast_or_null<llvm::MDNode>(getMetadata(Attachment.ID)))
         Globals[I]->setMetadata(Sem.Names.get(Attachment.Kind), Metadata);
 
+  // An ifunc may carry metadata; a plain alias may not. `GlobalAlias` has no
+  // public metadata API, so look the attachment owner up as an ifunc.
+  for (size_t I = 0; I != Sem.Aliases.size(); ++I) {
+    auto *IFunc = llvm::dyn_cast_or_null<llvm::GlobalIFunc>(Aliases[I]);
+    if (!IFunc)
+      continue;
+    for (const semir::MetadataAttachment &Attachment :
+         Sem.Aliases[I].MetadataAttachments)
+      if (auto *Metadata =
+              llvm::dyn_cast_or_null<llvm::MDNode>(getMetadata(Attachment.ID)))
+        IFunc->setMetadata(Sem.Names.get(Attachment.Kind), Metadata);
+  }
+
   // Function bodies before global initializers so blockaddress constants can
   // refer to blocks.
   for (size_t I = 0; I != Sem.Functions.size(); ++I)
