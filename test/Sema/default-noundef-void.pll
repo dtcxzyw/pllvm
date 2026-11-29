@@ -1,0 +1,26 @@
+; RUN: %pllvm --emit-llvm-text --default-noundef -O0 %s -o %t.O0.ll
+; RUN: %FileCheck %s --check-prefix=O0 --input-file=%t.O0.ll
+; RUN: %pllvm --emit-llvm-text --default-noundef -O2 %s -o %t.O2.ll
+; RUN: %FileCheck %s --check-prefix=O2 --input-file=%t.O2.ll
+
+; A void return has no value for noundef to describe. Annotating it makes
+; LLVM reject the module, so the default must apply to the parameters only.
+
+; O0: define void @void_return(i32 noundef %x) #[[ATTRS:[0-9]+]] {
+; O0: attributes #[[ATTRS]] = { noinline optnone }
+; O2: define void @void_return(i32 noundef %x) {
+; O2: define noundef i32 @value_return(i32 noundef %x) {
+; O2: declare i32 @external(i32)
+; O2-NOT: noundef void
+
+define void @void_return(i32 %x) {
+entry:
+  ret void
+}
+
+define i32 @value_return(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+declare i32 @external(i32)

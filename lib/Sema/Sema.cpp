@@ -13597,11 +13597,19 @@ void Sema::Impl::applyDefaultAttributes(semir::Function &Function,
     Add("nounwind");
   if (Options.DefaultNoundef && !NoDefaults &&
       (!Function.IsDeclaration || CImport)) {
+    // `noundef` describes a value, so a void return has nothing to annotate
+    // and LLVM rejects the attribute there.
+    bool ReturnIsVoid = true;
+    if (Function.Type.isValid()) {
+      semir::TypeId ReturnType(Module.Types.get(Function.Type).Data0);
+      ReturnIsVoid = !ReturnType.isValid() ||
+                     Module.Types.get(ReturnType).Kind == semir::TypeKind::Void;
+    }
     bool MaybeUndef = false;
     for (semir::AttributeId Id : Function.ReturnAttributes)
       if (Module.Names.get(Module.Attributes.get(Id).Name) == "maybe_undef")
         MaybeUndef = true;
-    if (!MaybeUndef)
+    if (!MaybeUndef && !ReturnIsVoid)
       AddTo(Function.ReturnAttributes, "noundef");
     for (size_t I = 0; I != Function.ParamAttributes.size(); ++I) {
       bool ParamMaybeUndef = false;
