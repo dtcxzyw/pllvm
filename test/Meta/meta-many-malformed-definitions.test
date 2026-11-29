@@ -1,0 +1,8 @@
+; RUN: rm -rf %t.dir && mkdir -p %t.dir
+; RUN: %python -c "print('meta define\n' * 20000, end='')" > %t.dir/many.pll
+; RUN: %not %pllvm %t.dir/many.pll --module-path many --emit-llvm-text -o %t.ll 2>&1 | %FileCheck %s
+
+; Every malformed header is diagnosed without scanning the rest of the file
+; for each one, so a long run of `meta define` lines stays linear.
+
+; CHECK: error: invalid macro usage: expected '@name' in meta definition

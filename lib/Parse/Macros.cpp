@@ -14,6 +14,7 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSet.h"
+#include "llvm/ADT/StringSwitch.h"
 
 #include <atomic>
 #include <memory>
@@ -832,11 +833,81 @@ void Expander::collectMetaDefinitions() {
   for (uint32_t I = 0; I + 2 < Tokens.size(); ++I) {
     if (!keyword(I, "meta") || !keyword(I + 1, "define"))
       continue;
+    // Bound the search for the definition name so a file of malformed
+    // `meta define` lines is scanned once rather than to EOF for every line.
+    // A wrapped header may put the return type or the name on a later line;
+    // stop only at a token that starts a new module item.
+    auto AtLineStart = [&](uint32_t Index) {
+      if (Index >= Tokens.size())
+        return false;
+      if (Index == 0)
+        return true;
+      return Tokens.getLine(TokenIndex(Index)) !=
+             Tokens.getLine(TokenIndex(Index - 1));
+    };
+    auto IsHeaderTypeName = [](llvm::StringRef Spelling) {
+      if (Spelling.starts_with("i") || Spelling.starts_with("b")) {
+        llvm::StringRef Digits = Spelling.drop_front();
+        return !Digits.empty() && llvm::all_of(Digits, [](char C) {
+          return C >= '0' && C <= '9';
+        });
+      }
+      return llvm::StringSwitch<bool>(Spelling)
+          .Cases({"void", "ptr", "str", "float", "double", "half", "bfloat",
+                  "fp128", "x86_fp80", "ppc_fp128", "type", "symbol", "code",
+                  "value", "module", "list", "token", "label"},
+                 true)
+          .Default(false);
+    };
+    auto StartsItem = [&](uint32_t Index) {
+      if (!AtLineStart(Index))
+        return false;
+      TokenKind Kind = Tokens.getToken(TokenIndex(Index)).Kind;
+      switch (Kind) {
+      case TokenKind::Hash:
+      case TokenKind::MetadataName:
+      case TokenKind::LocalName:
+        return true;
+      case TokenKind::GlobalName:
+        // `@g = ...` starts a global definition; `@name` after a wrapped
+        // header is the meta function name itself.
+        return Index + 1 < Tokens.size() && at(Index + 1, TokenKind::Equal);
+      case TokenKind::Identifier:
+        return !IsHeaderTypeName(Tokens.getSpelling(TokenIndex(Index)));
+      default:
+        return false;
+      }
+    };
     uint32_t NameIndex = I + 2;
-    while (NameIndex < Tokens.size() && !at(NameIndex, TokenKind::GlobalName))
-      ++NameIndex;
-    if (NameIndex >= Tokens.size())
+    uint32_t Resume = static_cast<uint32_t>(Tokens.size());
+    bool FoundName = false;
+    for (; NameIndex < Tokens.size(); ++NameIndex) {
+      if (at(NameIndex, TokenKind::GlobalName)) {
+        if (NameIndex + 1 < Tokens.size() &&
+            at(NameIndex + 1, TokenKind::Equal)) {
+          Resume = NameIndex;
+          break;
+        }
+        FoundName = true;
+        break;
+      }
+      if (StartsItem(NameIndex)) {
+        Resume = NameIndex;
+        break;
+      }
+    }
+    if (!FoundName) {
+      Diagnostics.report(DiagnosticID::err_macro_invalid,
+                         Tokens.getLocation(TokenIndex(I)),
+                         {"expected '@name' in meta definition"});
+      uint32_t End = Resume < Tokens.size()
+                         ? Resume
+                         : static_cast<uint32_t>(Tokens.size());
+      for (uint32_t J = I; J < End; ++J)
+        Removed[J] = true;
+      I = End > I ? End - 1 : I;
       continue;
+    }
     uint32_t BodyCursor = NameIndex + 1;
     TokenIndex ParamsBegin;
     TokenIndex ParamsEnd;

@@ -1,0 +1,22 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; A header may wrap the return type and the name onto later lines. The bounded
+; name search must not treat those lines as the start of a new item.
+
+; CHECK: define i64 @main()
+; CHECK: ret i64 16
+
+meta define
+type
+@pair() {
+entry:
+  ret type { i32, i64 }
+}
+
+const $PAIR_SIZE = i64 @pllvm.meta.type_size(@pair())
+
+define i64 @main() {
+entry:
+  ret i64 $PAIR_SIZE
+}
