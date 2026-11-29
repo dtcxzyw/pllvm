@@ -18,8 +18,8 @@ Two defaults can be enabled per compilation:
 - `--default-nounwind` adds `nounwind` to defined functions, manual
   declarations, `importC` declarations, and eligible call sites. `may_unwind`
   opts out.
-- `--default-noundef` adds `noundef` to parameters and returns of defined
-  functions and `importC` declarations. `maybe_undef` opts out.
+- `--default-noundef` adds `noundef` to parameters and non-void returns of
+  defined functions and `importC` declarations. `maybe_undef` opts out.
 
 Both switches are semantic contracts: violating them is undefined behavior, and
 they apply at `-O0` as well as optimized builds. They can also be set in the
@@ -182,8 +182,8 @@ recommended. If no extension attribute is present, LLVM's target lowering
 chooses how to extend the value.
 
 For non-external functions, the compiler asks clang's target ABI for each
-signless integer parameter and return and adds the resulting `signext` or
-`zeroext`. There is no target table in pllvm; the same ABI hook used by
+signless integer parameter and return and adds `signext` or `zeroext` when the
+ABI requires one. There is no target table in pllvm; the same ABI hook used by
 `importC` and `#[c_export]` supplies the policy. A `pllvm` module therefore
 records the attributes for the target it was built for, and importers observe
 the interface's attributes. A hand-written `declare` is an external boundary
@@ -221,6 +221,7 @@ attribute constructors rather than as opaque strings:
 - ABI type attributes `byval`, `byref`, `sret`, `preallocated`, and
   `inalloca`, with their trailing alignment operand when present.
 
-Target-prefixed string attributes such as `x86-*`, `aarch64-*`, `riscv-*`,
-`amdgpu-*`, and `nvptx-*` are checked against the selected target triple.
-Unknown attributes without a recognized target prefix are preserved for LLVM.
+Target-prefixed string attributes with the `x86_`, `aarch64_`, `riscv_`, and
+`amdgpu_` prefixes are checked against the selected target triple. Other
+attributes, including target-prefixed ones this list does not cover, are
+preserved for LLVM.
