@@ -497,9 +497,11 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
        << (Function.GC.isValid() ? hexEncode(Module.Names.get(Function.GC))
                                  : std::string("-"))
        << " "
-       << (Function.Personality.isValid()
-               ? hexEncode(Module.Names.get(Function.Personality))
-               : std::string("-"))
+       << (Function.PersonalityIsNull
+               ? std::string("null")
+               : (Function.Personality.isValid()
+                      ? hexEncode(Module.Names.get(Function.Personality))
+                      : std::string("-")))
        << "\n";
   }
   for (const Global &Global : Module.Globals) {
@@ -1490,7 +1492,10 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
     DecodeName(Fields[9], Function.Section);
     DecodeName(Fields[10], Function.Comdat);
     DecodeName(Fields[11], Function.GC);
-    DecodeName(Fields[12], Function.Personality);
+    if (Fields[12] == "null")
+      Function.PersonalityIsNull = true;
+    else
+      DecodeName(Fields[12], Function.Personality);
   }
   for (llvm::StringRef Line : Lines) {
     if (!Line.starts_with("global-props "))

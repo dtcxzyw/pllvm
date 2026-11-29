@@ -397,6 +397,9 @@ struct Function {
   NameId Partition;
   NameId Comdat;
   NameId Personality;
+  /// Set when the personality operand is `ptr null`, which is distinct from an
+  /// absent personality only at the source level.
+  bool PersonalityIsNull = false;
   NameId GC;
   ConstantId PrefixData;
   ConstantId PrologueData;

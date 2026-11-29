@@ -1,0 +1,42 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: rm -rf %t.dir && mkdir -p %t.dir
+; RUN: %pllvm --emit-interface %t.dir/pers.plli --emit-obj %s -o %t.dir/pers.o
+; RUN: %FileCheck %s --check-prefix=IFACE --input-file=%t.dir/pers.plli
+
+; A `null` personality is a typed pointer constant, not a symbol name. It used
+; to be skipped and the next global name in the body was bound instead. The
+; header after it must still be parsed, and the interface must distinguish a
+; null personality from an absent one.
+
+declare i32 @pers(i32)
+declare void @callee()
+
+; CHECK: define void @named() personality ptr @pers {
+define void @named() personality ptr @pers {
+entry:
+  ret void
+}
+
+; CHECK: define void @nul() {
+define void @nul() personality ptr null {
+entry:
+  ret void
+}
+
+; CHECK: define void @with_gc() gc "statepoint-example" {
+define void @with_gc() personality ptr null gc "statepoint-example" {
+entry:
+  ret void
+}
+
+; CHECK: define void @after(ptr %x) {
+; CHECK-NOT: personality ptr @callee
+define void @after(ptr %x) personality ptr null {
+entry:
+  call void @callee()
+  ret void
+}
+
+; IFACE: function-props nul {{.*}} null
+; IFACE: function-props with_gc {{.*}} null

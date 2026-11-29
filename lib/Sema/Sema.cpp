@@ -13677,12 +13677,29 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
     }
     if (Cursor.atKeyword("personality")) {
       Cursor.advance();
-      while (!Cursor.atEnd() && !Cursor.at(TokenKind::GlobalName) &&
-             !Cursor.at(TokenKind::LocalName))
-        Cursor.advance();
-      if (!Cursor.atEnd()) {
-        Stored.Personality = Module.Names.add(stripSigil(Cursor.spelling()));
-        Cursor.advance();
+      // The personality is a full typed constant, not a name. Parsing only up
+      // to the next global name used to swallow `ptr null` and bind whatever
+      // symbol followed it, such as the first callee in the body.
+      TokenIndex PersonalityLocation = Cursor.getIndex();
+      auto Personality = parseTypedConstant(Cursor);
+      if (!Personality.first.isValid()) {
+        error(DiagnosticID::err_invalid_constant, PersonalityLocation,
+              {"personality expects a typed constant"});
+      } else if (Module.Types.get(Personality.first).Kind !=
+                 semir::TypeKind::Pointer) {
+        error(DiagnosticID::err_invalid_constant, PersonalityLocation,
+              {"personality must have pointer type"});
+      } else if (Personality.second.isValid()) {
+        const semir::Constant &Record =
+            Module.Constants.get(Personality.second);
+        if (Record.Kind == semir::ConstantKind::Null) {
+          Stored.PersonalityIsNull = true;
+        } else if (Record.Kind == semir::ConstantKind::Function) {
+          Stored.Personality = Module.Functions[Record.Data0].Name;
+        } else {
+          error(DiagnosticID::err_invalid_constant, PersonalityLocation,
+                {"personality must be a function or null"});
+        }
       }
       continue;
     }
