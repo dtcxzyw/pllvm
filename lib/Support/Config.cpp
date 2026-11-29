@@ -16,6 +16,10 @@ namespace pllvm {
 
 namespace {
 
+/// Predicate expressions are parsed recursively, so cap nesting to keep
+/// malformed input from exhausting the stack.
+constexpr unsigned MaxPredicateDepth = 256;
+
 /// A predicate operand. Parsed operands are views into the expression or the
 /// configuration, while formatted operands keep their bytes inline.
 struct PredicateValue {
@@ -115,6 +119,7 @@ llvm::Expected<bool> Config::evaluateChecked(llvm::StringRef Expression) const {
     llvm::StringRef Text;
     size_t Position = 0;
     std::string Error;
+    unsigned Depth = 0;
 
     void fail(llvm::StringRef Reason) {
       if (Error.empty())
@@ -203,10 +208,24 @@ llvm::Expected<bool> Config::evaluateChecked(llvm::StringRef Expression) const {
       return Value;
     }
     bool evaluateUnary() {
-      if (consume("!"))
-        return !evaluateUnary();
+      if (consume("!")) {
+        if (Depth >= MaxPredicateDepth) {
+          fail("predicate nesting is too deep");
+          return false;
+        }
+        ++Depth;
+        bool Value = !evaluateUnary();
+        --Depth;
+        return Value;
+      }
       if (consume("(")) {
+        if (Depth >= MaxPredicateDepth) {
+          fail("predicate nesting is too deep");
+          return false;
+        }
+        ++Depth;
         bool Value = evaluateOr();
+        --Depth;
         if (!consume(")")) {
           fail("expected ')'");
           return false;
@@ -354,7 +373,7 @@ llvm::Expected<bool> Config::evaluateChecked(llvm::StringRef Expression) const {
       return PredicateValue::view(Self.has(Name) ? "true" : "false");
     }
   };
-  Parser Parser{*this, Expression, 0, {}};
+  Parser Parser{*this, Expression, 0, {}, 0};
   bool Value = Parser.evaluateOr();
   if (Parser.Error.empty()) {
     Parser.skip();

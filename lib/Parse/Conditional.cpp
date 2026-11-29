@@ -210,6 +210,17 @@ private:
                                    "pllvm-config-reported");
   }
 
+  /// Keeps a malformed predicate in a diagnostic readable when the source is
+  /// long or deeply nested.
+  static std::string diagnosticText(llvm::StringRef Text) {
+    constexpr size_t MaxLength = 80;
+    if (Text.size() <= MaxLength)
+      return Text.str();
+    std::string Result = Text.take_front(MaxLength).str();
+    Result += "...";
+    return Result;
+  }
+
   llvm::Expected<meta::Value> evaluateValue(uint32_t Begin, uint32_t End,
                                             uint32_t UseIndex);
   llvm::Expected<meta::Value>
@@ -253,9 +264,10 @@ private:
     std::string Text = conditionText(Begin, End);
     llvm::Expected<bool> Evaluated = ConfigRef.evaluateChecked(Text);
     if (!Evaluated) {
-      Diagnostics.report(DiagnosticID::err_cfg_predicate,
-                         Tokens.getLocation(TokenIndex(Begin)),
-                         {Text, llvm::toString(Evaluated.takeError())});
+      Diagnostics.report(
+          DiagnosticID::err_cfg_predicate,
+          Tokens.getLocation(TokenIndex(Begin)),
+          {diagnosticText(Text), llvm::toString(Evaluated.takeError())});
       return false;
     }
     return Negate ? !*Evaluated : *Evaluated;
@@ -310,14 +322,15 @@ private:
       if (!Closed) {
         Diagnostics.report(DiagnosticID::err_cfg_predicate,
                            Tokens.getLocation(TokenIndex(Open)),
-                           {Predicate, "expected ')'"});
+                           {diagnosticText(Predicate), "expected ')'"});
         return false;
       }
       llvm::Expected<bool> Evaluated = ConfigRef.evaluateChecked(Predicate);
       if (!Evaluated) {
-        Diagnostics.report(DiagnosticID::err_cfg_predicate,
-                           Tokens.getLocation(TokenIndex(Open)),
-                           {Predicate, llvm::toString(Evaluated.takeError())});
+        Diagnostics.report(
+            DiagnosticID::err_cfg_predicate,
+            Tokens.getLocation(TokenIndex(Open)),
+            {diagnosticText(Predicate), llvm::toString(Evaluated.takeError())});
         return false;
       }
       if (!*Evaluated)
@@ -887,9 +900,9 @@ ConfigRuntime::evaluatePredicate(llvm::StringRef Expression,
   if (!Evaluated) {
     SourceLocation DiagnosticLocation =
         Location.isValid() ? P->Tokens.getLocation(Location) : SourceLocation();
-    P->Diagnostics.report(
-        DiagnosticID::err_cfg_predicate, DiagnosticLocation,
-        {Expression.str(), llvm::toString(Evaluated.takeError())});
+    P->Diagnostics.report(DiagnosticID::err_cfg_predicate, DiagnosticLocation,
+                          {Pruner::diagnosticText(Expression),
+                           llvm::toString(Evaluated.takeError())});
     return Pruner::reportedError();
   }
   return meta::Value::integer(llvm::APInt(1, *Evaluated ? 1 : 0));

@@ -1,0 +1,9 @@
+; RUN: %python -c 'print("#[cfg(" + "(" * 50000 + "a" + ")" * 50000 + ")]")' > %t.pll
+; RUN: not %pllvm --check %t.pll 2>&1 | %FileCheck %s
+; CHECK: invalid configuration predicate
+; CHECK: predicate nesting is too deep
+
+; The same guard applies to a chain of unary negations.
+; RUN: %python -c 'print("#[cfg(" + "!" * 50000 + "a)]")' > %t.neg.pll
+; RUN: not %pllvm --check %t.neg.pll 2>&1 | %FileCheck %s --check-prefix=NEG
+; NEG: predicate nesting is too deep
