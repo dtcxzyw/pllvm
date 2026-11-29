@@ -88,8 +88,8 @@ optional LLVM features; the build does not require their development packages.
 - `PLLVM_ENABLE_FUZZERS` builds the libFuzzer targets.
 - `CMAKE_BUILD_TYPE` selects the optimization level.
 
-The dev preset enables warnings as errors. CI builds dev, ASan, and UBSan on
-Linux. macOS and Windows are supported by the setup scripts, but they have no
+The dev preset enables warnings as errors. CI builds dev, release, ASan, and
+UBSan on Linux. macOS and Windows are supported by the setup scripts, but they have no
 CI jobs: upstream does not publish LLVM nightly builds for those platforms, so
 the jobs would test a different toolchain than the pinned development branch.
 The `Driver` and `Execution` suites encode x86-64 Linux objects and host
