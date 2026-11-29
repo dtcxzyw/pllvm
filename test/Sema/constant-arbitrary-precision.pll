@@ -1,0 +1,22 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Integer constant expressions are evaluated at arbitrary precision and only
+; the final value is range-checked, so intermediate results may exceed the
+; declared type or the default evaluation width.
+
+; CHECK-DAG: @in_range = global i8 8
+; CHECK-DAG: @wide = global i2048 1
+; CHECK-DAG: @wide_literal = global i2048 1
+; CHECK-DAG: @divided = global i64 1
+
+const $A = i8 (300 - 292)
+const $B = i2048 (1 << 2047) >> 2047
+const $C = i2048 123456789012345678901234567890123456789012345678901234567890
+const $D = i64 ((1 << 200) / (1 << 200))
+const $E = i2048 $C / $C
+
+@in_range = global i8 $A
+@wide = global i2048 $B
+@wide_literal = global i2048 $E
+@divided = global i64 $D

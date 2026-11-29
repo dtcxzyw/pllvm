@@ -1553,6 +1553,7 @@ struct Sema::Impl : codegen::CImportHooks,
   bool isValidTypePosition(semir::TypeId Type, TypePosition Position) const;
   bool validateTypePosition(semir::TypeId Type, TypePosition Position,
                             TokenIndex Location);
+  bool typeContainsX86AMX(semir::TypeId Type) const;
   bool typeReferences(semir::TypeId Type, semir::TypeId Target,
                       llvm::SmallDenseSet<uint32_t, 8> &Visited) const;
   llvm::Expected<meta::Value> evaluateInlineMetaBlock(TokenIndex Open,
@@ -5683,6 +5684,37 @@ bool Sema::Impl::validateTypePosition(semir::TypeId Type, TypePosition Position,
   return false;
 }
 
+bool Sema::Impl::typeContainsX86AMX(semir::TypeId Type) const {
+  if (!Type.isValid())
+    return false;
+  const semir::Type &Record = Module.Types.get(Type);
+  switch (Record.Kind) {
+  case semir::TypeKind::X86AMX:
+    return true;
+  case semir::TypeKind::Array:
+  case semir::TypeKind::Vector:
+    return typeContainsX86AMX(semir::TypeId(Record.Data0));
+  case semir::TypeKind::Struct:
+    for (semir::TypeId Field :
+         Module.Types.getTypeList(Record.Data0, Record.Data1))
+      if (typeContainsX86AMX(Field))
+        return true;
+    return false;
+  case semir::TypeKind::Void:
+  case semir::TypeKind::Integer:
+  case semir::TypeKind::Byte:
+  case semir::TypeKind::Float:
+  case semir::TypeKind::Pointer:
+  case semir::TypeKind::Label:
+  case semir::TypeKind::Token:
+  case semir::TypeKind::Metadata:
+  case semir::TypeKind::TargetExt:
+  case semir::TypeKind::Function:
+    return false;
+  }
+  llvm_unreachable("unhandled type kind");
+}
+
 bool Sema::Impl::typeReferences(
     semir::TypeId Type, semir::TypeId Target,
     llvm::SmallDenseSet<uint32_t, 8> &Visited) const {
@@ -6032,7 +6064,7 @@ void Sema::Impl::parseConst(NodeId Node) {
       error(DiagnosticID::err_integer_range, NameIndex,
             {Text.str().str(), std::to_string(Bits)});
     }
-    Value = Module.Constants.addInteger(Type, Result.trunc(Bits));
+    Value = Module.Constants.addInteger(Type, Result.sextOrTrunc(Bits));
   } else if (TypeKind == semir::TypeKind::Float) {
     Value = parseConstant(Type, Cursor);
   } else if (TypeKind == semir::TypeKind::TargetExt &&
@@ -6110,6 +6142,9 @@ void Sema::Impl::evaluateFunctionConstants(const FunctionInfo &Info) {
 
 llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
                                          unsigned MinPrecedence) {
+  // Values carry their own width: Width is only the minimum evaluation width.
+  // Literals and operations widen as needed so evaluation is arbitrary
+  // precision and never wraps, matching the documented language semantics.
   auto ParsePrimary = [&]() -> llvm::APInt {
     if (Cursor.at(TokenKind::LParen)) {
       Cursor.advance();
@@ -6123,13 +6158,8 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
       bool Complement = Cursor.at(TokenKind::Tilde);
       Cursor.advance();
       llvm::APInt Value = parseMetaIntExpr(Cursor, Width, 12);
-      if (Negative) {
-        if (Value.isMinSignedValue()) {
-          error(DiagnosticID::err_constant_limit, Cursor.getIndex());
-          return llvm::APInt(Width, 0);
-        }
-        return -Value;
-      }
+      if (Negative)
+        return -Value.sext(Value.getBitWidth() + 1);
       if (Complement)
         return ~Value;
       return Value;
@@ -6214,7 +6244,10 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
               {"constant is not an integer"});
         return llvm::APInt(Width, 0);
       }
-      return Module.Constants.getInteger(*Constant).sextOrTrunc(Width);
+      llvm::APInt Value = Module.Constants.getInteger(*Constant);
+      if (Value.getBitWidth() < Width)
+        Value = Value.sext(Width);
+      return Value;
     }
     if (Cursor.at(TokenKind::Integer)) {
       llvm::StringRef Text = Cursor.spelling();
@@ -6229,8 +6262,14 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
         Text = Text.drop_front(2);
         Radix = 16;
       }
-      llvm::APInt Value(Width, Text, Radix);
-      return Negative ? -Value : Value;
+      // Four bits per digit is an upper bound for base 2, 10, and 16, so the
+      // literal is never truncated. The extra bit keeps it a signed value.
+      unsigned Bits =
+          std::max(Width, static_cast<unsigned>(Text.size()) * 4 + 1);
+      llvm::APInt Value(Bits, Text, Radix);
+      if (Negative)
+        Value = -Value.sext(Bits + 1);
+      return Value;
     }
     error(DiagnosticID::err_expected_constant, Cursor.getIndex());
     Cursor.advance();
@@ -6268,71 +6307,55 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
       break;
     Cursor.advance();
     llvm::APInt Rhs = parseMetaIntExpr(Cursor, Width, Precedence + 1);
-    if (Op == "|")
-      Lhs = Lhs | Rhs;
-    else if (Op == "^")
-      Lhs = Lhs ^ Rhs;
-    else if (Op == "&")
-      Lhs = Lhs & Rhs;
-    else if (Op == "<<" || Op == ">>") {
+    if (Op == "|" || Op == "^" || Op == "&") {
+      unsigned Bits = std::max(Lhs.getBitWidth(), Rhs.getBitWidth());
+      Lhs = Lhs.sext(Bits);
+      Rhs = Rhs.sext(Bits);
+      if (Op == "|")
+        Lhs |= Rhs;
+      else if (Op == "^")
+        Lhs ^= Rhs;
+      else
+        Lhs &= Rhs;
+    } else if (Op == "<<" || Op == ">>") {
       if (Rhs.isNegative()) {
         error(DiagnosticID::err_negative_shift, Cursor.getIndex());
         Lhs = llvm::APInt(Width, 0);
-      } else if (Rhs.getActiveBits() > 64 || Rhs.getLimitedValue() >= Width) {
+      } else if (Rhs.getActiveBits() > 64 ||
+                 Rhs.getLimitedValue() > (1u << 20)) {
         error(DiagnosticID::err_constant_limit, Cursor.getIndex());
         Lhs = llvm::APInt(Width, 0);
       } else {
         unsigned Count = static_cast<unsigned>(Rhs.getLimitedValue());
         if (Op == "<<") {
-          bool Overflow = false;
-          Lhs = Lhs.sshl_ov(Count, Overflow);
-          if (Overflow) {
-            error(DiagnosticID::err_constant_limit, Cursor.getIndex());
-            Lhs = llvm::APInt(Width, 0);
-          }
+          unsigned Bits = Lhs.getBitWidth() + Count + 1;
+          Lhs = Lhs.sext(Bits) << Count;
+        } else if (Count >= Lhs.getBitWidth()) {
+          Lhs = Lhs.isNegative() ? llvm::APInt::getAllOnes(Lhs.getBitWidth())
+                                 : llvm::APInt(Width, 0);
         } else {
           Lhs = Lhs.ashr(Count);
         }
       }
-    } else if (Op == "+") {
-      bool Overflow = false;
-      Lhs = Lhs.sadd_ov(Rhs, Overflow);
-      if (Overflow) {
-        error(DiagnosticID::err_constant_limit, Cursor.getIndex());
-        Lhs = llvm::APInt(Width, 0);
-      }
-    } else if (Op == "-") {
-      bool Overflow = false;
-      Lhs = Lhs.ssub_ov(Rhs, Overflow);
-      if (Overflow) {
-        error(DiagnosticID::err_constant_limit, Cursor.getIndex());
-        Lhs = llvm::APInt(Width, 0);
-      }
+    } else if (Op == "+" || Op == "-") {
+      unsigned Bits = std::max(Lhs.getBitWidth(), Rhs.getBitWidth()) + 1;
+      Lhs = Lhs.sext(Bits);
+      Rhs = Rhs.sext(Bits);
+      Lhs = Op == "+" ? Lhs + Rhs : Lhs - Rhs;
     } else if (Op == "*") {
-      bool Overflow = false;
-      Lhs = Lhs.smul_ov(Rhs, Overflow);
-      if (Overflow) {
-        error(DiagnosticID::err_constant_limit, Cursor.getIndex());
-        Lhs = llvm::APInt(Width, 0);
-      }
-    } else if (Op == "/") {
+      unsigned Bits = Lhs.getBitWidth() + Rhs.getBitWidth();
+      Lhs = Lhs.sext(Bits);
+      Rhs = Rhs.sext(Bits);
+      Lhs *= Rhs;
+    } else if (Op == "/" || Op == "%") {
       if (Rhs.isZero()) {
         error(DiagnosticID::err_division_by_zero, Cursor.getIndex());
         Lhs = llvm::APInt(Width, 0);
-      } else if (Lhs.isMinSignedValue() && Rhs.isAllOnes()) {
-        error(DiagnosticID::err_constant_limit, Cursor.getIndex());
-        Lhs = llvm::APInt(Width, 0);
       } else {
-        Lhs = Lhs.sdiv(Rhs);
-      }
-    } else if (Op == "%") {
-      if (Rhs.isZero()) {
-        error(DiagnosticID::err_division_by_zero, Cursor.getIndex());
-        Lhs = llvm::APInt(Width, 0);
-      } else if (Lhs.isMinSignedValue() && Rhs.isAllOnes()) {
-        Lhs = llvm::APInt(Width, 0);
-      } else {
-        Lhs = Lhs.srem(Rhs);
+        unsigned Bits = std::max(Lhs.getBitWidth(), Rhs.getBitWidth()) + 1;
+        Lhs = Lhs.sext(Bits);
+        Rhs = Rhs.sext(Bits);
+        Lhs = Op == "/" ? Lhs.sdiv(Rhs) : Lhs.srem(Rhs);
       }
     }
   }
@@ -6374,7 +6397,15 @@ bool Sema::Impl::evaluateMetaPredicate(llvm::StringRef Function,
         Cursor.advance();
       }
     } else {
-      Integers.push_back(parseMetaIntExpr(Cursor, 64).getZExtValue());
+      llvm::APInt Integer = parseMetaIntExpr(Cursor, 64);
+      if (Integer.getActiveBits() > 64) {
+        llvm::SmallString<40> Text;
+        Integer.toString(Text, 10, true);
+        error(DiagnosticID::err_integer_range, Cursor.getIndex(),
+              {Text.str().str(), "64"});
+        Integer = Integer.trunc(64);
+      }
+      Integers.push_back(Integer.getZExtValue());
     }
   }
   Cursor.consume(TokenKind::RParen);
@@ -6560,6 +6591,9 @@ void Sema::Impl::parseStaticAssert(NodeId Node) {
     }
     if (!Op.empty()) {
       llvm::APInt Rhs = parseMetaIntExpr(Cursor, 1024);
+      unsigned Width = std::max(Lhs.getBitWidth(), Rhs.getBitWidth());
+      Lhs = Lhs.sext(Width);
+      Rhs = Rhs.sext(Width);
       if (Op == "==")
         Condition = Lhs == Rhs;
       else if (Op == "!=")
@@ -14528,6 +14562,13 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
   const TokenizedBuffer &Tokens = this->syntax().Tokens;
   TokenIndex Start = Tree.getTokenIndex(Node);
   TokenIndex End = Tree.getEndTokenIndex(Node);
+  // LLVM cannot represent any constant of x86_amx type; constructing one
+  // asserts. Only intrinsic calls may produce x86_amx values.
+  if (typeContainsX86AMX(Type)) {
+    error(DiagnosticID::err_invalid_constant, Start,
+          {"x86_amx constants are not supported"});
+    return Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
+  }
   uint16_t Flags = Tree.getNode(Node).Flags;
   DiagnosticToken = Start;
   if (Flags == static_cast<uint16_t>(ConstantNodeKind::Aggregate)) {
