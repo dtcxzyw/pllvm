@@ -8,6 +8,9 @@
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; RUN: %pllvm --emit-llvm-text -I %t.dir %S/../Inputs/iface_config_import.pll -o %t.second.ll --cfg profile=dev
 ; RUN: %FileCheck %s --input-file=%t.second.ll
+; RUN: cp %t.dir/iface_config_dep.plli %t.dir/lib.plli
+; RUN: %pllvm --emit-llvm-text --package iface_config_dep=%t.dir %S/../Inputs/iface_config_import.pll -o %t.third.ll --cfg feature=z -O3
+; RUN: %FileCheck %s --input-file=%t.third.ll
 ; The same interface is still rejected for a different target.
 ; RUN: not %pllvm --emit-llvm-text -I %t.dir --target aarch64-unknown-linux-gnu %S/../Inputs/iface_config_import.pll -o %t.aarch64.ll 2>&1 | %FileCheck %s --check-prefix=MISMATCH
 ; CHECK: declare i32 @dep_value()
