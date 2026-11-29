@@ -10,11 +10,17 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <algorithm>
 #include <cctype>
 
 namespace pllvm {
 
 namespace {
+
+/// Meta definitions must name their function and open their body close to the
+/// defining keyword. Bounding the search keeps malformed files from turning
+/// every definition into a scan to the end of the file.
+constexpr uint32_t MaxMetaHeaderTokens = 4096;
 
 struct ConfigFunction {
   std::string Name;
@@ -75,29 +81,33 @@ private:
   void diagnoseMetaIfInMetaBodies() const {
     auto BodyOpenFor = [&](uint32_t Start) -> uint32_t {
       bool QuoteBody = keyword(Start, "quote");
+      uint32_t Limit = headerLimit(Start);
       uint32_t Index = Start + 1;
       if (QuoteBody) {
-        while (Index < Tokens.size() && !at(Index, TokenKind::LBrace))
+        while (Index < Limit && !at(Index, TokenKind::LBrace))
           ++Index;
-        return Index < Tokens.size() ? Index : UINT32_MAX;
+        return Index < Limit ? Index : UINT32_MAX;
       }
       // Skip the name and any parenthesized parameter list. Braces inside
       // parameter types are nested in parentheses.
-      while (Index < Tokens.size() && !at(Index, TokenKind::LParen) &&
+      while (Index < Limit && !at(Index, TokenKind::LParen) &&
              !at(Index, TokenKind::LBrace))
         ++Index;
       if (at(Index, TokenKind::LParen)) {
-        Index = findMatching(Index, TokenKind::LParen, TokenKind::RParen);
-        if (Index >= Tokens.size())
+        Index = findMatchingBefore(Index, TokenKind::LParen, TokenKind::RParen,
+                                   Limit);
+        if (Index >= Limit)
           return UINT32_MAX;
         ++Index;
       }
-      while (Index < Tokens.size() && !at(Index, TokenKind::LBrace))
+      while (Index < Limit && !at(Index, TokenKind::LBrace))
         ++Index;
-      return Index < Tokens.size() ? Index : UINT32_MAX;
+      return Index < Limit ? Index : UINT32_MAX;
     };
 
-    llvm::SmallVector<std::pair<uint32_t, uint32_t>, 0> Ranges;
+    // Mark the opening brace of every meta body, then walk the braces once to
+    // track whether the current token is inside one.
+    llvm::DenseSet<uint32_t> BodyOpenings;
     for (uint32_t I = 0; I + 1 < Tokens.size(); ++I) {
       bool Definition =
           (keyword(I, "meta") && keyword(I + 1, "define")) ||
@@ -106,24 +116,34 @@ private:
       if (!Definition && !keyword(I, "quote"))
         continue;
       uint32_t Open = BodyOpenFor(I);
-      if (Open == UINT32_MAX)
-        continue;
-      uint32_t Close = findMatching(Open, TokenKind::LBrace, TokenKind::RBrace);
-      if (Close >= Tokens.size() || Close <= Open)
-        continue;
-      Ranges.push_back({Open + 1, Close});
+      if (Open != UINT32_MAX)
+        BodyOpenings.insert(Open);
     }
+
+    llvm::SmallVector<bool, 0> BodyStack;
+    unsigned MetaBodyDepth = 0;
     llvm::DenseSet<uint32_t> Reported;
-    for (const auto &Range : Ranges) {
-      for (uint32_t I = Range.first; I < Range.second; ++I) {
-        if (!keyword(I, "meta") || !keyword(I + 1, "if") ||
-            !Reported.insert(I).second)
-          continue;
-        Diagnostics.report(
-            DiagnosticID::err_unsupported_construct,
-            Tokens.getLocation(TokenIndex(I)),
-            {"meta if is not allowed inside meta code; use LLVM branches"});
+    for (uint32_t I = 0; I + 1 < Tokens.size(); ++I) {
+      if (at(I, TokenKind::LBrace)) {
+        bool MetaBody = BodyOpenings.contains(I);
+        BodyStack.push_back(MetaBody);
+        MetaBodyDepth += MetaBody;
+        continue;
       }
+      if (at(I, TokenKind::RBrace)) {
+        if (!BodyStack.empty()) {
+          if (BodyStack.pop_back_val())
+            --MetaBodyDepth;
+        }
+        continue;
+      }
+      if (MetaBodyDepth == 0 || !keyword(I, "meta") || !keyword(I + 1, "if") ||
+          !Reported.insert(I).second)
+        continue;
+      Diagnostics.report(
+          DiagnosticID::err_unsupported_construct,
+          Tokens.getLocation(TokenIndex(I)),
+          {"meta if is not allowed inside meta code; use LLVM branches"});
     }
   }
 
@@ -147,6 +167,27 @@ private:
       }
     }
     return static_cast<uint32_t>(Tokens.size() - 1);
+  }
+
+  /// Finds a matching closing token at or before `Limit`. Returns `Limit` when
+  /// the construct does not close inside the budget.
+  uint32_t findMatchingBefore(uint32_t Open, TokenKind OpenKind,
+                              TokenKind CloseKind, uint32_t Limit) const {
+    unsigned Depth = 0;
+    for (uint32_t I = Open; I < Limit && I < Tokens.size(); ++I) {
+      if (at(I, OpenKind))
+        ++Depth;
+      else if (at(I, CloseKind)) {
+        if (--Depth == 0)
+          return I;
+      }
+    }
+    return Limit;
+  }
+
+  uint32_t headerLimit(uint32_t Start) const {
+    return static_cast<uint32_t>(
+        std::min<size_t>(Tokens.size(), Start + MaxMetaHeaderTokens));
   }
 
   std::string conditionText(uint32_t Begin, uint32_t End) const {
@@ -572,37 +613,40 @@ private:
         continue;
       if (hasCfgAttributeBefore(I))
         continue;
+      uint32_t Limit = headerLimit(I);
       uint32_t NameIndex = I + 2;
       bool ReturnsBool = false;
-      while (NameIndex < Tokens.size() &&
-             !at(NameIndex, TokenKind::GlobalName)) {
+      while (NameIndex < Limit && !at(NameIndex, TokenKind::GlobalName)) {
         if (at(NameIndex, TokenKind::LBrace))
           break;
         if (keyword(NameIndex, "i1"))
           ReturnsBool = true;
         ++NameIndex;
       }
-      if (NameIndex >= Tokens.size() || !at(NameIndex, TokenKind::GlobalName))
+      if (NameIndex >= Limit || !at(NameIndex, TokenKind::GlobalName))
         continue;
       std::string Name = Tokens.getSpelling(TokenIndex(NameIndex)).str();
       Name = Name.substr(1);
       uint32_t OpenParen = NameIndex;
-      while (OpenParen < Tokens.size() && !at(OpenParen, TokenKind::LParen)) {
+      while (OpenParen < Limit && !at(OpenParen, TokenKind::LParen)) {
         if (at(OpenParen, TokenKind::LBrace))
           break;
         ++OpenParen;
       }
-      if (OpenParen >= Tokens.size() || !at(OpenParen, TokenKind::LParen))
+      if (OpenParen >= Limit || !at(OpenParen, TokenKind::LParen))
         continue;
-      uint32_t CloseParen =
-          findMatching(OpenParen, TokenKind::LParen, TokenKind::RParen);
+      uint32_t CloseParen = findMatchingBefore(OpenParen, TokenKind::LParen,
+                                               TokenKind::RParen, Limit);
+      if (CloseParen >= Limit)
+        continue;
       uint32_t OpenBrace = CloseParen + 1;
-      while (OpenBrace < Tokens.size() && !at(OpenBrace, TokenKind::LBrace)) {
+      uint32_t BraceLimit = headerLimit(CloseParen);
+      while (OpenBrace < BraceLimit && !at(OpenBrace, TokenKind::LBrace)) {
         if (at(OpenBrace, TokenKind::Semicolon))
           break;
         ++OpenBrace;
       }
-      if (OpenBrace >= Tokens.size() || !at(OpenBrace, TokenKind::LBrace))
+      if (OpenBrace >= BraceLimit || !at(OpenBrace, TokenKind::LBrace))
         continue;
       uint32_t CloseBrace =
           findMatching(OpenBrace, TokenKind::LBrace, TokenKind::RBrace);

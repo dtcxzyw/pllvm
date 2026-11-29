@@ -13,7 +13,31 @@
 
 namespace pllvm {
 
+/// Finds the matching closing token at or before `Limit`. Returns `Limit` when
+/// the construct does not close inside the budget.
+static uint32_t findMatchingBefore(const TokenizedBuffer &Tokens, uint32_t Open,
+                                   TokenKind OpenKind, TokenKind CloseKind,
+                                   uint32_t Limit) {
+  unsigned Depth = 0;
+  uint32_t Size = static_cast<uint32_t>(Tokens.size());
+  for (uint32_t I = Open; I < Limit && I < Size; ++I) {
+    TokenKind Kind = Tokens.getToken(TokenIndex(I)).Kind;
+    if (Kind == OpenKind)
+      ++Depth;
+    else if (Kind == CloseKind) {
+      if (--Depth == 0)
+        return I;
+    }
+  }
+  return Limit;
+}
+
 namespace {
+
+/// Meta definitions must name their function and open their body close to the
+/// defining keyword. Bounding the search keeps malformed files from turning
+/// every definition into a scan to the end of the file.
+constexpr uint32_t MaxMetaHeaderTokens = 4096;
 
 class TokenCursor {
 public:
@@ -1885,43 +1909,65 @@ bool ParserImpl::appendFunctionItem(const MacroInsertion &Insertion,
 
 void ParserImpl::parseMetaBody(NodeKind Kind) {
   TokenIndex Start = Cursor.getIndex();
+  uint32_t Size = static_cast<uint32_t>(Tokens.size());
   uint32_t Index = Start.getRawEncoding() + 1;
-  while (Index < Tokens.size() &&
+  uint32_t NameLimit =
+      std::min(Size, Start.getRawEncoding() + MaxMetaHeaderTokens);
+  while (Index < NameLimit &&
          Tokens.getToken(TokenIndex(Index)).Kind != TokenKind::GlobalName)
     ++Index;
-  if (Index < Tokens.size())
-    ++Index;
-  if (Index < Tokens.size() &&
-      Tokens.getToken(TokenIndex(Index)).Kind == TokenKind::Less) {
-    Index = findMatching(TokenKind::Less, TokenKind::Greater, TokenIndex(Index))
-                .getRawEncoding() +
-            1;
-  }
-  if (Index < Tokens.size() &&
-      Tokens.getToken(TokenIndex(Index)).Kind == TokenKind::LParen) {
-    Index =
-        findMatching(TokenKind::LParen, TokenKind::RParen, TokenIndex(Index))
-            .getRawEncoding() +
-        1;
-  }
-  TokenIndex Open;
-  while (Index < Tokens.size()) {
-    TokenKind TokenKind = Tokens.getToken(TokenIndex(Index)).Kind;
-    if (TokenKind == TokenKind::LBrace) {
-      Open = TokenIndex(Index);
-      break;
-    }
-    if (TokenKind == TokenKind::Eof || TokenKind == TokenKind::RBrace)
-      break;
-    ++Index;
-  }
-  if (!Open.isValid() || !Tokens.getToken(Open).is(TokenKind::LBrace)) {
+  if (Index >= NameLimit ||
+      Tokens.getToken(TokenIndex(Index)).Kind != TokenKind::GlobalName) {
     Diagnostics.report(DiagnosticID::err_expected_token,
                        Tokens.getLocation(Start), {"{", "end of file"});
     skipToNextItem();
     return;
   }
-  TokenIndex Close = findMatching(TokenKind::LBrace, TokenKind::RBrace, Open);
+  ++Index;
+  if (Index < Size &&
+      Tokens.getToken(TokenIndex(Index)).Kind == TokenKind::Less) {
+    uint32_t Limit = std::min(Size, Index + MaxMetaHeaderTokens);
+    uint32_t Close = findMatchingBefore(Tokens, Index, TokenKind::Less,
+                                        TokenKind::Greater, Limit);
+    if (Close >= Limit) {
+      Diagnostics.report(DiagnosticID::err_expected_token,
+                         Tokens.getLocation(Start), {"{", "end of file"});
+      skipToNextItem();
+      return;
+    }
+    Index = Close + 1;
+  }
+  if (Index < Size &&
+      Tokens.getToken(TokenIndex(Index)).Kind == TokenKind::LParen) {
+    uint32_t Limit = std::min(Size, Index + MaxMetaHeaderTokens);
+    uint32_t Close = findMatchingBefore(Tokens, Index, TokenKind::LParen,
+                                        TokenKind::RParen, Limit);
+    if (Close >= Limit) {
+      Diagnostics.report(DiagnosticID::err_expected_token,
+                         Tokens.getLocation(Start), {"{", "end of file"});
+      skipToNextItem();
+      return;
+    }
+    Index = Close + 1;
+  }
+  uint32_t Open = Index;
+  uint32_t BraceLimit = std::min(Size, Index + MaxMetaHeaderTokens);
+  while (Open < BraceLimit &&
+         Tokens.getToken(TokenIndex(Open)).Kind != TokenKind::LBrace) {
+    TokenKind Current = Tokens.getToken(TokenIndex(Open)).Kind;
+    if (Current == TokenKind::Eof || Current == TokenKind::RBrace)
+      break;
+    ++Open;
+  }
+  if (Open >= BraceLimit ||
+      Tokens.getToken(TokenIndex(Open)).Kind != TokenKind::LBrace) {
+    Diagnostics.report(DiagnosticID::err_expected_token,
+                       Tokens.getLocation(Start), {"{", "end of file"});
+    skipToNextItem();
+    return;
+  }
+  TokenIndex Close =
+      findMatching(TokenKind::LBrace, TokenKind::RBrace, TokenIndex(Open));
   Cursor.advancePast(Close);
   addItem(Kind, Start, Close);
 }
