@@ -2876,7 +2876,10 @@ void Lowering::lowerFunction(semir::FunctionId Id) {
     LlvmFn->setPrefixData(getConstant(Function.PrefixData));
   if (Function.PrologueData.isValid())
     LlvmFn->setPrologueData(getConstant(Function.PrologueData));
-  if (Function.Personality.isValid()) {
+  if (Function.PersonalityIsNull)
+    LlvmFn->setPersonalityFn(
+        llvm::ConstantPointerNull::get(llvm::PointerType::get(Context, 0)));
+  else if (Function.Personality.isValid()) {
     llvm::StringRef Personality = Sem.Names.get(Function.Personality);
     for (size_t Index = 0; Index != Sem.Functions.size(); ++Index)
       if (Sem.Names.get(Sem.Functions[Index].Name) == Personality) {

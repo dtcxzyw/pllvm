@@ -1,0 +1,34 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; A null personality is a real personality value for LLVM: it is distinct from
+; an absent personality, and a function with a landingpad needs one. The null
+; constant must reach the emitted function.
+
+declare i32 @maythrow()
+
+define void @plain() personality ptr null {
+entry:
+  ret void
+}
+
+define void @with_gc() personality ptr null gc "statepoint-example" {
+entry:
+  ret void
+}
+
+define i32 @with_landingpad() personality ptr null {
+entry:
+  %r = invoke i32 @maythrow() to label %ok unwind label %bad
+ok:
+  ret i32 %r
+bad:
+  %lp = landingpad { ptr, i32 } cleanup
+  resume { ptr, i32 } %lp
+}
+
+; CHECK: define void @plain() personality ptr null {
+; CHECK: define void @with_gc() gc "statepoint-example" personality ptr null {
+; CHECK: define i32 @with_landingpad() personality ptr null {
+; CHECK: landingpad { ptr, i32 }
