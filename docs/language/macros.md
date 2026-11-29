@@ -281,10 +281,36 @@ macros see a checked module and mutate it through the builder.
 
 Builder operations are declared as `@pllvm.*` external functions and are
 available only during compile-time execution. Handles are opaque and
-compiler-owned, and creators return a handle or `0`. A failed operation reports
-a diagnostic and fails the compilation; the message is retrievable with
-`@pllvm.last_error`, and `@pllvm.error` aborts with an explicit message.
-Structural errors are caught by `@pllvm.verify_module`.
+compiler-owned, and creators return a handle or `0`.
+
+A failed operation records its message and reports a diagnostic. The macro
+keeps running, so it can test the returned handle with
+`@pllvm.is_valid($handle)` and read the message with `@pllvm.last_error()`, but
+the compilation fails. A later successful operation does not clear the stored
+message; `@pllvm.clear_error()` resets it. `@pllvm.error` aborts with an
+explicit message, and structural errors are caught by
+`@pllvm.verify_module`.
+
+These introspection operations are available in procedural macros, where
+builder calls run through the compile-time evaluator. Pure meta functions used
+in constants, static assertions, and configuration predicates cannot call
+builder intrinsics.
+
+```llvm
+proc_macro define void @probe(value $v) {
+entry:
+  $valid = call i32 @pllvm.is_valid($v)
+  $message = call str @pllvm.last_error()
+  $cleared = call i32 @pllvm.clear_error()
+  ret void
+}
+
+define void @f(i32 %x) {
+entry:
+  @probe!(value %x)
+  ret void
+}
+```
 
 A failed meta execution fails the compilation. There is no silent fallback, and
 the compiler verifies every generated module before code generation.
