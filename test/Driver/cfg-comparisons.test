@@ -1,0 +1,57 @@
+; RUN: %pllvm --emit-llvm-text --cfg a %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; CHECK-DAG: define i32 @equal_kept()
+; CHECK-DAG: define i32 @not_equal_kept()
+; CHECK-DAG: define i32 @version_kept()
+; CHECK-DAG: define i32 @range_kept()
+; CHECK-NOT: @not_equal_dropped
+; CHECK-NOT: @version_dropped
+; CHECK-NOT: @range_dropped
+
+#[cfg(a == a)]
+define i32 @equal_kept() {
+entry:
+  ret i32 1
+}
+
+#[cfg(a != b)]
+define i32 @not_equal_kept() {
+entry:
+  ret i32 2
+}
+
+#[cfg(a != a)]
+define i32 @not_equal_dropped() {
+entry:
+  ret i32 3
+}
+
+#[cfg(llvm_version >= 24)]
+define i32 @version_kept() {
+entry:
+  ret i32 4
+}
+
+#[cfg(llvm_version != 24)]
+define i32 @version_dropped() {
+entry:
+  ret i32 5
+}
+
+#[cfg(1 <= llvm_version && llvm_version <= 99 && 0 < llvm_version)]
+define i32 @range_kept() {
+entry:
+  ret i32 6
+}
+
+#[cfg(llvm_version > 99)]
+define i32 @range_dropped() {
+entry:
+  ret i32 7
+}
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

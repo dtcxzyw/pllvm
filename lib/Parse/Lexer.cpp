@@ -282,6 +282,10 @@ void Lexer::lexToken() {
     lexName(TokenKind::Dollar, TokenKind::MetaName);
     return;
   case '!':
+    if (peek(1) == '=') {
+      emit(TokenKind::NotEqual, Position, Position + 2);
+      return;
+    }
     if (peek(1) != '{' && peek(1) != '[' && isNameChar(peek(1)))
       lexName(TokenKind::Exclaim, TokenKind::MetadataName);
     else
