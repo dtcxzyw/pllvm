@@ -84,6 +84,11 @@ void Config::addFeatureKey(llvm::StringRef Key) {
 
 void Config::define(llvm::StringRef Name, llvm::StringRef Value) {
   Values[Name] = Value.str();
+  // `feature` is the reserved configuration name that enables a package
+  // feature. Callers that forward raw `--cfg` definitions still make
+  // `feature = "..."` and `@pllvm.feature("...")` work.
+  if (Name == "feature")
+    defineFeature(Value);
 }
 
 bool Config::has(llvm::StringRef Name) const { return Values.contains(Name); }

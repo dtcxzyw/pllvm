@@ -1,0 +1,32 @@
+; RUN: %pllvm --emit-llvm-text --cfg feature=fast %s -o %t.fast.ll
+; RUN: %FileCheck %s --check-prefix=FAST --input-file=%t.fast.ll
+; RUN: %pllvm --emit-llvm-text %s -o %t.slow.ll
+; RUN: %FileCheck %s --check-prefix=SLOW --input-file=%t.slow.ll
+
+; FAST-DAG: define i32 @enabled()
+; FAST-NOT: @disabled
+; SLOW-DAG: define i32 @disabled()
+; SLOW-NOT: @enabled
+
+; The reserved `feature` configuration name feeds both the attribute predicate
+; and the callable `@pllvm.feature` query.
+#[cfg(feature = "fast")]
+#[cfg(@pllvm.feature("fast"))]
+static_assert @pllvm.feature("fast"), "feature must reach assertions"
+
+#[cfg(feature = "fast")]
+define i32 @enabled() {
+entry:
+  ret i32 1
+}
+
+#[cfg(!feature = "fast")]
+define i32 @disabled() {
+entry:
+  ret i32 0
+}
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
