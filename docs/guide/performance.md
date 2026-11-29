@@ -10,8 +10,8 @@ The compiler supplies the target triple and data layout from the selected
 target, verifies the module, and hands it to clang. It does not add semantic
 facts that you did not write, apart from the opt-in defaults described in
 [Attributes and Codegen Defaults](../language/attributes.md) and the
-target-selected extension attributes for non-external calls. This page is a
-checklist of what to write by hand. The
+target-selected extension attributes on non-external function definitions.
+This page is a checklist of what to write by hand. The
 [LLVM LangRef](https://llvm.org/docs/LangRef.html) defines the exact syntax and
 meaning of the instructions, attributes, and metadata mentioned here. This page
 adapts the LLVM [Performance Tips for Frontend
@@ -236,11 +236,11 @@ Prefer `poison` to `undef` for values that may be invalid. Mark parameters and
 returns `noundef` when the function requires a defined value. `--default-noundef`
 only does this when you opt in; it is a contract, not an optimization hint.
 
-Annotate functions with `readnone`, `readonly`, `argmemonly`, `noreturn`, and
-`nounwind` when they are true. LLVM infers some of these, but it cannot infer
-them for external functions it cannot analyze. `mustprogress` is never
-defaulted or inferred; write it only when the forward-progress promise is
-intended.
+Annotate functions with `memory(none)`, `memory(read)`,
+`memory(argmem: readwrite)`, `noreturn`, and `nounwind` when they are true.
+LLVM infers some of these, but it cannot infer them for external functions it
+cannot analyze. `mustprogress` is never defaulted or inferred; write it only
+when the forward-progress promise is intended.
 
 Use fast-math flags only when the numerical permission is real. pllvm never
 adds them implicitly; the compiler switch, file directive, function attribute,
