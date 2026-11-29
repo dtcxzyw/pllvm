@@ -1063,3 +1063,47 @@ def test_malformed_toml_is_reported(tmp_path):
         assert "failed to parse lockfile" in str(error)
     else:
         raise AssertionError("malformed lockfile was accepted")
+
+
+def test_new_rejects_existing_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "file").write_text("")
+    try:
+        cli.main(["new", "file"])
+    except SystemExit as error:
+        assert "not a directory" in str(error)
+    else:
+        raise AssertionError("new accepted an existing file")
+
+
+def test_export_rejects_symbolic_link(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["new", "app", "--bin"]) == 0
+    target = tmp_path / "real"
+    target.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(target, target_is_directory=True)
+    monkeypatch.chdir(tmp_path / "app")
+    try:
+        cli.main(["export", "-o", str(link)])
+    except SystemExit as error:
+        assert "symbolic link" in str(error)
+    else:
+        raise AssertionError("export followed a symbolic link")
+
+
+def test_vendor_rejects_path_dependency_that_contains_vendor(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["new", "app", "--bin"]) == 0
+    root = tmp_path / "app"
+    manifest = root / "pllvm.toml"
+    manifest.write_text(
+        manifest.read_text() + '\n[dependencies]\napp = { path = "." }\n'
+    )
+    monkeypatch.chdir(root)
+    try:
+        cli.main(["vendor"])
+    except SystemExit as error:
+        assert "overlaps the vendor directory" in str(error)
+    else:
+        raise AssertionError("vendor copied a dependency that contains vendor")

@@ -226,7 +226,9 @@ def save_manifest(path: Path, document: tomlkit.TOMLDocument) -> None:
 
 def command_new(args: argparse.Namespace) -> int:
     root = Path(args.path)
-    if root.exists() and any(root.iterdir()):
+    if root.exists() and not root.is_dir():
+        raise SystemExit(f"pllvm: '{root}' already exists and is not a directory")
+    if root.is_dir() and any(root.iterdir()):
         raise SystemExit(f"pllvm: '{root}' already exists and is not empty")
     (root / "src").mkdir(parents=True, exist_ok=True)
     name = args.name or root.name
@@ -806,8 +808,8 @@ def ensure_git_dependency(name: str, spec: dict, root: Path, offline: bool) -> P
             ["git", "-C", str(cache), "fetch", "--all"], check=True, capture_output=True
         )
     target.parent.mkdir(parents=True, exist_ok=True)
-    if target.exists():
-        shutil.rmtree(target)
+    if target.exists() or target.is_symlink():
+        _remove_path(target)
     subprocess.run(
         ["git", "clone", str(cache), str(target)], check=True, capture_output=True
     )
@@ -3744,6 +3746,8 @@ def _export_make_flags(
 
 
 def _export_prepare_dir(path: Path, force: bool) -> None:
+    if path.is_symlink():
+        raise SystemExit(f"pllvm: refusing to export into symbolic link '{path}'")
     resolved = path.resolve()
     current = Path.cwd().resolve()
     if resolved == Path("/").resolve() or resolved == Path.home().resolve():
@@ -4697,6 +4701,14 @@ def _vendor_manifest_path(root: Path) -> Path:
     return vendor_root(root) / "vendor" / ".pllvm-vendor.toml"
 
 
+def _remove_path(path: Path) -> None:
+    """Remove a file, symlink, or directory without following symlinks."""
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+
+
 def _verify_vendor(root: Path) -> None:
     manifest_path = _vendor_manifest_path(root)
     lock = lock_root(root) / LOCKFILE
@@ -4766,8 +4778,18 @@ def command_vendor(args: argparse.Namespace) -> int:
             if isinstance(spec, dict) and "path" in spec and "git" not in spec:
                 source = (root / str(spec["path"])).resolve()
                 target = vendor / name
-                if target.exists():
-                    shutil.rmtree(target)
+                resolved_target = target.resolve()
+                if (
+                    source == resolved_target
+                    or source in resolved_target.parents
+                    or resolved_target in source.parents
+                ):
+                    raise SystemExit(
+                        f"pllvm: cannot vendor path dependency '{name}' from "
+                        f"'{source}' because it overlaps the vendor directory"
+                    )
+                if target.exists() or target.is_symlink():
+                    _remove_path(target)
                 shutil.copytree(source, target)
                 entries.append({"name": str(name), "path": str(name)})
                 print(f"vendored {name} from {source}")
