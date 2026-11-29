@@ -99,7 +99,8 @@ _pllvm_v3_ <module-len> <module> _ <name-len> <name> _ <argument>*
 ```
 
 Type arguments use `T_` followed by a self-delimiting type encoding and `_`:
-`v` void, `iN` integer, `h`/`b`/`f`/`d`/`x`/`q`/`r` floating-point kinds,
+`v` void, `iN` integer, `yN` byte, `z` x86_amx,
+`h`/`b`/`f`/`d`/`x`/`q`/`r` floating-point kinds,
 `p<as>` opaque pointers (address space only), `aN_T` arrays,
 `wN_T`/`WN_T` fixed/scalable vectors,
 `s<len(module)>_<module>_<len(Name)>_Name` opaque named structs,
@@ -110,9 +111,11 @@ appending `_S<count>_<field>...` for sized named structs (use `P` for packed),
 `e<len(name)>_name_<count>_<parameter>..._<ints>` target extension types. Value
 arguments use `C<bits>_<n?>decimal_` for integers (`n` marks a negative
 magnitude), `F<bits>_<padded-lowercase-hex-bits>_` for floating-point values,
-and `S<byte-length>_<lowercase-hex-bytes>_` for strings. Length prefixes make
-identifiers and string values self-delimiting.
-Free functions in a module keep their exact names; only template instantiations
+and `S<byte-length>_<lowercase-hex-bytes>_` for strings. Length prefixes delimit
+identifiers and string values, except that the module path and template name
+fields have no separator between the length and the name; a name that begins
+with a digit therefore makes those two fields ambiguous to read back. Free
+functions in a module keep their exact names; only template instantiations
 are mangled.
 
 ## Interfaces
@@ -129,11 +132,18 @@ importers.
 The baseline implementation parses the imported source's top level and extracts
 the interface; in a linking build, the driver also compiles each dependency into
 its own object and links it. Every `.pll` file remains a separate compilation
-unit. A `.plli` cache may be written to avoid reparsing. It is target- and
-configuration-specific and records a cache hash that includes the source hash
-and every imported interface hash. An automatically discovered cache with a
-mismatch falls back to source; an explicitly selected incompatible `.plli` is
-an error. `pllvm iface dump <module>` prints an interface for debugging.
+unit. A `.plli` cache may be written to avoid reparsing. A cache entry is
+target- and configuration-specific and records a cache hash that includes the
+source hash and every imported interface hash; it is reused only for an exact
+match, and an automatically discovered cache with a mismatch falls back to
+source. An explicitly supplied prebuilt interface is compatible when the
+interface format version, LLVM major version, module path, mangling version,
+target triple, and data layout match; per-package `#[cfg]` flags, `[codegen]`
+CPU, feature, and tune settings, optimization level, and debug settings are
+already reflected in the interface contents and need not match. That lets a
+package import dependencies built with their own features and profile, while an
+incompatible explicitly selected `.plli` is an error. `pllvm iface dump
+<module>` prints an interface for debugging.
 
 ## Search paths
 
@@ -182,7 +192,7 @@ emitted as `_pllvm_v3_3foo_2id_T_i32_` with `linkonce_odr`.
 ## Built-in module globals
 
 A module that references `@__FILE__` gets a private constant global of that
-name whose value is the module's source file name. It is the IR equivalent of
+name whose value is the module's source file path. It is the IR equivalent of
 C's `__FILE__` and can be passed wherever a `ptr` to a NUL-terminated string is
 expected:
 
