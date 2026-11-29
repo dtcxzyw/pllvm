@@ -1,0 +1,5 @@
+; A missing vector terminator is diagnosed in a named type body.
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+; CHECK: expected '>'
+
+%A = type <4 x i32

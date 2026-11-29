@@ -172,7 +172,7 @@ private:
   void parseTypeDefinition();
   bool isTypeStartToken(TokenIndex Index) const;
   bool isTypeKeywordToken(TokenIndex Index) const;
-  NodeId parseTypeNode(TokenIndex Limit);
+  NodeId parseTypeNode(TokenIndex Limit, bool Diagnose = true);
   void parseInstructionTypes(TokenIndex Start, TokenIndex End);
   void parseInstructionOperands(TokenIndex Start, TokenIndex End);
   void parseAttributeRange(TokenIndex Start, TokenIndex End, bool SkipLead);
@@ -642,7 +642,7 @@ void ParserImpl::parseInstructionTypes(TokenIndex Start, TokenIndex End) {
     }
     TokenIndex TypeStart = Scan.getIndex();
     Cursor.advanceTo(TypeStart);
-    parseTypeNode(TokenIndex(End.getRawEncoding() + 1));
+    parseTypeNode(TokenIndex(End.getRawEncoding() + 1), /*Diagnose=*/false);
     if (Cursor.getIndex().getRawEncoding() <= TypeStart.getRawEncoding()) {
       Scan.advance();
     } else {
@@ -973,7 +973,7 @@ void ParserImpl::parseInstructionOperands(TokenIndex Start, TokenIndex End) {
                  static_cast<uint32_t>(Tree.size()));
 }
 
-NodeId ParserImpl::parseTypeNode(TokenIndex Limit) {
+NodeId ParserImpl::parseTypeNode(TokenIndex Limit, bool Diagnose) {
   struct ParseTask {
     enum class Action {
       Parse,
@@ -991,6 +991,8 @@ NodeId ParserImpl::parseTypeNode(TokenIndex Limit) {
     NodeId Count;
     TokenKind Close = TokenKind::RBrace;
     bool Packed = false;
+    /// The task consumes a template argument list that looked like a vector.
+    bool TemplateArgs = false;
     size_t ValueBase = 0;
   };
   llvm::SmallVector<ParseTask, 8> Tasks;
@@ -1126,16 +1128,21 @@ NodeId ParserImpl::parseTypeNode(TokenIndex Limit) {
       if (Cursor.at(TokenKind::LBracket)) {
         Cursor.advance();
         TokenIndex CountStart = Cursor.getIndex();
-        while (!Cursor.isAtEnd() && !Cursor.at(TokenKind::RBracket) &&
-               !Cursor.atKeyword("x"))
-          Cursor.advance();
-        TokenIndex CountEnd = Cursor.previousIndex();
         NodeId Count;
-        if (CountStart.getRawEncoding() <= CountEnd.getRawEncoding()) {
-          Count = Tree.addNode(NodeKind::Constant, CountStart, CountEnd,
+        if (Cursor.at(TokenKind::Integer) || Cursor.at(TokenKind::MetaName)) {
+          Cursor.advance();
+          Count = Tree.addNode(NodeKind::Constant, CountStart,
+                               Cursor.previousIndex(),
                                static_cast<uint32_t>(Tree.size()));
+        } else if (Diagnose) {
+          Diagnostics.report(DiagnosticID::err_invalid_type_count,
+                             Tokens.getLocation(CountStart),
+                             {Cursor.spelling().str()});
         }
-        Cursor.consumeKeyword("x");
+        if (!Cursor.consumeKeyword("x") && Diagnose)
+          Diagnostics.report(DiagnosticID::err_expected_token,
+                             Tokens.getLocation(Cursor.getIndex()),
+                             {"x", Cursor.spelling().str()});
         ParseTask End;
         End.Action = ParseTask::Action::ArrayEnd;
         End.Start = Start;
@@ -1189,18 +1196,45 @@ NodeId ParserImpl::parseTypeNode(TokenIndex Limit) {
           }
           break;
         }
+        // A '<' directly after a global symbol opens a template argument
+        // list, not a vector type. Template parsing owns those tokens, so
+        // keep consuming them without vector validation.
+        bool TemplateArguments =
+            Start.getRawEncoding() > 0 &&
+            Tokens.getToken(TokenIndex(Start.getRawEncoding() - 1))
+                .is(TokenKind::GlobalName);
         bool Vscale = Cursor.consumeKeyword("vscale");
-        if (Vscale)
+        if (Vscale && !Cursor.consumeKeyword("x") && !TemplateArguments &&
+            Diagnose)
+          Diagnostics.report(DiagnosticID::err_expected_token,
+                             Tokens.getLocation(Cursor.getIndex()),
+                             {"x", Cursor.spelling().str()});
+        if (TemplateArguments) {
+          while (!Cursor.isAtEnd() && !Cursor.atKeyword("x") &&
+                 !Cursor.at(TokenKind::Greater))
+            Cursor.advance();
           Cursor.consumeKeyword("x");
-        while (!Cursor.isAtEnd() && !Cursor.atKeyword("x") &&
-               !Cursor.at(TokenKind::Greater))
-          Cursor.advance();
-        Cursor.consumeKeyword("x");
+        } else {
+          if (!Cursor.at(TokenKind::Integer) &&
+              !Cursor.at(TokenKind::MetaName)) {
+            if (Diagnose)
+              Diagnostics.report(DiagnosticID::err_invalid_type_count,
+                                 Tokens.getLocation(Cursor.getIndex()),
+                                 {Cursor.spelling().str()});
+          } else {
+            Cursor.advance();
+          }
+          if (!Cursor.consumeKeyword("x") && Diagnose)
+            Diagnostics.report(DiagnosticID::err_expected_token,
+                               Tokens.getLocation(Cursor.getIndex()),
+                               {"x", Cursor.spelling().str()});
+        }
         ParseTask End;
         End.Action = ParseTask::Action::VectorEnd;
         End.Start = Start;
         End.FirstChild = static_cast<uint32_t>(Tree.size());
         End.Packed = Vscale;
+        End.TemplateArgs = TemplateArguments;
         Tasks.push_back(End);
         PushParse();
         break;
@@ -1237,7 +1271,10 @@ NodeId ParserImpl::parseTypeNode(TokenIndex Limit) {
       break;
     }
     case ParseTask::Action::ArrayEnd: {
-      Cursor.consume(TokenKind::RBracket);
+      if (!Cursor.consume(TokenKind::RBracket) && Diagnose)
+        Diagnostics.report(DiagnosticID::err_expected_token,
+                           Tokens.getLocation(Cursor.getIndex()),
+                           {"]", Cursor.spelling().str()});
       TokenIndex End = Cursor.previousIndex();
       NodeId Type = MarkType(
           Tree.addNode(NodeKind::Type, Task.Start, End, Task.FirstChild),
@@ -1278,7 +1315,10 @@ NodeId ParserImpl::parseTypeNode(TokenIndex Limit) {
       break;
     }
     case ParseTask::Action::VectorEnd: {
-      Cursor.consume(TokenKind::Greater);
+      if (!Cursor.consume(TokenKind::Greater) && !Task.TemplateArgs && Diagnose)
+        Diagnostics.report(DiagnosticID::err_expected_token,
+                           Tokens.getLocation(Cursor.getIndex()),
+                           {">", Cursor.spelling().str()});
       NodeId Type =
           MarkType(Tree.addNode(NodeKind::Type, Task.Start,
                                 Cursor.previousIndex(), Task.FirstChild),

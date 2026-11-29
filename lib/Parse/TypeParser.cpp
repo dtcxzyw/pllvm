@@ -112,6 +112,34 @@ semir::FloatKind getFloatKindSpelling(llvm::StringRef Name) {
   return semir::FloatKind::Double;
 }
 
+/// Parses an array or vector count: an integer literal or a compile-time
+/// integer constant. Anything else is reported instead of defaulting to zero.
+static bool parseTypeCount(TokenCursor &Cursor, TypeParserHost &Host,
+                           uint64_t &Count) {
+  TokenIndex Location = Cursor.getIndex();
+  llvm::StringRef Spelling = Cursor.spelling();
+  if (Cursor.at(TokenKind::Integer)) {
+    if (!Spelling.getAsInteger(10, Count)) {
+      Cursor.advance();
+      return true;
+    }
+    Host.reportTypeError(DiagnosticID::err_invalid_type_count, Location,
+                         {Spelling.str()});
+    return false;
+  }
+  if (Cursor.at(TokenKind::MetaName)) {
+    llvm::StringRef Name = Spelling;
+    if (Name.starts_with("$"))
+      Name = Name.drop_front();
+    Cursor.advance();
+    if (Host.lookupMetaInteger(Name, Count))
+      return true;
+  }
+  Host.reportTypeError(DiagnosticID::err_invalid_type_count, Location,
+                       {Spelling.str()});
+  return false;
+}
+
 static bool isTypeStartToken(const Token &Token) {
   switch (Token.Kind) {
   case TokenKind::LocalName:
@@ -196,20 +224,19 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
   if (Cursor.at(TokenKind::LBracket)) {
     Cursor.advance();
     uint64_t Count = 0;
-    if (Cursor.at(TokenKind::MetaName)) {
-      llvm::StringRef Name = Cursor.spelling();
-      if (Name.starts_with("$"))
-        Name = Name.drop_front();
-      Cursor.advance();
-      if (!Host.lookupMetaInteger(Name, Count))
-        Count = 0;
-    } else {
-      Cursor.spelling().getAsInteger(10, Count);
-      Cursor.advance();
+    if (!parseTypeCount(Cursor, Host, Count))
+      return Module.VoidType;
+    if (!Cursor.consumeKeyword("x")) {
+      Host.reportTypeError(DiagnosticID::err_expected_token, Cursor.getIndex(),
+                           {"x", Cursor.spelling().str()});
+      return Module.VoidType;
     }
-    Cursor.consumeKeyword("x");
     semir::TypeId Element = parseType(Cursor, Module, Host, Depth + 1);
-    Cursor.consume(TokenKind::RBracket);
+    if (!Cursor.consume(TokenKind::RBracket)) {
+      Host.reportTypeError(DiagnosticID::err_expected_token, Cursor.getIndex(),
+                           {"]", Cursor.spelling().str()});
+      return Module.VoidType;
+    }
     return Module.Types.addArray(Element, Count);
   }
   if (Cursor.at(TokenKind::LBrace)) {
@@ -246,14 +273,26 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
     if (Cursor.atKeyword("vscale")) {
       Scalable = true;
       Cursor.advance();
-      Cursor.consumeKeyword("x");
+      if (!Cursor.consumeKeyword("x")) {
+        Host.reportTypeError(DiagnosticID::err_expected_token,
+                             Cursor.getIndex(), {"x", Cursor.spelling().str()});
+        return Module.VoidType;
+      }
     }
     uint64_t Count = 0;
-    Cursor.spelling().getAsInteger(10, Count);
-    Cursor.advance();
-    Cursor.consumeKeyword("x");
+    if (!parseTypeCount(Cursor, Host, Count))
+      return Module.VoidType;
+    if (!Cursor.consumeKeyword("x")) {
+      Host.reportTypeError(DiagnosticID::err_expected_token, Cursor.getIndex(),
+                           {"x", Cursor.spelling().str()});
+      return Module.VoidType;
+    }
     semir::TypeId Element = parseType(Cursor, Module, Host, Depth + 1);
-    Cursor.consume(TokenKind::Greater);
+    if (!Cursor.consume(TokenKind::Greater)) {
+      Host.reportTypeError(DiagnosticID::err_expected_token, Cursor.getIndex(),
+                           {">", Cursor.spelling().str()});
+      return Module.VoidType;
+    }
     return Module.Types.addVector(Element, Count, Scalable);
   }
   if (Cursor.at(TokenKind::Identifier)) {

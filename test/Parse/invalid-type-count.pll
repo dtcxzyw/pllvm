@@ -1,0 +1,18 @@
+; Malformed array and vector types are diagnosed instead of becoming
+; zero-length types, both through a named alias and in a direct type position.
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+; CHECK-DAG: invalid type count '['
+; CHECK-DAG: invalid type count 'x'
+; CHECK-DAG: expected 'x', found 'i32'
+
+%A = type [[x i32]]
+%B = type [[2 x i32]]
+%C = type [x i32]
+%D = type [4 i32]
+%E = type <x i32>
+%F = type <4 i32>
+
+@a = global [[x i32]] zeroinitializer
+@b = global [x i32] zeroinitializer
+@c = global <x i32> zeroinitializer
+@d = global <4 i32> zeroinitializer

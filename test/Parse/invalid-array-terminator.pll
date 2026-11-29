@@ -1,0 +1,7 @@
+; A missing array terminator is diagnosed in a named type body and in a
+; direct type position.
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+; CHECK: expected ']'
+
+%A = type [4 x i32
+@a = global [4 x i32 zeroinitializer
