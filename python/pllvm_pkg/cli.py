@@ -1072,6 +1072,14 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
                     f"pllvm: [profile.{profile_name}].debug value '{debug}' "
                     "is not supported"
                 )
+            for key in ("debug-assertions", "debug_assertions"):
+                debug_assertions = table.get(key)
+                if debug_assertions is not None and not isinstance(
+                    debug_assertions, bool
+                ):
+                    raise SystemExit(
+                        f"pllvm: [profile.{profile_name}].{key} must be a boolean"
+                    )
             split = table.get("split-debuginfo")
             if split is not None and str(split) not in ("off", "packed", "unpacked"):
                 raise SystemExit(
@@ -1342,9 +1350,9 @@ def resolve_profile(
                     table.get(str(profile), {}), raw
                 )
     builtins = {
-        "dev": {"opt-level": 0, "debug": False},
-        "release": {"opt-level": 2, "debug": False},
-        "bench": {"opt-level": 3, "debug": False},
+        "dev": {"opt-level": 0, "debug": False, "debug-assertions": True},
+        "release": {"opt-level": 2, "debug": False, "debug-assertions": False},
+        "bench": {"opt-level": 3, "debug": False, "debug-assertions": False},
     }
     active: set[str] = set()
 
@@ -1956,6 +1964,31 @@ def plan_workspace_features(
 
 def _feature_cfgs(selection: FeatureSelection) -> list[str]:
     return [f"feature={name}" for name in sorted(selection.active)]
+
+
+def _profile_cfg_flags(profile: str, profile_config: dict) -> list[str]:
+    """Return the cfgs implied by the active profile and its cfg table."""
+    profile_cfgs = profile_config.get("cfg", {})
+    if not isinstance(profile_cfgs, dict):
+        profile_cfgs = {}
+    debug_assertions = profile_config.get(
+        "debug-assertions", profile_config.get("debug_assertions", False)
+    )
+    for key in ("debug-assertions", "debug_assertions"):
+        if key in profile_cfgs:
+            debug_assertions = profile_cfgs[key]
+    if not isinstance(debug_assertions, bool):
+        debug_assertions = str(debug_assertions).lower() in ("true", "1", "yes", "on")
+    flags = [f"profile={profile}"]
+    if debug_assertions:
+        flags.append("debug_assertions")
+    for key, value in profile_cfgs.items():
+        if key in ("profile", "debug-assertions", "debug_assertions"):
+            continue
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        flags.append(f"{key}={value}")
+    return flags
 
 
 TARGET_KINDS = ("lib", "bin", "test", "bench", "example")
@@ -2808,15 +2841,11 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             flags.extend(["-D", str(define)])
         if c_config.get("standard"):
             flags.extend(["-std", str(c_config["standard"])])
-    flags.extend(["--cfg", f"profile={profile}"])
+    profile_flags = _profile_cfg_flags(profile, profile_config)
+    for cfg in profile_flags:
+        flags.extend(["--cfg", cfg])
     for cfg in _feature_cfgs(selection):
         flags.extend(["--cfg", cfg])
-    profile_cfgs = profile_config.get("cfg", {})
-    if isinstance(profile_cfgs, dict):
-        for key, value in profile_cfgs.items():
-            if isinstance(value, bool):
-                value = "true" if value else "false"
-            flags.extend(["--cfg", f"{key}={value}"])
     opt_level = profile_config.get("opt-level")
     if opt_level is not None:
         flags.append(f"-O{opt_level}")
@@ -2957,14 +2986,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         environment[f"PLLVM_BUILD_DEP_{key}_BUILD"] = str(
             package_output_dir(build_root, profile, args.target)
         )
-    context_cfgs = [f"profile={profile}"]
-    if isinstance(profile_cfgs, dict):
-        context_cfgs.extend(
-            f"{key}={'true' if value else 'false'}"
-            if isinstance(value, bool)
-            else f"{key}={value}"
-            for key, value in profile_cfgs.items()
-        )
+    context_cfgs = _profile_cfg_flags(profile, profile_config)
     context_cfgs.extend(_feature_cfgs(selection))
     if build_script.exists():
         context = BuildContext(
@@ -3632,15 +3654,10 @@ def _export_compiler_flags(
             flags.extend(["-D", str(define)])
         if c_config.get("standard"):
             flags.extend(["-std", str(c_config["standard"])])
-    flags.extend(["--cfg", f"profile={profile}"])
+    for cfg in _profile_cfg_flags(profile, pkg.profile_config):
+        flags.extend(["--cfg", cfg])
     for cfg in _feature_cfgs(pkg.selection):
         flags.extend(["--cfg", cfg])
-    profile_cfgs = pkg.profile_config.get("cfg", {})
-    if isinstance(profile_cfgs, dict):
-        for key, value in profile_cfgs.items():
-            if isinstance(value, bool):
-                value = "true" if value else "false"
-            flags.extend(["--cfg", f"{key}={value}"])
     opt_level = pkg.profile_config.get("opt-level")
     if opt_level is not None:
         flags.append(f"-O{opt_level}")

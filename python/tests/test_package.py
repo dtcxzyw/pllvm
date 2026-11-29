@@ -1206,3 +1206,24 @@ def test_metadata_no_deps_does_not_resolve_git_dependencies(
     metadata = json.loads(output[output.index("{") :])
     assert [package["name"] for package in metadata["packages"]] == ["app"]
     assert metadata["packages"][0]["dependencies"] == []
+
+
+def test_profile_cfg_flags_include_debug_assertions():
+    dev = {"opt-level": 0, "debug": False, "debug-assertions": True}
+    assert cli._profile_cfg_flags("dev", dev) == [
+        "profile=dev",
+        "debug_assertions",
+    ]
+    release = {"opt-level": 2, "debug": False, "debug-assertions": False}
+    assert cli._profile_cfg_flags("release", release) == ["profile=release"]
+    overridden = ["profile=dev", "custom=1"]
+    assert (
+        cli._profile_cfg_flags(
+            "dev",
+            {
+                "debug-assertions": True,
+                "cfg": {"debug-assertions": False, "custom": 1},
+            },
+        )
+        == overridden
+    )
