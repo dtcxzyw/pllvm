@@ -1,0 +1,42 @@
+; RUN: %pllvm --target x86_64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm --target x86_64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %S/../Inputs/c_duplicate_same.pll -o %t.same.ll
+; RUN: %FileCheck %s --check-prefix=SAME --input-file=%t.same.ll
+; RUN: not %pllvm --target x86_64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %S/../Inputs/c_duplicate_conflict.pll -o %t.bad.ll 2>&1 | %FileCheck %s --check-prefix=CONFLICT
+; The same C symbol imported under two namespaces must bind to one
+; declaration; a second declaration would make LLVM rename the symbol and the
+; linker fail.
+; CHECK-DAG: declare i32 @dupValue(i32)
+; CHECK-DAG: @DupGlobal = external global i32
+; CHECK-DAG: declare i64 @dupPair(i64)
+; CHECK-COUNT-2: define internal %{{[ab]}}.DupPair @{{.*}}dupPair(
+; CHECK-COUNT-2: call i32 @dupValue(i32
+; CHECK-NOT: @dupValue.1
+; CHECK-NOT: @DupGlobal.1
+; CHECK-NOT: @dupPair.1
+; SAME-COUNT-1: declare i32 @dupValue(i32)
+; SAME-COUNT-2: call i32 @dupValue(i32
+; SAME-NOT: @dupValue.1
+; CONFLICT-DAG: C symbol 'DupGlobal' is declared with incompatible types
+; CONFLICT-DAG: C symbol 'dupValue' is declared with incompatible types
+
+importC "c_duplicate_a.h" as a
+importC "c_duplicate_b.h" as b
+
+define i32 @use(i32 %x) {
+entry:
+  %r = call i32 @a.dupValue(i32 %x)
+  %s = call i32 @b.dupValue(i32 %r)
+  %g1 = load i32, ptr @a.DupGlobal
+  %g2 = load i32, ptr @b.DupGlobal
+  %t = add i32 %s, %g1
+  %u = add i32 %t, %g2
+  ret i32 %u
+}
+
+define i32 @usePair(%a.DupPair %pa, %b.DupPair %pb) {
+entry:
+  %p = call %a.DupPair @a.dupPair(%a.DupPair %pa)
+  %q = call %b.DupPair @b.dupPair(%b.DupPair %pb)
+  ret i32 0
+}

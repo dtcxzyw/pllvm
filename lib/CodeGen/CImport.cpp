@@ -481,6 +481,10 @@ struct CImporter::Impl {
   bool fillCoercedParts(llvm::Type *Coerced, semir::TypeId Logical,
                         CAbiInfo &Result, bool IsReturn);
   bool sameShape(semir::TypeId A, semir::TypeId B) const;
+  /// Structural type equality used to recognize the same C symbol imported
+  /// under more than one namespace. Named types compare by shape because each
+  /// translation unit creates its own named types.
+  bool structurallyEqual(semir::TypeId A, semir::TypeId B) const;
   bool isHFA(semir::TypeId Type, unsigned &Members) const;
   bool isHFAImpl(semir::TypeId Type, unsigned &Members,
                  std::optional<semir::FloatKind> &Base) const;
@@ -525,6 +529,22 @@ struct CImporter::Impl {
   std::pair<bool, bool> targetExtension(semir::TypeId Type, bool IsReturn);
 
   llvm::DenseMap<uint64_t, std::pair<bool, bool>> ExtensionCache;
+
+  /// C symbols already imported, keyed by their unqualified C name. These
+  /// survive across importC statements so the same C symbol imported under two
+  /// namespaces resolves to one declaration.
+  struct ImportedCFunction {
+    /// Function exposed to pllvm source (a wrapper for aggregate ABIs, or the
+    /// declaration itself when the logical signature is used directly).
+    semir::FunctionId Exposed;
+    /// The declaration carrying the C ABI and the unqualified C symbol name.
+    semir::FunctionId Real;
+    semir::TypeId ReturnType;
+    llvm::SmallVector<semir::TypeId, 4> Params;
+    bool VarArg = false;
+  };
+  llvm::StringMap<ImportedCFunction> ImportedCFunctions;
+  llvm::StringMap<semir::GlobalId> ImportedCGlobals;
 
   void createCExportWrapper(semir::FunctionId SourceId,
                             llvm::ArrayRef<CAbiInfo> ParameterAbi,
@@ -1498,6 +1518,74 @@ bool CImporter::Impl::sameShape(semir::TypeId A, semir::TypeId B) const {
   return true;
 }
 
+bool CImporter::Impl::structurallyEqual(semir::TypeId A,
+                                        semir::TypeId B) const {
+  if (A == B)
+    return true;
+  const semir::Type &TA = Module.Types.get(A);
+  const semir::Type &TB = Module.Types.get(B);
+  if (TA.Kind != TB.Kind)
+    return false;
+  switch (TA.Kind) {
+  case semir::TypeKind::Void:
+  case semir::TypeKind::Label:
+  case semir::TypeKind::Token:
+  case semir::TypeKind::Metadata:
+  case semir::TypeKind::X86AMX:
+    return true;
+  case semir::TypeKind::Integer:
+  case semir::TypeKind::Byte:
+  case semir::TypeKind::Float:
+    return TA.Data0 == TB.Data0;
+  case semir::TypeKind::Pointer:
+    return TA.Data1 == TB.Data1;
+  case semir::TypeKind::Array:
+    return TA.Data1 == TB.Data1 &&
+           structurallyEqual(semir::TypeId(TA.Data0), semir::TypeId(TB.Data0));
+  case semir::TypeKind::Vector:
+    return TA.Data1 == TB.Data1 && (TA.Flags & 1) == (TB.Flags & 1) &&
+           structurallyEqual(semir::TypeId(TA.Data0), semir::TypeId(TB.Data0));
+  case semir::TypeKind::Struct: {
+    if ((TA.Flags & 3) != (TB.Flags & 3) || TA.Data1 != TB.Data1)
+      return false;
+    auto FieldsA = Module.Types.getTypeList(TA.Data0, TA.Data1);
+    auto FieldsB = Module.Types.getTypeList(TB.Data0, TB.Data1);
+    for (size_t I = 0; I != FieldsA.size(); ++I)
+      if (!structurallyEqual(FieldsA[I], FieldsB[I]))
+        return false;
+    return true;
+  }
+  case semir::TypeKind::Function: {
+    if ((TA.Flags & 1) != (TB.Flags & 1) ||
+        !structurallyEqual(semir::TypeId(TA.Data0), semir::TypeId(TB.Data0)))
+      return false;
+    auto ParamsA = Module.Types.getTypeList(TA.Data1, TA.Data2);
+    auto ParamsB = Module.Types.getTypeList(TB.Data1, TB.Data2);
+    if (ParamsA.size() != ParamsB.size())
+      return false;
+    for (size_t I = 0; I != ParamsA.size(); ++I)
+      if (!structurallyEqual(ParamsA[I], ParamsB[I]))
+        return false;
+    return true;
+  }
+  case semir::TypeKind::TargetExt: {
+    if (Module.Names.get(semir::NameId(TA.Data0)) !=
+        Module.Names.get(semir::NameId(TB.Data0)))
+      return false;
+    auto ParamsA = Module.Types.getTypeList(TA.Data1, TA.Data2);
+    auto ParamsB = Module.Types.getTypeList(TB.Data1, TB.Data2);
+    if (ParamsA.size() != ParamsB.size())
+      return false;
+    for (size_t I = 0; I != ParamsA.size(); ++I)
+      if (!structurallyEqual(ParamsA[I], ParamsB[I]))
+        return false;
+    return Module.Types.getTargetExtIntegers(A) ==
+           Module.Types.getTargetExtIntegers(B);
+  }
+  }
+  return false;
+}
+
 bool CImporter::Impl::isHFA(semir::TypeId Type, unsigned &Members) const {
   std::optional<semir::FloatKind> Base;
   return isHFAImpl(Type, Members, Base);
@@ -1714,11 +1802,28 @@ void CImporter::Impl::importCVar(clang::VarDecl *Decl,
   // the placeholder type.
   if (UnsupportedCType)
     return;
+  if (auto Existing = ImportedCGlobals.find(Name);
+      Existing != ImportedCGlobals.end()) {
+    const semir::Global &First =
+        Module.Globals[Existing->second.getRawEncoding()];
+    bool SameConstant = First.IsConstant == Decl->getType().isConstQualified();
+    if (!SameConstant || !structurallyEqual(First.Type, Global.Type)) {
+      Diagnostics.report(
+          DiagnosticID::err_c_abi, SourceLocation(),
+          {"C symbol '" + Name.str() +
+           "' is declared with incompatible types in different importC "
+           "namespaces"});
+      return;
+    }
+    Hooks.addGlobal(Qualified, Existing->second);
+    return;
+  }
   Global.Link = semir::Linkage::External;
   Global.IsDeclaration = true;
   Global.IsConstant = Decl->getType().isConstQualified();
   semir::GlobalId Id(static_cast<uint32_t>(Module.Globals.size()));
   Module.Globals.push_back(std::move(Global));
+  ImportedCGlobals[Name] = Id;
   Hooks.addGlobal(Qualified, Id);
 }
 
@@ -1825,6 +1930,50 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
   }
   bool VarArg = Decl->isVariadic();
 
+  auto SameSignature = [&](const ImportedCFunction &Entry) {
+    if (Entry.VarArg != VarArg || Entry.Params.size() != LogicalParams.size() ||
+        !structurallyEqual(Entry.ReturnType, LogicalReturn))
+      return false;
+    for (size_t I = 0; I != LogicalParams.size(); ++I)
+      if (!structurallyEqual(Entry.Params[I], LogicalParams[I]))
+        return false;
+    return true;
+  };
+  auto RegisterNames = [&](semir::FunctionId Id) {
+    if (!NameSpace.empty())
+      Hooks.addFunction(QualifiedName, Id);
+    else if (!Hooks.hasFunction(FunctionName))
+      Hooks.addFunction(FunctionName, Id);
+  };
+
+  semir::FunctionId FirstExposed;
+  std::optional<semir::FunctionId> ReuseReal;
+  if (auto Existing = ImportedCFunctions.find(FunctionName);
+      Existing != ImportedCFunctions.end()) {
+    const ImportedCFunction &First = Existing->second;
+    FirstExposed = First.Exposed;
+    if (!SameSignature(First)) {
+      Diagnostics.report(
+          DiagnosticID::err_c_abi, SourceLocation(),
+          {"C symbol '" + FunctionName.str() +
+           "' is declared with incompatible types in different importC "
+           "namespaces"});
+      return;
+    }
+    bool Identical = First.ReturnType == LogicalReturn &&
+                     First.Params.size() == LogicalParams.size() &&
+                     llvm::equal(First.Params, LogicalParams);
+    if (Identical) {
+      // The C symbol is one declaration; expose it under this namespace too.
+      RegisterNames(First.Exposed);
+      return;
+    }
+    // The signatures agree structurally, but each importC statement created its
+    // own named types. Reuse the one C declaration and give this namespace a
+    // wrapper with its own logical types.
+    ReuseReal = First.Real;
+  }
+
   CAbiInfo ReturnAbi;
   llvm::SmallVector<CAbiInfo, 4> ParameterAbi;
   bool Supported = classifyFunctionAbi(Decl, LogicalReturn, LogicalParams,
@@ -1847,6 +1996,15 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
           {FunctionName.str(), "its ABI has no representable lowering"});
       return;
     }
+    if (ReuseReal) {
+      // A second logical declaration would carry the same C symbol name.
+      Diagnostics.report(
+          DiagnosticID::err_c_abi, SourceLocation(),
+          {"C symbol '" + FunctionName.str() +
+           "' cannot be shared across importC namespaces because its ABI has "
+           "no representable lowering"});
+      return;
+    }
     warnFallback(FunctionName,
                  "aggregate classification is unavailable; importing the "
                  "logical signature");
@@ -1862,16 +2020,40 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
     semir::Function &Stored = Module.Functions[LogicalId.getRawEncoding()];
     Stored.ParamAttributes.resize(LogicalParams.size());
     Hooks.applyFunctionDefaults(Stored);
-    if (!NameSpace.empty())
-      Hooks.addFunction(QualifiedName, LogicalId);
-    else if (!Hooks.hasFunction(FunctionName))
-      Hooks.addFunction(FunctionName, LogicalId);
+    RegisterNames(LogicalId);
+    ImportedCFunction Entry;
+    Entry.Exposed = LogicalId;
+    Entry.Real = LogicalId;
+    Entry.ReturnType = LogicalReturn;
+    Entry.Params.assign(LogicalParams.begin(), LogicalParams.end());
+    Entry.VarArg = VarArg;
+    ImportedCFunctions[FunctionName] = std::move(Entry);
     return;
   }
 
   bool Aggregate = ReturnAbi.Aggregate || ReturnAbi.SRet || ReturnAbi.Ignored;
   for (const CAbiInfo &Info : ParameterAbi)
     Aggregate |= Info.Aggregate || Info.Indirect || Info.Ignored;
+
+  if (ReuseReal) {
+    if (!Aggregate) {
+      Diagnostics.report(
+          DiagnosticID::err_c_abi, SourceLocation(),
+          {"C symbol '" + FunctionName.str() +
+           "' is declared with incompatible types in different importC "
+           "namespaces"});
+      return;
+    }
+    semir::Function &Real = Module.Functions[ReuseReal->getRawEncoding()];
+    semir::FunctionId Exposed =
+        createCAbiWrapper(*ReuseReal, Real.Type, LogicalParams, ParameterAbi,
+                          ReturnAbi, FunctionName);
+    RegisterNames(Exposed);
+    // Wrapper creation also registers the unqualified C name; keep it pointing
+    // at the first namespace's wrapper.
+    Hooks.addFunction(FunctionName, FirstExposed);
+    return;
+  }
 
   llvm::SmallVector<semir::TypeId, 8> AbiParams;
   AbiParams.reserve(ParameterAbi.size() + 1);
@@ -1915,6 +2097,13 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
   }
   if (!NameSpace.empty())
     Hooks.addFunction(QualifiedName, Exposed);
+  ImportedCFunction Entry;
+  Entry.Exposed = Exposed;
+  Entry.Real = RealId;
+  Entry.ReturnType = LogicalReturn;
+  Entry.Params.assign(LogicalParams.begin(), LogicalParams.end());
+  Entry.VarArg = VarArg;
+  ImportedCFunctions[FunctionName] = std::move(Entry);
 }
 
 void CImporter::Impl::importCDeclarations(llvm::StringRef NameSpace,

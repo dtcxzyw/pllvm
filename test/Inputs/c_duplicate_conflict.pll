@@ -1,0 +1,10 @@
+importC "c_duplicate_a.h" as a
+importC "c_duplicate_bad.h" as b
+
+define i32 @use(i32 %x) {
+entry:
+  %r = call i32 @a.dupValue(i32 %x)
+  %g = load i32, ptr @a.DupGlobal
+  %s = add i32 %r, %g
+  ret i32 %s
+}
