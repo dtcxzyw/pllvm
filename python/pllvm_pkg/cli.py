@@ -4557,7 +4557,7 @@ def command_metadata(args: argparse.Namespace) -> int:
                 "publish": None,
             }
         )
-        if getattr(args, "no_deps", False) and package_root not in members:
+        if getattr(args, "no_deps", False):
             continue
         dependencies = package_document.get("dependencies", {})
         patches = package_document.get("patch", {})
@@ -4569,19 +4569,14 @@ def command_metadata(args: argparse.Namespace) -> int:
             effective, actual = _effective_dependency(str(name), spec, patches)
             if not isinstance(effective, dict):
                 continue
-            try:
-                dependency_root = _dependency_root(
-                    package_root,
-                    str(name),
-                    effective,
-                    bool(getattr(args, "offline", False)),
-                ).resolve()
-            except SystemExit:
-                continue
+            dependency_root = _dependency_root(
+                package_root,
+                str(name),
+                effective,
+                bool(getattr(args, "offline", False)),
+            ).resolve()
             dep_manifest = dependency_root / MANIFEST
             if not dep_manifest.exists():
-                continue
-            if getattr(args, "no_deps", False) and (dependency_root not in members):
                 continue
             queue.append(dependency_root)
 
@@ -4605,7 +4600,7 @@ def command_metadata(args: argparse.Namespace) -> int:
             "deps": [],
             "features": sorted(selection.active),
         }
-        if getattr(args, "no_deps", False) and package_root not in members:
+        if getattr(args, "no_deps", False):
             continue
         dependencies = package_document.get("dependencies", {})
         patches = package_document.get("patch", {})
@@ -4617,15 +4612,12 @@ def command_metadata(args: argparse.Namespace) -> int:
             effective, actual = _effective_dependency(str(name), spec, patches)
             if not isinstance(effective, dict):
                 continue
-            try:
-                dependency_root = _dependency_root(
-                    package_root,
-                    str(name),
-                    effective,
-                    bool(getattr(args, "offline", False)),
-                ).resolve()
-            except SystemExit:
-                continue
+            dependency_root = _dependency_root(
+                package_root,
+                str(name),
+                effective,
+                bool(getattr(args, "offline", False)),
+            ).resolve()
             dependency_id = ids.get(dependency_root)
             if dependency_id is None:
                 continue

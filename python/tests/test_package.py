@@ -1177,3 +1177,32 @@ def test_offline_fetch_without_cache_reports_missing_dependency(tmp_path, monkey
         assert "--offline" in str(error)
     else:
         raise AssertionError("offline fetch accepted an uncached dependency")
+
+
+def test_metadata_no_deps_does_not_resolve_git_dependencies(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["new", "app", "--bin"]) == 0
+    root = tmp_path / "app"
+    manifest = root / "pllvm.toml"
+    manifest.write_text(
+        manifest.read_text()
+        + '\n[dependencies]\nmissing = { git = "/nonexistent/repo", tag = "v1" }\n'
+    )
+    monkeypatch.setenv("PLLVM_GIT_CACHE", str(tmp_path / "git-cache"))
+    monkeypatch.chdir(root)
+
+    def fail_git(command, *args, **kwargs):
+        if command and command[0] == "git":
+            raise AssertionError("metadata --no-deps invoked git")
+        raise AssertionError(f"unexpected command {command}")
+
+    monkeypatch.setattr(cli.subprocess, "run", fail_git)
+    assert cli.main(["metadata", "--no-deps"]) == 0
+    output = capsys.readouterr().out
+    import json
+
+    metadata = json.loads(output[output.index("{") :])
+    assert [package["name"] for package in metadata["packages"]] == ["app"]
+    assert metadata["packages"][0]["dependencies"] == []
