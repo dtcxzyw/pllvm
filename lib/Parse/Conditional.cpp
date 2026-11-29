@@ -273,45 +273,150 @@ private:
                   SourceLocation Location);
   bool configFunctionImpure(const ConfigFunction &Definition) const;
 
+  /// Evaluates a `meta if` condition with the same grammar as `#[cfg]`:
+  /// `!`, `&&`, `||`, parentheses, configuration atoms, and calls to pure
+  /// configuration functions.
   bool evaluate(uint32_t Begin, uint32_t End, uint32_t UseIndex) {
-    bool Negate = false;
-    if (Begin < End && at(Begin, TokenKind::Exclaim)) {
-      Negate = true;
-      ++Begin;
+    ConditionBegin = Begin;
+    ConditionEnd = End;
+    uint32_t Position = Begin;
+    bool Ok = true;
+    bool Result = evaluateOr(Position, End, UseIndex, Ok);
+    if (Ok && Position != End) {
+      Diagnostics.report(
+          DiagnosticID::err_cfg_predicate,
+          Tokens.getLocation(TokenIndex(Position)),
+          {currentCondition(), "unexpected token after predicate"});
+      Ok = false;
     }
-    if (Begin < End && at(Begin, TokenKind::GlobalName)) {
+    return Ok ? Result : false;
+  }
+
+  std::string currentCondition() const {
+    return diagnosticText(conditionText(ConditionBegin, ConditionEnd));
+  }
+
+  bool evaluateOr(uint32_t &Position, uint32_t Limit, uint32_t UseIndex,
+                  bool &Ok) {
+    bool Result = evaluateAnd(Position, Limit, UseIndex, Ok);
+    while (Ok && Position < Limit && at(Position, TokenKind::PipePipe)) {
+      ++Position;
+      bool Next = evaluateAnd(Position, Limit, UseIndex, Ok);
+      Result = Result || Next;
+    }
+    return Result;
+  }
+
+  bool evaluateAnd(uint32_t &Position, uint32_t Limit, uint32_t UseIndex,
+                   bool &Ok) {
+    bool Result = evaluateUnary(Position, Limit, UseIndex, Ok);
+    while (Ok && Position < Limit && at(Position, TokenKind::AmpAmp)) {
+      ++Position;
+      bool Next = evaluateUnary(Position, Limit, UseIndex, Ok);
+      Result = Result && Next;
+    }
+    return Result;
+  }
+
+  bool evaluateUnary(uint32_t &Position, uint32_t Limit, uint32_t UseIndex,
+                     bool &Ok) {
+    if (Position < Limit && at(Position, TokenKind::Exclaim)) {
+      ++Position;
+      return !evaluateUnary(Position, Limit, UseIndex, Ok);
+    }
+    if (Position < Limit && at(Position, TokenKind::LParen)) {
+      ++Position;
+      bool Result = evaluateOr(Position, Limit, UseIndex, Ok);
+      if (!Ok)
+        return false;
+      if (Position >= Limit || !at(Position, TokenKind::RParen)) {
+        Diagnostics.report(
+            DiagnosticID::err_cfg_predicate,
+            Tokens.getLocation(TokenIndex(Position - 1)),
+            {diagnosticText(conditionText(Position, Limit)), "expected ')'"});
+        Ok = false;
+        return false;
+      }
+      ++Position;
+      return Result;
+    }
+    return evaluatePrimary(Position, Limit, UseIndex, Ok);
+  }
+
+  bool evaluatePrimary(uint32_t &Position, uint32_t Limit, uint32_t UseIndex,
+                       bool &Ok) {
+    if (Position < Limit && at(Position, TokenKind::GlobalName)) {
+      uint32_t Name = Position;
+      uint32_t CallEnd = Name + 1;
+      if (CallEnd < Limit && at(CallEnd, TokenKind::LParen)) {
+        uint32_t Close =
+            findMatching(CallEnd, TokenKind::LParen, TokenKind::RParen);
+        if (Close >= Limit) {
+          Diagnostics.report(DiagnosticID::err_cfg_predicate,
+                             Tokens.getLocation(TokenIndex(CallEnd)),
+                             {currentCondition(), "expected ')'"});
+          Ok = false;
+          return false;
+        }
+        CallEnd = Close + 1;
+      }
       unsigned ErrorsBefore = Diagnostics.getErrorCount();
-      auto Value = evaluateValue(Begin, End, UseIndex);
+      auto Value = evaluateValue(Name, CallEnd, UseIndex);
       if (!Value) {
         std::string Message = llvm::toString(Value.takeError());
         // The runtime reports predicate and argument errors at their source
         // locations; do not follow them with an engine-level message.
-        if (Message.find("pllvm-config-reported") != std::string::npos ||
-            Diagnostics.getErrorCount() != ErrorsBefore)
-          return Negate;
-        Diagnostics.report(DiagnosticID::err_meta_diagnostic,
-                           Tokens.getLocation(TokenIndex(Begin)), {Message});
-        return Negate;
+        if (Message.find("pllvm-config-reported") == std::string::npos &&
+            Diagnostics.getErrorCount() == ErrorsBefore)
+          Diagnostics.report(DiagnosticID::err_meta_diagnostic,
+                             Tokens.getLocation(TokenIndex(Name)), {Message});
+        Ok = false;
+        return false;
       }
       if (Value->Kind != meta::ValueKind::Integer) {
         Diagnostics.report(DiagnosticID::err_meta_diagnostic,
-                           Tokens.getLocation(TokenIndex(Begin)),
+                           Tokens.getLocation(TokenIndex(Name)),
                            {"config condition must evaluate to an integer"});
-        return Negate;
+        Ok = false;
+        return false;
       }
-      bool Result = Value->Integer.getBoolValue();
-      return Negate ? !Result : Result;
+      Position = CallEnd;
+      return Value->Integer.getBoolValue();
     }
-    std::string Text = conditionText(Begin, End);
+
+    // Everything up to the next top-level `&&`, `||`, `)` or the end of the
+    // condition is one configuration atom such as `target_os == "linux"`.
+    uint32_t Start = Position;
+    unsigned Depth = 0;
+    while (Position < Limit) {
+      if (Depth == 0 && (at(Position, TokenKind::AmpAmp) ||
+                         at(Position, TokenKind::PipePipe) ||
+                         at(Position, TokenKind::RParen)))
+        break;
+      if (at(Position, TokenKind::LParen))
+        ++Depth;
+      else if (at(Position, TokenKind::RParen) && Depth != 0)
+        --Depth;
+      ++Position;
+    }
+    if (Position == Start) {
+      Diagnostics.report(DiagnosticID::err_cfg_predicate,
+                         Tokens.getLocation(TokenIndex(Position)),
+                         {currentCondition(), "expected a predicate value"});
+      Ok = false;
+      return false;
+    }
+    std::string Text = conditionText(Start, Position);
     llvm::Expected<bool> Evaluated = ConfigRef.evaluateChecked(Text);
     if (!Evaluated) {
       Diagnostics.report(
           DiagnosticID::err_cfg_predicate,
-          Tokens.getLocation(TokenIndex(Begin)),
+          Tokens.getLocation(TokenIndex(Start)),
           {diagnosticText(Text), llvm::toString(Evaluated.takeError())});
+      Ok = false;
       return false;
     }
-    return Negate ? !*Evaluated : *Evaluated;
+    return *Evaluated;
   }
 
   uint32_t endOfLine(uint32_t Start, uint32_t End) const {
@@ -670,6 +775,9 @@ private:
   bool PendingFunction = false;
   unsigned BraceDepth = 0;
   unsigned FunctionDepth = 0;
+  /// Token range of the `meta if` condition being evaluated, for diagnostics.
+  uint32_t ConditionBegin = 0;
+  uint32_t ConditionEnd = 0;
 };
 
 } // namespace

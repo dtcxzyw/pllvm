@@ -1,0 +1,70 @@
+; RUN: %pllvm --emit-llvm-text --cfg a %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; `meta if` uses the same !/&&/|| grammar as `#[cfg]`.
+; CHECK-DAG: define i32 @and_dropped()
+; CHECK-DAG: define i32 @or_kept()
+; CHECK-DAG: define i32 @not_group()
+; CHECK-DAG: define i32 @mixed_kept()
+; CHECK-NOT: @and_kept
+; CHECK-NOT: @or_dropped
+; CHECK-NOT: @group_kept
+; CHECK-NOT: @mixed_dropped
+
+meta define i1 @yes() {
+entry:
+  ret i1 true
+}
+
+meta define i1 @no() {
+entry:
+  ret i1 false
+}
+
+meta if @yes() && missing {
+  define i32 @and_kept() {
+  entry:
+    ret i32 1
+  }
+} else {
+  define i32 @and_dropped() {
+  entry:
+    ret i32 2
+  }
+}
+
+meta if @no() || a {
+  define i32 @or_kept() {
+  entry:
+    ret i32 3
+  }
+} else {
+  define i32 @or_dropped() {
+  entry:
+    ret i32 4
+  }
+}
+
+meta if !(cfg(a) || cfg(b)) {
+  define i32 @group_kept() {
+  entry:
+    ret i32 5
+  }
+} else {
+  define i32 @not_group() {
+  entry:
+    ret i32 6
+  }
+}
+
+meta if @yes() && (cfg(a) || cfg(b)) {
+  define i32 @mixed_kept() {
+  entry:
+    ret i32 7
+  }
+} else {
+  define i32 @mixed_dropped() {
+  entry:
+    ret i32 8
+  }
+}
