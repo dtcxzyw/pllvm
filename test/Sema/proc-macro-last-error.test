@@ -1,0 +1,52 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; Failed builder operations store a message that `@pllvm.last_error` returns.
+; `@pllvm.clear_error` empties it, `@pllvm.is_valid` reports handle validity,
+; and a fresh macro observes an empty message.
+
+; CHECK: builder operation failed: redefinition of 'foo'
+; CHECK: last=redefinition of 'foo'
+; CHECK: after=
+; CHECK: valid=0
+; CHECK: fresh=
+; CHECK: good=1
+
+define void @foo() {
+entry:
+  ret void
+}
+
+proc_macro define void @fail() {
+entry:
+  $m = call module @pllvm.current_module()
+  %t = call type @pllvm.function_type(type i32, [])
+  %f = call function @pllvm.function($m, "foo", %t)
+  $e = call str @pllvm.last_error()
+  $msg = call str @pllvm.str_concat("last=", $e)
+  call void @pllvm.error($msg)
+  call void @pllvm.clear_error()
+  $e2 = call str @pllvm.last_error()
+  $msg2 = call str @pllvm.str_concat("after=", $e2)
+  call void @pllvm.error($msg2)
+  %valid = call i1 @pllvm.is_valid(%f)
+  %vstext = call str @pllvm.int_to_str(%valid)
+  $msg3 = call str @pllvm.str_concat("valid=", %vstext)
+  call void @pllvm.error($msg3)
+  ret void
+}
+
+proc_macro define void @fresh() {
+entry:
+  $e = call str @pllvm.last_error()
+  $msg = call str @pllvm.str_concat("fresh=", $e)
+  call void @pllvm.error($msg)
+  %t = call type @pllvm.function_type(type i32, [])
+  %valid = call i1 @pllvm.is_valid(%t)
+  %vstext = call str @pllvm.int_to_str(%valid)
+  $msg2 = call str @pllvm.str_concat("good=", $vstext)
+  call void @pllvm.error($msg2)
+  ret void
+}
+
+@fail!()
+@fresh!()

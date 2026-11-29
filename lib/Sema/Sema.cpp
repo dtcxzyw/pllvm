@@ -1312,6 +1312,9 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::SmallVector<std::pair<SourceLocation, std::string>, 0>
       InstantiationStack;
   TokenIndex DiagnosticToken;
+  /// Message stored by the last failed procedural-macro builder operation and
+  /// read back through `@pllvm.last_error`.
+  std::string ProcLastError;
 
   Impl(SourceManager &SourceManager, ParsedFile &Parsed,
        DiagnosticEngine &Diagnostics, SemaOptions SemaConfig)
@@ -1430,6 +1433,10 @@ struct Sema::Impl : codegen::CImportHooks,
   ProcValue evalProcCallValues(llvm::StringRef Name,
                                llvm::ArrayRef<ProcValue> Args,
                                TokenIndex Location);
+  /// Records a failed builder operation for `@pllvm.last_error` and reports
+  /// the failure.
+  void reportBuilderError(TokenIndex Location,
+                          llvm::ArrayRef<std::string> Args);
   ProcValue emitProcInstruction(uint32_t InsertionPointId, semir::Opcode Kind,
                                 semir::TypeId Type,
                                 llvm::ArrayRef<semir::ValueId> Operands,
@@ -8046,6 +8053,13 @@ Sema::Impl::ProcValue Sema::Impl::evalProcArg(TokenCursor &Cursor) {
   return Value;
 }
 
+void Sema::Impl::reportBuilderError(TokenIndex Location,
+                                    llvm::ArrayRef<std::string> Args) {
+  if (!Args.empty())
+    ProcLastError = Args[0];
+  error(DiagnosticID::err_builder, Location, Args);
+}
+
 Sema::Impl::ProcValue
 Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
                                llvm::ArrayRef<ProcValue> Arguments,
@@ -8053,42 +8067,38 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   ProcValue Result;
   llvm::SmallVector<ProcValue, 8> Args(Arguments.begin(), Arguments.end());
   Location = normalizeExecutionLocation(Location);
-  for (const ProcValue &Argument : Args) {
-    bool Valid = true;
-    switch (Argument.ValueKind) {
+  auto IsValidValue = [&](const ProcValue &Value) {
+    switch (Value.ValueKind) {
     case ProcValue::Kind::Type:
-      Valid = Argument.ID < Module.Types.size();
-      break;
+      return Value.ID < Module.Types.size();
     case ProcValue::Kind::Function:
-      Valid = Argument.ID < Module.Functions.size();
-      break;
+      return Value.ID < Module.Functions.size();
     case ProcValue::Kind::Global:
-      Valid = Argument.ID < Module.Globals.size();
-      break;
+      return Value.ID < Module.Globals.size();
     case ProcValue::Kind::Block:
-      Valid = Argument.ID < Module.Blocks.size();
-      break;
+      return Value.ID < Module.Blocks.size();
     case ProcValue::Kind::Value:
-      Valid = Argument.ID < Module.Values.size();
-      break;
+      return Value.ID < Module.Values.size();
     case ProcValue::Kind::Attribute:
-      Valid = Argument.ID < Module.Attributes.size();
-      break;
+      return Value.ID < Module.Attributes.size();
     case ProcValue::Kind::Metadata:
-      Valid = Argument.ID < Module.Metadata.size();
-      break;
+      return Value.ID < Module.Metadata.size();
     case ProcValue::Kind::DebugMetadata:
-      Valid = Argument.ID < Module.DebugMetadata.size();
-      break;
+      return Value.ID < Module.DebugMetadata.size();
     case ProcValue::Kind::Alias:
-      Valid = Argument.ID < Module.Aliases.size();
-      break;
+      return Value.ID < Module.Aliases.size();
+    case ProcValue::Kind::Invalid:
+      return false;
     default:
-      break;
+      return true;
     }
-    if (!Valid) {
-      error(DiagnosticID::err_builder, Location,
-            {"invalid compile-time handle"});
+  };
+  for (const ProcValue &Argument : Args) {
+    // `is_valid` is the probe builders use to test a failed handle.
+    if (Callee == "@pllvm.is_valid")
+      break;
+    if (!IsValidValue(Argument)) {
+      reportBuilderError(Location, {"invalid compile-time handle"});
       return Result;
     }
   }
@@ -8107,8 +8117,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
         Suffix.starts_with("type_is_")) {
       std::optional<semir::TypeId> Type = TypeArgument(0);
       if (!Type) {
-        error(DiagnosticID::err_builder, Location,
-              {"meta reflection expects a type handle"});
+        reportBuilderError(Location, {"meta reflection expects a type handle"});
         return Result;
       }
       Result.ValueKind = ProcValue::Kind::Integer;
@@ -8143,8 +8152,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
         Suffix == "function_param_count") {
       std::optional<semir::TypeId> Type = TypeArgument(0);
       if (!Type) {
-        error(DiagnosticID::err_builder, Location,
-              {"meta reflection expects a type handle"});
+        reportBuilderError(Location, {"meta reflection expects a type handle"});
         return Result;
       }
       const semir::Type &Record = Module.Types.get(*Type);
@@ -8164,8 +8172,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       std::optional<semir::TypeId> Type = TypeArgument(0);
       if (!Type || Args.size() < 2 ||
           Args[1].ValueKind != ProcValue::Kind::String) {
-        error(DiagnosticID::err_builder, Location,
-              {"field reflection expects a type and a field name"});
+        reportBuilderError(
+            Location, {"field reflection expects a type and a field name"});
         return Result;
       }
       std::optional<unsigned> Index =
@@ -8182,8 +8190,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
         std::optional<uint64_t> Offset = semir::getStructFieldOffset(
             Module, *Type, *Index, ConfigData.getPointerWidth());
         if (!Offset) {
-          error(DiagnosticID::err_builder, Location,
-                {"cannot compute the offset of this struct field"});
+          reportBuilderError(
+              Location, {"cannot compute the offset of this struct field"});
           return Result;
         }
         Result.Integer = llvm::APInt(64, *Offset);
@@ -8196,8 +8204,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
           Type ? Module.Types.get(*Type) : semir::Type();
       if (!Type || Args.size() < 2 || Record.Kind != semir::TypeKind::Struct ||
           procInt(Args[1]) >= Record.Data1) {
-        error(DiagnosticID::err_builder, Location,
-              {"struct_field_type expects a struct and a valid index"});
+        reportBuilderError(
+            Location, {"struct_field_type expects a struct and a valid index"});
         return Result;
       }
       return toHandle(Module.Types.getTypeList(Record.Data0,
@@ -8208,15 +8216,15 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       const semir::Type &Record =
           Type ? Module.Types.get(*Type) : semir::Type();
       if (!Type || Record.Kind != semir::TypeKind::Function) {
-        error(DiagnosticID::err_builder, Location,
-              {"meta reflection expects a function type"});
+        reportBuilderError(Location,
+                           {"meta reflection expects a function type"});
         return Result;
       }
       if (Suffix == "function_return_type")
         return toHandle(semir::TypeId(Record.Data0));
       if (Args.size() < 2 || procInt(Args[1]) >= Record.Data2) {
-        error(DiagnosticID::err_builder, Location,
-              {"function_param_type expects a valid parameter index"});
+        reportBuilderError(
+            Location, {"function_param_type expects a valid parameter index"});
         return Result;
       }
       return toHandle(Module.Types.getTypeList(Record.Data1,
@@ -8225,8 +8233,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     if (Suffix == "type_kind") {
       std::optional<semir::TypeId> Type = TypeArgument(0);
       if (!Type) {
-        error(DiagnosticID::err_builder, Location,
-              {"meta reflection expects a type handle"});
+        reportBuilderError(Location, {"meta reflection expects a type handle"});
         return Result;
       }
       Result.ValueKind = ProcValue::Kind::Integer;
@@ -8236,13 +8243,13 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     }
     if (Suffix == "require_true" || Suffix == "require_false") {
       if (Args.empty() || Args[0].ValueKind != ProcValue::Kind::Integer) {
-        error(DiagnosticID::err_builder, Location,
-              {"meta require expects an integer condition"});
+        reportBuilderError(Location,
+                           {"meta require expects an integer condition"});
         return Result;
       }
       bool Expected = Suffix == "require_true";
       if ((procInt(Args[0]) != 0) != Expected)
-        error(DiagnosticID::err_builder, Location, {"meta requirement failed"});
+        reportBuilderError(Location, {"meta requirement failed"});
       return Result;
     }
     if (Suffix == "require_field_count" || Suffix == "require_array_length" ||
@@ -8250,8 +8257,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       std::optional<semir::TypeId> Type = TypeArgument(0);
       if (!Type || Args.size() < 2 ||
           Args[1].ValueKind != ProcValue::Kind::Integer) {
-        error(DiagnosticID::err_builder, Location,
-              {"meta reflection check expects a type and an integer"});
+        reportBuilderError(
+            Location, {"meta reflection check expects a type and an integer"});
         return Result;
       }
       const semir::Type &Record = Module.Types.get(*Type);
@@ -8263,27 +8270,27 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       else
         Actual = Record.Kind == semir::TypeKind::Function ? Record.Data2 : 0;
       if (Actual != procInt(Args[1]))
-        error(DiagnosticID::err_builder, Location,
-              {"meta reflection check failed: expected " +
-               std::to_string(procInt(Args[1])) + ", got " +
-               std::to_string(Actual)});
+        reportBuilderError(Location,
+                           {"meta reflection check failed: expected " +
+                            std::to_string(procInt(Args[1])) + ", got " +
+                            std::to_string(Actual)});
       return Result;
     }
     if (Suffix == "require_type_size" || Suffix == "require_type_align") {
       std::optional<semir::TypeId> Type = TypeArgument(0);
       if (!Type || Args.size() < 2 ||
           Args[1].ValueKind != ProcValue::Kind::Integer) {
-        error(DiagnosticID::err_builder, Location,
-              {"meta reflection check expects a type and an integer"});
+        reportBuilderError(
+            Location, {"meta reflection check expects a type and an integer"});
         return Result;
       }
       uint64_t Actual = Suffix == "require_type_size" ? getTypeSize(*Type)
                                                       : getTypeAlign(*Type);
       if (Actual != procInt(Args[1])) {
-        error(DiagnosticID::err_builder, Location,
-              {"meta reflection check failed: expected " +
-               std::to_string(procInt(Args[1])) + ", got " +
-               std::to_string(Actual)});
+        reportBuilderError(Location,
+                           {"meta reflection check failed: expected " +
+                            std::to_string(procInt(Args[1])) + ", got " +
+                            std::to_string(Actual)});
       }
       return Result;
     }
@@ -8312,6 +8319,23 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     error(DiagnosticID::err_meta_diagnostic, Location, {Message});
     return Result;
   }
+  if (Callee == "@pllvm.last_error") {
+    Result.ValueKind = ProcValue::Kind::String;
+    Result.Text = ProcLastError;
+    return Result;
+  }
+  if (Callee == "@pllvm.clear_error") {
+    ProcLastError.clear();
+    Result.ValueKind = ProcValue::Kind::Integer;
+    Result.Integer = llvm::APInt(64, 1);
+    return Result;
+  }
+  if (Callee == "@pllvm.is_valid") {
+    bool Valid = !Args.empty() && IsValidValue(Args[0]);
+    Result.ValueKind = ProcValue::Kind::Integer;
+    Result.Integer = llvm::APInt(64, Valid ? 1 : 0);
+    return Result;
+  }
   if (Callee == "@pllvm.verify_module") {
     llvm::LLVMContext Context;
     LoweringOptions LoweringOpts;
@@ -8324,7 +8348,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     Result.ValueKind = ProcValue::Kind::Integer;
     if (!Lowered) {
       std::string Message = llvm::toString(Lowered.takeError());
-      error(DiagnosticID::err_builder, Location, {"verify_module: " + Message});
+      reportBuilderError(Location, {"verify_module: " + Message});
       Result.Integer = llvm::APInt(64, 0);
     } else {
       Result.Integer = llvm::APInt(64, 1);
@@ -8333,8 +8357,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   }
   if (Callee == "@pllvm.current_block") {
     if (!ActiveProcBlock.isValid()) {
-      error(DiagnosticID::err_builder, Location,
-            {"current_block is only available inside a function body"});
+      reportBuilderError(
+          Location, {"current_block is only available inside a function body"});
       return Result;
     }
     Result.ValueKind = ProcValue::Kind::Block;
@@ -8343,8 +8367,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   }
   if (Callee == "@pllvm.current_function") {
     if (!ActiveProcBlock.isValid()) {
-      error(DiagnosticID::err_builder, Location,
-            {"current_function is only available inside a function body"});
+      reportBuilderError(
+          Location,
+          {"current_function is only available inside a function body"});
       return Result;
     }
     Result.ValueKind = ProcValue::Kind::Function;
@@ -8353,8 +8378,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   }
   if (Callee == "@pllvm.function_type") {
     if (!Require(2)) {
-      error(DiagnosticID::err_builder, Location,
-            {"function_type expects a result type and parameter list"});
+      reportBuilderError(
+          Location, {"function_type expects a result type and parameter list"});
       return Result;
     }
     semir::TypeId ReturnType(Args[0].ID);
@@ -8367,14 +8392,14 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   }
   if (Callee == "@pllvm.function") {
     if (!Require(3)) {
-      error(DiagnosticID::err_builder, Location,
-            {"function expects a module, symbol, and function type"});
+      reportBuilderError(
+          Location, {"function expects a module, symbol, and function type"});
       return Result;
     }
     semir::TypeId FunctionType(Args[2].ID);
     std::string Name = Args[1].Text;
     if (FunctionNames.count(Name)) {
-      error(DiagnosticID::err_duplicate_definition, Location, {Name});
+      reportBuilderError(Location, {"redefinition of '" + Name + "'"});
       return Result;
     }
     semir::Function Function;
@@ -8582,8 +8607,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     if (Args.size() < Base + 3 ||
         Args[Base].ValueKind != ProcValue::Kind::Symbol ||
         Args[Base + 1].ValueKind != ProcValue::Kind::Type) {
-      error(DiagnosticID::err_builder, Location,
-            {"alias expects a name, type, and target"});
+      reportBuilderError(Location, {"alias expects a name, type, and target"});
       return Result;
     }
     std::string Name = Args[Base].Text;
@@ -8653,16 +8677,16 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       return Result;
     semir::MetadataId Metadata(Args[2].ID);
     if (!isMetadataNodeKind(Module.Metadata.get(Metadata).Kind)) {
-      error(DiagnosticID::err_builder, Location,
-            {"metadata attachment expects a metadata node"});
+      reportBuilderError(Location,
+                         {"metadata attachment expects a metadata node"});
       return Result;
     }
     std::string Kind = Args[1].Text;
     if (!Kind.empty() && Kind.front() == '!')
       Kind.erase(0, 1);
     if (Kind.empty()) {
-      error(DiagnosticID::err_builder, Location,
-            {"metadata attachment kind must not be empty"});
+      reportBuilderError(Location,
+                         {"metadata attachment kind must not be empty"});
       return Result;
     }
     if (Args[0].ValueKind == ProcValue::Kind::Function) {
@@ -8678,8 +8702,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     } else if (Args[0].ValueKind == ProcValue::Kind::Value) {
       const semir::Value &Value = Module.Values.get(semir::ValueId(Args[0].ID));
       if (Value.Kind != semir::ValueKind::Instruction) {
-        error(DiagnosticID::err_builder, Location,
-              {"metadata attachment expects an instruction"});
+        reportBuilderError(Location,
+                           {"metadata attachment expects an instruction"});
         return Result;
       }
       Module.Insts.addMetadataAttachment(semir::InstId(Value.Data),
@@ -8735,7 +8759,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       return Result;
     std::string Name = Args[1].Text;
     if (GlobalNames.count(Name)) {
-      error(DiagnosticID::err_duplicate_definition, Location, {Name});
+      reportBuilderError(Location, {"redefinition of '" + Name + "'"});
       return Result;
     }
     semir::Global Global;
@@ -8777,7 +8801,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       Callee == "@pllvm.set_function_unnamed_addr") {
     if (!PropertyHandle(0, ProcValue::Kind::Function) ||
         !PropertyHandle(1, ProcValue::Kind::Integer)) {
-      error(DiagnosticID::err_builder, Location, {});
+      reportBuilderError(Location, {});
       return Result;
     }
     semir::Function &Function = Module.Functions[Args[0].ID];
@@ -8785,7 +8809,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     auto InvalidEnum = [&](uint32_t Limit) {
       if (Value <= Limit)
         return false;
-      error(DiagnosticID::err_builder, Location, {"enum value out of range"});
+      reportBuilderError(Location, {"enum value out of range"});
       return true;
     };
     if (Callee == "@pllvm.set_function_linkage" && InvalidEnum(10))
@@ -8816,7 +8840,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       Callee == "@pllvm.set_global_unnamed_addr" ||
       Callee == "@pllvm.set_global_alignment") {
     if (!PropertyHandle(0, ProcValue::Kind::Global)) {
-      error(DiagnosticID::err_builder, Location, {});
+      reportBuilderError(Location, {});
       return Result;
     }
     semir::Global &Global = Module.Globals[Args[0].ID];
@@ -8825,7 +8849,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     auto InvalidEnum = [&](uint32_t Limit) {
       if (Value <= Limit)
         return false;
-      error(DiagnosticID::err_builder, Location, {"enum value out of range"});
+      reportBuilderError(Location, {"enum value out of range"});
       return true;
     };
     if (Callee == "@pllvm.set_global_linkage" && InvalidEnum(10))
@@ -8941,8 +8965,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   if (Callee.starts_with("@pllvm.set_alias_")) {
     if (!Require(1) || Args[0].ValueKind != ProcValue::Kind::Alias ||
         Args[0].ID >= Module.Aliases.size()) {
-      error(DiagnosticID::err_builder, Location,
-            {"alias property expects an alias handle"});
+      reportBuilderError(Location, {"alias property expects an alias handle"});
       return Result;
     }
     semir::Alias &Alias = Module.Aliases[Args[0].ID];
@@ -9037,8 +9060,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       else if (Name == "initializes")
         Attribute.Kind = semir::AttributeKind::Initializes;
     } else {
-      error(DiagnosticID::err_builder, Location,
-            {"unknown attribute constructor"});
+      reportBuilderError(Location, {"unknown attribute constructor"});
       return Result;
     }
     Result = AddAttribute(std::move(Attribute));
@@ -9118,9 +9140,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
         (Args[0].ValueKind != ProcValue::Kind::Function &&
          Args[0].ValueKind != ProcValue::Kind::Global) ||
         Args[1].ValueKind != ProcValue::Kind::Attribute) {
-      error(DiagnosticID::err_builder, Location,
-            {"attribute attachment expects a function or global and an "
-             "attribute"});
+      reportBuilderError(
+          Location, {"attribute attachment expects a function or global and an "
+                     "attribute"});
       return Result;
     }
     semir::AttributeId Attribute(static_cast<uint32_t>(Args[1].ID));
@@ -9245,8 +9267,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       llvm::APInt Bits(Width ? Width : 64, procInt(Args[1]));
       const semir::Type &TypeRecord = Module.Types.get(Type);
       if (TypeRecord.Kind != semir::TypeKind::Float) {
-        error(DiagnosticID::err_builder, Location,
-              {"constant_float_bits requires a floating-point type"});
+        reportBuilderError(
+            Location, {"constant_float_bits requires a floating-point type"});
         return Result;
       }
       llvm::APFloat Value(
@@ -9287,8 +9309,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   }
   if (Callee == "@pllvm.block") {
     if (!Require(2)) {
-      error(DiagnosticID::err_builder, Location,
-            {"block expects a function and a name"});
+      reportBuilderError(Location, {"block expects a function and a name"});
       return Result;
     }
     semir::FunctionId FunctionId(Args[0].ID);
@@ -9303,8 +9324,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   }
   if (Callee == "@pllvm.param") {
     if (!Require(2)) {
-      error(DiagnosticID::err_builder, Location,
-            {"param expects a block and a type"});
+      reportBuilderError(Location, {"param expects a block and a type"});
       return Result;
     }
     semir::BlockId Block(Args[0].ID);
@@ -9351,8 +9371,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   };
   if (Callee == "@pllvm.current_insertion_point") {
     if (CurrentInsertionPoint == ~0u) {
-      error(DiagnosticID::err_builder, Location,
-            {"current_insertion_point is not set"});
+      reportBuilderError(Location, {"current_insertion_point is not set"});
       return Result;
     }
     Result.ValueKind = ProcValue::Kind::InsertionPoint;
@@ -9361,8 +9380,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   }
   if (Callee == "@pllvm.insertion_point_at_end") {
     if (!Require(1) || Args[0].ValueKind != ProcValue::Kind::Block) {
-      error(DiagnosticID::err_builder, Location,
-            {"insertion_point_at_end expects a block"});
+      reportBuilderError(Location, {"insertion_point_at_end expects a block"});
       return Result;
     }
     semir::BlockId Block = BlockArg(0);
@@ -9373,15 +9391,15 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   }
   if (Callee == "@pllvm.insertion_point_before") {
     if (!Require(1) || Args[0].ValueKind != ProcValue::Kind::Value) {
-      error(DiagnosticID::err_builder, Location,
-            {"insertion_point_before expects an instruction result"});
+      reportBuilderError(
+          Location, {"insertion_point_before expects an instruction result"});
       return Result;
     }
     semir::ValueId Value = ValueArg(0);
     const semir::Value &Record = Module.Values.get(Value);
     if (Record.Kind != semir::ValueKind::Instruction) {
-      error(DiagnosticID::err_builder, Location,
-            {"insertion_point_before expects an instruction result"});
+      reportBuilderError(
+          Location, {"insertion_point_before expects an instruction result"});
       return Result;
     }
     semir::InstId Inst(Record.Data);
@@ -9396,14 +9414,15 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
         return Result;
       }
     }
-    error(DiagnosticID::err_builder, Location,
-          {"insertion_point_before requires an instruction in a block"});
+    reportBuilderError(
+        Location,
+        {"insertion_point_before requires an instruction in a block"});
     return Result;
   }
   if (Callee == "@pllvm.set_insertion_point") {
     if (!Require(1) || Args[0].ValueKind != ProcValue::Kind::InsertionPoint) {
-      error(DiagnosticID::err_builder, Location,
-            {"set_insertion_point expects an insertion point"});
+      reportBuilderError(Location,
+                         {"set_insertion_point expects an insertion point"});
       return Result;
     }
     CurrentInsertionPoint = static_cast<uint32_t>(Args[0].ID);
@@ -9411,8 +9430,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   }
   if (Callee == "@pllvm.split_block") {
     if (CurrentInsertionPoint == ~0u) {
-      error(DiagnosticID::err_builder, Location,
-            {"split_block requires a current insertion point"});
+      reportBuilderError(Location,
+                         {"split_block requires a current insertion point"});
       return Result;
     }
     InsertionPoint &Point =
@@ -9438,15 +9457,14 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     if (!Require(2) || Args[0].ValueKind != ProcValue::Kind::Value ||
         (Args[1].ValueKind != ProcValue::Kind::String &&
          Args[1].ValueKind != ProcValue::Kind::Symbol)) {
-      error(DiagnosticID::err_builder, Location,
-            {"set_name expects an instruction result and a name"});
+      reportBuilderError(Location,
+                         {"set_name expects an instruction result and a name"});
       return Result;
     }
     semir::ValueId Value = ValueArg(0);
     const semir::Value &Record = Module.Values.get(Value);
     if (Record.Kind != semir::ValueKind::Instruction) {
-      error(DiagnosticID::err_builder, Location,
-            {"set_name expects an instruction result"});
+      reportBuilderError(Location, {"set_name expects an instruction result"});
       return Result;
     }
     std::string Name = Args[1].Text;
@@ -9610,8 +9628,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
                                   .Default(false);
   if (InstructionIntrinsic) {
     if (CurrentInsertionPoint == ~0u) {
-      error(DiagnosticID::err_builder, Location,
-            {"no insertion point; call set_insertion_point first"});
+      reportBuilderError(
+          Location, {"no insertion point; call set_insertion_point first"});
       return Result;
     }
     ProcValue Position;
@@ -9644,10 +9662,10 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
         continue;
       bool Unary = Operation.Op == semir::Opcode::FNeg;
       if (!Require(Unary ? 2 : 3) || !IsInsertPointArg(0)) {
-        error(DiagnosticID::err_builder, Location,
-              {("'" + Operation.Name +
-                "' expects an insertion point and operands")
-                   .str()});
+        reportBuilderError(Location,
+                           {("'" + Operation.Name +
+                             "' expects an insertion point and operands")
+                                .str()});
         return Result;
       }
       uint32_t Point = InsertPointArg(0);
@@ -9667,8 +9685,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
 
   if (Callee == "@pllvm.icmp" || Callee == "@pllvm.fcmp") {
     if (!Require(3) || !IsInsertPointArg(0)) {
-      error(DiagnosticID::err_builder, Location,
-            {"comparison expects an insertion point, predicate, and operands"});
+      reportBuilderError(
+          Location,
+          {"comparison expects an insertion point, predicate, and operands"});
       return Result;
     }
     bool FloatPredicate = Callee == "@pllvm.fcmp";
@@ -9677,8 +9696,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       uint64_t Raw = procInt(Args[1]);
       if ((FloatPredicate && (Raw < 10 || Raw > 25)) ||
           (!FloatPredicate && Raw > 9)) {
-        error(DiagnosticID::err_builder, Location,
-              {"invalid comparison predicate encoding"});
+        reportBuilderError(Location, {"invalid comparison predicate encoding"});
         return Result;
       }
       ResolvedPredicate = static_cast<unsigned>(Raw);
@@ -9719,8 +9737,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
 
   if (Callee == "@pllvm.select") {
     if (!Require(4) || !IsInsertPointArg(0)) {
-      error(DiagnosticID::err_builder, Location,
-            {"select expects an insertion point, condition, and two values"});
+      reportBuilderError(
+          Location,
+          {"select expects an insertion point, condition, and two values"});
       return Result;
     }
     semir::ValueId Condition = ValueArg(1);
@@ -9739,8 +9758,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   if (Callee == "@pllvm.phi") {
     if (!Require(3) || !IsInsertPointArg(0) ||
         Args[1].ValueKind != ProcValue::Kind::Type) {
-      error(DiagnosticID::err_builder, Location,
-            {"phi expects an insertion point, type, and incoming pairs"});
+      reportBuilderError(
+          Location,
+          {"phi expects an insertion point, type, and incoming pairs"});
       return Result;
     }
     llvm::SmallVector<semir::ValueId, 4> Operands;
@@ -9754,8 +9774,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
 
   if (Callee == "@pllvm.ret") {
     if (!Require(1) || !IsInsertPointArg(0)) {
-      error(DiagnosticID::err_builder, Location,
-            {"ret expects an insertion point"});
+      reportBuilderError(Location, {"ret expects an insertion point"});
       return Result;
     }
     llvm::SmallVector<semir::ValueId, 1> Operands;
@@ -9780,8 +9799,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   if (Callee == "@pllvm.br") {
     if (!Require(2) || !IsInsertPointArg(0) ||
         Args[1].ValueKind != ProcValue::Kind::Block) {
-      error(DiagnosticID::err_builder, Location,
-            {"br expects an insertion point and a target block"});
+      reportBuilderError(Location,
+                         {"br expects an insertion point and a target block"});
       return Result;
     }
     return emitProcInstruction(InsertPointArg(0), semir::Opcode::Br,
@@ -9792,16 +9811,16 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     if (!Require(4) || !IsInsertPointArg(0) ||
         Args[2].ValueKind != ProcValue::Kind::Block ||
         Args[3].ValueKind != ProcValue::Kind::Block) {
-      error(DiagnosticID::err_builder, Location,
-            {"cond_br expects an insertion point, condition, and two target "
-             "blocks"});
+      reportBuilderError(
+          Location,
+          {"cond_br expects an insertion point, condition, and two target "
+           "blocks"});
       return Result;
     }
     semir::TypeId ConditionType = Module.Types.addInteger(1);
     semir::ValueId Condition = CoerceValue(1, ConditionType);
     if (!Condition.isValid()) {
-      error(DiagnosticID::err_builder, Location,
-            {"cond_br condition is not a value"});
+      reportBuilderError(Location, {"cond_br condition is not a value"});
       return Result;
     }
     return emitProcInstruction(
@@ -9813,9 +9832,10 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     if (!Require(3) || !IsInsertPointArg(0) ||
         Args[1].ValueKind != ProcValue::Kind::Value ||
         Args[2].ValueKind != ProcValue::Kind::Block) {
-      error(DiagnosticID::err_builder, Location,
-            {"switch expects an insertion point, condition, default block, and "
-             "cases"});
+      reportBuilderError(
+          Location,
+          {"switch expects an insertion point, condition, default block, and "
+           "cases"});
       return Result;
     }
     semir::ValueId Condition =
@@ -9838,8 +9858,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   if (Callee == "@pllvm.indirectbr") {
     if (!Require(2) || !IsInsertPointArg(0) ||
         Args[1].ValueKind != ProcValue::Kind::Value) {
-      error(DiagnosticID::err_builder, Location,
-            {"indirectbr expects an insertion point, address, and targets"});
+      reportBuilderError(
+          Location,
+          {"indirectbr expects an insertion point, address, and targets"});
       return Result;
     }
     llvm::SmallVector<semir::ValueId, 4> Operands{ValueArg(1)};
@@ -9859,8 +9880,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   if (Callee == "@pllvm.alloca") {
     if (!Require(2) || !IsInsertPointArg(0) ||
         Args[1].ValueKind != ProcValue::Kind::Type) {
-      error(DiagnosticID::err_builder, Location,
-            {"alloca expects an insertion point and an allocated type"});
+      reportBuilderError(
+          Location,
+          {"alloca expects an insertion point and an allocated type"});
       return Result;
     }
     semir::TypeId Allocated = TypeArg(1);
@@ -9883,8 +9905,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   if (Callee == "@pllvm.load") {
     if (!Require(3) || !IsInsertPointArg(0) ||
         Args[1].ValueKind != ProcValue::Kind::Type) {
-      error(DiagnosticID::err_builder, Location,
-            {"load expects an insertion point, loaded type, and pointer"});
+      reportBuilderError(
+          Location,
+          {"load expects an insertion point, loaded type, and pointer"});
       return Result;
     }
     uint16_t Flags = Args.size() > 3 ? TrailingFlags(3) : 0;
@@ -9905,8 +9928,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   if (Callee == "@pllvm.store") {
     if (!Require(3) || !IsInsertPointArg(0) ||
         Args[1].ValueKind != ProcValue::Kind::Value) {
-      error(DiagnosticID::err_builder, Location,
-            {"store expects an insertion point, value, and pointer"});
+      reportBuilderError(
+          Location, {"store expects an insertion point, value, and pointer"});
       return Result;
     }
     uint16_t Flags = Args.size() > 3 ? TrailingFlags(3) : 0;
@@ -9928,9 +9951,10 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     if (!Require(3) || !IsInsertPointArg(0) ||
         Args[1].ValueKind != ProcValue::Kind::Type ||
         Args[2].ValueKind != ProcValue::Kind::Value) {
-      error(DiagnosticID::err_builder, Location,
-            {"gep expects an insertion point, source type, pointer, and "
-             "indices"});
+      reportBuilderError(
+          Location,
+          {"gep expects an insertion point, source type, pointer, and "
+           "indices"});
       return Result;
     }
     llvm::SmallVector<semir::ValueId, 4> Operands{ValueArg(2)};
@@ -9975,10 +9999,10 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       if (!Require(3) || !IsInsertPointArg(0) ||
           Args[1].ValueKind != ProcValue::Kind::Value ||
           Args[2].ValueKind != ProcValue::Kind::Type) {
-        error(DiagnosticID::err_builder, Location,
-              {("'" + Cast.Name +
-                "' expects an insertion point, value, and target type")
-                   .str()});
+        reportBuilderError(
+            Location, {("'" + Cast.Name +
+                        "' expects an insertion point, value, and target type")
+                           .str()});
         return Result;
       }
       return emitProcInstruction(InsertPointArg(0), Cast.Op, TypeArg(2),
@@ -9991,8 +10015,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     if (!Require(3) || !IsInsertPointArg(0) ||
         Args[1].ValueKind != ProcValue::Kind::Value ||
         Args[2].ValueKind != ProcValue::Kind::Type) {
-      error(DiagnosticID::err_builder, Location,
-            {"call expects an insertion point, callee, and return type"});
+      reportBuilderError(
+          Location,
+          {"call expects an insertion point, callee, and return type"});
       return Result;
     }
     semir::ValueId CalleeValue = ValueArg(1);
@@ -10560,8 +10585,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       for (uint64_t Id : Args[1].Elements) {
         semir::MetadataId Operand(static_cast<uint32_t>(Id));
         if (!isMetadataNodeKind(Module.Metadata.get(Operand).Kind)) {
-          error(DiagnosticID::err_builder, Location,
-                {"named metadata operand must be a metadata node"});
+          reportBuilderError(
+              Location, {"named metadata operand must be a metadata node"});
           return Result;
         }
         Node.Operands.push_back(Operand);
@@ -10573,14 +10598,14 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   if (Callee == "@pllvm.instruction") {
     if (!Require(4) || !IsInsertPointArg(0) ||
         Args[3].ValueKind != ProcValue::Kind::Type) {
-      error(DiagnosticID::err_builder, Location,
-            {"instruction expects an opcode, operands, and result type"});
+      reportBuilderError(
+          Location,
+          {"instruction expects an opcode, operands, and result type"});
       return Result;
     }
     semir::Opcode Opcode = parseOpcode(Args[1].Text);
     if (Opcode == semir::Opcode::Unreachable && Args[1].Text != "unreachable") {
-      error(DiagnosticID::err_builder, Location,
-            {"unknown opcode '" + Args[1].Text + "'"});
+      reportBuilderError(Location, {"unknown opcode '" + Args[1].Text + "'"});
       return Result;
     }
     llvm::SmallVector<semir::ValueId, 4> Operands;
@@ -10620,8 +10645,8 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     return Emitted;
   }
 
-  error(DiagnosticID::err_builder, Location,
-        {"unknown builder intrinsic '" + Callee.str() + "'"});
+  reportBuilderError(Location,
+                     {"unknown builder intrinsic '" + Callee.str() + "'"});
   return Result;
 }
 
