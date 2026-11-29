@@ -1,0 +1,16 @@
+; RUN: not %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s --check-prefix=TOKEN
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %S/../Inputs/c_scope_token_cycle.pll -o %t.cycle.ll 2>/dev/null
+; RUN: %FileCheck %s --check-prefix=CYCLE --input-file=%t.cycle.ll
+; A stray scope token in a transitively included header must be reported
+; instead of reaching the C parser, and an include cycle without one must still
+; import.
+; TOKEN: '::' is not valid in C outside a C23 attribute specification
+; CYCLE-DAG: @CycleAValue = external global i32
+; CYCLE-DAG: @CycleBValue = external global i32
+
+importC "c_scope_token_transitive_outer.h" as c
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

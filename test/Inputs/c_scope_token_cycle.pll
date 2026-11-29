@@ -1,0 +1,9 @@
+importC "c_scope_token_cycle_a.h" as c
+
+define i32 @main() {
+entry:
+  %a = load i32, ptr @c.CycleAValue
+  %b = load i32, ptr @c.CycleBValue
+  %r = add i32 %a, %b
+  ret i32 %r
+}
