@@ -2,8 +2,9 @@
 ; RUN: %pllvm --emit-obj %s -o %t.o
 ; RUN: %llvm-readobj --sections %t.o | %FileCheck %s
 
-; A bare uwtable is the sync form. It must survive attribute groups and reach
-; code generation so unwinders, including backtrace(), can walk the stack.
+; A bare uwtable must survive attribute groups and reach code generation so
+; unwinders, including backtrace(), can walk the stack. LLVM 24 treats the bare
+; spelling as uwtable(async); both forms emit unwind tables.
 ; CHECK: Name: .eh_frame
 
 define void @direct() uwtable {
