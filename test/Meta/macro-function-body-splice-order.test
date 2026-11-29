@@ -1,0 +1,30 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; A code splice inside a quoted function body must end the synthetic
+; instruction it stands for. Instructions written after the splice in the
+; template belong to a new instruction, not to the placeholder call.
+
+; CHECK: define i32 @f(i32
+; CHECK: store i32 1, ptr @g
+; CHECK: store i32 9, ptr @g
+; CHECK: store i32 2, ptr @g
+; CHECK: ret i32 0
+
+@g = global i32 0
+
+macro @gen($name: symbol, $body: code) -> code {
+  quote {
+    define i32 $name(i32 %x) {
+    entry:
+      store i32 1, ptr @g
+      $body
+      store i32 2, ptr @g
+      ret i32 0
+    }
+  }
+}
+
+@gen!(symbol @f, {
+  store i32 9, ptr @g
+})

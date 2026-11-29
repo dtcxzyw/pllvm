@@ -459,6 +459,13 @@ void Expander::buildQuoteTemplates(
     unsigned FunctionDepth = 0;
     bool ExpectingFunctionBody = false;
     bool InsideFunctionBody = false;
+    // Template lines only drive instruction splitting, so they are a
+    // monotonic numbering of the source lines plus a forced break around
+    // every code splice. Using a large offset for a splice placeholder would
+    // make the tokens that follow it appear to be on an earlier line, and the
+    // parser would keep them inside the placeholder's instruction.
+    uint32_t TemplateLine = 0;
+    uint32_t PreviousSourceLine = ~0u;
 
     auto AppendToken = [](SyntaxFragment &Fragment, TokenKind Kind,
                           llvm::StringRef Spelling, uint32_t Line) {
@@ -481,6 +488,10 @@ void Expander::buildQuoteTemplates(
       TokenKind Kind = Buffer.getToken(Token).Kind;
       llvm::StringRef Spelling = Buffer.getSpelling(Token);
       uint32_t Line = Buffer.getLine(Token);
+      if (Line != PreviousSourceLine) {
+        ++TemplateLine;
+        PreviousSourceLine = Line;
+      }
       // Reject nesting while collecting the definition so an unusable macro is
       // diagnosed at its own quote instead of only when it is invoked.
       if (Kind == TokenKind::Identifier && Spelling == "quote" &&
@@ -510,8 +521,8 @@ void Expander::buildQuoteTemplates(
       uint32_t SlotIndex =
           static_cast<uint32_t>(NewQuoteTemplate->ModuleSlots.size());
       if (Kind != TokenKind::MetaName) {
-        AppendToken(ModuleTemplate, Kind, Spelling, Line);
-        AppendToken(BodyTemplate, Kind, Spelling, Line);
+        AppendToken(ModuleTemplate, Kind, Spelling, TemplateLine);
+        AppendToken(BodyTemplate, Kind, Spelling, TemplateLine);
         QuoteTemplate::Slot Slot;
         Slot.IsSplice = false;
         Slot.TemplateBegin =
@@ -570,30 +581,31 @@ void Expander::buildQuoteTemplates(
       };
       switch (SpliceKind) {
       case TemplateSpliceKind::Type:
-        AppendBoth(TokenKind::Identifier, "i32", Line);
+        AppendBoth(TokenKind::Identifier, "i32", TemplateLine);
         break;
       case TemplateSpliceKind::Symbol: {
         bool BlockLabel =
             J + 1 < Close &&
             Buffer.getToken(TokenIndex(J + 1)).Kind == TokenKind::Colon;
         AppendBoth(BlockLabel ? TokenKind::LocalName : TokenKind::GlobalName,
-                   (BlockLabel ? "%" : "@") + Placeholder, Line);
+                   (BlockLabel ? "%" : "@") + Placeholder, TemplateLine);
         break;
       }
       case TemplateSpliceKind::Value:
-        AppendBoth(TokenKind::LocalName, "%" + Placeholder, Line);
+        AppendBoth(TokenKind::LocalName, "%" + Placeholder, TemplateLine);
         break;
       case TemplateSpliceKind::Integer:
-        AppendBoth(TokenKind::Integer, "0", Line);
+        AppendBoth(TokenKind::Integer, "0", TemplateLine);
         break;
       case TemplateSpliceKind::Float:
-        AppendBoth(TokenKind::Float, "0.0", Line);
+        AppendBoth(TokenKind::Float, "0.0", TemplateLine);
         break;
       case TemplateSpliceKind::String:
-        AppendBoth(TokenKind::String, "\"\"", Line);
+        AppendBoth(TokenKind::String, "\"\"", TemplateLine);
         break;
       case TemplateSpliceKind::Code: {
-        uint32_t PlaceholderLine = Line + SlotIndex + 1000;
+        ++TemplateLine;
+        uint32_t PlaceholderLine = TemplateLine;
         if (ModuleBodyContext) {
           AppendPlaceholder(ModuleTemplate, NewQuoteTemplate->ModuleTokenSlot,
                             SlotIndex, TokenKind::Identifier, "call",
@@ -637,6 +649,7 @@ void Expander::buildQuoteTemplates(
                           SlotIndex, TokenKind::LParen, "(", PlaceholderLine);
         AppendPlaceholder(BodyTemplate, NewQuoteTemplate->BodyTokenSlot,
                           SlotIndex, TokenKind::RParen, ")", PlaceholderLine);
+        ++TemplateLine;
         break;
       }
       }
