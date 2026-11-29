@@ -1,0 +1,51 @@
+; RUN: %pllvm --target riscv64-unknown-linux-gnu --emit-llvm-text %s -o %t.rv64.ll
+; RUN: %FileCheck %s --check-prefix=RV64 --input-file=%t.rv64.ll
+; RUN: %pllvm --target riscv32-unknown-linux-gnu --emit-llvm-text %s -o %t.rv32.ll
+; RUN: %FileCheck %s --check-prefix=RV32 --input-file=%t.rv32.ll
+; RUN: %pllvm --target powerpc64le-unknown-linux-gnu --emit-llvm-text %s -o %t.ppc64.ll
+; RUN: %FileCheck %s --check-prefix=PPC64 --input-file=%t.ppc64.ll
+; RUN: %pllvm --target mips64-unknown-linux-gnuabi64 --emit-llvm-text %s -o %t.mips64.ll
+; RUN: %FileCheck %s --check-prefix=MIPS64 --input-file=%t.mips64.ll
+; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-llvm-text %s -o %t.aarch64.ll
+; RUN: %FileCheck %s --check-prefix=AARCH64 --input-file=%t.aarch64.ll
+; RUN: %pllvm --target x86_64-unknown-linux-gnu --emit-llvm-text %s -o %t.x64.ll
+; RUN: %FileCheck %s --check-prefix=X64 --input-file=%t.x64.ll
+
+; The ABI extends an integer narrower than a register, including i32 on
+; 64-bit targets such as riscv64, ppc64, and mips64. i64 is only extended on
+; targets whose registers are wider still, as mips64 does for parameters.
+; RV64: define signext i32 @both(i32 signext %x)
+; RV64: define i64 @both64(i64 %x)
+; RV64: define signext i32 @caller(i32 signext %x)
+; RV64: call signext i32 @both(i32 signext %x)
+; RV32: define i32 @both(i32 %x)
+; RV32: define i64 @both64(i64 %x)
+; RV32: call i32 @both(i32 %x)
+; PPC64: define signext i32 @both(i32 signext %x)
+; PPC64: define i64 @both64(i64 %x)
+; PPC64: call signext i32 @both(i32 signext %x)
+; MIPS64: define signext i32 @both(i32 signext %x)
+; MIPS64: define i64 @both64(i64 signext %x)
+; MIPS64: call signext i32 @both(i32 signext %x)
+; AARCH64: define i32 @both(i32 %x)
+; AARCH64: define i64 @both64(i64 %x)
+; AARCH64: call i32 @both(i32 %x)
+; X64: define i32 @both(i32 %x)
+; X64: define i64 @both64(i64 %x)
+; X64: call i32 @both(i32 %x)
+
+define i32 @both(i32 %x) {
+entry:
+  ret i32 %x
+}
+
+define i64 @both64(i64 %x) {
+entry:
+  ret i64 %x
+}
+
+define i32 @caller(i32 %x) {
+entry:
+  %r = call i32 @both(i32 %x)
+  ret i32 %r
+}

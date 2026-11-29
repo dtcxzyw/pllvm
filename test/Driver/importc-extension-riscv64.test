@@ -1,0 +1,14 @@
+; RUN: %pllvm --target riscv64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; Imported C declarations and the calls that use them agree with clang's
+; extension attributes for 32-bit integers on riscv64.
+; CHECK: declare signext i32 @cache_add(i32 signext, i32 signext)
+; CHECK: call signext i32 @cache_add(i32 signext 1, i32 signext 2)
+
+importC "c_cache.h" as c
+
+define i32 @use() {
+entry:
+  %r = call i32 @c.cache_add(i32 1, i32 2)
+  ret i32 %r
+}

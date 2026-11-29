@@ -2704,8 +2704,23 @@ void CImporter::Impl::addABIAttributes(semir::Function &Function,
 std::pair<bool, bool> CImporter::Impl::targetExtension(semir::TypeId Type,
                                                        bool IsReturn) {
   const semir::Type &Record = Module.Types.get(Type);
-  if (Record.Kind != semir::TypeKind::Integer || Record.Data0 >= 32)
+  if (Record.Kind != semir::TypeKind::Integer)
     return {false, false};
+  // Classify every integer width the C ABI can extend. Targets whose registers
+  // are wider than the value extend 32-bit arguments and returns too (riscv64,
+  // mips64, s390x, and ppc64 do), so a fixed 32-bit cutoff misses them. Widths
+  // wider than 64 bits are never extended by any supported ABI, and widths C
+  // cannot spell have no classification.
+  switch (Record.Data0) {
+  case 1:
+  case 8:
+  case 16:
+  case 32:
+  case 64:
+    break;
+  default:
+    return {false, false};
+  }
   uint64_t Key = (static_cast<uint64_t>(Type.getRawEncoding()) << 1) |
                  static_cast<uint64_t>(IsReturn);
   auto Cached = ExtensionCache.find(Key);
