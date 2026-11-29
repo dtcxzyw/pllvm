@@ -2068,8 +2068,9 @@ def _kind_enabled(args, document, kind: str) -> bool:
         ):
             return True
         if getattr(args, "bin", None) or getattr(args, "bins", False):
-            return False
-        return getattr(args, "command", "") in ("build", "check")
+            # Binaries link the package library, so build it with them.
+            return True
+        return getattr(args, "command", "") in ("build", "check", "run")
     if kind == "bin":
         if getattr(args, "bin", None) or getattr(args, "bins", False):
             return True
@@ -3074,11 +3075,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         name = target.name
         source = target.source
         is_library = target.is_library
-        module_path = (
-            package_name
-            if is_library
-            else (name if target.kind == "bin" else f"{package_name}.{source.stem}")
-        )
+        module_path = package_name if is_library else f"{package_name}.{source.stem}"
         output = target_output_path(output_dir, target)
         output.parent.mkdir(parents=True, exist_ok=True)
         if check_mode:
@@ -3180,10 +3177,10 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         if not group:
             continue
         group_flags = list(flags)
-        if kind == "bin":
-            for path in support_objects["bin"]:
-                group_flags.extend(["--link-object", path])
-        elif kind in ("test", "bench", "example"):
+        if kind != "lib":
+            # Targets can import the package's own library and support modules.
+            # Expose the library interface and the precompiled module
+            # interfaces, then link the objects that define them.
             if package_api is None:
                 package_api = prepare_package_api(root, profile, args.target)
             if package_api is not None:
@@ -3191,6 +3188,9 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                 group_flags.extend(["-I", str(package_api / "src")])
             if library_output is not None:
                 group_flags.extend(["--link-object", str(library_output)])
+            prebuilt = cache_dir / "prebuilt"
+            if prebuilt.is_dir():
+                group_flags.extend(["-I", str(prebuilt)])
             for path in support_objects["lib"]:
                 group_flags.extend(["--link-object", path])
             for path in support_objects[kind]:
@@ -3317,8 +3317,6 @@ class ExportPackage:
 def _export_target_module(package_name: str, target: Target) -> str:
     if target.kind == "lib":
         return package_name
-    if target.kind == "bin":
-        return target.name
     return f"{package_name}.{target.source.stem}"
 
 
@@ -3403,7 +3401,7 @@ def _collect_export_package(
         add_module(package.lib.source, name, "lib", package.lib)
         package.target_modules[("lib", package.lib.name)] = name
     for target in package.bins:
-        module = target.name
+        module = _export_target_module(name, target)
         add_module(target.source, module, "bin", target)
         package.target_modules[("bin", target.name)] = module
     for kind, targets in (

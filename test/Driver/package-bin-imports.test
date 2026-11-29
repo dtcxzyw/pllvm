@@ -1,0 +1,14 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: printf '\n[lib]\nname = "app_lib"\npath = "src/lib.pll"\n' >> %t/app/pllvm.toml
+; RUN: printf 'define i32 @lib_value() {\nentry:\n  ret i32 40\n}\n' > %t/app/src/lib.pll
+; RUN: printf 'define i32 @util_value() {\nentry:\n  ret i32 2\n}\n' > %t/app/src/util.pll
+; RUN: printf '%%s\n' 'import app' 'import util' '' 'define i32 @main() {' 'entry:' '  %%a = call i32 @lib_value()' '  %%b = call i32 @util_value()' '  %%r = add i32 %%a, %%b' '  %%ok = icmp eq i32 %%r, 42' '  %%bad = select i1 %%ok, i32 0, i32 1' '  ret i32 %%bad' '}' > %t/app/src/main.pll
+; RUN: cd %t/app && %pllvm build --bin app
+; RUN: cd %t/app && %pllvm run
+
+; An explicit binary name may differ from the source stem.
+; RUN: rm -rf %t.renamed && mkdir -p %t.renamed/src
+; RUN: printf '[package]\nname = "renamed"\nversion = "0.1.0"\n\n[[bin]]\nname = "custom"\npath = "src/tool.pll"\n' > %t.renamed/pllvm.toml
+; RUN: printf 'define i32 @main() {\nentry:\n  ret i32 0\n}\n' > %t.renamed/src/tool.pll
+; RUN: cd %t.renamed && %pllvm build
+; RUN: test -x %t.renamed/build/dev/custom

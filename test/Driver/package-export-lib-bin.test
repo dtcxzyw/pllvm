@@ -1,0 +1,8 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: printf '\n[lib]\nname = "app_lib"\npath = "src/lib.pll"\n' >> %t/app/pllvm.toml
+; RUN: printf 'define i32 @lib_value() {\nentry:\n  ret i32 7\n}\n' > %t/app/src/lib.pll
+; RUN: cd %t/app && %pllvm export --release -o %t/out
+; RUN: test -f %t/out/ir/app.ll
+; RUN: test -f %t/out/ir/app.main.ll
+; RUN: make -C %t/out CLANG=%clang
+; RUN: test -x %t/out/bin/app/app

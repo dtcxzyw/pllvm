@@ -6,5 +6,5 @@
 ; RUN: printf 'define i32 @main() {\nentry:\n  ret i32 0\n}\n' > %t/ws/crates/b/src/main.pll
 ; RUN: rm -rf %t.cache
 ; RUN: cd %t/ws && env PLLVM_ARTIFACT_CACHE=%t.cache %pllvm build --release --workspace 2>&1 | %FileCheck %s
-; CHECK-DAG: --module-path a {{.*}} -O3
-; CHECK-DAG: --module-path b {{.*}} -O2
+; CHECK-DAG: --module-path a.main {{.*}} -O3
+; CHECK-DAG: --module-path b.main {{.*}} -O2
