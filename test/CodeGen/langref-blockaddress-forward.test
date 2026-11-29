@@ -1,0 +1,25 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; A blockaddress may name a block in a function that appears later in the
+; module. Every function's blocks exist before any body is lowered, so the
+; constant can be built without waiting for that function.
+
+define ptr @address() {
+entry:
+  ret ptr blockaddress(@target, %body)
+}
+
+define void @target() {
+entry:
+  br label %body
+
+body:
+  ret void
+}
+
+; CHECK-LABEL: define ptr @address()
+; CHECK: ret ptr blockaddress(@target, %body)
+; CHECK-LABEL: define void @target()
+; CHECK: br label %body

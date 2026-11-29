@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; Global metadata is attached after every global is created. A node that names
+; a global defined later must keep that operand; dropping it changes the
+; metadata and makes `!associated` fail verification.
+
+@first = global i32 1, !associated !0, !pllvm.test !1
+@second = global i32 2
+
+!0 = !{ptr @second}
+!1 = !{ptr @second, i32 7}
+
+; CHECK: @first = global i32 1, !associated !0, !pllvm.test !1
+; CHECK: !0 = !{ptr @second}
+; CHECK: !1 = !{ptr @second, i32 7}

@@ -1,0 +1,35 @@
+; RUN: %pllvm --default-fast-math nnan --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+; RUN: %pllvm --emit-llvm-text %s -o %t.none.ll
+; RUN: %FileCheck %s --check-prefix=NOFLAGS --input-file=%t.none.ll
+
+; The compiler-level fast-math default applies to floating-point arithmetic
+; and compares, like the file and function levels. Conversions, `select`, and
+; `phi` only carry fast-math flags written at the instruction.
+
+define float @scoped(i1 %c, float %a, float %b, double %d, i32 %i) {
+entry:
+  %s = select i1 %c, float %a, float %b
+  %t = fptrunc double %d to float
+  %u = uitofp i32 %i to float
+  %v = fpext float %a to double
+  %w = sitofp i32 %i to double
+  %x = fadd float %a, %b
+  %y = fcmp oeq float %a, %b
+  %z = fneg float %a
+  ret float %x
+}
+
+; CHECK: select i1 %c, float %a, float %b
+; CHECK: fptrunc double %d to float
+; CHECK: uitofp i32 %i to float
+; CHECK: fpext float %a to double
+; CHECK: sitofp i32 %i to double
+; CHECK: fadd nnan float %a, %b
+; CHECK: fcmp nnan oeq float %a, %b
+; CHECK: fneg nnan float %a
+
+; NOFLAGS: fadd float %a, %b
+; NOFLAGS: fcmp oeq float %a, %b
+; NOFLAGS: fneg float %a

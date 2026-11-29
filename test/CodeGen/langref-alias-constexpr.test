@@ -1,0 +1,19 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; An aliasee may be a constant expression that is computable at assembly time,
+; not only a global value. The alias must not be dropped.
+
+@storage = global [4 x i8] zeroinitializer
+
+@offset = alias i8, ptr getelementptr (i8, ptr @storage, i64 1)
+
+define ptr @address() {
+entry:
+  ret ptr @offset
+}
+
+; CHECK: @offset = alias i8, getelementptr (i8, ptr @storage, i64 1)
+; CHECK-LABEL: define ptr @address()
+; CHECK: ret ptr @offset

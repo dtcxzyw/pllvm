@@ -1,0 +1,25 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; Local linkage and non-default visibility make an ifunc dso_local. Recording
+; the flag is required by the verifier, which rejects an internal or hidden
+; global value that is not dso_local.
+
+define ptr @resolver() {
+entry:
+  ret ptr @resolver
+}
+
+@external = ifunc i32 (), ptr @resolver
+@hidden_i = hidden ifunc i32 (), ptr @resolver
+@protected_i = protected ifunc i32 (), ptr @resolver
+@private_i = private ifunc i32 (), ptr @resolver
+@internal_i = internal ifunc i32 (), ptr @resolver
+@local = dso_local ifunc i32 (), ptr @resolver
+
+; CHECK: @hidden_i = hidden ifunc i32 (), ptr @resolver
+; CHECK: @protected_i = protected ifunc i32 (), ptr @resolver
+; CHECK: @private_i = private ifunc i32 (), ptr @resolver
+; CHECK: @internal_i = internal ifunc i32 (), ptr @resolver
+; CHECK: @local = dso_local ifunc i32 (), ptr @resolver

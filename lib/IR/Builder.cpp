@@ -166,8 +166,16 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
     if (Facts.Flags & (1u << 11))
       Disjoint->setIsDisjoint(true);
   }
-  if (Facts.Flags & (1u << 10))
-    Inst->setNonNeg(true);
+  if (Facts.Flags & (1u << 10)) {
+    if (llvm::isa<llvm::PossiblyNonNegInst>(Inst))
+      Inst->setNonNeg(true);
+  }
+  if (auto *Trunc = llvm::dyn_cast<llvm::TruncInst>(Inst)) {
+    if (Facts.Flags & 1)
+      Trunc->setHasNoUnsignedWrap(true);
+    if (Facts.Flags & 2)
+      Trunc->setHasNoSignedWrap(true);
+  }
   if (auto *Compare = llvm::dyn_cast<llvm::ICmpInst>(Inst)) {
     Compare->setPredicate(
         static_cast<llvm::CmpInst::Predicate>(Facts.Predicate));
@@ -209,6 +217,7 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
     if (Facts.Alignment)
       Load->setAlignment(llvm::Align(Facts.Alignment));
     Load->setVolatile((Facts.Flags & 16) != 0);
+    Load->setElementwise((Facts.Flags & (1u << 13)) != 0);
     if (Facts.Flags & 32)
       Load->setAtomic(static_cast<llvm::AtomicOrdering>(Facts.Predicate),
                       Facts.SyncScope == ~0u
@@ -219,6 +228,7 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
     if (Facts.Alignment)
       Store->setAlignment(llvm::Align(Facts.Alignment));
     Store->setVolatile((Facts.Flags & 16) != 0);
+    Store->setElementwise((Facts.Flags & (1u << 13)) != 0);
     if (Facts.Flags & 32)
       Store->setAtomic(static_cast<llvm::AtomicOrdering>(Facts.Predicate),
                        Facts.SyncScope == ~0u
@@ -244,6 +254,8 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
     if (Facts.Alignment)
       Atomic->setAlignment(llvm::Align(Facts.Alignment));
     Atomic->setOrdering(static_cast<llvm::AtomicOrdering>(Facts.Predicate));
+    Atomic->setVolatile((Facts.Flags & 16) != 0);
+    Atomic->setElementwise((Facts.Flags & (1u << 13)) != 0);
     if (Facts.SyncScope != ~0u)
       Atomic->setSyncScopeID(Facts.SyncScope);
   }
@@ -254,6 +266,7 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
         static_cast<llvm::AtomicOrdering>(Facts.Predicate));
     Cmpxchg->setFailureOrdering(
         static_cast<llvm::AtomicOrdering>(Facts.Extra0));
+    Cmpxchg->setVolatile((Facts.Flags & 16) != 0);
     if (Facts.SyncScope != ~0u)
       Cmpxchg->setSyncScopeID(Facts.SyncScope);
   }
@@ -3506,11 +3519,16 @@ Handle Builder::gepWithFacts(Handle BlockHandle, Handle SourceType,
     Values.push_back(Value);
   }
   llvm::IRBuilder<> Builder(Block);
-  llvm::Value *Result = Builder.CreateGEP(Type, Address, Values);
-  auto *Instruction = llvm::dyn_cast<llvm::Instruction>(Result);
-  if (Instruction)
-    applyInstructionFacts(*Module, Instruction, Facts);
-  P->LastInstruction = Instruction;
+  unsigned Raw = 0;
+  if (Facts.Flags & 8)
+    Raw |= 1 | 2;
+  if (Facts.Flags & (1 << 9))
+    Raw |= 2;
+  if (Facts.Flags & 1)
+    Raw |= 4;
+  llvm::Value *Result = Builder.CreateGEP(Type, Address, Values, "",
+                                          llvm::GEPNoWrapFlags::fromRaw(Raw));
+  P->LastInstruction = llvm::dyn_cast<llvm::Instruction>(Result);
   return P->addValue(Result);
 }
 

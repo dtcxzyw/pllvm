@@ -1594,6 +1594,25 @@ static bool usesFastMath(semir::Opcode Opcode) {
   }
 }
 
+/// Returns true for the opcodes that inherit the compiler-level fast-math
+/// default.  File and function defaults are applied by the parser to the same
+/// set, so conversions, `phi`, and `select` never inherit a default: their
+/// fast-math flags are only written at the instruction or call site.
+static bool usesDefaultFastMath(semir::Opcode Opcode) {
+  switch (Opcode) {
+  case semir::Opcode::FAdd:
+  case semir::Opcode::FSub:
+  case semir::Opcode::FMul:
+  case semir::Opcode::FDiv:
+  case semir::Opcode::FRem:
+  case semir::Opcode::FNeg:
+  case semir::Opcode::FCmp:
+    return true;
+  default:
+    return false;
+  }
+}
+
 template <typename BuilderT>
 llvm::Value *
 Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
@@ -1629,7 +1648,7 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
         getFastMath(InstId, Function, /*AllowDefaults=*/false));
   else if (usesFastMath(Inst.Kind))
     Builder.setFastMathFlags(
-        getFastMath(InstId, Function, /*AllowDefaults=*/true));
+        getFastMath(InstId, Function, usesDefaultFastMath(Inst.Kind)));
   llvm::Type *Type = getCachedType(Inst.Type);
 
   auto Require = [&](size_t Count) -> bool {
@@ -1883,29 +1902,27 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   case semir::Opcode::GetElementPtr: {
     if (Values.empty())
       return nullptr;
-    llvm::Value *Gep =
-        Builder.CreateGEP(getCachedType(semir::TypeId(Extra.Extra0)), Values[0],
-                          llvm::ArrayRef<llvm::Value *>(Values).drop_front());
-    if (auto *GepInst = llvm::dyn_cast<llvm::GetElementPtrInst>(Gep)) {
-      unsigned Raw = 0;
-      if (Inst.Flags & 8)
-        Raw |= 1 | 2;
-      if (Inst.Flags & (1 << 9))
-        Raw |= 2;
-      if (Inst.Flags & 1)
-        Raw |= 4;
-      if (Raw)
-        GepInst->setNoWrapFlags(llvm::GEPNoWrapFlags::fromRaw(Raw));
-    }
-    return Gep;
+    // The builder canonicalizes a multi-index GEP into a scaled GEP followed
+    // by byte-offset GEPs, so the no-wrap flags must be present when the
+    // instruction is created: setting them afterwards would leave the scaled
+    // part, where wrapping is possible, without them.
+    unsigned Raw = 0;
+    if (Inst.Flags & 8)
+      Raw |= 1 | 2;
+    if (Inst.Flags & (1 << 9))
+      Raw |= 2;
+    if (Inst.Flags & 1)
+      Raw |= 4;
+    return Builder.CreateGEP(getCachedType(semir::TypeId(Extra.Extra0)),
+                             Values[0],
+                             llvm::ArrayRef<llvm::Value *>(Values).drop_front(),
+                             "", llvm::GEPNoWrapFlags::fromRaw(Raw));
   }
-  case semir::Opcode::Trunc: {
-    llvm::Value *Result = Builder.CreateTrunc(Values[0], Type);
-    auto *Trunc = llvm::cast<llvm::TruncInst>(Result);
-    Trunc->setHasNoUnsignedWrap((Inst.Flags & 1) != 0);
-    Trunc->setHasNoSignedWrap((Inst.Flags & 2) != 0);
-    return Result;
-  }
+  case semir::Opcode::Trunc:
+    // Pass the flags to the builder: when the operand is constant, the cast
+    // is folded and the result is not a `TruncInst`.
+    return Builder.CreateTrunc(Values[0], Type, "", (Inst.Flags & 1) != 0,
+                               (Inst.Flags & 2) != 0);
   case semir::Opcode::ZExt: {
     llvm::Value *Result = Builder.CreateZExt(Values[0], Type);
     if ((Inst.Flags & (1 << 10)) && llvm::isa<llvm::Instruction>(Result))
@@ -2624,14 +2641,7 @@ void Lowering::lowerFunction(semir::FunctionId Id) {
   }
 
   PendingPhiValues.clear();
-  Blocks.resize(Sem.Blocks.size(), nullptr);
   Values.resize(Sem.Values.size(), nullptr);
-  for (semir::BlockId BlockId : Function.Blocks) {
-    semir::Block &Block = Sem.Blocks.get(BlockId);
-    llvm::BasicBlock *LlvmBlock =
-        llvm::BasicBlock::Create(Context, Sem.Names.get(Block.Name), LlvmFn);
-    Blocks[BlockId.getRawEncoding()] = LlvmBlock;
-  }
   for (size_t I = 0; I != Function.Params.size(); ++I) {
     if (I < LlvmFn->arg_size()) {
       Values[Function.Params[I].getRawEncoding()] = LlvmFn->getArg(I);
@@ -2748,6 +2758,21 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
     Functions[I] = LlvmFn;
   }
 
+  // Create the blocks of every function before any body is lowered. A
+  // `blockaddress` constant can name a block in a function that is lowered
+  // later, and `BlockAddress::get` requires the block to exist already.
+  Blocks.resize(Sem.Blocks.size(), nullptr);
+  for (size_t I = 0; I != Sem.Functions.size(); ++I) {
+    semir::Function &Function = Sem.Functions[I];
+    if (Function.IsPlaceholder || Function.IsDeclaration)
+      continue;
+    for (semir::BlockId BlockId : Function.Blocks) {
+      semir::Block &Block = Sem.Blocks.get(BlockId);
+      Blocks[BlockId.getRawEncoding()] = llvm::BasicBlock::Create(
+          Context, Sem.Names.get(Block.Name), Functions[I]);
+    }
+  }
+
   // Comdats.
   for (const semir::Comdat &Comdat : Sem.Comdats) {
     llvm::Comdat *LlvmComdat =
@@ -2788,11 +2813,6 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
         Global.UnnamedAddr == 1   ? llvm::GlobalValue::UnnamedAddr::Global
         : Global.UnnamedAddr == 2 ? llvm::GlobalValue::UnnamedAddr::Local
                                   : llvm::GlobalValue::UnnamedAddr::None);
-    for (const semir::MetadataAttachment &Attachment :
-         Global.MetadataAttachments)
-      if (auto *Metadata =
-              llvm::dyn_cast_or_null<llvm::MDNode>(getMetadata(Attachment.ID)))
-        Variable->setMetadata(Sem.Names.get(Attachment.Kind), Metadata);
     if (!Global.Attributes.empty()) {
       llvm::AttributeSet Set = getAttributeSet(Global.Attributes);
       Variable->setAttributes(Set);
@@ -2825,24 +2845,26 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
         Created->setDLLStorageClass(
             static_cast<llvm::GlobalValue::DLLStorageClassTypes>(
                 Alias.DLLStorage));
-        Created->setDSOLocal(Alias.DsoLocal);
+        Created->setDSOLocal(Alias.DsoLocal ||
+                             Alias.Link == semir::Linkage::Internal ||
+                             Alias.Link == semir::Linkage::Private ||
+                             Alias.Vis != semir::Visibility::Default);
+        Created->setUnnamedAddr(
+            Alias.UnnamedAddr == 1   ? llvm::GlobalValue::UnnamedAddr::Global
+            : Alias.UnnamedAddr == 2 ? llvm::GlobalValue::UnnamedAddr::Local
+                                     : llvm::GlobalValue::UnnamedAddr::None);
         if (Alias.IsThreadLocal)
           Created->setThreadLocalMode(toLLVMTLSModel(Alias.TLS));
         if (Alias.Partition.isValid())
           Created->setPartition(Sem.Names.get(Alias.Partition));
-        for (const semir::MetadataAttachment &Attachment :
-             Alias.MetadataAttachments)
-          if (auto *Metadata = llvm::dyn_cast_or_null<llvm::MDNode>(
-                  getMetadata(Attachment.ID)))
-            Created->setMetadata(Sem.Names.get(Attachment.Kind), Metadata);
         Aliases[I] = Created;
       }
       continue;
     }
-    if (auto *GlobalValue = llvm::dyn_cast_or_null<llvm::GlobalValue>(Value)) {
+    if (auto *Constant = llvm::dyn_cast_or_null<llvm::Constant>(Value)) {
       llvm::GlobalAlias *Created = llvm::GlobalAlias::create(
           getType(Alias.Type), 0, toLLVMLinkage(Alias.Link),
-          Sem.Names.get(Alias.Name), GlobalValue, Out.get());
+          Sem.Names.get(Alias.Name), Constant, Out.get());
       Created->setVisibility(toLLVMVisibility(Alias.Vis));
       Created->setDLLStorageClass(
           static_cast<llvm::GlobalValue::DLLStorageClassTypes>(
@@ -2862,6 +2884,17 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
       Aliases[I] = Created;
     }
   }
+
+  // Attach global-variable metadata only after every global, alias, and ifunc
+  // exists. Metadata nodes reference other global values by name, and a node
+  // that names a later definition would otherwise be built with the operand
+  // dropped, which changes the metadata and can fail verification.
+  for (size_t I = 0; I != Sem.Globals.size(); ++I)
+    for (const semir::MetadataAttachment &Attachment :
+         Sem.Globals[I].MetadataAttachments)
+      if (auto *Metadata =
+              llvm::dyn_cast_or_null<llvm::MDNode>(getMetadata(Attachment.ID)))
+        Globals[I]->setMetadata(Sem.Names.get(Attachment.Kind), Metadata);
 
   // Function bodies before global initializers so blockaddress constants can
   // refer to blocks.

@@ -1,0 +1,46 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; LLVM's IRBuilder canonicalizes a multi-index GEP into a scaled GEP and a
+; byte-offset GEP. The no-wrap flags belong to both parts, so they must be
+; supplied when the instruction is created rather than set afterwards.
+
+%S = type { i8, i32, i64 }
+
+define ptr @inbounds(ptr %p, i64 %x) {
+entry:
+  %g = getelementptr inbounds %S, ptr %p, i64 %x, i32 1
+  ret ptr %g
+}
+
+define ptr @nuw(ptr %p, i64 %x) {
+entry:
+  %g = getelementptr nuw %S, ptr %p, i64 %x, i32 2
+  ret ptr %g
+}
+
+define ptr @nusw(ptr %p, i64 %x) {
+entry:
+  %g = getelementptr nusw %S, ptr %p, i64 %x, i32 1
+  ret ptr %g
+}
+
+define ptr @all(ptr %p, i64 %x) {
+entry:
+  %g = getelementptr inbounds nuw nusw %S, ptr %p, i64 %x, i32 1
+  ret ptr %g
+}
+
+; CHECK-LABEL: define ptr @inbounds
+; CHECK-DAG: %[[SCALED:[0-9]+]] = getelementptr inbounds [16 x i8], ptr %p, i64 %x
+; CHECK-DAG: getelementptr inbounds i8, ptr %[[SCALED]], i64 4
+; CHECK-LABEL: define ptr @nuw
+; CHECK-DAG: %[[SCALED:[0-9]+]] = getelementptr nuw [16 x i8], ptr %p, i64 %x
+; CHECK-DAG: getelementptr nuw i8, ptr %[[SCALED]], i64 8
+; CHECK-LABEL: define ptr @nusw
+; CHECK-DAG: %[[SCALED:[0-9]+]] = getelementptr nusw [16 x i8], ptr %p, i64 %x
+; CHECK-DAG: getelementptr nusw i8, ptr %[[SCALED]], i64 4
+; CHECK-LABEL: define ptr @all
+; CHECK-DAG: %[[SCALED:[0-9]+]] = getelementptr inbounds nuw [16 x i8], ptr %p, i64 %x
+; CHECK-DAG: getelementptr inbounds nuw i8, ptr %[[SCALED]], i64 4

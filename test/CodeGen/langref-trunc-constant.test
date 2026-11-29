@@ -1,0 +1,24 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; A trunc whose operand is constant is folded by the IRBuilder. The lowering
+; must not treat the folded constant as an instruction when it applies the
+; nowrap flags.
+
+define i8 @folded() {
+entry:
+  %t = trunc nuw nsw i64 300 to i8
+  ret i8 %t
+}
+
+define i8 @kept(i64 %x) {
+entry:
+  %t = trunc nuw nsw i64 %x to i8
+  ret i8 %t
+}
+
+; CHECK-LABEL: define i8 @folded()
+; CHECK: ret i8 44
+; CHECK-LABEL: define i8 @kept
+; CHECK: trunc nuw nsw i64 %x to i8
