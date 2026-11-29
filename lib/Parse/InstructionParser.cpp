@@ -2086,6 +2086,14 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
         } else if (Cursor.atKeyword("alignstack") ||
                    Cursor.atKeyword("inteldialect") ||
                    Cursor.atKeyword("unwind")) {
+          // SemIR stores only the side-effect bit of an inline asm constant,
+          // and lowering passes no align-stack, dialect, or can-throw flag.
+          // Reject the modifier until the constant carries all four bits.
+          std::string Message = "inline assembly modifier '";
+          Message += Cursor.spelling().str();
+          Message += "'";
+          Context.Host.reportError(DiagnosticID::err_unsupported,
+                                   Cursor.getIndex(), {Message});
           Cursor.advance();
         } else {
           break;

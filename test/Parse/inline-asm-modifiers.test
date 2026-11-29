@@ -1,0 +1,12 @@
+; Inline assembly modifiers cannot be represented in SemIR yet, so they are
+; diagnosed instead of being silently dropped.
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+; CHECK: unsupported: inline assembly modifier 'alignstack'
+; CHECK: unsupported: inline assembly modifier 'inteldialect'
+; CHECK: unsupported: inline assembly modifier 'unwind'
+
+define void @f() {
+entry:
+  call void asm sideeffect alignstack inteldialect unwind "nop", ""()
+  ret void
+}
