@@ -13,5 +13,5 @@ This guide is task-oriented. It assumes you know the basics of LLVM IR; the
 | Debug at the source line level | [Debugging](debugging.md) |
 | Optimize with profile-guided optimization | [Profiling](profiling.md) |
 
-The compiler is under active development. The commands on these pages describe
-the intended toolchain; not every command is implemented in the current tree.
+The compiler is under active development, but the commands on these pages are
+implemented in the current tree.

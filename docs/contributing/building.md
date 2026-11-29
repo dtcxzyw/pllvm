@@ -49,6 +49,7 @@ The project provides CMake presets:
 | `release` | Optimized build. |
 | `asan` | AddressSanitizer build. |
 | `ubsan` | UndefinedBehaviorSanitizer build. |
+| `fuzz` | libFuzzer build used by scheduled fuzzing. |
 
 ```sh
 cmake --preset dev
@@ -84,6 +85,7 @@ optional LLVM features; the build does not require their development packages.
 
 - `PLLVM_ENABLE_WERROR` treats warnings as errors.
 - `PLLVM_ENABLE_ASAN` and `PLLVM_ENABLE_UBSAN` enable sanitizers.
+- `PLLVM_ENABLE_FUZZERS` builds the libFuzzer targets.
 - `CMAKE_BUILD_TYPE` selects the optimization level.
 
 The dev preset enables warnings as errors. CI builds dev, ASan, and UBSan on

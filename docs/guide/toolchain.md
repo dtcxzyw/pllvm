@@ -17,10 +17,14 @@ depend on Python.
 pllvm compile [options] <file.pll>
 pllvm demangle <symbol>
 pllvm iface dump <module>
+pllvm pgo merge <profraw...> [-o <file>]
+pllvm pgo show <profile>
 ```
 
 `pllvm compile` emits an object file, assembly, or bitcode for one module.
-Linking is delegated to clang.
+Linking is delegated to clang. `pllvm pgo merge` and `pllvm pgo show` wrap
+`llvm-profdata`; see [Profiling](profiling.md). These commands belong to the
+compiler, not the package tool.
 
 | Option | Meaning |
 |---|---|
@@ -66,38 +70,52 @@ importing module. Non-linking outputs use interfaces only.
 The package tool is the normal entry point for applications:
 
 ```
-pllvm new <name> [--lib|--bin]
+pllvm new <name> [--lib|--bin] [--name <package>]
 pllvm add <name> --git <url> --tag <tag> [--optional]
 pllvm remove <name>
 pllvm fetch [--offline]
-pllvm update [name]
-pllvm build [target selection] [--features LIST] [--profile <name>] [--target <triple>] [-j N]
-pllvm check [target selection] [--features LIST] [--profile <name>] [--target <triple>]
-pllvm run [--bin NAME|--example NAME] [--features LIST] [--profile <name>] [-- args]
-pllvm test [NAME] [--no-run] [--features LIST] [--profile <name>] [-- args]
-pllvm bench [NAME] [--no-run] [--features LIST] [--profile <name>] [-- args]
-pllvm metadata [--no-deps]
+pllvm update [name] [--offline]
+pllvm build [target selection] [feature selection] [--profile <name>|--release]
+            [--target <triple>] [-j N] [--offline] [--python <interpreter>]
+            [-p NAME|--workspace]
+pllvm check [target selection] [feature selection] [--profile <name>|--release]
+            [--target <triple>] [-j N] [--offline] [--python <interpreter>]
+            [-p NAME|--workspace]
+pllvm export [feature selection] [--profile <name>|--release]
+             [--target <triple>] [-j N] [--offline] [--python <interpreter>]
+             [-o DIR] [--force] [-p NAME|--workspace]
+pllvm run [--bin NAME|--example NAME] [feature selection]
+          [--profile <name>|--release] [--target <triple>] [-j N] [--offline]
+          [--python <interpreter>] [-p NAME|--workspace] [-- args]
+pllvm test [NAME] [--no-run] [feature selection] [--profile <name>|--release]
+           [--target <triple>] [-j N] [--offline] [--python <interpreter>]
+           [-p NAME|--workspace] [-- args]
+pllvm bench [NAME] [--no-run] [feature selection] [--profile <name>|--release]
+            [--target <triple>] [-j N] [--offline] [--python <interpreter>]
+            [-p NAME|--workspace] [-- args]
+pllvm metadata [--no-deps] [--format-version N] [feature selection] [--offline]
+               [-p NAME|--workspace]
 pllvm tree
 pllvm clean
-pllvm vendor [--check]
-pllvm iface dump <module>
-pllvm pgo merge <profraw...>
-pllvm pgo show <profile>
+pllvm vendor [--check] [--offline]
 ```
 
-`pllvm build` compiles the selected library, binary, test, benchmark, and
-example targets, builds dependencies in topological order, and links
-executables through clang. Target selection uses `--bin`, `--bins`, `--lib`,
+`feature selection` is `--features LIST`, `--all-features`, or
+`--no-default-features`. Target selection uses `--bin`, `--bins`, `--lib`,
 `--test`, `--bench`, `--example`, `--tests`, `--benches`, `--examples`, and
-`--all-targets`. `pllvm check` runs the same selection with the compiler's
-`--check` mode, which validates sources without generating code. `pllvm run`
-builds and executes one binary or example. `pllvm test` and `pllvm bench` build
-and run every selected target; the exit status is the target's exit status.
-`pllvm tree` prints the resolved dependency graph. `pllvm vendor` copies locked
-sources for offline builds, and `vendor --check` verifies that the vendor
-directory matches the lockfile. `pllvm metadata` prints a Cargo-compatible JSON
-description of the package or workspace. `-p <name>` and `--workspace` select
-packages in a workspace.
+`--all-targets`. `pllvm build` compiles the selected targets, builds
+dependencies in topological order, and links executables through clang.
+`pllvm check` runs the same selection with the compiler's `--check` mode, which
+validates sources without generating code. `pllvm export` writes the selected
+graph as LLVM IR and a Makefile. `pllvm run` builds and executes one binary or
+example. `pllvm test` and `pllvm bench` build and run every selected target;
+the exit status is the target's exit status. `pllvm tree` prints the resolved
+dependency graph. `pllvm vendor` copies locked sources for offline builds, and
+`vendor --check` verifies that the vendor directory matches the lockfile.
+`pllvm metadata` prints a Cargo-compatible JSON description of the package or
+workspace. `-p <name>` and `--workspace` select packages in a workspace.
+`--python` selects the Python interpreter used for build scripts, and
+`--offline` restricts resolution to vendored or cached sources.
 
 ## Targets and linking
 

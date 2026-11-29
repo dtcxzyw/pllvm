@@ -7,27 +7,35 @@ is out of scope.
 
 ## Modes
 
-**IR instrumentation PGO** is the recommended mode. Compile with
-`-fprofile-generate`, run the workload, merge `.profraw` files with
-`llvm-profdata`, and rebuild with `-fprofile-use=...`. LLVM's instrumentation
-and profile-use passes insert and consume the counters; pllvm does not insert
-its own.
+**IR instrumentation PGO** is the recommended mode. Instrument the module with
+`--pgo-generate`, run the workload, merge `.profraw` files with
+`llvm-profdata`, and rebuild with `--pgo-use=...`. LLVM's instrumentation and
+profile-use passes insert and consume the counters; pllvm does not insert its
+own. For object, assembly, and executable output the compiler forwards clang's
+`-fprofile-generate` and `-fprofile-use=...` flags to the driver; those clang
+flags are not accepted by `pllvm compile` itself.
 
-**Sample PGO** uses `-fprofile-sample-use=...` with a profile produced by
-`llvm-profgen`. It requires at least line-table debug info.
+**Sample PGO** uses `--pgo-sample=...` (or `--pgo-sample-use=...`) with a
+profile produced by `llvm-profgen`. It requires at least line-table debug info.
 
-**Context-sensitive IRPGO** uses `-fcs-profile-generate` and the corresponding
-use pass. The flags are passed through to clang and LLVM.
+**Context-sensitive IRPGO** uses `--pgo-context-sensitive` (aliases `--pgo-cs`
+and `--pgo-kind=cs`) and the corresponding use pass. The compiler forwards
+clang's `-fcs-profile-generate` and the LLVM passes for object, assembly, and
+executable output.
 
 ## Workflow
 
 ```sh
 pllvm build --profile pgo-generate
-# build.json records the resolved pgo-output directory
-# run the built binary on a representative workload
+pllvm run --profile pgo-generate
 pllvm pgo merge pgo/*.profraw -o pgo/default.profdata
 pllvm build --profile pgo-use
 ```
+
+`pllvm run` sets `LLVM_PROFILE_FILE` so counters land in the profile's
+pgo-output directory. When running the built binary directly, read that
+directory from `build/<profile>/build.json` and set `LLVM_PROFILE_FILE`
+yourself.
 
 `pllvm pgo merge` wraps `llvm-profdata merge`; `pllvm pgo show` wraps
 `llvm-profdata show`. You can call `llvm-profdata` directly if you prefer.
@@ -40,7 +48,7 @@ pllvm compile src/main.pll --module-path myapp --pgo-use=pgo/default.profdata -o
 pllvm compile src/main.pll --module-path myapp --pgo-sample-use=sample.prof -o main.o
 ```
 
-Use `--pgo-kind=ir|sample` to select the profile kind and `--pgo-cs` for
+Use `--pgo-kind=ir|cs|sample` to select the profile kind and `--pgo-cs` for
 context-sensitive instrumentation. IR outputs carry frontend-applied profile
 metadata; object, assembly, and executable outputs leave PGO to clang.
 

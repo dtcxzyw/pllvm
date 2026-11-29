@@ -17,17 +17,25 @@
 
 ```
 test/
-  Parse/
-  Sema/
+  Audit/
   CodeGen/
-  Meta/
   Driver/
   Execution/
+  Inputs/
+  Meta/
+  Parse/
+  Sema/
+  Support/
 unittests/
+  CodeGen/
+  Driver/
+  IR/
+  Meta/
+  Parse/
+  SemIR/
+  Sema/
   Support/
   Syntax/
-  SemIR/
-  IR/
 python/tests/
 ```
 

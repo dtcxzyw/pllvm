@@ -67,21 +67,20 @@ unittests/              C++ unit tests
 test/                   lit/FileCheck and execution tests
 ```
 
-Data-flow dependencies stay acyclic:
+The component libraries depend only on the libraries listed for them, so the
+link graph stays acyclic:
 
 ```
-Support -> Syntax -> Parse
-Support -> SemIR
-Syntax/Parse/SemIR -> Sema
-SemIR -> IR
-Syntax/SemIR/IR -> Meta
-Parse -> Meta
-Sema -> Meta
-Sema -> Parse
-IR -> CodeGen
-SemIR -> CodeGen
-Sema -> CodeGen
-Driver -> all
+pllvmSupport
+pllvmSyntax    -> pllvmSupport
+pllvmSemIR     -> pllvmSupport pllvmSyntax
+pllvmIR        -> pllvmSemIR pllvmSupport
+pllvmMeta      -> pllvmIR pllvmSemIR pllvmSyntax pllvmSupport
+pllvmParse     -> pllvmMeta pllvmSemIR pllvmSyntax pllvmSupport
+pllvmCodeGen   -> pllvmIR pllvmSemIR pllvmSupport
+pllvmSema      -> pllvmCodeGen pllvmMeta pllvmParse pllvmSemIR pllvmSyntax
+                  pllvmSupport
+pllvmDriver    -> all component libraries
 ```
 
 Sema uses Meta as a compile-time evaluation service and CodeGen for C header
