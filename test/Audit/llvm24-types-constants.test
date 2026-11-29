@@ -28,7 +28,7 @@
 @named_v = global %named zeroinitializer
 @opaque_v = global ptr null
 @empty_v = global %empty zeroinitializer
-@target_v = global target("spirv.Image", i32, 1) zeroinitializer
+@target_v = global target("spirv.Image", i32, 1) undef
 @string_v = global [4 x i8] c"abc\00"
 @block_v = global ptr blockaddress(@f, %other)
 @undef_v = global i32 undef
@@ -60,7 +60,7 @@ other:
 ; CHECK-DAG: @vector_v = global <2 x i32> <i32 1, i32 2>
 ; CHECK-DAG: @struct_v = global { i32, i64 } { i32 1, i64 2 }
 ; CHECK-DAG: @packed_v = global <{ i8, i16 }> <{ i8 1, i16 2 }>
-; CHECK-DAG: @target_v = global target("spirv.Image", i32, 1) zeroinitializer
+; CHECK-DAG: @target_v = global target("spirv.Image", i32, 1) undef
 ; CHECK-DAG: @string_v = global [4 x i8] c"abc\00"
 ; CHECK-DAG: @block_v = global ptr blockaddress(@f, %other)
 ; CHECK-DAG: @undef_v = global i32 undef

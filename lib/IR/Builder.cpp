@@ -2909,6 +2909,18 @@ Handle Builder::constantZero(Handle Type) {
     P->setError("invalid constant type handle");
     return InvalidHandle;
   }
+  if (auto *TargetExt = llvm::dyn_cast<llvm::TargetExtType>(ValueType)) {
+    if (!TargetExt->hasProperty(llvm::TargetExtType::HasZeroInit)) {
+      std::string Spelling;
+      llvm::raw_string_ostream Stream(Spelling);
+      TargetExt->print(Stream);
+      Stream.flush();
+      P->setError(("target extension type '" + Spelling +
+                   "' does not support zero initialization")
+                      .c_str());
+      return InvalidHandle;
+    }
+  }
   return P->addValue(llvm::Constant::getNullValue(ValueType));
 }
 

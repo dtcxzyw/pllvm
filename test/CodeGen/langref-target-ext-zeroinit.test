@@ -1,0 +1,11 @@
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; LLVM's parser rejects zeroinitializer for a target extension type without the
+; zero-initialization property, but the LLVM verifier does not. Report the same
+; input as an error instead of emitting IR that llvm-as cannot read.
+
+; CHECK: target extension type 'target("spirv.Image", i32, 1)' does not support zero initialization
+; CHECK-NOT: PLEASE submit a bug report
+; CHECK-NOT: Stack dump
+
+@x = global target("spirv.Image", i32, 1) zeroinitializer

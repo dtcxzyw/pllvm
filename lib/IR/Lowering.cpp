@@ -25,6 +25,7 @@
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/ModRef.h"
+#include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Triple.h"
 
 #include <utility>
@@ -525,9 +526,30 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
     Result = llvm::ConstantFP::get(Context, Sem.Constants.getFloat(Id));
     break;
   case semir::ConstantKind::Null:
-  case semir::ConstantKind::Zero:
+  case semir::ConstantKind::Zero: {
+    // LLVM's parser rejects a zero or null constant for a target extension type
+    // that does not have the zero-initialization property, but the verifier
+    // does not, so reject it before emitting unassemblable IR.
+    if (auto *TargetExt = llvm::dyn_cast<llvm::TargetExtType>(Type)) {
+      bool IsNull = Constant.Kind == semir::ConstantKind::Null;
+      if (IsNull || !TargetExt->hasProperty(llvm::TargetExtType::HasZeroInit)) {
+        std::string Spelling;
+        llvm::raw_string_ostream Stream(Spelling);
+        TargetExt->print(Stream);
+        Stream.flush();
+        setPendingError(llvm::createStringError(
+            llvm::inconvertibleErrorCode(),
+            IsNull ? "null constant is not valid for target extension type '" +
+                         Spelling + "'"
+                   : "target extension type '" + Spelling +
+                         "' does not support zero initialization"));
+        Result = llvm::PoisonValue::get(Type);
+        break;
+      }
+    }
     Result = llvm::Constant::getNullValue(Type);
     break;
+  }
   case semir::ConstantKind::Undef:
     Result = llvm::UndefValue::get(Type);
     break;

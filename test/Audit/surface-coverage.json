@@ -139,7 +139,8 @@
         "null"
       ],
       "Zero": [
-        "zeroinitializer"
+        "zeroinitializer",
+        "target_ext_zeroinit_rejected"
       ],
       "Undef": [
         "undef"
@@ -369,7 +370,8 @@
       "expr_dso_local_equivalent",
       "expr_no_cfi",
       "expr_ptrauth",
-      "list"
+      "list",
+      "target_ext_zeroinit_rejected"
     ],
     "metadata": [
       "string",

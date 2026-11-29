@@ -1,0 +1,29 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+
+; A target extension type without zero-initialization still accepts undef and
+; poison, both as a global initializer and as an instruction operand. A type
+; that has the zero-initialization property accepts zeroinitializer.
+
+@image = global target("spirv.Image", i32, 1) undef
+
+define target("spirv.Image", i32, 1) @undef_value() {
+entry:
+  ret target("spirv.Image", i32, 1) undef
+}
+
+define target("spirv.Image", i32, 1) @poison_value() {
+entry:
+  ret target("spirv.Image", i32, 1) poison
+}
+
+define target("aarch64.svcount") @zero_value() {
+entry:
+  ret target("aarch64.svcount") zeroinitializer
+}
+
+; CHECK: @image = global target("spirv.Image", i32, 1) undef
+; CHECK: ret target("spirv.Image", i32, 1) undef
+; CHECK: ret target("spirv.Image", i32, 1) poison
+; CHECK: ret target("aarch64.svcount") zeroinitializer

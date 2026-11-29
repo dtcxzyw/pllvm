@@ -2849,5 +2849,11 @@
     "name": "callback",
     "source": "@g = global ptr null, !callback !0\n!0 = !{ptr @f, i32 0, ptr null}\ndeclare void @f()\n",
     "expect": "!callback !"
+  },
+  {
+    "kind": "constant",
+    "name": "target_ext_zeroinit_rejected",
+    "source": "@x = global target(\"spirv.Image\", i32, 1) zeroinitializer\n",
+    "error": "does not support zero initialization"
   }
 ]
