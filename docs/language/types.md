@@ -128,9 +128,11 @@ entry:
 }
 ```
 
-Constants may appear at module level or inside a function or block. Scope is
-lexical, a definition must precede its use, and inner definitions shadow outer
-ones.
+Constants may appear at module level or inside a function or block. A module
+constant is visible throughout the module. A constant declared in a function is
+function-scoped: it is visible from every block, may be referenced before its
+textual definition, must be unique within the function, and shadows a module
+constant of the same name.
 
 Initializers may be literals, aggregates of literals, references to other
 constants, simple integer expressions, calls to pure meta functions, or an
