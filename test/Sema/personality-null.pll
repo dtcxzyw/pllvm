@@ -18,19 +18,19 @@ entry:
   ret void
 }
 
-; CHECK: define void @nul() {
+; CHECK: define void @nul() personality ptr null {
 define void @nul() personality ptr null {
 entry:
   ret void
 }
 
-; CHECK: define void @with_gc() gc "statepoint-example" {
+; CHECK: define void @with_gc() gc "statepoint-example" personality ptr null {
 define void @with_gc() personality ptr null gc "statepoint-example" {
 entry:
   ret void
 }
 
-; CHECK: define void @after(ptr %x) {
+; CHECK: define void @after(ptr %x) personality ptr null {
 ; CHECK-NOT: personality ptr @callee
 define void @after(ptr %x) personality ptr null {
 entry:
