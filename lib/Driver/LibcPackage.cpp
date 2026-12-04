@@ -13,12 +13,16 @@
 
 namespace pllvm::libc {
 
+namespace {
+
 /// One bundled libc area. The generated arrays end with a NUL terminator that
 /// is not part of the source text.
 struct AreaSource {
   llvm::StringRef Name;
   llvm::ArrayRef<unsigned char> Source;
 };
+
+} // namespace
 
 static const AreaSource Areas[] = {
     {"ctype", llvm::ArrayRef<unsigned char>(LibcCtypeSourceData,
