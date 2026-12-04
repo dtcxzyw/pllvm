@@ -11,7 +11,10 @@ add_library(pllvmSema STATIC
   SemaMeta.cpp
   MetaJITEvaluator.cpp
   SemaMetadata.cpp
+  SemaProcMacroAttributes.cpp
   SemaProcMacroEval.cpp
+  SemaProcMacroInstructions.cpp
+  SemaProcMacroTypes.cpp
   SemaProcMacros.cpp
   SemaSupport.cpp
   SemaTemplateImports.cpp

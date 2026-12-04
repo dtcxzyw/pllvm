@@ -985,10 +985,36 @@ struct Sema::Impl : codegen::CImportHooks,
                                      size_t InsertIndex, TokenIndex Location);
   void executeProcMacro(llvm::StringRef Name, TokenCursor &Invocation,
                         semir::BlockId CurrentBlock, TokenIndex Location);
+  struct ProcMacroContext;
+
   ProcValue evalProcArg(TokenCursor &Cursor);
   ProcValue evalProcCallValues(llvm::StringRef Name,
                                llvm::ArrayRef<ProcValue> Args,
                                TokenIndex Location);
+  std::optional<ProcValue> evalProcDebugCall(ProcMacroContext &Context,
+                                             llvm::StringRef Callee);
+  std::optional<ProcValue> evalProcAliasCall(ProcMacroContext &Context,
+                                             llvm::StringRef Callee);
+  std::optional<ProcValue>
+  evalProcTypeConstructorCall(ProcMacroContext &Context,
+                              llvm::StringRef Callee);
+  std::optional<ProcValue> evalProcPropertyCall(ProcMacroContext &Context,
+                                                llvm::StringRef Callee);
+  std::optional<ProcValue> evalProcConstantCall(ProcMacroContext &Context,
+                                                llvm::StringRef Callee);
+  std::optional<ProcValue> evalProcBlockCall(ProcMacroContext &Context,
+                                             llvm::StringRef Callee);
+  std::optional<ProcValue> evalProcInstructionCall(ProcMacroContext &Context,
+                                                   llvm::StringRef Callee);
+  std::optional<ProcValue> evalProcModuleQueryCall(ProcMacroContext &Context,
+                                                   llvm::StringRef Callee);
+  std::optional<ProcValue> evalProcTypeDefinitionCall(ProcMacroContext &Context,
+                                                      llvm::StringRef Callee);
+  std::optional<ProcValue> evalProcMetadataCall(ProcMacroContext &Context,
+                                                llvm::StringRef Callee);
+  std::optional<ProcValue>
+  evalProcGenericInstructionCall(ProcMacroContext &Context,
+                                 llvm::StringRef Callee);
   /// Records a failed builder operation for `@pllvm.last_error` and reports
   /// the failure.
   void reportBuilderError(TokenIndex Location,
