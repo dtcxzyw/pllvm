@@ -48,15 +48,18 @@ The compiler verifies each lowered function and the complete module before
 codegen. A failure names the function and points at the source location of the
 instruction the verifier rejected.
 
-Use `--emit-ir-on-error <file>` to keep the unverified module for inspection, or
-`--keep-ir` to write `<output>.ll` next to the requested output:
+Use `--emit-ir-on-error <file>` to choose an exact path for the unverified
+module, or `--keep-ir` to write it next to the requested output. `--keep-ir`
+appends `.ll` to the output path, so `-o broken.o` produces `broken.o.ll`:
 
 ```sh
 pllvm compile broken.pll --keep-ir -o broken.o
 ```
 
-The saved module may not pass `llvm-as`; it exists so you can compare generated
-IR with the source.
+Neither option changes the normal output; a successful compile still writes the
+requested object, assembly, or bitcode. To emit IR text as the primary output,
+use `--emit-llvm-text -o broken.ll`. The saved module may not pass `llvm-as`; it
+exists so you can compare generated IR with the source.
 
 ## Reproducible paths
 
