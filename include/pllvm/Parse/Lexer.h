@@ -38,8 +38,6 @@ private:
 
   static bool isNameStart(char C);
   static bool isNameChar(char C);
-  static bool isDigit(char C);
-  static bool isHexDigit(char C);
   static bool isValidStringEscape(char First, char Second);
 
   SourceManager &SourceManagerRef;

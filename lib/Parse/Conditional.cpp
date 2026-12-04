@@ -6,12 +6,14 @@
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/StringSwitch.h"
 
 #include <algorithm>
-#include <cctype>
 
 namespace pllvm {
 
@@ -191,28 +193,25 @@ private:
   }
 
   std::string conditionText(uint32_t Begin, uint32_t End) const {
-    std::string Result;
-    for (uint32_t I = Begin; I < End; ++I) {
-      if (!Result.empty())
-        Result += ' ';
-      Result += Tokens.getSpelling(TokenIndex(I)).str();
-    }
-    return Result;
+    llvm::SmallVector<llvm::StringRef, 0> Spellings;
+    Spellings.reserve(End - Begin);
+    for (uint32_t I = Begin; I < End; ++I)
+      Spellings.push_back(Tokens.getSpelling(TokenIndex(I)));
+    return llvm::join(Spellings, " ");
   }
 
   static bool isTypeSpelling(llvm::StringRef Spelling) {
-    if (Spelling == "str" || Spelling == "ptr" || Spelling == "void" ||
-        Spelling == "float" || Spelling == "double" || Spelling == "half" ||
-        Spelling == "bfloat" || Spelling == "fp128" || Spelling == "x86_fp80" ||
-        Spelling == "ppc_fp128" || Spelling == "type" || Spelling == "symbol" ||
-        Spelling == "value" || Spelling == "code" || Spelling == "list")
+    if (llvm::StringSwitch<bool>(Spelling)
+            .Cases({"str", "ptr", "void", "float", "double", "half", "bfloat",
+                    "fp128", "x86_fp80", "ppc_fp128", "type", "symbol", "value",
+                    "code", "list"},
+                   true)
+            .Default(false))
       return true;
     if (!Spelling.starts_with("i") || Spelling.size() < 2)
       return false;
-    for (char C : Spelling.drop_front())
-      if (!std::isdigit(static_cast<unsigned char>(C)))
-        return false;
-    return true;
+    return llvm::all_of(Spelling.drop_front(),
+                        [](char C) { return llvm::isDigit(C); });
   }
 
   static std::string unquote(llvm::StringRef Text) {
@@ -452,7 +451,7 @@ private:
       }
       unsigned Depth = 1;
       bool Closed = false;
-      std::string Predicate;
+      llvm::SmallVector<llvm::StringRef, 8> PredicateTokens;
       for (uint32_t K = Open + 1; K < Close; ++K) {
         const Token &Token = Tokens.getToken(TokenIndex(K));
         if (Token.Kind == TokenKind::LParen)
@@ -463,10 +462,9 @@ private:
             break;
           }
         }
-        if (!Predicate.empty())
-          Predicate += ' ';
-        Predicate += Tokens.getSpelling(TokenIndex(K)).str();
+        PredicateTokens.push_back(Tokens.getSpelling(TokenIndex(K)));
       }
+      std::string Predicate = llvm::join(PredicateTokens, " ");
       if (!Closed) {
         if (Report)
           Diagnostics.report(DiagnosticID::err_cfg_predicate,
@@ -903,15 +901,17 @@ llvm::Expected<meta::Value> Pruner::callConfigFunction(
   if (llvm::StringRef(Name).starts_with("@"))
     Name.erase(0, 1);
   if (llvm::StringRef(Name).starts_with("pllvm.")) {
-    if (Name == "pllvm.cfg" || Name == "pllvm.cfg_value" ||
-        Name == "pllvm.llvm_version" || Name == "pllvm.llvm_version_full" ||
-        Name == "pllvm.llvm_version_at_least" ||
-        Name == "pllvm.target_triple" || Name == "pllvm.target_arch" ||
-        Name == "pllvm.target_os" || Name == "pllvm.target_env" ||
-        Name == "pllvm.target_pointer_width" || Name == "pllvm.target_cpu" ||
-        Name == "pllvm.target_feature" || Name == "pllvm.feature" ||
-        Name == "pllvm.target_arch_is" || Name == "pllvm.target_os_is" ||
-        Name == "pllvm.target_env_is" || Name == "pllvm.str_eq")
+    if (llvm::StringSwitch<bool>(Name)
+            .Cases({"pllvm.cfg", "pllvm.cfg_value", "pllvm.llvm_version",
+                    "pllvm.llvm_version_full", "pllvm.llvm_version_at_least",
+                    "pllvm.target_triple", "pllvm.target_arch",
+                    "pllvm.target_os", "pllvm.target_env",
+                    "pllvm.target_pointer_width", "pllvm.target_cpu",
+                    "pllvm.target_feature", "pllvm.feature",
+                    "pllvm.target_arch_is", "pllvm.target_os_is",
+                    "pllvm.target_env_is", "pllvm.str_eq"},
+                   true)
+            .Default(false))
       return evaluateBuiltin(Name, Arguments, SourceLocation);
     Diagnostics.report(DiagnosticID::err_config_function_impure, SourceLocation,
                        {Name});

@@ -7,6 +7,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/BinaryFormat/Dwarf.h"
+#include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
@@ -136,6 +137,19 @@ static bool parseFastMathFlags(TokenCursor &Cursor, uint16_t &Flags);
 
 static bool parseFastMath(TokenCursor &Cursor, uint16_t &Flags);
 
+static uint16_t fastMathFlagForName(llvm::StringRef Name) {
+  return llvm::StringSwitch<uint16_t>(Name)
+      .Case("fast", FMFFast)
+      .Case("nnan", FMFNoNaNs)
+      .Case("ninf", FMFNoInfs)
+      .Case("nsz", FMFNoSignedZeros)
+      .Case("arcp", FMFAllowReciprocal)
+      .Case("contract", FMFAllowContract)
+      .Case("afn", FMFApproxFunc)
+      .Case("reassoc", FMFReassoc)
+      .Default(0);
+}
+
 static bool parseFastMathFlags(TokenCursor &Cursor, uint16_t &Flags) {
   bool Any = false;
   if (Cursor.atKeyword("none")) {
@@ -144,26 +158,14 @@ static bool parseFastMathFlags(TokenCursor &Cursor, uint16_t &Flags) {
     return true;
   }
   while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
-    if (Cursor.atKeyword("fast"))
-      Flags |= FMFFast;
-    else if (Cursor.atKeyword("nnan"))
-      Flags |= FMFNoNaNs;
-    else if (Cursor.atKeyword("ninf"))
-      Flags |= FMFNoInfs;
-    else if (Cursor.atKeyword("nsz"))
-      Flags |= FMFNoSignedZeros;
-    else if (Cursor.atKeyword("arcp"))
-      Flags |= FMFAllowReciprocal;
-    else if (Cursor.atKeyword("contract"))
-      Flags |= FMFAllowContract;
-    else if (Cursor.atKeyword("afn"))
-      Flags |= FMFApproxFunc;
-    else if (Cursor.atKeyword("reassoc"))
-      Flags |= FMFReassoc;
-    else {
+    uint16_t Flag = Cursor.at(TokenKind::Identifier)
+                        ? fastMathFlagForName(Cursor.spelling())
+                        : 0;
+    if (!Flag) {
       Cursor.advance();
       continue;
     }
+    Flags |= Flag;
     Any = true;
     Cursor.advance();
   }
@@ -179,25 +181,11 @@ static bool parseFastMath(TokenCursor &Cursor, uint16_t &Flags) {
     return Parsed;
   }
   bool Any = false;
-  while (true) {
-    if (Cursor.atKeyword("fast"))
-      Flags |= FMFFast;
-    else if (Cursor.atKeyword("nnan"))
-      Flags |= FMFNoNaNs;
-    else if (Cursor.atKeyword("ninf"))
-      Flags |= FMFNoInfs;
-    else if (Cursor.atKeyword("nsz"))
-      Flags |= FMFNoSignedZeros;
-    else if (Cursor.atKeyword("arcp"))
-      Flags |= FMFAllowReciprocal;
-    else if (Cursor.atKeyword("contract"))
-      Flags |= FMFAllowContract;
-    else if (Cursor.atKeyword("afn"))
-      Flags |= FMFApproxFunc;
-    else if (Cursor.atKeyword("reassoc"))
-      Flags |= FMFReassoc;
-    else
+  while (Cursor.at(TokenKind::Identifier)) {
+    uint16_t Flag = fastMathFlagForName(Cursor.spelling());
+    if (!Flag)
       break;
+    Flags |= Flag;
     Any = true;
     Cursor.advance();
   }
@@ -257,51 +245,32 @@ static std::optional<uint16_t> parseCallingConvName(llvm::StringRef Name) {
       .Default(std::nullopt);
 }
 
+static uint16_t instructionFlagForName(llvm::StringRef Name) {
+  return llvm::StringSwitch<uint16_t>(Name)
+      .Case("nuw", FlagNUW)
+      .Case("nsw", FlagNSW)
+      .Case("exact", FlagExact)
+      .Case("inbounds", FlagInBounds)
+      .Case("volatile", FlagVolatile)
+      .Case("inalloca", FlagInAlloca)
+      .Case("swifterror", FlagSwiftError)
+      .Case("atomic", FlagAtomic)
+      .Case("nusw", FlagNUSW)
+      .Case("nneg", FlagNNeg)
+      .Case("disjoint", FlagDisjoint)
+      .Case("samesign", FlagSameSign)
+      .Case("elementwise", FlagElementwise)
+      .Default(0);
+}
+
 static uint16_t parseInstructionFlags(TokenCursor &Cursor) {
   uint16_t Flags = 0;
-  while (true) {
-    if (Cursor.atKeyword("nuw")) {
-      Flags |= FlagNUW;
-      Cursor.advance();
-    } else if (Cursor.atKeyword("nsw")) {
-      Flags |= FlagNSW;
-      Cursor.advance();
-    } else if (Cursor.atKeyword("exact")) {
-      Flags |= FlagExact;
-      Cursor.advance();
-    } else if (Cursor.atKeyword("inbounds")) {
-      Flags |= FlagInBounds;
-      Cursor.advance();
-    } else if (Cursor.atKeyword("volatile")) {
-      Flags |= FlagVolatile;
-      Cursor.advance();
-    } else if (Cursor.atKeyword("inalloca")) {
-      Flags |= FlagInAlloca;
-      Cursor.advance();
-    } else if (Cursor.atKeyword("swifterror")) {
-      Flags |= FlagSwiftError;
-      Cursor.advance();
-    } else if (Cursor.atKeyword("atomic")) {
-      Flags |= FlagAtomic;
-      Cursor.advance();
-    } else if (Cursor.atKeyword("nusw")) {
-      Flags |= FlagNUSW;
-      Cursor.advance();
-    } else if (Cursor.atKeyword("nneg")) {
-      Flags |= FlagNNeg;
-      Cursor.advance();
-    } else if (Cursor.atKeyword("disjoint")) {
-      Flags |= FlagDisjoint;
-      Cursor.advance();
-    } else if (Cursor.atKeyword("samesign")) {
-      Flags |= FlagSameSign;
-      Cursor.advance();
-    } else if (Cursor.atKeyword("elementwise")) {
-      Flags |= FlagElementwise;
-      Cursor.advance();
-    } else {
+  while (Cursor.at(TokenKind::Identifier)) {
+    uint16_t Flag = instructionFlagForName(Cursor.spelling());
+    if (!Flag)
       break;
-    }
+    Flags |= Flag;
+    Cursor.advance();
   }
   return Flags;
 }
@@ -405,20 +374,17 @@ static bool isFloatingPointType(semir::Module &Module, semir::TypeId Type) {
 static uint16_t parseAtomicOrdering(TokenCursor &Cursor,
                                     TokenIndex &InvalidAt) {
   InvalidAt = TokenIndex();
-  uint16_t Ordering = 7;
-  if (Cursor.atKeyword("unordered"))
-    Ordering = 1;
-  else if (Cursor.atKeyword("monotonic"))
-    Ordering = 2;
-  else if (Cursor.atKeyword("acquire"))
-    Ordering = 4;
-  else if (Cursor.atKeyword("release"))
-    Ordering = 5;
-  else if (Cursor.atKeyword("acq_rel"))
-    Ordering = 6;
-  else if (Cursor.atKeyword("seq_cst"))
-    Ordering = 7;
-  else {
+  uint16_t Ordering = Cursor.at(TokenKind::Identifier)
+                          ? llvm::StringSwitch<uint16_t>(Cursor.spelling())
+                                .Case("unordered", 1)
+                                .Case("monotonic", 2)
+                                .Case("acquire", 4)
+                                .Case("release", 5)
+                                .Case("acq_rel", 6)
+                                .Case("seq_cst", 7)
+                                .Default(0)
+                          : 0;
+  if (Ordering == 0) {
     InvalidAt = Cursor.getIndex();
     return 7;
   }
@@ -507,62 +473,37 @@ static semir::ValueId makeConstantValue(semir::Module &Module,
 
 static std::optional<unsigned> getPredicate(llvm::StringRef Name,
                                             bool IsFloat) {
-  if (IsFloat) {
-    if (Name == "false")
-      return 10;
-    if (Name == "oeq")
-      return 11;
-    if (Name == "ogt")
-      return 12;
-    if (Name == "oge")
-      return 13;
-    if (Name == "olt")
-      return 14;
-    if (Name == "ole")
-      return 15;
-    if (Name == "one")
-      return 16;
-    if (Name == "ord")
-      return 17;
-    if (Name == "ueq")
-      return 18;
-    if (Name == "ugt")
-      return 19;
-    if (Name == "uge")
-      return 20;
-    if (Name == "ult")
-      return 21;
-    if (Name == "ule")
-      return 22;
-    if (Name == "une")
-      return 23;
-    if (Name == "uno")
-      return 24;
-    if (Name == "true")
-      return 25;
-    return std::nullopt;
-  }
-  if (Name == "eq")
-    return 0;
-  if (Name == "ne")
-    return 1;
-  if (Name == "ugt")
-    return 2;
-  if (Name == "uge")
-    return 3;
-  if (Name == "ult")
-    return 4;
-  if (Name == "ule")
-    return 5;
-  if (Name == "sgt")
-    return 6;
-  if (Name == "sge")
-    return 7;
-  if (Name == "slt")
-    return 8;
-  if (Name == "sle")
-    return 9;
-  return std::nullopt;
+  if (IsFloat)
+    return llvm::StringSwitch<std::optional<unsigned>>(Name)
+        .Case("false", 10)
+        .Case("oeq", 11)
+        .Case("ogt", 12)
+        .Case("oge", 13)
+        .Case("olt", 14)
+        .Case("ole", 15)
+        .Case("one", 16)
+        .Case("ord", 17)
+        .Case("ueq", 18)
+        .Case("ugt", 19)
+        .Case("uge", 20)
+        .Case("ult", 21)
+        .Case("ule", 22)
+        .Case("une", 23)
+        .Case("uno", 24)
+        .Case("true", 25)
+        .Default(std::nullopt);
+  return llvm::StringSwitch<std::optional<unsigned>>(Name)
+      .Case("eq", 0)
+      .Case("ne", 1)
+      .Case("ugt", 2)
+      .Case("uge", 3)
+      .Case("ult", 4)
+      .Case("ule", 5)
+      .Case("sgt", 6)
+      .Case("sge", 7)
+      .Case("slt", 8)
+      .Case("sle", 9)
+      .Default(std::nullopt);
 }
 
 void InstructionParser::parse(NodeId Node, semir::BlockId Block) {
@@ -687,19 +628,21 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     switch (Record.Kind) {
     case semir::TypeKind::Integer:
     case semir::TypeKind::Byte:
-      return "i" + std::to_string(Record.Data0);
+      return llvm::formatv("i{0}", Record.Data0).str();
     case semir::TypeKind::Pointer:
       return "ptr";
     case semir::TypeKind::Array:
-      return "[" + std::to_string(Record.Data1) + " x " +
-             TypeDisplay(semir::TypeId(Record.Data0)) + "]";
+      return llvm::formatv("[{0} x {1}]", Record.Data1,
+                           TypeDisplay(semir::TypeId(Record.Data0)))
+          .str();
     case semir::TypeKind::Vector:
-      return "<" + std::to_string(Record.Data1) + " x " +
-             TypeDisplay(semir::TypeId(Record.Data0)) + ">";
+      return llvm::formatv("<{0} x {1}>", Record.Data1,
+                           TypeDisplay(semir::TypeId(Record.Data0)))
+          .str();
     case semir::TypeKind::Struct: {
       semir::NameId Name(Record.Data2);
       if (Name.isValid())
-        return ("%" + Context.Module.Names.get(Name)).str();
+        return llvm::formatv("%{0}", Context.Module.Names.get(Name)).str();
       return "<anonymous struct>";
     }
     default:
@@ -826,15 +769,16 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
     if (!Cursor.at(TokenKind::Identifier))
       return false;
     llvm::StringRef Word = Cursor.spelling();
-    if (Word == "void" || Word == "ptr" || Word == "label" || Word == "token" ||
-        Word == "metadata" || Word == "half" || Word == "bfloat" ||
-        Word == "float" || Word == "double" || Word == "x86_fp80" ||
-        Word == "fp128" || Word == "ppc_fp128" || Word == "str" ||
-        Word == "list" || Word == "target")
+    if (llvm::StringSwitch<bool>(Word)
+            .Cases({"void", "ptr", "label", "token", "metadata", "half",
+                    "bfloat", "float", "double", "x86_fp80", "fp128",
+                    "ppc_fp128", "str", "list", "target"},
+                   true)
+            .Default(false))
       return true;
     if (Word.size() > 1 && (Word.front() == 'i' || Word.front() == 'b'))
       return llvm::all_of(Word.drop_front(),
-                          [](char C) { return C >= '0' && C <= '9'; });
+                          [](char C) { return llvm::isDigit(C); });
     return false;
   };
   auto IsValueKeyword = [](llvm::StringRef Word) {
@@ -1968,11 +1912,9 @@ void InstructionParser::parseBody(NodeId Node, semir::BlockId Block) {
       if (Cursor.at(TokenKind::Identifier) &&
           !isKnownAttributeName(Convention) && !IsTypeKeyword() &&
           !IsValueKeyword(Convention) && !Cursor.atKeyword("addrspace")) {
-        std::string Message = "unknown calling convention '";
-        Message += Convention.str();
-        Message += "'";
-        Context.Host.reportError(DiagnosticID::err_invalid_instruction,
-                                 Cursor.getIndex(), {Message});
+        Context.Host.reportError(
+            DiagnosticID::err_invalid_instruction, Cursor.getIndex(),
+            {("unknown calling convention '" + Convention + "'").str()});
         Cursor.advance();
       }
       break;

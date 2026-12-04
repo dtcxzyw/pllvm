@@ -97,19 +97,14 @@ bool isFloatTypeSpelling(llvm::StringRef Spelling) {
 }
 
 semir::FloatKind getFloatKindSpelling(llvm::StringRef Name) {
-  if (Name == "half")
-    return semir::FloatKind::Half;
-  if (Name == "bfloat")
-    return semir::FloatKind::BFloat;
-  if (Name == "float")
-    return semir::FloatKind::Float;
-  if (Name == "x86_fp80")
-    return semir::FloatKind::X86_FP80;
-  if (Name == "fp128")
-    return semir::FloatKind::FP128;
-  if (Name == "ppc_fp128")
-    return semir::FloatKind::PPC_FP128;
-  return semir::FloatKind::Double;
+  return llvm::StringSwitch<semir::FloatKind>(Name)
+      .Case("half", semir::FloatKind::Half)
+      .Case("bfloat", semir::FloatKind::BFloat)
+      .Case("float", semir::FloatKind::Float)
+      .Case("x86_fp80", semir::FloatKind::X86_FP80)
+      .Case("fp128", semir::FloatKind::FP128)
+      .Case("ppc_fp128", semir::FloatKind::PPC_FP128)
+      .Default(semir::FloatKind::Double);
 }
 
 /// Parses an array or vector count: an integer literal or a compile-time

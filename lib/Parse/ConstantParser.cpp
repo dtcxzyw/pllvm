@@ -91,11 +91,14 @@ static bool isTypeStart(const TokenCursor &Cursor) {
     return true;
   case TokenKind::Identifier: {
     llvm::StringRef Spelling = Cursor.spelling();
-    return Spelling == "void" || Spelling == "ptr" || Spelling == "label" ||
-           Spelling == "token" || Spelling == "metadata" || Spelling == "str" ||
-           Spelling == "list" || Spelling == "target" ||
-           Spelling == "x86_amx" || isIntegerTypeName(Spelling) ||
-           isByteTypeName(Spelling) || isFloatTypeName(Spelling);
+    if (llvm::StringSwitch<bool>(Spelling)
+            .Cases({"void", "ptr", "label", "token", "metadata", "str", "list",
+                    "target", "x86_amx"},
+                   true)
+            .Default(false))
+      return true;
+    return isIntegerTypeName(Spelling) || isByteTypeName(Spelling) ||
+           isFloatTypeName(Spelling);
   }
   default:
     return false;

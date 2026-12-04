@@ -11,6 +11,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSet.h"
@@ -110,13 +111,11 @@ static std::string valueKey(const Value &InputValue) {
 
 static std::string joinSpellings(const TokenizedBuffer &Tokens, uint32_t Begin,
                                  uint32_t End) {
-  std::string Text;
-  for (uint32_t I = Begin; I < End; ++I) {
-    if (!Text.empty())
-      Text += " ";
-    Text += Tokens.getSpelling(TokenIndex(I));
-  }
-  return Text;
+  llvm::SmallVector<llvm::StringRef, 0> Spellings;
+  Spellings.reserve(End - Begin);
+  for (uint32_t I = Begin; I < End; ++I)
+    Spellings.push_back(Tokens.getSpelling(TokenIndex(I)));
+  return llvm::join(Spellings, " ");
 }
 
 namespace {
@@ -276,6 +275,15 @@ static llvm::StringRef argumentSpelling(const Argument &Argument,
     if (Entry.first == Index)
       return Entry.second;
   return {};
+}
+
+/// Returns the space-joined spelling of an argument's tokens.
+static std::string joinArgumentSpellings(const Argument &Argument) {
+  llvm::SmallVector<llvm::StringRef, 0> Spellings;
+  Spellings.reserve(Argument.Tokens.size());
+  for (size_t I = 0; I != Argument.Tokens.size(); ++I)
+    Spellings.push_back(argumentSpelling(Argument, I));
+  return llvm::join(Spellings, " ");
 }
 
 /// Returns a view of the synthetic spelling recorded for one output token, or
@@ -848,9 +856,8 @@ void Expander::collectMetaDefinitions() {
     auto IsHeaderTypeName = [](llvm::StringRef Spelling) {
       if (Spelling.starts_with("i") || Spelling.starts_with("b")) {
         llvm::StringRef Digits = Spelling.drop_front();
-        return !Digits.empty() && llvm::all_of(Digits, [](char C) {
-          return C >= '0' && C <= '9';
-        });
+        return !Digits.empty() &&
+               llvm::all_of(Digits, [](char C) { return llvm::isDigit(C); });
       }
       return llvm::StringSwitch<bool>(Spelling)
           .Cases({"void", "ptr", "str", "float", "double", "half", "bfloat",
@@ -1361,12 +1368,7 @@ Value Expander::argumentValue(const Argument &Argument,
     return StringResult;
   }
   // Only the aggregate cases below need the space-joined argument text.
-  std::string Text;
-  for (size_t I = 0; I != Argument.Tokens.size(); ++I) {
-    if (!Text.empty())
-      Text += " ";
-    Text += argumentSpelling(Argument, I);
-  }
+  std::string Text = joinArgumentSpellings(Argument);
   switch (Argument.Kind) {
   case meta::Parameter::Kind::Type: {
     Value TypeValue = Value::text(ValueKind::Type, Text);
@@ -1526,12 +1528,7 @@ llvm::Expected<Value> Expander::findConstant(llvm::StringRef Name) {
         uint32_t ArgumentEnd = ArgumentIndex;
         while (ArgumentEnd < Close && !at(ArgumentEnd, TokenKind::Comma))
           ++ArgumentEnd;
-        std::string Text;
-        for (uint32_t J = ArgumentIndex; J < ArgumentEnd; ++J) {
-          if (!Text.empty())
-            Text += " ";
-          Text += Tokens.getSpelling(TokenIndex(J));
-        }
+        std::string Text = joinSpellings(Tokens, ArgumentIndex, ArgumentEnd);
         if (!Text.empty()) {
           if (at(ArgumentIndex, TokenKind::Integer))
             Arguments.push_back(Value::integer(llvm::APInt(
@@ -2538,7 +2535,7 @@ static bool isGeneratedMacroName(llvm::StringRef Name) {
   if (!Name.consume_front("%__pllvm_macro_"))
     return false;
   size_t Digits = 0;
-  while (Digits != Name.size() && Name[Digits] >= '0' && Name[Digits] <= '9')
+  while (Digits != Name.size() && llvm::isDigit(Name[Digits]))
     ++Digits;
   return Digits != 0 && Digits != Name.size() && Name[Digits] == '_';
 }

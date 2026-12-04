@@ -6,6 +6,7 @@
 #include "pllvm/Parse/Lexer.h"
 #include "pllvm/Syntax/Attributes.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/StringSwitch.h"
 
@@ -489,19 +490,15 @@ bool ParserImpl::isTypeKeywordToken(TokenIndex Index) const {
     return true;
   case TokenKind::Identifier: {
     llvm::StringRef Spelling = Tokens.getSpelling(Index);
-    if (Spelling == "void" || Spelling == "ptr" || Spelling == "label" ||
-        Spelling == "token" || Spelling == "metadata" || Spelling == "str" ||
-        Spelling == "list" || Spelling == "target" || Spelling == "x86_amx" ||
-        Spelling == "half" || Spelling == "bfloat" || Spelling == "float" ||
-        Spelling == "double" || Spelling == "x86_fp80" || Spelling == "fp128" ||
-        Spelling == "ppc_fp128")
+    if (llvm::StringSwitch<bool>(Spelling)
+            .Cases({"void", "ptr", "label", "token", "metadata", "str", "list",
+                    "target", "x86_amx", "half", "bfloat", "float", "double",
+                    "x86_fp80", "fp128", "ppc_fp128"},
+                   true)
+            .Default(false))
       return true;
-    if (Spelling.size() > 1 && Spelling.front() == 'i') {
-      uint64_t Bits = 0;
-      if (!Spelling.drop_front().getAsInteger(10, Bits) && Bits != 0)
-        return true;
-    }
-    if (Spelling.size() > 1 && Spelling.front() == 'b') {
+    if (Spelling.size() > 1 &&
+        (Spelling.front() == 'i' || Spelling.front() == 'b')) {
       uint64_t Bits = 0;
       if (!Spelling.drop_front().getAsInteger(10, Bits) && Bits != 0)
         return true;
@@ -1089,7 +1086,7 @@ NodeId ParserImpl::parseTypeNode(TokenIndex Limit, bool Diagnose) {
           Kind = TypeNodeKind::TargetExt;
         else if (Word.starts_with("i") && Word.size() > 1 &&
                  llvm::all_of(Word.drop_front(),
-                              [](char C) { return C >= '0' && C <= '9'; }))
+                              [](char C) { return llvm::isDigit(C); }))
           Kind = TypeNodeKind::Integer;
         else if (Word == "half" || Word == "bfloat" || Word == "float" ||
                  Word == "double" || Word == "x86_fp80" || Word == "fp128" ||
@@ -1412,7 +1409,7 @@ void ParserImpl::parseMetadataItem() {
   TokenIndex End = findEndOfLine(Start);
   llvm::StringRef Name = Tokens.getSpelling(Start);
   bool Numeric = Name.size() > 1 && llvm::all_of(Name.drop_front(), [](char C) {
-                   return C >= '0' && C <= '9';
+                   return llvm::isDigit(C);
                  });
   Cursor.advancePast(End);
   addItem(Numeric ? NodeKind::MetadataDefinition : NodeKind::NamedMetadata,
