@@ -3,7 +3,12 @@ add_library(pllvmMeta STATIC
   Interpreter.cpp
   JIT.cpp
   JITExecutor.cpp
+  JITInstructions.cpp
+  JITIntrinsics.cpp
+  JITOperands.cpp
+  JITQuotes.cpp
   JITRuntime.cpp
+  JITSupport.cpp
   Reflection.cpp
   ValueABI.cpp)
 target_include_directories(pllvmMeta PUBLIC "${PROJECT_SOURCE_DIR}/include")
