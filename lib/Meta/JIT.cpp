@@ -16,6 +16,7 @@
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/TargetSelect.h"
+#include "llvm/Support/Threading.h"
 
 #include <atomic>
 #include <string>
@@ -41,13 +42,12 @@ static std::string takePendingBuilderError() {
 }
 
 static void initializeNativeTarget() {
-  static bool Initialized = false;
-  if (Initialized)
-    return;
-  llvm::InitializeNativeTarget();
-  llvm::InitializeNativeTargetAsmPrinter();
-  llvm::InitializeNativeTargetAsmParser();
-  Initialized = true;
+  static llvm::once_flag Flag;
+  llvm::call_once(Flag, [] {
+    llvm::InitializeNativeTarget();
+    llvm::InitializeNativeTargetAsmPrinter();
+    llvm::InitializeNativeTargetAsmParser();
+  });
 }
 
 namespace {

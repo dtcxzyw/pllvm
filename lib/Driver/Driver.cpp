@@ -1059,14 +1059,8 @@ const std::string &ModuleCompiler::cacheConfiguration() const {
   for (const std::string &Sanitizer : OptsRef.Sanitizers)
     Configuration += ";sanitize=" + Sanitizer;
   if (!OptsRef.PathRemaps.empty()) {
-    std::string Remaps;
-    for (const std::string &Remap : OptsRef.PathRemaps) {
-      if (!Remaps.empty())
-        Remaps += "\0";
-      Remaps += Remap;
-    }
-    Configuration +=
-        ";path-remaps=" + llvm::utohexstr(llvm::hash_value(Remaps));
+    uint64_t RemapHash = llvm::hash_combine_range(OptsRef.PathRemaps);
+    Configuration += ";path-remaps=" + llvm::utohexstr(RemapHash);
   }
   if (!OptsRef.DebugCompilationDir.empty())
     Configuration +=
