@@ -155,6 +155,7 @@ extension folds into a load while sign extension costs an instruction. When the
 fact comes from a load, `!range` metadata can express it instead.
 
 ```llvm
+; A wider index is truncated to the target's pointer index width.
 %idx = zext nneg i32 %i to i64
 %p = getelementptr inbounds i32, ptr %base, i64 %idx
 
@@ -162,9 +163,12 @@ fact comes from a load, `!range` metadata can express it instead.
 !0 = !{i32 0, i32 100}
 ```
 
-When a GEP index is non-negative and narrower than a register, extend it with
-`zext nneg` yourself. LLVM promotes GEP indices to register width and otherwise
-defaults to sign extension.
+LLVM extends GEP indices to the target's pointer index width, which comes from
+the data layout. When an index is known non-negative and needs widening, use
+`zext nneg` instead of relying on implicit sign extension. A wider index type is
+fine: GEP truncates it to the target's pointer index width. That width is not a
+source-level register width, and portable source should not assume a particular
+value for it.
 
 ### Pointer facts
 
