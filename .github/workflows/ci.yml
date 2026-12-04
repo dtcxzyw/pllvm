@@ -127,6 +127,8 @@ jobs:
           PLLVM_INSTALL_PRESET=dev PLLVM_INSTALL_SKIP_BUILD=1 \
             ./install.sh "$prefix"
           test -f "$prefix/share/pllvm/library/libc/stdlib.pll"
+          test -x "$prefix/bin/portc"
+          "$prefix/bin/portc" --help >/dev/null
           work=$(mktemp -d)
           "$prefix/bin/pllvm" new "$work/installed" --bin
           (cd "$work/installed" && "$prefix/bin/pllvm" run) \

@@ -29,8 +29,8 @@ settings.
 
 ## Install to a prefix
 
-`install.sh` builds the selected preset and installs the compiler, the Python
-package tool, and the bundled library sources:
+`install.sh` builds the selected preset and installs the compiler, `portc`, the
+Python package tool, and the bundled library sources:
 
 ```sh
 ./install.sh /usr/local

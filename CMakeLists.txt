@@ -260,3 +260,9 @@ install(DIRECTORY "${PROJECT_SOURCE_DIR}/python/pllvm_pkg"
         PATTERN "__pycache__" EXCLUDE)
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/pllvm")
+install(PROGRAMS "${PROJECT_SOURCE_DIR}/tools/portc/portc.py"
+        DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        RENAME portc)
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/tools/portc"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/pllvm"
+        FILES_MATCHING PATTERN "*.py")

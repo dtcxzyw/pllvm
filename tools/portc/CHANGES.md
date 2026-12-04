@@ -1,7 +1,5 @@
 # portc changes made while porting SQLite, curl, git, xz, zstd, jq, PCRE2, and libxml2
 
-These files live under `work/` and are not committed.
-
 ## `portc.py`
 
 - **Unique module stems**: pllvm derives module names from file stems and

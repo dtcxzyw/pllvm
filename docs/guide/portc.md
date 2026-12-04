@@ -2,16 +2,15 @@
 
 `portc` turns an upstream C build into a normal pllvm package. It is a
 generator, not a second build system: the result has `pllvm.toml` and
-`src/*.pll` and is built with the ordinary `pllvm build` command.
-
-It lives in `tools/portc/` and is run from a source checkout. The full tool
-reference is in
+`src/*.pll` and is built with the ordinary `pllvm build` command. The install
+script installs it as the `portc` command; it needs Python 3.11+ and the
+matching LLVM tools. The full tool reference is in
 [tools/portc/README.md](https://github.com/dtcxzyw/pllvm/blob/main/tools/portc/README.md).
 
 ## Quick start
 
 ```sh
-python3 tools/portc/portc.py new libyaml \
+portc new libyaml \
   --source /path/to/yaml-0.2.5.tar.gz \
   --sha256 c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4 \
   --configure './configure --disable-shared' \
@@ -19,17 +18,20 @@ python3 tools/portc/portc.py new libyaml \
 ```
 
 `new` unpacks the local archive, performs the native build, translates the C
-translation units, and builds the generated package under `work/libyaml`.
-Pass `--no-build` to stop after generation.
+translation units, and builds the generated package under `libyaml` in the
+current directory. Pass `--no-build` to stop after generation.
 
 `--source` is a local archive path. Once `vendor/` exists, `fetch` reuses it.
 `generate` and `build` do not unpack archives; they use the local `vendor/` and
 `build/native-src/` trees. The generated package never downloads anything.
 
+`--pllvm` defaults to `pllvm` on `PATH`; pass another compiler path when needed.
+`--llvm-bin` defaults to the LLVM tools on `PATH`.
+
 The generated project is ordinary pllvm:
 
 ```sh
-cd work/libyaml
+cd libyaml
 pllvm build --release
 ```
 
@@ -55,7 +57,7 @@ separate from the generated package's normal `[profile.*] opt-level`.
 ## Generated project
 
 ```text
-work/libyaml/
+libyaml/
   portc.toml       generation recipe
   pllvm.toml       normal package manifest
   src/
@@ -75,11 +77,11 @@ precompiled as a support module and linked into the package binaries.
 ## Commands
 
 ```sh
-portc.py new NAME --source ARCHIVE [options]  # unpack, generate, and build
-portc.py generate RECIPE                      # regenerate the package
-portc.py build RECIPE [--regenerate]          # regenerate if asked, then build
-portc.py fetch RECIPE                         # unpack the local archive only
-portc.py clean RECIPE                         # remove pllvm build output
+portc new NAME --source ARCHIVE [options]  # unpack, generate, and build
+portc generate RECIPE                      # regenerate the package
+portc build RECIPE [--regenerate]          # regenerate if asked, then build
+portc fetch RECIPE                         # unpack the local archive only
+portc clean RECIPE                         # remove pllvm build output
 ```
 
 Common options:

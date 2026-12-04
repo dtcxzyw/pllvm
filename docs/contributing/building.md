@@ -110,7 +110,9 @@ The installed layout is relocatable:
 
 ```text
 <prefix>/bin/pllvm
+<prefix>/bin/portc
 <prefix>/share/pllvm/library/libc/*.pll
+<prefix>/share/pllvm/portc/*.py
 <prefix>/share/pllvm/python/pllvm_pkg/*.py
 ```
 

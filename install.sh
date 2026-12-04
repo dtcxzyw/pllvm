@@ -124,5 +124,6 @@ uv pip install --target "$PYTHON_DIR" --require-hashes \
 
 printf '\ninstalled pllvm to %s\n' "$PREFIX"
 printf '  compiler: %s/bin/pllvm\n' "$PREFIX"
+printf '  portc:    %s/bin/portc\n' "$PREFIX"
 printf '  library:  %s/share/pllvm/library\n' "$PREFIX"
 printf '  tooling:  %s\n' "$PYTHON_DIR"

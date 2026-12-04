@@ -62,6 +62,7 @@ macro at compile time. Generated code carries no template or macro machinery.
   generation through clang.
 - A package tool that resolves dependencies, builds modules, links binaries,
   and runs tests and benchmarks.
+- `portc`, which turns an existing C build into a pllvm package.
 
 ## Build from source
 
@@ -88,8 +89,8 @@ To build a release tree and install it under a prefix:
 ./install.sh /usr/local
 ```
 
-The script installs the compiler, the Python package tool, and the bundled
-library sources. Use `PLLVM_INSTALL_PRESET=dev` to install a development build,
+The script installs the compiler, `portc`, the Python package tool, and the
+bundled library sources. Use `PLLVM_INSTALL_PRESET=dev` to install a development build,
 or `PLLVM_INSTALL_SKIP_BUILD=1` to install an existing `build/<preset>` tree.
 
 ## Create a package

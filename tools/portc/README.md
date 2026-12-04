@@ -1,15 +1,16 @@
 # portc: generate a normal pllvm project from C
 
-`portc.py` translates an upstream C build into a normal pllvm package. It does
+`portc` translates an upstream C build into a normal pllvm package. It does
 not own the final build: the generated project has `pllvm.toml` and `src/*.pll`,
-and is built with the ordinary `pllvm build` command.
+and is built with the ordinary `pllvm build` command. It is installed with the
+toolchain.
 
 ## Quick start
 
 The libyaml port can be generated with:
 
 ```sh
-python3 tools/portc/portc.py new libyaml \
+portc new libyaml \
   --source /path/to/yaml-0.2.5.tar.gz \
   --sha256 c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4 \
   --version 0.2.5 --license MIT --license-file License \
@@ -25,9 +26,9 @@ vendor tree needs the archive.
 After generation:
 
 ```sh
-make -C work/libyaml
+make -C libyaml
 # or
-pllvm build --release
+cd libyaml && pllvm build --release
 ```
 
 The binaries are in `build/release/`.
@@ -35,7 +36,7 @@ The binaries are in `build/release/`.
 ## Generated project
 
 ```text
-work/libyaml/
+libyaml/
   portc.toml       generation recipe: upstream, native build, translation
   pllvm.toml       normal package manifest
   src/
@@ -239,11 +240,11 @@ supports target CPU/features and codegen defaults. All of these flow through
 ## Commands
 
 ```sh
-portc.py new NAME --source ARCHIVE [options]  # unpack, generate, and build
-portc.py generate RECIPE                      # regenerate the pllvm package
-portc.py build RECIPE [--regenerate]          # generate if needed, then pllvm build
-portc.py fetch RECIPE                         # unpack the local archive only
-portc.py clean RECIPE                         # pllvm clean
+portc new NAME --source ARCHIVE [options]  # unpack, generate, and build
+portc generate RECIPE                      # regenerate the pllvm package
+portc build RECIPE [--regenerate]          # generate if needed, then pllvm build
+portc fetch RECIPE                         # unpack the local archive only
+portc clean RECIPE                         # pllvm clean
 ```
 
 Useful generation options:
