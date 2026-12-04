@@ -829,6 +829,11 @@ struct Sema::Impl : codegen::CImportHooks,
     ParseTree &Tree = this->syntax().Tree;
     TokenIndex Location = Emission.OpcodeToken.isValid() ? Emission.OpcodeToken
                                                          : Emission.Location;
+    if (!Emission.ResultName.empty() &&
+        (NamedValues.count(Emission.ResultName) ||
+         NamedBlocks.count(Emission.ResultName)))
+      error(DiagnosticID::err_duplicate_definition, Emission.Location,
+            {Emission.ResultName});
     if (Emission.Alignment != 0 && !isValidAlignment(Emission.Alignment))
       error(DiagnosticID::err_invalid_attribute, Location,
             {"alignment must be a non-zero power of two"});
@@ -995,6 +1000,9 @@ struct Sema::Impl : codegen::CImportHooks,
       semir::ValueId Value = Module.Values.add(
           semir::ValueKind::Instruction, Emission.Type, Inst.getRawEncoding());
       if (!Emission.ResultName.empty()) {
+        // The duplicate is already diagnosed. Still register the later value
+        // so forward references resolve and do not produce cascading unknown
+        // symbol errors.
         NamedValues[Emission.ResultName] = Value;
         resolveDeferredLocal(Module.Blocks.get(Emission.Block).Parent,
                              Emission.ResultName, Value);
@@ -13837,13 +13845,30 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
         ParamType = parseType(TypeCursor);
       }
       std::string ParamName;
-      for (uint32_t I =
-               this->syntax().Tree.getTokenIndex(Parameter).getRawEncoding();
+      // The parameter name follows the type and any attributes. Type names
+      // and typed attribute payloads are also LocalName tokens, so only
+      // accept a LocalName at the top level after the type.
+      uint32_t NameStart =
+          this->syntax().Tree.getTokenIndex(Parameter).getRawEncoding();
+      if (TypeNode.isValid())
+        NameStart =
+            this->syntax().Tree.getEndTokenIndex(TypeNode).getRawEncoding() + 1;
+      unsigned NameDepth = 0;
+      for (uint32_t I = NameStart;
            I <=
            this->syntax().Tree.getEndTokenIndex(Parameter).getRawEncoding();
            ++I) {
-        if (this->syntax().Tokens.getToken(TokenIndex(I)).Kind ==
-            TokenKind::LocalName)
+        TokenKind Kind = this->syntax().Tokens.getToken(TokenIndex(I)).Kind;
+        if (Kind == TokenKind::LParen || Kind == TokenKind::LBracket) {
+          ++NameDepth;
+          continue;
+        }
+        if (Kind == TokenKind::RParen || Kind == TokenKind::RBracket) {
+          if (NameDepth != 0)
+            --NameDepth;
+          continue;
+        }
+        if (Kind == TokenKind::LocalName && NameDepth == 0)
           ParamName =
               stripSigil(this->syntax().Tokens.getSpelling(TokenIndex(I)));
       }
@@ -13897,6 +13922,18 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
         break;
     }
     expect(Cursor, TokenKind::RParen, ")");
+  }
+
+  // Parameters, instruction results, and block labels share LLVM's single
+  // local value namespace. Reject duplicates at the signature instead of
+  // letting the later definition silently shadow the earlier one.
+  llvm::StringSet<> SeenParamNames;
+  for (size_t I = 0; I != ParamNames.size(); ++I) {
+    if (ParamNames[I].empty() || SeenParamNames.insert(ParamNames[I]).second)
+      continue;
+    TokenIndex Location =
+        I < ParamLocations.size() ? ParamLocations[I] : NameIndex;
+    error(DiagnosticID::err_duplicate_definition, Location, {ParamNames[I]});
   }
 
   semir::TypeId FunctionType =
@@ -14397,6 +14434,9 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
     // above, so it also detects duplicate labels.
     NamedBlockLabels.push_back(std::move(Label));
     llvm::StringRef StoredLabel = NamedBlockLabels.back();
+    if (!StoredLabel.empty() && NamedValues.count(StoredLabel))
+      error(DiagnosticID::err_duplicate_definition, LabelIndex,
+            {StoredLabel.str()});
     auto Inserted = NamedBlocks.try_emplace(StoredLabel, semir::BlockId());
     if (!Inserted.second) {
       error(DiagnosticID::err_duplicate_definition, LabelIndex,
@@ -15985,9 +16025,16 @@ semir::ValueId Sema::Impl::lookupValue(llvm::StringRef Name, TokenIndex Index,
   auto It = NamedValues.find(Name);
   if (It != NamedValues.end())
     return It->second;
-  auto BlockIt = NamedBlocks.find(Name);
-  if (BlockIt != NamedBlocks.end())
-    return makeBlockValue(BlockIt->second);
+  // Block labels are values in branch and block-list positions only. A phi
+  // incoming value or another ordinary operand that names a block must stay a
+  // forward value reference; returning the block here would make lowering
+  // produce a label where the operand type expects a scalar.
+  if (Expected.isValid() &&
+      Module.Types.get(Expected).Kind == semir::TypeKind::Label) {
+    auto BlockIt = NamedBlocks.find(Name);
+    if (BlockIt != NamedBlocks.end())
+      return makeBlockValue(BlockIt->second);
+  }
   if (CurrentFunction.isValid() && Expected.isValid()) {
     // A phi value may be defined by a later block in the same function.
     // Record the use and patch the placeholder when the definition appears.

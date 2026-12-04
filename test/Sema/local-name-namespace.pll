@@ -1,0 +1,36 @@
+; RUN: not %pllvm --check %s 2>&1 | %FileCheck %s --implicit-check-not="module verification failed"
+
+; LLVM has one function-local value namespace for parameters, instruction
+; results, and basic block labels. All three kinds of collision are errors.
+
+; CHECK-DAG: error: redefinition of 'a'
+; CHECK-DAG: error: redefinition of 'x'
+; CHECK-DAG: error: redefinition of 'y'
+; CHECK-DAG: error: redefinition of 'block'
+
+define i32 @duplicate_parameter(i32 %a, i32 %a) {
+entry:
+  ret i32 %a
+}
+
+define i32 @duplicate_result(i32 %a) {
+entry:
+  %x = add i32 %a, 1
+  %x = add i32 %a, 2
+  ret i32 %x
+}
+
+define i32 @block_and_parameter(i32 %y) {
+entry:
+  br label %y
+y:
+  ret i32 %y
+}
+
+define i32 @block_and_result(i32 %a) {
+entry:
+  br label %block
+block:
+  %block = add i32 %a, 1
+  ret i32 %block
+}
