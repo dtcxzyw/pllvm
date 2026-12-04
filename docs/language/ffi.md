@@ -219,6 +219,5 @@ callers own the usual C contracts.
 
 The package is versioned with the compiler. Installed toolchains load library
 sources from `share/pllvm/library` next to the executable; the
-`PLLVM_LIBRARY_DIR` environment variable overrides that root. If a module is not
-present on disk, the compiler uses the copy embedded at build time. Freestanding
-targets do not provide the package.
+`PLLVM_LIBRARY_DIR` environment variable overrides that root. A missing module
+is a compile error. Freestanding targets do not provide the package.

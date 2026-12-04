@@ -42,32 +42,32 @@ TEST(Library, RecognizesBundledModulePaths) {
   EXPECT_FALSE(library::isLibraryModule("pllvmx.foo"));
 }
 
-TEST(Library, ProvidesEmbeddedModules) {
-  for (llvm::StringRef Area : {"ctype", "limits", "string", "stdlib", "stdio",
-                               "math", "time", "errno", "posix"}) {
-    std::string ModulePath = "pllvm.libc." + Area.str();
-    llvm::StringRef Source;
-    std::string DisplayPath;
-    ASSERT_TRUE(library::lookupLibrarySource(ModulePath, Source, DisplayPath))
-        << ModulePath;
-    EXPECT_FALSE(Source.empty()) << ModulePath;
-    EXPECT_TRUE(Source.contains("SPDX-License-Identifier")) << ModulePath;
-    EXPECT_FALSE(Source.contains('\0')) << ModulePath;
-    EXPECT_TRUE(llvm::StringRef(DisplayPath).starts_with("library/"))
-        << DisplayPath;
-  }
+TEST(Library, RequiresLibraryDirectory) {
+  llvm::StringRef Source;
+  std::string DisplayPath;
+  library::setLibraryDirectory("");
+  EXPECT_FALSE(
+      library::lookupLibrarySource("pllvm.libc.string", Source, DisplayPath));
+  EXPECT_FALSE(
+      library::lookupLibrarySource("pllvm.meta.size_le", Source, DisplayPath));
 }
 
 TEST(Library, RejectsUnknownModule) {
+  llvm::SmallString<128> Directory;
+  ASSERT_FALSE(
+      llvm::sys::fs::createUniqueDirectory("pllvm-library-test", Directory));
+  library::setLibraryDirectory(Directory);
   llvm::StringRef Source;
   std::string DisplayPath;
   EXPECT_FALSE(
       library::lookupLibrarySource("pllvm.libc.unknown", Source, DisplayPath));
   EXPECT_FALSE(
       library::lookupLibrarySource("pllvm.meta.size_le", Source, DisplayPath));
+  library::setLibraryDirectory("");
+  llvm::sys::fs::remove_directories(Directory);
 }
 
-TEST(Library, PrefersInstalledSources) {
+TEST(Library, LoadsInstalledSources) {
   llvm::SmallString<128> Directory;
   ASSERT_FALSE(
       llvm::sys::fs::createUniqueDirectory("pllvm-library-test", Directory));
@@ -90,13 +90,15 @@ TEST(Library, PrefersInstalledSources) {
   EXPECT_EQ(lookup("pllvm.alloc"), "installed alloc");
   EXPECT_EQ(lookup("pllvm.collections.vector"), "installed vector");
   EXPECT_EQ(lookup("pllvm"), "installed root");
-  // A module missing from the installed tree still has its embedded copy.
-  EXPECT_TRUE(llvm::StringRef(lookup("pllvm.libc.stdlib"))
-                  .contains("SPDX-License-Identifier"));
+
+  llvm::StringRef Source;
+  std::string DisplayPath;
+  EXPECT_FALSE(
+      library::lookupLibrarySource("pllvm.libc.stdlib", Source, DisplayPath));
 
   library::setLibraryDirectory("");
-  EXPECT_TRUE(llvm::StringRef(lookup("pllvm.libc.string"))
-                  .contains("SPDX-License-Identifier"));
+  EXPECT_FALSE(
+      library::lookupLibrarySource("pllvm.libc.string", Source, DisplayPath));
 
   llvm::sys::fs::remove_directories(Directory);
 }

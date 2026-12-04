@@ -119,10 +119,10 @@ The installed layout is relocatable:
 <prefix>/share/pllvm/python/pllvm_pkg/*.py
 ```
 
-The compiler looks for library sources relative to its own executable and falls
-back to the copies embedded at build time. `PLLVM_LIBRARY_DIR` overrides the
-library root. Every `.pll` file below that root is a module in the `pllvm`
-package. The package tool is invoked with the Python interpreter on
+The compiler looks for library sources relative to its own executable.
+`PLLVM_LIBRARY_DIR` overrides the library root. Every `.pll` file below that
+root is a module in the `pllvm` package. The package tool is invoked with the
+Python interpreter on
 `PATH`; set `PLLVM_PYTHON` to choose one explicitly. `PLLVM_PYTHONPATH`
 overrides the installed package-tool directory.
 

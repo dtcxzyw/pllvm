@@ -5,26 +5,15 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
-#include "llvm/ADT/Twine.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 
-#include <cstddef>
 #include <memory>
 #include <string>
 
 namespace pllvm::library {
 
 namespace {
-
-struct EmbeddedLibrarySource {
-  const char *ModulePath;
-  const char *SourcePath;
-  const unsigned char *Data;
-  size_t Size;
-};
-
-#include "LibrarySources.inc"
 
 struct LoadedSource {
   std::string Contents;
@@ -35,14 +24,6 @@ std::string SourceDirectory;
 llvm::StringMap<std::unique_ptr<LoadedSource>> LoadedSources;
 
 } // namespace
-
-static const EmbeddedLibrarySource *
-findEmbeddedSource(llvm::StringRef ModulePath) {
-  for (const EmbeddedLibrarySource &Source : EmbeddedLibrarySources)
-    if (ModulePath == Source.ModulePath)
-      return &Source;
-  return nullptr;
-}
 
 static llvm::StringRef relativeModulePath(llvm::StringRef ModulePath) {
   if (ModulePath == "pllvm")
@@ -121,19 +102,9 @@ void setLibraryDirectory(llvm::StringRef Directory) {
 
 bool lookupLibrarySource(llvm::StringRef ModulePath, llvm::StringRef &Source,
                          std::string &DisplayPath) {
-  if (!isLibraryModule(ModulePath))
+  if (SourceDirectory.empty() || !isLibraryModule(ModulePath))
     return false;
-  if (!SourceDirectory.empty() &&
-      readSourceFile(ModulePath, Source, DisplayPath))
-    return true;
-
-  const EmbeddedLibrarySource *Embedded = findEmbeddedSource(ModulePath);
-  if (!Embedded)
-    return false;
-  Source = llvm::StringRef(reinterpret_cast<const char *>(Embedded->Data),
-                           Embedded->Size);
-  DisplayPath = (llvm::Twine("library/") + Embedded->SourcePath).str();
-  return true;
+  return readSourceFile(ModulePath, Source, DisplayPath);
 }
 
 } // namespace pllvm::library

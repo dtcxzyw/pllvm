@@ -5,16 +5,13 @@
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; CHECK-DAG: declare {{.*}} @custom()
 ; CHECK-DAG: declare {{.*}} @root_fn()
-; CHECK-DAG: declare {{.*}} @strlen(
 
 import pllvm
 import pllvm.custom
-import pllvm.libc.string
 
 define i32 @main() {
 entry:
   %a = call i32 @root_fn()
   %b = call i32 @custom()
-  %c = call i64 @strlen(ptr null)
   ret i32 %a
 }

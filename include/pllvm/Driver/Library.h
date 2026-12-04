@@ -13,9 +13,8 @@ namespace pllvm::library {
 /// `pllvm.meta` is the compiler intrinsic namespace and is not a source module.
 bool isLibraryModule(llvm::StringRef ModulePath);
 
-/// Selects the root of the installed `library` tree. Modules missing from the
-/// tree fall back to the sources embedded in the compiler. An empty path
-/// restores the embedded sources.
+/// Selects the root of the installed `library` tree. An empty path disables
+/// library lookup.
 void setLibraryDirectory(llvm::StringRef Directory);
 
 /// Looks up a library module. On success, \p Source refers to the module text
