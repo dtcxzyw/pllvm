@@ -54,6 +54,7 @@
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Process.h"
 #include "llvm/Support/Signals.h"
 #include "llvm/Support/TargetSelect.h"
 
@@ -12427,13 +12428,13 @@ std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
   };
 
   if (CompileFunction(Definition) == builder::InvalidHandle) {
-    if (::getenv("PLLVM_DEBUG_JIT"))
+    if (llvm::sys::Process::GetEnv("PLLVM_DEBUG_JIT"))
       llvm::errs() << "JIT compile failed: " << Builder.lastError() << "\n";
     return std::nullopt;
   }
   std::string ErrorText;
   if (!Builder.verify(ErrorText)) {
-    if (::getenv("PLLVM_DEBUG_JIT"))
+    if (llvm::sys::Process::GetEnv("PLLVM_DEBUG_JIT"))
       llvm::errs() << "JIT verify failed: " << ErrorText << "\n";
     return std::nullopt;
   }

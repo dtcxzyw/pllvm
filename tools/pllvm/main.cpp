@@ -12,6 +12,7 @@
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/InitLLVM.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/Process.h"
 #include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -30,9 +31,10 @@ static std::string executableDirectory(const char *Argv0) {
 }
 
 static void configureLibrarySource(const char *Argv0) {
-  if (const char *Directory = std::getenv("PLLVM_LIBRARY_DIR");
-      Directory && *Directory && llvm::sys::fs::is_directory(Directory)) {
-    pllvm::library::setLibraryDirectory(Directory);
+  if (auto Directory = llvm::sys::Process::GetEnv("PLLVM_LIBRARY_DIR");
+      Directory && !Directory->empty() &&
+      llvm::sys::fs::is_directory(*Directory)) {
+    pllvm::library::setLibraryDirectory(*Directory);
     return;
   }
   std::string ExecutableDir = executableDirectory(Argv0);
@@ -50,9 +52,10 @@ static void configureLibrarySource(const char *Argv0) {
 }
 
 static std::string installedPythonDirectory(const char *Argv0) {
-  if (const char *Directory = std::getenv("PLLVM_PYTHONPATH");
-      Directory && *Directory && llvm::sys::fs::is_directory(Directory))
-    return Directory;
+  if (auto Directory = llvm::sys::Process::GetEnv("PLLVM_PYTHONPATH");
+      Directory && !Directory->empty() &&
+      llvm::sys::fs::is_directory(*Directory))
+    return *Directory;
   std::string ExecutableDir = executableDirectory(Argv0);
   llvm::SmallString<256> Candidate(ExecutableDir);
   llvm::sys::path::append(Candidate, "..", "share", "pllvm", "python");
@@ -61,8 +64,9 @@ static std::string installedPythonDirectory(const char *Argv0) {
 }
 
 static std::string findPython() {
-  if (const char *Python = std::getenv("PLLVM_PYTHON"); Python && *Python)
-    return Python;
+  if (auto Python = llvm::sys::Process::GetEnv("PLLVM_PYTHON");
+      Python && !Python->empty())
+    return *Python;
   for (const char *Name : {"python3", "python"}) {
     auto Program = llvm::sys::findProgramByName(Name);
     if (Program)
