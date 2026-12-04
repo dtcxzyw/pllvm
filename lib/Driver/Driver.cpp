@@ -4,7 +4,7 @@
 #include "pllvm/CodeGen/CImport.h"
 #include "pllvm/CodeGen/CodeGen.h"
 #include "pllvm/CodeGen/ExportHeader.h"
-#include "pllvm/Driver/LibcPackage.h"
+#include "pllvm/Driver/Library.h"
 #include "pllvm/IR/IR.h"
 #include "pllvm/Parse/Conditional.h"
 #include "pllvm/Parse/Lexer.h"
@@ -629,6 +629,8 @@ bool ModuleCompiler::isMappedPackage(llvm::StringRef Name) const {
 llvm::StringRef
 ModuleCompiler::packageNameFor(llvm::StringRef ModulePath,
                                llvm::StringRef Canonical) const {
+  if (library::isLibraryModule(ModulePath))
+    return ModulePath.split('.').first;
   if (ModulePath.contains('.'))
     return ModulePath.split('.').first;
   if (!OptsRef.ModulePath.empty() && OptsRef.ModulePath == ModulePath)
@@ -726,6 +728,11 @@ ModuleCompiler::resolveImport(llvm::StringRef Importer,
       Result.ModulePath = ModulePath.str();
     return Result;
   };
+
+  // The toolchain library is not backed by a search path. Its module path is
+  // also the canonical source identity.
+  if (library::isLibraryModule(ModulePath))
+    return Finish(ModulePath);
 
   // Hierarchical module roots take precedence. They map every file below the
   // root to the module path derived from its relative path, so unqualified
@@ -952,6 +959,11 @@ const Config &ModuleCompiler::moduleConfig() const {
     Configuration.setTarget(targetTriple());
     Configuration.setTargetCPU(OptsRef.TargetCPU);
     Configuration.setTargetFeatures(expandedTargetFeatures());
+    llvm::Triple ParsedTriple(targetTriple());
+    if (OptsRef.Freestanding)
+      Configuration.define("freestanding");
+    else if (ParsedTriple.getOS() != llvm::Triple::UnknownOS)
+      Configuration.define("hosted");
     for (const std::string &Definition : OptsRef.CFG) {
       size_t Equals = Definition.find('=');
       if (Equals == std::string::npos) {
@@ -1273,10 +1285,10 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   // they cannot reproduce the remarks requested for this invocation.
   if (wantsOptimizationRemarks(OptsRef))
     AllowCache = false;
-  bool BuiltinLibc = libc::isLibcPackage(Path);
+  bool Bundled = library::isLibraryModule(Path);
   std::string Canonical;
   std::string InterfacePath;
-  if (BuiltinLibc) {
+  if (Bundled) {
     Canonical = Path.str();
   } else {
     const ResolvedSource &Resolved = resolveSource(Path);
@@ -1332,14 +1344,13 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     ByPath[Canonical] = UnitPtr;
     return UnitPtr;
   }
-  if (!BuiltinLibc) {
-    std::string PathError;
-    if (!validateModulePath(ModulePathText, PathError)) {
-      Diagnostics.report(DiagnosticID::err_invalid_module_path,
-                         SourceLocation(),
-                         {ModulePathText + " (" + PathError + ")"});
-      return nullptr;
-    }
+  std::string PathError;
+  if (!validateModulePath(ModulePathText, PathError)) {
+    Diagnostics.report(DiagnosticID::err_invalid_module_path, SourceLocation(),
+                       {ModulePathText + " (" + PathError + ")"});
+    return nullptr;
+  }
+  if (!Bundled) {
     llvm::StringRef Stem = llvm::sys::path::stem(Path);
     llvm::StringRef Last = llvm::StringRef(ModulePathText).rsplit('.').second;
     if (Last.empty())
@@ -1392,14 +1403,14 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
 
   llvm::StringRef Source;
   FileID File;
-  if (BuiltinLibc) {
-    Source = libc::getLibcPackageSource(Path);
-    if (Source.empty()) {
-      Diagnostics.report(DiagnosticID::err_unknown_libc_area, SourceLocation(),
-                         {Path.str()});
+  std::string DisplayPath;
+  if (Bundled) {
+    if (!library::lookupLibrarySource(Path, Source, DisplayPath)) {
+      Diagnostics.report(DiagnosticID::err_unknown_library_module,
+                         SourceLocation(), {Path.str()});
       return nullptr;
     }
-    File = SourceManagerRef.addBuffer(Canonical, Source);
+    File = SourceManagerRef.addBuffer(DisplayPath, Source);
   } else {
     auto FileOrErr = SourceManagerRef.addFile(Canonical);
     if (!FileOrErr) {
@@ -1412,18 +1423,18 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   }
   // Hash the source already loaded into the source manager instead of reading
   // the file a second time.
-  uint64_t CacheSourceHash =
-      BuiltinLibc ? static_cast<uint64_t>(llvm::hash_value(Source))
-                  : hashContents(Source);
+  uint64_t CacheSourceHash = hashContents(Source);
   TokenizedBuffer Tokens = Lexer::tokenize(SourceManagerRef, File, Diagnostics);
   Tokens =
       pruneConditionalTokens(std::move(Tokens), moduleConfig(), Diagnostics);
   bool CacheDependencies = !OptsRef.EmitLLVM && !OptsRef.EmitLLVMText &&
                            !OptsRef.EmitAsm && !OptsRef.EmitObj &&
                            !OptsRef.Compile && OptsRef.LTO.empty();
+  // Interface-only builds have no object to cache, so their interface cache
+  // does not depend on whether the command produces dependency objects.
+  bool CacheInterfaces = CacheDependencies || !LinkMode;
   llvm::SmallVector<MacroSource, 0> LocalMacroSources =
-      BuiltinLibc ? llvm::SmallVector<MacroSource, 0>()
-                  : collectMacroSources(Tokens);
+      collectMacroSources(Tokens);
   llvm::SmallVector<MacroSource, 0> ImportedMacroSources;
   llvm::SmallVector<ImportSpec, 0> ProbeImports;
   llvm::SmallVector<SourceLocation, 0> ProbePlacementWarnings;
@@ -1432,18 +1443,19 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   bool ReuseProbe = false;
   bool Relexed = false;
   llvm::StringRef CurrentPackage = packageNameFor(ModulePathText, Canonical);
-  if (!BuiltinLibc) {
+  {
     TokenizedBuffer ProbeTokens = Tokens;
     DiagnosticEngine ProbeDiagnostics(SourceManagerRef);
     ParsedFile Probe = Parser::parseTokens(
         SourceManagerRef, std::move(ProbeTokens), ProbeDiagnostics);
     ProbeImports = collectImports(Probe, false, &ProbePlacementWarnings);
     for (ImportSpec &Spec : ProbeImports) {
-      if (libc::isLibcPackage(Spec.Path))
-        continue;
       std::string FullPath = Spec.Path;
       std::string LocalPath = Spec.Path;
-      if (llvm::StringRef(Spec.Path).contains('.')) {
+      if (library::isLibraryModule(Spec.Path)) {
+        // Absolute imports of the toolchain library do not belong to the
+        // importing package.
+      } else if (llvm::StringRef(Spec.Path).contains('.')) {
         llvm::StringRef Prefix = llvm::StringRef(Spec.Path).split('.').first;
         if (isMappedPackage(Prefix) || Prefix == CurrentPackage) {
           LocalPath = llvm::StringRef(Spec.Path).drop_front(Prefix.size() + 1);
@@ -1465,7 +1477,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
       std::string ResolvedModulePath =
           Spec.ResolvedModulePath.empty() ? FullPath : Spec.ResolvedModulePath;
       ModuleUnit *Dependency = compile(Spec.ResolvedPath, ResolvedModulePath,
-                                       CacheDependencies, !LinkMode);
+                                       CacheInterfaces, !LinkMode);
       if (!Dependency || !Dependency->Interface)
         continue;
       for (const semir::MetaItem &Item : Dependency->Interface->MetaItems) {
@@ -1530,9 +1542,6 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     // stream whenever expansion left the stream untouched.
     ReuseProbe = ProbeDiagnostics.getDiagnostics().empty();
     ProbeStorage = std::make_unique<ParsedFile>(std::move(Probe));
-  } else {
-    ExpandedHolder =
-        expandHygienicMacros(std::move(Tokens), Diagnostics, {}, DataLayout);
   }
   ExpandedTokens Expanded = std::move(*ExpandedHolder);
   std::unique_ptr<ParsedFile> Parsed;
@@ -1555,7 +1564,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     if (!CHeaderSets.empty()) {
       codegen::CImportOptions COptions;
       COptions.TargetTriple = targetTriple();
-      llvm::SmallString<256> CSourcePath(Canonical);
+      llvm::SmallString<256> CSourcePath(Bundled ? DisplayPath : Canonical);
       llvm::sys::path::remove_filename(CSourcePath);
       COptions.SourceDirectory = CSourcePath.str().str();
       COptions.IncludePaths.reserve(OptsRef.SearchPaths.size() +
@@ -1587,37 +1596,12 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     Imports = collectImports(*Unit.Parsed, true);
   }
   for (const ImportSpec &Spec : Imports) {
-    if (libc::isLibcPackage(Spec.Path)) {
-      llvm::Triple ParsedTriple(targetTriple());
-      if (OptsRef.Freestanding ||
-          ParsedTriple.getOS() == llvm::Triple::UnknownOS) {
-        Diagnostics.report(
-            DiagnosticID::err_c_abi, Spec.Location,
-            {"the pllvm.libc package is not available for freestanding "
-             "targets"});
-        return nullptr;
-      }
-      ModuleUnit *Dependency =
-          compile(Spec.Path, Spec.Path, !OptsRef.CacheDir.empty(), true);
-      if (!Dependency)
-        return nullptr;
-      ImportedModule Imported;
-      Imported.Module = Dependency->Interface.get();
-      Imported.Location = Spec.Location;
-      Imported.Range = Spec.Range;
-      Imported.Path = Spec.Path;
-      Imported.Alias = Spec.Alias;
-      Imported.Selected.append(Spec.Selected.begin(), Spec.Selected.end());
-      Imported.SelectedRanges.append(Spec.SelectedRanges.begin(),
-                                     Spec.SelectedRanges.end());
-      Imported.Glob = Spec.Glob;
-      Imported.FromInterface = Dependency->FromInterface;
-      Interfaces.push_back(std::move(Imported));
-      continue;
-    }
     std::string FullPath = Spec.Path;
     std::string LocalPath = Spec.Path;
-    if (llvm::StringRef(Spec.Path).contains('.')) {
+    if (library::isLibraryModule(Spec.Path)) {
+      // Absolute imports of the toolchain library do not belong to the
+      // importing package.
+    } else if (llvm::StringRef(Spec.Path).contains('.')) {
       llvm::StringRef Prefix = llvm::StringRef(Spec.Path).split('.').first;
       if (isMappedPackage(Prefix) || Prefix == CurrentPackage) {
         LocalPath = llvm::StringRef(Spec.Path).drop_front(Prefix.size() + 1);
@@ -1650,8 +1634,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     }
     std::string ResolvedModulePath =
         Resolved.ModulePath.empty() ? FullPath : Resolved.ModulePath;
-    ModuleUnit *Dependency = compile(Resolved.Path, ResolvedModulePath,
-                                     CacheDependencies, !LinkMode);
+    ModuleUnit *Dependency =
+        compile(Resolved.Path, ResolvedModulePath, CacheInterfaces, !LinkMode);
     if (!Dependency)
       return nullptr;
     ImportedModule Imported;
@@ -1680,7 +1664,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     llvm::SmallString<256> ObjectPath =
         cachePath(Canonical, ModulePathText, ".o", Unit.CacheHash);
     if (llvm::sys::fs::exists(InterfacePath) &&
-        (BuiltinLibc || llvm::sys::fs::exists(ObjectPath))) {
+        (InterfaceOnly || llvm::sys::fs::exists(ObjectPath))) {
       auto BufferOrErr = llvm::MemoryBuffer::getFile(InterfacePath);
       if (BufferOrErr) {
         llvm::StringRef Text = (*BufferOrErr)->getBuffer();
@@ -1693,7 +1677,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
             Unit.CacheHash = Unit.Interface->CacheHash;
             Unit.CompileTimeExports = buildCachedMetaExports(
                 Unit, *Unit.Interface, SourceManagerRef, Diagnostics);
-            if (!BuiltinLibc)
+            if (!InterfaceOnly)
               Unit.ObjectPath = ObjectPath.str().str();
             Unit.InProgress = false;
             Unit.Compiled = true;
@@ -1715,7 +1699,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   SemaOptions.TuneCPU = OptsRef.TuneCPU;
   SemaOptions.OptLevel = OptsRef.OptLevel;
   SemaOptions.ModulePath = ModulePath.str();
-  llvm::SmallString<256> SourcePath(Canonical);
+  llvm::SmallString<256> SourcePath(Bundled ? DisplayPath : Canonical);
   llvm::sys::path::remove_filename(SourcePath);
   SemaOptions.SourceDirectory = SourcePath.str().str();
   SemaOptions.SourceFilename = SourceManagerRef.getDisplayName(File);
@@ -1732,6 +1716,10 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   SemaOptions.CCacheDir = OptsRef.CacheDir;
   SemaOptions.Verbose = OptsRef.Verbose;
   SemaOptions.Config.append(OptsRef.CFG.begin(), OptsRef.CFG.end());
+  if (OptsRef.Freestanding)
+    SemaOptions.Config.push_back("freestanding");
+  else if (llvm::Triple(targetTriple()).getOS() != llvm::Triple::UnknownOS)
+    SemaOptions.Config.push_back("hosted");
   SemaOptions.DefaultNounwind = OptsRef.DefaultNounwind;
   SemaOptions.DefaultNoundef = OptsRef.DefaultNoundef;
   SemaOptions.TemplateInstantiationDepth = OptsRef.TemplateDepth;
@@ -1760,7 +1748,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     Unit.Interface->MetaItems.push_back(std::move(Item));
   }
   if (InterfaceOnly) {
-    if (BuiltinLibc && AllowCache && !OptsRef.CacheDir.empty()) {
+    if (InterfaceOnly && AllowCache && !OptsRef.CacheDir.empty()) {
       llvm::sys::fs::create_directories(OptsRef.CacheDir);
       llvm::SmallString<256> InterfacePath =
           cachePath(Canonical, ModulePathText, ".plli", Unit.CacheHash);
@@ -1782,7 +1770,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   LoweringOptions.TargetTriple = targetTriple();
   LoweringOptions.DataLayout = DataLayout;
   LoweringOptions.ModuleName = ModulePath.str();
-  LoweringOptions.SourceFilename = Canonical;
+  LoweringOptions.SourceFilename = Bundled ? DisplayPath : Canonical;
   LoweringOptions.TargetCPU = OptsRef.TargetCPU;
   LoweringOptions.TargetFeatures = OptsRef.TargetFeatures;
   LoweringOptions.TuneCPU = OptsRef.TuneCPU;
@@ -1794,7 +1782,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   LoweringOptions.DebugCompilationDir = OptsRef.DebugCompilationDir;
   if (OptsRef.SplitDwarf) {
     llvm::SmallString<256> DwoPath;
-    if (AllowCache && !BuiltinLibc && !OptsRef.CacheDir.empty()) {
+    if (AllowCache && !InterfaceOnly && !OptsRef.CacheDir.empty()) {
       DwoPath = cachePath(Canonical, ModulePathText, ".o", Unit.CacheHash);
       llvm::sys::path::replace_extension(DwoPath, "dwo");
     } else if (LinkMode) {

@@ -404,18 +404,17 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
   Os << "datalayout " << DataLayout << "\n";
   Os << "config " << Configuration << "\n";
   Os << "mangling " << ManglingVersion << "\n";
-  const bool IsLibcModule = ModulePath.starts_with("pllvm.libc.");
   auto IsVisibleFunction = [&](const Function &Function) {
     if (Function.IsPlaceholder || Function.IsImported ||
         Function.Link == Linkage::Internal || Function.Link == Linkage::Private)
       return false;
-    return !Function.IsDeclaration || Function.IsExported || IsLibcModule;
+    return !Function.IsDeclaration || Function.IsExported;
   };
   auto IsVisibleGlobal = [&](const Global &Global) {
     if (Global.IsImported || Global.Link == Linkage::Internal ||
         Global.Link == Linkage::Private)
       return false;
-    return !Global.IsDeclaration || Global.IsExported || IsLibcModule;
+    return !Global.IsDeclaration || Global.IsExported;
   };
   for (const std::string &Path : Module.ImportPaths)
     Os << "imports " << Path << "\n";

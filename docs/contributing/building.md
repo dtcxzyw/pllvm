@@ -114,14 +114,15 @@ The installed layout is relocatable:
 ```text
 <prefix>/bin/pllvm
 <prefix>/bin/portc
-<prefix>/share/pllvm/library/libc/*.pll
+<prefix>/share/pllvm/library/**/*.pll
 <prefix>/share/pllvm/portc/*.py
 <prefix>/share/pllvm/python/pllvm_pkg/*.py
 ```
 
 The compiler looks for library sources relative to its own executable and falls
-back to the copies embedded at build time. `PLLVM_LIBC_DIR` overrides the libc
-source directory. The package tool is invoked with the Python interpreter on
+back to the copies embedded at build time. `PLLVM_LIBRARY_DIR` overrides the
+library root. Every `.pll` file below that root is a module in the `pllvm`
+package. The package tool is invoked with the Python interpreter on
 `PATH`; set `PLLVM_PYTHON` to choose one explicitly. `PLLVM_PYTHONPATH`
 overrides the installed package-tool directory.
 

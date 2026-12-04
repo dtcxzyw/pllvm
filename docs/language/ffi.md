@@ -217,8 +217,8 @@ does not recognize as known library functions. Math functions still need `-lm`
 where libm is separate. The declarations add no bounds checks or wrappers;
 callers own the usual C contracts.
 
-The package is versioned with the compiler. Installed toolchains load the area
-sources from `share/pllvm/library/libc` next to the executable; the
-`PLLVM_LIBC_DIR` environment variable overrides that directory. If the files are
-not present, the compiler uses the copies embedded at build time. Freestanding
+The package is versioned with the compiler. Installed toolchains load library
+sources from `share/pllvm/library` next to the executable; the
+`PLLVM_LIBRARY_DIR` environment variable overrides that root. If a module is not
+present on disk, the compiler uses the copy embedded at build time. Freestanding
 targets do not provide the package.

@@ -1,14 +1,15 @@
 ; SPDX-License-Identifier: Apache-2.0
+static_assert @pllvm.cfg("hosted"), "pllvm.libc requires a hosted target"
 ; errno is a macro in C, so the underlying accessor is declared instead of
 ; assuming a public data symbol. The helpers below are linkonce_odr and
 ; alwaysinline: the module interface carries their source, and each importing
 ; module emits an inlined copy.
 #[cfg(target_os = "linux")]
-declare noundef ptr @__errno_location() nounwind willreturn memory(none) nocallback nofree
+pub declare noundef ptr @__errno_location() nounwind willreturn memory(none) nocallback nofree
 #[cfg(target_os = "darwin")]
-declare noundef ptr @__error() nounwind willreturn memory(none) nocallback nofree
+pub declare noundef ptr @__error() nounwind willreturn memory(none) nocallback nofree
 #[cfg(target_os = "windows")]
-declare noundef ptr @_errno() nounwind willreturn memory(none) nocallback nofree
+pub declare noundef ptr @_errno() nounwind willreturn memory(none) nocallback nofree
 
 ; Returns a pointer to the thread-local errno value.
 define linkonce_odr ptr @errno_ptr() alwaysinline nounwind memory(none) {

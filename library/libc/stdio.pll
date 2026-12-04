@@ -1,4 +1,5 @@
 ; SPDX-License-Identifier: Apache-2.0
+static_assert @pllvm.cfg("hosted"), "pllvm.libc requires a hosted target"
 ; Declarations for <stdio.h> and the common POSIX extensions. No wrappers and
 ; exact C names.
 %size_t = type @pllvm.integer_type(@pllvm.target_pointer_width())
@@ -16,93 +17,93 @@ entry:
 %c_long = type @c_long_type()
 
 ; Files
-declare noundef i32 @remove(ptr noundef captures(none)) nounwind memory(argmem: read, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @rename(ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: read, inaccessiblemem: readwrite) nocallback nofree
-declare noundef ptr @tmpfile() nounwind memory(inaccessiblemem: readwrite) nocallback nofree
-declare noundef ptr @tmpnam(ptr noundef captures(none)) nounwind memory(inaccessiblemem: readwrite) nocallback nofree
-declare noundef ptr @fopen(ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef ptr @freopen(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback
-declare noundef i32 @fclose(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback
-declare noundef i32 @fflush(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare void @setbuf(ptr noundef, ptr noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @setvbuf(ptr noundef, ptr noundef, i32 noundef, %size_t noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback
+pub declare noundef i32 @remove(ptr noundef captures(none)) nounwind memory(argmem: read, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @rename(ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: read, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef ptr @tmpfile() nounwind memory(inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef ptr @tmpnam(ptr noundef captures(none)) nounwind memory(inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef ptr @fopen(ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef ptr @freopen(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback
+pub declare noundef i32 @fclose(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback
+pub declare noundef i32 @fflush(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare void @setbuf(ptr noundef, ptr noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @setvbuf(ptr noundef, ptr noundef, i32 noundef, %size_t noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback
 
 ; Formatted output
-declare noundef i32 @fprintf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
-declare noundef i32 @printf(ptr noundef captures(none), ...) nounwind nocallback nofree
-declare noundef i32 @snprintf(ptr noundef captures(none), %size_t noundef, ptr noundef captures(none), ...) nounwind nocallback nofree
-declare noundef i32 @sprintf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
-declare noundef i32 @vfprintf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
-declare noundef i32 @vprintf(ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
-declare noundef i32 @vsnprintf(ptr noundef captures(none), %size_t noundef, ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
-declare noundef i32 @vsprintf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
+pub declare noundef i32 @fprintf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
+pub declare noundef i32 @printf(ptr noundef captures(none), ...) nounwind nocallback nofree
+pub declare noundef i32 @snprintf(ptr noundef captures(none), %size_t noundef, ptr noundef captures(none), ...) nounwind nocallback nofree
+pub declare noundef i32 @sprintf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
+pub declare noundef i32 @vfprintf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
+pub declare noundef i32 @vprintf(ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
+pub declare noundef i32 @vsnprintf(ptr noundef captures(none), %size_t noundef, ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
+pub declare noundef i32 @vsprintf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
 
 ; Formatted input
-declare noundef i32 @fscanf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
-declare noundef i32 @scanf(ptr noundef captures(none), ...) nounwind nocallback nofree
-declare noundef i32 @sscanf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
-declare noundef i32 @vfscanf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
-declare noundef i32 @vscanf(ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
-declare noundef i32 @vsscanf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
+pub declare noundef i32 @fscanf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
+pub declare noundef i32 @scanf(ptr noundef captures(none), ...) nounwind nocallback nofree
+pub declare noundef i32 @sscanf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
+pub declare noundef i32 @vfscanf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
+pub declare noundef i32 @vscanf(ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
+pub declare noundef i32 @vsscanf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
 
 ; Character and string I/O
-declare noundef i32 @fgetc(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef ptr @fgets(ptr noundef captures(none), i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @fputc(i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @fputs(ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @getc(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @getchar() nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @putc(i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @putchar(i32 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @puts(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @ungetc(i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @getw(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @putw(i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @fgetc(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef ptr @fgets(ptr noundef captures(none), i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @fputc(i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @fputs(ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @getc(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @getchar() nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @putc(i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @putchar(i32 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @puts(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @ungetc(i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @getw(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @putw(i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
 
 ; Block I/O
-declare noundef %size_t @fread(ptr noundef captures(none), %size_t noundef, %size_t noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef %size_t @fwrite(ptr noundef captures(none), %size_t noundef, %size_t noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef %size_t @fread(ptr noundef captures(none), %size_t noundef, %size_t noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef %size_t @fwrite(ptr noundef captures(none), %size_t noundef, %size_t noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
 
 ; Positioning
-declare noundef i32 @fgetpos(ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @fseek(ptr noundef captures(none), %c_long noundef, i32 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @fsetpos(ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef %c_long @ftell(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare void @rewind(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @fgetpos(ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @fseek(ptr noundef captures(none), %c_long noundef, i32 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @fsetpos(ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef %c_long @ftell(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare void @rewind(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
 
 ; Errors
-declare void @clearerr(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @feof(ptr noundef captures(none)) nounwind memory(argmem: read) nocallback nofree
-declare noundef i32 @ferror(ptr noundef captures(none)) nounwind memory(argmem: read) nocallback nofree
-declare void @perror(ptr noundef captures(none)) nounwind memory(argmem: read, inaccessiblemem: readwrite) nocallback nofree
+pub declare void @clearerr(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @feof(ptr noundef captures(none)) nounwind memory(argmem: read) nocallback nofree
+pub declare noundef i32 @ferror(ptr noundef captures(none)) nounwind memory(argmem: read) nocallback nofree
+pub declare void @perror(ptr noundef captures(none)) nounwind memory(argmem: read, inaccessiblemem: readwrite) nocallback nofree
 
 ; POSIX extensions
-declare noundef i32 @fileno(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef ptr @fdopen(i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef ptr @popen(ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @pclose(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback
-declare noundef %ssize_t @getline(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback
-declare noundef %ssize_t @getdelim(ptr noundef captures(none), ptr noundef captures(none), i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback
-declare noundef i32 @dprintf(i32 noundef, ptr noundef captures(none), ...) nounwind nocallback nofree
-declare noundef i32 @vdprintf(i32 noundef, ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
-declare noundef i32 @asprintf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
-declare noundef i32 @vasprintf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
-declare noundef ptr @fmemopen(ptr noundef, %size_t noundef, ptr noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef ptr @open_memstream(ptr noundef, ptr noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @fseeko(ptr noundef captures(none), %ssize_t noundef, i32 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef %ssize_t @ftello(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare void @flockfile(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare void @funlockfile(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @ftrylockfile(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @getc_unlocked(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @putc_unlocked(i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @getchar_unlocked() nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @putchar_unlocked(i32 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @fileno(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef ptr @fdopen(i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef ptr @popen(ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @pclose(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback
+pub declare noundef %ssize_t @getline(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback
+pub declare noundef %ssize_t @getdelim(ptr noundef captures(none), ptr noundef captures(none), i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback
+pub declare noundef i32 @dprintf(i32 noundef, ptr noundef captures(none), ...) nounwind nocallback nofree
+pub declare noundef i32 @vdprintf(i32 noundef, ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
+pub declare noundef i32 @asprintf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
+pub declare noundef i32 @vasprintf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
+pub declare noundef ptr @fmemopen(ptr noundef, %size_t noundef, ptr noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef ptr @open_memstream(ptr noundef, ptr noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @fseeko(ptr noundef captures(none), %ssize_t noundef, i32 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef %ssize_t @ftello(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare void @flockfile(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare void @funlockfile(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @ftrylockfile(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @getc_unlocked(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @putc_unlocked(i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @getchar_unlocked() nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @putchar_unlocked(i32 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
 
 ; Standard streams
-@stdin = external global ptr
-@stdout = external global ptr
-@stderr = external global ptr
+pub @stdin = external global ptr
+pub @stdout = external global ptr
+pub @stderr = external global ptr
 
 ; Wide-character I/O
 meta define type @wchar_type() {
@@ -115,28 +116,28 @@ entry:
 }
 %wchar_t = type @wchar_type()
 %wint_t = type @wchar_type()
-declare noundef i32 @fwide(ptr noundef captures(none), i32 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @fwprintf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
-declare noundef i32 @wprintf(ptr noundef captures(none), ...) nounwind nocallback nofree
-declare noundef i32 @swprintf(ptr noundef captures(none), %size_t noundef, ptr noundef captures(none), ...) nounwind nocallback nofree
-declare noundef i32 @vfwprintf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
-declare noundef i32 @vwprintf(ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
-declare noundef i32 @vswprintf(ptr noundef captures(none), %size_t noundef, ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
-declare noundef i32 @fwscanf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
-declare noundef i32 @wscanf(ptr noundef captures(none), ...) nounwind nocallback nofree
-declare noundef i32 @swscanf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
-declare noundef i32 @vfwscanf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
-declare noundef i32 @vwscanf(ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
-declare noundef i32 @vswscanf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
-declare noundef %wint_t @fgetwc(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef ptr @fgetws(ptr noundef captures(none), i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef %wint_t @fputwc(%wchar_t noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef i32 @fputws(ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef %wint_t @getwc(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef %wint_t @getwchar() nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef %wint_t @putwc(%wchar_t noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef %wint_t @putwchar(%wchar_t noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-declare noundef %wint_t @ungetwc(%wint_t noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @fwide(ptr noundef captures(none), i32 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @fwprintf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
+pub declare noundef i32 @wprintf(ptr noundef captures(none), ...) nounwind nocallback nofree
+pub declare noundef i32 @swprintf(ptr noundef captures(none), %size_t noundef, ptr noundef captures(none), ...) nounwind nocallback nofree
+pub declare noundef i32 @vfwprintf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
+pub declare noundef i32 @vwprintf(ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
+pub declare noundef i32 @vswprintf(ptr noundef captures(none), %size_t noundef, ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
+pub declare noundef i32 @fwscanf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
+pub declare noundef i32 @wscanf(ptr noundef captures(none), ...) nounwind nocallback nofree
+pub declare noundef i32 @swscanf(ptr noundef captures(none), ptr noundef captures(none), ...) nounwind nocallback nofree
+pub declare noundef i32 @vfwscanf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
+pub declare noundef i32 @vwscanf(ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
+pub declare noundef i32 @vswscanf(ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind nocallback nofree
+pub declare noundef %wint_t @fgetwc(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef ptr @fgetws(ptr noundef captures(none), i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef %wint_t @fputwc(%wchar_t noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef i32 @fputws(ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef %wint_t @getwc(ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef %wint_t @getwchar() nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef %wint_t @putwc(%wchar_t noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef %wint_t @putwchar(%wchar_t noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
+pub declare noundef %wint_t @ungetwc(%wint_t noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
 
 ; Constants
 const $EOF = i32 -1

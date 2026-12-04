@@ -25,7 +25,7 @@ add_executable(pllvmUnitTests
   Parse/SyntaxBuilderTest.cpp
   SemIR/SemIRTest.cpp
   Driver/OptionsTest.cpp
-  Driver/LibcPackageTest.cpp
+  Driver/LibraryTest.cpp
   Sema/SemaTest.cpp
   IR/LoweringTest.cpp
   IR/BuilderTest.cpp

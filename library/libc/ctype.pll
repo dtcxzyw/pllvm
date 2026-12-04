@@ -1,18 +1,19 @@
 ; SPDX-License-Identifier: Apache-2.0
+static_assert @pllvm.cfg("hosted"), "pllvm.libc requires a hosted target"
 ; Declarations for <ctype.h>. No wrappers and exact C names.
-declare noundef i32 @isalnum(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
-declare noundef i32 @isalpha(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
-declare noundef i32 @isblank(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
-declare noundef i32 @iscntrl(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
-declare noundef i32 @isdigit(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
-declare noundef i32 @isgraph(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
-declare noundef i32 @islower(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
-declare noundef i32 @isprint(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
-declare noundef i32 @ispunct(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
-declare noundef i32 @isspace(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
-declare noundef i32 @isupper(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
-declare noundef i32 @isxdigit(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
-declare noundef i32 @tolower(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
-declare noundef i32 @toupper(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
-declare noundef i32 @isascii(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
-declare noundef i32 @toascii(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @isalnum(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @isalpha(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @isblank(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @iscntrl(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @isdigit(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @isgraph(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @islower(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @isprint(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @ispunct(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @isspace(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @isupper(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @isxdigit(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @tolower(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @toupper(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @isascii(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree
+pub declare noundef i32 @toascii(i32 noundef) nounwind willreturn memory(inaccessiblemem: read) nocallback nofree

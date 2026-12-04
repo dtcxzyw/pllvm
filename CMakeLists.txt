@@ -251,8 +251,8 @@ add_subdirectory(test)
 add_subdirectory(fuzz)
 
 install(TARGETS pllvm RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
-install(DIRECTORY "${PROJECT_SOURCE_DIR}/library/libc"
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/pllvm/library"
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/library"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/pllvm"
         FILES_MATCHING PATTERN "*.pll")
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/python/pllvm_pkg"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/pllvm/python"

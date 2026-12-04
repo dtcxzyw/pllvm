@@ -60,7 +60,8 @@ PLLVM_DIAG(err_macro_invalid, Error, "invalid macro usage: {0}")
 PLLVM_DIAG(err_macro_expansion_too_large, Error,
            "macro expansion exceeds {0} tokens")
 PLLVM_DIAG(err_import_not_found, Error, "cannot resolve module '{0}'")
-PLLVM_DIAG(err_unknown_libc_area, Error, "unknown pllvm.libc area '{0}'")
+PLLVM_DIAG(err_unknown_library_module, Error,
+           "unknown library module '{0}'")
 PLLVM_DIAG(err_compile_time_type, Error,
            "type '{0}' is only available at compile time")
 PLLVM_DIAG(err_invalid_interface, Error, "cannot read interface '{0}': {1}")

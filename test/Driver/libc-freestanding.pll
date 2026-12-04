@@ -1,5 +1,5 @@
 ; RUN: %not %pllvm --target x86_64-unknown-none %s -o %t 2>&1 | %FileCheck %s
-; CHECK: pllvm.libc package is not available for freestanding targets
+; CHECK: static assertion failed: pllvm.libc requires a hosted target
 
 import pllvm.libc.stdlib
 

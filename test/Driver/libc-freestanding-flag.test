@@ -1,5 +1,5 @@
 ; RUN: not %pllvm --emit-llvm-text --freestanding --target x86_64-pc-linux-gnu %s -o %t.ll 2>&1 | %FileCheck %s
-; CHECK: pllvm.libc package is not available for freestanding targets
+; CHECK: static assertion failed: pllvm.libc requires a hosted target
 
 import pllvm.libc.string
 

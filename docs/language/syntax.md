@@ -162,6 +162,9 @@ features, and package features. They support `!`, `&&`, `||`, and parentheses;
 `&&` binds more tightly than `||`. Several attributes on one item are combined
 with AND.
 
+The compiler defines `hosted` for a target with a known OS and `freestanding`
+when `--freestanding` is set. A target with no OS defines neither flag.
+
 For a choice between definitions, use `meta if`:
 
 ```llvm

@@ -26,6 +26,12 @@ unique inside the package. If two directories both contain a `store.pll`,
 The module path also supplies the LLVM module identifier and source filename.
 A package may call its root module `lib.pll` or `root.pll`.
 
+The `pllvm` package name is reserved for the library shipped with the
+toolchain. Its source root is the installed `library/` directory, so
+`library/libc/string.pll` is `pllvm.libc.string`. A new `library/alloc.pll`
+becomes `pllvm.alloc` without a driver change. `pllvm.meta` is the compiler
+intrinsic namespace and is not a source package.
+
 ## Imports
 
 When you import a module, you get its interface, not its runtime code. The

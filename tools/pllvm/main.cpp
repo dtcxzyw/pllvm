@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Driver/Driver.h"
-#include "pllvm/Driver/LibcPackage.h"
+#include "pllvm/Driver/Library.h"
 #include "pllvm/Driver/Options.h"
 #include "pllvm/Support/Demangle.h"
 #include "pllvm/Support/Version.h"
@@ -33,24 +33,24 @@ static std::string executableDirectory(const char *Argv0) {
   return Directory.str().str();
 }
 
-static void configureLibcSource(const char *Argv0) {
-  if (const char *Directory = std::getenv("PLLVM_LIBC_DIR");
+static void configureLibrarySource(const char *Argv0) {
+  if (const char *Directory = std::getenv("PLLVM_LIBRARY_DIR");
       Directory && *Directory && isDirectory(Directory)) {
-    pllvm::libc::setSourceDirectory(Directory);
+    pllvm::library::setLibraryDirectory(Directory);
     return;
   }
   std::string ExecutableDir = executableDirectory(Argv0);
   llvm::SmallString<256> Installed(ExecutableDir);
   llvm::sys::path::append(Installed, "..", "share", "pllvm");
-  llvm::sys::path::append(Installed, "library", "libc");
+  llvm::sys::path::append(Installed, "library");
   if (isDirectory(Installed)) {
-    pllvm::libc::setSourceDirectory(Installed);
+    pllvm::library::setLibraryDirectory(Installed);
     return;
   }
   llvm::SmallString<256> Source(PLLVM_SOURCE_DIR);
-  llvm::sys::path::append(Source, "library", "libc");
+  llvm::sys::path::append(Source, "library");
   if (isDirectory(Source))
-    pllvm::libc::setSourceDirectory(Source);
+    pllvm::library::setLibraryDirectory(Source);
 }
 
 static std::string installedPythonDirectory(const char *Argv0) {
@@ -147,7 +147,7 @@ static int runPackageCommand(int Argc, char **Argv) {
 
 int main(int argc, char **argv) {
   llvm::InitLLVM Init(argc, argv);
-  configureLibcSource(argv[0]);
+  configureLibrarySource(argv[0]);
   llvm::StringRef Command =
       argc > 1 ? llvm::StringRef(argv[1]) : llvm::StringRef();
   if (isPackageCommand(Command))

@@ -1,4 +1,5 @@
 ; SPDX-License-Identifier: Apache-2.0
+static_assert @pllvm.cfg("hosted"), "pllvm.libc requires a hosted target"
 ; Constants from <limits.h> and <stdint.h>.
 const $CHAR_BIT = i32 8
 const $SCHAR_MIN = i32 -128

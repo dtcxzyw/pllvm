@@ -1,0 +1,20 @@
+; RUN: mkdir -p %t.lib
+; RUN: echo 'pub declare i32 @custom()' > %t.lib/custom.pll
+; RUN: echo 'pub declare i32 @root_fn()' > %t.lib/lib.pll
+; RUN: PLLVM_LIBRARY_DIR=%t.lib %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK-DAG: declare {{.*}} @custom()
+; CHECK-DAG: declare {{.*}} @root_fn()
+; CHECK-DAG: declare {{.*}} @strlen(
+
+import pllvm
+import pllvm.custom
+import pllvm.libc.string
+
+define i32 @main() {
+entry:
+  %a = call i32 @root_fn()
+  %b = call i32 @custom()
+  %c = call i64 @strlen(ptr null)
+  ret i32 %a
+}

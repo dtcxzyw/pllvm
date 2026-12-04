@@ -1,5 +1,5 @@
 ; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
-; CHECK: unknown pllvm.libc area 'pllvm.libc.bogus'
+; CHECK: unknown library module 'pllvm.libc.bogus'
 
 import pllvm.libc.bogus
 
