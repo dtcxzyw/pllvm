@@ -389,14 +389,8 @@ static std::string unquote(llvm::StringRef Text) {
           continue;
         }
         if (llvm::isHexDigit(First) && llvm::isHexDigit(Second)) {
-          auto Hex = [](char H) -> unsigned {
-            if (H >= '0' && H <= '9')
-              return static_cast<unsigned>(H - '0');
-            if (H >= 'a' && H <= 'f')
-              return static_cast<unsigned>(H - 'a' + 10);
-            return static_cast<unsigned>(H - 'A' + 10);
-          };
-          Result.push_back(static_cast<char>(Hex(First) * 16 + Hex(Second)));
+          Result.push_back(static_cast<char>((llvm::hexDigitValue(First) << 4) |
+                                             llvm::hexDigitValue(Second)));
           I += 2;
           continue;
         }
@@ -411,10 +405,8 @@ static std::string unquote(llvm::StringRef Text) {
 static bool isCIdentifier(llvm::StringRef Name) {
   if (Name.empty())
     return false;
-  auto Starts = [](char C) {
-    return (C >= 'a' && C <= 'z') || (C >= 'A' && C <= 'Z') || C == '_';
-  };
-  auto Continues = [&](char C) { return Starts(C) || (C >= '0' && C <= '9'); };
+  auto Starts = [](char C) { return llvm::isAlpha(C) || C == '_'; };
+  auto Continues = [&](char C) { return Starts(C) || llvm::isDigit(C); };
   if (!Starts(Name.front()))
     return false;
   return llvm::all_of(Name.drop_front(), Continues);
@@ -444,8 +436,7 @@ static bool isReservedCName(llvm::StringRef Name) {
     return true;
   if (Name.starts_with("__"))
     return true;
-  return Name.size() >= 2 && Name.front() == '_' && Name[1] >= 'A' &&
-         Name[1] <= 'Z';
+  return Name.size() >= 2 && Name.front() == '_' && llvm::isUpper(Name[1]);
 }
 
 static bool isValidCName(llvm::StringRef Name) {
@@ -3450,7 +3441,7 @@ bool Sema::Impl::validateInlineAsmTarget(llvm::StringRef Constraints,
       if (!IsOutput) {
         bool Matching = !Code.empty();
         for (char Character : Code)
-          Matching &= Character >= '0' && Character <= '9';
+          Matching &= llvm::isDigit(Character);
         if (Matching)
           continue;
       }
@@ -7243,17 +7234,6 @@ std::string Sema::Impl::typeMangling(semir::TypeId Type) const {
   return "v";
 }
 
-static std::string hexBytes(llvm::StringRef Bytes) {
-  static const char Digits[] = "0123456789abcdef";
-  std::string Result;
-  Result.reserve(Bytes.size() * 2);
-  for (unsigned char Byte : Bytes) {
-    Result.push_back(Digits[Byte >> 4]);
-    Result.push_back(Digits[Byte & 0xf]);
-  }
-  return Result;
-}
-
 std::string
 Sema::Impl::templateMangling(const TemplateDef &Definition,
                              llvm::ArrayRef<semir::TypeId> TypeArgs,
@@ -7315,7 +7295,7 @@ Sema::Impl::templateMangling(const TemplateDef &Definition,
         Result += "S";
         Result += std::to_string(Bytes.size());
         Result += "_";
-        Result += hexBytes(Bytes);
+        Result += llvm::toHex(Bytes, /*LowerCase=*/true);
         Result += "_";
       }
       ++ValueIndex;

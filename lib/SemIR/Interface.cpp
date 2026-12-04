@@ -15,30 +15,13 @@
 
 namespace pllvm::semir {
 
-static std::string hexEncode(llvm::StringRef Bytes) {
-  static const char Digits[] = "0123456789abcdef";
-  std::string Result;
-  Result.reserve(Bytes.size() * 2);
-  for (unsigned char Byte : Bytes) {
-    Result += Digits[Byte >> 4];
-    Result += Digits[Byte & 0xf];
-  }
-  return Result;
-}
-
 static bool hexDecode(llvm::StringRef Text, std::string &Bytes) {
+  // Interface byte strings always encode whole bytes. LLVM's decoder accepts
+  // an odd number of digits by padding the first nibble, which is not a valid
+  // interface encoding.
   if (Text.size() % 2 != 0)
     return false;
-  Bytes.clear();
-  Bytes.reserve(Text.size() / 2);
-  for (size_t I = 0; I < Text.size(); I += 2) {
-    int High = llvm::hexDigitValue(Text[I]);
-    int Low = llvm::hexDigitValue(Text[I + 1]);
-    if (High < 0 || Low < 0)
-      return false;
-    Bytes.push_back(static_cast<char>((High << 4) | Low));
-  }
-  return true;
+  return llvm::tryGetFromHex(Text, Bytes);
 }
 
 static void appendLength(std::string &Out, llvm::StringRef Text) {
@@ -191,7 +174,8 @@ static std::string encodeConstant(const Module &Module, ConstantId Id) {
   case ConstantKind::Poison:
     return "p";
   case ConstantKind::String:
-    return "s" + hexEncode(Module.Constants.getString(Id));
+    return "s" +
+           llvm::toHex(Module.Constants.getString(Id), /*LowerCase=*/true);
   case ConstantKind::Splat: {
     llvm::ArrayRef<ConstantId> Elements = Module.Constants.getElements(Id);
     std::string Result = "S" + std::to_string(Elements.size()) + ":";
@@ -271,7 +255,7 @@ static void writeAttribute(const Module &Module, const Attribute &Attribute,
     break;
   case AttributeKind::String:
     Kind = 's';
-    Value = hexEncode(Name);
+    Value = llvm::toHex(Name, /*LowerCase=*/true);
     Name = "-";
     break;
   case AttributeKind::Integer:
@@ -309,7 +293,7 @@ static void writeAttribute(const Module &Module, const Attribute &Attribute,
     break;
   case AttributeKind::AllocKind:
     Kind = 'k';
-    Value = hexEncode(Module.Names.get(Attribute.Text));
+    Value = llvm::toHex(Module.Names.get(Attribute.Text), /*LowerCase=*/true);
     break;
   case AttributeKind::NoFPClass:
     Kind = 'n';
@@ -357,7 +341,7 @@ static void writeAttribute(const Module &Module, const Attribute &Attribute,
     break;
   case AttributeKind::Initializes:
     Kind = 'N';
-    Value = hexEncode(Module.Names.get(Attribute.Text));
+    Value = llvm::toHex(Module.Names.get(Attribute.Text), /*LowerCase=*/true);
     break;
   case AttributeKind::UWTable:
     Kind = 'U';
@@ -365,7 +349,7 @@ static void writeAttribute(const Module &Module, const Attribute &Attribute,
     break;
   case AttributeKind::DenormalFPEnv:
     Kind = 'F';
-    Value = hexEncode(Module.Names.get(Attribute.Text));
+    Value = llvm::toHex(Module.Names.get(Attribute.Text), /*LowerCase=*/true);
     break;
   case AttributeKind::DeadOnReturn:
     Kind = 'J';
@@ -446,12 +430,13 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
     else if (Item.Kind == MetaItemKind::Macro)
       Kind = "macro";
     Os << "meta " << Kind << " " << Module.Names.get(Item.Name) << " "
-       << hexEncode(Item.Text) << " " << (Item.HasFastMathDefaults ? 1 : 0)
-       << " " << Item.FastMathFlags << "\n";
+       << llvm::toHex(Item.Text, /*LowerCase=*/true) << " "
+       << (Item.HasFastMathDefaults ? 1 : 0) << " " << Item.FastMathFlags
+       << "\n";
   }
   for (const semir::Module::InlineFunction &Inline : Module.InlineFunctions)
     Os << "inline " << Module.Names.get(Inline.Name) << " "
-       << hexEncode(Inline.Text) << "\n";
+       << llvm::toHex(Inline.Text, /*LowerCase=*/true) << "\n";
   for (const ExportedConstant &Constant : Module.ExportedConstants) {
     Os << "constant " << Module.Names.get(Constant.Name) << " "
        << typeText(Module, Constant.Type) << " "
@@ -492,24 +477,29 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
        << static_cast<unsigned>(Function.UnnamedAddr) << " "
        << Function.AddressSpace << " "
        << (Function.Partition.isValid()
-               ? hexEncode(Module.Names.get(Function.Partition))
+               ? llvm::toHex(Module.Names.get(Function.Partition),
+                             /*LowerCase=*/true)
                : std::string("-"))
        << " "
        << (Function.Section.isValid()
-               ? hexEncode(Module.Names.get(Function.Section))
+               ? llvm::toHex(Module.Names.get(Function.Section),
+                             /*LowerCase=*/true)
                : std::string("-"))
        << " "
        << (Function.Comdat.isValid()
-               ? hexEncode(Module.Names.get(Function.Comdat))
+               ? llvm::toHex(Module.Names.get(Function.Comdat),
+                             /*LowerCase=*/true)
                : std::string("-"))
        << " "
-       << (Function.GC.isValid() ? hexEncode(Module.Names.get(Function.GC))
-                                 : std::string("-"))
+       << (Function.GC.isValid()
+               ? llvm::toHex(Module.Names.get(Function.GC), /*LowerCase=*/true)
+               : std::string("-"))
        << " "
        << (Function.PersonalityIsNull
                ? std::string("null")
                : (Function.Personality.isValid()
-                      ? hexEncode(Module.Names.get(Function.Personality))
+                      ? llvm::toHex(Module.Names.get(Function.Personality),
+                                    /*LowerCase=*/true)
                       : std::string("-")))
        << "\n";
   }
@@ -536,14 +526,18 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
        << (Global.ExternallyInitialized ? 1 : 0) << " " << Global.Alignment
        << " " << Global.AddressSpace << " "
        << (Global.Section.isValid()
-               ? hexEncode(Module.Names.get(Global.Section))
+               ? llvm::toHex(Module.Names.get(Global.Section),
+                             /*LowerCase=*/true)
                : std::string("-"))
        << " "
-       << (Global.Comdat.isValid() ? hexEncode(Module.Names.get(Global.Comdat))
-                                   : std::string("-"))
+       << (Global.Comdat.isValid()
+               ? llvm::toHex(Module.Names.get(Global.Comdat),
+                             /*LowerCase=*/true)
+               : std::string("-"))
        << " "
        << (Global.Partition.isValid()
-               ? hexEncode(Module.Names.get(Global.Partition))
+               ? llvm::toHex(Module.Names.get(Global.Partition),
+                             /*LowerCase=*/true)
                : std::string("-"))
        << " " << static_cast<unsigned>(Global.SanitizerMetadata) << " "
        << (Global.CodeModel < 0 ? std::string("-")
@@ -575,7 +569,8 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
        << (Alias.IsThreadLocal ? 1 : 0) << " "
        << static_cast<unsigned>(Alias.TLS) << " "
        << (Alias.Partition.isValid()
-               ? hexEncode(Module.Names.get(Alias.Partition))
+               ? llvm::toHex(Module.Names.get(Alias.Partition),
+                             /*LowerCase=*/true)
                : std::string("-"))
        << "\n";
   }
@@ -598,7 +593,8 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
       if (!Value.isValid() || Module.Names.get(Value).empty())
         return;
       std::string Encoded =
-          hexEncode((AttributeName + "=" + Module.Names.get(Value)).str());
+          llvm::toHex((AttributeName + "=" + Module.Names.get(Value)).str(),
+                      /*LowerCase=*/true);
       Os << "attr function " << Name << " function s - " << Encoded.size()
          << " " << Encoded << "\n";
     };
