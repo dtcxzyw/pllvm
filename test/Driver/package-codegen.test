@@ -1,7 +1,7 @@
 ; RUN: rm -rf %t && %pllvm new %t/app --lib
 ; RUN: printf '\n[codegen]\ntarget-cpu = "x86-64"\ntarget-features = ["+sse2"]\ntune-cpu = "generic"\ndefault-nounwind = true\n' >> %t/app/pllvm.toml
 ; RUN: rm -rf %t.cache
-; RUN: cd %t/app && env PLLVM_ARTIFACT_CACHE=%t.cache %pllvm build 2>&1 | %FileCheck %s
+; RUN: cd %t/app && env PLLVM_ARTIFACT_CACHE=%t.cache %pllvm build -v 2>&1 | %FileCheck %s
 ; CHECK: --target-cpu x86-64
 ; CHECK: --target-features +sse2
 ; CHECK: --tune-cpu generic
