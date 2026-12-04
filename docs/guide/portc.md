@@ -22,6 +22,11 @@ python3 tools/portc/portc.py new libyaml \
 translation units, and builds the generated package under `work/libyaml`.
 Pass `--no-build` to stop after generation.
 
+`--url` can also be a path to a local archive. Once `vendor/` exists, `fetch`
+reuses it. `generate` and `build` do not fetch archives; they use the local
+`vendor/` and `build/native-src/` trees. The generated package never downloads
+anything; only bootstrapping a missing vendor tree needs the archive.
+
 The generated project is ordinary pllvm:
 
 ```sh
@@ -31,7 +36,7 @@ pllvm build --release
 
 ## What it does
 
-1. Downloads and verifies the upstream archive in `vendor/`.
+1. Obtains the upstream archive in `vendor/` and verifies its SHA-256.
 2. Copies the tree to `build/native-src/` and runs the native configure and
    build commands.
 3. Wraps the compiler and linker to record every command, so make, autotools,

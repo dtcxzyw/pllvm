@@ -18,6 +18,10 @@ python3 tools/portc/portc.py new libyaml \
   --build 'make' --cflags '-O2 -g' --jobs 16
 ```
 
+`--url` may also be a path to a local archive. `fetch` reuses an existing
+`vendor/` tree, and generated packages never download anything; only
+bootstrapping a missing vendor tree needs the archive.
+
 After generation:
 
 ```sh
