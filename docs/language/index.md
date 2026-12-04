@@ -33,8 +33,9 @@ clang supplies startup code and linking.
   explicit imports.
 - **C interoperability.** `importC` lowers C headers into pllvm declarations,
   and `#[c_export]` generates a C API and header.
-- **Explicit codegen policy.** pllvm does not silently add optimization facts.
-  A few defaults are available as opt-ins.
+- **Explicit codegen policy.** pllvm does not infer overflow flags, aliasing
+  facts, alignment, or fast-math permissions for you. A few defaults are
+  available as opt-ins.
 
 ## How this reference is organized
 

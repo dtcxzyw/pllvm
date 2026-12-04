@@ -227,16 +227,17 @@ have super-linear cost above a few thousand bits.
 
 ## Generated code
 
-Templates, hygienic macros, and procedural macros do not add optimization facts.
-If a template emits an `add`, the template body must write `nsw` when the
-operation cannot wrap; the caller cannot add the flag after monomorphization.
-The same rule applies to attributes, metadata, alignment, and fast-math flags in
-quoted or builder-generated instructions.
+Templates and macros generate IR; they do not optimize it. The generated
+instructions contain exactly the flags, attributes, metadata, and alignment
+written in the template or macro body. If an emitted `add` must not wrap, write
+`nsw` in the body: the caller cannot add it after monomorphization. The same
+applies to fast-math flags and attributes in quoted or builder-generated
+instructions.
 
-Quote and splice preserve the facts you write, not the facts you meant. A
-procedural macro that creates `linkonce_odr` symbols must set explicit flags in
-the generated instructions so the instantiating file's defaults cannot change
-their meaning.
+Quote and splice keep what you actually wrote, not what you intended. A
+procedural macro that creates `linkonce_odr` symbols should set fast-math flags
+explicitly on generated floating-point instructions, so the instantiating
+file's defaults cannot change their meaning.
 
 ## Optimization remarks
 
