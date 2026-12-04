@@ -59,9 +59,9 @@ Never bypass hooks with `--no-verify`.
 ## Documentation
 
 Committed documentation lives under `docs/` and is written for human readers.
-Keep pages concise and task-oriented, link instead of duplicating explanations,
-and organize material by reader. Working notes and design scratch material are
-not committed.
+Keep pages focused on one job, use concrete examples, and link instead of
+duplicating explanations. Working notes and design scratch material are not
+committed.
 
 The manual is an mdBook. Build it from the repository root with mdBook 0.5:
 

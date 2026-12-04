@@ -149,8 +149,8 @@ especially useful for induction variables and loop bounds.
 %r = add nsw i32 %a, %b
 ```
 
-Prefer `zext nneg` over `sext` when the value is known non-negative. `nneg` is
-a promise: a negative input makes the result poison. On some targets zero
+Prefer `zext nneg` over `sext` when the value is known non-negative. `nneg` is a
+promise: a negative input makes the result poison. On some targets zero
 extension folds into a load while sign extension costs an instruction. When the
 fact comes from a load, `!range` metadata can express it instead.
 

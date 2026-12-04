@@ -30,7 +30,7 @@ single updating status line; in CI they print one `[done/total]` line per
 target. Pass `-v` to `build`, `check`, `run`, `test`, or `bench` to print the
 full compiler commands instead.
 
-Build target selection uses `--bin`, `--bins`, `--lib`, `--test`, `--bench`,
+Target selection uses `--bin`, `--bins`, `--lib`, `--test`, `--bench`,
 `--example`, `--tests`, `--benches`, `--examples`, and `--all-targets`.
 Feature selection uses `--features LIST`, `--all-features`, or
 `--no-default-features`. `-p NAME` and `--workspace` select packages in a

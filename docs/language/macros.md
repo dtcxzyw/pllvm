@@ -136,6 +136,8 @@ with the qualified or aliased name:
 ```llvm
 import helpers as h
 
+declare void @g()
+
 @h.twice!({
   call void @g()
 })

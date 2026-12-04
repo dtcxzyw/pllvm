@@ -70,8 +70,8 @@ pllvm compile src/main.pll --module-path myapp --pgo-sample-use=sample.prof -o m
 ```
 
 Use `--pgo-kind=ir|cs|sample` to select the kind. IR outputs carry
-frontend-applied profile metadata; object, assembly, and executable outputs leave
-instrumentation to clang.
+frontend-applied profile metadata; object, assembly, and executable outputs
+leave instrumentation to clang.
 
 ## What stays stable
 

@@ -2,9 +2,10 @@
 
 `portc` turns an upstream C build into a normal pllvm package. It is a
 generator, not a second build system: the result has `pllvm.toml` and
-`src/*.pll` and is built with the ordinary `pllvm build` command. The install
-script installs it as the `portc` command; it needs Python 3.11+ and the
-matching LLVM tools. The full tool reference is in
+`src/*.pll` and is built with `pllvm build`.
+
+The install script installs `portc` next to the compiler. It needs Python 3.11+
+and the matching LLVM tools. The full tool reference is in
 [tools/portc/README.md](https://github.com/dtcxzyw/pllvm/blob/main/tools/portc/README.md).
 
 ## Quick start
@@ -17,13 +18,13 @@ portc new libyaml \
   --build 'make' --cflags '-O2 -g'
 ```
 
-`new` unpacks the local archive, performs the native build, translates the C
+`new` unpacks the local archive, runs the native build, translates the C
 translation units, and builds the generated package under `libyaml` in the
 current directory. Pass `--no-build` to stop after generation.
 
 `--source` is a local archive path. Once `vendor/` exists, `fetch` reuses it.
-`generate` and `build` do not unpack archives; they use the local `vendor/` and
-`build/native-src/` trees. The generated package never downloads anything.
+`generate` and `build` do not unpack archives; they use the existing `vendor/`
+and `build/native-src/` trees. The generated package never downloads anything.
 
 `--pllvm` defaults to `pllvm` on `PATH`; pass another compiler path when needed.
 `--llvm-bin` defaults to the LLVM tools on `PATH`.
@@ -95,7 +96,7 @@ Common options:
 - `--no-fields` disables C struct field names and GEP rewriting.
 - `--opt-level auto|-O2|-O3` selects the frontend IR level.
 - `--pllvm`, `--clang`, `--cxx`, and `--llvm-bin` select the tools when they are
-  not in the development build layout.
+  not on `PATH`.
 
 ## Translation details
 

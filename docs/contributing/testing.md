@@ -1,5 +1,8 @@
 # Testing
 
+Tests run at several levels, from unit tests to host execution and cross-target
+builds. Each level catches a different kind of failure.
+
 ## Test layers
 
 - **Unit tests** cover the lexer, parser, type checker, template instantiation,

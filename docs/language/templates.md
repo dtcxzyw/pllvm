@@ -1,8 +1,9 @@
 # Templates
 
-Templates are typed, parameterized IR definitions. Each distinct argument list
-produces a concrete definition, and the optimizer decides whether to inline it.
-They fill the role that generics fill in Rust; the design follows
+Templates let you write one IR definition for several types or constant values.
+Each distinct argument list produces its own concrete definition, and the
+optimizer decides whether to inline it. They play the role that generics play in
+Rust; the design follows
 [Rust's generics](https://doc.rust-lang.org/reference/items/generics.html) while
 keeping pllvm's IR syntax.
 
@@ -22,8 +23,8 @@ entry:
 }
 ```
 
-Angle brackets after a symbol in callee or reference position start a template
-argument list. In type position, `<N x T>` remains an LLVM vector type.
+After a symbol in callee or reference position, `<` starts a template argument
+list. In type position, `<N x T>` is still an LLVM vector type.
 
 ## Parameters
 
@@ -43,15 +44,15 @@ entry:
 }
 ```
 
-Value parameters may be integer, floating-point, or string constants. They are
-referenced as `$name` in the body. Integer arguments are arbitrary precision and
+Value parameters may be integer, floating-point, or string constants. The body
+refers to them as `$name`. Integer arguments are arbitrary precision and
 range-checked against the parameter type. Floating-point identity is the IEEE
-bit pattern; string identity is the exact UTF-8 bytes. Pointer, aggregate, and
-list constants are not value parameters.
+bit pattern, and string identity is the exact UTF-8 byte sequence. Pointer,
+aggregate, and list constants are not value parameters.
 
 Type parameters may carry a built-in constraint such as `integer`, `float`,
 `ptr`, or `sized`. [Types and constants](types.md#template-parameters) lists the
-constraints. There are no user-defined traits.
+constraints. pllvm has no user-defined traits.
 
 ## Checking and monomorphization
 
@@ -63,13 +64,13 @@ constraints. There are no user-defined traits.
 - Instantiation is memoized by template and arguments. A recursive request with
   the same key reuses the in-progress definition, so recursive functions and
   types are allowed.
-- A configurable depth limit (256 distinct nested instantiations by default)
-  diagnoses divergent instantiation.
+- A depth limit (256 distinct nested instantiations by default) diagnoses
+  divergent instantiation.
 - Each instantiation is emitted as a `linkonce_odr` symbol named by the defining
-  module, template name, and canonical arguments.
+  module, the template name, and the canonical arguments.
 
-Template names are unique within a module; the argument list is the only
-overload dimension. There is no source-level overloading.
+Template names are unique within a module; argument lists are the only overload
+dimension. Source-level overloading does not exist.
 
 ## Assertions in templates
 
@@ -84,8 +85,8 @@ entry:
 }
 ```
 
-A failure reports the instantiation arguments and source location. Assertions
-emit no runtime code.
+A failure reports the instantiation arguments and the source location.
+Assertions emit no runtime code.
 
 ## Imports
 
@@ -102,7 +103,7 @@ entry:
 }
 ```
 
-The instantiation is emitted in the importing module as `linkonce_odr` and is
+The instantiation is emitted in the importing module as `linkonce_odr` and
 mangled with the defining module path, not the importer. Constraints, attribute
 defaults, target overrides, and nested instantiations are rechecked at each use
 site.

@@ -1,6 +1,6 @@
 # Command-Line Options
 
-pllvm does not use `cl::opt` globals. Options are declared in
+Options belong to the driver, not to library globals. pllvm declares them in
 `include/pllvm/Driver/Options.td` with LLVM's TableGen option classes. CMake
 generates the parser with `llvm-tblgen -gen-opt-parser-defs` during the build.
 

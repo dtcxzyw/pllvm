@@ -2,8 +2,8 @@
 
 LLVM attributes and metadata keep their LLVM spelling and semantics. The
 [LLVM LangRef](https://llvm.org/docs/LangRef.html) is the reference for the
-attribute vocabulary; pllvm does not duplicate it. This page covers the defaults
-and opt-outs that pllvm adds.
+attribute vocabulary; pllvm does not duplicate it. What follows is the small set
+of defaults and opt-outs that pllvm adds.
 
 ## Default policy
 

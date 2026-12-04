@@ -1,7 +1,8 @@
 # Source Map
 
-Use this page when you know what you want to change but not where the code
-lives. The paths are starting points, not an exhaustive index.
+This page maps common language features to the code that implements them. Use
+it when you know what you want to change but not where the code lives. The paths
+are starting points, not an exhaustive index.
 
 | Area | Start here | Tests |
 |---|---|---|

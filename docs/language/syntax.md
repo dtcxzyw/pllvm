@@ -1,9 +1,10 @@
 # Source Syntax
 
 A `.pll` file is one compilation unit and one LLVM module. It contains ordinary
-LLVM IR items plus the notation described here. The
+LLVM IR items plus a small amount of new notation. The
 [LLVM Language Reference](https://llvm.org/docs/LangRef.html) defines the IR
-syntax; this page covers pllvm's additions and the rules for placing them.
+syntax; the rest of this page describes the notation pllvm adds and where it may
+appear.
 
 ## What a module may contain
 

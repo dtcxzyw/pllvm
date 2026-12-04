@@ -1,9 +1,9 @@
 # Compiler Architecture
 
 The compiler is a C++ program that links LLVM and clang in-process. It parses an
-IR-like source language into a compact syntax tree, checks it into a semantic IR,
-builds an in-memory LLVM module, verifies it, and hands it to clang. MLIR is a
-transitive dependency of the pinned clang build because ClangIR is enabled;
+IR-like source language into a compact syntax tree, checks it into a semantic
+IR, builds an in-memory LLVM module, verifies it, and hands it to clang. MLIR is
+a transitive dependency of the pinned clang build because ClangIR is enabled;
 pllvm does not call MLIR APIs.
 
 ## Pipeline

@@ -1,14 +1,15 @@
 # Packages and Builds
 
-A package is a directory with a `pllvm.toml` manifest and `.pll` sources. There
-is no central registry and no semantic-version solver: dependencies are git
-repositories or local paths. The package tool is a Python program with
-uv-managed dependencies, but compiled programs do not depend on Python.
+A package is a directory with a `pllvm.toml` manifest and one or more `.pll`
+sources. Dependencies come from git repositories or local paths. There is no
+central registry and no semantic-version solver. The package tool is written in
+Python and uses uv-managed dependencies, but compiled programs do not depend on
+Python.
 
-The package model deliberately follows [Cargo][cargo], Rust's package manager
-and build tool. Manifests, lockfiles, features, profiles, workspaces, and target
-selection use the same ideas. pllvm implements its own format and tool, but the
-vocabulary should feel familiar to Cargo users.
+The package model follows [Cargo][cargo], Rust's package manager and build tool.
+Manifests, lockfiles, features, profiles, workspaces, and target selection use
+the same ideas. pllvm implements its own format and tool, but the vocabulary
+should feel familiar to Cargo users.
 
 ## Layout
 
@@ -47,9 +48,6 @@ name = "tool"
 path = "src/tool.pll"
 required-features = ["tool"]
 ```
-
-Most packages add `[dependencies]`, `[features]`, and `[profile.*]` as they
-grow.
 
 ## Version control
 
@@ -124,8 +122,7 @@ branches, and `--offline` restricts work to cached or vendored sources.
 `pllvm vendor` copies locked sources into `vendor/`; `pllvm vendor --check`
 verifies that the vendor directory matches the lockfile.
 
-Optional dependencies and dependency features are declared with the same syntax
-as features:
+A dependency can be optional:
 
 ```toml
 [dependencies.test-helper]

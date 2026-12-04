@@ -3,7 +3,7 @@
 ## Build the compiler
 
 The setup script installs the pinned LLVM/clang, uv, the Python tooling, and the
-pre-commit hook. It is idempotent, so it is safe to rerun after a toolchain
+pre-commit hook. It is idempotent, so it is safe to run again after a toolchain
 update.
 
 ```sh
@@ -40,7 +40,7 @@ The default preset is `release`. Set `PLLVM_INSTALL_PRESET=dev` to install a
 development build, or `PLLVM_INSTALL_SKIP_BUILD=1` to install an existing
 `build/<preset>` tree.
 
-## A first program
+## Your first program
 
 Create a package and run it:
 
@@ -65,9 +65,6 @@ name = "hello"
 path = "src/main.pll"
 ```
 
-The `[[bin]]` table is optional for this layout: `src/main.pll` is discovered
-automatically and the binary takes the package name.
-
 ```llvm
 # src/main.pll
 import pllvm.libc.posix::{write}
@@ -80,6 +77,9 @@ entry:
   ret i32 0
 }
 ```
+
+The `[[bin]]` table is optional for this layout: `src/main.pll` is discovered
+automatically and the binary takes the package name.
 
 The import brings the `write` declaration from the bundled libc package into
 scope. The body is ordinary LLVM IR. There is no pllvm runtime and no hidden

@@ -2,9 +2,9 @@
 
 The pllvm compiler is a C++ program that links LLVM and clang in-process. It
 parses an IR-like source language into a compact syntax tree, checks it into a
-semantic IR, builds an LLVM module, verifies it, and hands it to clang for code
-generation and linking. MLIR is present only because the pinned clang build
-enables ClangIR; pllvm does not use MLIR APIs.
+semantic IR, builds an LLVM module, verifies it, and hands it to clang for
+codegen and linking. MLIR is present only because the pinned clang build enables
+ClangIR; pllvm does not use MLIR APIs.
 
 | Topic | Page |
 |---|---|

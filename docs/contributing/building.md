@@ -1,5 +1,8 @@
 # Building the Compiler
 
+A development build uses CMake and Ninja. The setup scripts install the matching
+LLVM toolchain and the rest of the development environment.
+
 ## Environment
 
 `./setup.sh` provisions the development environment on Linux and macOS.

@@ -14,5 +14,5 @@ These pages are task-oriented. They assume you know the basics of LLVM IR; the
 | Debug at the source line level | [Debugging](debugging.md) |
 | Optimize with profile-guided optimization | [Profiling](profiling.md) |
 
-The command examples assume that `pllvm` is on `PATH`. From a source checkout,
-use `build/dev/bin/pllvm` or add that directory to `PATH`.
+The examples use `pllvm` and `portc` as installed commands. From a source
+checkout, use `build/dev/bin/pllvm` or add that directory to `PATH`.

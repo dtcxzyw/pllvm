@@ -2,7 +2,8 @@
 
 pllvm emits source-location debug information. It does not try to reconstruct a
 high-level type system or a variable model: the source is IR-shaped and values
-are SSA, so line tables are enough for breakpoints, stepping, and sample profiles.
+are SSA, so line tables are enough for breakpoints, stepping, and sample
+profiles.
 
 ## What you get
 
@@ -23,9 +24,9 @@ forward-declared, so a debugger can print scalars and addresses but not the
 fields of a pllvm-defined struct.
 
 The compiler reads and preserves `#dbg_value`, `#dbg_declare`, and `#dbg_label`
-records. Do not rewrite them to the legacy `llvm.dbg.*` intrinsics. Standard LLVM
-DI metadata written directly in a `.pll` file is also preserved; unsupported DI
-nodes are diagnosed instead of silently replaced.
+records. Do not rewrite them to the legacy `llvm.dbg.*` intrinsics. Standard
+LLVM DI metadata written directly in a `.pll` file is also preserved;
+unsupported DI nodes are diagnosed instead of silently replaced.
 
 ## Build with debug info
 

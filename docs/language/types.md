@@ -95,9 +95,9 @@ Type parameters may carry one of the built-in constraints:
 | `sized` | any sized type; excludes `void`, `label`, `token`, `metadata`, function types, and opaque structs |
 
 Constraints are checked before monomorphization. There are no user-defined
-traits, methods, associated types, or constraint expressions. A constraint
-gates the argument but does not prove that the body's operations are valid; the
-body is checked again after substitution at each instantiation.
+traits, methods, associated types, or constraint expressions. A constraint gates
+the argument but does not prove that the body's operations are valid; the body
+is checked again after substitution at each instantiation.
 
 ## Named constants
 

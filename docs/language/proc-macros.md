@@ -140,7 +140,8 @@ function and global property setters. Debug metadata intrinsics build files,
 compile units, basic and composite types, members, derived types, subprograms,
 locations, lexical blocks, and local variables.
 
-The compiler does not ship generators for trivial binary functions. A two-line
+Keep a procedural macro when generation is actually parameterized or repeated.
+The compiler does not ship generators for trivial binary functions; a two-line
 definition is clearer written directly:
 
 ```llvm
@@ -150,8 +151,6 @@ entry:
   ret i32 %result
 }
 ```
-
-Keep a procedural macro when generation is actually parameterized or repeated.
 
 ## Flags and annotations
 

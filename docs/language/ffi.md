@@ -4,13 +4,13 @@ pllvm has no runtime and no standard library. Runtime services come from libc or
 the platform through the C ABI. The clang driver supplies libc, startup files,
 platform libraries, and the target ABI.
 
-There is no separate FFI layer and no user-symbol mangling. A hand-written
+pllvm has no separate FFI layer and does not mangle user symbols. A hand-written
 declaration, an `importC` declaration, and an exported definition all bind
 directly to the C ABI.
 
 ## Hand-written declarations
 
-The simplest interface is an ordinary LLVM declaration:
+The simplest C boundary is an ordinary LLVM declaration:
 
 ```llvm
 declare ptr @malloc(i64)
