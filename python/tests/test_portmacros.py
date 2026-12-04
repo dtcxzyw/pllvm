@@ -111,7 +111,7 @@ int f(int x) { return x == A ? 42 : 0; }
     out = _rewrite(tmp_path, clang, ir)
 
     assert "$A" not in out
-    assert out.count("42") == 2
+    assert out.count(" 42") == 2
 
 
 def test_rewrite_uses_one_value_for_multiple_integer_types(tmp_path):
