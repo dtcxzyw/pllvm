@@ -1031,6 +1031,44 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
                 raise SystemExit(
                     "pllvm: [codegen].default-fast-math must be a string or list"
                 )
+        modules = codegen.get("modules", {})
+        if not isinstance(modules, dict):
+            raise SystemExit("pllvm: [codegen.modules] must be a table")
+        for module_name, table in modules.items():
+            if not isinstance(table, dict):
+                raise SystemExit(
+                    f"pllvm: [codegen.modules.'{module_name}'] must be a table"
+                )
+            opt_level = table.get("opt-level")
+            if opt_level is not None and str(opt_level) not in (
+                "0",
+                "1",
+                "2",
+                "3",
+                "s",
+                "z",
+            ):
+                raise SystemExit(
+                    f"pllvm: [codegen.modules.'{module_name}'].opt-level "
+                    "must be 0, 1, 2, 3, s, or z"
+                )
+            lto = table.get("lto")
+            if (
+                lto is not None
+                and not isinstance(lto, bool)
+                and str(lto)
+                not in (
+                    "false",
+                    "none",
+                    "off",
+                    "full",
+                    "thin",
+                )
+            ):
+                raise SystemExit(
+                    f"pllvm: [codegen.modules.'{module_name}'].lto "
+                    "must be false, none, full, or thin"
+                )
     c_config = document.get("c", {})
     if c_config is not None:
         if not isinstance(c_config, dict):
@@ -2322,6 +2360,57 @@ def _module_name(
     return ".".join([package_name, *parts])
 
 
+def _module_codegen_settings(
+    document, package_name: str, root: Path, source: Path, module: str
+) -> dict:
+    """Return the [codegen.modules] entry that applies to a module."""
+    codegen = document.get("codegen", {})
+    if not isinstance(codegen, dict):
+        return {}
+    modules = codegen.get("modules", {})
+    if not isinstance(modules, dict):
+        return {}
+    try:
+        relative = source.relative_to(root).as_posix()
+    except ValueError:
+        relative = source.name
+    keys = [
+        module,
+        module.removeprefix(package_name + "."),
+        relative,
+        source.stem,
+    ]
+    for key in dict.fromkeys(keys):
+        table = modules.get(key)
+        if isinstance(table, dict):
+            return table
+    return {}
+
+
+def _module_codegen_flags(settings: dict, for_export: bool = False) -> list[str]:
+    """Translate a [codegen.modules] entry into compiler or Makefile flags."""
+    flags: list[str] = []
+    opt_level = settings.get("opt-level")
+    if opt_level is not None:
+        flags.append(f"-O{opt_level}")
+    if "lto" not in settings:
+        return flags
+    lto = settings["lto"]
+    if lto is False or lto in ("false", "none", "off"):
+        flags.append("-fno-lto" if for_export else "--lto")
+        if not for_export:
+            flags.append("none")
+    elif lto is True or lto == "full":
+        flags.append("-flto" if for_export else "--lto")
+        if not for_export:
+            flags.append("full")
+    elif lto == "thin":
+        flags.append("-flto=thin" if for_export else "--lto")
+        if not for_export:
+            flags.append("thin")
+    return flags
+
+
 def _support_sources(root: Path, targets: list[Target], kind: str) -> list[Path]:
     if kind in ("lib", "bin"):
         entry_kinds = ("lib", "bin")
@@ -2362,6 +2451,7 @@ def precompile_sources(
     flat_stem: bool = True,
     package_mapping: str | None = None,
     slots: threading.BoundedSemaphore | None = None,
+    document=None,
 ) -> int:
     modules: dict[Path, str] = {}
     inverse: dict[str, Path] = {}
@@ -2447,6 +2537,11 @@ def precompile_sources(
                 command.extend(["-I", str(directory)])
             if package_mapping:
                 command.extend(["--package", package_mapping])
+            if document is not None:
+                settings = _module_codegen_settings(
+                    document, package_name, root, path, module
+                )
+                command.extend(_module_codegen_flags(settings))
             commands.append(command)
 
         def run_command(command):
@@ -3053,6 +3148,19 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                 "output": str(
                     target_output_path(output_dir, target).relative_to(output_dir)
                 ),
+                "extra_flags": _module_codegen_flags(
+                    _module_codegen_settings(
+                        document,
+                        package_name,
+                        root,
+                        target.source,
+                        (
+                            package_name
+                            if target.is_library
+                            else f"{package_name}.{target.source.stem}"
+                        ),
+                    )
+                ),
             }
             for target in targets
         ]
@@ -3139,6 +3247,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         cache_dir,
         jobs,
         slots=slots,
+        document=document,
     )
     if precompile_status != 0:
         return precompile_status
@@ -3170,6 +3279,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             jobs,
             flat_stem=False,
             slots=slots,
+            document=document,
         )
         if status != 0:
             return status
@@ -3202,6 +3312,9 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         source = target.source
         is_library = target.is_library
         module_path = package_name if is_library else f"{package_name}.{source.stem}"
+        module_flags = _module_codegen_flags(
+            _module_codegen_settings(document, package_name, root, source, module_path)
+        )
         output = target_output_path(output_dir, target)
         output.parent.mkdir(parents=True, exist_ok=True)
         if check_mode:
@@ -3212,6 +3325,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                 "--module-path",
                 module_path,
                 *group_flags,
+                *module_flags,
                 *remark_options,
             ]
             if is_library:
@@ -3255,6 +3369,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             "--cache-dir",
             str(cache_dir),
             *group_flags,
+            *module_flags,
             *remark_options,
         ]
         if is_library:
@@ -4139,9 +4254,22 @@ def _export_write_makefile(
     for module, owner in module_owner.items():
         obj = _export_module_object(module)
         ir = _export_module_ir(module)
+        info = owner.modules.get(module, {})
+        settings = _module_codegen_settings(
+            owner.document,
+            owner.name,
+            owner.root,
+            Path(str(info.get("source", ""))),
+            module,
+        )
+        extra = " ".join(
+            shlex.quote(flag)
+            for flag in _module_codegen_flags(settings, for_export=True)
+        )
+        extra = (" " + extra) if extra else ""
         lines.append(f"{obj}: {ir}")
         lines.append("\t@mkdir -p $(dir $@)")
-        lines.append(f"\t$(CLANG) $(CFLAGS_{owner.var}) -c $< -o $@")
+        lines.append(f"\t$(CLANG) $(CFLAGS_{owner.var}){extra} -c $< -o $@")
         lines.append("")
 
     for pkg in packages:

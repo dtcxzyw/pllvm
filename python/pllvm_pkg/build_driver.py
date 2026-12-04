@@ -159,6 +159,8 @@ class BuildContext:
                 interface.parent.mkdir(parents=True, exist_ok=True)
                 command.extend(["--emit-interface", str(interface)])
             command.extend(self._flags)
+            for flag in target.get("extra_flags", []):
+                command.append(str(flag))
             for cfg in self.cfgs:
                 command.extend(["--cfg", str(cfg)])
             if not target.get("library"):

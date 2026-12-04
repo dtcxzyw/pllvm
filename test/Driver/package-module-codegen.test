@@ -1,0 +1,14 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: printf '%%s\n' 'define i64 @big_value() {' 'entry:' '  ret i64 0' '}' > %t/app/src/big.pll
+; RUN: printf '%%s\n' 'import big::{big_value}' '' 'define i32 @main() {' 'entry:' '  %%r = call i64 @big_value()' '  %%t = trunc i64 %%r to i32' '  ret i32 %%t' '}' > %t/app/src/main.pll
+; RUN: printf '\n[profile.release]\nlto = "thin"\n\n[codegen.modules.big]\nopt-level = 1\nlto = false\n' >> %t/app/pllvm.toml
+; RUN: cd %t/app && %pllvm build --release
+; RUN: cd %t/app && %pllvm export --release -o %t/export
+; RUN: %FileCheck %s --input-file=%t/export/Makefile
+
+; A large module can override the profile optimization level and LTO setting
+; without patching the generated Makefile.
+
+; CHECK: build/app.big.o: ir/app.big.ll
+; CHECK-NEXT: @mkdir -p $(dir $@)
+; CHECK-NEXT: $(CLANG) $(CFLAGS_pkg0) -O1 -fno-lto -c $< -o $@
