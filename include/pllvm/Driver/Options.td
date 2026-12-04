@@ -49,6 +49,10 @@ def freestanding : Flag<["--"], "freestanding">,
 def package : Separate<["--"], "package">,
               MetaVarName<"<name=dir>">,
               HelpText<"Map a package name to an interface or source root">;
+def module_root : Separate<["--"], "module-root">,
+                  MetaVarName<"<name=dir>">,
+                  HelpText<"Derive hierarchical module names below a source "
+                           "or interface root">;
 def I : JoinedOrSeparate<["-"], "I">,
         MetaVarName<"<dir>">,
         HelpText<"Add a module and header search path">;

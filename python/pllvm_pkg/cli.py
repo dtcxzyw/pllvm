@@ -956,17 +956,6 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
             raise SystemExit(
                 f"pllvm: target '{target}' required-features must be a list"
             )
-    source_dir = root / "src"
-    if source_dir.is_dir():
-        stems: dict[str, Path] = {}
-        for source in sorted(source_dir.rglob("*.pll")):
-            existing = stems.get(source.stem)
-            if existing is not None:
-                raise SystemExit(
-                    f"pllvm: duplicate module stem '{source.stem}' in "
-                    f"'{existing}' and '{source}'"
-                )
-            stems[source.stem] = source
     dependencies = document.get("dependencies", {})
     if not isinstance(dependencies, dict):
         raise SystemExit("pllvm: [dependencies] must be a table")
@@ -1214,8 +1203,10 @@ def prepare_dependency_api(
         shutil.copy2(interface, source_dir / f"{module_name}.plli")
     prebuilt = package_output_dir(package_root, profile, target) / "cache" / "prebuilt"
     if prebuilt.is_dir():
-        for module_interface in sorted(prebuilt.glob("*.plli")):
-            shutil.copy2(module_interface, source_dir / module_interface.name)
+        for module_interface in sorted(prebuilt.rglob("*.plli")):
+            destination = source_dir / module_interface.relative_to(prebuilt)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(module_interface, destination)
     return api_dir
 
 
@@ -1270,16 +1261,13 @@ def dependency_library_objects(
             output = package_output_dir(dependency_root, profile, target) / library.name
             if output.exists():
                 objects.append(str(output))
-            lib_stem = library.source.stem
             prebuilt = (
                 package_output_dir(dependency_root, profile, target)
                 / "cache"
                 / "prebuilt"
             )
             if prebuilt.is_dir():
-                for module_object in sorted(prebuilt.glob("*.o")):
-                    if module_object.stem == lib_stem:
-                        continue
+                for module_object in sorted(prebuilt.rglob("*.o")):
                     objects.append(str(module_object))
     return objects
 
@@ -1314,6 +1302,7 @@ def dependency_flags(
         flags.extend(["--package", f"{actual}={package_dir}"])
         source = package_dir / "src"
         if source.is_dir():
+            flags.extend(["--module-root", f"{actual}={source}"])
             flags.extend(["-I", str(source)])
         include = package_output_dir(package_root, profile, target) / "include"
         if include.is_dir():
@@ -2360,6 +2349,14 @@ def _module_name(
     return ".".join([package_name, *parts])
 
 
+def _module_artifact_path(
+    directory: Path, package_name: str, module: str, suffix: str
+) -> Path:
+    relative = module.removeprefix(package_name + ".")
+    parts = relative.split(".") if relative else [package_name]
+    return directory.joinpath(*parts).with_suffix(suffix)
+
+
 def _module_codegen_settings(
     document, package_name: str, root: Path, source: Path, module: str
 ) -> dict:
@@ -2448,7 +2445,7 @@ def precompile_sources(
     flags: list[str],
     cache_dir: Path,
     jobs: int,
-    flat_stem: bool = True,
+    flat_stem: bool = False,
     package_mapping: str | None = None,
     slots: threading.BoundedSemaphore | None = None,
     document=None,
@@ -2461,32 +2458,34 @@ def precompile_sources(
             raise SystemExit(f"pllvm: duplicate module name '{key}' for '{source}'")
         inverse[key] = source.resolve()
         modules[source.resolve()] = key
-    stems: dict[str, Path] = {}
-    for path in modules:
-        existing = stems.get(path.stem)
-        if existing is not None:
-            raise SystemExit(
-                f"pllvm: duplicate module stem '{path.stem}' in "
-                f"'{existing}' and '{path}'"
-            )
-        stems[path.stem] = path
 
     prebuilt = cache_dir / "prebuilt"
     prebuilt.mkdir(parents=True, exist_ok=True)
     # A regenerated package can rename or remove support modules. Remove
     # prebuilt objects and interfaces that no longer have a source so they are
     # not linked into targets or exported through the package API.
-    expected = {f"{path.stem}.o" for path in modules}
-    expected.update(f"{path.stem}.plli" for path in modules)
-    for stale in prebuilt.iterdir():
-        if stale.is_file() and stale.name not in expected:
+    expected = {
+        _module_artifact_path(prebuilt, package_name, modules[path], ".o")
+        for path in modules
+    }
+    expected.update(
+        _module_artifact_path(prebuilt, package_name, modules[path], ".plli")
+        for path in modules
+    )
+    for stale in prebuilt.rglob("*"):
+        if stale.is_file() and stale not in expected:
             stale.unlink()
+    for directory in sorted(
+        (path for path in prebuilt.rglob("*") if path.is_dir()), reverse=True
+    ):
+        if not any(directory.iterdir()):
+            directory.rmdir()
     if not modules:
         return 0
 
     dependencies: dict[Path, set[Path]] = {path: set() for path in modules}
     import_pattern = re.compile(r"^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*)", re.MULTILINE)
-    by_stem = {path.stem: path for path in modules}
+    by_module = {module: path for path, module in modules.items()}
     for path in modules:
         try:
             text = path.read_text()
@@ -2495,10 +2494,21 @@ def precompile_sources(
         for name in import_pattern.findall(text):
             if name.startswith("pllvm."):
                 continue
-            if name.startswith(package_name + "."):
-                name = name[len(package_name) + 1 :]
-            stem = name.split(".")[-1]
-            target = by_stem.get(stem)
+            full = (
+                name
+                if name.startswith(package_name + ".")
+                else f"{package_name}.{name}"
+            )
+            target = by_module.get(full)
+            if target is None and "." not in name:
+                matches = [
+                    candidate
+                    for module_name, candidate in by_module.items()
+                    if module_name.removeprefix(package_name + ".").split(".")[-1]
+                    == name
+                ]
+                if len(matches) == 1:
+                    target = matches[0]
             if target is not None and target != path:
                 dependencies[path].add(target)
     built: set[Path] = set()
@@ -2517,8 +2527,12 @@ def precompile_sources(
         commands = []
         for path in ready:
             module = modules[path]
-            object_path = prebuilt / f"{path.stem}.o"
-            interface_path = prebuilt / f"{path.stem}.plli"
+            object_path = _module_artifact_path(prebuilt, package_name, module, ".o")
+            interface_path = _module_artifact_path(
+                prebuilt, package_name, module, ".plli"
+            )
+            object_path.parent.mkdir(parents=True, exist_ok=True)
+            interface_path.parent.mkdir(parents=True, exist_ok=True)
             command = [
                 compiler(),
                 str(path),
@@ -2532,6 +2546,8 @@ def precompile_sources(
                 "--cache-dir",
                 str(cache_dir),
                 *flags,
+                "--module-root",
+                f"{package_name}={base}",
             ]
             for directory in sorted(search_dirs):
                 command.extend(["-I", str(directory)])
@@ -2576,8 +2592,10 @@ def prepare_package_api(root: Path, profile: str, target: str | None) -> Path | 
     source_dir = api_dir / "src"
     shutil.rmtree(api_dir, ignore_errors=True)
     source_dir.mkdir(parents=True, exist_ok=True)
-    for interface in sorted(prebuilt.glob("*.plli")):
-        shutil.copy2(interface, source_dir / interface.name)
+    for interface in sorted(prebuilt.rglob("*.plli")):
+        destination = source_dir / interface.relative_to(prebuilt)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(interface, destination)
     document = load_manifest(root / MANIFEST)
     libraries = collect_targets(document, root, kinds=("lib",))
     if libraries:
@@ -3068,9 +3086,12 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                 "--check",
                 "--module-path",
                 module_path,
-                *flags,
-                *module_flags,
             ]
+            for directory in ("src", "tests", "benches", "examples"):
+                path = root / directory
+                if path.is_dir():
+                    command.extend(["--module-root", f"{package_name}={path}"])
+            command.extend([*flags, *module_flags])
             for directory in sorted(set(search_dirs)):
                 command.extend(["-I", str(directory)])
             print(" ".join(command), flush=True)
@@ -3303,13 +3324,8 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         "bench": [],
         "example": [],
     }
-    src_target_stems = {
-        target.source.stem for target in all_targets if target.kind in ("lib", "bin")
-    }
     support_objects["lib"] = [
-        str(path)
-        for path in sorted((cache_dir / "prebuilt").glob("*.o"))
-        if path.stem not in src_target_stems
+        str(path) for path in sorted((cache_dir / "prebuilt").rglob("*.o"))
     ]
     support_objects["bin"] = list(support_objects["lib"])
     for kind in ("test", "bench", "example"):
@@ -3328,20 +3344,15 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         )
         if status != 0:
             return status
-        kind_stems = {
-            target.source.stem for target in all_targets if target.kind == kind
-        }
         if kind == "test":
             support_objects[kind] = [
                 str(path)
-                for path in sorted((cache_dir / "prebuilt-tests").glob("*.o"))
-                if path.stem not in kind_stems
+                for path in sorted((cache_dir / "prebuilt-tests").rglob("*.o"))
             ]
         else:
             support_objects[kind] = support_objects["lib"] + [
                 str(path)
-                for path in sorted((cache_dir / f"prebuilt-{kind}s").glob("*.o"))
-                if path.stem not in kind_stems
+                for path in sorted((cache_dir / f"prebuilt-{kind}s").rglob("*.o"))
             ]
 
     custom_headers = False
@@ -3471,6 +3482,13 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         if not group:
             continue
         group_flags = list(flags)
+        prebuilt = cache_dir / "prebuilt"
+        if prebuilt.is_dir():
+            group_flags[0:0] = [
+                "--module-root",
+                f"{package_name}={prebuilt}",
+            ]
+            group_flags.extend(["-I", str(prebuilt)])
         if kind != "lib":
             # Targets can import the package's own library and support modules.
             # Expose the library interface and the precompiled module
@@ -3478,13 +3496,22 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             if package_api is None:
                 package_api = prepare_package_api(root, profile, args.target)
             if package_api is not None:
+                group_flags[0:0] = [
+                    "--module-root",
+                    f"{package_name}={package_api / 'src'}",
+                ]
                 group_flags.extend(["--package", f"{package_name}={package_api}"])
                 group_flags.extend(["-I", str(package_api / "src")])
             if library_output is not None:
                 group_flags.extend(["--link-object", str(library_output)])
-            prebuilt = cache_dir / "prebuilt"
-            if prebuilt.is_dir():
-                group_flags.extend(["-I", str(prebuilt)])
+            if kind in ("test", "bench", "example"):
+                kind_prebuilt = cache_dir / f"prebuilt-{kind}s"
+                if kind_prebuilt.is_dir():
+                    group_flags[0:0] = [
+                        "--module-root",
+                        f"{package_name}={kind_prebuilt}",
+                    ]
+                    group_flags.extend(["-I", str(kind_prebuilt)])
             for path in support_objects["lib"]:
                 group_flags.extend(["--link-object", path])
             for path in support_objects[kind]:
@@ -3731,7 +3758,7 @@ def _collect_export_package(
 
     src_support = _support_sources(root, all_targets, "lib")
     for source in src_support:
-        module = _module_name(name, root, source, root / "src", True)
+        module = _module_name(name, root, source, root / "src", False)
         add_module(source, module, "src-support")
         package.src_support.append(module)
     for kind, attr in (
@@ -3918,11 +3945,18 @@ def _export_compiler_flags(
         flags.extend(["--package", f"{other.name}={mapping}"])
         source = other.root / "src"
         if source.is_dir() and (other is pkg or other.api_dir is None):
+            flags.extend(["--module-root", f"{other.name}={source}"])
             for directory in _module_search_dirs(source):
                 flags.extend(["-I", str(directory)])
+        if other is pkg and other.api_dir is not None and own_mode == "api":
+            api_source = other.api_dir / "src"
+            if api_source.is_dir():
+                flags[0:0] = ["--module-root", f"{other.name}={api_source}"]
         if other is pkg:
             for directory in ("tests", "benches", "examples"):
                 path = other.root / directory
+                if path.is_dir():
+                    flags.extend(["--module-root", f"{other.name}={path}"])
                 for module_dir in _module_search_dirs(path):
                     flags.extend(["-I", str(module_dir)])
     for other in sorted(packages, key=lambda item: len(str(item.root)), reverse=True):

@@ -3,18 +3,27 @@
 ## One file, one module
 
 Every `.pll` file is one compilation unit and one LLVM module. Within a package,
-the file stem is the module name: `src/util.pll` is module `util`. Across
-packages, the module path is `<package>.<module>`; a package's library root uses
-the package name alone.
+the module path comes from the source path below the package source root:
+`src/util.pll` is module `util`, `src/kernel/store.pll` is
+`kernel.store`, and `src/lib.pll` is the package root. Across packages, the
+module path is `<package>.<module>`; a package's library root uses the package
+name alone.
+
+An import may use the full module path (`import kernel.store`) or, when the
+final stem is unique in the package, just the stem (`import store`). A bare
+stem that names two modules in different directories is an ambiguity error;
+rename one file or use the hierarchical import.
 
 The compiler receives `--module-path foo.util` for the module it compiles.
 Interfaces record the full module path. The compiler also sets the module
 identifier and source filename from the module path and source file. Module
 path segments contain letters, digits, `_`, and `-`; empty segments are
-rejected. The final segment is the file stem, except for the package-root files
-`lib.pll`, `root.pll`, and `main.pll`. One source file maps to one module path:
-two sources resolving to the same module path, or one source resolving to two
-module paths, are errors.
+rejected. The final segment is the source file stem, and intermediate segments
+are the source directories below the package source root. The package-root
+files `lib.pll` and `root.pll` use the package name alone. One source file maps
+to one module path: two sources resolving to the same module path, or one
+source resolving to two module paths, are errors. Two files may share a stem
+in different directories because their module paths differ.
 
 ## Imports
 
@@ -189,11 +198,12 @@ The compiler accepts `-I <dir>` for module search and
 root. A build tool supplies these mappings; the compiler itself requires no
 manifest and downloads nothing.
 
-The package tool adds every source directory that contains a package module to
-the search path. An import by stem therefore resolves a module in another
-source directory: `src/kernel/store.pll` can `import hash` when the package
-also contains `src/runtime/hash.pll`. Stems remain unique across the package,
-so a bare stem is never ambiguous.
+The package tool gives the compiler a module root for each package source
+directory. The compiler derives the module path from a resolved file's path
+below that root, so `src/kernel/store.pll` can `import hash` when the package
+contains exactly one `hash` module. If `src/kernel/hash.pll` and
+`src/runtime/hash.pll` both exist, `import hash` reports an ambiguity and
+`import kernel.hash` or `import runtime.hash` selects one.
 
 ## Example
 

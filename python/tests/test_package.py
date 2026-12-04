@@ -659,20 +659,25 @@ def test_update_refreshes_git_lock_and_fetch_checks_out(tmp_path, monkeypatch):
     assert head == second
 
 
-def test_manifest_rejects_duplicate_module_stems(tmp_path):
+def test_manifest_allows_duplicate_stems_in_different_directories(tmp_path):
     manifest = tmp_path / "pllvm.toml"
     manifest.write_text('[package]\nname = "dups"\nversion = "0.1.0"\n')
     (tmp_path / "src" / "a").mkdir(parents=True)
     (tmp_path / "src" / "b").mkdir(parents=True)
-    (tmp_path / "src" / "a" / "util.pll").write_text("")
-    (tmp_path / "src" / "b" / "util.pll").write_text("")
+    source_a = tmp_path / "src" / "a" / "util.pll"
+    source_b = tmp_path / "src" / "b" / "util.pll"
+    source_a.write_text("")
+    source_b.write_text("")
     document = cli.load_manifest(manifest)
-    try:
-        cli.validate_manifest(document, tmp_path)
-    except SystemExit as error:
-        assert "duplicate module stem" in str(error)
-    else:
-        raise AssertionError("duplicate module stem was accepted")
+    cli.validate_manifest(document, tmp_path)
+    assert (
+        cli._module_name("dups", tmp_path, source_a, tmp_path / "src", False)
+        == "dups.a.util"
+    )
+    assert (
+        cli._module_name("dups", tmp_path, source_b, tmp_path / "src", False)
+        == "dups.b.util"
+    )
 
 
 def test_precompile_prunes_stale_prebuilt_modules(tmp_path, monkeypatch):

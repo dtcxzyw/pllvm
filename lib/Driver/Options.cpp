@@ -238,6 +238,9 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
     case OPT_package:
       Options.Packages.push_back(llvm::StringRef(Arg->getValue()).str());
       break;
+    case OPT_module_root:
+      Options.ModuleRoots.push_back(llvm::StringRef(Arg->getValue()).str());
+      break;
     case OPT_D:
     case OPT_c_define:
       Options.CDefines.push_back(llvm::StringRef(Arg->getValue()).str());

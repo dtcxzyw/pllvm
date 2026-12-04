@@ -145,8 +145,10 @@ driver, for example `link-args = ["-rdynamic"]` when a program resolves its own
 symbols at run time. A local C source named in `link-args`, or listed in
 `[build] sources`, is compiled as part of the default build. Modules under
 `src/**/*.pll` that are not the `[lib]` or a `[[bin]]` source are precompiled and
-linked into the package binaries as support objects. A custom `[build].script`
-may instead compile and link them explicitly.
+linked into the package binaries as support objects. Support modules use their
+path below `src/` as the module name: `src/kernel/store.pll` is imported as
+`kernel.store` or, when the stem is unique, as `store`. A custom
+`[build].script` may instead compile and link them explicitly.
 
 `[export]` names package-local data that belongs in an exported tree. `files`
 copies individual files and `directories` copies directory trees; both keep

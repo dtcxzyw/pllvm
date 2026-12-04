@@ -1,0 +1,23 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: mkdir -p %t/app/src/kernel %t/app/src/runtime
+; RUN: printf '%%s\n' 'define i64 @mix() {' 'entry:' '  ret i64 0' '}' > %t/app/src/kernel/hash.pll
+; RUN: printf '%%s\n' 'define i64 @mix_runtime() {' 'entry:' '  ret i64 1' '}' > %t/app/src/runtime/hash.pll
+; RUN: printf '%%s\n' 'import kernel.hash::{mix}' '' 'define i64 @s() {' 'entry:' '  %%r = call i64 @mix()' '  ret i64 %%r' '}' > %t/app/src/kernel/store.pll
+; RUN: printf '%%s\n' 'import kernel.store::{s}' '' 'define i32 @main() {' 'entry:' '  %%r = call i64 @s()' '  %%t = trunc i64 %%r to i32' '  ret i32 %%t' '}' > %t/app/src/main.pll
+; RUN: cd %t/app && %pllvm build
+; RUN: cd %t/app && %pllvm run
+; RUN: cd %t/app && %pllvm export --release -o %t/export
+; RUN: test -f %t/export/ir/app.kernel.store.ll
+; RUN: test -f %t/export/ir/app.runtime.hash.ll
+; RUN: make -C %t/export
+; RUN: printf '%%s\n' 'import hash::{mix}' '' 'define i64 @s() {' 'entry:' '  %%r = call i64 @mix()' '  ret i64 %%r' '}' > %t/app/src/kernel/store.pll
+; RUN: cd %t/app && not %pllvm build 2>&1 | %FileCheck %s
+
+; Directory structure becomes the module name. Duplicate file stems are legal
+; when imports use the hierarchical name; a bare stem that matches two modules
+; is rejected as ambiguous.
+
+; CHECK: error: module 'hash' matches both
+; CHECK-DAG: kernel/hash.pll
+; CHECK-DAG: runtime/hash.pll
+; CHECK: import a hierarchical module name

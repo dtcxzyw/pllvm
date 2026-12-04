@@ -197,5 +197,8 @@ PLLVM_DIAG(err_verify_function, Error,
 PLLVM_DIAG(err_inline_local_reference, Error,
            "linkonce_odr alwaysinline definition '{0}' references internal "
            "symbol '{1}', which cannot be carried in a module interface")
+PLLVM_DIAG(err_ambiguous_import, Error,
+           "module '{0}' matches both '{1}' and '{2}'; import a hierarchical "
+           "module name")
 
 #undef PLLVM_DIAG

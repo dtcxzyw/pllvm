@@ -66,6 +66,16 @@ TEST(Options, KeepIRFlags) {
   EXPECT_EQ(Path->EmitIROnErrorPath, "failed.ll");
 }
 
+TEST(Options, ModuleRoots) {
+  const char *Args[] = {"--module-root", "pkg=src", "--module-root",
+                        "dep=api/src", "in.pll"};
+  auto Parsed = parse(Args);
+  ASSERT_TRUE(static_cast<bool>(Parsed)) << llvm::toString(Parsed.takeError());
+  ASSERT_EQ(Parsed->ModuleRoots.size(), 2u);
+  EXPECT_EQ(Parsed->ModuleRoots[0], "pkg=src");
+  EXPECT_EQ(Parsed->ModuleRoots[1], "dep=api/src");
+}
+
 TEST(Options, ParsesDocumentedCAndPgoSpellings) {
   const char *CArgs[] = {"--c-include", "/opt/include", "--c-define",
                          "FEATURE=1", "in.pll"};

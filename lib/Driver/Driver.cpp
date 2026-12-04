@@ -332,6 +332,12 @@ static bool isRootFileStem(llvm::StringRef Stem) {
 
 namespace {
 
+struct ImportResolution {
+  std::string Path;
+  std::string ModulePath;
+  std::string AmbiguousWith;
+};
+
 struct ImportSpec {
   SourceLocation Location;
   SourceRange Range;
@@ -339,6 +345,8 @@ struct ImportSpec {
   std::string Alias;
   /// Filled by the probe phase so a reused parse need not resolve again.
   std::string ResolvedPath;
+  std::string ResolvedModulePath;
+  std::string AmbiguousWith;
   llvm::SmallVector<std::pair<std::string, std::string>, 0> Selected;
   llvm::SmallVector<SourceRange, 0> SelectedRanges;
   bool Glob = false;
@@ -383,6 +391,15 @@ public:
       Root.Path = llvm::StringRef(Mapping).drop_front(Equals + 1);
       Packages[Name].push_back(std::move(Root));
     }
+    for (const std::string &Mapping : OptsRef.ModuleRoots) {
+      size_t Equals = Mapping.find('=');
+      if (Equals == std::string::npos)
+        continue;
+      llvm::StringRef Name = llvm::StringRef(Mapping).take_front(Equals);
+      PackageRoot Root;
+      Root.Path = llvm::StringRef(Mapping).drop_front(Equals + 1);
+      ModuleRoots[Name].push_back(std::move(Root));
+    }
   }
 
   ModuleUnit *compile(llvm::StringRef Path, llvm::StringRef ModulePath,
@@ -405,9 +422,12 @@ private:
   };
 
   const ResolvedSource &resolveSource(llvm::StringRef Path);
-  std::string resolveImport(llvm::StringRef Importer,
-                            llvm::StringRef ModulePath,
-                            llvm::StringRef LocalPath) const;
+  ImportResolution resolveImport(llvm::StringRef Importer,
+                                 llvm::StringRef ModulePath,
+                                 llvm::StringRef LocalPath) const;
+  std::string modulePathForFile(llvm::StringRef RootName,
+                                llvm::StringRef RootPath,
+                                llvm::StringRef File) const;
   llvm::SmallVector<ImportSpec, 0> collectImports(
       ParsedFile &Parsed, bool WarnPlacement,
       llvm::SmallVectorImpl<SourceLocation> *PlacementWarnings = nullptr) const;
@@ -434,6 +454,7 @@ private:
   llvm::StringMap<std::string> SourceModules;
   llvm::StringMap<ResolvedSource> ResolvedSources;
   llvm::StringMap<llvm::SmallVector<PackageRoot, 1>> Packages;
+  llvm::StringMap<llvm::SmallVector<PackageRoot, 2>> ModuleRoots;
   mutable std::string CacheConfiguration;
   mutable std::string TargetTripleCache;
   mutable std::string ExpandedFeaturesCache;
@@ -636,9 +657,40 @@ ModuleCompiler::packageNameFor(llvm::StringRef ModulePath,
   return {};
 }
 
-std::string ModuleCompiler::resolveImport(llvm::StringRef Importer,
-                                          llvm::StringRef ModulePath,
-                                          llvm::StringRef LocalPath) const {
+std::string ModuleCompiler::modulePathForFile(llvm::StringRef RootName,
+                                              llvm::StringRef RootPath,
+                                              llvm::StringRef File) const {
+  llvm::StringRef Relative = File;
+  if (!Relative.consume_front(RootPath))
+    return {};
+  Relative = Relative.drop_while([](char C) { return C == '/' || C == '\\'; });
+  if (Relative.empty())
+    return RootName.str();
+  llvm::SmallString<256> Stem(Relative);
+  llvm::sys::path::replace_extension(Stem, "");
+  std::string Text = Stem.str().str();
+  for (char &C : Text)
+    if (C == '\\')
+      C = '/';
+  llvm::SmallVector<llvm::StringRef, 8> Parts;
+  llvm::StringRef(Text).split(Parts, '/');
+  if (Parts.size() == 1 &&
+      (Parts[0] == "lib" || Parts[0] == "root" || Parts[0] == RootName))
+    return RootName.str();
+  std::string Result = RootName.str();
+  for (llvm::StringRef Part : Parts) {
+    if (Part.empty() || Part == "." || Part == "..")
+      return {};
+    Result += ".";
+    Result += Part;
+  }
+  return Result;
+}
+
+ImportResolution
+ModuleCompiler::resolveImport(llvm::StringRef Importer,
+                              llvm::StringRef ModulePath,
+                              llvm::StringRef LocalPath) const {
   auto TryCandidate = [](llvm::StringRef Candidate) -> std::string {
     if (llvm::sys::fs::exists(Candidate))
       return Candidate.str();
@@ -655,6 +707,90 @@ std::string ModuleCompiler::resolveImport(llvm::StringRef Importer,
     if (C == '.')
       C = '/';
   bool ModuleHasDot = ModulePath.contains('.');
+  bool LocalHasDot = LocalPath.contains('.');
+
+  auto Finish = [&](llvm::StringRef Path) {
+    ImportResolution Result;
+    Result.Path = Path.str();
+    Result.ModulePath = ModulePath.str();
+    return Result;
+  };
+  auto FinishRoot = [&](llvm::StringRef Path, llvm::StringRef RootName,
+                        llvm::StringRef RootPath) {
+    ImportResolution Result;
+    Result.Path = Path.str();
+    Result.ModulePath = modulePathForFile(RootName, RootPath, Path);
+    if (Result.ModulePath.empty())
+      Result.ModulePath = ModulePath.str();
+    return Result;
+  };
+
+  // Hierarchical module roots take precedence. They map every file below the
+  // root to the module path derived from its relative path, so unqualified
+  // imports and explicit hierarchical imports agree on one module identity.
+  for (const auto &Entry : ModuleRoots) {
+    llvm::StringRef Name = Entry.getKey();
+    if (ModulePath != Name &&
+        !(ModulePath.starts_with(Name) && ModulePath.size() > Name.size() &&
+          ModulePath[Name.size()] == '.'))
+      continue;
+    for (const PackageRoot &Root : Entry.getValue()) {
+      llvm::StringRef RootPath = Root.Path;
+
+      llvm::SmallString<256> Candidate(RootPath);
+      llvm::sys::path::append(Candidate, Relative);
+      llvm::sys::path::replace_extension(Candidate, ".pll");
+      if (std::string Result = TryCandidate(Candidate); !Result.empty())
+        return FinishRoot(Result, Name, RootPath);
+      Candidate = RootPath;
+      llvm::sys::path::append(Candidate, Relative);
+      llvm::sys::path::replace_extension(Candidate, ".plli");
+      if (std::string Result = TryCandidate(Candidate); !Result.empty())
+        return FinishRoot(Result, Name, RootPath);
+      if (!LocalHasDot) {
+        for (llvm::StringRef RootFile : {"lib.pll", "root.pll", "lib.plli"}) {
+          Candidate = RootPath;
+          llvm::sys::path::append(Candidate, RootFile);
+          if (std::string Result = TryCandidate(Candidate); !Result.empty())
+            return FinishRoot(Result, Name, RootPath);
+        }
+
+        // A bare stem may live in any directory below the root. Import it only
+        // when the package has exactly one match.
+        llvm::SmallVector<std::string, 2> Matches;
+        auto Collect = [&](llvm::StringRef Extension, size_t &Iterations) {
+          std::error_code Error;
+          for (llvm::sys::fs::recursive_directory_iterator It(RootPath, Error),
+               End;
+               !Error && It != End; It.increment(Error)) {
+            if (++Iterations > 100000)
+              break;
+            if (!llvm::sys::fs::is_regular_file(It->path()))
+              continue;
+            llvm::StringRef Path = It->path();
+            if (llvm::sys::path::extension(Path) != Extension ||
+                llvm::sys::path::stem(Path) != Last)
+              continue;
+            Matches.push_back(Path.str());
+            if (Matches.size() > 1)
+              return;
+          }
+        };
+        size_t Iterations = 0;
+        Collect(".pll", Iterations);
+        if (Matches.empty())
+          Collect(".plli", Iterations);
+        if (Matches.size() == 1)
+          return FinishRoot(Matches.front(), Name, RootPath);
+        if (Matches.size() > 1) {
+          ImportResolution Result;
+          Result.Path = Matches[0];
+          Result.AmbiguousWith = Matches[1];
+          return Result;
+        }
+      }
+    }
+  }
 
   // Package mappings.
   auto PackageIt = Packages.find(ModulePath.split('.').first);
@@ -662,40 +798,40 @@ std::string ModuleCompiler::resolveImport(llvm::StringRef Importer,
     for (const PackageRoot &Package : PackageIt->second) {
       llvm::StringRef Root = Package.Path;
       if (!ModuleHasDot && Root.ends_with(".plli"))
-        return Root.str();
+        return Finish(Root);
       llvm::SmallString<256> Candidate(Root);
       llvm::sys::path::append(Candidate, "src");
       llvm::sys::path::append(Candidate, Relative);
       llvm::sys::path::replace_extension(Candidate, ".pll");
       if (std::string Result = TryCandidate(Candidate); !Result.empty())
-        return Result;
+        return Finish(Result);
       Candidate = Root;
       llvm::sys::path::append(Candidate, Relative);
       llvm::sys::path::replace_extension(Candidate, ".pll");
       if (std::string Result = TryCandidate(Candidate); !Result.empty())
-        return Result;
+        return Finish(Result);
       if (!ModuleHasDot) {
         Candidate = Root;
         llvm::sys::path::append(Candidate, "src");
         llvm::sys::path::append(Candidate, "lib.pll");
         if (std::string Result = TryCandidate(Candidate); !Result.empty())
-          return Result;
+          return Finish(Result);
         Candidate = Root;
         llvm::sys::path::append(Candidate, "src");
         llvm::sys::path::append(Candidate, "root.pll");
         if (std::string Result = TryCandidate(Candidate); !Result.empty())
-          return Result;
+          return Finish(Result);
         Candidate = Root;
         llvm::sys::path::append(Candidate, "lib.plli");
         if (std::string Result = TryCandidate(Candidate); !Result.empty())
-          return Result;
+          return Finish(Result);
       }
       Candidate = Root;
       llvm::sys::path::append(Candidate, "src");
       llvm::sys::path::append(Candidate, Relative);
       llvm::sys::path::replace_extension(Candidate, ".plli");
       if (std::string Result = TryCandidate(Candidate); !Result.empty())
-        return Result;
+        return Finish(Result);
     }
 
   // Search paths.
@@ -706,7 +842,7 @@ std::string ModuleCompiler::resolveImport(llvm::StringRef Importer,
     llvm::sys::path::append(Candidate, Relative);
     llvm::sys::path::replace_extension(Candidate, ".pll");
     if (std::string Result = TryCandidate(Candidate); !Result.empty())
-      return Result;
+      return Finish(Result);
     // A dot-free local path resolves to the same file through Relative and
     // Last, so only probe the Last spelling when it differs.
     if (Relative != Last) {
@@ -714,22 +850,22 @@ std::string ModuleCompiler::resolveImport(llvm::StringRef Importer,
       llvm::sys::path::append(Candidate, Last);
       llvm::sys::path::replace_extension(Candidate, ".pll");
       if (std::string Result = TryCandidate(Candidate); !Result.empty())
-        return Result;
+        return Finish(Result);
     }
     Candidate = Directory;
     llvm::sys::path::append(Candidate, Last);
     llvm::sys::path::replace_extension(Candidate, ".plli");
     if (std::string Result = TryCandidate(Candidate); !Result.empty())
-      return Result;
+      return Finish(Result);
     if (!ModuleHasDot) {
       Candidate = Directory;
       llvm::sys::path::append(Candidate, "lib.pll");
       if (std::string Result = TryCandidate(Candidate); !Result.empty())
-        return Result;
+        return Finish(Result);
       Candidate = Directory;
       llvm::sys::path::append(Candidate, "lib.plli");
       if (std::string Result = TryCandidate(Candidate); !Result.empty())
-        return Result;
+        return Finish(Result);
     }
   }
 
@@ -738,13 +874,13 @@ std::string ModuleCompiler::resolveImport(llvm::StringRef Importer,
   llvm::sys::path::append(Candidate, Last);
   llvm::sys::path::replace_extension(Candidate, ".pll");
   if (std::string Result = TryCandidate(Candidate); !Result.empty())
-    return Result;
+    return Finish(Result);
   if (Relative != Last) {
     Candidate = ImporterDir;
     llvm::sys::path::append(Candidate, Relative);
     llvm::sys::path::replace_extension(Candidate, ".pll");
     if (std::string Result = TryCandidate(Candidate); !Result.empty())
-      return Result;
+      return Finish(Result);
   }
   return {};
 }
@@ -1306,18 +1442,27 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
       std::string LocalPath = Spec.Path;
       if (llvm::StringRef(Spec.Path).contains('.')) {
         llvm::StringRef Prefix = llvm::StringRef(Spec.Path).split('.').first;
-        if (isMappedPackage(Prefix))
+        if (isMappedPackage(Prefix) || Prefix == CurrentPackage) {
           LocalPath = llvm::StringRef(Spec.Path).drop_front(Prefix.size() + 1);
+        } else if (!CurrentPackage.empty()) {
+          FullPath = (llvm::Twine(CurrentPackage) + "." + Spec.Path).str();
+        }
       } else if (!CurrentPackage.empty() && !isMappedPackage(Spec.Path)) {
         FullPath = (llvm::Twine(CurrentPackage) + "." + Spec.Path).str();
       }
-      Spec.ResolvedPath = resolveImport(Canonical, FullPath, LocalPath);
-      if (Spec.ResolvedPath.empty() && FullPath != Spec.Path)
-        Spec.ResolvedPath = resolveImport(Canonical, Spec.Path, Spec.Path);
-      if (Spec.ResolvedPath.empty())
+      ImportResolution Resolved = resolveImport(Canonical, FullPath, LocalPath);
+      if (Resolved.Path.empty() && Resolved.AmbiguousWith.empty() &&
+          FullPath != Spec.Path)
+        Resolved = resolveImport(Canonical, Spec.Path, Spec.Path);
+      Spec.ResolvedPath = Resolved.Path;
+      Spec.ResolvedModulePath = Resolved.ModulePath;
+      Spec.AmbiguousWith = Resolved.AmbiguousWith;
+      if (Spec.ResolvedPath.empty() || !Spec.AmbiguousWith.empty())
         continue;
-      ModuleUnit *Dependency =
-          compile(Spec.ResolvedPath, FullPath, CacheDependencies, !LinkMode);
+      std::string ResolvedModulePath =
+          Spec.ResolvedModulePath.empty() ? FullPath : Spec.ResolvedModulePath;
+      ModuleUnit *Dependency = compile(Spec.ResolvedPath, ResolvedModulePath,
+                                       CacheDependencies, !LinkMode);
       if (!Dependency || !Dependency->Interface)
         continue;
       for (const semir::MetaItem &Item : Dependency->Interface->MetaItems) {
@@ -1470,23 +1615,39 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     std::string LocalPath = Spec.Path;
     if (llvm::StringRef(Spec.Path).contains('.')) {
       llvm::StringRef Prefix = llvm::StringRef(Spec.Path).split('.').first;
-      if (isMappedPackage(Prefix))
+      if (isMappedPackage(Prefix) || Prefix == CurrentPackage) {
         LocalPath = llvm::StringRef(Spec.Path).drop_front(Prefix.size() + 1);
+      } else if (!CurrentPackage.empty()) {
+        FullPath = (llvm::Twine(CurrentPackage) + "." + Spec.Path).str();
+      }
     } else if (!CurrentPackage.empty() && !isMappedPackage(Spec.Path)) {
       FullPath = (llvm::Twine(CurrentPackage) + "." + Spec.Path).str();
     }
-    std::string Resolved = ReusedParse
-                               ? Spec.ResolvedPath
-                               : resolveImport(Canonical, FullPath, LocalPath);
-    if (!ReusedParse && Resolved.empty() && FullPath != Spec.Path)
-      Resolved = resolveImport(Canonical, Spec.Path, Spec.Path);
-    if (Resolved.empty()) {
+    ImportResolution Resolved;
+    if (ReusedParse) {
+      Resolved.Path = Spec.ResolvedPath;
+      Resolved.ModulePath = Spec.ResolvedModulePath;
+      Resolved.AmbiguousWith = Spec.AmbiguousWith;
+    } else {
+      Resolved = resolveImport(Canonical, FullPath, LocalPath);
+      if (Resolved.Path.empty() && Resolved.AmbiguousWith.empty() &&
+          FullPath != Spec.Path)
+        Resolved = resolveImport(Canonical, Spec.Path, Spec.Path);
+    }
+    if (!Resolved.AmbiguousWith.empty()) {
+      Diagnostics.report(DiagnosticID::err_ambiguous_import, Spec.Location,
+                         {Spec.Path, Resolved.Path, Resolved.AmbiguousWith});
+      return nullptr;
+    }
+    if (Resolved.Path.empty()) {
       Diagnostics.report(DiagnosticID::err_import_not_found, Spec.Location,
                          {Spec.Path});
       return nullptr;
     }
-    ModuleUnit *Dependency =
-        compile(Resolved, FullPath, CacheDependencies, !LinkMode);
+    std::string ResolvedModulePath =
+        Resolved.ModulePath.empty() ? FullPath : Resolved.ModulePath;
+    ModuleUnit *Dependency = compile(Resolved.Path, ResolvedModulePath,
+                                     CacheDependencies, !LinkMode);
     if (!Dependency)
       return nullptr;
     ImportedModule Imported;

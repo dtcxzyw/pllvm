@@ -32,6 +32,7 @@ compiler, not the package tool.
 | `--module-path <path>` | Full module path for interface identity and template mangling. |
 | `-I <dir>` | Module search directory. |
 | `--package <name>=<dir>` | Map a dependency package to its interface or source root. |
+| `--module-root <name>=<dir>` | Derive hierarchical module paths from files below a source or interface root. |
 | `--cfg <name>` / `--cfg <name>=<value>` | Set a compile-time configuration flag. |
 | `-isystem <dir>` | System include directory for `importC`. |
 | `-D <name[=value]>` / `--c-define <name[=value]>` | Preprocessor define for `importC`. |
