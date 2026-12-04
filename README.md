@@ -94,14 +94,10 @@ compiles and links the package, and `pllvm run` executes it.
 
 ## Documentation
 
-- [Getting started](docs/guide/getting-started.md)
-- [Language reference](docs/language/index.md)
-- [User guide](docs/guide/index.md)
-- [Contributor guide](docs/contributing/index.md)
-- [Release notes](docs/releases.md)
-
-The [LLVM Language Reference](https://llvm.org/docs/LangRef.html) defines the
-IR baseline that pllvm sources are written in.
+- [Getting started](https://dtcxzyw.github.io/pllvm/guide/getting-started.html)
+- [Language reference](https://dtcxzyw.github.io/pllvm/language/)
+- [User guide](https://dtcxzyw.github.io/pllvm/guide/)
+- [Contributor guide](https://dtcxzyw.github.io/pllvm/contributing/)
 
 ## License
 
