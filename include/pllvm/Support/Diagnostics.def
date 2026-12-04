@@ -192,5 +192,7 @@ PLLVM_DIAG(err_unterminated_comment, Error, "unterminated block comment")
 PLLVM_DIAG(err_cfg_predicate, Error,
            "invalid configuration predicate '{0}': {1}")
 PLLVM_DIAG(err_invalid_type_count, Error, "invalid type count '{0}'")
+PLLVM_DIAG(err_verify_function, Error,
+           "verification failed in function '{0}': {1}")
 
 #undef PLLVM_DIAG

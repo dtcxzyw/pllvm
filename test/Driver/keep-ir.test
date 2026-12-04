@@ -1,0 +1,16 @@
+; RUN: not %pllvm --keep-ir -o %t.o %s
+; RUN: %FileCheck %s --input-file=%t.o.ll --check-prefix=KEEP
+; RUN: not %pllvm --emit-ir-on-error %t.explicit.ll -o %t2.o %s
+; RUN: %FileCheck %s --input-file=%t.explicit.ll --check-prefix=KEEP
+
+; The unverified module is preserved so invalid constructs can be inspected
+; without bisecting the source.
+
+; KEEP: define i32 @f(i64 %x) {
+; KEEP: %0 = load i32, i64 %x
+
+define i32 @f(i64 %x) {
+entry:
+  %v = load i32, i64 %x
+  ret i32 %v
+}

@@ -21,6 +21,7 @@ struct Options {
   bool Demangle = false;
   bool EmitLLVM = false;
   bool EmitLLVMText = false;
+  bool KeepIR = false;
   bool DumpParseTree = false;
   bool DumpSemIR = false;
   bool EmitAsm = false;
@@ -81,6 +82,7 @@ struct Options {
   std::string EmitHeaderPath;
   std::string EmitHeaderDir;
   std::string EmitInterfacePath;
+  std::string EmitIROnErrorPath;
   std::string CacheDir;
   llvm::SmallVector<std::string, 0> Inputs;
   llvm::SmallVector<std::string, 0> SearchPaths;

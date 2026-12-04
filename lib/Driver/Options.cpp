@@ -111,6 +111,8 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
   Options.Demangle = hasArg(Parsed, OPT_demangle);
   Options.EmitLLVM = hasArg(Parsed, OPT_emit_llvm);
   Options.EmitLLVMText = hasArg(Parsed, OPT_emit_llvm_text);
+  Options.KeepIR = hasArg(Parsed, OPT_keep_ir);
+  Options.EmitIROnErrorPath = getValue(Parsed, OPT_emit_ir_on_error).str();
   Options.DumpParseTree = hasArg(Parsed, OPT_dump_parse_tree);
   Options.DumpSemIR = hasArg(Parsed, OPT_dump_semir);
   Options.EmitAsm = hasArg(Parsed, OPT_emit_asm) || hasArg(Parsed, OPT_S);

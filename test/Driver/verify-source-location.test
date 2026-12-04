@@ -1,0 +1,13 @@
+; RUN: not %pllvm --emit-llvm-text -o %t.ll %s 2>&1 | %FileCheck %s
+
+; A construct that the frontend cannot reject but the LLVM verifier does must
+; name the failing function and point at the instruction's source location.
+
+; CHECK: {{.*}}verify-source-location.test:11:3: error: verification failed in function 'f': Load operand must be a pointer.
+; CHECK: %v = load i32, i64 %x
+
+define i32 @f(i64 %x) {
+entry:
+  %v = load i32, i64 %x
+  ret i32 %v
+}

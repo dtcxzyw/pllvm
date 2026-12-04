@@ -221,6 +221,8 @@ enum class ValueKind : uint8_t {
 struct DebugLocation {
   uint32_t Line = 0;
   uint32_t Column = 0;
+  /// Exact source location for diagnostics that point at an instruction.
+  SourceLocation Source;
 };
 
 struct Value {
@@ -409,6 +411,8 @@ struct Function {
   DebugMetadataId DebugSubprogram;
   uint32_t DebugLine = 0;
   uint32_t DebugColumn = 0;
+  /// Exact source location of the function definition.
+  SourceLocation DebugSource;
   uint16_t FastMathFlags = 0;
   bool HasFastMathDefaults = false;
   bool MayUnwind = false;

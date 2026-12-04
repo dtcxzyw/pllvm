@@ -52,6 +52,20 @@ TEST(Options, EmitAndPolicyFlags) {
   EXPECT_TRUE(Parsed->PgoGenerate);
 }
 
+TEST(Options, KeepIRFlags) {
+  const char *KeepArgs[] = {"--keep-ir", "in.pll"};
+  auto Keep = parse(KeepArgs);
+  ASSERT_TRUE(static_cast<bool>(Keep)) << llvm::toString(Keep.takeError());
+  EXPECT_TRUE(Keep->KeepIR);
+  EXPECT_TRUE(Keep->EmitIROnErrorPath.empty());
+
+  const char *PathArgs[] = {"--emit-ir-on-error", "failed.ll", "in.pll"};
+  auto Path = parse(PathArgs);
+  ASSERT_TRUE(static_cast<bool>(Path)) << llvm::toString(Path.takeError());
+  EXPECT_FALSE(Path->KeepIR);
+  EXPECT_EQ(Path->EmitIROnErrorPath, "failed.ll");
+}
+
 TEST(Options, ParsesDocumentedCAndPgoSpellings) {
   const char *CArgs[] = {"--c-include", "/opt/include", "--c-define",
                          "FEATURE=1", "in.pll"};

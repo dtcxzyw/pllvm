@@ -20,7 +20,7 @@ verifies it, and hands it to the clang driver for code generation and linking.
 5. Check the parse tree into SemIR: resolve names, check types, instantiate
    templates, evaluate constants, and monomorphize.
 6. Execute procedural macros and build the module through the builder.
-7. Verify the module with the LLVM verifier.
+7. Verify each lowered function, then verify the complete module.
 8. Hand the verified module to clang for code generation, assembly, and
    linking.
 
@@ -135,10 +135,11 @@ at a time; parallel compilation uses separate contexts and modules.
 ## Verification and errors
 
 Hygienic macro expansion is syntax-only, so it has no LLVM module to verify.
-The LLVM verifier runs after procedural-macro IR construction and again after
-lowering, before clang sees the module. The builder validates operand types and
-reports source locations; the verifier catches structural errors the builder
-misses.
+The LLVM verifier runs after procedural-macro IR construction, per function
+during lowering, and again on the complete module before clang sees it. The
+builder validates operand types and reports source locations; per-function
+verification maps a verifier failure back to the offending instruction's source
+location, and the verifier catches structural errors the builder misses.
 
 Recoverable failures use `llvm::Error` or `llvm::Expected<T>`. User errors go
 through the diagnostic engine with stable IDs, source locations, notes, and

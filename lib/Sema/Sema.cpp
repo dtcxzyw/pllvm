@@ -987,8 +987,8 @@ struct Sema::Impl : codegen::CImportHooks,
           this->syntax().Tokens.getLocation(Emission.Location);
       LineCol LineCol = SourceManagerRef.getLineCol(SourceLocation);
       Module.InstDebugLocs.resize(Module.Insts.size());
-      Module.InstDebugLocs[Inst.getRawEncoding()] = {LineCol.Line,
-                                                     LineCol.Column};
+      Module.InstDebugLocs[Inst.getRawEncoding()] = {
+          LineCol.Line, LineCol.Column, SourceLocation};
     }
     if (Emission.InsertIndex >= Module.Blocks.get(Emission.Block).Insts.size())
       Module.Blocks.addInstruction(Emission.Block, Inst);
@@ -14005,6 +14005,7 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
     LineCol LineCol = SourceManagerRef.getLineCol(SourceLocation);
     Function.DebugLine = LineCol.Line;
     Function.DebugColumn = LineCol.Column;
+    Function.DebugSource = SourceLocation;
   }
 
   if (ImportedSymbols.contains(Name)) {

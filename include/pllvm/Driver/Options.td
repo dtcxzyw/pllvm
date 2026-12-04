@@ -78,6 +78,13 @@ def emit_llvm : Flag<["--"], "emit-llvm">,
                 HelpText<"Emit LLVM bitcode instead of an object">;
 def emit_llvm_text : Flag<["--"], "emit-llvm-text">,
                      HelpText<"Emit LLVM IR text instead of an object">;
+def emit_ir_on_error : Separate<["--"], "emit-ir-on-error">,
+                       MetaVarName<"<file>">,
+                       HelpText<"Write the unverified module to this file "
+                                "when verification fails">;
+def keep_ir : Flag<["--"], "keep-ir">,
+              HelpText<"Write the unverified module next to the output when "
+                       "verification fails">;
 def dump_parse_tree : Flag<["--"], "dump-parse-tree">,
                       HelpText<"Dump the postorder parse tree and exit">;
 def dump_semir : Flag<["--"], "dump-semir">, HelpText<"Dump SemIR and exit">;

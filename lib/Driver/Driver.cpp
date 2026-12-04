@@ -1651,10 +1651,19 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   LoweringOptions.DefaultNoundef = OptsRef.DefaultNoundef;
   if (!OptsRef.DefaultFastMath.empty())
     LoweringOptions.DefaultFastMathFlags = defaultFastMathFlags();
+  LoweringOptions.Diagnostics = &Diagnostics;
+  LoweringOptions.Sources = &SourceManagerRef;
+  if (!OptsRef.EmitIROnErrorPath.empty())
+    LoweringOptions.EmitIROnError = OptsRef.EmitIROnErrorPath;
+  else if (OptsRef.KeepIR)
+    LoweringOptions.EmitIROnError = OutputPath + ".ll";
   auto ModuleOrErr = lowerToLLVM(*Unit.Interface, Context, LoweringOptions);
   if (!ModuleOrErr) {
-    llvm::errs() << "pllvm: " << llvm::toString(ModuleOrErr.takeError())
-                 << '\n';
+    llvm::Error Error = ModuleOrErr.takeError();
+    if (!Diagnostics.hasErrors())
+      llvm::errs() << "pllvm: " << llvm::toString(std::move(Error)) << '\n';
+    else
+      llvm::consumeError(std::move(Error));
     return nullptr;
   }
   Unit.LLVM = std::move(*ModuleOrErr);

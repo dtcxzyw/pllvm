@@ -67,6 +67,22 @@ use `debug = "line-tables"`. `split-debuginfo` and `debug-info-format` are
 profile fields. `-gsplit-dwarf` writes a sibling `.dwo` file, and `-gz=zlib` or
 `-gz=zstd` asks the backend to compress debug sections.
 
+## Verification failures
+
+The compiler verifies each function after lowering it and verifies the complete
+module before code generation. A function-level failure names the function and
+points at the source location of the instruction that the LLVM verifier
+rejected.
+
+When a failure leaves the module in an inspectable state, preserve it with
+`--emit-ir-on-error <file>`, or use `--keep-ir` to write `<output>.ll` next to
+the requested output. The file contains the unverified module, so it may not
+pass `llvm-as`; it is there to compare the generated IR with the source.
+
+```sh
+pllvm compile broken.pll --keep-ir -o broken.o
+```
+
 ## Reproducible paths
 
 Source paths are the original `.pll` paths. Use

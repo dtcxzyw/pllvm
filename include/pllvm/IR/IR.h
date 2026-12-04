@@ -12,6 +12,8 @@
 
 namespace pllvm {
 
+class DiagnosticEngine;
+
 struct LoweringOptions {
   std::string TargetTriple;
   std::string TargetCPU;
@@ -31,6 +33,13 @@ struct LoweringOptions {
   bool DefaultNounwind = false;
   bool DefaultNoundef = false;
   uint16_t DefaultFastMathFlags = 0;
+  /// When set, verification and lowering failures are reported through this
+  /// engine with the source location of the failing function or instruction.
+  DiagnosticEngine *Diagnostics = nullptr;
+  SourceManager *Sources = nullptr;
+  /// When set, write the unverified module to this path before returning a
+  /// lowering or verification error.
+  std::string EmitIROnError;
 };
 
 /// Lowers SemIR to LLVM IR. The returned module is verified.

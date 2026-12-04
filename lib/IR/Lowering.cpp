@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/IR/IR.h"
 
+#include "pllvm/Support/Diagnostics.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/FloatingPointMode.h"
 #include "llvm/ADT/STLExtras.h"
@@ -24,6 +25,7 @@
 #include "llvm/IR/NoFolder.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/ModRef.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Triple.h"
@@ -180,6 +182,12 @@ private:
   llvm::AttributeList getAttributeList(const semir::Function &Function);
   void applyAttributes(const semir::Function &Function, llvm::Function *LlvmFn);
   void lowerFunction(semir::FunctionId Id);
+  /// Verifies one lowered function. Reports a source-located diagnostic for
+  /// the failing instruction when a diagnostic engine is available.
+  llvm::Error verifyLoweredFunction(semir::Function &Function,
+                                    llvm::Function &LlvmFn);
+  /// Writes the current module to Options.EmitIROnError when set.
+  void emitIROnError();
   void orderBlocks(semir::Function &Function,
                    llvm::SmallVectorImpl<semir::BlockId> &Order,
                    llvm::DenseSet<uint32_t> &Unreachable);
@@ -265,6 +273,9 @@ private:
   llvm::SmallVector<llvm::MDNode *, 4> UnresolvedMetadata;
   llvm::SmallVector<llvm::Metadata *, 0> DebugNodes;
   llvm::DenseMap<uint32_t, llvm::InlineAsm *> InlineAsms;
+  /// Maps a lowered instruction back to its SemIR instruction, so verifier
+  /// messages can be attributed to the source line that produced it.
+  llvm::DenseMap<const llvm::Instruction *, semir::InstId> LoweredInsts;
   /// SemIR normally has one value per instruction, so the result of an
   /// instruction is found through a direct index. Values that alias the same
   /// instruction (forward references) are chained through `NextResultValue`.
@@ -2669,6 +2680,7 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
     llvm::Value *Value = lowerInstruction(InstId, Builder, Function, Reachable);
     if (Value) {
       if (auto *LoweredInstruction = llvm::dyn_cast<llvm::Instruction>(Value)) {
+        LoweredInsts[LoweredInstruction] = InstId;
         if (DebugBuilder) {
           auto LocationIt = InstId.getRawEncoding() < Sem.InstDebugLocs.size()
                                 ? Sem.InstDebugLocs[InstId.getRawEncoding()]
@@ -2985,6 +2997,62 @@ void Lowering::lowerFunction(semir::FunctionId Id) {
       emitParameterDebugInfo(Function, LlvmFn, Subprogram);
   }
   SuppressAutoDebugInfo = false;
+  if (llvm::Error Error = verifyLoweredFunction(Function, *LlvmFn)) {
+    emitIROnError();
+    setPendingError(std::move(Error));
+  }
+}
+
+void Lowering::emitIROnError() {
+  if (Options.EmitIROnError.empty())
+    return;
+  std::error_code Error;
+  llvm::raw_fd_ostream Stream(Options.EmitIROnError, Error,
+                              llvm::sys::fs::OF_None);
+  if (Error)
+    return;
+  Out->print(Stream, nullptr);
+}
+
+llvm::Error Lowering::verifyLoweredFunction(semir::Function &Function,
+                                            llvm::Function &LlvmFn) {
+  std::string Text;
+  llvm::raw_string_ostream Stream(Text);
+  if (!llvm::verifyFunction(LlvmFn, &Stream))
+    return llvm::Error::success();
+  Stream.flush();
+
+  llvm::StringRef Message = llvm::StringRef(Text).trim();
+  SourceLocation Location = Function.DebugSource;
+  for (const auto &Entry : LoweredInsts) {
+    std::string Printed;
+    llvm::raw_string_ostream PrintedStream(Printed);
+    Entry.first->print(PrintedStream);
+    PrintedStream.flush();
+    if (Printed.empty() || !Message.contains(Printed))
+      continue;
+    semir::InstId Inst = Entry.second;
+    if (Inst.getRawEncoding() < Sem.InstDebugLocs.size()) {
+      SourceLocation Candidate =
+          Sem.InstDebugLocs[Inst.getRawEncoding()].Source;
+      if (Candidate.isValid())
+        Location = Candidate;
+    }
+    break;
+  }
+
+  llvm::StringRef Name = Sem.Names.get(Function.Name);
+  if (Options.Diagnostics && Options.Sources && Location.isValid() &&
+      Options.Sources->hasBuffer(Location.getFile())) {
+    Options.Diagnostics->report(DiagnosticID::err_verify_function, Location,
+                                {Name.str(), Message.str()});
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "verification failed in function '%s': %s",
+                                   Name.str().c_str(), Message.str().c_str());
+  }
+  return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                 "verification failed in function '%s': %s",
+                                 Name.str().c_str(), Message.str().c_str());
 }
 
 llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
@@ -3013,6 +3081,7 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
   for (size_t I = 0; I != Sem.Types.size(); ++I)
     (void)getType(semir::TypeId(static_cast<uint32_t>(I)));
   if (PendingError) {
+    emitIROnError();
     llvm::Error Error = std::move(PendingError);
     return Error;
   }
@@ -3240,10 +3309,14 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
 
   // Function bodies before global initializers so blockaddress constants can
   // refer to blocks.
-  for (size_t I = 0; I != Sem.Functions.size(); ++I)
+  for (size_t I = 0; I != Sem.Functions.size(); ++I) {
+    if (PendingError)
+      break;
     if (!Sem.Functions[I].IsPlaceholder)
       lowerFunction(semir::FunctionId(I));
+  }
   if (PendingError) {
+    emitIROnError();
     llvm::Error Error = std::move(PendingError);
     return Error;
   }
@@ -3255,6 +3328,7 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
     Globals[I]->setInitializer(getConstant(Global.Init));
   }
   if (PendingError) {
+    emitIROnError();
     llvm::Error Error = std::move(PendingError);
     return Error;
   }
@@ -3301,11 +3375,18 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
   std::string Error;
   llvm::raw_string_ostream Stream(Error);
   if (PendingError) {
+    emitIROnError();
     llvm::Error Error = std::move(PendingError);
     return Error;
   }
   if (llvm::verifyModule(*Out, &Stream)) {
     Stream.flush();
+    emitIROnError();
+    if (Options.Diagnostics) {
+      Options.Diagnostics->report(DiagnosticID::err_verify_failed,
+                                  SourceLocation(),
+                                  {llvm::StringRef(Error).trim().str()});
+    }
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "module verification failed: %s",
                                    Error.c_str());
