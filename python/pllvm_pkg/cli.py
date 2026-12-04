@@ -385,6 +385,7 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--target")
     build.add_argument("--python")
     build.add_argument("--offline", action="store_true")
+    build.add_argument("-v", "--verbose", action="store_true")
     build.add_argument(
         "--emit-llvm-text",
         action="store_true",
@@ -417,6 +418,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--target")
     check.add_argument("--python")
     check.add_argument("--offline", action="store_true")
+    check.add_argument("-v", "--verbose", action="store_true")
     _add_target_selection(check)
     _add_feature_options(check)
     _add_workspace_options(check)
@@ -430,6 +432,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--example")
     run.add_argument("--python")
     run.add_argument("--offline", action="store_true")
+    run.add_argument("-v", "--verbose", action="store_true")
     _add_feature_options(run)
     _add_workspace_options(run)
     _add_remark_options(run)
@@ -459,6 +462,7 @@ def build_parser() -> argparse.ArgumentParser:
     bench.add_argument("--python")
     bench.add_argument("--offline", action="store_true")
     bench.add_argument("--no-run", action="store_true")
+    bench.add_argument("-v", "--verbose", action="store_true")
     _add_feature_options(bench)
     _add_workspace_options(bench)
     _add_remark_options(bench)

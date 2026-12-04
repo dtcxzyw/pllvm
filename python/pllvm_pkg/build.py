@@ -41,6 +41,7 @@ from .features import (
 )
 from .manifest import validate_manifest
 from .profiles import _profile_cfg_flags, resolve_profile
+from .progress import BuildProgress
 from .remarks import _remark_options
 from .targets import (
     DEFAULT_TARGET_DIR,
@@ -78,12 +79,19 @@ class BuildState:
         self.packages: dict[str, Path] = {}
         self.feature_plans: dict[Path, FeatureSelection] | None = None
         self.slots: threading.BoundedSemaphore | None = None
+        self.progress: BuildProgress | None = None
 
     def limiter(self, jobs: int) -> threading.BoundedSemaphore:
         with self.lock:
             if self.slots is None:
                 self.slots = threading.BoundedSemaphore(max(1, int(jobs)))
             return self.slots
+
+
+def _build_progress(state: BuildState, args: argparse.Namespace) -> BuildProgress:
+    if state.progress is None:
+        state.progress = BuildProgress(verbose=getattr(args, "verbose", False))
+    return state.progress
 
 
 def command_build(args: argparse.Namespace) -> int:
@@ -102,6 +110,7 @@ def command_build(args: argparse.Namespace) -> int:
             fetch_dependency_graph(workspace, union, patches, offline)
             ensure_lock(workspace, union, offline)
             state = getattr(args, "build_state", None) or BuildState()
+            _build_progress(state, args)
             if state.feature_plans is None:
                 with state.lock:
                     if state.feature_plans is None:
@@ -141,6 +150,7 @@ def command_build(args: argparse.Namespace) -> int:
     state = getattr(args, "build_state", None)
     if state is None:
         state = BuildState()
+    _build_progress(state, args)
     with state.lock:
         if root in state.built:
             return 0
@@ -219,6 +229,7 @@ def _target_key(target: Target) -> str:
 
 
 def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> int:
+    progress = _build_progress(state, args)
     manifest_path = root / MANIFEST
     document = load_manifest(manifest_path)
     validate_manifest(document, root)
@@ -377,6 +388,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                     offline=getattr(args, "offline", False),
                     jobs=getattr(args, "jobs", None),
                     python=getattr(args, "python", None),
+                    verbose=getattr(args, "verbose", False),
                     root=dependency_root,
                     build_stack=(*stack, root),
                     build_state=state,
@@ -545,7 +557,8 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             command.extend([*flags, *module_flags])
             for directory in sorted(set(search_dirs)):
                 command.extend(["-I", str(directory)])
-            print(" ".join(command), flush=True)
+            if progress.verbose:
+                print(" ".join(command), flush=True)
             with slots:
                 result = subprocess.run(command)
             if result.returncode != 0:
@@ -816,7 +829,9 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
 
     emit_llvm_text = bool(getattr(args, "emit_llvm_text", False))
 
-    def build_target(target: Target, group_flags: list[str]):
+    def _build_target(
+        target: Target, group_flags: list[str]
+    ) -> tuple[int, Path | None, Path | None, bool]:
         name = target.name
         source = target.source
         is_library = target.is_library
@@ -843,10 +858,12 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                 interface = output_dir / "cache" / f"{name}.plli"
                 interface.parent.mkdir(parents=True, exist_ok=True)
                 command.extend(["--emit-interface", str(interface)])
-            print(" ".join(command), flush=True)
+            if progress.verbose:
+                print(" ".join(command), flush=True)
+            progress.clear()
             with slots:
                 result = subprocess.run(command)
-            return result.returncode, output, None
+            return result.returncode, output, None, False
         before = {path: path.stat().st_mtime_ns for path in include_dir.glob("*.h")}
         artifact = artifact_cache_path(
             root, profile, args.target, name, source, group_flags, profile_config
@@ -867,7 +884,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                         shutil.copy2(cached_interface, interface)
                 headers = list(artifact.glob("*.h"))
                 header = include_dir / (headers[0].name if headers else f"{name}.h")
-                return 0, output, header
+                return 0, output, header, True
         command = [
             compiler(),
             str(source),
@@ -891,11 +908,13 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             interface = output_dir / "cache" / f"{name}.plli"
             interface.parent.mkdir(parents=True, exist_ok=True)
             command.extend(["--emit-interface", str(interface)])
-        print(" ".join(command), flush=True)
+        if progress.verbose:
+            print(" ".join(command), flush=True)
+        progress.clear()
         with slots:
             result = subprocess.run(command)
         if result.returncode != 0:
-            return result.returncode, None, None
+            return result.returncode, None, None, False
         expected = include_dir / f"{name}.h"
         header = expected
         if not expected.exists():
@@ -905,10 +924,10 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                 if before.get(path) != path.stat().st_mtime_ns
             ]
             if len(generated) != 1:
-                return 1, None, None
+                return 1, None, None, False
             header = generated[0]
         if not output.exists():
-            return 1, None, None
+            return 1, None, None, False
         if not emit_llvm_text:
             artifact.mkdir(parents=True, exist_ok=True)
             shutil.copy2(output, artifact / "output")
@@ -921,7 +940,25 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                 interface = output_dir / "cache" / f"{name}.plli"
                 if interface.exists():
                     shutil.copy2(interface, artifact / f"{name}.plli")
-        return 0, output, header
+        return 0, output, header, False
+
+    def build_target(target: Target, group_flags: list[str]):
+        task = progress.add(target.name)
+        task.start()
+        try:
+            status, output, header, cached = _build_target(target, group_flags)
+        except BaseException:
+            task.finish("failed")
+            raise
+        if status != 0:
+            task.finish("failed")
+        elif cached:
+            task.finish("cached")
+        elif check_mode:
+            task.finish("checked")
+        else:
+            task.finish("built")
+        return status, output, header
 
     built: dict[str, Path] = {}
     headers: dict[str, Path] = {}
