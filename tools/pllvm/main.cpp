@@ -8,6 +8,7 @@
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/InitLLVM.h"
 #include "llvm/Support/Path.h"
@@ -20,11 +21,6 @@
 
 int main(int argc, char **argv);
 
-static bool isDirectory(llvm::StringRef Path) {
-  bool Result = false;
-  return !llvm::sys::fs::is_directory(Path, Result) && Result;
-}
-
 static std::string executableDirectory(const char *Argv0) {
   std::string Executable = llvm::sys::fs::getMainExecutable(
       Argv0, reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(&main)));
@@ -35,7 +31,7 @@ static std::string executableDirectory(const char *Argv0) {
 
 static void configureLibrarySource(const char *Argv0) {
   if (const char *Directory = std::getenv("PLLVM_LIBRARY_DIR");
-      Directory && *Directory && isDirectory(Directory)) {
+      Directory && *Directory && llvm::sys::fs::is_directory(Directory)) {
     pllvm::library::setLibraryDirectory(Directory);
     return;
   }
@@ -43,24 +39,25 @@ static void configureLibrarySource(const char *Argv0) {
   llvm::SmallString<256> Installed(ExecutableDir);
   llvm::sys::path::append(Installed, "..", "share", "pllvm");
   llvm::sys::path::append(Installed, "library");
-  if (isDirectory(Installed)) {
+  if (llvm::sys::fs::is_directory(Installed)) {
     pllvm::library::setLibraryDirectory(Installed);
     return;
   }
   llvm::SmallString<256> Source(PLLVM_SOURCE_DIR);
   llvm::sys::path::append(Source, "library");
-  if (isDirectory(Source))
+  if (llvm::sys::fs::is_directory(Source))
     pllvm::library::setLibraryDirectory(Source);
 }
 
 static std::string installedPythonDirectory(const char *Argv0) {
   if (const char *Directory = std::getenv("PLLVM_PYTHONPATH");
-      Directory && *Directory && isDirectory(Directory))
+      Directory && *Directory && llvm::sys::fs::is_directory(Directory))
     return Directory;
   std::string ExecutableDir = executableDirectory(Argv0);
   llvm::SmallString<256> Candidate(ExecutableDir);
   llvm::sys::path::append(Candidate, "..", "share", "pllvm", "python");
-  return isDirectory(Candidate) ? Candidate.str().str() : std::string();
+  return llvm::sys::fs::is_directory(Candidate) ? Candidate.str().str()
+                                                : std::string();
 }
 
 static std::string findPython() {
@@ -75,11 +72,12 @@ static std::string findPython() {
 }
 
 static bool isPackageCommand(llvm::StringRef Argument) {
-  return Argument == "new" || Argument == "build" || Argument == "run" ||
-         Argument == "add" || Argument == "remove" || Argument == "tree" ||
-         Argument == "clean" || Argument == "vendor" || Argument == "fetch" ||
-         Argument == "update" || Argument == "test" || Argument == "bench" ||
-         Argument == "check" || Argument == "metadata" || Argument == "export";
+  return llvm::StringSwitch<bool>(Argument)
+      .Cases({"new", "build", "run", "add", "remove", "tree", "clean", "vendor",
+              "fetch", "update", "test", "bench", "check", "metadata",
+              "export"},
+             true)
+      .Default(false);
 }
 
 static void setEnvVar(const char *Name, llvm::StringRef Value) {
@@ -120,12 +118,13 @@ static int runPackageCommand(int Argc, char **Argv) {
     }
     Program = *Uv;
     SourceDirectory = PLLVM_SOURCE_DIR;
-    if (!isDirectory(SourceDirectory)) {
+    if (!llvm::sys::fs::is_directory(SourceDirectory)) {
       llvm::errs() << "pllvm: package tooling is not installed; expected "
                       "share/pllvm/python next to the executable\n";
       return 1;
     }
-    std::string PythonPath = SourceDirectory + "/python";
+    llvm::SmallString<256> PythonPath(SourceDirectory);
+    llvm::sys::path::append(PythonPath, "python");
     setEnvVar("PYTHONPATH", PythonPath);
     Arguments.push_back(Program);
     Arguments.push_back("run");

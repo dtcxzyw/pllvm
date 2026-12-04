@@ -13,18 +13,22 @@ namespace pllvm {
 
 SourceManager::SourceManager() = default;
 
-FileID SourceManager::addBuffer(llvm::StringRef Name,
-                                llvm::StringRef Contents) {
+FileID SourceManager::addBuffer(std::unique_ptr<llvm::MemoryBuffer> Contents) {
   auto NewBuffer = std::make_unique<Buffer>();
-  NewBuffer->Name = Name.str();
-  NewBuffer->Data.append(Contents.begin(), Contents.end());
+  NewBuffer->Contents = std::move(Contents);
+  llvm::StringRef Data = NewBuffer->Contents->getBuffer();
   NewBuffer->LineStarts.push_back(0);
-  for (uint32_t I = 0, E = NewBuffer->Data.size(); I != E; ++I) {
-    if (NewBuffer->Data[I] == '\n')
+  for (uint32_t I = 0, E = Data.size(); I != E; ++I) {
+    if (Data[I] == '\n')
       NewBuffer->LineStarts.push_back(I + 1);
   }
   Buffers.push_back(std::move(NewBuffer));
   return FileID(static_cast<uint32_t>(Buffers.size() - 1));
+}
+
+FileID SourceManager::addBuffer(llvm::StringRef Name,
+                                llvm::StringRef Contents) {
+  return addBuffer(llvm::MemoryBuffer::getMemBufferCopy(Contents, Name));
 }
 
 llvm::Expected<FileID> SourceManager::addFile(llvm::StringRef Path) {
@@ -34,8 +38,7 @@ llvm::Expected<FileID> SourceManager::addFile(llvm::StringRef Path) {
                                    "cannot read source file '%s'",
                                    Path.str().c_str());
   }
-  const llvm::MemoryBuffer &Buffer = **BufferOrErr;
-  return addBuffer(Path, Buffer.getBuffer());
+  return addBuffer(std::move(*BufferOrErr));
 }
 
 bool SourceManager::hasBuffer(FileID File) const {
@@ -45,14 +48,13 @@ bool SourceManager::hasBuffer(FileID File) const {
 llvm::StringRef SourceManager::getBuffer(FileID File) const {
   if (!hasBuffer(File))
     return {};
-  const Buffer &Buffer = *Buffers[File.getRawEncoding()];
-  return llvm::StringRef(Buffer.Data.data(), Buffer.Data.size());
+  return Buffers[File.getRawEncoding()]->Contents->getBuffer();
 }
 
 llvm::StringRef SourceManager::getBufferName(FileID File) const {
   if (!hasBuffer(File))
     return {};
-  return Buffers[File.getRawEncoding()]->Name;
+  return Buffers[File.getRawEncoding()]->Contents->getBufferIdentifier();
 }
 
 std::string SourceManager::remapPath(llvm::StringRef Path) const {
@@ -112,8 +114,8 @@ LineCol SourceManager::getLineCol(SourceLocation Location) const {
   if (!hasBuffer(Location.getFile()))
     return {};
   const Buffer &Buffer = *Buffers[Location.getFile().getRawEncoding()];
-  uint32_t Offset =
-      std::min<uint32_t>(Location.getOffset(), Buffer.Data.size());
+  llvm::StringRef Data = Buffer.Contents->getBuffer();
+  uint32_t Offset = std::min<uint32_t>(Location.getOffset(), Data.size());
   uint32_t LineIndex = getLineIndex(Buffer, Offset);
   return {LineIndex + 1, Offset - Buffer.LineStarts[LineIndex] + 1};
 }
@@ -122,8 +124,8 @@ SourceLocation SourceManager::getLineStart(SourceLocation Location) const {
   if (!hasBuffer(Location.getFile()))
     return {};
   const Buffer &Buffer = *Buffers[Location.getFile().getRawEncoding()];
-  uint32_t Offset =
-      std::min<uint32_t>(Location.getOffset(), Buffer.Data.size());
+  llvm::StringRef Data = Buffer.Contents->getBuffer();
+  uint32_t Offset = std::min<uint32_t>(Location.getOffset(), Data.size());
   uint32_t LineIndex = getLineIndex(Buffer, Offset);
   return SourceLocation(Location.getFile(), Buffer.LineStarts[LineIndex]);
 }
@@ -132,17 +134,14 @@ llvm::StringRef SourceManager::getLine(SourceLocation Location) const {
   if (!hasBuffer(Location.getFile()))
     return {};
   const Buffer &Buffer = *Buffers[Location.getFile().getRawEncoding()];
-  uint32_t Offset =
-      std::min<uint32_t>(Location.getOffset(), Buffer.Data.size());
+  llvm::StringRef Data = Buffer.Contents->getBuffer();
+  uint32_t Offset = std::min<uint32_t>(Location.getOffset(), Data.size());
   uint32_t LineIndex = getLineIndex(Buffer, Offset);
   uint32_t Begin = Buffer.LineStarts[LineIndex];
   uint32_t End = LineIndex + 1 < Buffer.LineStarts.size()
                      ? Buffer.LineStarts[LineIndex + 1]
-                     : Buffer.Data.size();
-  while (End > Begin &&
-         (Buffer.Data[End - 1] == '\n' || Buffer.Data[End - 1] == '\r'))
-    --End;
-  return llvm::StringRef(Buffer.Data.data() + Begin, End - Begin);
+                     : Data.size();
+  return Data.slice(Begin, End).rtrim("\r\n");
 }
 
 void SourceManager::addSearchPath(llvm::StringRef Path) {

@@ -6,6 +6,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
+#include "llvm/Support/MemoryBuffer.h"
 
 #include <cstdint>
 #include <memory>
@@ -123,8 +124,7 @@ public:
 
 private:
   struct Buffer {
-    std::string Name;
-    llvm::SmallVector<char, 0> Data;
+    std::unique_ptr<llvm::MemoryBuffer> Contents;
     llvm::SmallVector<uint32_t, 0> LineStarts;
     /// Line index of the most recent lookup into this buffer. Callers usually
     /// walk locations in source order, so remembering the previous line lets
@@ -132,6 +132,7 @@ private:
     mutable uint32_t LastLineIndex = 0;
   };
 
+  FileID addBuffer(std::unique_ptr<llvm::MemoryBuffer> Contents);
   std::string remapPath(llvm::StringRef Path) const;
   uint32_t getLineIndex(const Buffer &Buffer, uint32_t Offset) const;
 

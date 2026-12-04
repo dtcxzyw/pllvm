@@ -8,8 +8,7 @@ namespace pllvm {
 static void dumpNode(const TokenizedBuffer &Tokens, const ParseTree &Tree,
                      NodeId Id, unsigned Indent, llvm::raw_ostream &Os) {
   const Node &Node = Tree.getNode(Id);
-  for (unsigned I = 0; I != Indent; ++I)
-    Os << "  ";
+  Os.indent(2 * Indent);
   Os << getNodeKindName(Node.Kind);
   if (Node.Token.isValid()) {
     llvm::StringRef Spelling = Tokens.getSpelling(Node.Token);
