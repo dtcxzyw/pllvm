@@ -75,19 +75,51 @@ unittests/              C++ unit tests
 test/                   lit/FileCheck and execution tests
 ```
 
-The dependency graph stays acyclic:
+Each arrow points from a component to the libraries it links. The graph is
+acyclic, and `pllvmDriver` depends on every component:
 
-```text
-pllvmSupport
-pllvmSyntax    -> pllvmSupport
-pllvmSemIR     -> pllvmSupport pllvmSyntax
-pllvmIR        -> pllvmSemIR pllvmSupport
-pllvmMeta      -> pllvmIR pllvmSemIR pllvmSyntax pllvmSupport
-pllvmParse     -> pllvmMeta pllvmSemIR pllvmSyntax pllvmSupport
-pllvmCodeGen   -> pllvmIR pllvmSemIR pllvmSupport
-pllvmSema      -> pllvmCodeGen pllvmMeta pllvmParse pllvmSemIR pllvmSyntax
-                  pllvmSupport
-pllvmDriver    -> all component libraries
+```mermaid
+flowchart RL
+  Support["pllvmSupport"]
+  Syntax["pllvmSyntax"]
+  SemIR["pllvmSemIR"]
+  IR["pllvmIR"]
+  Meta["pllvmMeta"]
+  Parse["pllvmParse"]
+  CodeGen["pllvmCodeGen"]
+  Sema["pllvmSema"]
+  Driver["pllvmDriver"]
+
+  Syntax --> Support
+  SemIR --> Support
+  SemIR --> Syntax
+  IR --> SemIR
+  IR --> Support
+  Meta --> IR
+  Meta --> SemIR
+  Meta --> Syntax
+  Meta --> Support
+  Parse --> Meta
+  Parse --> SemIR
+  Parse --> Syntax
+  Parse --> Support
+  CodeGen --> IR
+  CodeGen --> SemIR
+  CodeGen --> Support
+  Sema --> CodeGen
+  Sema --> Meta
+  Sema --> Parse
+  Sema --> SemIR
+  Sema --> Syntax
+  Sema --> Support
+  Driver --> Sema
+  Driver --> CodeGen
+  Driver --> Meta
+  Driver --> Parse
+  Driver --> SemIR
+  Driver --> IR
+  Driver --> Syntax
+  Driver --> Support
 ```
 
 Sema uses Meta as a compile-time evaluation service and CodeGen for C header
