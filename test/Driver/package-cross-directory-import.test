@@ -1,0 +1,7 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: mkdir -p %t/app/src/kernel %t/app/src/runtime
+; RUN: printf '%%s\n' 'import hash::{mix}' '' 'define i64 @s() {' 'entry:' '  %%r = call i64 @mix()' '  ret i64 %%r' '}' > %t/app/src/kernel/store.pll
+; RUN: printf '%%s\n' 'define i64 @mix() {' 'entry:' '  ret i64 0' '}' > %t/app/src/runtime/hash.pll
+; RUN: printf '%%s\n' 'import store::{s}' '' 'define i32 @main() {' 'entry:' '  %%r = call i64 @s()' '  %%t = trunc i64 %%r to i32' '  ret i32 %%t' '}' > %t/app/src/main.pll
+; RUN: cd %t/app && %pllvm build -j 4
+; RUN: cd %t/app && %pllvm run

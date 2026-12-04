@@ -156,6 +156,12 @@ The compiler accepts `-I <dir>` for module search and
 root. A build tool supplies these mappings; the compiler itself requires no
 manifest and downloads nothing.
 
+The package tool adds every source directory that contains a package module to
+the search path. An import by stem therefore resolves a module in another
+source directory: `src/kernel/store.pll` can `import hash` when the package
+also contains `src/runtime/hash.pll`. Stems remain unique across the package,
+so a bare stem is never ambiguous.
+
 ## Example
 
 Package `foo`, root module:

@@ -2332,6 +2332,15 @@ def _support_sources(root: Path, targets: list[Target], kind: str) -> list[Path]
     return sources
 
 
+def _module_search_dirs(base: Path) -> list[Path]:
+    """Directories below a source root that can contain package modules."""
+    if not base.is_dir():
+        return []
+    directories = {base.resolve()}
+    directories.update(path.parent.resolve() for path in base.rglob("*.pll"))
+    return sorted(directories)
+
+
 def precompile_sources(
     root: Path,
     package_name: str,
@@ -2401,6 +2410,10 @@ def precompile_sources(
                 "pllvm: dependency cycle among package modules: "
                 + ", ".join(sorted(path.name for path in remaining))
             )
+        # A package module may import another module by stem from a different
+        # source directory. Every directory that owns a package source is a
+        # module search path, not just the directory of the importing file.
+        search_dirs = _module_search_dirs(base)
         commands = []
         for path in ready:
             module = modules[path]
@@ -2420,6 +2433,8 @@ def precompile_sources(
                 str(cache_dir),
                 *flags,
             ]
+            for directory in sorted(search_dirs):
+                command.extend(["-I", str(directory)])
             if package_mapping:
                 command.extend(["--package", package_mapping])
             commands.append(command)
@@ -3719,12 +3734,13 @@ def _export_compiler_flags(
         flags.extend(["--package", f"{other.name}={mapping}"])
         source = other.root / "src"
         if source.is_dir() and (other is pkg or other.api_dir is None):
-            flags.extend(["-I", str(source)])
+            for directory in _module_search_dirs(source):
+                flags.extend(["-I", str(directory)])
         if other is pkg:
             for directory in ("tests", "benches", "examples"):
                 path = other.root / directory
-                if path.is_dir():
-                    flags.extend(["-I", str(path)])
+                for module_dir in _module_search_dirs(path):
+                    flags.extend(["-I", str(module_dir)])
     for other in sorted(packages, key=lambda item: len(str(item.root)), reverse=True):
         flags.extend(["--path-remap", f"{other.root}=packages/{other.dirname}"])
     return flags
