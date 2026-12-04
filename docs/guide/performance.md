@@ -241,6 +241,11 @@ file's defaults cannot change their meaning.
 
 ## Optimization remarks
 
+Optimization remarks explain what the optimizer did, what it skipped, and why.
+Use them when the generated code is slower than expected: a remark can show that
+a loop was not vectorized, that a call was not inlined, or which analysis
+blocked a transformation.
+
 `pllvm compile` accepts clang's remark options:
 
 ```sh
@@ -248,11 +253,16 @@ pllvm compile -O2 -Rpass=loop-vectorize -Rpass-missed=loop-vectorize loop.pll -o
 pllvm compile -O2 -foptimization-record-file=loop.yaml loop.pll -o loop.o
 ```
 
-The main options are `-Rpass=<regex>`, `-Rpass-missed=<regex>`,
-`-Rpass-analysis=<regex>`, `-R<remark>`, and the
-`-foptimization-record*` family. Remarks require object or assembly output;
-`--emit-llvm` and `--emit-llvm-text` do not run the clang optimization pipeline.
-Add `-g` or `-gline-tables-only` to map remarks to `.pll` lines and columns.
+- `-Rpass=<regex>` reports transformations that ran.
+- `-Rpass-missed=<regex>` reports transformations that did not run.
+- `-Rpass-analysis=<regex>` reports the analysis behind a decision.
+- `-R<remark>` enables a named remark group.
+- `-foptimization-record*` writes a record for later inspection.
+- `-fdiagnostics-show-hotness` adds profile hotness to remarks.
+
+Remarks require object or assembly output; `--emit-llvm` and `--emit-llvm-text`
+do not run the clang optimization pipeline. Add `-g` or `-gline-tables-only` to
+map remarks to `.pll` lines and columns.
 
 The package commands accept the same options and forward them to every compiler
 invocation. Put them before a target name or `--` so the package tool does not
