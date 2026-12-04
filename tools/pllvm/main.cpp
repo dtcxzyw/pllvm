@@ -98,6 +98,7 @@ static int runPackageCommand(int Argc, char **Argv) {
 
   llvm::SmallVector<llvm::StringRef, 16> Arguments;
   std::string Program;
+  std::string SourceDirectory;
   std::string PythonDirectory = installedPythonDirectory(Argv[0]);
   if (!PythonDirectory.empty()) {
     Program = findPython();
@@ -118,7 +119,7 @@ static int runPackageCommand(int Argc, char **Argv) {
       return 1;
     }
     Program = *Uv;
-    std::string SourceDirectory = PLLVM_SOURCE_DIR;
+    SourceDirectory = PLLVM_SOURCE_DIR;
     if (!isDirectory(SourceDirectory)) {
       llvm::errs() << "pllvm: package tooling is not installed; expected "
                       "share/pllvm/python next to the executable\n";
