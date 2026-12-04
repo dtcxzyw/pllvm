@@ -1,0 +1,13 @@
+[book]
+title = "pllvm"
+description = "The pllvm language and toolchain manual"
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "build/book"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/dtcxzyw/pllvm"
+edit-url-template = "https://github.com/dtcxzyw/pllvm/edit/main/{path}"

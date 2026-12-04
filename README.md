@@ -95,9 +95,9 @@ compiles and links the package, and `pllvm run` executes it.
 ## Documentation
 
 - [Getting started](docs/guide/getting-started.md)
-- [Language reference](docs/language/README.md)
-- [User guide](docs/guide/README.md)
-- [Contributor guide](docs/contributing/README.md)
+- [Language reference](docs/language/index.md)
+- [User guide](docs/guide/index.md)
+- [Contributor guide](docs/contributing/index.md)
 - [Release notes](docs/releases.md)
 
 The [LLVM Language Reference](https://llvm.org/docs/LangRef.html) defines the

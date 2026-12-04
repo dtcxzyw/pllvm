@@ -96,6 +96,6 @@ them automatically.
 
 ## Next steps
 
-- [Language reference](../language/README.md) for the full surface syntax.
+- [Language reference](../language/index.md) for the full surface syntax.
 - [Packages](packages.md) for dependencies, lockfiles, and profiles.
 - [C interoperability](../language/ffi.md) for libc and C APIs.
