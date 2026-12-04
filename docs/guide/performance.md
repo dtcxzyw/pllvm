@@ -149,12 +149,13 @@ especially useful for induction variables and loop bounds.
 %r = add nsw i32 %a, %b
 ```
 
-Prefer `zext` over `sext` when the value is known non-negative. On some targets
-zero extension folds into a load while sign extension costs an instruction.
-`!range` metadata expresses the same fact and lets LLVM rewrite the extension.
+Prefer `zext nneg` over `sext` when the value is known non-negative. `nneg` is
+a promise: a negative input makes the result poison. On some targets zero
+extension folds into a load while sign extension costs an instruction. When the
+fact comes from a load, `!range` metadata can express it instead.
 
 ```llvm
-%idx = zext i32 %i to i64
+%idx = zext nneg i32 %i to i64
 %p = getelementptr inbounds i32, ptr %base, i64 %idx
 
 %v = load i32, ptr %p, !range !0, align 4
@@ -162,7 +163,7 @@ zero extension folds into a load while sign extension costs an instruction.
 ```
 
 When a GEP index is non-negative and narrower than a register, extend it with
-`zext` yourself. LLVM promotes GEP indices to register width and otherwise
+`zext nneg` yourself. LLVM promotes GEP indices to register width and otherwise
 defaults to sign extension.
 
 ### Pointer facts

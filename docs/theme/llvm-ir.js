@@ -47,8 +47,8 @@
       "insertvalue trunc zext sext fptrunc fpext uitofp sitofp fptoui fptosi " +
       "inttoptr ptrtoint bitcast addrspacecast freeze select va_arg atomicrmw " +
       "cmpxchg fence volatile atomic syncscope align alignstack addrspace " +
-      "section alias asm sideeffect gc personality nuw nsw exact nnan ninf " +
-      "nsz arcp fast contract afn reassoc";
+      "section alias asm sideeffect gc personality nuw nsw nneg nusw exact " +
+      "nnan ninf nsz arcp fast contract afn reassoc";
     const LITERALS = "true false null undef poison zeroinitializer none";
     const TYPES =
       "void half bfloat float double fp128 x86_fp80 ppc_fp128 x86_amx " +
