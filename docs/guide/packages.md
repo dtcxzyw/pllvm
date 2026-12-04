@@ -177,8 +177,20 @@ The same test is available to config functions through
 
 ## Profiles
 
-The built-in profiles are `dev`, `release`, and `bench`. Custom profiles inherit
-from one of them:
+The built-in profiles are `dev`, `release`, and `bench`:
+
+| Profile | `opt-level` | `debug` | `debug-assertions` |
+|---|---|---|---|
+| `dev` | 0 | false | true |
+| `release` | 2 | false | false |
+| `bench` | 3 | false | false |
+
+`pllvm build`, `run`, `test`, and `check` default to `dev`; `pllvm bench`
+defaults to `bench`. `--release` is shorthand for `--profile release`.
+
+`lto`, `strip`, and `codegen-units` are unset in all three built-ins, so the
+compiler receives no flag for them unless a profile sets one. Custom profiles
+inherit from a base:
 
 ```toml
 [profile.fast]
@@ -192,12 +204,36 @@ Profile fields are `opt-level`, `debug`, `lto`, `strip`, `codegen-units`, and
 always passes `--cfg profile=<name>` and adds `--cfg debug_assertions` when
 assertions are enabled. Debug information and assertions are independent.
 
-PGO profiles add `pgo`, `pgo-kind`, `pgo-profile`, and `pgo-output`; see
-[Profiling](profiling.md). Debug fields include `split-debuginfo` and
-`debug-info-format`.
+PGO profiles use four additional fields:
 
-`pllvm build --profile fast` selects a profile, and `--release` is shorthand for
-`--profile release`. The profile is part of the build cache key.
+| Field | Meaning |
+|---|---|
+| `pgo` | `generate`, `use`, or `sample`. Unset disables PGO. |
+| `pgo-kind` | `ir` (default), `cs` for context-sensitive IR, or `sample`. |
+| `pgo-profile` | Profile file for `use` or `sample`, relative to the package root. Required when consuming a profile. |
+| `pgo-output` | Directory for generated `.profraw` files, relative to the package root. `pllvm run` points `LLVM_PROFILE_FILE` here. |
+
+For example:
+
+```toml
+[profile.pgo-generate]
+inherits = "release"
+pgo = "generate"
+pgo-kind = "ir"
+pgo-output = "pgo"
+
+[profile.pgo-use]
+inherits = "release"
+pgo = "use"
+pgo-kind = "ir"
+pgo-profile = "pgo/default.profdata"
+```
+
+See [Profiling](profiling.md) for the complete workflow. Debug fields include
+`split-debuginfo` and `debug-info-format`.
+
+`pllvm build --profile fast` selects a profile. The profile is part of the build
+cache key.
 
 ## Workspaces
 
