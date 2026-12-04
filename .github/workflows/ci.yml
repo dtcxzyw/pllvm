@@ -43,20 +43,6 @@ jobs:
       - name: Python tests
         run: uv run pytest
 
-      - name: Build and test (dev)
-        run: |
-          cmake --preset dev
-          cmake --build --preset dev --parallel "$PLLVM_CI_JOBS"
-          ctest --preset dev -j "$PLLVM_CI_JOBS"
-          cmake --build --preset dev --target check-pllvm --parallel "$PLLVM_CI_JOBS"
-
-      - name: Build and test (release)
-        run: |
-          cmake --preset release
-          cmake --build --preset release --parallel "$PLLVM_CI_JOBS"
-          ctest --preset release -j "$PLLVM_CI_JOBS"
-          cmake --build --preset release --target check-pllvm --parallel "$PLLVM_CI_JOBS"
-
       - name: Build and test (ASan)
         run: |
           cmake --preset asan
@@ -70,6 +56,13 @@ jobs:
           cmake --build --preset ubsan --parallel "$PLLVM_CI_JOBS"
           ctest --preset ubsan -j "$PLLVM_CI_JOBS"
           cmake --build --preset ubsan --target check-pllvm --parallel "$PLLVM_CI_JOBS"
+
+      - name: Build and test (release)
+        run: |
+          cmake --preset release
+          cmake --build --preset release --parallel "$PLLVM_CI_JOBS"
+          ctest --preset release -j "$PLLVM_CI_JOBS"
+          cmake --build --preset release --target check-pllvm --parallel "$PLLVM_CI_JOBS"
 
   cross-target:
     runs-on: ubuntu-26.04
