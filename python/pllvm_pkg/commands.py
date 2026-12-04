@@ -1,0 +1,784 @@
+"""Package command implementations."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import tomlkit
+
+from .build import BuildState, command_build
+from .dependencies import (
+    _dependency_root,
+    _effective_dependency,
+    _workspace_lock_document,
+    ensure_git_dependency,
+    fetch_dependency_graph,
+    load_lock_commits,
+    load_lock_entries,
+    write_lockfile,
+)
+from .features import _feature_table, resolve_features
+from .manifest import validate_manifest
+from .profiles import resolve_profile
+from .remarks import _remark_options
+from .targets import Target, collect_targets, target_output_path, workspace_selection
+from .workspace import (
+    _PACKAGE_NAME_CACHE,
+    _WORKSPACE_CACHE,
+    LOCKFILE,
+    MANIFEST,
+    _remove_path,
+    find_manifest,
+    find_workspace_root,
+    host_executable,
+    load_manifest,
+    lock_root,
+    package_output_dir,
+    save_manifest,
+    vendor_root,
+    workspace_default_members,
+    workspace_members,
+    workspace_root_for_package,
+)
+
+
+def command_new(args: argparse.Namespace) -> int:
+    if getattr(args, "new_lib", False) and getattr(args, "new_bin", False):
+        raise SystemExit("pllvm: choose --lib or --bin, not both")
+    root = Path(args.path)
+    if root.exists() and not root.is_dir():
+        raise SystemExit(f"pllvm: '{root}' already exists and is not a directory")
+    if root.is_dir() and any(root.iterdir()):
+        raise SystemExit(f"pllvm: '{root}' already exists and is not empty")
+    (root / "src").mkdir(parents=True, exist_ok=True)
+    name = args.name or root.name
+    is_lib = bool(getattr(args, "new_lib", getattr(args, "lib", False)))
+    document = tomlkit.document()
+    package = tomlkit.table()
+    package["name"] = name
+    package["version"] = "0.1.0"
+    document["package"] = package
+    if is_lib:
+        entry = tomlkit.table()
+        entry["name"] = name
+        entry["path"] = "src/lib.pll"
+        document["lib"] = entry
+        source = "src/lib.pll"
+    else:
+        entry = tomlkit.table()
+        entry["name"] = name
+        entry["path"] = "src/main.pll"
+        document["bin"] = [entry]
+        source = "src/main.pll"
+    (root / MANIFEST).write_text(tomlkit.dumps(document))
+    source_path = root / source
+    if is_lib:
+        source_path.write_text("define i32 @answer() {\nentry:\n  ret i32 42\n}\n")
+    else:
+        source_path.write_text(
+            "declare i32 @puts(ptr)\n"
+            "\n"
+            '@msg = constant [14 x i8] c"hello, world\\00"\n'
+            "\n"
+            "define i32 @main() {\n"
+            "entry:\n"
+            "  %p = getelementptr [14 x i8], ptr @msg, i64 0, i64 0\n"
+            "  %r = call i32 @puts(ptr %p)\n"
+            "  ret i32 0\n"
+            "}\n"
+        )
+    workspace = find_workspace_root(root.parent.resolve())
+    if workspace is not None and workspace != root.resolve():
+        workspace_manifest = workspace / MANIFEST
+        workspace_document = load_manifest(workspace_manifest)
+        table = workspace_document.get("workspace")
+        if isinstance(table, dict) and root.resolve() not in set(
+            workspace_members(workspace, workspace_document)
+        ):
+            members = table.get("members")
+            if members is None:
+                members = tomlkit.array()
+                table["members"] = members
+            if not isinstance(members, list):
+                members = tomlkit.array()
+                table["members"] = members
+            relative = root.resolve().relative_to(workspace).as_posix()
+            if relative not in members:
+                members.append(relative)
+            save_manifest(workspace_manifest, workspace_document)
+    _WORKSPACE_CACHE.clear()
+    _PACKAGE_NAME_CACHE.clear()
+    print(f"created {root} ({'library' if is_lib else 'binary'} '{name}')")
+    return 0
+
+
+def command_run(args: argparse.Namespace) -> int:
+    workspace, members = workspace_selection(Path.cwd(), args)
+    if workspace is not None:
+        if len(members) != 1:
+            raise SystemExit("pllvm: select one package with -p to run a binary")
+        root = members[0]
+        manifest_path = root / MANIFEST
+    else:
+        manifest_path = find_manifest(Path.cwd())
+        root = manifest_path.parent
+    document = load_manifest(manifest_path)
+    build_args = argparse.Namespace(
+        command="run",
+        release=args.release,
+        profile=args.profile,
+        target=args.target,
+        offline=args.offline,
+        python=getattr(args, "python", None),
+        jobs=getattr(args, "jobs", None),
+        bin=None if args.example else args.bin,
+        bins=False,
+        lib=False,
+        tests=False,
+        benches=False,
+        examples=bool(args.example),
+        example=args.example,
+        all_targets=False,
+        check=False,
+        features=args.features,
+        all_features=args.all_features,
+        no_default_features=args.no_default_features,
+        test_name=None,
+        bench_name=None,
+        build_state=BuildState(),
+        package=getattr(args, "package", []),
+        workspace=getattr(args, "workspace", False),
+        single_package=False,
+        remark_options=_remark_options(args),
+    )
+    if command_build(build_args) != 0:
+        return 1
+    package_name = str(document.get("package", {}).get("name", root.name))
+    profile = args.profile or ("release" if args.release else "dev")
+    if args.example:
+        name = args.example
+        binary = host_executable(
+            package_output_dir(root, profile, args.target) / "examples" / name
+        )
+    else:
+        bins = [
+            target.name for target in collect_targets(document, root, kinds=("bin",))
+        ]
+        default_run = document.get("package", {}).get("default-run")
+        if args.bin:
+            name = args.bin
+        elif default_run:
+            name = str(default_run)
+        elif bins:
+            name = package_name if package_name in bins else bins[0]
+        else:
+            name = package_name
+        binary = host_executable(package_output_dir(root, profile, args.target) / name)
+    if not binary.exists():
+        raise SystemExit(f"pllvm: binary '{binary}' was not built")
+    run_args = list(args.args)
+    if run_args[:1] == ["--"]:
+        run_args = run_args[1:]
+    environment = os.environ.copy()
+    pgo_output = None
+    build_json = package_output_dir(root, profile, args.target) / "build.json"
+    if build_json.exists():
+        try:
+            metadata = json.loads(build_json.read_text())
+        except (OSError, ValueError):
+            metadata = {}
+        if isinstance(metadata, dict):
+            pgo_output = metadata.get("pgo-output")
+    if not pgo_output:
+        resolved = resolve_profile(document, profile, package_name)
+        pgo_output = resolved.get("pgo-output")
+    if pgo_output:
+        output = Path(str(pgo_output))
+        if not output.is_absolute():
+            output = root / output
+        output.mkdir(parents=True, exist_ok=True)
+        environment.setdefault("LLVM_PROFILE_FILE", str(output / "default-%p.profraw"))
+    return subprocess.run([str(binary), *run_args], env=environment).returncode
+
+
+def _run_target_command(args: argparse.Namespace, kind: str) -> int:
+    workspace, members = workspace_selection(Path.cwd(), args)
+    if workspace is None:
+        members = [find_manifest(Path.cwd()).parent]
+    default_profile = "bench" if kind == "bench" and not args.release else None
+    build_args = argparse.Namespace(
+        command="build",
+        release=args.release,
+        profile=args.profile or default_profile,
+        target=args.target,
+        offline=args.offline,
+        python=getattr(args, "python", None),
+        jobs=getattr(args, "jobs", None),
+        bin=None,
+        bins=False,
+        lib=True,
+        tests=(kind == "test"),
+        benches=(kind == "bench"),
+        examples=False,
+        example=None,
+        all_targets=False,
+        check=False,
+        features=args.features,
+        all_features=args.all_features,
+        no_default_features=args.no_default_features,
+        test_name=args.name if kind == "test" else None,
+        bench_name=args.name if kind == "bench" else None,
+        build_state=BuildState(),
+        package=getattr(args, "package", []),
+        workspace=getattr(args, "workspace", False),
+        single_package=False,
+        remark_options=_remark_options(args),
+    )
+    if command_build(build_args) != 0:
+        return 1
+    if getattr(args, "no_run", False):
+        return 0
+    name = getattr(args, "name", None)
+    profile = args.profile or default_profile or ("release" if args.release else "dev")
+    run_args = list(args.args)
+    if run_args[:1] == ["--"]:
+        run_args = run_args[1:]
+    any_target = False
+    selected_members = members or []
+    for package_root in selected_members:
+        manifest_path = package_root / MANIFEST
+        if not manifest_path.exists():
+            continue
+        document = load_manifest(manifest_path)
+        selected = [
+            target
+            for target in collect_targets(document, package_root, kinds=(kind,))
+            if name is None or target.name == name
+        ]
+        if name and not selected:
+            continue
+        for target in selected:
+            binary = target_output_path(
+                package_output_dir(package_root, profile, args.target), target
+            )
+            if not binary.exists():
+                continue
+            any_target = True
+            print(f"running {target.name}", flush=True)
+            if getattr(args, "verbose", False):
+                print(f"  binary: {binary}")
+                print(f"  command: {binary} {' '.join(run_args)}")
+            result = subprocess.run([str(binary), *run_args])
+            if result.returncode != 0:
+                if getattr(args, "verbose", False):
+                    print(
+                        f"{kind} '{target.name}' exited with "
+                        f"status {result.returncode}",
+                        flush=True,
+                    )
+                return result.returncode
+    if name and not any_target:
+        raise SystemExit(f"pllvm: no {kind} target named '{name}'")
+    return 0
+
+
+def command_test(args: argparse.Namespace) -> int:
+    return _run_target_command(args, "test")
+
+
+def command_bench(args: argparse.Namespace) -> int:
+    return _run_target_command(args, "bench")
+
+
+def command_check(args: argparse.Namespace) -> int:
+    check_file = getattr(args, "file", None)
+    root_override = None
+    if check_file:
+        check_file = str(Path(check_file).resolve())
+        root_override = find_manifest(Path(check_file).parent).parent
+    build_args = argparse.Namespace(
+        command="check",
+        check=True,
+        release=args.release,
+        profile=args.profile,
+        target=args.target,
+        offline=args.offline,
+        python=getattr(args, "python", None),
+        jobs=getattr(args, "jobs", None),
+        bin=args.bin,
+        bins=args.bins,
+        lib=args.lib,
+        tests=args.tests,
+        benches=args.benches,
+        examples=args.examples,
+        example=None,
+        all_targets=args.all_targets,
+        features=args.features,
+        all_features=args.all_features,
+        no_default_features=args.no_default_features,
+        test_name=None,
+        bench_name=None,
+        build_state=BuildState(),
+        package=getattr(args, "package", []),
+        workspace=getattr(args, "workspace", False),
+        single_package=bool(check_file),
+        check_files=[check_file] if check_file else [],
+        emit_llvm_text=False,
+        root=root_override,
+    )
+    return command_build(build_args)
+
+
+def _package_id(document, root: Path) -> str:
+    package = document.get("package", {})
+    name = str(package.get("name", root.name))
+    version = str(package.get("version", "0.0.0"))
+    return f"{name} {version} (path+file://{root})"
+
+
+def _cargo_target_kind(kind: str) -> str:
+    return "lib" if kind == "lib" else kind
+
+
+def _metadata_target(target: Target) -> dict:
+    return {
+        "kind": ["lib"] if target.is_library else [target.kind],
+        "crate_types": ["lib"] if target.is_library else ["bin"],
+        "name": target.name,
+        "src_path": str(target.source),
+        "edition": None,
+        "doc": True,
+        "doctest": False,
+        "test": True,
+    }
+
+
+def command_metadata(args: argparse.Namespace) -> int:
+    if getattr(args, "format_version", 1) != 1:
+        raise SystemExit("pllvm: only metadata format version 1 is supported")
+    manifest_path = find_manifest(Path.cwd())
+    start_root = manifest_path.parent.resolve()
+    workspace = workspace_root_for_package(start_root)
+    if workspace is not None:
+        workspace_root = workspace
+        document = load_manifest(workspace_root / MANIFEST)
+        members = workspace_members(workspace_root, document)
+        default_members = workspace_default_members(workspace_root, document)
+    else:
+        workspace_root = start_root
+        document = load_manifest(manifest_path)
+        members = [start_root]
+        default_members = [start_root]
+
+    packages: list[dict] = []
+    package_documents: dict[Path, object] = {}
+    ids: dict[Path, str] = {}
+    queue = list(members)
+    seen: set[Path] = set()
+    while queue:
+        package_root = queue.pop(0).resolve()
+        if package_root in seen:
+            continue
+        seen.add(package_root)
+        path = package_root / MANIFEST
+        if not path.exists():
+            continue
+        package_document = load_manifest(path)
+        package_documents[package_root] = package_document
+        package = package_document.get("package", {})
+        package_id = _package_id(package_document, package_root)
+        ids[package_root] = package_id
+        targets = [
+            _metadata_target(target)
+            for target in collect_targets(package_document, package_root)
+        ]
+        features = _feature_table(package_document)
+        packages.append(
+            {
+                "name": str(package.get("name", package_root.name)),
+                "version": str(package.get("version", "0.0.0")),
+                "id": package_id,
+                "license": package.get("license"),
+                "license_file": package.get("license-file"),
+                "description": package.get("description"),
+                "source": None,
+                "dependencies": [],
+                "targets": targets,
+                "features": features,
+                "manifest_path": str(path),
+                "metadata": None,
+                "publish": None,
+            }
+        )
+        if getattr(args, "no_deps", False):
+            continue
+        dependencies = package_document.get("dependencies", {})
+        patches = package_document.get("patch", {})
+        if not isinstance(patches, dict):
+            patches = {}
+        if not isinstance(dependencies, dict):
+            continue
+        for name, spec in dependencies.items():
+            effective, actual = _effective_dependency(str(name), spec, patches)
+            if not isinstance(effective, dict):
+                continue
+            dependency_root = _dependency_root(
+                package_root,
+                str(name),
+                effective,
+                bool(getattr(args, "offline", False)),
+            ).resolve()
+            dep_manifest = dependency_root / MANIFEST
+            if not dep_manifest.exists():
+                continue
+            queue.append(dependency_root)
+
+    dependency_entries: dict[str, list[dict]] = {key: [] for key in ids.values()}
+    nodes: dict[str, dict] = {}
+    for package_root, package_id in ids.items():
+        package_document = package_documents[package_root]
+        selection = resolve_features(
+            package_document,
+            getattr(args, "features", None) if package_root == start_root else None,
+            bool(getattr(args, "all_features", False))
+            if package_root == start_root
+            else False,
+            bool(getattr(args, "no_default_features", False))
+            if package_root == start_root
+            else False,
+        )
+        nodes[package_id] = {
+            "id": package_id,
+            "dependencies": [],
+            "deps": [],
+            "features": sorted(selection.active),
+        }
+        if getattr(args, "no_deps", False):
+            continue
+        dependencies = package_document.get("dependencies", {})
+        patches = package_document.get("patch", {})
+        if not isinstance(patches, dict):
+            patches = {}
+        if not isinstance(dependencies, dict):
+            continue
+        for name, spec in dependencies.items():
+            effective, actual = _effective_dependency(str(name), spec, patches)
+            if not isinstance(effective, dict):
+                continue
+            dependency_root = _dependency_root(
+                package_root,
+                str(name),
+                effective,
+                bool(getattr(args, "offline", False)),
+            ).resolve()
+            dependency_id = ids.get(dependency_root)
+            if dependency_id is None:
+                continue
+            dependency_entries[package_id].append(
+                {
+                    "name": actual,
+                    "source": None,
+                    "req": "*",
+                    "kind": None,
+                    "rename": None if actual == str(name) else str(name),
+                    "optional": bool(effective.get("optional", False)),
+                    "uses_default_features": bool(
+                        effective.get("default-features", True)
+                    ),
+                    "features": list(effective.get("features", [])),
+                    "target": None,
+                    "registry": None,
+                }
+            )
+            nodes[package_id]["dependencies"].append(dependency_id)
+            nodes[package_id]["deps"].append(
+                {
+                    "name": str(name),
+                    "pkg": dependency_id,
+                    "dep_kinds": [{"kind": None, "target": None}],
+                }
+            )
+    for package in packages:
+        package["dependencies"] = dependency_entries.get(package["id"], [])
+    member_ids = [ids[member] for member in members if member in ids]
+    default_ids = [ids[member] for member in default_members if member in ids]
+    output = {
+        "packages": packages,
+        "workspace_members": member_ids,
+        "workspace_default_members": default_ids,
+        "resolve": {
+            "nodes": list(nodes.values()),
+            "root": default_ids[0] if default_ids else None,
+        },
+        "target_directory": str(workspace_root / "build"),
+        "version": 1,
+        "workspace_root": str(workspace_root),
+        "metadata": None,
+    }
+    print(json.dumps(output, indent=2))
+    return 0
+
+
+def command_add(args: argparse.Namespace) -> int:
+    manifest_path = find_manifest(Path.cwd())
+    document = load_manifest(manifest_path)
+    dependencies = document.setdefault("dependencies", tomlkit.table())
+    table = tomlkit.inline_table()
+    table["git"] = args.git
+    table["tag"] = args.tag
+    if getattr(args, "optional", False):
+        table["optional"] = True
+    dependencies[args.name] = table
+    validate_manifest(document, manifest_path.parent)
+    save_manifest(manifest_path, document)
+    print(f"added dependency '{args.name}'")
+    return 0
+
+
+def command_remove(args: argparse.Namespace) -> int:
+    manifest_path = find_manifest(Path.cwd())
+    document = load_manifest(manifest_path)
+    dependencies = document.get("dependencies", {})
+    if args.name not in dependencies:
+        raise SystemExit(f"pllvm: dependency '{args.name}' not found")
+    del dependencies[args.name]
+    save_manifest(manifest_path, document)
+    print(f"removed dependency '{args.name}'")
+    return 0
+
+
+def command_tree(args: argparse.Namespace) -> int:
+    manifest_path = find_manifest(Path.cwd())
+    root = manifest_path.parent
+    workspace = workspace_root_for_package(root)
+    roots: list[Path] = []
+    if workspace is not None:
+        document = load_manifest(workspace / MANIFEST)
+        roots = workspace_members(workspace, document)
+        root = workspace
+    else:
+        roots = [root]
+    visited: set[Path] = set()
+
+    def visit(package_root: Path, package_document, depth: int) -> None:
+        package = package_document.get("package", {})
+        name = str(package.get("name", package_root.name))
+        print(f"{'  ' * depth}{name} {package_root}")
+        if package_root in visited:
+            return
+        visited.add(package_root)
+        dependencies = package_document.get("dependencies", {})
+        if not isinstance(dependencies, dict):
+            return
+        for dependency, spec in dependencies.items():
+            if isinstance(spec, str):
+                print(f"{'  ' * (depth + 1)}{dependency} {spec}")
+                continue
+            if not isinstance(spec, dict):
+                continue
+            if "path" in spec:
+                dependency_root = (package_root / str(spec["path"])).resolve()
+            elif "git" in spec:
+                dependency_root = vendor_root(package_root) / "vendor" / dependency
+                if spec.get("path"):
+                    dependency_root = dependency_root / str(spec["path"])
+            else:
+                print(f"{'  ' * (depth + 1)}{dependency} {spec}")
+                continue
+            dependency_manifest = dependency_root / MANIFEST
+            if dependency_manifest.exists():
+                visit(dependency_root, load_manifest(dependency_manifest), depth + 1)
+            else:
+                print(f"{'  ' * (depth + 1)}{dependency} {dependency_root}")
+
+    if workspace is not None:
+        print(f"workspace {root}")
+        for member in roots:
+            visit(member, load_manifest(member / MANIFEST), 1)
+    else:
+        visit(root, load_manifest(manifest_path), 0)
+    return 0
+
+
+def command_clean(args: argparse.Namespace) -> int:
+    manifest_path = find_manifest(Path.cwd())
+    build = lock_root(manifest_path.parent) / "build"
+    if build.exists() or build.is_symlink():
+        _remove_path(build)
+    print("removed build directory")
+    return 0
+
+
+def _vendor_manifest_path(root: Path) -> Path:
+    return vendor_root(root) / "vendor" / ".pllvm-vendor.toml"
+
+
+def _verify_vendor(root: Path) -> None:
+    manifest_path = _vendor_manifest_path(root)
+    lock = lock_root(root) / LOCKFILE
+    if not manifest_path.exists():
+        raise SystemExit(
+            "pllvm: vendor directory has no .pllvm-vendor.toml; run 'pllvm vendor'"
+        )
+    document = load_manifest(manifest_path)
+    expected = document.get("lock-sha256")
+    if expected is not None and lock.exists():
+        actual = hashlib.sha256(lock.read_bytes()).hexdigest()
+        if str(expected) != actual:
+            raise SystemExit(
+                "pllvm: vendor directory is out of date with pllvm.lock; "
+                "run 'pllvm vendor'"
+            )
+    entries = document.get("package", [])
+    if isinstance(entries, dict):
+        entries = [entries]
+    if not isinstance(entries, list):
+        return
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name", ""))
+        relative = str(entry.get("path", name))
+        target = vendor_root(root) / "vendor" / relative
+        if not target.exists():
+            raise SystemExit(
+                f"pllvm: vendored package '{name}' is missing at '{target}'; "
+                "run 'pllvm vendor'"
+            )
+        commit = entry.get("commit")
+        if commit and (target / ".git").is_dir():
+            try:
+                result = subprocess.run(
+                    ["git", "-C", str(target), "rev-parse", "HEAD"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            except OSError as error:
+                raise SystemExit(f"pllvm: cannot run git: {error}") from None
+            if result.returncode != 0 or result.stdout.strip() != str(commit):
+                raise SystemExit(
+                    f"pllvm: vendored package '{name}' is not at commit "
+                    f"'{commit}'; run 'pllvm vendor'"
+                )
+    print("vendor directory is up to date")
+
+
+def command_vendor(args: argparse.Namespace) -> int:
+    manifest_path = find_manifest(Path.cwd())
+    root = manifest_path.parent
+    if getattr(args, "check", False):
+        _verify_vendor(root)
+        return 0
+    workspace = workspace_root_for_package(root)
+    if workspace is not None:
+        root = workspace
+        document = _workspace_lock_document(workspace)
+    else:
+        document = load_manifest(manifest_path)
+    dependencies = document.get("dependencies", {})
+    vendor = vendor_root(root) / "vendor"
+    vendor.mkdir(exist_ok=True)
+    entries = []
+    if isinstance(dependencies, dict):
+        for name, spec in dependencies.items():
+            if isinstance(spec, dict) and "path" in spec and "git" not in spec:
+                source = (root / str(spec["path"])).resolve()
+                if not source.is_dir():
+                    raise SystemExit(
+                        f"pllvm: path dependency '{name}' directory "
+                        f"'{source}' does not exist"
+                    )
+                target = vendor / name
+                resolved_target = target.resolve()
+                if (
+                    source == resolved_target
+                    or source in resolved_target.parents
+                    or resolved_target in source.parents
+                ):
+                    raise SystemExit(
+                        f"pllvm: cannot vendor path dependency '{name}' from "
+                        f"'{source}' because it overlaps the vendor directory"
+                    )
+                if target.exists() or target.is_symlink():
+                    _remove_path(target)
+                shutil.copytree(source, target)
+                entries.append({"name": str(name), "path": str(name)})
+                print(f"vendored {name} from {source}")
+            elif isinstance(spec, dict) and "git" in spec:
+                ensure_git_dependency(
+                    str(name), spec, root, bool(getattr(args, "offline", False))
+                )
+                entry = {"name": str(name), "path": str(name)}
+                commits = load_lock_commits(root)
+                if str(name) in commits:
+                    entry["commit"] = commits[str(name)]
+                entries.append(entry)
+                print(f"vendored {name} from {spec['git']}")
+    status = command_lock(args)
+    lock = lock_root(root) / LOCKFILE
+    manifest = tomlkit.document()
+    if lock.exists():
+        manifest["lock-sha256"] = hashlib.sha256(lock.read_bytes()).hexdigest()
+    packages = tomlkit.array()
+    for entry in entries:
+        table = tomlkit.inline_table()
+        for key, value in entry.items():
+            table[key] = value
+        packages.append(table)
+    manifest["package"] = packages
+    _vendor_manifest_path(root).write_text(tomlkit.dumps(manifest))
+    return status
+
+
+def command_lock(args: argparse.Namespace, refresh: bool = False) -> int:
+    update_name = getattr(args, "update_name", None)
+    manifest_path = find_manifest(Path.cwd())
+    root = manifest_path.parent
+    document = load_manifest(manifest_path)
+    write_lockfile(
+        root, document, bool(getattr(args, "offline", False)), refresh, update_name
+    )
+    print(f"wrote {LOCKFILE}")
+    return 0
+
+
+def command_fetch(args: argparse.Namespace) -> int:
+    manifest_path = find_manifest(Path.cwd())
+    root = manifest_path.parent
+    workspace = workspace_root_for_package(root)
+    if workspace is not None:
+        root = workspace
+        document = _workspace_lock_document(workspace)
+    else:
+        document = load_manifest(manifest_path)
+    entries = load_lock_entries(root)
+    if entries:
+        for name, entry in entries.items():
+            if entry.get("source") != "git":
+                continue
+            spec = {
+                key: entry[key]
+                for key in ("git", "path", "rev", "tag", "branch")
+                if key in entry
+            }
+            ensure_git_dependency(name, spec, root, args.offline)
+    else:
+        patches = document.get("patch", {})
+        if not isinstance(patches, dict):
+            patches = {}
+        fetch_dependency_graph(root, document, patches, args.offline)
+    if args.offline:
+        print("offline: using vendored dependencies")
+    return command_lock(args)
+
+
+def command_update(args: argparse.Namespace) -> int:
+    args.update_name = args.name
+    return command_lock(args, refresh=True)

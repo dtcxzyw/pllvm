@@ -1,4 +1,6 @@
-from pllvm_pkg import cli
+import subprocess
+
+from pllvm_pkg import build, cli, dependencies
 
 
 def test_new_binary_package(tmp_path, monkeypatch):
@@ -249,7 +251,9 @@ def test_add_git_tag_branch_and_update_selection(tmp_path, monkeypatch):
 
     calls = []
     monkeypatch.setattr(
-        cli, "git_revision", lambda url, reference: calls.append(reference) or "a" * 40
+        dependencies,
+        "git_revision",
+        lambda url, reference: calls.append(reference) or "a" * 40,
     )
     assert cli.main(["update", "tagged"]) == 0
     assert calls[-1] == "v1"
@@ -392,7 +396,7 @@ def test_build_forwards_remark_options(tmp_path, monkeypatch):
 
         return Result()
 
-    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.chdir(root)
     remarks = [
         "-Rpass=inline",
@@ -425,7 +429,7 @@ def test_build_context_compile_and_link(tmp_path, monkeypatch):
 
         return Result()
 
-    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     context = cli.BuildContext(
         root, "pkg", "dev", None, root / "build", ["profile=dev"], {}, []
     )
@@ -697,7 +701,7 @@ def test_precompile_prunes_stale_prebuilt_modules(tmp_path, monkeypatch):
 
         return Result()
 
-    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     assert cli.precompile_sources(tmp_path, "pkg", [keep], src, [], cache, 1) == 0
     assert (prebuilt / "keep.o").exists()
     assert (prebuilt / "keep.plli").exists()
@@ -1137,7 +1141,7 @@ def test_weak_dependency_features_apply_after_strong_requests(tmp_path):
 
 
 def test_build_environment_reports_host_triple(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "host_target_triple", lambda: "x86_64-test-linux")
+    monkeypatch.setattr(build, "host_target_triple", lambda: "x86_64-test-linux")
     document = {"package": {"name": "app", "version": "0.1.0"}}
     environment = cli._build_environment(document, tmp_path, "dev", {}, None, 2)
     assert environment["PLLVM_HOST"] == "x86_64-test-linux"
@@ -1203,7 +1207,7 @@ def test_metadata_no_deps_does_not_resolve_git_dependencies(
             raise AssertionError("metadata --no-deps invoked git")
         raise AssertionError(f"unexpected command {command}")
 
-    monkeypatch.setattr(cli.subprocess, "run", fail_git)
+    monkeypatch.setattr(subprocess, "run", fail_git)
     assert cli.main(["metadata", "--no-deps"]) == 0
     output = capsys.readouterr().out
     import json
