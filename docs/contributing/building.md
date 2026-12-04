@@ -103,3 +103,16 @@ they grow per-platform expectations.
 
 Libraries are written under `build/<preset>/lib`, and the compiler binary is
 `build/<preset>/bin/pllvm`. `compile_commands.json` is generated for tooling.
+
+## Documentation
+
+The manual is an mdBook rooted at `book.toml` and sourced from `docs/`. With
+mdBook 0.5 installed, build or preview it from the repository root:
+
+```sh
+mdbook build
+mdbook serve --open
+```
+
+The HTML is written to `build/book`. The docs workflow builds the book on pull
+requests and deploys `main` to GitHub Pages.
