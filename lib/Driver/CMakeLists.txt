@@ -18,6 +18,10 @@ add_custom_target(pllvmOptionsInc DEPENDS "${PLLVM_OPTIONS_INC}")
 
 add_library(pllvmDriver STATIC
   Driver.cpp
+  DriverCache.cpp
+  DriverCodeGen.cpp
+  DriverModules.cpp
+  DriverTarget.cpp
   Library.cpp
   Options.cpp)
 target_include_directories(pllvmDriver PUBLIC "${PROJECT_SOURCE_DIR}/include")
