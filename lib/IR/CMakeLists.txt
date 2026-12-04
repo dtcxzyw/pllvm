@@ -1,5 +1,12 @@
 add_library(pllvmIR STATIC
   Lowering.cpp
+  LoweringAttributes.cpp
+  LoweringBlocks.cpp
+  LoweringConstants.cpp
+  LoweringDebugInfo.cpp
+  LoweringInstructions.cpp
+  LoweringMetadata.cpp
+  LoweringTypes.cpp
   Builder.cpp
   BuilderABI.cpp
   BuilderConstants.cpp
