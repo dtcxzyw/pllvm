@@ -1,6 +1,7 @@
 # pllvm
 
 [![CI](https://github.com/dtcxzyw/pllvm/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dtcxzyw/pllvm/actions/workflows/ci.yml)
+[![Docs](https://img.shields.io/badge/docs-pllvm-blue)](https://dtcxzyw.github.io/pllvm/)
 
 pllvm is a "general-purpose programming language" whose runtime semantics are
 the LLVM IR abstract machine. A source file is an LLVM IR module, extended with
