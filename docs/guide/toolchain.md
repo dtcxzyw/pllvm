@@ -77,8 +77,8 @@ pllvm fetch [--offline]
 pllvm update [name] [--offline]
 pllvm build [target selection] [feature selection] [--profile <name>|--release]
             [--target <triple>] [-j N] [--offline] [--python <interpreter>]
-            [-p NAME|--workspace]
-pllvm check [target selection] [feature selection] [--profile <name>|--release]
+            [--emit-llvm-text] [-p NAME|--workspace]
+pllvm check [FILE] [target selection] [feature selection] [--profile <name>|--release]
             [--target <triple>] [-j N] [--offline] [--python <interpreter>]
             [-p NAME|--workspace]
 pllvm export [feature selection] [--profile <name>|--release]
@@ -87,7 +87,7 @@ pllvm export [feature selection] [--profile <name>|--release]
 pllvm run [--bin NAME|--example NAME] [feature selection]
           [--profile <name>|--release] [--target <triple>] [-j N] [--offline]
           [--python <interpreter>] [-p NAME|--workspace] [-- args]
-pllvm test [NAME] [--no-run] [feature selection] [--profile <name>|--release]
+pllvm test [NAME] [-v] [--no-run] [feature selection] [--profile <name>|--release]
            [--target <triple>] [-j N] [--offline] [--python <interpreter>]
            [-p NAME|--workspace] [-- args]
 pllvm bench [NAME] [--no-run] [feature selection] [--profile <name>|--release]
@@ -106,10 +106,13 @@ pllvm vendor [--check] [--offline]
 `--all-targets`. `pllvm build` compiles the selected targets, builds
 dependencies in topological order, and links executables through clang.
 `pllvm check` runs the same selection with the compiler's `--check` mode, which
-validates sources without generating code. `pllvm export` writes the selected
-graph as LLVM IR and a Makefile. `pllvm run` builds and executes one binary or
-example. `pllvm test` and `pllvm bench` build and run every selected target;
-the exit status is the target's exit status. `pllvm tree` prints the resolved
+validates sources without generating code; `pllvm check <file>` checks one
+source with the package's flags and imports. `pllvm build --emit-llvm-text`
+writes `<target>.ll` for each selected target instead of linking. `pllvm export`
+writes the selected graph as LLVM IR and a Makefile. `pllvm run` builds and
+executes one binary or example. `pllvm test` and `pllvm bench` build and run
+every selected target; the exit status is the target's exit status, and
+`pllvm test -v` prints the binary path and command for each target. `pllvm tree` prints the resolved
 dependency graph. `pllvm vendor` copies locked sources for offline builds, and
 `vendor --check` verifies that the vendor directory matches the lockfile.
 `pllvm metadata` prints a Cargo-compatible JSON description of the package or

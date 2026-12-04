@@ -3035,6 +3035,51 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
     check_flags = ["--check"] if check_mode else []
     remark_options = _remark_options(args)
 
+    check_files = list(getattr(args, "check_files", None) or [])
+    if check_files:
+        search_dirs: list[Path] = []
+        for directory in ("src", "tests", "benches", "examples"):
+            search_dirs.extend(_module_search_dirs(root / directory))
+        target_list = collect_targets(document, root)
+        for value in check_files:
+            source = Path(value)
+            if not source.is_absolute():
+                source = (Path.cwd() / source).resolve()
+            if not source.is_file():
+                raise SystemExit(f"pllvm: source file '{source}' not found")
+            module_path = f"{package_name}.{source.stem}"
+            for target in target_list:
+                if target.source.resolve() != source:
+                    continue
+                module_path = (
+                    package_name
+                    if target.is_library
+                    else f"{package_name}.{source.stem}"
+                )
+                break
+            module_flags = _module_codegen_flags(
+                _module_codegen_settings(
+                    document, package_name, root, source, module_path
+                )
+            )
+            command = [
+                compiler(),
+                str(source),
+                "--check",
+                "--module-path",
+                module_path,
+                *flags,
+                *module_flags,
+            ]
+            for directory in sorted(set(search_dirs)):
+                command.extend(["-I", str(directory)])
+            print(" ".join(command), flush=True)
+            with slots:
+                result = subprocess.run(command)
+            if result.returncode != 0:
+                return result.returncode
+        return 0
+
     build_config = document.get("build", {})
     if isinstance(build_config, dict):
         libraries = build_config.get("libs", [])
@@ -3307,6 +3352,8 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         except OSError:
             pass
 
+    emit_llvm_text = bool(getattr(args, "emit_llvm_text", False))
+
     def build_target(target: Target, group_flags: list[str]):
         name = target.name
         source = target.source
@@ -3316,6 +3363,8 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             _module_codegen_settings(document, package_name, root, source, module_path)
         )
         output = target_output_path(output_dir, target)
+        if emit_llvm_text and not check_mode:
+            output = output.parent / (output.name + ".ll")
         output.parent.mkdir(parents=True, exist_ok=True)
         if check_mode:
             command = [
@@ -3340,7 +3389,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         artifact = artifact_cache_path(
             root, profile, args.target, name, source, group_flags, profile_config
         )
-        if artifact.is_dir() and not remark_options:
+        if artifact.is_dir() and not remark_options and not emit_llvm_text:
             cached_output = artifact / "output"
             if cached_output.exists():
                 shutil.copy2(cached_output, output)
@@ -3372,8 +3421,11 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             *module_flags,
             *remark_options,
         ]
-        if is_library:
+        if emit_llvm_text:
+            command.insert(2, "--emit-llvm-text")
+        elif is_library:
             command.insert(2, "--emit-obj")
+        if is_library:
             interface = output_dir / "cache" / f"{name}.plli"
             interface.parent.mkdir(parents=True, exist_ok=True)
             command.extend(["--emit-interface", str(interface)])
@@ -3395,17 +3447,18 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             header = generated[0]
         if not output.exists():
             return 1, None, None
-        artifact.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(output, artifact / "output")
-        dwo = output.with_suffix(".dwo")
-        if dwo.exists():
-            shutil.copy2(dwo, artifact / dwo.name)
-        if header.exists():
-            shutil.copy2(header, artifact / header.name)
-        if is_library:
-            interface = output_dir / "cache" / f"{name}.plli"
-            if interface.exists():
-                shutil.copy2(interface, artifact / f"{name}.plli")
+        if not emit_llvm_text:
+            artifact.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(output, artifact / "output")
+            dwo = output.with_suffix(".dwo")
+            if dwo.exists():
+                shutil.copy2(dwo, artifact / dwo.name)
+            if header.exists():
+                shutil.copy2(header, artifact / header.name)
+            if is_library:
+                interface = output_dir / "cache" / f"{name}.plli"
+                if interface.exists():
+                    shutil.copy2(interface, artifact / f"{name}.plli")
         return 0, output, header
 
     built: dict[str, Path] = {}
@@ -4827,8 +4880,17 @@ def _run_target_command(args: argparse.Namespace, kind: str) -> int:
                 continue
             any_target = True
             print(f"running {target.name}", flush=True)
+            if getattr(args, "verbose", False):
+                print(f"  binary: {binary}")
+                print(f"  command: {binary} {' '.join(run_args)}")
             result = subprocess.run([str(binary), *run_args])
             if result.returncode != 0:
+                if getattr(args, "verbose", False):
+                    print(
+                        f"{kind} '{target.name}' exited with "
+                        f"status {result.returncode}",
+                        flush=True,
+                    )
                 return result.returncode
     if name and not any_target:
         raise SystemExit(f"pllvm: no {kind} target named '{name}'")
@@ -4844,6 +4906,11 @@ def command_bench(args: argparse.Namespace) -> int:
 
 
 def command_check(args: argparse.Namespace) -> int:
+    check_file = getattr(args, "file", None)
+    root_override = None
+    if check_file:
+        check_file = str(Path(check_file).resolve())
+        root_override = find_manifest(Path(check_file).parent).parent
     build_args = argparse.Namespace(
         command="check",
         check=True,
@@ -4869,7 +4936,10 @@ def command_check(args: argparse.Namespace) -> int:
         build_state=BuildState(),
         package=getattr(args, "package", []),
         workspace=getattr(args, "workspace", False),
-        single_package=False,
+        single_package=bool(check_file),
+        check_files=[check_file] if check_file else [],
+        emit_llvm_text=False,
+        root=root_override,
     )
     return command_build(build_args)
 
@@ -5487,6 +5557,11 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--target")
     build.add_argument("--python")
     build.add_argument("--offline", action="store_true")
+    build.add_argument(
+        "--emit-llvm-text",
+        action="store_true",
+        help="write LLVM IR text for each selected target instead of linking",
+    )
     _add_target_selection(build)
     _add_feature_options(build)
     _add_workspace_options(build)
@@ -5507,6 +5582,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_workspace_options(export)
     export.set_defaults(func=command_export)
     check = subcommands.add_parser("check", help="type-check the package")
+    check.add_argument("file", nargs="?")
     check.add_argument("--release", action="store_true")
     check.add_argument("--profile")
     check.add_argument("-j", "--jobs", type=int)
@@ -5540,6 +5616,7 @@ def build_parser() -> argparse.ArgumentParser:
     test.add_argument("--python")
     test.add_argument("--offline", action="store_true")
     test.add_argument("--no-run", action="store_true")
+    test.add_argument("-v", "--verbose", action="store_true")
     _add_feature_options(test)
     _add_workspace_options(test)
     _add_remark_options(test)

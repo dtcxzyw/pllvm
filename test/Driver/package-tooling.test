@@ -1,0 +1,16 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: cd %t/app && %pllvm build --emit-llvm-text
+; RUN: test -f %t/app/build/dev/app.ll
+; RUN: %FileCheck %s --input-file=%t/app/build/dev/app.ll --check-prefix=IR
+; RUN: cd %t/app && %pllvm check src/main.pll
+; RUN: printf '%%s\n' 'define i64 @bad() {' 'entry:' '  ret i64 0' '}' > %t/app/src/extra.pll
+; RUN: cd %t/app && %pllvm check src/extra.pll
+; RUN: mkdir -p %t/app/tests
+; RUN: printf '%%s\n' 'define i32 @main() {' 'entry:' '  ret i32 0' '}' > %t/app/tests/smoke.pll
+; RUN: printf '\n[[test]]\nname = "smoke"\npath = "tests/smoke.pll"\n' >> %t/app/pllvm.toml
+; RUN: cd %t/app && %pllvm test -v 2>&1 | %FileCheck %s --check-prefix=VERBOSE
+
+; IR: define i32 @main()
+; VERBOSE: running smoke
+; VERBOSE: binary: {{.*}}/tests/smoke
+; VERBOSE: command: {{.*}}/tests/smoke

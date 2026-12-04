@@ -419,8 +419,8 @@ pllvm fetch [--offline]
 pllvm update [name] [--offline]
 pllvm build [target selection] [feature selection] [--profile <name>|--release]
             [--target <triple>] [-j N] [--offline] [--python <interpreter>]
-            [-p NAME|--workspace]
-pllvm check [target selection] [feature selection] [--profile <name>|--release]
+            [--emit-llvm-text] [-p NAME|--workspace]
+pllvm check [FILE] [target selection] [feature selection] [--profile <name>|--release]
             [--target <triple>] [-j N] [--offline] [--python <interpreter>]
             [-p NAME|--workspace]
 pllvm export [feature selection] [--profile <name>|--release]
@@ -429,7 +429,7 @@ pllvm export [feature selection] [--profile <name>|--release]
 pllvm run [--bin NAME|--example NAME] [feature selection]
           [--profile <name>|--release] [--target <triple>] [-j N] [--offline]
           [--python <interpreter>] [-p NAME|--workspace] [-- args]
-pllvm test [NAME] [--no-run] [feature selection] [--profile <name>|--release]
+pllvm test [NAME] [-v] [--no-run] [feature selection] [--profile <name>|--release]
            [--target <triple>] [-j N] [--offline] [--python <interpreter>]
            [-p NAME|--workspace] [-- args]
 pllvm bench [NAME] [--no-run] [feature selection] [--profile <name>|--release]
@@ -446,9 +446,12 @@ pllvm vendor [--check] [--offline]
 `--bench NAME`, `--example NAME`, `--tests`, `--benches`, `--examples`, or
 `--all-targets`; `feature selection` is `--features LIST`, `--all-features`, or
 `--no-default-features`. `pllvm build` compiles the selected targets and links
-them. `pllvm check` performs the same selection without generating code.
+them; `--emit-llvm-text` writes `<target>.ll` for each target instead.
+`pllvm check` performs the same selection without generating code, and
+`pllvm check <file>` checks one source with the package's flags and imports.
 `pllvm export` writes LLVM IR and a Makefile. `pllvm test` and `pllvm bench`
 build their targets and run them, passing remaining arguments after `--`.
+`pllvm test -v` prints the binary path and command for each test target.
 `pllvm tree` prints the resolved dependency graph. `pllvm clean` removes the
 shared build directory; `pllvm vendor` copies locked sources for offline builds.
 `pllvm pgo merge` and `pllvm pgo show` are compiler entry points described in
