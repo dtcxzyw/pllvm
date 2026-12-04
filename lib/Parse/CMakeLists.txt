@@ -1,5 +1,8 @@
 add_library(pllvmParse STATIC
   Conditional.cpp
+  MacroArguments.cpp
+  MacroDefinitions.cpp
+  MacroExpansion.cpp
   Macros.cpp
   Lexer.cpp
   ConstantParser.cpp
