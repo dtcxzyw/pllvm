@@ -8,6 +8,9 @@ add_library(pllvmParse STATIC
   ConstantParser.cpp
   InstructionParser.cpp
   Parser.cpp
+  ParserFunction.cpp
+  ParserSplice.cpp
+  ParserType.cpp
   TypeParser.cpp
   SyntaxBuilder.cpp)
 target_include_directories(pllvmParse PUBLIC "${PROJECT_SOURCE_DIR}/include")
