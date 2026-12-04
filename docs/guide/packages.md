@@ -75,6 +75,11 @@ generator = { path = "../generator" }
 script = "build.py"
 libs = ["m"]
 link-search = ["native/lib"]
+sources = ["runtime/helper.c"]
+
+[export]
+files = ["LICENSE", "pins/registry.ndjson"]
+directories = ["assets"]
 
 [features]
 default = ["std"]
@@ -127,10 +132,16 @@ default-fast-math = ["nnan", "ninf", "contract"]
 build, for example `libs = ["m", "pthread"]`. `[build] link-search` adds `-L`
 directories. `[build] link-args` passes additional arguments to the linker
 driver, for example `link-args = ["-rdynamic"]` when a program resolves its own
-symbols at run time. Modules under `src/**/*.pll` that are not the `[lib]` or a
-`[[bin]]` source are precompiled and linked into the package binaries as
-support objects. A custom `[build].script` may instead compile and link them
-explicitly.
+symbols at run time. A local C source named in `link-args`, or listed in
+`[build] sources`, is compiled as part of the default build. Modules under
+`src/**/*.pll` that are not the `[lib]` or a `[[bin]]` source are precompiled and
+linked into the package binaries as support objects. A custom `[build].script`
+may instead compile and link them explicitly.
+
+`[export]` names package-local data that belongs in an exported tree. `files`
+copies individual files and `directories` copies directory trees; both keep
+their package-relative paths. C inputs, include directories, PGO profiles, and
+link-search directories are discovered from their existing manifest entries.
 
 ## Targets
 
@@ -331,7 +342,10 @@ The output tree contains:
   instantiation, and procedural macro execution.
 - `include/<package>/*.h`: generated C API headers.
 - `profiles/`: PGO profiles named by the active profile, when it uses them.
-- `native/`: local `[build].link-search` directories copied into the tree.
+- `native/<package>/`: local C inputs, `[c]` include directories, and
+  `[build].link-search` directories copied into the tree.
+- `[export].files` and `[export].directories`: runtime data copied at its
+  package-relative path.
 - `Makefile` and `README.md`.
 
 `make` builds all libraries, binaries, tests, benches, and examples.
@@ -343,10 +357,12 @@ produced with `ar`; everything else goes through clang.
 The export is profile- and target-specific: the IR already contains the target
 triple, data layout, CPU, feature, and tuning attributes, and the generated
 Makefile passes the exported triple to clang. Cross-linking still needs the
-target toolchain and sysroot. PGO use/sample profile files and local
-link-search directories are copied so the tree is self-contained on the target.
+target toolchain and sysroot. PGO use/sample profile files, local C inputs,
+include directories, link-search directories, and `[export]` data are copied so
+the tree is self-contained on the target. C inputs are compiled by their own
+Makefile rules with the profile's `CFLAGS`, not by a bare clang link command.
 Custom build scripts are rejected because they can generate arbitrary code and
-objects; runtime data files are not copied.
+objects.
 
 ## Custom builds
 

@@ -1,0 +1,19 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: mkdir -p %t/app/native %t/app/include
+; RUN: printf '%%s\n' '#define VALUE 0' > %t/app/include/config.h
+; RUN: printf '%%s\n' '#include "config.h"' 'int helper(void) { return VALUE; }' > %t/app/native/helper.c
+; RUN: printf '%%s\n' 'declare i32 @helper()' '' 'define i32 @main() {' 'entry:' '  %%r = call i32 @helper()' '  ret i32 %%r' '}' > %t/app/src/main.pll
+; RUN: printf '\n[c]\ninclude-dirs = ["include"]\n\n[build]\nlink-search = ["native"]\nlink-args = ["native/helper.c"]\n' >> %t/app/pllvm.toml
+; RUN: cd %t/app && %pllvm export --release -o %t/export
+; RUN: test -f %t/export/native/app/include/config.h
+; RUN: test -f %t/export/native/app/native/helper.c
+; RUN: %FileCheck %s --input-file=%t/export/Makefile
+; RUN: make -C %t/export
+; RUN: %t/export/bin/app/app
+
+; A local [c] include directory and a C source reached through link-search are
+; both copied, and link-args are rewritten to the exported locations.
+
+; CHECK: CINCLUDES_pkg0 := -I native/app/include
+; CHECK-DAG: build/native/app/native/helper.o: native/app/native/helper.c
+; CHECK-DAG: -Lnative/app/native

@@ -1,0 +1,16 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: mkdir -p %t/app/assets
+; RUN: printf '%%s\n' 'int helper(void) { return 0; }' > %t/app/helper.c
+; RUN: printf '%%s\n' 'data' > %t/app/data.txt
+; RUN: printf '%%s\n' 'asset' > %t/app/assets/asset.txt
+; RUN: printf '%%s\n' 'declare i32 @helper()' '' 'define i32 @main() {' 'entry:' '  %%r = call i32 @helper()' '  ret i32 %%r' '}' > %t/app/src/main.pll
+; RUN: printf '\n[build]\nsources = ["helper.c"]\n\n[export]\nfiles = ["data.txt"]\ndirectories = ["assets"]\n' >> %t/app/pllvm.toml
+; RUN: cd %t/app && %pllvm export --release -o %t/export
+; RUN: test -f %t/export/native/app/helper.c
+; RUN: test -f %t/export/data.txt
+; RUN: test -f %t/export/assets/asset.txt
+; RUN: make -C %t/export
+; RUN: %t/export/bin/app/app
+
+; [build].sources adds a local C input to the exported build, and [export]
+; copies runtime data without requiring a custom release script.

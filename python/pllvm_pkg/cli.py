@@ -1047,12 +1047,22 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
             raise SystemExit("pllvm: [build] must be a table")
         if "script" in build and not isinstance(build["script"], str):
             raise SystemExit("pllvm: [build].script must be a string")
-        for key in ("libs", "link-search", "link-args"):
+        for key in ("libs", "link-search", "link-args", "sources"):
             value = build.get(key, [])
             if isinstance(value, str):
                 continue
             if not isinstance(value, list):
                 raise SystemExit(f"pllvm: [build].{key} must be an array")
+    export = document.get("export", {})
+    if export is not None:
+        if not isinstance(export, dict):
+            raise SystemExit("pllvm: [export] must be a table")
+        for key in ("files", "directories"):
+            value = export.get(key, [])
+            if isinstance(value, str):
+                continue
+            if not isinstance(value, list):
+                raise SystemExit(f"pllvm: [export].{key} must be an array")
     profile = document.get("profile", {})
     if profile and not isinstance(profile, dict):
         raise SystemExit("pllvm: [profile] must be a table")
@@ -3372,6 +3382,8 @@ class ExportPackage:
         "bench_support",
         "benches",
         "bins",
+        "c_include_flags",
+        "c_sources",
         "dep_roots",
         "deps",
         "dirname",
@@ -3380,6 +3392,7 @@ class ExportPackage:
         "examples",
         "lib",
         "lib_module",
+        "link_args_output",
         "link_search_flags",
         "modules",
         "name",
@@ -3427,6 +3440,9 @@ class ExportPackage:
         self.dirname = name
         self.pgo_profile_rel: str | None = None
         self.link_search_flags: list[str] = []
+        self.link_args_output: list[str] = []
+        self.c_sources: list[str] = []
+        self.c_include_flags: list[str] = []
         self.api_dir: Path | None = None
 
 
@@ -3775,6 +3791,178 @@ def _export_copy_link_search(pkg: ExportPackage, output: Path) -> None:
     pkg.link_search_flags = flags
 
 
+C_SOURCE_SUFFIXES = {".c", ".C", ".cc", ".cpp", ".cxx", ".m", ".mm", ".s", ".S"}
+
+
+def _export_copy_local_path(
+    pkg: ExportPackage, output: Path, value: str
+) -> tuple[str | None, bool]:
+    """Copy a package-local path into the export tree.
+
+    Returns the rewritten path and whether the source names a C-family input.
+    Absolute paths outside the package and missing paths are left alone.
+    """
+    source = Path(value)
+    candidate = source if source.is_absolute() else pkg.root / source
+    try:
+        resolved = candidate.resolve()
+        package_root = pkg.root.resolve()
+    except OSError:
+        return None, False
+    if resolved == package_root or package_root not in resolved.parents:
+        return None, False
+    if not candidate.exists():
+        return None, False
+    relative = resolved.relative_to(package_root)
+    destination = output / "native" / pkg.dirname / relative
+    if candidate.is_dir():
+        destination.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(candidate, destination, dirs_exist_ok=True)
+    else:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(candidate, destination)
+    return (
+        destination.relative_to(output).as_posix(),
+        candidate.suffix in C_SOURCE_SUFFIXES,
+    )
+
+
+def _export_copy_build_inputs(pkg: ExportPackage, output: Path) -> None:
+    """Copy local C inputs and include directories referenced by the manifest."""
+    include_flags: list[str] = []
+    c_config = pkg.document.get("c", {})
+    if isinstance(c_config, dict):
+        for entry in c_config.get("include-dirs", []):
+            value = str(entry)
+            copied, _ = _export_copy_local_path(pkg, output, value)
+            include_flags.extend(["-I", copied or value])
+        for entry in c_config.get("system-include-dirs", []):
+            value = str(entry)
+            copied, _ = _export_copy_local_path(pkg, output, value)
+            include_flags.extend(["-isystem", copied or value])
+        for define in c_config.get("defines", []):
+            include_flags.append(f"-D{define}")
+        if c_config.get("standard"):
+            include_flags.append(f"-std={c_config['standard']}")
+    pkg.c_include_flags = include_flags
+
+    build = pkg.document.get("build", {})
+    if not isinstance(build, dict):
+        pkg.link_args_output = []
+        return
+    raw_args = build.get("link-args", [])
+    if isinstance(raw_args, str):
+        raw_args = [raw_args]
+    link_args: list[str] = []
+    index = 0
+    while index < len(raw_args):
+        argument = str(raw_args[index])
+        if argument in ("-I", "-isystem", "-iquote", "-include", "-L"):
+            if index + 1 >= len(raw_args):
+                link_args.append(argument)
+                index += 1
+                continue
+            value = str(raw_args[index + 1])
+            copied, _ = _export_copy_local_path(pkg, output, value)
+            if argument in ("-I", "-isystem", "-iquote"):
+                include_flags.extend([argument, copied or value])
+            else:
+                link_args.extend([argument, copied or value])
+            index += 2
+            continue
+        if argument.startswith("-I") and len(argument) > 2:
+            value = argument[2:]
+            copied, _ = _export_copy_local_path(pkg, output, value)
+            include_flags.extend(["-I", copied or value])
+            index += 1
+            continue
+        if argument.startswith("-isystem") and len(argument) > len("-isystem"):
+            value = argument[len("-isystem") :]
+            copied, _ = _export_copy_local_path(pkg, output, value)
+            include_flags.extend(["-isystem", copied or value])
+            index += 1
+            continue
+        if argument.startswith("-L") and len(argument) > 2:
+            value = argument[2:]
+            copied, _ = _export_copy_local_path(pkg, output, value)
+            link_args.append("-L" + (copied or value))
+            index += 1
+            continue
+        if argument.startswith("-"):
+            link_args.append(argument)
+            index += 1
+            continue
+        copied, is_c_source = _export_copy_local_path(pkg, output, argument)
+        if copied is None:
+            link_args.append(argument)
+        elif is_c_source:
+            pkg.c_sources.append(copied)
+        else:
+            link_args.append(copied)
+        index += 1
+    sources = build.get("sources", [])
+    if isinstance(sources, str):
+        sources = [sources]
+    for entry in sources:
+        value = str(entry)
+        copied, is_c_source = _export_copy_local_path(pkg, output, value)
+        if copied is None or not is_c_source:
+            raise SystemExit(
+                f"pllvm: [build].sources entry '{value}' is not a local C source"
+            )
+        if copied not in pkg.c_sources:
+            pkg.c_sources.append(copied)
+    pkg.c_include_flags = include_flags
+    pkg.link_args_output = link_args
+
+
+def _export_copy_data_files(pkg: ExportPackage, output: Path) -> None:
+    """Copy [export] data files and directories to the exported tree root."""
+    table = pkg.document.get("export", {})
+    if not isinstance(table, dict):
+        return
+    for key in ("files", "directories"):
+        entries = table.get(key, [])
+        if isinstance(entries, str):
+            entries = [entries]
+        for entry in entries:
+            value = str(entry)
+            source = Path(value)
+            candidate = source if source.is_absolute() else pkg.root / source
+            try:
+                resolved = candidate.resolve()
+                package_root = pkg.root.resolve()
+            except OSError:
+                raise SystemExit(
+                    f"pllvm: [export].{key} entry '{value}' does not exist"
+                ) from None
+            if (
+                resolved == package_root
+                or package_root not in resolved.parents
+                or not candidate.exists()
+            ):
+                raise SystemExit(
+                    f"pllvm: [export].{key} entry '{value}' is not a local path"
+                )
+            relative = resolved.relative_to(package_root)
+            destination = output / relative
+            if key == "files":
+                if not candidate.is_file():
+                    raise SystemExit(
+                        f"pllvm: [export].files entry '{value}' is not a file"
+                    )
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(candidate, destination)
+            else:
+                if not candidate.is_dir():
+                    raise SystemExit(
+                        f"pllvm: [export].directories entry '{value}' "
+                        "is not a directory"
+                    )
+                destination.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(candidate, destination, dirs_exist_ok=True)
+
+
 def _export_copy_pgo_profile(pkg: ExportPackage, output: Path) -> None:
     pgo_mode = pkg.profile_config.get("pgo")
     pgo_kind = str(pkg.profile_config.get("pgo-kind", "ir"))
@@ -3796,7 +3984,7 @@ def _export_copy_pgo_profile(pkg: ExportPackage, output: Path) -> None:
 
 def _export_make_flags(
     pkg: ExportPackage, closure: list[ExportPackage], target: str | None = None
-) -> tuple[list[str], list[str], list[str]]:
+) -> tuple[list[str], list[str], list[str], list[str]]:
     cflags: list[str] = []
     ldflags: list[str] = []
     ldlibs: list[str] = []
@@ -3860,14 +4048,11 @@ def _export_make_flags(
             flag = f"-l{library}"
             if flag not in library_flags:
                 library_flags.append(flag)
-        args = build.get("link-args", [])
-        if isinstance(args, str):
-            args = [args]
-        link_args.extend(str(argument) for argument in args)
+        link_args.extend(current.link_args_output)
     ldlibs.extend(search_flags)
     ldlibs.extend(library_flags)
     ldlibs.extend(link_args)
-    return cflags, ldflags, ldlibs
+    return cflags, list(pkg.c_include_flags), ldflags, ldlibs
 
 
 def _export_prepare_dir(path: Path, force: bool) -> None:
@@ -3902,6 +4087,10 @@ def _export_module_object(module: str) -> str:
     return f"build/{module}.o"
 
 
+def _export_c_object(source: str) -> str:
+    return f"build/{Path(source).with_suffix('.o').as_posix()}"
+
+
 def _export_module_ir(module: str) -> str:
     return f"ir/{module}.ll"
 
@@ -3926,11 +4115,14 @@ def _export_write_makefile(
         "",
     ]
     for pkg in packages:
-        cflags, ldflags, ldlibs = _export_make_flags(
+        cflags, cincludes, ldflags, ldlibs = _export_make_flags(
             pkg, _export_dep_closure(pkg, by_name), target
         )
         lines.append(f"# {pkg.name}")
         lines.append(f"CFLAGS_{pkg.var} := {' '.join(shlex.quote(f) for f in cflags)}")
+        lines.append(
+            f"CINCLUDES_{pkg.var} := {' '.join(shlex.quote(f) for f in cincludes)}"
+        )
         lines.append(
             f"LDFLAGS_{pkg.var} := {' '.join(shlex.quote(f) for f in ldflags)}"
         )
@@ -3951,6 +4143,16 @@ def _export_write_makefile(
         lines.append("\t@mkdir -p $(dir $@)")
         lines.append(f"\t$(CLANG) $(CFLAGS_{owner.var}) -c $< -o $@")
         lines.append("")
+
+    for pkg in packages:
+        for source in pkg.c_sources:
+            obj = _export_c_object(source)
+            lines.append(f"{obj}: {source}")
+            lines.append("\t@mkdir -p $(dir $@)")
+            lines.append(
+                f"\t$(CLANG) $(CFLAGS_{pkg.var}) $(CINCLUDES_{pkg.var}) -c $< -o $@"
+            )
+            lines.append("")
 
     def objects_for(pkg: ExportPackage, target: Target) -> list[str]:
         objects: list[str] = []
@@ -3975,6 +4177,9 @@ def _export_write_makefile(
                 objects.append(_export_module_object(dependency.lib_module))
             for support in dependency.src_support:
                 objects.append(_export_module_object(support))
+        for current in _export_dep_closure(pkg, by_name):
+            for source in current.c_sources:
+                objects.append(_export_c_object(source))
         unique: list[str] = []
         for obj in objects:
             if obj not in unique:
@@ -4228,6 +4433,8 @@ def command_export(args: argparse.Namespace) -> int:
         used_dirs.add(candidate)
         pkg.dirname = candidate
     for pkg in packages:
+        _export_copy_build_inputs(pkg, output)
+        _export_copy_data_files(pkg, output)
         _export_copy_pgo_profile(pkg, output)
         _export_copy_link_search(pkg, output)
 

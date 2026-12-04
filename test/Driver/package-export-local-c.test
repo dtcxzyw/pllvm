@@ -1,0 +1,16 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: printf '%%s\n' 'int helper(void) { return 0; }' > %t/app/helper.c
+; RUN: printf '%%s\n' 'declare i32 @helper()' '' 'define i32 @main() {' 'entry:' '  %%r = call i32 @helper()' '  ret i32 %%r' '}' > %t/app/src/main.pll
+; RUN: printf '\n[build]\nlink-args = ["helper.c"]\n' >> %t/app/pllvm.toml
+; RUN: cd %t/app && %pllvm export --release -o %t/export
+; RUN: test -f %t/export/native/app/helper.c
+; RUN: %FileCheck %s --input-file=%t/export/Makefile
+; RUN: make -C %t/export
+; RUN: %t/export/bin/app/app
+
+; Local C inputs named by [build] link-args are copied into the export tree and
+; compiled with the profile's C flags instead of a bare clang link command.
+
+; CHECK: CFLAGS_pkg0 := -O2
+; CHECK: build/native/app/helper.o: native/app/helper.c
+; CHECK: $(CLANG) $(CFLAGS_pkg0) $(CINCLUDES_pkg0) -c $< -o $@
