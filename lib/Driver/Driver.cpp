@@ -365,6 +365,8 @@ struct ModuleUnit {
   uint64_t CacheHash = 0;
   std::unique_ptr<ParsedFile> Parsed;
   llvm::SmallVector<std::unique_ptr<TokenizedBuffer>, 0> MetaBuffers;
+  /// The unit was loaded from a prebuilt interface rather than source.
+  bool FromInterface = false;
 };
 
 /// The interface and canonical spelling of a source path, resolved once per
@@ -1319,6 +1321,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     Unit.ModulePath = ModulePath.str();
     Unit.Interface = std::move(*InterfaceOrErr);
     Unit.Interface->ModulePath = Unit.ModulePath;
+    Unit.FromInterface = true;
     Unit.CacheHash = Unit.Interface->CacheHash;
     Unit.CompileTimeExports = buildCachedMetaExports(
         Unit, *Unit.Interface, SourceManagerRef, Diagnostics);
@@ -1608,6 +1611,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
       Imported.SelectedRanges.append(Spec.SelectedRanges.begin(),
                                      Spec.SelectedRanges.end());
       Imported.Glob = Spec.Glob;
+      Imported.FromInterface = Dependency->FromInterface;
       Interfaces.push_back(std::move(Imported));
       continue;
     }
@@ -1661,6 +1665,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     Imported.SelectedRanges.append(Spec.SelectedRanges.begin(),
                                    Spec.SelectedRanges.end());
     Imported.Glob = Spec.Glob;
+    Imported.FromInterface = Dependency->FromInterface;
     Interfaces.push_back(std::move(Imported));
   }
 
@@ -1684,6 +1689,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
           auto InterfaceOrErr = semir::readInterface(Text);
           if (InterfaceOrErr) {
             Unit.Interface = std::move(*InterfaceOrErr);
+            Unit.FromInterface = true;
             Unit.CacheHash = Unit.Interface->CacheHash;
             Unit.CompileTimeExports = buildCachedMetaExports(
                 Unit, *Unit.Interface, SourceManagerRef, Diagnostics);

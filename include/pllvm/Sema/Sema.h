@@ -27,6 +27,9 @@ struct ImportedModule {
   llvm::SmallVector<SourceRange, 0> SelectedRanges;
   llvm::SmallVector<std::string, 0> ExposedNames;
   bool Glob = false;
+  /// The module came from a prebuilt interface, whose declarations are
+  /// already filtered to the exported set.
+  bool FromInterface = false;
 };
 
 struct SemaOptions {

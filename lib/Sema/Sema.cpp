@@ -5156,6 +5156,8 @@ void Sema::Impl::importDeclarations() {
   for (ImportedModule &Import : Options.ImportedModules) {
     if (!Import.Module)
       continue;
+    bool IsLibcPackage =
+        llvm::StringRef(Import.Path).starts_with("pllvm.libc.");
     llvm::DenseMap<uint32_t, semir::TypeId> TypeCache;
     llvm::DenseMap<uint32_t, semir::ConstantId> ConstantCache;
     const semir::Module &Source = *Import.Module;
@@ -5286,6 +5288,9 @@ void Sema::Impl::importDeclarations() {
       if (Function.IsImported || Function.Link == semir::Linkage::Internal ||
           Function.Link == semir::Linkage::Private)
         continue;
+      if (Function.IsDeclaration && !Function.IsExported &&
+          !Import.FromInterface && !IsLibcPackage)
+        continue;
       llvm::StringRef Name = Source.Names.get(Function.Name);
       if (Name.empty())
         continue;
@@ -5381,6 +5386,9 @@ void Sema::Impl::importDeclarations() {
     for (const semir::Global &Global : Source.Globals) {
       if (Global.IsImported || Global.Link == semir::Linkage::Internal ||
           Global.Link == semir::Linkage::Private)
+        continue;
+      if (Global.IsDeclaration && !Global.IsExported && !Import.FromInterface &&
+          !IsLibcPackage)
         continue;
       llvm::StringRef Name = Source.Names.get(Global.Name);
       if (Name.empty())
