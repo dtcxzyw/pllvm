@@ -20,6 +20,7 @@ This manual has three parts:
 | Build and run a first program | [Getting started](guide/getting-started.md) |
 | Look up pllvm syntax or behavior | [Language reference](language/index.md) |
 | Call C libraries or export a C API | [C interoperability](language/ffi.md) |
+| Port an existing C build to pllvm | [Porting C with portc](guide/portc.md) |
 | Write IR that optimizes well | [Writing fast IR](guide/performance.md) |
 | Work on the compiler | [Contributor guide](contributing/index.md) |
 
