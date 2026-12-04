@@ -37,7 +37,8 @@ pllvm build --profile pgo-use
 `pllvm pgo merge` wraps `llvm-profdata merge`, and `pllvm pgo show` wraps
 `llvm-profdata show`. Calling `llvm-profdata` directly also works.
 
-A profile is configured in the manifest:
+PGO settings are fields of a profile you define; there is no built-in PGO
+profile. A typical configuration looks like this:
 
 ```toml
 [profile.pgo-generate]

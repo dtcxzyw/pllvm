@@ -204,7 +204,8 @@ Profile fields are `opt-level`, `debug`, `lto`, `strip`, `codegen-units`, and
 always passes `--cfg profile=<name>` and adds `--cfg debug_assertions` when
 assertions are enabled. Debug information and assertions are independent.
 
-PGO profiles use four additional fields:
+PGO is not a built-in profile. It is configured with four fields inside a
+profile that you define:
 
 | Field | Meaning |
 |---|---|
