@@ -1,14 +1,21 @@
 # Source Syntax
 
-pllvm source files use the `.pll` extension. A file is one compilation unit and
-one LLVM module. It contains ordinary LLVM IR items plus the meta notation
-described here. The [LLVM Language
-Reference](https://llvm.org/docs/LangRef.html) defines the IR syntax; this page
-covers the additions and the placement rules.
+A `.pll` file is one compilation unit and one LLVM module. It contains ordinary
+LLVM IR items plus the notation described here. The
+[LLVM Language Reference](https://llvm.org/docs/LangRef.html) defines the IR
+syntax; this page covers pllvm's additions and the rules for placing them.
 
-## Surface notation
+## What a module may contain
 
-| Construct | Notation |
+The compiler sets the target triple, data layout, module identifier, and source
+filename from the build target and module path. Source files must not contain
+`target triple`, `target datalayout`, or `source_filename`, and they cannot
+override the triple from the command line. `uselistorder` directives are not
+accepted.
+
+## Notation at a glance
+
+| Construct | Syntax |
 |---|---|
 | Meta value | `$x` |
 | Template definition | `template define ...` |
@@ -17,33 +24,38 @@ covers the additions and the placement rules.
 | Macro or procedural macro invocation | `@name!(...)` |
 | Procedural macro definition | `proc_macro define ...` |
 | Quoted code | `quote { ... }` |
-| Splice inside a quote | `$x` |
 | Struct field name | `i32 fd` inside `%T = type { ... }` |
-| Field designator | `i32 .fd` in an aggregate index position |
+| Field designator | `i32 .fd` in an aggregate index |
 | Named aggregate element | `.fd = i32 0` |
 | Layout operator | `sizeof(%T)`, `alignof(%T)`, `offsetof(%T, .fd)` |
 | Module import | `import foo.util` |
 | C header import | `importC "header.h" as name` |
 | Re-exported declaration | `pub declare i32 @puts(ptr)` |
-| Re-exported external global | `pub @errno = external global i32` |
-| Re-exported C header import | `pub importC "header.h" as name` |
 | Conditional item or instruction | `#[cfg(...)]` |
-| Function target override | `#[target(cpu = "...", features = [...], tune = "...")]` |
+| Function target override | `#[target(cpu = "...", features = [...])]` |
 
-Ordinary IR syntax is unchanged. This page covers the meta notation and the
-placement rules.
+Ordinary IR syntax is unchanged.
 
-## External module facts
+## Meta values
 
-The compiler sets the module target triple, data layout, module identifier, and
-source filename from the build target and module path. Source files must not
-contain `target triple`, `target datalayout`, or `source_filename`; the parser
-diagnoses them. `uselistorder` and `uselistorder_bb` directives are not
-accepted.
+`%name` is an ordinary SSA value in the function currently being defined or
+executed. That function may be a runtime function, a JIT-compiled `meta`
+function, or a `proc_macro` function. Inside `quote`, `%name` is an SSA value in
+the generated fragment.
 
-## Meta declarations
+`$name` is a meta value: a compiler handle, a compile-time constant, a template
+value parameter, a macro parameter, or a quote splice. Meta values never appear
+in generated IR.
 
-Templates define typed, parameterized IR definitions:
+The handle types are `type`, `symbol`, `code`, `module`, `function`, `global`,
+`block`, `value`, `attribute`, and `metadata`. They are opaque. Compile-time
+scalars use LLVM integer and floating-point types; `str` and `list<T>` are
+compile-time-only conveniences. Runtime string constants keep LLVM's `c"..."`
+spelling.
+
+## Compile-time declarations
+
+A template defines a typed, parameterized IR definition:
 
 ```llvm
 template define T @add<T: integer>(T %a, T %b) {
@@ -53,7 +65,7 @@ entry:
 }
 ```
 
-Hygienic macros are compile-time functions that return code:
+A hygienic macro is a compile-time function over syntax that returns code:
 
 ```llvm
 macro @twice($body: code) -> code {
@@ -64,7 +76,7 @@ macro @twice($body: code) -> code {
 }
 ```
 
-Procedural macros call builder intrinsics and construct IR objects directly:
+A procedural macro builds IR objects through the builder:
 
 ```llvm
 proc_macro define void @gen_add(type $ty, symbol $name) {
@@ -82,34 +94,29 @@ entry:
 }
 ```
 
-`meta define` declares a compile-time function used by constants, assertions,
-configuration, and other meta code.
+`meta define` declares a compile-time function for constants, assertions,
+configuration, and other meta code. See [Templates](templates.md),
+[Hygienic macros](macros.md), [Procedural macros](proc-macros.md), and
+[Types and constants](types.md).
 
-## Meta values and SSA
+## Fields and layout
 
-`%name` is an ordinary SSA value in the function currently being defined or
-executed. The function may be a runtime function, a JIT-compiled `meta`
-function, or a `proc_macro` function. Inside `quote`, `%name` is an SSA value
-in the generated fragment.
+A named struct may give its fields names. A field designator is written where
+an aggregate index is expected:
 
-`$name` is a meta value: an opaque compiler handle, a compile-time constant, a
-template value parameter, a macro or proc-macro parameter, or a quote splice. A
-meta-typed parameter is declared with `$`; an ordinary parameter uses `%`.
-`$name` never appears in generated IR.
+```llvm
+%Conn = type {
+  i32 fd,
+  ptr addr,
+  i64 bytes_read
+}
 
-A procedural macro body therefore uses `%` for its own scalar and control-flow
-SSA, and `$` for handles to the IR it builds. `$sum` is a `value` handle to a
-generated instruction; it is not that instruction's runtime SSA name. If the
-macro needs a loop counter, that counter is `%i`, not `$i`.
+%p = getelementptr %Conn, ptr %c, i32 0, i32 .bytes_read
+```
 
-Compile-time scalars that enter the meta layer use LLVM integer and
-floating-point types. `str` and `list<T>` are compile-time-only convenience
-types; `"..."` and `[...]` are their literals. Runtime string constants keep
-LLVM's `c"..."` spelling.
-
-Compile-time handles name compiler objects: `type`, `symbol`, `code`, `module`,
-`function`, `global`, `block`, `value`, `attribute`, and `metadata`. They are
-opaque and have no runtime representation.
+Field names are compile-time metadata. They do not change the LLVM type, ABI,
+mangling, or link name. `sizeof`, `alignof`, and `offsetof` are available in
+constant expressions. [Types and constants](types.md) covers the details.
 
 ## Imports
 
@@ -117,7 +124,6 @@ Imports appear before other items:
 
 ```llvm
 import util
-import foo
 import foo.util
 import foo.util::{Pair, add as plus}
 import foo.util as u
@@ -125,12 +131,12 @@ import foo.util::*
 importC "stdio.h" as stdio
 ```
 
-There are no re-exports. See [Modules](modules.md) for resolution, visibility,
-and link names.
+Module imports are described in [Modules and imports](modules.md); `importC` is
+covered in [C interoperability](ffi.md).
 
 ## Conditional compilation
 
-`#[cfg(...)]` selects the next item, instruction, or braced block:
+`#[cfg(...)]` selects the next item, instruction, or braced group:
 
 ```llvm
 #[cfg(fast_path)]
@@ -150,15 +156,12 @@ entry:
 }
 ```
 
-`#[cfg]` accepts predicates for `--cfg` flags, LLVM version comparisons,
-target properties, target features, and package features. Conditions support
-`!`, `&&`, `||`, and parentheses; `&&` binds more tightly than `||`. Multiple
-attributes on one unit are combined with AND. For alternatives, use
-`meta if` / `else`, or call a pure config function.
+Conditions can test configuration flags, LLVM versions, target properties and
+features, and package features. They support `!`, `&&`, `||`, and parentheses;
+`&&` binds more tightly than `||`. Several attributes on one item are combined
+with AND.
 
-Package features are set by the package tool from `[features]` and tested with
-`#[cfg(feature = "name")]` (or `#[cfg(!feature = "name")]`). The same test is
-available to config functions as `@pllvm.feature("name")`.
+For a choice between definitions, use `meta if`:
 
 ```llvm
 meta if @use_fast_path() {
@@ -176,27 +179,25 @@ contents.
 ## Placement rules
 
 - `template`, `macro`, `proc_macro`, and `meta` definitions are module-level.
-- Macro and procedural macro invocations are allowed at module level and where
-  a function body or instruction sequence is expected.
+- Macro and procedural macro invocations may appear at module level, in a
+  function body, or where an instruction sequence is expected.
 - `quote` is allowed only inside a `meta`, `macro`, or `proc_macro` body.
-- Quotes do not nest; call another meta function to build multi-stage code.
+- Quotes do not nest. Call another meta function to build multiple stages.
 - Template instantiations are allowed wherever a symbol reference is allowed.
-- `#[cfg]` applies to the next item, instruction, or `{ ... }` group. The
-  braces group items; they do not create a lexical scope.
+- `#[cfg]` applies to the next item, instruction, or `{ ... }` group. The braces
+  group items; they do not introduce a lexical scope.
 - `pub` is accepted only before `declare`, an external global item, and
-  `importC`. It re-exports that declaration or C import; runtime definitions
-  are already visible through external linkage.
+  `importC`. It re-exports that declaration or C import.
 
-## Disambiguation
+## Parsing details
 
 - After a global symbol in callee or reference position, `<` starts a template
   argument list. In type position, `<N x T>` is a vector type. A vector template
-  argument needs spaces on both sides so the delimiters are not lexed as shift
-  operators: `@f< <4 x i32> >`.
+  argument needs spaces on both sides: `@f< <4 x i32> >`.
 - `!` after a global symbol marks a macro or procedural macro invocation.
 - `[` in meta expression context starts a list literal; `[N x T]` in type
   context is an array type.
 - `quote` is a keyword only in meta expression contexts.
-- `$` always introduces a meta value and never appears in generated IR.
-- A `.name` after an aggregate index is a field designator, not a floating-point
-  literal or a label.
+- `$` always introduces a meta value.
+- A `.name` after an aggregate index is a field designator, not a
+  floating-point literal or a label.

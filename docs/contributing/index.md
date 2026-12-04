@@ -1,20 +1,19 @@
 # Contributor Guide
 
-The pllvm compiler is C++ and links LLVM and clang in-process. MLIR is a
-transitive toolchain dependency required by ClangIR in the pinned clang build;
-pllvm does not use MLIR APIs directly. It builds with CMake and Ninja, uses lit
-and GoogleTest, and follows LLVM's coding standards.
+The pllvm compiler is a C++ program that links LLVM and clang in-process. It
+parses an IR-like source language into a compact syntax tree, checks it into a
+semantic IR, builds an LLVM module, verifies it, and hands it to clang for code
+generation and linking. MLIR is present only because the pinned clang build
+enables ClangIR; pllvm does not use MLIR APIs.
 
-This guide covers the parts a compiler contributor needs:
+| Topic | Page |
+|---|---|
+| How the compiler is put together | [Architecture](architecture.md) |
+| Where a language feature is implemented | [Source map](source-map.md) |
+| Set up, configure, and build | [Building](building.md) |
+| Run the test suites | [Testing](testing.md) |
+| Add a command-line option | [Command-line options](options.md) |
+| Commit and release conventions | [Workflow](workflow.md) |
 
-1. [Architecture](architecture.md): the compilation pipeline, components, and
-   dependency graph.
-2. [Building](building.md): toolchain setup, CMake presets, and sanitizer
-   builds.
-3. [Testing](testing.md): lit, unit tests, execution tests, and cross-target
-   checks.
-4. [Options](options.md): the TableGen command-line option workflow.
-5. [Workflow](workflow.md): commits, style, pre-commit, and releases.
-
-The full repository conventions are in `AGENTS.md`; the pages here explain the
+Repository-wide conventions live in `AGENTS.md`. The pages here explain the
 reasoning and the tasks a human contributor performs.

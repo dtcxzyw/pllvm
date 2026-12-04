@@ -1,38 +1,35 @@
-# Modules, Imports, and Link Names
+# Modules and Imports
 
 ## One file, one module
 
-Every `.pll` file is one compilation unit and one LLVM module. Within a package,
+Every `.pll` file is one compilation unit and one LLVM module. Inside a package,
 the module path comes from the source path below the package source root:
-`src/util.pll` is module `util`, `src/kernel/store.pll` is
-`kernel.store`, and `src/lib.pll` is the package root. Across packages, the
-module path is `<package>.<module>`; a package's library root uses the package
-name alone.
 
-An import may use the full module path (`import kernel.store`) or, when the
-final stem is unique in the package, just the stem (`import store`). A bare
-stem that names two modules in different directories is an ambiguity error;
-rename one file or use the hierarchical import.
+```text
+src/util.pll          util
+src/kernel/store.pll  kernel.store
+src/lib.pll           <package>
+```
 
-The compiler receives `--module-path foo.util` for the module it compiles.
-Interfaces record the full module path. The compiler also sets the module
-identifier and source filename from the module path and source file. Module
-path segments contain letters, digits, `_`, and `-`; empty segments are
-rejected. The final segment is the source file stem, and intermediate segments
-are the source directories below the package source root. The package-root
-files `lib.pll` and `root.pll` use the package name alone. One source file maps
-to one module path: two sources resolving to the same module path, or one
-source resolving to two module paths, are errors. Two files may share a stem
-in different directories because their module paths differ.
+Across packages, the path is `<package>.<module>`. A package's library root uses
+the package name alone. Module path segments contain letters, digits, `_`, and
+`-`; empty segments are rejected.
+
+An import may use the full path (`import kernel.store`) or, when the final stem
+is unique, just the stem (`import store`). A bare stem that names two modules is
+an ambiguity error; use the full path. One source file maps to exactly one module
+path, and two sources may share a stem in different directories.
+
+The compiler also sets the module identifier and source filename from the module
+path. A package may use `lib.pll` or `root.pll` for its root module.
 
 ## Imports
 
-An import loads a module interface, not runtime bodies or object code. It brings
-in top-level meta items and external runtime signatures; the compiler emits
-declarations for imported symbols, and clang links the defining objects. In a
-linking build, the driver compiles each resolved dependency into its own object
-and links those objects; dependency bodies are never merged into the importing
-module.
+An import loads a module interface, not runtime bodies. It brings top-level meta
+items and external runtime signatures into scope; the compiler emits
+declarations for imported symbols and clang links the defining objects. A
+linking build compiles each dependency into its own object; bodies are never
+merged into the importer.
 
 ```llvm
 import util
@@ -44,46 +41,40 @@ import foo.util::*
 ```
 
 - `import util` resolves a module in the current package.
-- `import foo` loads the dependency package's root module.
-- `import foo.util` loads a specific module and makes its visible names
-  available qualified or unqualified.
+- `import foo` loads the root module of dependency package `foo`.
+- `import foo.util` loads a specific module.
 - `::{...}` imports selected names unqualified; `as` aliases a module or name.
-- `::*` is the explicit glob spelling for all visible names; collisions are
-  errors.
-- Runtime definitions are not re-exported. A module that imports a function
-  cannot pass that imported name on to a third module. Explicit declarations
-  can be re-exported with `pub declare`; see
-  [Re-exported declarations](#re-exported-declarations).
+- `::*` is the explicit glob form. Name collisions are errors.
 - Import cycles are rejected.
 
-`importC` is separate from the module graph and imports C headers. See
-[C interoperability](ffi.md).
+Runtime definitions are not re-exported transitively. If a module imports a
+function, a third module cannot use that name through the importer unless the
+first module re-exports an explicit declaration. `importC` is separate from the
+module graph; see [C interoperability](ffi.md).
 
 ## Visibility and linkage
 
 There is no `export` keyword. Visibility follows LLVM linkage:
 
-- A runtime definition with external linkage is visible to importers.
+- A definition with external linkage is visible to importers.
 - `internal` and `private` definitions are module-local and absent from the
   interface.
-- `declare` statements are local references unless marked `pub declare`.
+- A `declare` is a local reference unless it is marked `pub declare`.
 - `pub importC` re-exports the declarations it imports; a plain `importC` does
   not.
-- A `linkonce_odr` definition marked `alwaysinline` is carried in the module
-  interface. Importers emit a local copy and inline its calls, so the defining
-  module's object is not needed at link time. The body may reference external
-  declarations, but it cannot reference an `internal` or `private` function,
-  global, or alias: those symbols are not carried in the interface. The
-  compiler rejects such a definition at the reference instead of leaving every
-  importer with an undeclared symbol.
-- Imported names are not re-exported.
 - All top-level meta items are visible to importers. There is no separate
   visibility keyword for meta items.
 
+A `linkonce_odr` definition marked `alwaysinline` is carried in the interface.
+Importers emit a local copy and inline its calls, so the defining object is not
+needed at link time. The body may reference external declarations but cannot
+reference an `internal` or `private` function, global, or alias. The compiler
+rejects such a definition instead of leaving importers with an undeclared
+symbol.
+
 ## Re-exported declarations
 
-A `declare` is local to its module by default. Prefix it with `pub` to include
-it in the module interface so importers can call the same external symbol:
+A `declare` is local by default. Prefix it with `pub` to put it in the interface:
 
 ```llvm
 ; ffi.pll
@@ -98,19 +89,16 @@ import ffi::{puts}
 An external global uses the same prefix: `pub @errno = external global i32`.
 
 `pub importC "header.h" as c` re-exports the functions, globals, and types that
-the C import created, including aggregate ABI wrappers. Plain `importC` keeps
-the C names local. Re-exported C names stay qualified: after `import ffi`,
-call `@ffi.puts` and use `%ffi.Point`.
+the C import created, including aggregate ABI wrappers. Re-exported C names stay
+qualified: after `import ffi`, call `@ffi.puts` and use `%ffi.Point`.
 
-The compiler also exports a declaration referenced by a `linkonce_odr`
-`alwaysinline` body, because that body is copied into importers. Declarations
-imported from another module are not re-exported; only declarations written in
-the module and marked `pub`, or generated by its `pub importC`, are part of its
-interface.
+A declaration referenced by a `linkonce_odr` `alwaysinline` body is also
+exported, because that body is copied into importers. Declarations imported from
+another module are never re-exported by the importer.
 
 ## Qualified names and link names
 
-Imported modules qualify items in source:
+Imported items are qualified in source:
 
 | Item | Qualified form |
 |---|---|
@@ -123,87 +111,48 @@ Imported modules qualify items in source:
 | Meta function | `@foo.util.meta_fn` |
 
 The qualifier is a compile-time namespace. User-written runtime symbols keep
-their exact link names: `@foo.util.add` resolves to the symbol `add`, not to a
-mangled name. Two imported modules that define `@add` therefore conflict at
-compile time or link time, as in C.
+their exact link names: `@foo.util.add` resolves to the symbol `add`. Two
+imported modules that define `@add` therefore conflict at compile or link time,
+as in C.
 
-The one automatic mangling is template instantiation. A template defined in
-module `foo.util` produces `linkonce_odr` symbols built from its defining module
-path, name, and canonical arguments:
+Template instantiations are the exception. A template from module `foo.util`
+produces `linkonce_odr` symbols built from the defining module path, name, and
+canonical arguments:
 
-```
+```text
 _pllvm_v3_8foo.util_2id_T_i32_
 ```
 
 The `_pllvm_` prefix is reserved for compiler-generated symbols. Mangled names
-are part of the ABI; interfaces record the mangling version.
-
-The encoding is:
-
-```
-_pllvm_v3_ <module-len> <module> _ <name-len> <name> _ <argument>*
-```
-
-Type arguments use `T_` followed by a self-delimiting type encoding and `_`:
-`v` void, `iN` integer, `yN` byte, `z` x86_amx,
-`h`/`b`/`f`/`d`/`x`/`q`/`r` floating-point kinds,
-`p<as>` opaque pointers (address space only), `aN_T` arrays,
-`wN_T`/`WN_T` fixed/scalable vectors,
-`s<len(module)>_<module>_<len(Name)>_Name` opaque named structs,
-appending `_S<count>_<field>...` for sized named structs (use `P` for packed),
-`tS<count>_...`/`tP<count>_...` unpacked/packed anonymous structs,
-`F<result>_<count>_<parameter>..._<vararg>` function types, `l` label,
-`k` token, `m` metadata, and
-`e<len(name)>_name_<count>_<parameter>..._<ints>` target extension types. Value
-arguments use `C<bits>_<n?>decimal_` for integers (`n` marks a negative
-magnitude), `F<bits>_<padded-lowercase-hex-bits>_` for floating-point values,
-and `S<byte-length>_<lowercase-hex-bytes>_` for strings. Length prefixes delimit
-identifiers and string values, except that the module path and template name
-fields have no separator between the length and the name; a name that begins
-with a digit therefore makes those two fields ambiguous to read back. Free
-functions in a module keep their exact names; only template instantiations
-are mangled.
+are part of the ABI, and interfaces record the mangling version. Use
+`pllvm demangle <symbol>` to read a mangled name.
 
 ## Interfaces
 
 A module interface records the format and version, module path, target triple,
-data layout, configuration flags, and mangling version. It contains named type
-definitions, meta items (including template, meta-function, hygienic-macro, and
-procedural-macro source text), evaluated constants, visible and declared functions and globals,
-and attribute records. Attribute records cover function, return,
-parameter, and global attributes, including target and extension attributes.
-Declarations remain available for type information but are not re-exported by
-importers.
+data layout, configuration flags, and mangling version. It carries named types,
+meta items (templates, meta functions, macros), evaluated constants, visible
+functions and globals, and attribute records. With a linking build, the driver
+also compiles each dependency into its own object.
 
-The baseline implementation parses the imported source's top level and extracts
-the interface; in a linking build, the driver also compiles each dependency into
-its own object and links it. Every `.pll` file remains a separate compilation
-unit. A `.plli` cache may be written to avoid reparsing. A cache entry is
-target- and configuration-specific and records a cache hash that includes the
-source hash and every imported interface hash; it is reused only for an exact
-match, and an automatically discovered cache with a mismatch falls back to
-source. An explicitly supplied prebuilt interface is compatible when the
-interface format version, LLVM major version, module path, mangling version,
-target triple, and data layout match; per-package `#[cfg]` flags, `[codegen]`
-CPU, feature, and tune settings, optimization level, and debug settings are
-already reflected in the interface contents and need not match. That lets a
-package import dependencies built with their own features and profile, while an
-incompatible explicitly selected `.plli` is an error. `pllvm iface dump
-<module>` prints an interface for debugging.
+The compiler parses an imported source's top level to extract its interface.
+A `.plli` cache may be written to avoid reparsing. Cache entries are
+target-and-configuration specific and record the source hash plus every imported
+interface hash; a stale entry falls back to source. An explicitly supplied
+interface must match the format version, LLVM major version, module path,
+mangling version, target triple, and data layout. `pllvm iface dump <module>`
+prints an interface for debugging.
 
 ## Search paths
 
 The compiler accepts `-I <dir>` for module search and
 `--package <name>=<dir>` to map a dependency package to its interface or source
-root. A build tool supplies these mappings; the compiler itself requires no
-manifest and downloads nothing.
+root. The package tool supplies these mappings; the compiler itself needs no
+manifest.
 
-The package tool gives the compiler a module root for each package source
-directory. The compiler derives the module path from a resolved file's path
-below that root, so `src/kernel/store.pll` can `import hash` when the package
-contains exactly one `hash` module. If `src/kernel/hash.pll` and
-`src/runtime/hash.pll` both exist, `import hash` reports an ambiguity and
-`import kernel.hash` or `import runtime.hash` selects one.
+If `src/kernel/hash.pll` and `src/runtime/hash.pll` both exist, `import hash`
+reports an ambiguity and `import kernel.hash` or `import runtime.hash` selects
+one.
 
 ## Example
 
@@ -239,15 +188,14 @@ entry:
 }
 ```
 
-`add` and `main` keep their exact link names. The instantiation of `id<i32>` is
+`add` and `main` keep their link names. The instantiation of `id<i32>` is
 emitted as `_pllvm_v3_3foo_2id_T_i32_` with `linkonce_odr`.
 
 ## Built-in module globals
 
-A module that references `@__FILE__` gets a private constant global of that
-name whose value is the module's source file path. It is the IR equivalent of
-C's `__FILE__` and can be passed wherever a `ptr` to a NUL-terminated string is
-expected:
+A module that references `@__FILE__` gets a private constant global with the
+module's source path. It is the IR equivalent of C's `__FILE__` and can be passed
+where a NUL-terminated `ptr` is expected:
 
 ```llvm
 declare i32 @puts(ptr)
@@ -259,7 +207,5 @@ entry:
 }
 ```
 
-If the module defines `@__FILE__` itself, that definition is used instead. The
-global is emitted only when the module mentions `@__FILE__`; it is intended for
-generated ports and diagnostics, not a general preprocessor macro layer.
-`__LINE__` and `__func__` remain frontend concerns.
+If the module defines `@__FILE__` itself, that definition wins. The global is
+emitted only when mentioned. `__LINE__` and `__func__` are frontend concerns.

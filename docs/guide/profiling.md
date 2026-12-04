@@ -1,29 +1,27 @@
 # Profile-Guided Optimization
 
-pllvm uses LLVM's profile formats, runtime, instrumentation, and profile-use
-passes. The frontend preserves profile metadata, keeps symbols stable, emits
-line tables for sample profiles, and passes flags to the clang driver. Coverage
-is out of scope.
+pllvm uses LLVM's profile formats, instrumentation, and profile-use passes. The
+frontend preserves profile metadata and debug locations, keeps symbols stable,
+and forwards the relevant flags to clang. Coverage is not supported.
 
 ## Modes
 
-**IR instrumentation PGO** is the recommended mode. Instrument the module with
-`--pgo-generate`, run the workload, merge `.profraw` files with
-`llvm-profdata`, and rebuild with `--pgo-use=...`. LLVM's instrumentation and
-profile-use passes insert and consume the counters; pllvm does not insert its
-own. For object, assembly, and executable output the compiler forwards clang's
-`-fprofile-generate` and `-fprofile-use=...` flags to the driver; those clang
-flags are not accepted by `pllvm compile` itself.
+**IR instrumentation PGO** is the recommended mode. Build with
+`--pgo-generate`, run the workload, merge `.profraw` files with `llvm-profdata`,
+and rebuild with `--pgo-use`. LLVM inserts and consumes the counters; pllvm does
+not add its own instrumentation.
 
-**Sample PGO** uses `--pgo-sample=...` (or `--pgo-sample-use=...`) with a
-profile produced by `llvm-profgen`. It requires at least line-table debug info.
+For object, assembly, and executable output, pllvm forwards clang's
+`-fprofile-generate` and `-fprofile-use` flags to the driver. Those clang flags
+are not accepted by `pllvm compile` directly.
 
-**Context-sensitive IRPGO** uses `--pgo-context-sensitive` (aliases `--pgo-cs`
-and `--pgo-kind=cs`) and the corresponding use pass. The compiler forwards
-clang's `-fcs-profile-generate` and the LLVM passes for object, assembly, and
-executable output.
+**Sample PGO** uses `--pgo-sample` or `--pgo-sample-use` with a profile from
+`llvm-profgen`. It needs at least line-table debug info.
 
-## Workflow
+**Context-sensitive IR PGO** uses `--pgo-context-sensitive` (also
+`--pgo-cs`/`--pgo-kind=cs`) and the corresponding use pass.
+
+## Workflow with a package
 
 ```sh
 pllvm build --profile pgo-generate
@@ -33,26 +31,13 @@ pllvm build --profile pgo-use
 ```
 
 `pllvm run` sets `LLVM_PROFILE_FILE` so counters land in the profile's
-pgo-output directory. When running the built binary directly, read that
-directory from `build/<profile>/build.json` and set `LLVM_PROFILE_FILE`
-yourself.
+`pgo-output` directory. If you run the binary directly, read that directory from
+`build/<profile>/build.json` and set `LLVM_PROFILE_FILE` yourself.
 
-`pllvm pgo merge` wraps `llvm-profdata merge`; `pllvm pgo show` wraps
-`llvm-profdata show`. You can call `llvm-profdata` directly if you prefer.
+`pllvm pgo merge` wraps `llvm-profdata merge`, and `pllvm pgo show` wraps
+`llvm-profdata show`. Calling `llvm-profdata` directly also works.
 
-The equivalent compiler flags are:
-
-```sh
-pllvm compile src/main.pll --module-path myapp --pgo-generate -o main.o
-pllvm compile src/main.pll --module-path myapp --pgo-use=pgo/default.profdata -o main.o
-pllvm compile src/main.pll --module-path myapp --pgo-sample-use=sample.prof -o main.o
-```
-
-Use `--pgo-kind=ir|cs|sample` to select the profile kind and `--pgo-cs` for
-context-sensitive instrumentation. IR outputs carry frontend-applied profile
-metadata; object, assembly, and executable outputs leave PGO to clang.
-
-## Manifest profiles
+A profile is configured in the manifest:
 
 ```toml
 [profile.pgo-generate]
@@ -68,23 +53,30 @@ pgo-kind = "ir"
 pgo-profile = "pgo/default.profdata"
 ```
 
-PGO mode, profile path or hash, target, and semantic flags are part of the
-build cache key.
+## Compiling one module
 
-## What the frontend preserves
+```sh
+pllvm compile src/main.pll --module-path myapp --pgo-generate -o main.o
+pllvm compile src/main.pll --module-path myapp --pgo-use=pgo/default.profdata -o main.o
+pllvm compile src/main.pll --module-path myapp --pgo-sample-use=sample.prof -o main.o
+```
 
-- `!prof` metadata written by the programmer: branch weights, function entry
-  counts, value profiles, and indirect-call targets.
-- Stable function names and template mangling, because profiles are keyed by
-  symbols and source locations.
-- Debug line information for sample PGO.
-- `!prof` and `llvm.instrprof.*` through the builder API for advanced users.
+Use `--pgo-kind=ir|cs|sample` to select the kind. IR outputs carry
+frontend-applied profile metadata; object, assembly, and executable outputs leave
+instrumentation to clang.
+
+## What stays stable
+
+The frontend preserves `!prof` metadata you write: branch weights, function
+entry counts, value profiles, and indirect-call targets. Function names and
+template mangling stay stable because profiles are keyed by symbols and source
+locations. Debug line information is preserved for sample profiles. `!prof` and
+`llvm.instrprof.*` also pass through the builder API.
 
 ## Limitations
 
-- Training and use builds must share target, configuration, ABI, template
-  definitions, and symbol mangling.
-- C libraries compiled separately need their own PGO build; pllvm instruments
-  only the modules it compiles.
-- Source changes invalidate profile data; retrain or remap.
+- Training and use builds must share the target, ABI, template definitions, and
+  symbol mangling.
+- C libraries compiled separately need their own PGO build.
+- Source changes invalidate profile data; retrain or remap it.
 - Coverage instrumentation and reporting are not supported.

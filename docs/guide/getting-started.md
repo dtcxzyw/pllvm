@@ -2,9 +2,9 @@
 
 ## Build the compiler
 
-The setup script is idempotent and installs the system packages,
-LLVM/clang, uv, the Python tooling, and the pre-commit hook. It supports Linux
-and macOS; Windows uses `setup.ps1` and expects MSVC to be installed.
+The setup script installs the pinned LLVM/clang, uv, the Python tooling, and the
+pre-commit hook. It is idempotent, so it is safe to rerun after a toolchain
+update.
 
 ```sh
 # Linux or macOS
@@ -14,32 +14,35 @@ and macOS; Windows uses `setup.ps1` and expects MSVC to be installed.
 .\setup.ps1
 ```
 
-Then configure and build from the repository root:
+Then configure and build:
 
 ```sh
 cmake --preset dev
 cmake --build --preset dev
-./build/dev/bin/pllvm --version
+export PATH="$PWD/build/dev/bin:$PATH"
+pllvm --version
 ```
 
-The dev preset uses Ninja, builds with warnings as errors, and writes binaries
-to `build/dev/bin`. The `release`, `asan`, and `ubsan` presets use the same
-source tree with different build settings.
+The `dev` preset uses Ninja and writes binaries to `build/dev/bin`. The
+`release`, `asan`, and `ubsan` presets build the same source with different
+settings.
 
 ## A first program
 
-A package has a manifest and source files:
+Create a package and run it:
 
-```
-hello/
-  pllvm.toml
-  src/
-    main.pll
+```sh
+pllvm new hello --bin
+cd hello
+pllvm run
 ```
 
-`pllvm.toml`:
+The last command builds the package and prints `hello, world`.
+
+`pllvm new` writes a manifest and one source file:
 
 ```toml
+# pllvm.toml
 [package]
 name = "hello"
 version = "0.1.0"
@@ -49,9 +52,8 @@ name = "hello"
 path = "src/main.pll"
 ```
 
-`src/main.pll`:
-
 ```llvm
+# src/main.pll
 import pllvm.libc.posix::{write}
 
 @msg = private unnamed_addr constant [6 x i8] c"hello\0A"
@@ -63,39 +65,30 @@ entry:
 }
 ```
 
-The program imports the bundled `pllvm.libc.posix` declarations, writes six
-bytes to standard output, and returns zero. There is no hidden startup or
-runtime: clang supplies the C startup files and libc.
+The import brings the `write` declaration from the bundled libc package into
+scope. The body is ordinary LLVM IR. There is no pllvm runtime and no hidden
+startup code: clang supplies the C startup files and links against libc.
 
-## Build and run
+## Compile one module
 
-The package tool creates, builds, and runs packages:
-
-```sh
-pllvm new hello --bin
-cd hello
-pllvm build
-pllvm run
-```
-
-The package tool is a uv-managed Python program that reads and edits
-`pllvm.toml` with tomlkit. `pllvm build` compiles modules to objects and links
-binaries through the clang driver. `pllvm run` builds the default binary and
-executes it with the remaining arguments.
-
-To compile one module directly, pass its full module path and output file:
+The package tool is the normal entry point, but the compiler can also compile a
+single module. This is useful for inspecting IR or integrating with another
+build system.
 
 ```sh
 pllvm compile src/main.pll --module-path hello -o main.o
 clang main.o -o hello
 ```
 
-`pllvm compile` emits an object file, assembly, or bitcode; linking is a clang
-step. Imports need search paths or package mappings; the package tool supplies
+`pllvm compile` emits an object file, assembly, or bitcode. Linking is left to
+clang. Imports need search paths or package mappings; `pllvm build` supplies
 them automatically.
 
 ## Next steps
 
-- [Language reference](../language/index.md) for the full surface syntax.
-- [Packages](packages.md) for dependencies, lockfiles, and profiles.
-- [C interoperability](../language/ffi.md) for libc and C APIs.
+- [Packages](packages.md) explains manifests, dependencies, features, and
+  profiles.
+- [Language reference](../language/index.md) covers the syntax and the
+  compile-time layer.
+- [C interoperability](../language/ffi.md) shows how to call C libraries and
+  export a C API.

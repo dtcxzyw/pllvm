@@ -1,39 +1,40 @@
-# pllvm Documentation
+# pllvm
 
-pllvm is a general-purpose programming language whose runtime semantics are the
-LLVM IR abstract machine. Programs are written in LLVM IR syntax, extended with
-templates, hygienic macros, and procedural macros that construct IR in memory
-at compile time.
+pllvm is an IR-native language. A `.pll` file is an LLVM IR module with a
+compile-time layer: templates, hygienic macros, procedural macros, imports, and
+C interoperability. The compiler verifies the module and passes it to clang.
+Compiled programs have no pllvm runtime.
 
-The compiler is under active development. This manual describes the language
-and toolchain. The current tree compiles ordinary IR, conditional compilation,
-templates, hygienic and procedural macros, imports, C headers, debug line
-tables, and profile-guided optimization on the host target.
+This manual has three parts:
+
+- The **user guide** shows how to build programs, manage packages, and use the
+  toolchain.
+- The **language reference** defines what pllvm adds to LLVM IR.
+- The **contributor guide** explains how the compiler works and how to change
+  it.
 
 ## Where to start
 
 | Goal | Start here |
 |---|---|
 | Build and run a first program | [Getting started](guide/getting-started.md) |
-| Look up pllvm-specific syntax or behavior | [Language reference](language/index.md) |
+| Look up pllvm syntax or behavior | [Language reference](language/index.md) |
 | Call C libraries or export a C API | [C interoperability](language/ffi.md) |
 | Write IR that optimizes well | [Writing fast IR](guide/performance.md) |
 | Work on the compiler | [Contributor guide](contributing/index.md) |
 
-## How this manual is organized
+If you already write LLVM IR, start with [Source syntax](language/syntax.md).
+If you are new to it, read the
+[LLVM Language Reference](https://llvm.org/docs/LangRef.html) alongside the
+language pages: pllvm keeps LLVM's types, instructions, and semantics and
+documents only its additions.
 
-- `language/` defines the language. It documents the additions to LLVM IR:
-  source syntax, modules, templates, macros, C interoperability, and default
-  policy. The [LLVM Language
-  Reference](https://llvm.org/docs/LangRef.html) remains the reference for the
-  IR baseline.
-- `guide/` explains how to use the toolchain for common tasks such as building
-  packages, debugging, and profiling.
-- `contributing/` documents the compiler architecture, build, tests, and
-  development workflow.
+## Reading paths
 
-The language reference is normative for pllvm-specific behavior; the LLVM
-LangRef defines the IR baseline. The guide shows how to apply the language. The
-manual does not include working design notes or scratch material.
-
-- [Design traceability](contributing/traceability.md)
+- **Using pllvm:** [Getting started](guide/getting-started.md) →
+  [Packages](guide/packages.md) → [Toolchain](guide/toolchain.md).
+- **Learning the language:** [Source syntax](language/syntax.md) →
+  [Modules](language/modules.md) → [Templates](language/templates.md) and
+  [Hygienic macros](language/macros.md).
+- **Hacking on the compiler:** [Architecture](contributing/architecture.md) →
+  [Building](contributing/building.md) → [Testing](contributing/testing.md).

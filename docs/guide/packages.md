@@ -1,287 +1,160 @@
 # Packages and Builds
 
-A package is a directory with a declarative manifest and source files. There is
-no central registry and no semantic-version solver; dependencies come from git
-or local paths.
-
-The package tool is a Python 3.11+ program with uv-managed dependencies; it
-reads manifests, resolves dependencies, and invokes the C++ compiler and clang.
-Manifest edits preserve comments and formatting. The package tool is build-time
-tooling, not a runtime dependency of compiled programs.
+A package is a directory with a `pllvm.toml` manifest and `.pll` sources. There
+is no central registry and no semantic-version solver: dependencies are git
+repositories or local paths. The package tool is a Python program with
+uv-managed dependencies, but compiled programs do not depend on Python.
 
 ## Layout
 
-```
+```text
 myapp/
   pllvm.toml
   pllvm.lock
-  build.py            # optional custom build
   src/
-    lib.pll
     main.pll
-    bin/tool.pll
+    lib.pll            # optional library target
+    bin/tool.pll       # additional binaries
   tests/
-    smoke.pll
   benches/
-    speed.pll
   examples/
-    demo.pll
-  build/              # build artifacts
+  build/               # build output
 ```
 
-`pllvm.toml` declares metadata, dependencies, targets, build hooks, features,
-and profiles. `pllvm.lock` pins git commits for reproducible builds. The
-package has at most one library and any number of binaries, tests, benchmarks,
-and examples.
+`pllvm.lock` pins git dependencies. `pllvm.toml` declares the package, its
+targets, dependencies, features, profiles, and build hooks.
 
-## Manifest
+A minimal manifest needs only a package name and a target:
 
 ```toml
 [package]
 name = "myapp"
 version = "0.1.0"
-dialect = "24"
-default-run = "myapp"
-
-[lib]
-name = "myapp_core"
-path = "src/lib.pll"
 
 [[bin]]
 name = "myapp"
 path = "src/main.pll"
+```
 
+Most packages add `[dependencies]`, `[features]`, and `[profile.*]` as they
+grow.
+
+## Targets
+
+Every target is a module. A library becomes an object plus an interface;
+binaries, tests, benchmarks, and examples become executables.
+
+Targets can be declared explicitly or discovered from the standard layout:
+
+| Kind | Explicit | Discovered |
+|---|---|---|
+| Library | `[lib]` | `src/lib.pll` |
+| Binary | `[[bin]]` | `src/main.pll`, `src/bin/*.pll` |
+| Test | `[[test]]` | `tests/*.pll`, `tests/*/main.pll` |
+| Benchmark | `[[bench]]` | `benches/*.pll`, `benches/*/main.pll` |
+| Example | `[[example]]` | `examples/*.pll`, `examples/*/main.pll` |
+
+A package has at most one library. Target names are unique and do not have to
+match the file name. An explicit target replaces a discovered target with the
+same source path.
+
+Other `.pll` files under `tests/`, `benches/`, and `examples/` are support
+modules for that target group. A top-level `tests/*.pll` file is itself a test,
+so shared helpers belong in a subdirectory such as `tests/support/helper.pll`.
+The same rule applies to benchmarks and examples.
+
+`required-features` hides a target unless all listed features are active:
+
+```toml
 [[test]]
-name = "smoke"
-path = "tests/smoke.pll"
+name = "integration"
+path = "tests/integration.pll"
 required-features = ["integration"]
+```
 
-[[bench]]
-name = "speed"
-path = "benches/speed.pll"
+Output lives under `build/<profile>` for a standalone package and
+`build/<profile>/<package>` in a workspace. Binaries are at the root; tests,
+benchmarks, and examples use their own subdirectories. A cross-target build
+inserts the target triple before the package directory.
 
-[[example]]
-name = "demo"
-path = "examples/demo.pll"
+## Dependencies
 
+A dependency comes from git or a local path:
+
+```toml
 [dependencies]
 foo = { git = "https://github.com/example/foo", tag = "v1" }
+bar = { git = "https://github.com/example/bar", rev = "3f2a1c9" }
 local = { path = "../local" }
+mono = { git = "https://github.com/example/mono", path = "packages/libx", rev = "abc123" }
+```
 
-[build-dependencies]
-generator = { path = "../generator" }
+`rev`, `tag`, and `branch` are mutually exclusive. `rev` is the reproducible
+choice; tags and branches are resolved to a commit and recorded in the lockfile.
+Git submodules are not followed automatically; declare them as dependencies.
+The same package name can appear only once in the resolved graph. Use `[patch]`
+to override a transitive dependency with a local path.
 
-[build]
-script = "build.py"
-libs = ["m"]
-link-search = ["native/lib"]
-sources = ["runtime/helper.c"]
+`pllvm fetch` downloads locked commits, `pllvm update` re-resolves tags and
+branches, and `--offline` restricts work to cached or vendored sources.
+`pllvm vendor` copies locked sources into `vendor/`; `pllvm vendor --check`
+verifies that the vendor directory matches the lockfile.
 
-[export]
-files = ["LICENSE", "pins/registry.ndjson"]
-directories = ["assets"]
+Optional dependencies and dependency features are declared with the same syntax
+as features:
 
-[features]
-default = ["std"]
-std = []
-integration = ["dep:test-helper"]
-
+```toml
 [dependencies.test-helper]
 git = "https://github.com/example/test-helper"
 tag = "v1"
 optional = true
-
-[c]
-include-dirs = ["include", "/usr/local/include"]
-system-include-dirs = ["/usr/include"]
-defines = ["_GNU_SOURCE", "FEATURE=1"]
-standard = "c11"
-
-[codegen]
-target-cpu = "x86-64-v3"
-target-features = ["+avx2", "-avx512f"]
-tune-cpu = "generic"
-default-nounwind = true
-default-noundef = true
-default-fast-math = ["nnan", "ninf", "contract"]
-
-[codegen.modules.big_table]
-opt-level = 1
-lto = false
 ```
 
-- `[package].name` is the package identity. Dependency keys must match the
-  dependency's package name unless renamed with `package = "actual-name"`.
-- `dialect` is the LLVM major version; it defaults to the compiler's version.
-- `default-run` selects the binary for `pllvm run` when several exist.
-- `[lib].path` and target `path` fields are module files relative to the package
-  root. Omitted paths use `src/lib.pll`, `src/main.pll`, `src/bin/<name>.pll`,
-  `tests/<name>.pll`, `benches/<name>.pll`, and `examples/<name>.pll`.
-- Target names are unique within a package and are independent of `path`. A
-  library target defaults to the package name, so a package whose binary has the
-  same name as the package must give the library a distinct `[lib].name`.
-- `[c]` configures `importC`: include directories, system include directories,
-  defines, and the C standard.
-- `[codegen]` sets the compiler-wide defaults described in
-  [Attributes](../language/attributes.md). The target fields set module-default
-  CPU, features, and tuning; `--target` selects the triple and data layout, and
-  a non-external function may override the target fields with `#[target(...)]`.
-  `[codegen.modules.<name>]` overrides `opt-level` and `lto` for one module.
-  `<name>` is the module path with the package prefix optional, the
-  package-relative source path, or the file stem; for example
-  `[codegen.modules."kernel.big_table"]`, `[codegen.modules."src/kernel/big_table.pll"]`,
-  and `[codegen.modules.big_table]` select the same module. The override
-  applies to the compiler invocation and to the generated export Makefile.
-- Headers generated by `#[c_*]` annotations are installed under
-  `build/<profile>/include` by the build tool, or
-  `build/<profile>/<package>/include` in a workspace. `build.json` records their
-  paths, and dependent packages receive that include directory.
-- `[profile.*]` configures build profiles; `dev` is the default.
-
-`[build] libs` lists native libraries to pass to the linker for the default
-build, for example `libs = ["m", "pthread"]`. `[build] link-search` adds `-L`
-directories. `[build] link-args` passes additional arguments to the linker
-driver, for example `link-args = ["-rdynamic"]` when a program resolves its own
-symbols at run time. A local C source named in `link-args`, or listed in
-`[build] sources`, is compiled as part of the default build. Modules under
-`src/**/*.pll` that are not the `[lib]` or a `[[bin]]` source are precompiled and
-linked into the package binaries as support objects. Support modules use their
-path below `src/` as the module name: `src/kernel/store.pll` is imported as
-`kernel.store` or, when the stem is unique, as `store`. A custom
-`[build].script` may instead compile and link them explicitly.
-
-`[export]` names package-local data that belongs in an exported tree. `files`
-copies individual files and `directories` copies directory trees; both keep
-their package-relative paths. C inputs, include directories, PGO profiles, and
-link-search directories are discovered from their existing manifest entries.
-
-## Targets
-
-Every target is a module: a library target becomes an object and interface,
-while binaries, tests, benchmarks, and examples become executables. Running a
-test or benchmark means running the executables; a zero exit status passes.
-
-Targets are explicit or discovered:
-
-- Binaries come from `[[bin]]`, `src/bin/*.pll`, and `src/main.pll`.
-- Tests come from `[[test]]`, `tests/*.pll`, and `tests/*/main.pll`.
-- Benchmarks come from `[[bench]]`, `benches/*.pll`, and `benches/*/main.pll`.
-- Examples come from `[[example]]`, `examples/*.pll`, and
-  `examples/*/main.pll`.
-
-Other `.pll` files under `tests/`, `benches/`, and `examples/` are support
-modules and are compiled into the matching target group. A top-level
-`tests/*.pll` file is itself a test target, so shared test code belongs in a
-subdirectory such as `tests/support/helper.pll`; the same rule applies to
-benchmarks and examples. An explicit target replaces the discovered target for
-the same source path.
-
-`required-features` skips a target unless all listed features are active.
-Selecting that target by name reports the missing features. Target output lives
-under `build/<profile>/<package>` for a workspace, or `build/<profile>` for a
-standalone package: binaries at the root, tests under `tests/`, benchmarks under
-`benches/`, and examples under `examples/`. A selected `--target` inserts a
-`<triple>` directory before the final package directory.
+Build dependencies are host packages that run before a build script. They are
+available through `PLLVM_BUILD_DEP_<NAME>_DIR`,
+`PLLVM_BUILD_DEP_<NAME>_BUILD`, and `ctx.build_dependencies`. Build
+dependencies cannot be optional.
 
 ## Features
 
-`[features]` defines conditional compilation features. A feature value may be
-another feature, `dep:<name>` to enable an optional dependency without creating
-an implicit feature, `<dependency>/<feature>` to enable a dependency feature,
-or `<dependency>?/<feature>` to enable it only when the dependency is already
-enabled. Optional dependencies create an implicit feature with their name
-unless a `dep:<name>` entry suppresses it.
+`[features]` defines compile-time switches:
 
-`default` is enabled unless `--no-default-features` is passed.
-`--features a,b` adds features; `--all-features` enables every declared and
-implicit feature. Features are unified per package across the dependency graph,
-so two parents requesting different features produce one build with both.
+```toml
+[features]
+default = ["std"]
+std = []
+integration = ["dep:test-helper"]
+fast = []
+```
 
-Active features are passed as `--cfg feature=<name>` to the compiler. Source
-code tests them with `#[cfg(feature = "name")]` or with a config function:
+A feature value may name another feature, enable an optional dependency with
+`dep:<name>`, enable a dependency feature with `<dependency>/<feature>`, or do
+that only when the dependency is already active with `<dependency>?/<feature>`.
+Optional dependencies create an implicit feature unless a `dep:<name>` entry
+suppresses it.
+
+`default` is active unless `--no-default-features` is passed. `--features a,b`
+adds features, and `--all-features` enables everything. Features are unified
+across the dependency graph, so two parents requesting different features
+produce one build with both.
+
+Active features become `--cfg feature=<name>`. Source tests them directly:
 
 ```llvm
-meta define i1 @use_fast() {
-entry:
-  ret i1 @pllvm.feature("fast")
-}
-
-meta if @use_fast() {
+#[cfg(feature = "fast")]
 define i32 @value() {
 entry:
   ret i32 1
 }
-} else {
-define i32 @value() {
-entry:
-  ret i32 0
-}
-}
 ```
 
-Dependencies may set `optional = true`, `features = [...]`, and
-`default-features = false`. Build scripts receive the resolved features through
-the usual compiler flags and `ctx.cfgs`.
+The same test is available to config functions through
+`@pllvm.feature("fast")`.
 
-## Dependencies
+## Profiles
 
-A dependency is exactly one of a git source or a local path:
-
-```toml
-foo = { git = "https://github.com/example/foo", rev = "3f2a1c9" }
-bar = { git = "https://github.com/example/bar", tag = "v0.2.0" }
-baz = { git = "git@github.com:example/baz.git", branch = "main" }
-libx = { git = "https://github.com/example/mono", path = "packages/libx", rev = "abc123" }
-local = { path = "../local" }
-```
-
-`rev`, `tag`, and `branch` are mutually exclusive. `rev` is preferred for
-reproducibility; tags and branches are resolved to a commit and locked.
-`pllvm add <name> --git <url> --tag <tag>` writes a tagged git dependency;
-`--optional` marks it optional. Git submodules are not followed automatically;
-declare them as dependencies. The same package name may appear only once in the
-resolved graph; align revisions or use `[patch]` to override a transitive
-dependency with a local path.
-
-`pllvm.lock` pins every git dependency to a commit and records transitive
-edges. `pllvm fetch` fetches the locked commits, `pllvm update` re-resolves tags
-or branches, and `--offline` uses only cached repositories and artifacts.
-`pllvm vendor` copies locked sources into `vendor/` and writes
-`vendor/.pllvm-vendor.toml`; `pllvm vendor --check` fails if a vendored package
-is missing, at the wrong commit, or out of date with the lockfile.
-
-`[build-dependencies]` are ordinary packages built for the host before the
-build script runs. Each one is exposed as `PLLVM_BUILD_DEP_<NAME>_DIR` (package
-root), `PLLVM_BUILD_DEP_<NAME>_BUILD` (artifact directory), and
-`ctx.build_dependencies`. Build dependencies cannot be optional.
-
-## Workspaces
-
-A manifest may contain `[workspace]` instead of, or in addition to, a package:
-
-```toml
-[workspace]
-members = ["crates/*", "tools/cli"]
-exclude = ["crates/experimental"]
-default-members = ["crates/app"]
-```
-
-Members share one `pllvm.lock`, one `vendor/` directory, and one `build/`
-directory. Artifacts live under `build/<profile>/<package>`. Running a package
-command at the workspace root selects `default-members` (or every member when
-there are no default members). Running inside a member selects that member.
-`--workspace`/`--all` selects every member and `-p <name>` selects named
-packages. `pllvm new` inside a workspace adds the new package to `members`.
-Workspace-level `[profile.*]` tables apply to members, and
-`[profile.<profile>.package.<name>]` overrides settings for one package.
-
-`pllvm metadata` prints workspace members, targets, dependencies, features, and
-the shared target directory as JSON.
-
-## Build profiles
-
-Built-in profiles are `dev`, `release`, and `bench`; arbitrary profiles inherit
-from a base:
+The built-in profiles are `dev`, `release`, and `bench`. Custom profiles inherit
+from one of them:
 
 ```toml
 [profile.fast]
@@ -290,171 +163,143 @@ opt-level = 3
 lto = "full"
 ```
 
-Profile fields are `opt-level` (`0`-`3`, `s`, `z`), `debug` (`false`, `true` /
-`"full"`, or `"line-tables"`), `lto` (`false`, `thin`, `full`), `strip`,
-`codegen-units`, and `debug-assertions`. `[profile.<name>.cfg]` adds
-compile-time `--cfg` values. The build always passes `--cfg profile=<name>` and
-passes `--cfg debug_assertions` when assertions are enabled; `debug` controls
-debug information and is independent of `debug-assertions`. Assertions default
-to `true` for `dev` and `false` for `release` and `bench`, and a profile or its
-`cfg` table may override them with either spelling (`debug-assertions` or
-`debug_assertions`).
+Profile fields are `opt-level`, `debug`, `lto`, `strip`, `codegen-units`, and
+`debug-assertions`. `[profile.<name>.cfg]` adds compile-time flags. The build
+always passes `--cfg profile=<name>` and adds `--cfg debug_assertions` when
+assertions are enabled. Debug information and assertions are independent.
 
 PGO profiles add `pgo`, `pgo-kind`, `pgo-profile`, and `pgo-output`; see
-[Profiling](profiling.md). Debug fields include `split-debuginfo` (`off`,
-`packed`, `unpacked`) and `debug-info-format` (`dwarf`, `codeview`).
+[Profiling](profiling.md). Debug fields include `split-debuginfo` and
+`debug-info-format`.
 
-`pllvm build --profile fast` selects a profile; `--release` is shorthand for
-`--profile release`. `pllvm bench` uses the `bench` profile unless overridden.
-The profile is part of the build cache key, and dependencies build with the same
-profile and target as the requested package. Within a package, modules are
-precompiled in import order and in parallel; dependencies contribute their
-interfaces and built library objects rather than being recompiled.
+`pllvm build --profile fast` selects a profile, and `--release` is shorthand for
+`--profile release`. The profile is part of the build cache key.
 
-## Build pipeline
+## Workspaces
 
-1. Read `pllvm.toml` and load or create the workspace lockfile.
-2. Fetch git dependencies and check out the locked commits.
-3. Read dependency manifests and build the package graph.
-4. Resolve features for the whole graph and reject cycles or duplicate package
-   names with different revisions.
-5. Build normal dependencies and build dependencies in topological order with
-   the requested profile and target.
-6. Run a dependency's `build.py` if present, then its default build.
-7. Compile the current package's modules to interfaces and objects.
-8. Link binaries, tests, benchmarks, and examples through the clang driver with
-   dependency objects and support objects.
-9. Cache artifacts by package, commit, profile, features, target, compiler
-   version, and dependency interface versions.
+A manifest can define a workspace:
 
-Independent packages and workspace members build in parallel. Within a package,
-modules and targets may compile in parallel after their imports' interfaces
-exist. `-j N` limits the total number of concurrent compiler invocations across
-the build, including dependencies and workspace members.
-
-## Exporting as LLVM IR
-
-`pllvm export` writes the selected package graph as fully preprocessed LLVM IR
-plus a Makefile. The result builds with only clang (and `ar` for library
-archives) and make; it does not need pllvm, the manifest, or the package tool.
-
-```sh
-pllvm export --release -o dist
-pllvm export --release --workspace -o dist
-pllvm export --release --features fast -o dist
+```toml
+[workspace]
+members = ["crates/*", "tools/cli"]
+exclude = ["crates/experimental"]
+default-members = ["crates/app"]
 ```
 
-Without `-o`, the tree is written to `export/<profile>`. A directory created by
-a previous export is replaced automatically; `--force` is required to replace
-another non-empty directory.
+Members share one lockfile, one `vendor/` directory, and one `build/` directory.
+Artifacts live under `build/<profile>/<package>`. At the workspace root, package
+commands operate on `default-members`, or on every member when no default is
+listed. `--workspace` selects every member and `-p <name>` selects named
+packages. `pllvm new` adds a package to `members` when run inside a workspace.
 
-The output tree contains:
+Workspace-level `[profile.*]` tables apply to members.
+`[profile.<profile>.package.<name>]` overrides settings for one package.
+`pllvm metadata` prints the workspace description as JSON.
 
-- `ir/<module>.ll`: every module after cfg pruning, macro expansion, template
-  instantiation, and procedural macro execution.
-- `include/<package>/*.h`: generated C API headers.
-- `profiles/`: PGO profiles named by the active profile, when it uses them.
-- `native/<package>/`: local C inputs, `[c]` include directories, and
-  `[build].link-search` directories copied into the tree.
-- `[export].files` and `[export].directories`: runtime data copied at its
-  package-relative path.
-- `Makefile` and `README.md`.
+## Build settings
 
-`make` builds all libraries, binaries, tests, benches, and examples.
-`make bin`, `make tests`, `make benches`, `make examples`, `make test`,
-`make bench`, `make clean`, and `make distclean` select smaller units.
-`CLANG` and `AR` can be overridden on the command line. Library archives are
-produced with `ar`; everything else goes through clang.
+The `[build]` table controls the default compile and link:
 
-The export is profile- and target-specific: the IR already contains the target
-triple, data layout, CPU, feature, and tuning attributes, and the generated
-Makefile passes the exported triple to clang. Cross-linking still needs the
-target toolchain and sysroot. PGO use/sample profile files, local C inputs,
-include directories, link-search directories, and `[export]` data are copied so
-the tree is self-contained on the target. C inputs are compiled by their own
-Makefile rules with the profile's `CFLAGS`, not by a bare clang link command.
-Custom build scripts are rejected because they can generate arbitrary code and
-objects.
+```toml
+[build]
+libs = ["m", "pthread"]
+link-search = ["native/lib"]
+link-args = ["-rdynamic"]
+sources = ["runtime/helper.c"]
+```
 
-## Custom builds
+`libs` and `link-search` become linker flags. `link-args` passes extra arguments
+to the linker driver. Local C sources named in `link-args` or listed in
+`sources` are compiled as part of the build.
 
-`[build].script` names a Python 3.11+ file that exports `build(ctx)`. Without
-the file, the default compile-and-link build runs. `ctx.default_build()` runs
-the manifest build at the call site with the cfgs and flags set so far.
+Modules under `src/**/*.pll` that are not a declared target are precompiled as
+support objects and linked into the package binaries. They are imported by
+their path below `src/`: `src/kernel/store.pll` is `kernel.store`, or `store`
+when the stem is unique.
+
+### C and codegen settings
+
+`[c]` configures `importC`:
+
+```toml
+[c]
+include-dirs = ["include"]
+system-include-dirs = ["/usr/include"]
+defines = ["_GNU_SOURCE", "FEATURE=1"]
+standard = "c11"
+```
+
+`[codegen]` sets module defaults for target CPU, features, tuning, and the
+opt-in defaults:
+
+```toml
+[codegen]
+target-cpu = "x86-64-v3"
+target-features = ["+avx2", "-avx512f"]
+tune-cpu = "generic"
+default-nounwind = true
+default-noundef = true
+default-fast-math = ["nnan", "ninf", "contract"]
+```
+
+`[codegen.modules.<name>]` overrides `opt-level` and `lto` for one module. The
+name can be a module path, a package-relative source path, or a file stem. See
+[Attributes](../language/attributes.md) for the semantics of these settings.
+
+### Exported data
+
+`[export]` names package-local data that should travel with an exported tree:
+
+```toml
+[export]
+files = ["LICENSE"]
+directories = ["assets"]
+```
+
+Files and directories keep their package-relative paths. C inputs, include
+directories, PGO profiles, and link-search directories are discovered from
+their existing manifest entries.
+
+## Build scripts
+
+A custom `build.py` can generate sources or change linker flags:
 
 ```python
 def build(ctx):
     ctx.rerun_if_changed("tools/tables.txt")
-    ctx.rerun_if_env_changed("TABLES_MODE")
-    ctx.link_search("native/lib")
     ctx.run(["python3", "tools/gen_tables.py", "--out", ctx.out_dir])
     ctx.cfgs.append("generated-tables")
     ctx.default_build()
 ```
 
-The generator writes `src/generated/tables.pll`, which package modules import as
-`generated.tables`; the default build compiles it like any other module.
-`ctx.compile()` instead compiles an extra module and adds its object to the
-link, for code reached through declarations rather than an `import`.
+`ctx.default_build()` runs the normal compile and link at that point.
+`ctx.compile()` compiles an extra module for code reached through declarations
+rather than imports. The context also exposes `package`, `profile`, `target`,
+`out_dir`, `env`, `link`, `link_search`, `extra_objects`, `extra_libs`, and
+`build_dependencies`.
 
-The context exposes `api_version`, `package`, `profile`, `target`, `out_dir`,
-`cfgs`, `env`, `run`, `compile`, `link`, `link_search`, `rerun_if_changed`,
-`rerun_if_env_changed`, `default_build`, `extra_objects`, `extra_libs`, and
-`build_dependencies`. Scripts run in the package root with user privileges and
-are not sandboxed; building an untrusted dependency runs its Python.
+The script runs in the package root with user privileges and is not sandboxed.
+Building an untrusted dependency runs its Python. Scripts are cached when their
+tracked inputs are unchanged; a script without `rerun_if_changed` paths reruns
+when any package file changes.
 
-Build scripts are cached when their tracked inputs are unchanged. If a script
-declares no `rerun_if_changed` paths, any package file change reruns it.
-`rerun_if_env_changed` records environment values. Exported environment
-variables include `PLLVM_MANIFEST_DIR`, `PLLVM_PKG_*`, `PLLVM_OUT_DIR`,
-`PLLVM_PROFILE`, `PLLVM_TARGET`, `PLLVM_HOST`, `PLLVM_OPT_LEVEL`,
-`PLLVM_DEBUG`, `PLLVM_NUM_JOBS`, and `PLLVM`. The default build does not
-require Python.
+## Exporting a package
 
-## Commands
+`pllvm export` writes fully preprocessed LLVM IR and a Makefile. The result
+needs only clang, `ar`, and make:
 
-```
-pllvm new <name> [--lib|--bin] [--name <package>]
-pllvm add <name> --git <url> --tag <tag> [--optional]
-pllvm remove <name>
-pllvm fetch [--offline]
-pllvm update [name] [--offline]
-pllvm build [target selection] [feature selection] [--profile <name>|--release]
-            [--target <triple>] [-j N] [--offline] [--python <interpreter>]
-            [--emit-llvm-text] [-p NAME|--workspace]
-pllvm check [FILE] [target selection] [feature selection] [--profile <name>|--release]
-            [--target <triple>] [-j N] [--offline] [--python <interpreter>]
-            [-p NAME|--workspace]
-pllvm export [feature selection] [--profile <name>|--release]
-             [--target <triple>] [-j N] [--offline] [--python <interpreter>]
-             [-o DIR] [--force] [-p NAME|--workspace]
-pllvm run [--bin NAME|--example NAME] [feature selection]
-          [--profile <name>|--release] [--target <triple>] [-j N] [--offline]
-          [--python <interpreter>] [-p NAME|--workspace] [-- args]
-pllvm test [NAME] [-v] [--no-run] [feature selection] [--profile <name>|--release]
-           [--target <triple>] [-j N] [--offline] [--python <interpreter>]
-           [-p NAME|--workspace] [-- args]
-pllvm bench [NAME] [--no-run] [feature selection] [--profile <name>|--release]
-            [--target <triple>] [-j N] [--offline] [--python <interpreter>]
-            [-p NAME|--workspace] [-- args]
-pllvm metadata [--no-deps] [--format-version N] [feature selection] [--offline]
-               [-p NAME|--workspace]
-pllvm tree
-pllvm clean
-pllvm vendor [--check] [--offline]
+```sh
+pllvm export --release -o dist
 ```
 
-`target selection` is `--bin NAME`, `--bins`, `--lib`, `--test NAME`,
-`--bench NAME`, `--example NAME`, `--tests`, `--benches`, `--examples`, or
-`--all-targets`; `feature selection` is `--features LIST`, `--all-features`, or
-`--no-default-features`. `pllvm build` compiles the selected targets and links
-them; `--emit-llvm-text` writes `<target>.ll` for each target instead.
-`pllvm check` performs the same selection without generating code, and
-`pllvm check <file>` checks one source with the package's flags and imports.
-`pllvm export` writes LLVM IR and a Makefile. `pllvm test` and `pllvm bench`
-build their targets and run them, passing remaining arguments after `--`.
-`pllvm test -v` prints the binary path and command for each test target.
-`pllvm tree` prints the resolved dependency graph. `pllvm clean` removes the
-shared build directory; `pllvm vendor` copies locked sources for offline builds.
-`pllvm pgo merge` and `pllvm pgo show` are compiler entry points described in
-[Profiling](profiling.md), not package commands.
+The tree contains `ir/<module>.ll`, generated C headers, copied native inputs,
+PGO profiles, exported data, a `Makefile`, and a `README.md`. The IR already has
+the target triple, data layout, CPU, features, and tuning attributes. Use
+`make`, `make bin`, `make test`, or the other Makefile targets to build it.
+Cross-linking still needs the target toolchain and sysroot. Custom build scripts
+are rejected because they can generate arbitrary code.
+
+## Command reference
+
+The package commands are described in [Toolchain](toolchain.md). For a complete
+option list, run `pllvm <command> --help`.
