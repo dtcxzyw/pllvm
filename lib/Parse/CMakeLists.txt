@@ -7,6 +7,13 @@ add_library(pllvmParse STATIC
   Lexer.cpp
   ConstantParser.cpp
   InstructionParser.cpp
+  InstructionParserAggregate.cpp
+  InstructionParserArithmetic.cpp
+  InstructionParserCall.cpp
+  InstructionParserControlFlow.cpp
+  InstructionParserMemory.cpp
+  InstructionParserOperands.cpp
+  InstructionParserSupport.cpp
   Parser.cpp
   ParserFunction.cpp
   ParserSplice.cpp
