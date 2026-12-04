@@ -9,6 +9,7 @@
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APSInt.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/Hashing.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -217,18 +218,7 @@ struct Interpreter::Impl {
 
   static uint64_t blockAddressValue(llvm::StringRef Function,
                                     llvm::StringRef Block) {
-    uint64_t Hash = 1469598103934665603ull;
-    for (char C : Function) {
-      Hash ^= static_cast<unsigned char>(C);
-      Hash *= 1099511628211ull;
-    }
-    Hash ^= 0xff;
-    Hash *= 1099511628211ull;
-    for (char C : Block) {
-      Hash ^= static_cast<unsigned char>(C);
-      Hash *= 1099511628211ull;
-    }
-    return Hash;
+    return llvm::hash_combine(Function, Block);
   }
   llvm::StringMap<Value> Cache;
   llvm::StringSet<> Active;

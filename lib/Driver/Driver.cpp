@@ -29,6 +29,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSet.h"
@@ -57,15 +58,6 @@
 #include <vector>
 
 namespace pllvm::driver {
-
-static uint64_t hashContents(llvm::StringRef Contents) {
-  uint64_t Hash = 1469598103934665603ull;
-  for (char C : Contents) {
-    Hash ^= static_cast<unsigned char>(C);
-    Hash *= 1099511628211ull;
-  }
-  return Hash;
-}
 
 static std::string defaultOutputPath(llvm::StringRef Input,
                                      const Options &Opts) {
@@ -242,13 +234,7 @@ static std::string expandTargetFeatures(llvm::StringRef TripleName,
   for (const std::string &Feature : ExplicitFeatures) {
     llvm::SmallVector<llvm::StringRef, 32> ExpandedParts;
     llvm::StringRef(Expanded).split(ExpandedParts, ',');
-    bool Present = false;
-    for (llvm::StringRef Candidate : ExpandedParts)
-      if (Candidate == Feature) {
-        Present = true;
-        break;
-      }
-    if (!Present) {
+    if (!llvm::is_contained(ExpandedParts, Feature)) {
       if (!Expanded.empty())
         Expanded += ",";
       Expanded += Feature;
@@ -293,14 +279,9 @@ static codegen::LinkSettings makeLinkSettings(const Options &Opts) {
 }
 
 static bool isModuleSegment(llvm::StringRef Segment) {
-  if (Segment.empty())
-    return false;
-  for (char C : Segment) {
-    if (!((C >= 'a' && C <= 'z') || (C >= 'A' && C <= 'Z') ||
-          (C >= '0' && C <= '9') || C == '_' || C == '-'))
-      return false;
-  }
-  return true;
+  return !Segment.empty() && llvm::all_of(Segment, [](char C) {
+    return llvm::isAlnum(C) || C == '_' || C == '-';
+  });
 }
 
 static bool validateModulePath(llvm::StringRef Path, std::string &Error) {
@@ -898,7 +879,7 @@ uint64_t ModuleCompiler::sourceHash(llvm::StringRef Path) {
   auto BufferOrErr = llvm::MemoryBuffer::getFile(Path);
   if (!BufferOrErr)
     return 0;
-  return hashContents((*BufferOrErr)->getBuffer());
+  return llvm::hash_value((*BufferOrErr)->getBuffer());
 }
 
 const std::string &
@@ -1423,7 +1404,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   }
   // Hash the source already loaded into the source manager instead of reading
   // the file a second time.
-  uint64_t CacheSourceHash = hashContents(Source);
+  uint64_t CacheSourceHash = llvm::hash_value(Source);
   TokenizedBuffer Tokens = Lexer::tokenize(SourceManagerRef, File, Diagnostics);
   Tokens =
       pruneConditionalTokens(std::move(Tokens), moduleConfig(), Diagnostics);

@@ -8,7 +8,6 @@
 #include "llvm/ADT/SmallString.h"
 #include "llvm/Support/raw_ostream.h"
 #include <algorithm>
-#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -46,11 +45,9 @@ static TokenKind classifyText(llvm::StringRef Text) {
     return TokenKind::MetaName;
   if (Text.front() == '!')
     return TokenKind::MetadataName;
-  auto IsDigit = [](char C) {
-    return std::isdigit(static_cast<unsigned char>(C)) != 0;
-  };
-  if (IsDigit(Text.front()) || ((Text.front() == '-' || Text.front() == '+') &&
-                                Text.size() > 1 && IsDigit(Text[1])))
+  if (llvm::isDigit(Text.front()) ||
+      ((Text.front() == '-' || Text.front() == '+') && Text.size() > 1 &&
+       llvm::isDigit(Text[1])))
     return Text.contains('.') || Text.contains('e') || Text.contains('E')
                ? TokenKind::Float
                : TokenKind::Integer;
