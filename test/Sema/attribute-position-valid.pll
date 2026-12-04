@@ -1,0 +1,10 @@
+; RUN: %pllvm --check %s
+
+; Attributes in their legal positions are still accepted.
+
+define noundef i32 @return_value(i32 noundef %x) alwaysinline {
+entry:
+  ret i32 %x
+}
+
+declare void @decl(ptr) allocsize(0) noreturn

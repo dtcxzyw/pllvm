@@ -1397,6 +1397,10 @@ struct Sema::Impl : codegen::CImportHooks,
 
   void run();
   void prepareTypes();
+  enum class AttributePosition { Return, Parameter, Function };
+  bool validateAttributePlacement(llvm::ArrayRef<semir::AttributeId> Attributes,
+                                  AttributePosition Position,
+                                  TokenIndex Location);
   void validateSourceAttributes();
   void prepareFunctionNames();
   void prepareGlobalNames();
@@ -2110,6 +2114,41 @@ bool Sema::Impl::isEnabled(NodeId Item) const {
       return false;
   }
   return true;
+}
+
+bool Sema::Impl::validateAttributePlacement(
+    llvm::ArrayRef<semir::AttributeId> Attributes, AttributePosition Position,
+    TokenIndex Location) {
+  bool Valid = true;
+  for (semir::AttributeId Id : Attributes) {
+    llvm::StringRef Name = Module.Names.get(Module.Attributes.get(Id).Name);
+    llvm::Attribute::AttrKind Kind = llvm::Attribute::getAttrKindFromName(Name);
+    if (Kind == llvm::Attribute::None)
+      continue;
+    bool Allowed = false;
+    llvm::StringRef PositionName;
+    switch (Position) {
+    case AttributePosition::Return:
+      Allowed = llvm::Attribute::canUseAsRetAttr(Kind);
+      PositionName = "return values";
+      break;
+    case AttributePosition::Parameter:
+      Allowed = llvm::Attribute::canUseAsParamAttr(Kind);
+      PositionName = "parameters";
+      break;
+    case AttributePosition::Function:
+      Allowed = llvm::Attribute::canUseAsFnAttr(Kind);
+      PositionName = "functions";
+      break;
+    }
+    if (Allowed)
+      continue;
+    error(DiagnosticID::err_invalid_attribute, Location,
+          {("attribute '" + Name + "' does not apply to " + PositionName.str())
+               .str()});
+    Valid = false;
+  }
+  return Valid;
 }
 
 void Sema::Impl::validateSourceAttributes() {
@@ -14184,6 +14223,13 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
       error(DiagnosticID::err_invalid_instruction, NameIndex,
             {"dllimport requires a function declaration"});
   }
+  validateAttributePlacement(Stored.ReturnAttributes, AttributePosition::Return,
+                             NameIndex);
+  for (const auto &ParameterAttributes : Stored.ParamAttributes)
+    validateAttributePlacement(ParameterAttributes,
+                               AttributePosition::Parameter, NameIndex);
+  validateAttributePlacement(Stored.Attributes, AttributePosition::Function,
+                             NameIndex);
   validateTargetAttributeTargets(Stored.ReturnAttributes, NameIndex);
   validateTargetAttributeTargets(Stored.Attributes, NameIndex);
   for (const auto &ParameterAttributes : Stored.ParamAttributes)

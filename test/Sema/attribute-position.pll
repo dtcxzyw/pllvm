@@ -1,0 +1,27 @@
+; RUN: not %pllvm --check %s 2>&1 | %FileCheck %s --implicit-check-not="module verification failed"
+
+; LLVM classifies attributes by the position they may appear in. Reject a
+; function attribute in return or parameter position, and a value attribute
+; in function position, before the module reaches the verifier.
+
+; CHECK-DAG: error: invalid attribute: attribute 'alwaysinline' does not apply to return values
+; CHECK-DAG: error: invalid attribute: attribute 'noundef' does not apply to functions
+; CHECK-DAG: error: invalid attribute: attribute 'allocsize' does not apply to parameters
+; CHECK-DAG: error: invalid attribute: attribute 'noreturn' does not apply to parameters
+
+define linkonce_odr alwaysinline i64 @return_attr() {
+entry:
+  ret i64 1
+}
+
+define void @function_attr(i32 noundef %x) noundef {
+entry:
+  ret void
+}
+
+declare void @parameter_attr(ptr allocsize(0)) noreturn
+
+define void @parameter_function_attr(i32 noreturn) {
+entry:
+  ret void
+}
