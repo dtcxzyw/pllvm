@@ -24,6 +24,7 @@ struct Hooks : codegen::CImportHooks {
   }
   void addNamedType(llvm::StringRef, semir::TypeId) override {}
   void applyFunctionDefaults(semir::Function &) override {}
+  bool exportsDeclarations() const override { return false; }
 };
 
 } // namespace
