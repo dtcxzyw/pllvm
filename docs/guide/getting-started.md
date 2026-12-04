@@ -65,6 +65,9 @@ name = "hello"
 path = "src/main.pll"
 ```
 
+The `[[bin]]` table is optional for this layout: `src/main.pll` is discovered
+automatically and the binary takes the package name.
+
 ```llvm
 # src/main.pll
 import pllvm.libc.posix::{write}

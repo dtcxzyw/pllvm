@@ -29,16 +29,23 @@ myapp/
 `pllvm.lock` pins git dependencies. `pllvm.toml` declares the package, its
 targets, dependencies, features, profiles, and build hooks.
 
-A minimal manifest needs only a package name and a target:
+A minimal manifest needs only `[package]`:
 
 ```toml
 [package]
 name = "myapp"
 version = "0.1.0"
+```
 
+`src/main.pll` is discovered automatically as a binary named after the package,
+so a `[[bin]]` table is optional. Declare it when the target needs a different
+name or path, or when it needs `required-features`:
+
+```toml
 [[bin]]
-name = "myapp"
-path = "src/main.pll"
+name = "tool"
+path = "src/tool.pll"
+required-features = ["tool"]
 ```
 
 Most packages add `[dependencies]`, `[features]`, and `[profile.*]` as they
