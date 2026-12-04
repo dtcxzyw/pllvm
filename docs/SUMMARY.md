@@ -33,7 +33,3 @@
 - [Command-line options](contributing/options.md)
 - [Workflow](contributing/workflow.md)
 - [Design traceability](contributing/traceability.md)
-
-# Release notes
-
-- [Release notes](releases.md)
