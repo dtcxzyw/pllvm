@@ -6,7 +6,7 @@ those C translation units into a pllvm package with pllvm.toml and
 src/*.pll; the final build is the ordinary ``pllvm build`` command.
 
 Usage:
-  portc.py new libyaml --url URL --sha256 SHA \
+  portc.py new libyaml --source /path/to/upstream.tar.gz --sha256 SHA \
       --configure './configure --disable-shared' --build 'make'
   portc.py generate work/libyaml/portc.toml
   portc.py build work/libyaml/portc.toml
@@ -24,8 +24,6 @@ import shutil
 import subprocess
 import sys
 import tomllib
-import urllib.parse
-import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -191,8 +189,8 @@ class Manifest:
         return self.section("upstream").get("version", "")
 
     @property
-    def url(self) -> str:
-        return self.section("upstream").get("url", "")
+    def source(self) -> str:
+        return self.section("upstream").get("source", "")
 
     @property
     def sha256(self) -> str:
@@ -308,35 +306,25 @@ def fetch_project(manifest: Manifest, force: bool = False) -> None:
     if existing and not force:
         print(f"vendor: exists ({vendor})")
         return
-    if not manifest.url:
-        raise PortError("upstream.url is required to fetch the vendor tree")
+    if not manifest.source:
+        raise PortError("upstream.source is required to prepare the vendor tree")
     if force and vendor.exists():
         shutil.rmtree(vendor)
 
-    download_dir = manifest.build / "download"
-    download_dir.mkdir(parents=True, exist_ok=True)
-    local_source = Path(manifest.url)
-    if local_source.is_file():
-        name = local_source.name
-    else:
-        name = Path(urllib.parse.urlparse(manifest.url).path).name or "source"
-    archive = download_dir / name
+    source = Path(manifest.source)
+    if not source.is_absolute():
+        source = manifest.dir / source
+    if not source.is_file():
+        raise PortError(
+            f"upstream.source is not a local archive: {source}\n"
+            "portc does not download upstream sources"
+        )
+    archive_dir = manifest.build / "archives"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    archive = archive_dir / source.name
     if not archive.exists() or force:
-        print(f"fetch: {manifest.url}")
-        if local_source.is_file():
-            shutil.copyfile(local_source, archive)
-        else:
-            request = urllib.request.Request(
-                manifest.url, headers={"User-Agent": "pllvm-portc/1"}
-            )
-            try:
-                with (
-                    urllib.request.urlopen(request, timeout=180) as response,
-                    archive.open("wb") as handle,
-                ):
-                    shutil.copyfileobj(response, handle)
-            except Exception as error:  # urllib raises several unrelated types
-                raise PortError(f"download failed: {error}") from error
+        print(f"source: {source}")
+        shutil.copyfile(source, archive)
     digest = sha256_file(archive)
     if manifest.sha256 and digest != manifest.sha256:
         raise PortError(
@@ -389,7 +377,7 @@ def write_porting(manifest: Manifest, digest: str) -> None:
         "",
         f"`vendor/` contains {manifest.name} {manifest.version}:".rstrip(),
         "",
-        f"- URL: {manifest.url}",
+        f"- Source: {manifest.source}",
         f"- SHA256: `{digest}`",
         f"- License: {license_name}",
     ]
@@ -918,7 +906,7 @@ def module_header(
     return (
         f"; {manifest.name} {manifest.version} - {description}\n"
         ";\n"
-        f"; Upstream: {manifest.url}\n"
+        f"; Upstream source: {manifest.source}\n"
         f"; Source: {source_label} (sha256 {digest})\n"
         "; Builtin: @__FILE__\n"
         ";\n"
@@ -1473,7 +1461,7 @@ def write_project_readme(manifest: Manifest, targets: list[ProjectTarget]) -> No
         "",
         description,
         "",
-        f"Upstream: {manifest.url}",
+        f"Upstream source: {manifest.source}",
         "",
         "## Build",
         "",
@@ -1591,7 +1579,7 @@ def write_recipe(path: Path, values: dict) -> None:
     lines = ["[upstream]", f"name = {toml_string(upstream['name'])}"]
     for key in (
         "version",
-        "url",
+        "source",
         "sha256",
         "license",
         "license_file",
@@ -1633,11 +1621,14 @@ def command_new(args: argparse.Namespace) -> None:
     recipe = project / "portc.toml"
     if recipe.exists() and not args.force:
         raise PortError(f"{recipe} already exists; pass --force to replace")
+    source = Path(args.source)
+    if not source.is_absolute():
+        source = source.resolve()
     values = {
         "upstream": {
             "name": project.name,
             "version": args.version,
-            "url": args.url,
+            "source": str(source),
             "sha256": args.sha256,
             "license": args.license,
             "license_file": args.license_file,
@@ -1722,10 +1713,16 @@ def main() -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     new = subparsers.add_parser(
-        "new", parents=[common], help="fetch a project and generate its package"
+        "new",
+        parents=[common],
+        help="unpack a local source archive and generate its package",
     )
     new.add_argument("name", help="project directory under work/")
-    new.add_argument("--url", required=True)
+    new.add_argument(
+        "--source",
+        required=True,
+        help="local upstream source archive",
+    )
     new.add_argument("--sha256", default="")
     new.add_argument("--version", default="")
     new.add_argument("--license", default="")
@@ -1804,7 +1801,9 @@ def main() -> int:
     build.set_defaults(func=command_build)
 
     fetch = subparsers.add_parser(
-        "fetch", parents=[common], help="download and unpack the vendor tree"
+        "fetch",
+        parents=[common],
+        help="unpack the local source archive into vendor",
     )
     fetch.add_argument("recipe", help="portc.toml or project directory")
     fetch.add_argument("--force", action="store_true")

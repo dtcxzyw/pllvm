@@ -39,9 +39,8 @@ These files live under `work/` and are not committed.
 - xz and zstd can emit assembly or ifunc/constructor code. xz was configured
   with `--disable-assembler --disable-clmul-crc`; zstd builds with
   `ZSTD_NO_ASM=1`.
-- GitHub release downloads occasionally fail with a TLS EOF; `curl
-  --http1.1` works. A pre-downloaded archive can be placed in
-  `build/download/` before `portc generate`.
+- Keep the upstream archive locally and point `[upstream] source` at it;
+  `portc fetch` unpacks that archive into `vendor/`.
 
 ## Changes made while porting nginx and Redis
 

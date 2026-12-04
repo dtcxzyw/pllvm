@@ -6,11 +6,11 @@ and is built with the ordinary `pllvm build` command.
 
 ## Quick start
 
-The libyaml port was generated with:
+The libyaml port can be generated with:
 
 ```sh
 python3 tools/portc/portc.py new libyaml \
-  --url https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz \
+  --source /path/to/yaml-0.2.5.tar.gz \
   --sha256 c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4 \
   --version 0.2.5 --license MIT --license-file License \
   --description 'YAML 1.1 parser and emitter' \
@@ -18,9 +18,9 @@ python3 tools/portc/portc.py new libyaml \
   --build 'make' --cflags '-O2 -g' --jobs 16
 ```
 
-`--url` may also be a path to a local archive. `fetch` reuses an existing
-`vendor/` tree, and generated packages never download anything; only
-bootstrapping a missing vendor tree needs the archive.
+`--source` is a local archive path. `fetch` reuses an existing `vendor/` tree,
+and generated packages never download anything; only bootstrapping a missing
+vendor tree needs the archive.
 
 After generation:
 
@@ -66,7 +66,8 @@ and source names.
 
 ## How generation works
 
-1. Download the upstream archive, check its SHA256, and unpack it to `vendor/`.
+1. Use the local upstream archive named by `[upstream] source`, check its
+   SHA256, and unpack it to `vendor/`.
 2. Copy the vendor tree to `build/native-src/` and run the upstream configure
    and build commands there.
 3. A small compiler wrapper records every compile and link command, then runs
@@ -238,11 +239,11 @@ supports target CPU/features and codegen defaults. All of these flow through
 ## Commands
 
 ```sh
-portc.py new NAME --url URL [options]   # fetch, generate, and build
-portc.py generate RECIPE                # regenerate the pllvm package
-portc.py build RECIPE [--regenerate]    # generate if needed, then pllvm build
-portc.py fetch RECIPE                   # download and unpack only
-portc.py clean RECIPE                   # pllvm clean
+portc.py new NAME --source ARCHIVE [options]  # unpack, generate, and build
+portc.py generate RECIPE                      # regenerate the pllvm package
+portc.py build RECIPE [--regenerate]          # generate if needed, then pllvm build
+portc.py fetch RECIPE                         # unpack the local archive only
+portc.py clean RECIPE                         # pllvm clean
 ```
 
 Useful generation options:
@@ -265,7 +266,7 @@ Useful generation options:
 [upstream]
 name = "libyaml"
 version = "0.2.5"
-url = "https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz"
+source = "/path/to/yaml-0.2.5.tar.gz"
 sha256 = "..."
 license = "MIT"
 license_file = "License"

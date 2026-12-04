@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import tomllib
+import zipfile
 
+import pytest
 from tools.portc import portc, portcomments, portlib
 
 
@@ -27,6 +30,33 @@ attributes #1 = { "target-cpu"="x86-64" "target-features"="+sse2,+avx2" }
     assert '"target-features"="+sse2,+avx2"' in normalized
     assert '"target-features"="+sse2"' not in normalized
     assert '"target-cpu"="x86-64"' not in normalized
+
+
+def test_fetch_unpacks_a_local_archive(tmp_path):
+    archive = tmp_path / "source.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("pkg-1.0/README", "hello\n")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    recipe = tmp_path / "portc.toml"
+    recipe.write_text(
+        '[upstream]\nname = "pkg"\nversion = "1.0"\n'
+        f'source = "{archive}"\nsha256 = "{digest}"\n'
+    )
+
+    portc.fetch_project(portc.Manifest(recipe))
+
+    assert (tmp_path / "vendor" / "README").read_text() == "hello\n"
+    assert "Source:" in (tmp_path / "vendor" / "PORTING.md").read_text()
+
+
+def test_fetch_rejects_a_network_source(tmp_path):
+    recipe = tmp_path / "portc.toml"
+    recipe.write_text(
+        '[upstream]\nname = "pkg"\nsource = "https://example.invalid/pkg.tar.gz"\n'
+    )
+
+    with pytest.raises(portc.PortError, match="not a local archive"):
+        portc.fetch_project(portc.Manifest(recipe))
 
 
 def test_write_recipe_records_link_args(tmp_path):
