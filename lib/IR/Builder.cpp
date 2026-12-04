@@ -2,6 +2,7 @@
 #include "pllvm/IR/Builder.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/BinaryFormat/Dwarf.h"
 #include "llvm/IR/BasicBlock.h"
@@ -19,8 +20,6 @@
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/raw_ostream.h"
-
-#include <cstring>
 
 namespace pllvm::builder {
 
@@ -76,7 +75,7 @@ static uint64_t copyString(llvm::StringRef Text, char *Buffer,
                            size_t Capacity) {
   if (Buffer && Capacity) {
     size_t Copy = Text.size() < Capacity - 1 ? Text.size() : Capacity - 1;
-    std::memcpy(Buffer, Text.data(), Copy);
+    llvm::copy(Text.take_front(Copy), Buffer);
     Buffer[Copy] = '\0';
   }
   return Text.size();
@@ -339,26 +338,15 @@ static llvm::CmpInst::Predicate decodeFCmpPredicate(unsigned Predicate) {
 }
 
 static bool isIntegerLike(llvm::Type *Type) {
-  return Type && (Type->isIntegerTy() ||
-                  (Type->isVectorTy() && llvm::cast<llvm::VectorType>(Type)
-                                             ->getElementType()
-                                             ->isIntegerTy()));
+  return Type && Type->isIntOrIntVectorTy();
 }
 
 static bool isFloatLike(llvm::Type *Type) {
-  return Type && (Type->isFloatingPointTy() ||
-                  (Type->isVectorTy() && llvm::cast<llvm::VectorType>(Type)
-                                             ->getElementType()
-                                             ->isFloatingPointTy()));
+  return Type && Type->isFPOrFPVectorTy();
 }
 
 static bool isConditionType(llvm::Type *Type) {
-  if (!Type)
-    return false;
-  if (Type->isIntegerTy(1))
-    return true;
-  return Type->isVectorTy() &&
-         llvm::cast<llvm::VectorType>(Type)->getElementType()->isIntegerTy(1);
+  return Type && Type->isIntOrIntVectorTy(1);
 }
 
 static bool validateCallArguments(llvm::FunctionType *FunctionType,
@@ -376,8 +364,9 @@ static bool validateCallArguments(llvm::FunctionType *FunctionType,
   size_t Fixed = FunctionType->getNumParams();
   for (size_t I = 0; I != Arguments.size() && I < Fixed; ++I) {
     if (Arguments[I]->getType() != FunctionType->getParamType(I)) {
-      Error = "call argument " + std::to_string(I) +
-              " does not match the function type";
+      Error = ("call argument " + llvm::Twine(I) +
+               " does not match the function type")
+                  .str();
       return false;
     }
   }
@@ -729,7 +718,7 @@ Handle Builder::targetExtType(llvm::StringRef Name,
   auto TargetExt = llvm::TargetExtType::getOrError(Module->getContext(), Name,
                                                    ParameterTypes, Integers);
   if (!TargetExt) {
-    P->setError(llvm::toString(TargetExt.takeError()).c_str());
+    P->setError(llvm::toString(TargetExt.takeError()));
     return InvalidHandle;
   }
   P->Types.push_back(*TargetExt);
@@ -3333,15 +3322,9 @@ Handle Builder::icmp(unsigned Predicate, Handle BlockHandle, Handle Lhs,
     P->setError("invalid integer comparison predicate");
     return InvalidHandle;
   }
-  if (Left->getType() != Right->getType() ||
-      !(Left->getType()->isIntegerTy() || Left->getType()->isPointerTy() ||
-        (Left->getType()->isVectorTy() &&
-         (llvm::cast<llvm::VectorType>(Left->getType())
-              ->getElementType()
-              ->isIntegerTy() ||
-          llvm::cast<llvm::VectorType>(Left->getType())
-              ->getElementType()
-              ->isPointerTy())))) {
+  llvm::Type *OperandType = Left->getType();
+  if (OperandType != Right->getType() || (!OperandType->isIntOrIntVectorTy() &&
+                                          !OperandType->isPtrOrPtrVectorTy())) {
     P->setError("icmp operands must have the same integer or pointer type");
     return InvalidHandle;
   }
@@ -4821,11 +4804,7 @@ uint64_t pllvmBuilderMetadataKind(void *Opaque, uint64_t Metadata, char *Buffer,
   if (!Opaque)
     return 0;
   llvm::StringRef Kind = static_cast<Builder *>(Opaque)->metadataKind(Metadata);
-  if (Buffer && Capacity)
-    std::memcpy(Buffer, Kind.data(), std::min(Kind.size(), Capacity - 1));
-  if (Buffer && Capacity)
-    Buffer[std::min(Kind.size(), Capacity - 1)] = '\0';
-  return Kind.size();
+  return copyString(Kind, Buffer, Capacity);
 }
 
 uint64_t pllvmBuilderMetadataOperandCount(void *Opaque, uint64_t Metadata) {
@@ -4846,11 +4825,7 @@ uint64_t pllvmBuilderMetadataStringValue(void *Opaque, uint64_t Metadata,
     return 0;
   llvm::StringRef Value =
       static_cast<Builder *>(Opaque)->metadataStringValue(Metadata);
-  if (Buffer && Capacity)
-    std::memcpy(Buffer, Value.data(), std::min(Value.size(), Capacity - 1));
-  if (Buffer && Capacity)
-    Buffer[std::min(Value.size(), Capacity - 1)] = '\0';
-  return Value.size();
+  return copyString(Value, Buffer, Capacity);
 }
 
 uint64_t pllvmBuilderMetadataIntValue(void *Opaque, uint64_t Metadata) {
@@ -4922,11 +4897,7 @@ uint64_t pllvmBuilderFunctionName(void *Opaque, uint64_t Function, char *Buffer,
   if (!Opaque)
     return 0;
   llvm::StringRef Name = static_cast<Builder *>(Opaque)->functionName(Function);
-  if (Buffer && Capacity)
-    std::memcpy(Buffer, Name.data(), std::min(Name.size(), Capacity - 1));
-  if (Buffer && Capacity)
-    Buffer[std::min(Name.size(), Capacity - 1)] = '\0';
-  return Name.size();
+  return copyString(Name, Buffer, Capacity);
 }
 
 // JIT-facing functions use the current builder. The JIT registers aliases with
@@ -5528,12 +5499,7 @@ uint64_t pllvmBuilderTypeName(void *Opaque, uint64_t Type, char *Buffer,
   if (!Opaque)
     return 0;
   llvm::StringRef Name = static_cast<Builder *>(Opaque)->typeName(Type);
-  if (Buffer && Capacity) {
-    size_t Copy = Name.size() < Capacity - 1 ? Name.size() : Capacity - 1;
-    std::memcpy(Buffer, Name.data(), Copy);
-    Buffer[Copy] = '\0';
-  }
-  return Name.size();
+  return copyString(Name, Buffer, Capacity);
 }
 
 uint64_t pllvmTypeName(uint64_t Type, char *Buffer, size_t Capacity) {
@@ -5541,12 +5507,7 @@ uint64_t pllvmTypeName(uint64_t Type, char *Buffer, size_t Capacity) {
   if (!Builder)
     return 0;
   llvm::StringRef Name = Builder->typeName(Type);
-  if (Buffer && Capacity) {
-    size_t Copy = Name.size() < Capacity - 1 ? Name.size() : Capacity - 1;
-    std::memcpy(Buffer, Name.data(), Copy);
-    Buffer[Copy] = '\0';
-  }
-  return Name.size();
+  return copyString(Name, Buffer, Capacity);
 }
 
 uint64_t pllvmBuilderBr(void *Opaque, uint64_t Block, uint64_t Target) {

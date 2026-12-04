@@ -27,6 +27,7 @@
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/ModRef.h"
+#include "llvm/Support/Path.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Triple.h"
 
@@ -3046,13 +3047,11 @@ llvm::Error Lowering::verifyLoweredFunction(semir::Function &Function,
       Options.Sources->hasBuffer(Location.getFile())) {
     Options.Diagnostics->report(DiagnosticID::err_verify_function, Location,
                                 {Name.str(), Message.str()});
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "verification failed in function '%s': %s",
-                                   Name.str().c_str(), Message.str().c_str());
   }
-  return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                 "verification failed in function '%s': %s",
-                                 Name.str().c_str(), Message.str().c_str());
+  return llvm::createStringError(
+      llvm::inconvertibleErrorCode(),
+      llvm::Twine("verification failed in function '") + Name +
+          "': " + Message);
 }
 
 llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
@@ -3092,12 +3091,10 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
     llvm::StringRef Filename = Sem.SourceFilename;
     if (Filename.empty())
       Filename = "pllvm";
-    llvm::StringRef Directory = ".";
-    size_t Slash = Filename.rfind('/');
-    if (Slash != llvm::StringRef::npos) {
-      Directory = Filename.take_front(Slash);
-      Filename = Filename.drop_front(Slash + 1);
-    }
+    llvm::StringRef Directory = llvm::sys::path::parent_path(Filename);
+    if (Directory.empty())
+      Directory = ".";
+    Filename = llvm::sys::path::filename(Filename);
     if (!Options.DebugCompilationDir.empty())
       Directory = Options.DebugCompilationDir;
     for (size_t I = 0; I != Sem.DebugMetadata.size(); ++I) {
@@ -3135,10 +3132,10 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
     llvm::Type *Type = getType(Function.Type);
     auto *FunctionType = llvm::dyn_cast<llvm::FunctionType>(Type);
     if (!FunctionType)
-      return llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
-          "function '%s' has a non-function type",
-          Sem.Names.get(Function.Name).str().c_str());
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     llvm::Twine("function '") +
+                                         Sem.Names.get(Function.Name) +
+                                         "' has a non-function type");
     llvm::Function *LlvmFn = llvm::Function::Create(
         FunctionType, toLLVMLinkage(Function.Link), Function.AddressSpace,
         Sem.Names.get(Function.Name), Out.get());
@@ -3388,8 +3385,8 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
                                   {llvm::StringRef(Error).trim().str()});
     }
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "module verification failed: %s",
-                                   Error.c_str());
+                                   llvm::Twine("module verification failed: ") +
+                                       Error);
   }
   std::unique_ptr<llvm::Module> Result = std::move(Out);
   return Result;
