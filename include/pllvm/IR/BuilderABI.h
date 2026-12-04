@@ -247,7 +247,7 @@ uint64_t pllvmBuilderFunctionReturn(void *Builder, uint64_t Type);
 uint64_t pllvmBuilderFunctionParamCount(void *Builder, uint64_t Type);
 uint64_t pllvmBuilderFunctionParam(void *Builder, uint64_t Type,
                                    unsigned Index);
-int pllvmBuilderFunctionVararg(void *Builder, uint64_t Type);
+uint64_t pllvmBuilderFunctionVararg(void *Builder, uint64_t Type);
 uint64_t pllvmBuilderTypeName(void *Builder, uint64_t Type, char *Buffer,
                               size_t Capacity);
 uint64_t pllvmBuilderBr(void *Builder, uint64_t Block, uint64_t Target);
@@ -435,7 +435,7 @@ uint64_t pllvmArrayElement(uint64_t Type);
 uint64_t pllvmFunctionReturn(uint64_t Type);
 uint64_t pllvmFunctionParamCount(uint64_t Type);
 uint64_t pllvmFunctionParam(uint64_t Type, unsigned Index);
-int pllvmFunctionVararg(uint64_t Type);
+uint64_t pllvmFunctionVararg(uint64_t Type);
 uint64_t pllvmTypeName(uint64_t Type, char *Buffer, size_t Capacity);
 uint64_t pllvmBr(uint64_t Block, uint64_t Target);
 uint64_t pllvmCondBr(uint64_t Block, uint64_t Condition, uint64_t TrueBlock,

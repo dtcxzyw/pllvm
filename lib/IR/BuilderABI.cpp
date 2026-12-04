@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "BuilderInternal.h"
 
+#include "pllvm/IR/BuilderABI.h"
+
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/IR/Module.h"
 
