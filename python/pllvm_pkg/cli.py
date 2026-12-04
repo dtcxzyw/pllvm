@@ -376,7 +376,12 @@ def build_parser() -> argparse.ArgumentParser:
     new.add_argument("--name")
     new.add_argument("--lib", action="store_true", dest="new_lib")
     new.add_argument("--bin", action="store_true", dest="new_bin")
-    new.add_argument("--vcs", choices=["none"], default="none")
+    new.add_argument(
+        "--vcs",
+        choices=["git", "none"],
+        default="git",
+        help="version control to initialize (default: git)",
+    )
     new.set_defaults(func=command_new, lib=False)
     build = subcommands.add_parser("build", help="build the current package")
     build.add_argument("--release", action="store_true")

@@ -51,6 +51,18 @@ required-features = ["tool"]
 Most packages add `[dependencies]`, `[features]`, and `[profile.*]` as they
 grow.
 
+## Version control
+
+`pllvm new` initializes a Git repository by default. If the destination is
+already inside a Git worktree, it does not create a nested repository. A new
+repository gets a `.gitignore` containing `/build/`.
+
+Use `--vcs none` to skip repository setup:
+
+```sh
+pllvm new myapp --bin --vcs none
+```
+
 ## Targets
 
 Every target is a module. A library becomes an object plus an interface;

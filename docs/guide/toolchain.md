@@ -18,6 +18,9 @@ pllvm check                    # type-check without generating code
 pllvm clean                    # remove build output
 ```
 
+`pllvm new` initializes a Git repository by default unless the package is
+already inside one. Pass `--vcs none` to skip that.
+
 Dependencies are managed with `pllvm add`, `pllvm remove`, `pllvm fetch`,
 `pllvm update`, and `pllvm vendor`. `pllvm tree` prints the resolved graph, and
 `pllvm metadata` prints a machine-readable package description.

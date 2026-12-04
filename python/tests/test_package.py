@@ -14,6 +14,43 @@ def test_new_binary_package(tmp_path, monkeypatch):
     assert "[[bin]]" in manifest
 
 
+def test_new_initializes_git_by_default(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["new", "hello", "--bin"]) == 0
+    root = tmp_path / "hello"
+    assert (root / ".git").is_dir()
+    assert (root / ".gitignore").read_text() == "/build/\n"
+
+
+def test_new_vcs_none_skips_git(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["new", "hello", "--bin", "--vcs", "none"]) == 0
+    root = tmp_path / "hello"
+    assert not (root / ".git").exists()
+    assert not (root / ".gitignore").exists()
+
+
+def test_new_does_not_nest_git_repository(tmp_path, monkeypatch):
+    (tmp_path / ".git").mkdir()
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["new", "hello", "--bin"]) == 0
+    root = tmp_path / "hello"
+    assert not (root / ".git").exists()
+    assert not (root / ".gitignore").exists()
+
+
+def test_new_in_workspace_initializes_workspace_repository(tmp_path, monkeypatch):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "pllvm.toml").write_text("[workspace]\nmembers = []\n")
+    monkeypatch.chdir(workspace)
+    assert cli.main(["new", "crates/a", "--bin"]) == 0
+    assert (workspace / ".git").is_dir()
+    assert (workspace / ".gitignore").read_text() == "/build/\n"
+    assert not (workspace / "crates" / "a" / ".git").exists()
+    assert "crates/a" in (workspace / "pllvm.toml").read_text()
+
+
 def test_add_remove_and_tree(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     assert cli.main(["new", "hello", "--bin"]) == 0

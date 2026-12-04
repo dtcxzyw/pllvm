@@ -48,14 +48,53 @@ from .workspace import (
 )
 
 
+def _find_git_root(start: Path) -> Path | None:
+    for directory in (start, *start.parents):
+        if (directory / ".git").exists():
+            return directory
+    return None
+
+
+def _initialize_git(root: Path) -> None:
+    result = subprocess.run(
+        ["git", "init", "--quiet"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip()
+        suffix = f": {detail}" if detail else ""
+        raise SystemExit(f"pllvm: git init failed{suffix}")
+    gitignore = root / ".gitignore"
+    if not gitignore.exists():
+        gitignore.write_text("/build/\n")
+
+
 def command_new(args: argparse.Namespace) -> int:
     if getattr(args, "new_lib", False) and getattr(args, "new_bin", False):
         raise SystemExit("pllvm: choose --lib or --bin, not both")
+    vcs = getattr(args, "vcs", "git")
+    if vcs not in ("git", "none"):
+        raise SystemExit(f"pllvm: unsupported version control '{vcs}'")
     root = Path(args.path)
     if root.exists() and not root.is_dir():
         raise SystemExit(f"pllvm: '{root}' already exists and is not a directory")
     if root.is_dir() and any(root.iterdir()):
         raise SystemExit(f"pllvm: '{root}' already exists and is not empty")
+    resolved_root = root.resolve()
+    workspace = find_workspace_root(root.parent.resolve())
+    project_root = (
+        workspace
+        if workspace is not None and workspace != resolved_root
+        else resolved_root
+    )
+    if (
+        vcs == "git"
+        and _find_git_root(project_root) is None
+        and shutil.which("git") is None
+    ):
+        raise SystemExit("pllvm: git is required for --vcs git")
     (root / "src").mkdir(parents=True, exist_ok=True)
     name = args.name or root.name
     is_lib = bool(getattr(args, "new_lib", getattr(args, "lib", False)))
@@ -93,7 +132,6 @@ def command_new(args: argparse.Namespace) -> int:
             "  ret i32 0\n"
             "}\n"
         )
-    workspace = find_workspace_root(root.parent.resolve())
     if workspace is not None and workspace != root.resolve():
         workspace_manifest = workspace / MANIFEST
         workspace_document = load_manifest(workspace_manifest)
@@ -112,6 +150,8 @@ def command_new(args: argparse.Namespace) -> int:
             if relative not in members:
                 members.append(relative)
             save_manifest(workspace_manifest, workspace_document)
+    if vcs == "git" and _find_git_root(project_root) is None:
+        _initialize_git(project_root)
     _WORKSPACE_CACHE.clear()
     _PACKAGE_NAME_CACHE.clear()
     print(f"created {root} ({'library' if is_lib else 'binary'} '{name}')")
