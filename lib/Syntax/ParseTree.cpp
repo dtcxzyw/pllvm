@@ -87,50 +87,81 @@ struct NodeKindName {
   llvm::StringLiteral Name;
 };
 
+// clang-format off
 const NodeKindName NodeKindNames[] = {
 #define PLLVM_NODE(NAME) {NodeKind::NAME, #NAME},
-    PLLVM_NODE(File) PLLVM_NODE(ModuleItem) PLLVM_NODE(ModuleAsm) PLLVM_NODE(
-        TypeDefinition) PLLVM_NODE(Comdat) PLLVM_NODE(Global) PLLVM_NODE(FunctionDecl)
-        PLLVM_NODE(FunctionDefinition) PLLVM_NODE(Alias) PLLVM_NODE(IFunc) PLLVM_NODE(
-            AttributeGroup) PLLVM_NODE(MetadataDefinition) PLLVM_NODE(NamedMetadata)
-            PLLVM_NODE(ModuleFlag) PLLVM_NODE(StandaloneMetadata) PLLVM_NODE(
-                Declaration) PLLVM_NODE(Definition) PLLVM_NODE(BasicBlock)
-                PLLVM_NODE(Instruction) PLLVM_NODE(InstructionSyntax) PLLVM_NODE(
-                    Terminator) PLLVM_NODE(MetaImport) PLLVM_NODE(MetaImportC)
-                    PLLVM_NODE(MetaConst) PLLVM_NODE(MetaStaticAssert) PLLVM_NODE(
-                        MetaDefine) PLLVM_NODE(MetaTemplate) PLLVM_NODE(MetaMacro)
-                        PLLVM_NODE(MetaProcMacro) PLLVM_NODE(MetaIf) PLLVM_NODE(
-                            MetaItem) PLLVM_NODE(MetaQuote) PLLVM_NODE(MetaCfgGroup)
-                            PLLVM_NODE(MetaSplice) PLLVM_NODE(MetaList) PLLVM_NODE(
-                                TemplateParameters) PLLVM_NODE(TemplateParameter)
-                                PLLVM_NODE(TemplateArguments) PLLVM_NODE(
-                                    TemplateArgument) PLLVM_NODE(Type) PLLVM_NODE(TypeList)
-                                    PLLVM_NODE(Value) PLLVM_NODE(Constant) PLLVM_NODE(
-                                        ConstantList) PLLVM_NODE(Operand) PLLVM_NODE(OperandList)
-                                        PLLVM_NODE(Parameter) PLLVM_NODE(
-                                            ParameterList) PLLVM_NODE(Attribute)
-                                            PLLVM_NODE(AttributeList) PLLVM_NODE(
-                                                AttributeGroupRef) PLLVM_NODE(Metadata)
-                                                PLLVM_NODE(MetadataList) PLLVM_NODE(
-                                                    MetadataAttachment) PLLVM_NODE(OperandBundle)
-                                                    PLLVM_NODE(BlockList) PLLVM_NODE(
-                                                        Linkage) PLLVM_NODE(CallingConvention)
-                                                        PLLVM_NODE(AddressSpace) PLLVM_NODE(
-                                                            Alignment) PLLVM_NODE(Identifier)
-                                                            PLLVM_NODE(
-                                                                Keyword) PLLVM_NODE(Literal)
-                                                                PLLVM_NODE(Punctuation) PLLVM_NODE(
-                                                                    ComdatName)
-                                                                    PLLVM_NODE(
-                                                                        TemplateName)
-                                                                        PLLVM_NODE(
-                                                                            MacroName)
-                                                                            PLLVM_NODE(
-                                                                                Error)
-                                                                                PLLVM_NODE(
-                                                                                    Deleted)
+    PLLVM_NODE(File)
+    PLLVM_NODE(ModuleItem)
+    PLLVM_NODE(ModuleAsm)
+    PLLVM_NODE(TypeDefinition)
+    PLLVM_NODE(Comdat)
+    PLLVM_NODE(Global)
+    PLLVM_NODE(FunctionDecl)
+    PLLVM_NODE(FunctionDefinition)
+    PLLVM_NODE(Alias)
+    PLLVM_NODE(IFunc)
+    PLLVM_NODE(AttributeGroup)
+    PLLVM_NODE(MetadataDefinition)
+    PLLVM_NODE(NamedMetadata)
+    PLLVM_NODE(ModuleFlag)
+    PLLVM_NODE(StandaloneMetadata)
+    PLLVM_NODE(Declaration)
+    PLLVM_NODE(Definition)
+    PLLVM_NODE(BasicBlock)
+    PLLVM_NODE(Instruction)
+    PLLVM_NODE(InstructionSyntax)
+    PLLVM_NODE(Terminator)
+    PLLVM_NODE(MetaImport)
+    PLLVM_NODE(MetaImportC)
+    PLLVM_NODE(MetaConst)
+    PLLVM_NODE(MetaStaticAssert)
+    PLLVM_NODE(MetaDefine)
+    PLLVM_NODE(MetaTemplate)
+    PLLVM_NODE(MetaMacro)
+    PLLVM_NODE(MetaProcMacro)
+    PLLVM_NODE(MetaIf)
+    PLLVM_NODE(MetaItem)
+    PLLVM_NODE(MetaQuote)
+    PLLVM_NODE(MetaCfgGroup)
+    PLLVM_NODE(MetaSplice)
+    PLLVM_NODE(MetaList)
+    PLLVM_NODE(TemplateParameters)
+    PLLVM_NODE(TemplateParameter)
+    PLLVM_NODE(TemplateArguments)
+    PLLVM_NODE(TemplateArgument)
+    PLLVM_NODE(Type)
+    PLLVM_NODE(TypeList)
+    PLLVM_NODE(Value)
+    PLLVM_NODE(Constant)
+    PLLVM_NODE(ConstantList)
+    PLLVM_NODE(Operand)
+    PLLVM_NODE(OperandList)
+    PLLVM_NODE(Parameter)
+    PLLVM_NODE(ParameterList)
+    PLLVM_NODE(Attribute)
+    PLLVM_NODE(AttributeList)
+    PLLVM_NODE(AttributeGroupRef)
+    PLLVM_NODE(Metadata)
+    PLLVM_NODE(MetadataList)
+    PLLVM_NODE(MetadataAttachment)
+    PLLVM_NODE(OperandBundle)
+    PLLVM_NODE(BlockList)
+    PLLVM_NODE(Linkage)
+    PLLVM_NODE(CallingConvention)
+    PLLVM_NODE(AddressSpace)
+    PLLVM_NODE(Alignment)
+    PLLVM_NODE(Identifier)
+    PLLVM_NODE(Keyword)
+    PLLVM_NODE(Literal)
+    PLLVM_NODE(Punctuation)
+    PLLVM_NODE(ComdatName)
+    PLLVM_NODE(TemplateName)
+    PLLVM_NODE(MacroName)
+    PLLVM_NODE(Error)
+    PLLVM_NODE(Deleted)
 #undef PLLVM_NODE
 };
+// clang-format on
 
 } // namespace
 
