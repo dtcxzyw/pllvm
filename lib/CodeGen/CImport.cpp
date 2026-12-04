@@ -68,14 +68,7 @@
 namespace pllvm::codegen {
 
 static uint64_t hashHeaderContents(llvm::StringRef Contents) {
-  uint64_t Hash = 1469598103934665603ull;
-  Hash ^= Contents.size();
-  Hash *= 1099511628211ull;
-  for (char C : Contents) {
-    Hash ^= static_cast<unsigned char>(C);
-    Hash *= 1099511628211ull;
-  }
-  return Hash;
+  return static_cast<uint64_t>(llvm::hash_value(Contents));
 }
 
 static std::string decodeCStringLiteral(llvm::StringRef Text) {
@@ -226,8 +219,7 @@ private:
         return std::nullopt;
       return static_cast<int64_t>(static_cast<unsigned char>(Decoded.front()));
     }
-    bool IdentifierStart = (Text[0] >= 'a' && Text[0] <= 'z') ||
-                           (Text[0] >= 'A' && Text[0] <= 'Z') || Text[0] == '_';
+    bool IdentifierStart = llvm::isAlpha(Text[0]) || Text[0] == '_';
     if (IdentifierStart) {
       auto It = Integers.find(Text);
       if (It == Integers.end())
@@ -828,11 +820,6 @@ CImporter::Impl::buildCRecordLayout(clang::RecordDecl *Decl) {
     return Layout;
   }
 
-  auto AlignUp = [](uint64_t Value, uint64_t Alignment) {
-    if (Alignment <= 1)
-      return Value;
-    return (Value + Alignment - 1) / Alignment * Alignment;
-  };
   uint64_t PackedOffset = 0;
   uint64_t NaturalOffset = 0;
   uint64_t MaxAlign = 1;
@@ -842,7 +829,8 @@ CImporter::Impl::buildCRecordLayout(clang::RecordDecl *Decl) {
   uint64_t NaturalSize = 0;
   for (const Field &Field : Fields) {
     PackedMatches &= Field.Offset == PackedOffset;
-    NaturalOffset = AlignUp(NaturalOffset, Field.Align);
+    NaturalOffset =
+        llvm::alignTo(NaturalOffset, std::max<uint64_t>(Field.Align, 1));
     NaturalMatches &= Field.Offset == NaturalOffset;
     PackedOffset += Field.Size;
     NaturalOffset += Field.Size;
@@ -850,7 +838,7 @@ CImporter::Impl::buildCRecordLayout(clang::RecordDecl *Decl) {
     NaturalSize = NaturalOffset;
     MaxAlign = std::max(MaxAlign, Field.Align);
   }
-  NaturalSize = AlignUp(NaturalSize, MaxAlign);
+  NaturalSize = llvm::alignTo(NaturalSize, MaxAlign);
   if (PackedMatches && Size == PackedSize && Align == 1) {
     Layout.Packed = true;
   } else if (!(NaturalMatches && Size == NaturalSize && Align == MaxAlign)) {
@@ -2272,15 +2260,9 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
   for (const std::string &Header : Headers)
     Resolved.push_back(resolveHeaderPath(Directories, Header));
   llvm::SmallString<256> HeaderPath = Resolved.front();
-  std::string HeaderText = Headers.front();
-  size_t HeaderTextSize = HeaderText.size() + 2 * (Headers.size() - 1);
-  for (const std::string &Header : Headers.drop_front())
-    HeaderTextSize += Header.size();
-  HeaderText.reserve(HeaderTextSize);
-  for (size_t I = 1; I != Headers.size(); ++I)
-    HeaderText += ", " + Headers[I];
+  std::string HeaderText = llvm::join(Headers, ", ");
 
-  uint64_t CacheKey = 1469598103934665603ull;
+  uint64_t CacheKey = 0;
   if (!Options.CacheDir.empty()) {
     llvm::SmallVector<std::string, 8> ArgumentStorage;
     ArgumentStorage.push_back("-x");
@@ -2303,17 +2285,12 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
       ArgumentStorage.push_back("-std=" + Options.Standard);
 
     auto Mix = [&](llvm::StringRef Value) {
-      CacheKey ^= Value.size();
-      CacheKey *= 1099511628211ull;
-      for (char C : Value) {
-        CacheKey ^= static_cast<unsigned char>(C);
-        CacheKey *= 1099511628211ull;
-      }
+      CacheKey = llvm::hash_combine(CacheKey, Value);
     };
     Mix("pllvm.importC.v3");
     Mix(pllvm::version());
     Mix(clang::getClangFullVersion());
-    Mix(std::to_string(Resolved.size()));
+    CacheKey = llvm::hash_combine(CacheKey, Resolved.size());
     for (const llvm::SmallString<256> &Path : Resolved) {
       Mix(Path);
       if (auto HeaderBuffer = llvm::MemoryBuffer::getFile(Path))
@@ -2580,7 +2557,8 @@ void CImporter::Impl::createCExportWrapper(
   semir::TypeId SourceType = Source.Type;
   static unsigned ExportCounter = 0;
   std::string InternalName =
-      "__pllvm_c_export_" + std::to_string(ExportCounter++) + "_" + SourceName;
+      ("__pllvm_c_export_" + llvm::Twine(ExportCounter++) + "_" + SourceName)
+          .str();
   Source.Name = Module.Names.add(InternalName);
   Source.Link = semir::Linkage::Internal;
   Source.CExportName = Module.Names.add(ExportName);
@@ -2624,7 +2602,8 @@ void CImporter::Impl::createCExportWrapper(
     semir::ValueId Value = Module.Values.add(
         semir::ValueKind::Argument, AbiParams[I], static_cast<uint32_t>(I));
     Stored.Params.push_back(Value);
-    Stored.ParamNames.push_back(Module.Names.add("arg" + std::to_string(I)));
+    Stored.ParamNames.push_back(
+        Module.Names.add(("arg" + llvm::Twine(I)).str()));
     Stored.ParamAttributes.emplace_back();
   }
   semir::BlockId BlockId =
@@ -2843,9 +2822,9 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
     llvm::ArrayRef<CAbiInfo> ParameterAbi, CAbiInfo ReturnAbi,
     llvm::StringRef SourceName) {
   static unsigned WrapperCounter = 0;
-  std::string WrapperName = "__pllvm_c_abi_" +
-                            std::to_string(WrapperCounter++) + "_" +
-                            SourceName.str();
+  std::string WrapperName =
+      ("__pllvm_c_abi_" + llvm::Twine(WrapperCounter++) + "_" + SourceName)
+          .str();
   semir::Function Wrapper;
   Wrapper.Name = Module.Names.add(WrapperName);
   Wrapper.Type =
@@ -2862,7 +2841,8 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
     semir::ValueId Value = Module.Values.add(
         semir::ValueKind::Argument, LogicalParams[I], static_cast<uint32_t>(I));
     Stored.Params.push_back(Value);
-    Stored.ParamNames.push_back(Module.Names.add("arg" + std::to_string(I)));
+    Stored.ParamNames.push_back(
+        Module.Names.add(("arg" + llvm::Twine(I)).str()));
     Stored.ParamAttributes.emplace_back();
   }
   semir::BlockId BlockId =
@@ -3385,14 +3365,9 @@ uint64_t CImporter::headerSetFingerprint(const CImportOptions &Options,
     llvm::sys::fs::remove(UmbrellaPath);
     return 0;
   }
-  uint64_t Hash = 1469598103934665603ull;
+  uint64_t Hash = 0;
   auto Mix = [&](llvm::StringRef Value) {
-    Hash ^= Value.size();
-    Hash *= 1099511628211ull;
-    for (char C : Value) {
-      Hash ^= static_cast<unsigned char>(C);
-      Hash *= 1099511628211ull;
-    }
+    Hash = llvm::hash_combine(Hash, Value);
   };
   clang::SourceManager &SourceManager = Unit->Unit->getSourceManager();
   llvm::StringRef MainFile;

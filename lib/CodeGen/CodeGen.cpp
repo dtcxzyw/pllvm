@@ -4,6 +4,7 @@
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringSwitch.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
 #include "llvm/IR/DebugInfo.h"
 #include "llvm/IR/LegacyPassManager.h"
@@ -12,6 +13,7 @@
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/Process.h"
 #include "llvm/Support/Program.h"
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/raw_ostream.h"
@@ -29,7 +31,6 @@
 #include "clang/Driver/Job.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
 
-#include <cstdlib>
 #include <memory>
 #include <string>
 #include <utility>
@@ -41,19 +42,19 @@
 namespace pllvm::codegen {
 
 static llvm::Error makeError(const llvm::Twine &Message) {
-  return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
-                                 Message.str().c_str());
+  return llvm::createStringError(Message);
 }
 
 /// Locates the clang driver used for code generation and linking. An explicit
 /// PLLVM_CLANG overrides the clang installed alongside the linked LLVM, and
 /// PATH is the fallback.
 static llvm::Expected<std::string> findClang(llvm::StringRef Purpose) {
-  if (const char *Env = std::getenv("PLLVM_CLANG"); Env && Env[0] != '\0') {
-    if (!llvm::sys::fs::can_execute(Env))
-      return makeError(llvm::Twine("cannot execute PLLVM_CLANG='") + Env +
+  if (auto Env = llvm::sys::Process::GetEnv("PLLVM_CLANG");
+      Env && !Env->empty()) {
+    if (!llvm::sys::fs::can_execute(*Env))
+      return makeError(llvm::Twine("cannot execute PLLVM_CLANG='") + *Env +
                        "' for " + Purpose);
-    return std::string(Env);
+    return *Env;
   }
   if (PLLVM_CLANG_PATH[0] != '\0' &&
       llvm::sys::fs::can_execute(PLLVM_CLANG_PATH))
@@ -85,8 +86,8 @@ openOutput(llvm::StringRef Output) {
   auto Stream = std::make_unique<llvm::raw_fd_ostream>(Output, Error,
                                                        llvm::sys::fs::OF_None);
   if (Error)
-    return llvm::createStringError(Error, "cannot write '%s'",
-                                   Output.str().c_str());
+    return llvm::createStringError(Error, llvm::Twine("cannot write '") +
+                                              Output + "'");
   return Stream;
 }
 
@@ -184,15 +185,12 @@ void initializeTargets() {
 }
 
 llvm::CodeGenOptLevel parseOptimizationLevel(llvm::StringRef Level) {
-  if (Level.empty() || Level == "0")
-    return llvm::CodeGenOptLevel::None;
-  if (Level == "1")
-    return llvm::CodeGenOptLevel::Less;
-  if (Level == "2")
-    return llvm::CodeGenOptLevel::Default;
-  if (Level == "3" || Level == "s" || Level == "z")
-    return llvm::CodeGenOptLevel::Aggressive;
-  return llvm::CodeGenOptLevel::Default;
+  return llvm::StringSwitch<llvm::CodeGenOptLevel>(Level)
+      .Cases({"", "0"}, llvm::CodeGenOptLevel::None)
+      .Case("1", llvm::CodeGenOptLevel::Less)
+      .Case("2", llvm::CodeGenOptLevel::Default)
+      .Cases({"3", "s", "z"}, llvm::CodeGenOptLevel::Aggressive)
+      .Default(llvm::CodeGenOptLevel::Default);
 }
 
 llvm::Expected<std::unique_ptr<llvm::TargetMachine>>
@@ -289,8 +287,8 @@ static llvm::Error writeModuleWithClang(llvm::Module &Module,
     std::error_code Error;
     llvm::raw_fd_ostream Stream(BitcodePath, Error, llvm::sys::fs::OF_None);
     if (Error)
-      return llvm::createStringError(Error, "cannot write '%s'",
-                                     BitcodePath.str().str().c_str());
+      return llvm::createStringError(Error, llvm::Twine("cannot write '") +
+                                                BitcodePath.str() + "'");
     llvm::WriteBitcodeToFile(Module, Stream);
   }
 
@@ -364,13 +362,7 @@ static llvm::Error writeModuleWithClang(llvm::Module &Module,
   if (!Settings.DwarfVersion.empty())
     Arguments.push_back("-gdwarf-" + Settings.DwarfVersion);
   if (!Settings.Sanitizers.empty()) {
-    std::string Sanitizers;
-    for (const std::string &Sanitizer : Settings.Sanitizers) {
-      if (!Sanitizers.empty())
-        Sanitizers += ",";
-      Sanitizers += Sanitizer;
-    }
-    Arguments.push_back("-fsanitize=" + Sanitizers);
+    Arguments.push_back("-fsanitize=" + llvm::join(Settings.Sanitizers, ","));
   }
   if (Settings.PgoGenerate) {
     Arguments.push_back(Settings.PgoContextSensitive ? "-fcs-profile-generate"
@@ -478,8 +470,8 @@ llvm::Error writeModule(llvm::Module &Module, llvm::StringRef Output,
     DwoStream = std::make_unique<llvm::raw_fd_ostream>(DwoPath, DwoError,
                                                        llvm::sys::fs::OF_None);
     if (DwoError)
-      return llvm::createStringError(DwoError, "cannot write '%s'",
-                                     DwoPath.str().str().c_str());
+      return llvm::createStringError(DwoError, llvm::Twine("cannot write '") +
+                                                   DwoPath.str() + "'");
   }
 
   llvm::legacy::PassManager PassManager;
@@ -563,13 +555,7 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
     Arguments.push_back(Settings.Triple);
   }
   if (!Settings.Sanitizers.empty()) {
-    std::string Sanitizers;
-    for (const std::string &Sanitizer : Settings.Sanitizers) {
-      if (!Sanitizers.empty())
-        Sanitizers += ",";
-      Sanitizers += Sanitizer;
-    }
-    Arguments.push_back("-fsanitize=" + Sanitizers);
+    Arguments.push_back("-fsanitize=" + llvm::join(Settings.Sanitizers, ","));
   }
   if (Settings.LTO == "thin")
     Arguments.push_back("-flto=thin");
