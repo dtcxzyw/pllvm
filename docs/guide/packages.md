@@ -5,6 +5,11 @@ is no central registry and no semantic-version solver: dependencies are git
 repositories or local paths. The package tool is a Python program with
 uv-managed dependencies, but compiled programs do not depend on Python.
 
+The package model deliberately follows [Cargo][cargo], Rust's package manager
+and build tool. Manifests, lockfiles, features, profiles, workspaces, and target
+selection use the same ideas. pllvm implements its own format and tool, but the
+vocabulary should feel familiar to Cargo users.
+
 ## Layout
 
 ```text
@@ -303,3 +308,5 @@ are rejected because they can generate arbitrary code.
 
 The package commands are described in [Toolchain](toolchain.md). For a complete
 option list, run `pllvm <command> --help`.
+
+[cargo]: https://doc.rust-lang.org/cargo/

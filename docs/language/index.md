@@ -26,7 +26,9 @@ clang supplies startup code and linking.
 
 - **A compile-time layer.** Templates, hygienic macros, procedural macros, and
   meta functions generate or transform IR before the program is emitted. The
-  layer is erased from the runtime program.
+  layer is erased from the runtime program. The design follows Rust's
+  [generics](https://doc.rust-lang.org/reference/items/generics.html) and
+  [macros](https://doc.rust-lang.org/reference/macros.html).
 - **Modules and imports.** Each file is a module with a path, an interface, and
   explicit imports.
 - **C interoperability.** `importC` lowers C headers into pllvm declarations,

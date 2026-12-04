@@ -2,6 +2,9 @@
 
 Templates are typed, parameterized IR definitions. Each distinct argument list
 produces a concrete definition, and the optimizer decides whether to inline it.
+They fill the role that generics fill in Rust; the design follows
+[Rust's generics](https://doc.rust-lang.org/reference/items/generics.html) while
+keeping pllvm's IR syntax.
 
 ## Definition and instantiation
 

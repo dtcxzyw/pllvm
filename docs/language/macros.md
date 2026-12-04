@@ -6,6 +6,11 @@ before parsing and type checking, so a macro sees syntax rather than a checked
 module. [Procedural macros](proc-macros.md) are the other option: they build IR
 objects through the builder after checking.
 
+The design borrows from Rust's
+[`macro_rules!`](https://doc.rust-lang.org/reference/macros-by-example.html):
+hygienic expansion, quoted fragments, and explicit splices. The syntax and
+fragment model are pllvm's own.
+
 ## A first macro
 
 ```llvm

@@ -110,6 +110,14 @@ compiles and links the package, and `pllvm run` executes it.
 - [User guide](https://dtcxzyw.github.io/pllvm/guide/)
 - [Contributor guide](https://dtcxzyw.github.io/pllvm/contributing/)
 
+## Credits
+
+The package model follows [Cargo](https://doc.rust-lang.org/cargo/), and the
+compile-time layer follows Rust's
+[generics](https://doc.rust-lang.org/reference/items/generics.html) and
+[macros](https://doc.rust-lang.org/reference/macros.html). These links
+acknowledge prior art; pllvm is not affiliated with the Rust or Cargo projects.
+
 ## License
 
 pllvm is licensed under the Apache License 2.0. See [LICENSE](LICENSE).

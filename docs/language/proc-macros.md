@@ -5,6 +5,11 @@ constructs IR directly. It never returns tokens and nothing is reparsed. It runs
 after name resolution and type checking, so it sees a checked module and can
 insert functions, globals, types, blocks, instructions, attributes, and metadata.
 
+The model follows Rust's [procedural
+macros](https://doc.rust-lang.org/reference/procedural-macros.html): compiler
+code runs at compile time and constructs code through an API. pllvm uses its own
+builder ABI and IR objects.
+
 ## Defining a macro
 
 ```llvm
