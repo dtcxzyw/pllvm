@@ -357,6 +357,14 @@ bool isKnownTemplateConstraint(llvm::StringRef Name) {
       .Default(false);
 }
 
+bool isTypeKeyword(llvm::StringRef Spelling) {
+  return Spelling == "void" || Spelling == "ptr" || Spelling == "label" ||
+         Spelling == "token" || Spelling == "metadata" || Spelling == "str" ||
+         Spelling == "list" || Spelling == "target" || Spelling == "vscale" ||
+         isIntegerTypeName(Spelling) || isByteTypeName(Spelling) ||
+         isFloatTypeName(Spelling);
+}
+
 bool isTypeStart(const Token &Token) {
   switch (Token.Kind) {
   case TokenKind::LocalName:

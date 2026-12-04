@@ -167,6 +167,7 @@ bool isByteTypeName(llvm::StringRef Name);
 bool isFloatTypeName(llvm::StringRef Name);
 bool isKnownTemplateConstraint(llvm::StringRef Name);
 bool isTypeStart(const Token &Token);
+bool isTypeKeyword(llvm::StringRef Spelling);
 semir::FloatKind getFloatKind(llvm::StringRef Name);
 const llvm::fltSemantics &getFloatSemantics(semir::FloatKind Kind);
 std::optional<unsigned> getPredicate(llvm::StringRef Name, bool IsFloat);

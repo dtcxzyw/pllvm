@@ -444,11 +444,7 @@ uint64_t Sema::Impl::getTypeSize(semir::TypeId Type) const {
 }
 
 bool Sema::Impl::isTypeKeyword(llvm::StringRef Spelling) const {
-  return Spelling == "void" || Spelling == "ptr" || Spelling == "label" ||
-         Spelling == "token" || Spelling == "metadata" || Spelling == "str" ||
-         Spelling == "list" || Spelling == "target" || Spelling == "vscale" ||
-         isIntegerTypeName(Spelling) || isByteTypeName(Spelling) ||
-         isFloatTypeName(Spelling);
+  return pllvm::isTypeKeyword(Spelling);
 }
 
 void Sema::Impl::refreshTypeIndex() {

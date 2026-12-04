@@ -9,6 +9,7 @@ add_library(pllvmSema STATIC
   SemaImports.cpp
   SemaIntrinsics.cpp
   SemaMeta.cpp
+  MetaJITEvaluator.cpp
   SemaMetadata.cpp
   SemaProcMacroEval.cpp
   SemaProcMacros.cpp
