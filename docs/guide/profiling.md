@@ -81,3 +81,9 @@ locations. Debug line information is preserved for sample profiles. `!prof` and
 - C libraries compiled separately need their own PGO build.
 - Source changes invalidate profile data; retrain or remap it.
 - Coverage instrumentation and reporting are not supported.
+
+## BOLT
+
+BOLT is a post-link optimizer and is not integrated with pllvm. If you use it,
+link with `-Wl,--emit-relocs` (for example via `[build] link-args`), keep
+symbols, and use the BOLT tools from the same LLVM 24 toolchain.
