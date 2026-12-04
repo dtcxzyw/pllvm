@@ -153,6 +153,31 @@ entry:
 
 Keep a procedural macro when generation is actually parameterized or repeated.
 
+## Flags and annotations
+
+Builder instructions carry the same facts as source IR. Helpers such as
+`@pllvm.add`, `@pllvm.sub`, and `@pllvm.mul` accept an optional trailing integer
+flag mask. The generic `@pllvm.instruction` constructor exposes flags,
+predicate, alignment, and fast-math fields directly. The mask uses the parser's
+internal `nuw`, `nsw`, `nneg`, ... bit encoding; named flag constructors are not
+exposed yet.
+
+Attributes are built with `@pllvm.attribute_*` and attached with
+`@pllvm.add_function_attr`, `@pllvm.add_return_attr`,
+`@pllvm.add_param_attr`, `@pllvm.add_global_attr`, or
+`@pllvm.add_call_site_attr`. Metadata uses `@pllvm.metadata_*` with
+`@pllvm.attach_metadata`, `@pllvm.attach_value_metadata`,
+`@pllvm.add_module_flag`, or `@pllvm.named_metadata`. Target CPU, features, and
+tuning are set with `@pllvm.set_function_target_cpu`,
+`@pllvm.set_function_target_features`, and `@pllvm.set_function_tune_cpu`.
+
+```llvm
+; $a, $b, and $f are handles from the surrounding macro.
+$sum = call value @pllvm.add($a, $b, i64 1) ; nuw
+$noundef = call attribute @pllvm.attribute_enum("noundef")
+call void @pllvm.add_return_attr($f, $noundef)
+```
+
 ## Imports
 
 Procedural macro definitions are part of the module interface. An importer can
