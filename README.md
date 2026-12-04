@@ -2,45 +2,106 @@
 
 [![CI](https://github.com/dtcxzyw/pllvm/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dtcxzyw/pllvm/actions/workflows/ci.yml)
 
-pllvm is a general-purpose programming language built on a portable dialect of
-LLVM IR. It keeps the IR explicit while adding the structure needed for larger
-programs, and defines its semantics on the LLVM IR abstract machine.
+pllvm is a "general-purpose programming language" whose runtime semantics are
+the LLVM IR abstract machine. A source file is an LLVM IR module, extended with
+the compile-time features that hand-written IR normally lacks: templates,
+hygienic macros, procedural macros, and a module system.
 
-The [language manual](docs/README.md) covers the language and toolchain. The
-compiler is under active development; the manual describes the language and
-toolchain behavior implemented in this tree.
+Because the runtime language is IR, the LLVM verifier, optimizer, and code
+generators operate on exactly what you write. The compile-time layer runs inside
+the compiler and is gone before the program is emitted.
 
-## Development setup
+## A first program
+
+```llvm
+import pllvm.libc.posix::{write}
+
+@msg = private unnamed_addr constant [6 x i8] c"hello\0A"
+
+define i32 @main() {
+entry:
+  %n = call i64 @write(i32 1, ptr @msg, i64 6)
+  ret i32 0
+}
+```
+
+The import pulls in libc declarations shipped with the toolchain. There is no
+pllvm runtime and no hidden startup code; clang supplies the C startup files and
+links against the system libc.
+
+Templates parameterize an IR definition by types or constants, and macros are
+compile-time functions that build or return code:
+
+```llvm
+template define T @add<T: integer>(T %a, T %b) {
+entry:
+  %r = add T %a, %b
+  ret T %r
+}
+
+macro @twice($body: code) -> code {
+  quote {
+    $body
+    $body
+  }
+}
+```
+
+`@add<i32>` instantiates the template for `i32`; `@twice!(...)` expands the
+macro at compile time. Generated code carries no template or macro machinery.
+
+## What pllvm adds
+
+- `#[cfg]`, `meta if`, and pure meta functions for compile-time configuration.
+- Templates with monomorphization, and hygienic and procedural macros.
+- Module imports with selective lists, aliases, globs, and interfaces.
+- `importC` for C headers, `#[c_export]` for C APIs, and bundled `pllvm.libc`
+  declarations.
+- Debug line tables, PGO, optimization remarks, and cross-target code
+  generation through clang.
+- A package tool that resolves dependencies, builds modules, links binaries,
+  and runs tests and benchmarks.
+
+## Build from source
 
 ```sh
 # Linux or macOS
 ./setup.sh
 
-# Windows (PowerShell, with MSVC installed)
+# Windows (PowerShell, with the Visual Studio C++ workload installed)
 .\setup.ps1
-```
 
-The scripts are idempotent. They install the pinned LLVM/clang, uv, the Python
-tooling environment, GoogleTest, and the pre-commit hook. Windows support
-assumes the Visual Studio C++ workload; see the
-[build guide](docs/contributing/building.md) for supplying a matching nightly
-toolchain.
-
-## Build and test
-
-```sh
 cmake --preset dev
 cmake --build --preset dev
-ctest --preset dev
-cmake --build --preset dev --target check-pllvm
+./build/dev/bin/pllvm --version
 ```
 
-## Learn more
+The setup scripts are idempotent and install the pinned LLVM/clang, uv, the
+Python tooling environment, GoogleTest, and the pre-commit hook. The `release`,
+`asan`, and `ubsan` presets use the same source tree with different build
+settings.
+
+## Create a package
+
+```sh
+./build/dev/bin/pllvm new hello --bin
+cd hello
+../build/dev/bin/pllvm run
+```
+
+`pllvm new` writes a `pllvm.toml` manifest and a `src/main.pll`. `pllvm build`
+compiles and links the package, and `pllvm run` executes it.
+
+## Documentation
 
 - [Getting started](docs/guide/getting-started.md)
 - [Language reference](docs/language/README.md)
+- [User guide](docs/guide/README.md)
 - [Contributor guide](docs/contributing/README.md)
 - [Release notes](docs/releases.md)
+
+The [LLVM Language Reference](https://llvm.org/docs/LangRef.html) defines the
+IR baseline that pllvm sources are written in.
 
 ## License
 
