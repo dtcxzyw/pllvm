@@ -128,6 +128,18 @@ jobs:
           (cd "$work/hello" && "$pllvm" clean)
           test ! -d "$work/hello/build"
 
+      - name: Install layout
+        run: |
+          prefix="$RUNNER_TEMP/pllvm-install"
+          PLLVM_INSTALL_PRESET=dev PLLVM_INSTALL_SKIP_BUILD=1 \
+            ./install.sh "$prefix"
+          test -f "$prefix/share/pllvm/library/libc/stdlib.pll"
+          work=$(mktemp -d)
+          "$prefix/bin/pllvm" new "$work/installed" --bin
+          (cd "$work/installed" && "$prefix/bin/pllvm" run) \
+            > "$work/installed.out"
+          grep -q "hello, world" "$work/installed.out"
+
   fuzz:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04

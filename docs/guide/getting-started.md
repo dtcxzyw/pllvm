@@ -27,6 +27,19 @@ The `dev` preset uses Ninja and writes binaries to `build/dev/bin`. The
 `release`, `asan`, and `ubsan` presets build the same source with different
 settings.
 
+## Install to a prefix
+
+`install.sh` builds the selected preset and installs the compiler, the Python
+package tool, and the bundled library sources:
+
+```sh
+./install.sh /usr/local
+```
+
+The default preset is `release`. Set `PLLVM_INSTALL_PRESET=dev` to install a
+development build, or `PLLVM_INSTALL_SKIP_BUILD=1` to install an existing
+`build/<preset>` tree.
+
 ## A first program
 
 Create a package and run it:

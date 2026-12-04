@@ -97,6 +97,29 @@ outside Linux until they grow per-platform expectations.
 Libraries are written under `build/<preset>/lib`, and the compiler binary is
 `build/<preset>/bin/pllvm`. `compile_commands.json` is generated for tooling.
 
+## Installing
+
+`install.sh` builds the `release` preset and installs into a prefix:
+
+```sh
+./install.sh /usr/local
+PLLVM_INSTALL_PRESET=dev ./install.sh "$HOME/.local"
+```
+
+The installed layout is relocatable:
+
+```text
+<prefix>/bin/pllvm
+<prefix>/share/pllvm/library/libc/*.pll
+<prefix>/share/pllvm/python/pllvm_pkg/*.py
+```
+
+The compiler looks for library sources relative to its own executable and falls
+back to the copies embedded at build time. `PLLVM_LIBC_DIR` overrides the libc
+source directory. The package tool is invoked with the Python interpreter on
+`PATH`; set `PLLVM_PYTHON` to choose one explicitly. `PLLVM_PYTHONPATH`
+overrides the installed package-tool directory.
+
 ## Documentation
 
 The manual is an mdBook rooted at `book.toml` and sourced from `docs/`. With

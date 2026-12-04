@@ -3,11 +3,15 @@
 
 #include "LibcPackageSources.inc"
 
-#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/StringMap.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Path.h"
+
+#include <memory>
+#include <string>
 
 namespace pllvm::libc {
-
-namespace {
 
 /// One bundled libc area. The generated arrays end with a NUL terminator that
 /// is not part of the source text.
@@ -16,7 +20,7 @@ struct AreaSource {
   llvm::ArrayRef<unsigned char> Source;
 };
 
-const AreaSource Areas[] = {
+static const AreaSource Areas[] = {
     {"ctype", llvm::ArrayRef<unsigned char>(LibcCtypeSourceData,
                                             sizeof(LibcCtypeSourceData) - 1)},
     {"limits", llvm::ArrayRef<unsigned char>(LibcLimitsSourceData,
@@ -37,7 +41,22 @@ const AreaSource Areas[] = {
                                             sizeof(LibcPosixSourceData) - 1)},
 };
 
-} // namespace
+static std::string SourceDirectory;
+static llvm::StringMap<std::unique_ptr<std::string>> LoadedSources;
+
+static llvm::StringRef getEmbeddedSource(llvm::StringRef Area) {
+  for (const AreaSource &Source : Areas)
+    if (Source.Name == Area)
+      return llvm::StringRef(
+          reinterpret_cast<const char *>(Source.Source.data()),
+          Source.Source.size());
+  return {};
+}
+
+void setSourceDirectory(llvm::StringRef Directory) {
+  SourceDirectory = Directory.str();
+  LoadedSources.clear();
+}
 
 bool isLibcPackage(llvm::StringRef ModulePath) {
   return ModulePath.starts_with("pllvm.libc.");
@@ -45,12 +64,21 @@ bool isLibcPackage(llvm::StringRef ModulePath) {
 
 llvm::StringRef getLibcPackageSource(llvm::StringRef ModulePath) {
   llvm::StringRef Area = ModulePath.rsplit('.').second;
-  for (const AreaSource &Source : Areas)
-    if (Source.Name == Area)
-      return llvm::StringRef(
-          reinterpret_cast<const char *>(Source.Source.data()),
-          Source.Source.size());
-  return {};
+  std::string AreaName = Area.str();
+  if (!SourceDirectory.empty()) {
+    auto It = LoadedSources.find(AreaName);
+    if (It != LoadedSources.end())
+      return *It->second;
+    llvm::SmallString<256> File(SourceDirectory);
+    llvm::sys::path::append(File, AreaName + ".pll");
+    auto Buffer = llvm::MemoryBuffer::getFile(File);
+    if (Buffer) {
+      auto &Slot = LoadedSources[AreaName];
+      Slot = std::make_unique<std::string>((*Buffer)->getBuffer().str());
+      return *Slot;
+    }
+  }
+  return getEmbeddedSource(Area);
 }
 
 } // namespace pllvm::libc

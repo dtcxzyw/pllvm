@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 project(pllvm VERSION 24.0.0 LANGUAGES C CXX)
 
+include(GNUInstallDirs)
+
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -189,7 +191,11 @@ if(APPLE)
   # Imported Homebrew or unpacked nightly dylibs are not in a default dyld
   # search path for build-tree binaries.
   set(CMAKE_BUILD_RPATH "${LLVM_PREFIX}/lib")
-  set(CMAKE_INSTALL_RPATH "${LLVM_PREFIX}/lib")
+endif()
+if(NOT WIN32)
+  # Installed binaries still load the shared LLVM libraries from the LLVM
+  # installation, which is not necessarily on the default loader path.
+  set(CMAKE_INSTALL_RPATH "${LLVM_LIBRARY_DIRS}")
 endif()
 # The supported Windows configuration uses clang++ (the GNU-style driver), so
 # gate on the compiler ID rather than the simulated target toolchain.
@@ -243,3 +249,14 @@ add_subdirectory(tools/pllvm)
 add_subdirectory(unittests)
 add_subdirectory(test)
 add_subdirectory(fuzz)
+
+install(TARGETS pllvm RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/library/libc"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/pllvm/library"
+        FILES_MATCHING PATTERN "*.pll")
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/python/pllvm_pkg"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/pllvm/python"
+        FILES_MATCHING PATTERN "*.py"
+        PATTERN "__pycache__" EXCLUDE)
+install(FILES "${PROJECT_SOURCE_DIR}/LICENSE"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/pllvm")

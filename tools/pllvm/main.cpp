@@ -1,19 +1,78 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Driver/Driver.h"
+#include "pllvm/Driver/LibcPackage.h"
 #include "pllvm/Driver/Options.h"
 #include "pllvm/Support/Demangle.h"
 #include "pllvm/Support/Version.h"
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/InitLLVM.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <cstdint>
 #include <cstdlib>
 #include <string>
+
+int main(int argc, char **argv);
+
+static bool isDirectory(llvm::StringRef Path) {
+  bool Result = false;
+  return !llvm::sys::fs::is_directory(Path, Result) && Result;
+}
+
+static std::string executableDirectory(const char *Argv0) {
+  std::string Executable = llvm::sys::fs::getMainExecutable(
+      Argv0, reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(&main)));
+  llvm::SmallString<256> Directory(Executable);
+  llvm::sys::path::remove_filename(Directory);
+  return Directory.str().str();
+}
+
+static void configureLibcSource(const char *Argv0) {
+  if (const char *Directory = std::getenv("PLLVM_LIBC_DIR");
+      Directory && *Directory && isDirectory(Directory)) {
+    pllvm::libc::setSourceDirectory(Directory);
+    return;
+  }
+  std::string ExecutableDir = executableDirectory(Argv0);
+  llvm::SmallString<256> Installed(ExecutableDir);
+  llvm::sys::path::append(Installed, "..", "share", "pllvm");
+  llvm::sys::path::append(Installed, "library", "libc");
+  if (isDirectory(Installed)) {
+    pllvm::libc::setSourceDirectory(Installed);
+    return;
+  }
+  llvm::SmallString<256> Source(PLLVM_SOURCE_DIR);
+  llvm::sys::path::append(Source, "library", "libc");
+  if (isDirectory(Source))
+    pllvm::libc::setSourceDirectory(Source);
+}
+
+static std::string installedPythonDirectory(const char *Argv0) {
+  if (const char *Directory = std::getenv("PLLVM_PYTHONPATH");
+      Directory && *Directory && isDirectory(Directory))
+    return Directory;
+  std::string ExecutableDir = executableDirectory(Argv0);
+  llvm::SmallString<256> Candidate(ExecutableDir);
+  llvm::sys::path::append(Candidate, "..", "share", "pllvm", "python");
+  return isDirectory(Candidate) ? Candidate.str().str() : std::string();
+}
+
+static std::string findPython() {
+  if (const char *Python = std::getenv("PLLVM_PYTHON"); Python && *Python)
+    return Python;
+  for (const char *Name : {"python3", "python"}) {
+    auto Program = llvm::sys::findProgramByName(Name);
+    if (Program)
+      return *Program;
+  }
+  return {};
+}
 
 static bool isPackageCommand(llvm::StringRef Argument) {
   return Argument == "new" || Argument == "build" || Argument == "run" ||
@@ -32,31 +91,54 @@ static void setEnvVar(const char *Name, llvm::StringRef Value) {
 }
 
 static int runPackageCommand(int Argc, char **Argv) {
-  auto Uv = llvm::sys::findProgramByName("uv");
-  if (!Uv) {
-    llvm::errs() << "pllvm: uv is required for package commands\n";
-    return 1;
-  }
   llvm::SmallString<256> CompilerPath;
   if (llvm::sys::fs::real_path(Argv[0], CompilerPath))
     CompilerPath = Argv[0];
   setEnvVar("PLLVM_COMPILER", CompilerPath);
-  std::string PythonPath = std::string(PLLVM_SOURCE_DIR) + "/python";
-  setEnvVar("PYTHONPATH", PythonPath);
 
   llvm::SmallVector<llvm::StringRef, 16> Arguments;
-  Arguments.push_back(*Uv);
-  Arguments.push_back("run");
-  Arguments.push_back("--project");
-  Arguments.push_back(PLLVM_SOURCE_DIR);
-  Arguments.push_back("python");
-  Arguments.push_back("-m");
-  Arguments.push_back("pllvm_pkg");
+  std::string Program;
+  std::string PythonDirectory = installedPythonDirectory(Argv[0]);
+  if (!PythonDirectory.empty()) {
+    Program = findPython();
+    if (Program.empty()) {
+      llvm::errs() << "pllvm: Python 3.11 or newer is required for package "
+                      "commands\n";
+      return 1;
+    }
+    setEnvVar("PYTHONPATH", PythonDirectory);
+    Arguments.push_back(Program);
+    Arguments.push_back("-m");
+    Arguments.push_back("pllvm_pkg");
+  } else {
+    auto Uv = llvm::sys::findProgramByName("uv");
+    if (!Uv) {
+      llvm::errs() << "pllvm: uv is required to run package commands from a "
+                      "source tree\n";
+      return 1;
+    }
+    Program = *Uv;
+    std::string SourceDirectory = PLLVM_SOURCE_DIR;
+    if (!isDirectory(SourceDirectory)) {
+      llvm::errs() << "pllvm: package tooling is not installed; expected "
+                      "share/pllvm/python next to the executable\n";
+      return 1;
+    }
+    std::string PythonPath = SourceDirectory + "/python";
+    setEnvVar("PYTHONPATH", PythonPath);
+    Arguments.push_back(Program);
+    Arguments.push_back("run");
+    Arguments.push_back("--project");
+    Arguments.push_back(SourceDirectory);
+    Arguments.push_back("python");
+    Arguments.push_back("-m");
+    Arguments.push_back("pllvm_pkg");
+  }
   for (int I = 1; I < Argc; ++I)
     Arguments.push_back(Argv[I]);
   std::string Error;
-  int Result =
-      llvm::sys::ExecuteAndWait(*Uv, Arguments, std::nullopt, {}, 0, 0, &Error);
+  int Result = llvm::sys::ExecuteAndWait(Program, Arguments, std::nullopt, {},
+                                         0, 0, &Error);
   if (Result == -1 && !Error.empty())
     llvm::errs() << "pllvm: " << Error << '\n';
   return Result;
@@ -64,6 +146,7 @@ static int runPackageCommand(int Argc, char **Argv) {
 
 int main(int argc, char **argv) {
   llvm::InitLLVM Init(argc, argv);
+  configureLibcSource(argv[0]);
   llvm::StringRef Command =
       argc > 1 ? llvm::StringRef(argv[1]) : llvm::StringRef();
   if (isPackageCommand(Command))

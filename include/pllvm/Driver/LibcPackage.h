@@ -10,6 +10,11 @@ namespace pllvm::libc {
 /// package.
 bool isLibcPackage(llvm::StringRef ModulePath);
 
+/// Selects a directory of installed `<area>.pll` sources. Missing areas fall
+/// back to the sources embedded in the compiler. An empty path restores the
+/// embedded sources.
+void setSourceDirectory(llvm::StringRef Directory);
+
 /// Returns the pllvm source for a bundled libc area. The path must satisfy
 /// isLibcPackage.
 llvm::StringRef getLibcPackageSource(llvm::StringRef ModulePath);

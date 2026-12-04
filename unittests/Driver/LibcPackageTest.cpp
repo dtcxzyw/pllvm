@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Driver/LibcPackage.h"
 
+#include "llvm/ADT/SmallString.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/Path.h"
+#include "llvm/Support/raw_ostream.h"
+
 #include "gtest/gtest.h"
 
 #include <string>
@@ -27,4 +32,27 @@ TEST(LibcPackage, ProvidesEveryArea) {
 
 TEST(LibcPackage, RejectsUnknownArea) {
   EXPECT_TRUE(libc::getLibcPackageSource("pllvm.libc.unknown").empty());
+}
+
+TEST(LibcPackage, PrefersInstalledSources) {
+  llvm::SmallString<128> Directory;
+  ASSERT_FALSE(
+      llvm::sys::fs::createUniqueDirectory("pllvm-libc-test", Directory));
+  llvm::SmallString<128> File(Directory);
+  llvm::sys::path::append(File, "stdlib.pll");
+  {
+    std::error_code Error;
+    llvm::raw_fd_ostream Stream(File, Error);
+    ASSERT_FALSE(Error);
+    Stream << "installed stdlib source";
+  }
+
+  libc::setSourceDirectory(Directory);
+  EXPECT_EQ(libc::getLibcPackageSource("pllvm.libc.stdlib"),
+            "installed stdlib source");
+  libc::setSourceDirectory("");
+  EXPECT_TRUE(libc::getLibcPackageSource("pllvm.libc.stdlib")
+                  .contains("SPDX-License-Identifier"));
+
+  llvm::sys::fs::remove_directories(Directory);
 }

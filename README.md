@@ -82,6 +82,16 @@ Python tooling environment, GoogleTest, and the pre-commit hook. The `release`,
 `asan`, and `ubsan` presets use the same source tree with different build
 settings.
 
+To build a release tree and install it under a prefix:
+
+```sh
+./install.sh /usr/local
+```
+
+The script installs the compiler, the Python package tool, and the bundled
+library sources. Use `PLLVM_INSTALL_PRESET=dev` to install a development build,
+or `PLLVM_INSTALL_SKIP_BUILD=1` to install an existing `build/<preset>` tree.
+
 ## Create a package
 
 ```sh
