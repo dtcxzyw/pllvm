@@ -382,6 +382,7 @@ struct NullCImportHooks : CImportHooks {
   }
   void addNamedType(llvm::StringRef, semir::TypeId) override {}
   void applyFunctionDefaults(semir::Function &) override {}
+  bool exportsDeclarations() const override { return false; }
 };
 
 struct ParsedUnit {
@@ -1945,6 +1946,12 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
     else if (!Hooks.hasFunction(FunctionName))
       Hooks.addFunction(FunctionName, Id);
   };
+  auto QualifyExportedWrapper = [&](semir::FunctionId Id) {
+    if (Hooks.exportsDeclarations() && !NameSpace.empty())
+      Module.Functions[Id.getRawEncoding()].Name =
+          Module.Names.add(QualifiedName);
+    return Id;
+  };
 
   semir::FunctionId FirstExposed;
   std::optional<semir::FunctionId> ReuseReal;
@@ -2045,9 +2052,9 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
       return;
     }
     semir::Function &Real = Module.Functions[ReuseReal->getRawEncoding()];
-    semir::FunctionId Exposed =
+    semir::FunctionId Exposed = QualifyExportedWrapper(
         createCAbiWrapper(*ReuseReal, Real.Type, LogicalParams, ParameterAbi,
-                          ReturnAbi, FunctionName);
+                          ReturnAbi, FunctionName));
     RegisterNames(Exposed);
     // Wrapper creation also registers the unqualified C name; keep it pointing
     // at the first namespace's wrapper.
@@ -2090,8 +2097,9 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
 
   semir::FunctionId Exposed = RealId;
   if (Aggregate) {
-    Exposed = createCAbiWrapper(RealId, RealType, LogicalParams, ParameterAbi,
-                                ReturnAbi, FunctionName);
+    Exposed = QualifyExportedWrapper(
+        createCAbiWrapper(RealId, RealType, LogicalParams, ParameterAbi,
+                          ReturnAbi, FunctionName));
   } else if (!Hooks.hasFunction(FunctionName)) {
     Hooks.addFunction(FunctionName, RealId);
   }
@@ -2842,7 +2850,8 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
   Wrapper.Name = Module.Names.add(WrapperName);
   Wrapper.Type =
       Module.Types.addFunction(ReturnAbi.LogicalType, LogicalParams, false);
-  Wrapper.Link = semir::Linkage::Internal;
+  Wrapper.Link = Hooks.exportsDeclarations() ? semir::Linkage::LinkOnceODR
+                                             : semir::Linkage::Internal;
   semir::FunctionId WrapperId(static_cast<uint32_t>(Module.Functions.size()));
   Module.Functions.push_back(std::move(Wrapper));
   semir::Function &Stored = Module.Functions[WrapperId.getRawEncoding()];

@@ -1473,6 +1473,9 @@ void ParserImpl::parseSimpleItem(NodeKind Kind) {
 
 void ParserImpl::parseDeclaration(bool IsDefinition) {
   TokenIndex Start = Cursor.getIndex();
+  if (Cursor.atKeyword("pub"))
+    Cursor.advance();
+  TokenIndex DeclStart = Cursor.getIndex();
   Cursor.advance(); // define or declare
 
   // The declaration ends at the first line break outside brackets. A function
@@ -1480,14 +1483,14 @@ void ParserImpl::parseDeclaration(bool IsDefinition) {
   // scan would walk the whole body. It only decides whether the name belongs to
   // the declaration; a name reached before the end needs no clamp, so skip the
   // scan unless the header has no name.
-  TokenIndex NameIndex = findFirstOf(TokenKind::GlobalName, Start);
+  TokenIndex NameIndex = findFirstOf(TokenKind::GlobalName, DeclStart);
   TokenIndex End;
   bool EndKnown = false;
-  if (!IsDefinition || !nameIsInDeclaration(Start, NameIndex)) {
+  if (!IsDefinition || !nameIsInDeclaration(DeclStart, NameIndex)) {
     End = findEndOfLine(Start);
     EndKnown = true;
     if (NameIndex.getRawEncoding() > End.getRawEncoding())
-      NameIndex = Start;
+      NameIndex = DeclStart;
   }
   TokenIndex BodyOpen;
   TokenIndex HeaderEnd;
@@ -1507,8 +1510,8 @@ void ParserImpl::parseDeclaration(bool IsDefinition) {
     HeaderEnd = End;
   }
   uint32_t FirstChild = static_cast<uint32_t>(Tree.size());
-  if (NameIndex.isValid() && NameIndex != Start)
-    parseFunctionHeaderNodes(Start, NameIndex, HeaderEnd);
+  if (NameIndex.isValid() && NameIndex != DeclStart)
+    parseFunctionHeaderNodes(DeclStart, NameIndex, HeaderEnd);
 
   if (!IsDefinition) {
     Cursor.advancePast(End);
@@ -2104,6 +2107,20 @@ ParsedFile ParserImpl::parse() {
     }
     if (Cursor.atKeyword("declare")) {
       parseDeclaration(false);
+      continue;
+    }
+    if (Cursor.atKeyword("pub") && Cursor.atKeyword(1, "declare")) {
+      parseDeclaration(false);
+      continue;
+    }
+    if (Cursor.atKeyword("pub") && Cursor.atKeyword(1, "importC")) {
+      parseSimpleItem(NodeKind::MetaImportC);
+      continue;
+    }
+    if (Cursor.atKeyword("pub") &&
+        Cursor.peek(1).Kind == TokenKind::GlobalName &&
+        Cursor.peek(2).Kind == TokenKind::Equal) {
+      parseGlobalItem();
       continue;
     }
     if (Cursor.atKeyword("module") && Cursor.atKeyword(1, "asm")) {

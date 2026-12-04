@@ -2,7 +2,7 @@
 ; RUN: %FileCheck %s --input-file=%t.plli
 ; RUN: %pllvm iface dump %t.plli | %FileCheck %s --check-prefix=DUMP
 ; RUN: %pllvm iface dump %s | %FileCheck %s --check-prefix=SOURCE
-; CHECK: pllvm-interface 13
+; CHECK: pllvm-interface 14
 ; CHECK: module interface-complete
 ; CHECK: target x86_64
 ; CHECK: datalayout e-
@@ -36,7 +36,7 @@ const $N = i64 7
 const $PI = double 1.500000e+00
 const $NAME = [4 x i8] c"abc\00"
 
-declare i32 @external(i32)
+pub declare i32 @external(i32)
 
 meta define i64 @helper() {
 entry:

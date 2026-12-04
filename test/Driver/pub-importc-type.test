@@ -1,0 +1,11 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: printf '%%s\n' 'typedef struct { int x; } Point;' 'Point make_point(int x);' > %t/app/src/ffi.h
+; RUN: printf '%%s\n' 'pub importC "ffi.h" as ffi' > %t/app/src/ffi.pll
+; RUN: printf '%%s\n' 'import ffi' '' 'define i32 @main() {' 'entry:' '  %%p = call %%ffi.Point @ffi.make_point(i32 7)' '  %%x = extractvalue %%ffi.Point %%p, 0' '  %%ok = icmp eq i32 %%x, 7' '  %%bad = select i1 %%ok, i32 0, i32 1' '  ret i32 %%bad' '}' > %t/app/src/main.pll
+; RUN: printf '%%s\n' 'typedef struct { int x; } Point;' 'Point make_point(int x) { Point p = { x }; return p; }' > %t/app/helper.c
+; RUN: printf '\n[build]\nlink-args = ["helper.c"]\n' >> %t/app/pllvm.toml
+; RUN: cd %t/app && %pllvm build
+; RUN: cd %t/app && %pllvm run
+
+; Re-exported C imports carry their types and aggregate ABI wrappers, not only
+; simple external function declarations.

@@ -1,0 +1,8 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: printf '%%s\n' 'pub declare i32 @puts(ptr)' > %t/app/src/ffi.pll
+; RUN: printf '%%s\n' 'import ffi::{puts}' '' '@msg = private unnamed_addr constant [3 x i8] c"hi\00"' '' 'define i32 @main() {' 'entry:' '  %%r = call i32 @puts(ptr @msg)' '  %%z = sub i32 %%r, %%r' '  ret i32 %%z' '}' > %t/app/src/main.pll
+; RUN: cd %t/app && %pllvm build
+; RUN: cd %t/app && %pllvm run
+
+; pub declare contributes a declaration to the module interface, and an
+; importer can select it like a normal exported name.

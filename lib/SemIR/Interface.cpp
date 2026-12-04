@@ -404,6 +404,19 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
   Os << "datalayout " << DataLayout << "\n";
   Os << "config " << Configuration << "\n";
   Os << "mangling " << ManglingVersion << "\n";
+  const bool IsLibcModule = ModulePath.starts_with("pllvm.libc.");
+  auto IsVisibleFunction = [&](const Function &Function) {
+    if (Function.IsPlaceholder || Function.IsImported ||
+        Function.Link == Linkage::Internal || Function.Link == Linkage::Private)
+      return false;
+    return !Function.IsDeclaration || Function.IsExported || IsLibcModule;
+  };
+  auto IsVisibleGlobal = [&](const Global &Global) {
+    if (Global.IsImported || Global.Link == Linkage::Internal ||
+        Global.Link == Linkage::Private)
+      return false;
+    return !Global.IsDeclaration || Global.IsExported || IsLibcModule;
+  };
   for (const std::string &Path : Module.ImportPaths)
     Os << "imports " << Path << "\n";
   Os << "cache-hash " << llvm::utohexstr(Module.CacheHash) << "\n";
@@ -446,8 +459,7 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
        << encodeConstant(Module, Constant.Value) << "\n";
   }
   for (const Function &Function : Module.Functions) {
-    if (Function.IsPlaceholder || Function.IsImported ||
-        Function.Link == Linkage::Internal || Function.Link == Linkage::Private)
+    if (!IsVisibleFunction(Function))
       continue;
     Os << (Function.IsDeclaration ? "declare function " : "function ")
        << Module.Names.get(Function.Name) << " ";
@@ -455,8 +467,7 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
     Os << "\n";
   }
   for (const Global &Global : Module.Globals) {
-    if (Global.IsImported || Global.Link == Linkage::Internal ||
-        Global.Link == Linkage::Private)
+    if (!IsVisibleGlobal(Global))
       continue;
     Os << (Global.IsDeclaration ? "declare global " : "global ")
        << Module.Names.get(Global.Name) << " ";
@@ -464,8 +475,7 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
     Os << "\n";
   }
   for (const Function &Function : Module.Functions) {
-    if (Function.IsPlaceholder || Function.Link == Linkage::Internal ||
-        Function.Link == Linkage::Private)
+    if (!IsVisibleFunction(Function))
       continue;
     if (Function.IsDeclaration && Function.Link == Linkage::External &&
         Function.Vis == Visibility::Default &&
@@ -505,7 +515,7 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
        << "\n";
   }
   for (const Global &Global : Module.Globals) {
-    if (Global.Link == Linkage::Internal || Global.Link == Linkage::Private)
+    if (!IsVisibleGlobal(Global))
       continue;
     if (Global.IsDeclaration && Global.Link == Linkage::External &&
         Global.Vis == Visibility::Default &&
@@ -575,8 +585,7 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
        << Module.Names.get(Comdat.Kind) << "\n";
 
   for (const Function &Function : Module.Functions) {
-    if (Function.IsPlaceholder || Function.Link == Linkage::Internal ||
-        Function.Link == Linkage::Private)
+    if (!IsVisibleFunction(Function))
       continue;
     llvm::StringRef Name = Module.Names.get(Function.Name);
     writeAttributes(Module, "function", Name, Function.ReturnAttributes,
@@ -599,7 +608,7 @@ void writeInterface(const Module &Module, llvm::StringRef ModulePath,
     WriteTarget(Function.TuneCpu, "tune-cpu");
   }
   for (const Global &Global : Module.Globals) {
-    if (Global.Link == Linkage::Internal || Global.Link == Linkage::Private)
+    if (!IsVisibleGlobal(Global))
       continue;
     writeAttributes(Module, "global", Module.Names.get(Global.Name),
                     Global.Attributes, "global", Os);

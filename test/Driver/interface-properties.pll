@@ -17,4 +17,4 @@ define dllexport dso_local preserve_mostcc i32 @entry(i32 %x) local_unnamed_addr
 entry:
   ret i32 %x
 }
-declare void @decl() addrspace(1) partition "part.d"
+pub declare void @decl() addrspace(1) partition "part.d"

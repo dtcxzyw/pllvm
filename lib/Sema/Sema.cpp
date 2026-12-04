@@ -1020,12 +1020,16 @@ struct Sema::Impl : codegen::CImportHooks,
   }
   void addFunction(llvm::StringRef Name, semir::FunctionId Id) override {
     FunctionNames[Name] = Id;
+    if (CurrentCImportPublic)
+      Module.Functions[Id.getRawEncoding()].IsExported = true;
   }
   bool hasGlobal(llvm::StringRef Name) const override {
     return GlobalNames.count(Name) != 0;
   }
   void addGlobal(llvm::StringRef Name, semir::GlobalId Id) override {
     GlobalNames[Name] = Id;
+    if (CurrentCImportPublic)
+      Module.Globals[Id.getRawEncoding()].IsExported = true;
   }
   bool hasConstant(llvm::StringRef Name) const override {
     return findLocalConst(Name) || ConstValues.count(Name) != 0;
@@ -1036,10 +1040,17 @@ struct Sema::Impl : codegen::CImportHooks,
   }
   void addNamedType(llvm::StringRef Name, semir::TypeId Type) override {
     NamedTypes[Name] = Type;
+    if (!CurrentCImportPublic)
+      return;
+    for (const semir::ExportedType &Exported : Module.ExportedTypes)
+      if (Exported.Type == Type)
+        return;
+    Module.ExportedTypes.push_back({Module.Names.add(Name), Type});
   }
   void applyFunctionDefaults(semir::Function &Function) override {
     applyDefaultAttributes(Function, true);
   }
+  bool exportsDeclarations() const override { return CurrentCImportPublic; }
 
   struct FunctionInfo {
     semir::FunctionId ID;
@@ -1094,6 +1105,8 @@ struct Sema::Impl : codegen::CImportHooks,
   semir::FunctionId CurrentFunction;
   llvm::StringMap<semir::ComdatId> Comdats;
   std::unique_ptr<codegen::CImporter> CImporterState;
+  /// Set while importing the declarations of a `pub importC` statement.
+  bool CurrentCImportPublic = false;
   std::unique_ptr<meta::Interpreter> MetaInterpreter;
   const FunctionInfo *ActiveFunctionInfo = nullptr;
   bool FileFastMathSeen = false;
@@ -2593,6 +2606,24 @@ void Sema::Impl::run() {
     }
     return false;
   };
+  // An inline body is copied into importers, so declarations it references are
+  // part of the body's interface even without an explicit `pub declare`.
+  auto ExportReferencedDeclaration = [&](llvm::StringRef Name) {
+    auto Fit = FunctionNames.find(Name);
+    if (Fit != FunctionNames.end()) {
+      semir::Function &Referenced =
+          Module.Functions[Fit->second.getRawEncoding()];
+      if (Referenced.IsDeclaration)
+        Referenced.IsExported = true;
+      return;
+    }
+    auto Git = GlobalNames.find(Name);
+    if (Git != GlobalNames.end()) {
+      semir::Global &Referenced = Module.Globals[Git->second.getRawEncoding()];
+      if (Referenced.IsDeclaration)
+        Referenced.IsExported = true;
+    }
+  };
   for (const FunctionInfo &Info : FunctionInfos) {
     if (!Info.HasBody || !Info.Node.isValid() || !Info.ID.isValid())
       continue;
@@ -2621,12 +2652,13 @@ void Sema::Impl::run() {
       if (File.Tokens.getToken(I).Kind != TokenKind::GlobalName)
         continue;
       std::string Reference = stripSigil(File.Tokens.getSpelling(I));
-      if (!IsInternalSymbol(Reference))
-        continue;
-      Diagnostics.report(DiagnosticID::err_inline_local_reference,
-                         File.Tokens.getLocation(I),
-                         {FunctionName.str(), Reference});
-      break;
+      if (IsInternalSymbol(Reference)) {
+        Diagnostics.report(DiagnosticID::err_inline_local_reference,
+                           File.Tokens.getLocation(I),
+                           {FunctionName.str(), Reference});
+        break;
+      }
+      ExportReferencedDeclaration(Reference);
     }
     semir::Module::InlineFunction Inline;
     Inline.Name = Function.Name;
@@ -4041,6 +4073,7 @@ void Sema::Impl::parseGlobal(NodeId Node) {
                      this->syntax().Tree.getTokenIndex(Node),
                      this->syntax().Tree.getEndTokenIndex(Node));
   semir::NameId NameId;
+  bool IsPublic = Cursor.consumeKeyword("pub");
   std::string Name = stripSigil(Cursor.spelling());
   TokenIndex NameIndex = Cursor.getIndex();
   if (llvm::StringRef(Name).starts_with("_pllvm_"))
@@ -4252,6 +4285,7 @@ void Sema::Impl::parseGlobal(NodeId Node) {
   Global.DLLStorage = DllStorage;
   Global.IsConstant = IsConstant;
   Global.IsDeclaration = IsDeclaration;
+  Global.IsExported = IsPublic;
   Global.IsThreadLocal = IsThreadLocal;
   Global.TLS = TlsModel;
   Global.AddressSpace = AddressSpace;
@@ -5122,8 +5156,6 @@ void Sema::Impl::importDeclarations() {
   for (ImportedModule &Import : Options.ImportedModules) {
     if (!Import.Module)
       continue;
-    bool IsLibcPackage =
-        llvm::StringRef(Import.Path).starts_with("pllvm.libc.");
     llvm::DenseMap<uint32_t, semir::TypeId> TypeCache;
     llvm::DenseMap<uint32_t, semir::ConstantId> ConstantCache;
     const semir::Module &Source = *Import.Module;
@@ -5251,9 +5283,7 @@ void Sema::Impl::importDeclarations() {
         Add(Import.Alias + "." + SourceName.str());
     };
     for (const semir::Function &Function : Source.Functions) {
-      if (Function.IsDeclaration && !IsLibcPackage)
-        continue;
-      if (Function.Link == semir::Linkage::Internal ||
+      if (Function.IsImported || Function.Link == semir::Linkage::Internal ||
           Function.Link == semir::Linkage::Private)
         continue;
       llvm::StringRef Name = Source.Names.get(Function.Name);
@@ -5301,7 +5331,10 @@ void Sema::Impl::importDeclarations() {
                   ? Source.Names.get(Function.ParamNames[Param])
                   : llvm::StringRef()));
         }
-        Declaration.Link = Function.Link;
+        // A definition carried in an interface stays in the defining object.
+        // The importing module only needs an external declaration for it.
+        Declaration.Link =
+            Function.IsDeclaration ? Function.Link : semir::Linkage::External;
         Declaration.Vis = Function.Vis;
         Declaration.DLLStorage = Function.DLLStorage;
         Declaration.CC = Function.CC;
@@ -5346,9 +5379,7 @@ void Sema::Impl::importDeclarations() {
       RegisterFunction(Name, LocalName, Id);
     }
     for (const semir::Global &Global : Source.Globals) {
-      if (Global.IsDeclaration && !IsLibcPackage)
-        continue;
-      if (Global.Link == semir::Linkage::Internal ||
+      if (Global.IsImported || Global.Link == semir::Linkage::Internal ||
           Global.Link == semir::Linkage::Private)
         continue;
       llvm::StringRef Name = Source.Names.get(Global.Name);
@@ -5532,6 +5563,7 @@ void Sema::Impl::importCHeaders() {
     TokenCursor Cursor(this->syntax().Tokens,
                        this->syntax().Tree.getTokenIndex(Item),
                        this->syntax().Tree.getEndTokenIndex(Item));
+    bool IsPublic = Cursor.consumeKeyword("pub");
     if (!Cursor.consumeKeyword("importC"))
       continue;
     llvm::SmallVector<std::string, 0> Headers;
@@ -5564,7 +5596,9 @@ void Sema::Impl::importCHeaders() {
             {"importC requires an 'as' namespace"});
       continue;
     }
+    CurrentCImportPublic = IsPublic;
     getCImporter().importHeaders(Headers, NameSpace);
+    CurrentCImportPublic = false;
   }
 }
 
@@ -13670,6 +13704,7 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
                      this->syntax().Tree.getEndTokenIndex(Node));
   bool IsDefinition =
       this->syntax().Tree.getNodeKind(Node) == NodeKind::FunctionDefinition;
+  bool IsPublic = Cursor.consumeKeyword("pub");
   if (!Cursor.consumeKeyword(IsDefinition ? "define" : "declare")) {
     error(DiagnosticID::err_expected_token, Cursor.getIndex(),
           {IsDefinition ? "define" : "declare", Cursor.spelling().str()});
@@ -14035,6 +14070,7 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
   Function.CC = Cc;
   Function.IsDeclaration = !IsDefinition;
   Function.IsExternal = !IsDefinition;
+  Function.IsExported = IsPublic;
   Function.DsoLocal = DsoLocal;
   Function.UnnamedAddr = HeaderUnnamedAddr;
   Function.ReturnAttributes = std::move(ReturnAttrs);

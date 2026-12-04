@@ -382,6 +382,8 @@ struct Function {
   bool IsExternal = false;
   bool IsPlaceholder = false;
   bool IsImported = false;
+  /// A `pub declare` is re-exported by this module's interface.
+  bool IsExported = false;
   bool HasCExport = false;
   NameId CExportName;
   llvm::SmallVector<ValueId, 0> Params;
@@ -441,6 +443,8 @@ struct Global {
   bool IsConstant = false;
   bool IsDeclaration = false;
   bool IsImported = false;
+  /// A `pub importC` binding is re-exported by this module's interface.
+  bool IsExported = false;
   bool IsThreadLocal = false;
   TLSModel TLS = TLSModel::GeneralDynamic;
   bool HasCExport = false;

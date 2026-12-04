@@ -110,6 +110,13 @@ library; link flags belong in the package manifest or profile. Results are
 cached by header set, include paths, defines, target, C standard, and compiler
 version. `importC` does not participate in the module import graph.
 
+A plain `importC` binding is local to its module. Use
+`pub importC "header.h" as c` to put the imported functions, globals, and types
+in the module interface, so another module can `import ffi` and use `@ffi.name`
+or `%ffi.Type` without repeating the header import. Aggregate returns and
+parameters carry a linkable ABI wrapper. Imported declarations are not
+re-exported transitively.
+
 ## Exporting a C API
 
 A C API is declared in pllvm with `#[c_*]` attributes. The compiler validates

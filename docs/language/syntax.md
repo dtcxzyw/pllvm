@@ -24,6 +24,9 @@ covers the additions and the placement rules.
 | Layout operator | `sizeof(%T)`, `alignof(%T)`, `offsetof(%T, .fd)` |
 | Module import | `import foo.util` |
 | C header import | `importC "header.h" as name` |
+| Re-exported declaration | `pub declare i32 @puts(ptr)` |
+| Re-exported external global | `pub @errno = external global i32` |
+| Re-exported C header import | `pub importC "header.h" as name` |
 | Conditional item or instruction | `#[cfg(...)]` |
 | Function target override | `#[target(cpu = "...", features = [...], tune = "...")]` |
 
@@ -180,6 +183,9 @@ contents.
 - Template instantiations are allowed wherever a symbol reference is allowed.
 - `#[cfg]` applies to the next item, instruction, or `{ ... }` group. The
   braces group items; they do not create a lexical scope.
+- `pub` is accepted only before `declare`, an external global item, and
+  `importC`. It re-exports that declaration or C import; runtime definitions
+  are already visible through external linkage.
 
 ## Disambiguation
 

@@ -147,20 +147,20 @@ TEST(SemIR, BlocksAndFunctions) {
 
 TEST(SemIR, InterfaceVersionCompatibility) {
   std::string Header =
-      "pllvm-interface 13\npackage foo\nmodule foo\ntarget x86_64\n"
+      "pllvm-interface 14\npackage foo\nmodule foo\ntarget x86_64\n"
       "datalayout dl\nconfig fast\nmangling 3\n";
   EXPECT_TRUE(interfaceIsCompatible(Header, "foo", "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(Header, "foo", "aarch64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(Header, "foo", "x86_64", "other", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(Header, "foo", "x86_64", "dl", "slow"));
-  EXPECT_FALSE(interfaceIsCompatible("pllvm-interface 13", "foo", "x86_64",
+  EXPECT_FALSE(interfaceIsCompatible("pllvm-interface 14", "foo", "x86_64",
                                      "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(
-      "pllvm-interface 13\npackage foo\nmodule foo\ntarget x86_64\n"
+      "pllvm-interface 14\npackage foo\nmodule foo\ntarget x86_64\n"
       "datalayout dl\nconfig fast\n",
       "foo", "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(
-      "pllvm-interface 13\npackage foo\nmodule foo\ntarget x86_64\n"
+      "pllvm-interface 14\npackage foo\nmodule foo\ntarget x86_64\n"
       "datalayout dl\nconfig fast\nmangling 1\n",
       "foo", "x86_64", "dl", "fast"));
   EXPECT_FALSE(interfaceIsCompatible(Header, "bar", "x86_64", "dl", "fast"));
@@ -208,6 +208,7 @@ TEST(SemIR, InterfaceRoundTripsVisibleFacts) {
   External.Type = FunctionType;
   External.IsDeclaration = true;
   External.IsExternal = true;
+  External.IsExported = true;
   Original.Functions.push_back(External);
 
   NameId DataName = Original.Names.add("data");

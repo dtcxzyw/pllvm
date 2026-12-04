@@ -1,0 +1,9 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: printf '%%s\n' 'int puts(const char *s);' > %t/app/src/ffi.h
+; RUN: printf '%%s\n' 'pub importC "ffi.h" as ffi' > %t/app/src/ffi.pll
+; RUN: printf '%%s\n' 'import ffi' '' '@msg = private unnamed_addr constant [3 x i8] c"hi\00"' '' 'define i32 @main() {' 'entry:' '  %%r = call i32 @ffi.puts(ptr @msg)' '  %%z = sub i32 %%r, %%r' '  ret i32 %%z' '}' > %t/app/src/main.pll
+; RUN: cd %t/app && %pllvm build
+; RUN: cd %t/app && %pllvm run
+
+; pub importC re-exports the C namespace so another module can call the
+; imported function without repeating the header import.

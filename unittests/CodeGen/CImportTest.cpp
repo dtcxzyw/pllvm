@@ -47,6 +47,7 @@ struct TestHooks : codegen::CImportHooks {
     Types[Name] = Type;
   }
   void applyFunctionDefaults(semir::Function &) override {}
+  bool exportsDeclarations() const override { return false; }
 };
 
 class CImportTest : public ::testing::Test {

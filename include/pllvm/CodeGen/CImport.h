@@ -42,6 +42,8 @@ public:
                            semir::ConstantId Value) = 0;
   virtual void addNamedType(llvm::StringRef Name, semir::TypeId Type) = 0;
   virtual void applyFunctionDefaults(semir::Function &Function) = 0;
+  /// Whether the current importC statement re-exports its declarations.
+  virtual bool exportsDeclarations() const = 0;
 };
 
 struct CAbiPart {
