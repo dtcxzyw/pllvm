@@ -11,3 +11,4 @@ create-missing = false
 [output.html]
 git-repository-url = "https://github.com/dtcxzyw/pllvm"
 edit-url-template = "https://github.com/dtcxzyw/pllvm/edit/main/{path}"
+additional-js = ["docs/theme/llvm-ir.js"]
