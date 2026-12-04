@@ -23,6 +23,13 @@ are not accepted by `pllvm compile` directly.
 
 ## Workflow with a package
 
+```mermaid
+flowchart LR
+  Generate["build pgo-generate"] --> Run["run workload"]
+  Run --> Merge["merge profiles"]
+  Merge --> Use["build pgo-use"]
+```
+
 ```sh
 pllvm build --profile pgo-generate
 pllvm run --profile pgo-generate

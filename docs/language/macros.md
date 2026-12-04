@@ -107,6 +107,15 @@ Package features use the same vocabulary as `#[cfg(feature = "name")]`:
 
 ## Expansion order
 
+```mermaid
+flowchart TD
+  Config["evaluate configuration"] --> Hygienic["expand hygienic macros"]
+  Hygienic --> Parse["parse"]
+  Parse --> Check["check types and instantiate templates"]
+  Check --> Proc["execute procedural macros"]
+  Proc --> Verify["verify"]
+```
+
 1. Lex both branches of conditional compilation.
 2. Evaluate configuration predicates, validate both branches, and prune the
    untaken branch.

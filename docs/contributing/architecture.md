@@ -21,6 +21,19 @@ pllvm does not call MLIR APIs.
 7. Verify each lowered function, then verify the complete module.
 8. Hand the module to clang for code generation, assembly, and linking.
 
+```mermaid
+flowchart TD
+  Source["source .pll"] --> Lex["lex"]
+  Lex --> Config["evaluate configuration"]
+  Config --> Hygienic["expand hygienic macros"]
+  Hygienic --> Parse["parse"]
+  Parse --> Sema["check names and types, instantiate templates"]
+  Sema --> Proc["execute procedural macros"]
+  Proc --> Lower["lower to LLVM IR"]
+  Lower --> Verify["verify"]
+  Verify --> Clang["clang codegen and link"]
+```
+
 ## Frontend data model
 
 The frontend has no AST. It follows the data-oriented Carbon model:

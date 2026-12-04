@@ -321,6 +321,16 @@ Files and directories keep their package-relative paths. C inputs, include
 directories, PGO profiles, and link-search directories are discovered from
 their existing manifest entries.
 
+## Build pipeline
+
+```mermaid
+flowchart TD
+  Manifest["pllvm.toml"] --> Resolve["resolve dependencies and features"]
+  Resolve --> Deps["build dependencies"]
+  Deps --> Compile["compile package modules"]
+  Compile --> Link["link binaries, tests, and examples"]
+```
+
 ## Build scripts
 
 A custom `build.py` can generate sources or change linker flags:
