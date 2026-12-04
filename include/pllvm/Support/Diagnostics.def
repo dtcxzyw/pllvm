@@ -194,5 +194,8 @@ PLLVM_DIAG(err_cfg_predicate, Error,
 PLLVM_DIAG(err_invalid_type_count, Error, "invalid type count '{0}'")
 PLLVM_DIAG(err_verify_function, Error,
            "verification failed in function '{0}': {1}")
+PLLVM_DIAG(err_inline_local_reference, Error,
+           "linkonce_odr alwaysinline definition '{0}' references internal "
+           "symbol '{1}', which cannot be carried in a module interface")
 
 #undef PLLVM_DIAG

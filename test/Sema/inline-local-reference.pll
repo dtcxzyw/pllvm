@@ -1,0 +1,27 @@
+; RUN: not %pllvm --check %s 2>&1 | %FileCheck %s
+
+; An interface carries the source of a linkonce_odr alwaysinline definition but
+; not the internal symbols it references. Reject the definition where it is
+; written instead of failing in every importer with an undeclared symbol.
+
+; CHECK-DAG: error: linkonce_odr alwaysinline definition 'read_internal' references internal symbol 'counter'
+; CHECK-DAG: error: linkonce_odr alwaysinline definition 'call_internal' references internal symbol 'helper'
+
+@counter = internal global i64 42
+
+define internal i64 @helper() {
+entry:
+  ret i64 7
+}
+
+define linkonce_odr i64 @read_internal() alwaysinline {
+entry:
+  %v = load i64, ptr @counter
+  ret i64 %v
+}
+
+define linkonce_odr i64 @call_internal() alwaysinline {
+entry:
+  %v = call i64 @helper()
+  ret i64 %v
+}

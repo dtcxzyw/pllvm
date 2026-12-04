@@ -2572,6 +2572,27 @@ void Sema::Impl::run() {
         sourceText(*Definition.Tokens, Definition.Begin, Definition.End);
     Module.MetaItems.push_back(std::move(Item));
   }
+  auto IsInternalSymbol = [&](llvm::StringRef Name) {
+    auto Fit = FunctionNames.find(Name);
+    if (Fit != FunctionNames.end()) {
+      semir::Linkage Link = Module.Functions[Fit->second.getRawEncoding()].Link;
+      return Link == semir::Linkage::Internal ||
+             Link == semir::Linkage::Private;
+    }
+    auto Git = GlobalNames.find(Name);
+    if (Git != GlobalNames.end()) {
+      semir::Linkage Link = Module.Globals[Git->second.getRawEncoding()].Link;
+      return Link == semir::Linkage::Internal ||
+             Link == semir::Linkage::Private;
+    }
+    auto Ait = AliasIds.find(Name);
+    if (Ait != AliasIds.end()) {
+      semir::Linkage Link = Module.Aliases[Ait->second.getRawEncoding()].Link;
+      return Link == semir::Linkage::Internal ||
+             Link == semir::Linkage::Private;
+    }
+    return false;
+  };
   for (const FunctionInfo &Info : FunctionInfos) {
     if (!Info.HasBody || !Info.Node.isValid() || !Info.ID.isValid())
       continue;
@@ -2589,6 +2610,24 @@ void Sema::Impl::run() {
     if (!AlwaysInline)
       continue;
     const ParsedFile &File = Info.File ? *Info.File : Parsed;
+    llvm::StringRef FunctionName = Module.Names.get(Function.Name);
+    // The interface carries only this function's source. Internal functions,
+    // globals, and aliases referenced by the body stay in the defining object,
+    // so an importer would parse the body with unresolved symbols.
+    for (TokenIndex I = File.Tree.getTokenIndex(Info.Node);
+         I.getRawEncoding() <=
+         File.Tree.getEndTokenIndex(Info.Node).getRawEncoding();
+         I = TokenIndex(I.getRawEncoding() + 1)) {
+      if (File.Tokens.getToken(I).Kind != TokenKind::GlobalName)
+        continue;
+      std::string Reference = stripSigil(File.Tokens.getSpelling(I));
+      if (!IsInternalSymbol(Reference))
+        continue;
+      Diagnostics.report(DiagnosticID::err_inline_local_reference,
+                         File.Tokens.getLocation(I),
+                         {FunctionName.str(), Reference});
+      break;
+    }
     semir::Module::InlineFunction Inline;
     Inline.Name = Function.Name;
     Inline.Text = definitionSourceText(File, Info.Node);
