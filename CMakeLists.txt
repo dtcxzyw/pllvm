@@ -103,8 +103,7 @@ if(WIN32 AND CMAKE_TOOLCHAIN_FILE MATCHES "vcpkg")
   # vcpkg's static zlib config exposes ZLIB::ZLIBSTATIC, while LLVM's export
   # name is ZLIB::ZLIB.
   if(NOT TARGET ZLIB::ZLIB AND TARGET ZLIB::ZLIBSTATIC)
-    add_library(ZLIB::ZLIB INTERFACE)
-    target_link_libraries(ZLIB::ZLIB INTERFACE ZLIB::ZLIBSTATIC)
+    add_library(ZLIB::ZLIB ALIAS ZLIB::ZLIBSTATIC)
   endif()
   if(NOT TARGET ZLIB::ZLIB)
     find_package(ZLIB MODULE QUIET)
