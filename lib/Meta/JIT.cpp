@@ -8,12 +8,14 @@
 #include "pllvm/Meta/ValueABI.h"
 
 #include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/Twine.h"
 #include "llvm/ExecutionEngine/Orc/AbsoluteSymbols.h"
 #include "llvm/ExecutionEngine/Orc/Core.h"
 #include "llvm/ExecutionEngine/Orc/ExecutorProcessControl.h"
 #include "llvm/ExecutionEngine/Orc/LLJIT.h"
 #include "llvm/ExecutionEngine/Orc/ThreadSafeModule.h"
 #include "llvm/IR/LLVMContext.h"
+#include "llvm/IR/Mangler.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/Threading.h"
@@ -66,12 +68,23 @@ struct BuilderThunk<Function> {
 
 static void registerBuilderSymbols(llvm::orc::LLJIT &Jit) {
   llvm::orc::ExecutionSession &Session = Jit.getExecutionSession();
+  const llvm::DataLayout &DL = Jit.getDataLayout();
   llvm::orc::SymbolMap Symbols;
   Symbols.reserve(600);
   auto Add = [&](llvm::StringRef Name, auto *Function) {
     llvm::orc::ExecutorAddr Address =
         llvm::orc::ExecutorAddr::fromPtr(Function);
-    Symbols[Session.intern(Name)] = {Address, llvm::JITSymbolFlags::Exported};
+    auto Define = [&](llvm::StringRef Symbol) {
+      Symbols[Session.intern(Symbol)] = {Address,
+                                         llvm::JITSymbolFlags::Exported};
+    };
+    Define(Name);
+    // Mach-O and 32-bit COFF object files prefix global symbols. JITLink looks
+    // up the mangled spelling, so register both names.
+    llvm::SmallString<64> Mangled;
+    llvm::Mangler::getNameWithPrefix(Mangled, Name, DL);
+    if (llvm::StringRef(Mangled) != Name)
+      Define(Mangled);
   };
   auto AddBoth = [&](llvm::StringRef Dotted, llvm::StringRef Plain,
                      auto *Function) {

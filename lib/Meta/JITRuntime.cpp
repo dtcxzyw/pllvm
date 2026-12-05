@@ -4,12 +4,15 @@
 #include "JITRuntime.h"
 #include "pllvm/Meta/ValueABI.h"
 
+#include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/Twine.h"
 #include "llvm/ExecutionEngine/Orc/AbsoluteSymbols.h"
 #include "llvm/ExecutionEngine/Orc/Core.h"
 #include "llvm/ExecutionEngine/Orc/LLJIT.h"
 #include "llvm/IR/InstrTypes.h"
 #include "llvm/IR/Instruction.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/Mangler.h"
 #include "llvm/Support/ErrorHandling.h"
 
 #include <algorithm>
@@ -1069,12 +1072,23 @@ void pllvmMetaJitResetError() {
 
 void registerJITRuntimeSymbols(llvm::orc::LLJIT &Jit) {
   llvm::orc::ExecutionSession &Session = Jit.getExecutionSession();
+  const llvm::DataLayout &DL = Jit.getDataLayout();
   llvm::orc::SymbolMap Symbols;
   Symbols.reserve(15);
   auto Add = [&](llvm::StringRef Name, auto *Function) {
     llvm::orc::ExecutorAddr Address =
         llvm::orc::ExecutorAddr::fromPtr(Function);
-    Symbols[Session.intern(Name)] = {Address, llvm::JITSymbolFlags::Exported};
+    auto Define = [&](llvm::StringRef Symbol) {
+      Symbols[Session.intern(Symbol)] = {Address,
+                                         llvm::JITSymbolFlags::Exported};
+    };
+    Define(Name);
+    // Mach-O and 32-bit COFF object files prefix global symbols. JITLink looks
+    // up the mangled spelling, so register both names.
+    llvm::SmallString<64> Mangled;
+    llvm::Mangler::getNameWithPrefix(Mangled, Name, DL);
+    if (llvm::StringRef(Mangled) != Name)
+      Define(Mangled);
   };
   Add("pllvm_meta_jit_truthy", &pllvmMetaJitTruthy);
   Add("pllvm_meta_jit_binary", &pllvmMetaJitBinary);
