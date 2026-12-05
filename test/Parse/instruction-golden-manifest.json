@@ -1956,7 +1956,7 @@
   },
   {
     "name": "cleanupret_label",
-    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %done unwind label %cleanup\ncleanup:\n  %cp = cleanuppad within none []\n  cleanupret from %cp unwind label %done\ndone:\n  ret void\n}\n",
+    "source": "declare void @maythrow()\ndeclare i32 @pers(...)\ndefine void @f() personality ptr @pers {\nentry:\n  invoke void @maythrow() to label %exit unwind label %cleanup\ncleanup:\n  %cp = cleanuppad within none []\n  cleanupret from %cp unwind label %done\ndone:\n  %outer = cleanuppad within none []\n  cleanupret from %outer unwind to caller\nexit:\n  ret void\n}\n",
     "opcode": "cleanupret",
     "occurrence": 0,
     "tree": [

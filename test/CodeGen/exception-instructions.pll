@@ -6,6 +6,7 @@
 ; CHECK: catchret from %{{[0-9]+}} to label %done
 ; CHECK: cleanuppad within none []
 ; CHECK: cleanupret from %{{[0-9]+}} unwind to caller
+; CHECK: cleanupret from %{{[0-9]+}} unwind label %done
 ; CHECK: indirectbr ptr %p, [label %a, label %b]
 ; CHECK: va_arg ptr %ap, i32
 
@@ -31,6 +32,19 @@ cleanup:
   %cp = cleanuppad within none []
   cleanupret from %cp unwind to caller
 done:
+  ret void
+}
+
+define void @cleanup_unwind_label() personality ptr @pers {
+entry:
+  invoke void @maythrow() to label %exit unwind label %cleanup
+cleanup:
+  %cp = cleanuppad within none []
+  cleanupret from %cp unwind label %done
+done:
+  %outer = cleanuppad within none []
+  cleanupret from %outer unwind to caller
+exit:
   ret void
 }
 

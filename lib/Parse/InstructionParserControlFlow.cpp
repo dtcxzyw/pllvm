@@ -253,7 +253,7 @@ bool InstructionParserImpl::parseControlFlow() {
     llvm::SmallVector<semir::ValueId, 4> Operands = {Pad};
     if (HasUnwind)
       Operands.push_back(parseInstructionValue(Context.Module.LabelType));
-    auto Added =
+    InstructionEmission &Added =
         add(semir::Opcode::CleanupRet, Context.Module.VoidType, Operands);
     Added.Extra0 = HasUnwind ? 1 : 0;
     return true;
