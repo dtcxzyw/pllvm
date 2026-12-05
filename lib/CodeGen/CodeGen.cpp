@@ -44,6 +44,10 @@
 #define PLLVM_CLANG_PATH ""
 #endif
 
+#if defined(_WIN32)
+#include <cstdlib>
+#endif
+
 namespace pllvm::codegen {
 
 static llvm::Error makeError(const llvm::Twine &Message) {
@@ -570,6 +574,51 @@ static bool hasLinkerOption(llvm::ArrayRef<std::string> LinkArgs,
   return false;
 }
 
+#if defined(_WIN32)
+namespace {
+
+/// clang trusts LIB (and LIBPATH) from the environment when it links Windows
+/// targets. Those variables describe the host toolchain, so an x86 link started
+/// from an x64 shell searches x64 import libraries and fails. Hide them while
+/// linking for another architecture; the driver then discovers the target
+/// toolchain itself.
+class ScopedHostLibEnv {
+public:
+  explicit ScopedHostLibEnv(bool Hide) {
+    if (!Hide)
+      return;
+    if (auto Value = llvm::sys::Process::GetEnv("LIB")) {
+      Lib = *Value;
+      HaveLib = true;
+      _putenv_s("LIB", "");
+    }
+    if (auto Value = llvm::sys::Process::GetEnv("LIBPATH")) {
+      LibPath = *Value;
+      HaveLibPath = true;
+      _putenv_s("LIBPATH", "");
+    }
+  }
+
+  ~ScopedHostLibEnv() {
+    if (HaveLib)
+      _putenv_s("LIB", Lib.c_str());
+    if (HaveLibPath)
+      _putenv_s("LIBPATH", LibPath.c_str());
+  }
+
+  ScopedHostLibEnv(const ScopedHostLibEnv &) = delete;
+  ScopedHostLibEnv &operator=(const ScopedHostLibEnv &) = delete;
+
+private:
+  std::string Lib;
+  std::string LibPath;
+  bool HaveLib = false;
+  bool HaveLibPath = false;
+};
+
+} // namespace
+#endif
+
 llvm::Error writeStaticArchive(llvm::ArrayRef<std::string> Objects,
                                llvm::StringRef Output, llvm::StringRef Triple) {
   llvm::SmallVector<llvm::NewArchiveMember, 8> Members;
@@ -607,6 +656,12 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
   llvm::Triple Triple = Settings.Triple.empty()
                             ? llvm::Triple(llvm::sys::getDefaultTargetTriple())
                             : llvm::Triple(Settings.Triple);
+#if defined(_WIN32)
+  llvm::Triple HostTriple(llvm::sys::getDefaultTargetTriple());
+  bool CrossArch = Triple.isOSWindows() && HostTriple.isOSWindows() &&
+                   Triple.getArch() != HostTriple.getArch();
+  ScopedHostLibEnv HideHostLibEnv(CrossArch);
+#endif
 
   llvm::SmallVector<std::string, 16> Arguments;
   Arguments.reserve(16 + Objects.size() + Settings.ExtraObjects.size() +

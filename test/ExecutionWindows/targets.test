@@ -1,0 +1,9 @@
+; Build and run both Windows architectures.
+; RUN: %pllvm %S/hello.pll --target x86_64-pc-windows-msvc -o %t64%exe
+; RUN: %llvm-readobj --file-headers %t64%exe | %FileCheck %s --check-prefix=X64
+; RUN: %python %S/../Support/run-exit-code.py %t64%exe 0
+; RUN: %pllvm %S/hello.pll --target i686-pc-windows-msvc -o %t32%exe
+; RUN: %llvm-readobj --file-headers %t32%exe | %FileCheck %s --check-prefix=X86
+; RUN: %python %S/../Support/run-exit-code.py %t32%exe 0
+; X64: Machine: IMAGE_FILE_MACHINE_AMD64
+; X86: Machine: IMAGE_FILE_MACHINE_I386
