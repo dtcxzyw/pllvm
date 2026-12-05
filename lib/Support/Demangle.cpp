@@ -82,10 +82,7 @@ private:
 
 } // namespace
 
-static std::optional<std::string> parseType(Reader &Reader, unsigned Depth);
-
-static std::optional<std::string> parseTypeName(Reader &Reader,
-                                                unsigned Depth) {
+static std::optional<std::string> parseType(Reader &Reader, unsigned Depth) {
   if (Depth > 64 || Reader.empty())
     return std::nullopt;
   char Kind = Reader.peek();
@@ -305,10 +302,6 @@ static std::optional<std::string> parseTypeName(Reader &Reader,
   default:
     return std::nullopt;
   }
-}
-
-static std::optional<std::string> parseType(Reader &Reader, unsigned Depth) {
-  return parseTypeName(Reader, Depth);
 }
 
 static std::optional<std::string> parseArgument(Reader &Reader) {

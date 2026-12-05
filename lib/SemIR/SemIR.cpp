@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/SemIR/SemIR.h"
 
-#include "llvm/ADT/StringSwitch.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/LLVMContext.h"
 
-#include <algorithm>
 #include <atomic>
 #include <memory>
 

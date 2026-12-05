@@ -2,7 +2,6 @@
 #include "pllvm/SemIR/SemIR.h"
 
 #include "llvm/ADT/Hashing.h"
-#include "llvm/ADT/SmallString.h"
 #include "llvm/Support/ErrorHandling.h"
 
 namespace pllvm {
@@ -374,7 +373,6 @@ InstId InstStore::add(Opcode Kind, TypeId Type,
   Inst.Kind = Kind;
   Inst.Flags = Flags;
   Inst.Type = Type;
-  Inst.Operands = InstIndex;
   Inst.ParseNode = ParseNode;
   Insts.push_back(Inst);
   Extras.emplace_back();

@@ -978,20 +978,13 @@ public:
     case 'b': {
       llvm::StringRef Function;
       llvm::StringRef Block;
-      llvm::StringRef Rest;
       if (!takeLength(Body, Function) || !takeLength(Body, Block))
         return error("malformed block address constant");
-      (void)Rest;
-      Constant BlockAddressConstant;
-      BlockAddressConstant.Kind = ConstantKind::BlockAddress;
-      BlockAddressConstant.Type = Expected;
-      BlockAddressConstant.Data0 = M.Names.add(Function).getRawEncoding();
-      BlockAddressConstant.Data1 = M.Names.add(Block).getRawEncoding();
-      ConstantId Id = M.Constants.addExpr(Expected, 0, {});
+      ConstantId Id =
+          M.Constants.addSimple(ConstantKind::BlockAddress, Expected);
       Constant &Stored = M.Constants.get(Id);
-      Stored.Kind = ConstantKind::BlockAddress;
-      Stored.Data0 = BlockAddressConstant.Data0;
-      Stored.Data1 = BlockAddressConstant.Data1;
+      Stored.Data0 = M.Names.add(Function).getRawEncoding();
+      Stored.Data1 = M.Names.add(Block).getRawEncoding();
       return Id;
     }
     case 's': {
@@ -1463,6 +1456,14 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
         {NewModule->Names.add(Name), *Type, *Value});
   }
 
+  auto DecodeName = [&](llvm::StringRef Field, semir::NameId &Name) {
+    if (Field == "-")
+      return;
+    std::string Decoded;
+    if (hexDecode(Field, Decoded))
+      Name = NewModule->Names.add(Decoded);
+  };
+
   for (llvm::StringRef Line : Lines) {
     if (!Line.starts_with("function-props "))
       continue;
@@ -1490,13 +1491,6 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
     Function.UnnamedAddr = static_cast<uint8_t>(Number);
     Fields[7].getAsInteger(10, Number);
     Function.AddressSpace = static_cast<uint32_t>(Number);
-    auto DecodeName = [&](llvm::StringRef Field, semir::NameId &Name) {
-      if (Field == "-")
-        return;
-      std::string Decoded;
-      if (hexDecode(Field, Decoded))
-        Name = NewModule->Names.add(Decoded);
-    };
     DecodeName(Fields[8], Function.Partition);
     DecodeName(Fields[9], Function.Section);
     DecodeName(Fields[10], Function.Comdat);
@@ -1538,21 +1532,9 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
     Global.Alignment = static_cast<uint32_t>(Number);
     Fields[11].getAsInteger(10, Number);
     Global.AddressSpace = static_cast<uint32_t>(Number);
-    if (Fields[12] != "-") {
-      std::string Decoded;
-      if (hexDecode(Fields[12], Decoded))
-        Global.Section = NewModule->Names.add(Decoded);
-    }
-    if (Fields[13] != "-") {
-      std::string Decoded;
-      if (hexDecode(Fields[13], Decoded))
-        Global.Comdat = NewModule->Names.add(Decoded);
-    }
-    if (Fields[14] != "-") {
-      std::string Decoded;
-      if (hexDecode(Fields[14], Decoded))
-        Global.Partition = NewModule->Names.add(Decoded);
-    }
+    DecodeName(Fields[12], Global.Section);
+    DecodeName(Fields[13], Global.Comdat);
+    DecodeName(Fields[14], Global.Partition);
     if (Fields.size() >= 16) {
       Fields[15].getAsInteger(10, Number);
       Global.SanitizerMetadata = static_cast<uint8_t>(Number);
@@ -1619,11 +1601,7 @@ llvm::Expected<std::unique_ptr<Module>> readInterface(llvm::StringRef Text) {
     Alias.IsThreadLocal = Fields[9] != "0";
     Fields[10].getAsInteger(10, Number);
     Alias.TLS = static_cast<TLSModel>(Number);
-    if (Fields[11] != "-") {
-      std::string Decoded;
-      if (hexDecode(Fields[11], Decoded))
-        Alias.Partition = NewModule->Names.add(Decoded);
-    }
+    DecodeName(Fields[11], Alias.Partition);
     NewModule->Aliases.push_back(Alias);
   }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Syntax/ParseTree.h"
 
-#include "llvm/ADT/StringSwitch.h"
+#include <algorithm>
 
 namespace pllvm {
 
