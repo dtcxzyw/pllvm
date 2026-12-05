@@ -6,9 +6,12 @@ LLVM toolchain and the rest of the development environment.
 ## Environment
 
 `./setup.sh` provisions the development environment on Linux and macOS.
-`./setup.ps1` does the same on Windows and assumes that MSVC is installed. Both
-scripts are idempotent and install the pinned LLVM/clang, uv, the locked Python
-tooling, and the pre-commit hook. They also build or install GoogleTest.
+`./setup.ps1` does the same on Windows and assumes that MSVC is installed. It
+imports the MSVC developer environment from `vcvars64.bat` so clang and
+lld-link find the Visual Studio and Windows SDK libraries without starting
+from a Developer Command Prompt. Both scripts are idempotent and install the
+pinned LLVM/clang, uv, the locked Python tooling, and the pre-commit hook. They
+also build or install GoogleTest.
 
 The development line targets the LLVM 24 nightly branch. Release builds target
 the supported released lines, currently LLVM 23. On Linux the setup script

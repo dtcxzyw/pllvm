@@ -19,6 +19,12 @@ $ProgressPreference = "SilentlyContinue"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
+# Variables exported by vcvars64.bat that the clang driver and lld-link need
+# when pllvm invokes them outside a Visual Studio developer prompt.
+$MSVCEnvironmentNames = @(
+    "INCLUDE", "LIB", "LIBPATH", "VCINSTALLDIR", "VCToolsInstallDir",
+    "WindowsSdkDir", "WindowsSDKVersion", "UCRTVersion")
+
 $LLVMVersion = $env:LLVM_VERSION
 if (-not $LLVMVersion) {
     $VersionFile = Join-Path $Root "llvm-version.txt"
@@ -372,6 +378,31 @@ function Add-ToUserPath([string]$Directory) {
     $env:Path = "$Directory;$env:Path"
 }
 
+function Import-MSVCSEnvironment([string]$VisualStudio) {
+    if (-not $VisualStudio) {
+        return
+    }
+    $VcVars = Join-Path $VisualStudio "VC\Auxiliary\Build\vcvars64.bat"
+    if (-not (Test-Path $VcVars)) {
+        Write-Warning "vcvars64.bat was not found under $VisualStudio; tests that link native executables may not find the MSVC libraries."
+        return
+    }
+    Write-Log "Initializing the MSVC environment"
+    $Output = & cmd.exe /d /s /c "`"`"$VcVars`" >nul 2>&1 && set`""
+    if ($LASTEXITCODE -ne 0) {
+        Stop-Setup "vcvars64.bat failed"
+    }
+    foreach ($Line in $Output) {
+        $Parts = $Line -split "=", 2
+        if ($Parts.Count -ne 2) {
+            continue
+        }
+        if ($MSVCEnvironmentNames -contains $Parts[0]) {
+            Set-Item -Path "Env:$($Parts[0])" -Value $Parts[1]
+        }
+    }
+}
+
 Write-Log "Locating LLVM $LLVMVersion ($LLVMChannel channel)"
 if ($LLVMArchiveUrl) {
     $LLVMPrefix = Install-LLVMArchive
@@ -423,6 +454,7 @@ if ($VSWhere -and (Test-Path $VSWhere)) {
 } else {
     Write-Warning "vswhere was not found; assuming MSVC is available."
 }
+Import-MSVCSEnvironment $VisualStudio
 
 Install-BuildTools
 # Install-BuildTools refreshes PATH from the persisted environment, so add the
@@ -437,6 +469,12 @@ $GTestRoot = Install-GTest $Clang $ClangXX $MSVCRuntime
 Write-Log "Configuring the environment"
 [Environment]::SetEnvironmentVariable("PLLVM_LLVM_PREFIX", $LLVMPrefix, "User")
 $env:PLLVM_LLVM_PREFIX = $LLVMPrefix
+foreach ($Name in $MSVCEnvironmentNames) {
+    $Value = [Environment]::GetEnvironmentVariable($Name)
+    if ($Value) {
+        [Environment]::SetEnvironmentVariable($Name, $Value, "User")
+    }
+}
 Add-ToUserPath $LLVMBin
 if ($LLVMRuntimeBin) {
     Add-ToUserPath $LLVMRuntimeBin
@@ -503,6 +541,12 @@ if ($env:GITHUB_ENV) {
         $Lines += "CMAKE_TOOLCHAIN_FILE=$env:CMAKE_TOOLCHAIN_FILE"
     }
     $Lines += "PLLVM_GTEST_ROOT=$GTestRoot"
+    foreach ($Name in $MSVCEnvironmentNames) {
+        $Value = [Environment]::GetEnvironmentVariable($Name)
+        if ($Value) {
+            $Lines += "$Name=$Value"
+        }
+    }
     $Text = ($Lines -join "`n") + "`n"
     [System.IO.File]::AppendAllText($env:GITHUB_ENV, $Text)
 }
