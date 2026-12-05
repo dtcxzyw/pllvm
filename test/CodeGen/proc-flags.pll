@@ -3,7 +3,7 @@
 ; RUN: %llvm-as %t.ll -o %t.bc
 
 ; CHECK: define noundef i32 @flag_add(i32 %a, i32 %b)
-; CHECK: add nuw i32 %a, %b
+; CHECK: add nuw nsw i32 %a, %b
 ; CHECK: store atomic i32 %{{[0-9]+}}, ptr @g seq_cst, align 4
 ; CHECK: load atomic i32, ptr @g acquire, align 4
 
@@ -19,7 +19,7 @@ entry:
   call void @pllvm.set_insertion_point($ip)
   $a = call value @pllvm.param($bb, i32, "a")
   $b = call value @pllvm.param($bb, i32, "b")
-  $sum = call value @pllvm.add($a, $b, i64 1)
+  $sum = call value @pllvm.add($a, $b, i64 3)
   call void @pllvm.store($sum, @g, i64 32, i64 4, i64 7)
   $loaded = call value @pllvm.load(i32, @g, i64 32, i64 4, i64 4)
   $attr = call attribute @pllvm.attribute_enum("noundef")

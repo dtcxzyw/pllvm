@@ -1,0 +1,28 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+; CHECK: or disjoint i32 %a, %b
+; CHECK: icmp samesign eq i32 %a, %b
+
+proc_macro define void @gen() {
+entry:
+  $m = call module @pllvm.current_module()
+  $ft = call type @pllvm.function_type(i1, [i32, i32], i1 0)
+  $f = call function @pllvm.function($m, @flags_more, $ft)
+  $bb = call block @pllvm.block($f, "entry")
+  $ip = call ip @pllvm.insertion_point_at_end($bb)
+  call void @pllvm.set_insertion_point($ip)
+  $a = call value @pllvm.param($bb, i32, "a")
+  $b = call value @pllvm.param($bb, i32, "b")
+  $set = call value @pllvm.or($a, $b, i64 2048)
+  $cmp = call value @pllvm.icmp(@eq, $a, $b, i64 4096)
+  call void @pllvm.ret($cmp)
+  ret void
+}
+
+@gen!()
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

@@ -219,8 +219,9 @@ $result = call value @pllvm.fneg(value $operand [, i64 $flags])
 
 - `$lhs`, `$rhs`, `$operand`: value handles. Both operands must have the same
   type; the result has that type.
-- `$flags`: optional integer bitmask. Only the bits listed for the opcode are
-  defined. Omit it when the opcode has no flags.
+- `$flags`: optional integer bitmask. Combine flags with bitwise OR; for
+  example, `nuw` and `nsw` together are `1 | 2 = 3`. Only the bits listed for
+  the opcode are defined. Omit it when the opcode has no flags.
 
 | Intrinsic | Operands | Defined flag bits |
 | --- | --- | --- |
@@ -238,18 +239,20 @@ $lhs = call value @pllvm.param($bb, i32, "a")
 $rhs = call value @pllvm.param($bb, i32, "b")
 $sum = call value @pllvm.add($lhs, $rhs)
 $wrapped = call value @pllvm.add($lhs, $rhs, i64 1) ; nuw
+$both = call value @pllvm.add($lhs, $rhs, i64 3)    ; nuw nsw
 ```
 
 ### Comparisons
 
 ```llvm
-$result = call value @pllvm.icmp(symbol|i64 $predicate,
+$result = call value @pllvm.icmp(symbol|str|i64 $predicate,
                                  value $lhs, value $rhs [, i64 $flags])
-$result = call value @pllvm.fcmp(symbol|i64 $predicate,
+$result = call value @pllvm.fcmp(symbol|str|i64 $predicate,
                                  value $lhs, value $rhs)
 ```
 
-`$predicate` is either a predicate name or its integer encoding. `icmp`
+`$predicate` can be a symbol (`@eq`), a quoted string (`"eq"`), or the integer
+encoding. A bare identifier is parsed as a type and is not accepted. `icmp`
 accepts `eq` 0, `ne` 1, `ugt` 2, `uge` 3, `ult` 4, `ule` 5, `sgt` 6, `sge` 7,
 `slt` 8, and `sle` 9. `fcmp` accepts `false` 10, `oeq` 11, `ogt` 12, `oge` 13,
 `olt` 14, `ole` 15, `one` 16, `ord` 17, `ueq` 18, `ugt` 19, `uge` 20, `ult`
@@ -257,6 +260,11 @@ accepts `eq` 0, `ne` 1, `ugt` 2, `uge` 3, `ult` 4, `ule` 5, `sgt` 6, `sge` 7,
 
 The result is an `i1` value. `icmp` accepts the `samesign` flag (4096); `fcmp`
 has no builder flag bits in this interface.
+
+```llvm
+$set = call value @pllvm.or($lhs, $rhs, i64 2048) ; disjoint
+$cmp = call value @pllvm.icmp(@eq, $lhs, $rhs, i64 4096) ; samesign
+```
 
 ### Control flow
 
