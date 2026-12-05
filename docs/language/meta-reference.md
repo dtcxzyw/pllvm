@@ -142,6 +142,16 @@ propagates it. `blockaddress(@name, %block)` addresses a block of the enclosing
 meta function and is consumed by `indirectbr`. A `callbr` may use an inline asm
 callee with the usual label constraints.
 
+LLVM intrinsics keep their normal spelling:
+
+```llvm
+meta define i64 @trailing_zeros(i64 %x) {
+entry:
+  %r = call i64 @llvm.cttz.i64(i64 %x, i1 false)
+  ret i64 %r
+}
+```
+
 ## Configuration and target queries
 
 | Interface | Result | Notes |
