@@ -71,6 +71,12 @@ builder::Handle BuilderEmitter::emitTruthy(builder::Handle Block,
   return emitHostCall(Block, "pllvm_meta_jit_truthy", I1, {I64}, {Value});
 }
 
+builder::Handle BuilderEmitter::emitIntegerData(builder::Handle Block,
+                                                builder::Handle Value) {
+  return emitHostCall(Block, "pllvm_meta_value_integer_data", I64, {I64},
+                      {Value});
+}
+
 builder::Handle BuilderEmitter::emitBinary(builder::Handle Block,
                                            unsigned Opcode, builder::Handle Lhs,
                                            builder::Handle Rhs) {

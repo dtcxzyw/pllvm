@@ -6,6 +6,7 @@
 #include "llvm/Support/Error.h"
 
 #include <cassert>
+#include <string>
 #include <utility>
 
 namespace pllvm::meta {
@@ -15,6 +16,24 @@ static bool isNestedBuilderCall(TokenCursor &Cursor) {
       Cursor.peek(1).Kind != TokenKind::LParen)
     return false;
   return stripSigil(Cursor.spelling()).starts_with("pllvm.");
+}
+
+static std::optional<uint64_t> parseSwitchCase(TokenCursor &Cursor) {
+  bool Negative = Cursor.at(TokenKind::Minus);
+  if (Negative)
+    Cursor.advance();
+  if (!Cursor.at(TokenKind::Integer))
+    return std::nullopt;
+  llvm::StringRef Text = Cursor.spelling();
+  if (!Negative && Text.starts_with("-")) {
+    Negative = true;
+    Text = Text.drop_front();
+  }
+  uint64_t Value = 0;
+  if (Text.getAsInteger(10, Value))
+    return std::nullopt;
+  Cursor.advance();
+  return Negative ? -Value : Value;
 }
 
 llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
@@ -258,6 +277,74 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
                                          "cannot emit conditional branch");
         CurrentTerminated = true;
       }
+      while (!Body.atEnd() && Body.getTokens().getLine(Body.getIndex()) == Line)
+        Body.advance();
+      continue;
+    }
+    if (Body.atKeyword("switch")) {
+      uint32_t Line = Body.getTokens().getLine(Body.getIndex());
+      Body.advance();
+      unsigned ConditionBits = 0;
+      unsigned ConditionFloat = static_cast<unsigned>(FloatKind::Double);
+      readScalarType(Body, ConditionBits, ConditionFloat);
+      auto Condition = operand(Body, ConditionBits, ConditionFloat);
+      if (!Condition || !Body.consume(TokenKind::Comma) ||
+          !Body.consumeKeyword("label") || !Body.at(TokenKind::LocalName))
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "malformed switch");
+      llvm::StringRef DefaultName = stripSigil(Body.spelling());
+      Body.advance();
+      auto Default = Blocks.find(DefaultName);
+      if (Default == Blocks.end())
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "unknown switch default");
+      if (!Body.consume(TokenKind::LBracket))
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "expected '[' in switch");
+
+      llvm::SmallVector<builder::Handle, 4> CaseValues;
+      llvm::SmallVector<builder::Handle, 4> CaseBlocks;
+      while (!Body.atEnd() && !Body.at(TokenKind::RBracket)) {
+        unsigned CaseBits = 0;
+        unsigned CaseFloat = static_cast<unsigned>(FloatKind::Double);
+        readScalarType(Body, CaseBits, CaseFloat);
+        auto CaseValue = parseSwitchCase(Body);
+        if (!CaseValue || !Body.consume(TokenKind::Comma) ||
+            !Body.consumeKeyword("label") || !Body.at(TokenKind::LocalName))
+          return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                         "malformed switch case");
+        llvm::StringRef CaseName = stripSigil(Body.spelling());
+        Body.advance();
+        auto CaseBlock = Blocks.find(CaseName);
+        if (CaseBlock == Blocks.end())
+          return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                         "unknown switch case target");
+        builder::Handle Constant = Builder.constantInteger(I64, *CaseValue);
+        if (Constant == builder::InvalidHandle)
+          return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                         "cannot emit switch case");
+        CaseValues.push_back(Constant);
+        CaseBlocks.push_back(CaseBlock->second);
+        Body.consume(TokenKind::Comma);
+      }
+      if (!Body.consume(TokenKind::RBracket))
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "expected ']' in switch");
+
+      builder::Handle RawCondition =
+          Emitter->emitIntegerData(Current, *Condition);
+      if (RawCondition == builder::InvalidHandle)
+        return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                       "cannot emit switch condition");
+      if (Builder.switchInst(Current, RawCondition, Default->second, CaseValues,
+                             CaseBlocks) == builder::InvalidHandle) {
+        std::string Message = "cannot emit switch";
+        if (!Builder.lastError().empty())
+          Message += ": " + Builder.lastError().str();
+        return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
+                                       Message.c_str());
+      }
+      CurrentTerminated = true;
       while (!Body.atEnd() && Body.getTokens().getLine(Body.getIndex()) == Line)
         Body.advance();
       continue;

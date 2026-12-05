@@ -87,17 +87,35 @@ supported statements are:
 - Casts: `trunc`, `zext`, `sext`, `fptrunc`, `fpext`, `fptoui`, `fptosi`,
   `uitofp`, `sitofp`, `ptrtoint`, `ptrtoaddr`, `inttoptr`, `bitcast`, and
   `addrspacecast`.
-- Control flow: `br`, `phi`, `ret`, and `unreachable`.
+- Control flow: `br`, `switch`, `phi`, `ret`, and `unreachable`.
 - Calls to other pure meta functions.
 
-Unsupported LLVM IR instructions include `switch`, `indirectbr`, `invoke`,
-`callbr`, atomics, exception-handling instructions, `va_arg`, and `freeze`.
+Unsupported LLVM IR instructions include `indirectbr`, `invoke`, `callbr`,
+atomics, exception-handling instructions, `va_arg`, and `freeze`.
 Arbitrary LLVM intrinsics and builder intrinsics that inspect or emit IR are
 also unavailable in a pure meta function. `meta if` is a module-item
 conditional, not a runtime branch.
 
 Meta functions are compiled into the compiler process. Their instructions never
 appear in the emitted program.
+
+A switch over a meta integer uses the normal LLVM syntax:
+
+```llvm
+meta define i64 @pick(i64 %x) {
+entry:
+  switch i64 %x, label %default [
+    i64 0, label %zero
+    i64 -1, label %negative
+  ]
+zero:
+  ret i64 10
+negative:
+  ret i64 12
+default:
+  ret i64 13
+}
+```
 
 ## Configuration and target queries
 

@@ -1,0 +1,34 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+meta define i64 @pick(i64 %x) {
+entry:
+  switch i64 %x, label %default [
+    i64 0, label %zero
+    i64 1, label %one
+    i64 -1, label %negative
+  ]
+zero:
+  ret i64 10
+one:
+  ret i64 11
+negative:
+  ret i64 12
+default:
+  ret i64 13
+}
+
+const $ZERO = i64 @pick(0)
+const $ONE = i64 @pick(1)
+const $NEGATIVE = i64 @pick(-1)
+const $DEFAULT = i64 @pick(2)
+static_assert $ZERO == 10, "switch zero"
+static_assert $ONE == 11, "switch one"
+static_assert $NEGATIVE == 12, "switch negative"
+static_assert $DEFAULT == 13, "switch default"
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

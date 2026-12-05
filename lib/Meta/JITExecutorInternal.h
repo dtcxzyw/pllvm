@@ -137,6 +137,7 @@ public:
                                llvm::ArrayRef<builder::Handle> Params,
                                llvm::ArrayRef<builder::Handle> Args);
   builder::Handle emitTruthy(builder::Handle Block, builder::Handle Value);
+  builder::Handle emitIntegerData(builder::Handle Block, builder::Handle Value);
   builder::Handle emitBinary(builder::Handle Block, unsigned Opcode,
                              builder::Handle Lhs, builder::Handle Rhs);
   builder::Handle emitICmp(builder::Handle Block, unsigned Predicate,
