@@ -229,7 +229,8 @@ function Install-BuildTools() {
     }
 }
 
-function Install-GTest([string]$Clang, [string]$ClangXX) {
+function Install-GTest([string]$Clang, [string]$ClangXX,
+                       [string]$MSVCRuntime = "") {
     $Destination = Join-Path $Root "work\gtest"
     $Config = Join-Path $Destination "lib\cmake\GTest\GTestConfig.cmake"
     if (Test-Path $Config) {
@@ -254,12 +255,20 @@ function Install-GTest([string]$Clang, [string]$ClangXX) {
 
     Write-Log "Building GoogleTest"
     $Build = Join-Path $Root "work\third_party\googletest-build"
-    & cmake -S $Sources -B $Build -G Ninja `
-        "-DCMAKE_BUILD_TYPE=Release" `
-        "-DCMAKE_C_COMPILER=$Clang" `
-        "-DCMAKE_CXX_COMPILER=$ClangXX" `
-        "-DCMAKE_INSTALL_PREFIX=$Destination" `
-        "-DBUILD_GMOCK=OFF" "-DINSTALL_GTEST=ON" | Out-Host
+    $CmakeArgs = @(
+        "-S", $Sources,
+        "-B", $Build,
+        "-G", "Ninja",
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DCMAKE_C_COMPILER=$Clang",
+        "-DCMAKE_CXX_COMPILER=$ClangXX",
+        "-DCMAKE_INSTALL_PREFIX=$Destination",
+        "-DBUILD_GMOCK=OFF",
+        "-DINSTALL_GTEST=ON")
+    if ($MSVCRuntime) {
+        $CmakeArgs += "-DCMAKE_MSVC_RUNTIME_LIBRARY=$MSVCRuntime"
+    }
+    & cmake @CmakeArgs | Out-Host
     if ($LASTEXITCODE -ne 0) {
         Stop-Setup "GoogleTest configuration failed"
     }
@@ -272,6 +281,82 @@ function Install-GTest([string]$Clang, [string]$ClangXX) {
         Stop-Setup "GoogleTest install failed"
     }
     return $Destination
+}
+
+function Install-LLVMDevelopmentDependencies([string]$Prefix,
+                                             [string]$VisualStudio) {
+    $ExportsPath = Join-Path $Prefix "lib\cmake\llvm\LLVMExports.cmake"
+    if (-not (Test-Path $ExportsPath)) {
+        return
+    }
+    $Exports = Get-Content -Raw $ExportsPath
+
+    if ($Exports -match 'DIASDK::Diaguids') {
+        if (-not $env:MSVC_DIA_SDK_DIR -and $VisualStudio) {
+            $Candidate = Join-Path $VisualStudio "DIA SDK"
+            if (Test-Path (Join-Path $Candidate "include\dia2.h")) {
+                $env:MSVC_DIA_SDK_DIR = $Candidate
+                $env:VSINSTALLDIR = "$VisualStudio\"
+            }
+        }
+        if (-not $env:MSVC_DIA_SDK_DIR -or
+            -not (Test-Path (Join-Path $env:MSVC_DIA_SDK_DIR "include\dia2.h"))) {
+            Stop-Setup "LLVM requires the Visual Studio DIA SDK; install the C++ workload or set MSVC_DIA_SDK_DIR."
+        }
+    }
+
+    $Packages = @()
+    $Triplet = "x64-windows-static"
+    if ($Exports -match 'ZLIB::ZLIB') {
+        $Packages += "zlib:$Triplet"
+    }
+    if ($Exports -match 'zstd::libzstd_static') {
+        $Packages += "zstd:$Triplet"
+    }
+    if (-not $Packages) {
+        return
+    }
+
+    $VcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
+    if (-not $VcpkgRoot) {
+        $VcpkgRoot = $env:VCPKG_ROOT
+    }
+    if (-not $VcpkgRoot) {
+        $VcpkgRoot = "C:\vcpkg"
+    }
+    $Vcpkg = Join-Path $VcpkgRoot "vcpkg.exe"
+    if (-not (Test-Path $Vcpkg)) {
+        $Command = Get-Command vcpkg.exe -ErrorAction SilentlyContinue
+        if ($Command) {
+            $Vcpkg = $Command.Source
+            $VcpkgRoot = Split-Path -Parent $Vcpkg
+        }
+    }
+    if (-not (Test-Path $Vcpkg)) {
+        Stop-Setup "LLVM requires zlib and zstd. Install vcpkg and rerun setup.ps1, or pass a toolchain that provides both."
+    }
+
+    if ($VisualStudio) {
+        $env:VCPKG_VISUAL_STUDIO_PATH = $VisualStudio
+    }
+    Write-Log "Installing LLVM build dependencies"
+    & $Vcpkg install @Packages --clean-after-build | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        Stop-Setup "vcpkg install failed"
+    }
+    $VcpkgToolchain = Join-Path $VcpkgRoot "scripts\buildsystems\vcpkg.cmake"
+    if (-not (Test-Path $VcpkgToolchain)) {
+        Stop-Setup "vcpkg toolchain file not found at $VcpkgToolchain"
+    }
+    # Select the static triplet before vcpkg chooses its default prefix.
+    $Toolchain = Join-Path $Root "work\vcpkg-toolchain.cmake"
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Toolchain) | Out-Null
+    $Content = @(
+        "set(VCPKG_TARGET_TRIPLET `"$Triplet`" CACHE STRING `"`" FORCE)",
+        "include(`"$($VcpkgToolchain -replace '\\', '/')`")"
+    ) -join "`n"
+    Set-Content -Path $Toolchain -Value $Content -Encoding ASCII
+    $env:CMAKE_TOOLCHAIN_FILE = $Toolchain
 }
 
 function Add-ToUserPath([string]$Directory) {
@@ -314,6 +399,16 @@ if (-not (Test-Path $Clang) -or -not (Test-Path $ClangXX)) {
     Stop-Setup "clang.exe and clang++.exe were not found under $LLVMBin"
 }
 
+# Match GoogleTest to the runtime that LLVMConfig installs for consumers.
+$MSVCRuntime = ""
+$LLVMConfig = Join-Path $LLVMPrefix "lib\cmake\llvm\LLVMConfig.cmake"
+if (Test-Path $LLVMConfig) {
+    $LLVMConfigText = Get-Content -Raw $LLVMConfig
+    if ($LLVMConfigText -match 'set\(CMAKE_MSVC_RUNTIME_LIBRARY ([^)]+)\)') {
+        $MSVCRuntime = $Matches[1].Trim()
+    }
+}
+
 $VSWhere = ""
 if (${env:ProgramFiles(x86)}) {
     $VSWhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -336,7 +431,8 @@ $env:Path = "$LLVMBin;$env:Path"
 if ($LLVMRuntimeBin) {
     $env:Path = "$LLVMRuntimeBin;$env:Path"
 }
-$GTestRoot = Install-GTest $Clang $ClangXX
+Install-LLVMDevelopmentDependencies $LLVMPrefix $VisualStudio
+$GTestRoot = Install-GTest $Clang $ClangXX $MSVCRuntime
 
 Write-Log "Configuring the environment"
 [Environment]::SetEnvironmentVariable("PLLVM_LLVM_PREFIX", $LLVMPrefix, "User")
@@ -397,6 +493,15 @@ if ($env:GITHUB_ENV) {
     if (Test-Path (Join-Path $LLVMPrefix "lib\cmake\mlir\MLIRConfig.cmake")) {
         $Lines += "MLIR_DIR=$LLVMPrefix\lib\cmake\mlir"
     }
+    if ($env:MSVC_DIA_SDK_DIR) {
+        $Lines += "MSVC_DIA_SDK_DIR=$env:MSVC_DIA_SDK_DIR"
+    }
+    if ($env:VSINSTALLDIR) {
+        $Lines += "VSINSTALLDIR=$env:VSINSTALLDIR"
+    }
+    if ($env:CMAKE_TOOLCHAIN_FILE) {
+        $Lines += "CMAKE_TOOLCHAIN_FILE=$env:CMAKE_TOOLCHAIN_FILE"
+    }
     $Lines += "PLLVM_GTEST_ROOT=$GTestRoot"
     $Text = ($Lines -join "`n") + "`n"
     [System.IO.File]::AppendAllText($env:GITHUB_ENV, $Text)
@@ -417,6 +522,8 @@ Write-Host @"
 LLVM ${LLVMVersion} (${LLVMChannel}): $LLVMPrefix
   PLLVM_LLVM_PREFIX=$LLVMPrefix
   PLLVM_GTEST_ROOT=$GTestRoot
+  CMAKE_TOOLCHAIN_FILE=$env:CMAKE_TOOLCHAIN_FILE
+  MSVC_DIA_SDK_DIR=$env:MSVC_DIA_SDK_DIR
 
 Open a new terminal so PATH and the environment variables take effect, then:
   cmake --preset dev

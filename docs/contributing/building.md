@@ -48,7 +48,10 @@ The official `LLVM-<version>-win64.msi` is built with
 `LLVM_INSTALL_TOOLCHAIN_ONLY` and contains no headers, libraries, CMake
 package files, or `llvm-config`; use the
 `clang+llvm-<version>-x86_64-pc-windows-msvc.tar.xz` archive when building
-pllvm.
+pllvm. Its CMake package needs zlib and zstd, and its PDB support needs the
+Visual Studio DIA SDK. `setup.ps1` installs static zlib and zstd through vcpkg
+when `VCPKG_INSTALLATION_ROOT` or `VCPKG_ROOT` is set, and points
+`MSVC_DIA_SDK_DIR` at the Visual Studio DIA SDK.
 
 The build does not use MLIR APIs. MLIR is loaded only because the pinned Clang
 was built with ClangIR. Python tooling is managed by uv through `pyproject.toml`

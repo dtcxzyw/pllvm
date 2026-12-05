@@ -91,10 +91,49 @@ if(NOT MLIR_DIR AND EXISTS "${LLVM_PREFIX}/lib/cmake/mlir/MLIRConfig.cmake")
   set(MLIR_DIR "${LLVM_PREFIX}/lib/cmake/mlir" CACHE PATH
     "MLIR CMake config directory")
 endif()
+if(WIN32 AND DEFINED ENV{MSVC_DIA_SDK_DIR})
+  set(MSVC_DIA_SDK_DIR "$ENV{MSVC_DIA_SDK_DIR}")
+endif()
+# vcpkg supplies zlib and zstd for the static LLVM Windows archive. Prefer its
+# config packages and load them first so LLVM's Find modules reuse the imported
+# targets that match the installed archives.
+if(WIN32 AND CMAKE_TOOLCHAIN_FILE MATCHES "vcpkg")
+  set(CMAKE_FIND_PACKAGE_PREFER_CONFIG TRUE)
+  find_package(ZLIB CONFIG QUIET)
+  # vcpkg's static zlib config exposes ZLIB::ZLIBSTATIC, while LLVM's export
+  # name is ZLIB::ZLIB.
+  if(NOT TARGET ZLIB::ZLIB AND TARGET ZLIB::ZLIBSTATIC)
+    add_library(ZLIB::ZLIB INTERFACE)
+    target_link_libraries(ZLIB::ZLIB INTERFACE ZLIB::ZLIBSTATIC)
+  endif()
+  if(NOT TARGET ZLIB::ZLIB)
+    find_package(ZLIB MODULE QUIET)
+  endif()
+  find_package(zstd CONFIG QUIET)
+endif()
 find_package(LLVM CONFIG REQUIRED)
 find_package(Clang CONFIG REQUIRED)
 if(MLIR_DIR)
   find_package(MLIR CONFIG QUIET)
+endif()
+
+# Static-only LLVM distributions, such as the official Windows archive, do not
+# install the libLLVM umbrella target. Link the components pllvm uses directly.
+if(NOT TARGET LLVM)
+  llvm_map_components_to_libnames(_pllvm_llvm_libs
+    support core irreader bitreader bitwriter
+    asmparser
+    analysis transformutils scalaropts instcombine ipo vectorize
+    codegen selectiondag asmprinter mc mcparser target
+    orcjit jitlink executionengine runtimedyld
+    debuginfodwarf debuginfopdb symbolize
+    object objectyaml
+    linker passes instrumentation profiledata
+    option remarks
+    AllTargetsCodeGens AllTargetsAsmParsers AllTargetsDescs AllTargetsInfos)
+  add_library(LLVM INTERFACE)
+  target_link_libraries(LLVM INTERFACE ${_pllvm_llvm_libs})
+  unset(_pllvm_llvm_libs)
 endif()
 
 find_program(PLLVM_CLANG_EXECUTABLE NAMES clang
