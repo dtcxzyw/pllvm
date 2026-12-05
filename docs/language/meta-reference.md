@@ -210,6 +210,29 @@ instruction at the current point.
 The insertion point is implicit; do not pass an `ip` argument. The signatures
 below show only the arguments written by the macro author.
 
+### Flag masks
+
+Instruction flag arguments are an `i64` bitmask:
+
+| Bit | Name | Meaning |
+| --- | --- | --- |
+| 1 | `nuw` | No unsigned wrap. |
+| 2 | `nsw` | No signed wrap. |
+| 4 | `exact` | Exact division or shift. |
+| 8 | `inbounds` | In-bounds GEP. |
+| 16 | `volatile` | Volatile memory access. |
+| 32 | `atomic` | Atomic memory access. |
+| 64 | `inalloca` | In-alloca allocation. |
+| 256 | `swifterror` | Swift error value. |
+| 512 | `nusw` | No unsigned signed wrap. |
+| 1024 | `nneg` | Non-negative result. |
+| 2048 | `disjoint` | Disjoint OR. |
+| 4096 | `samesign` | Same-sign comparison. |
+| 8192 | `elementwise` | Elementwise atomic access. |
+
+Combine bits with bitwise OR. Do not pass a bit that is not listed for the
+specific instruction.
+
 ### Integer and floating-point arithmetic
 
 ```llvm
@@ -312,8 +335,9 @@ $result = call value @pllvm.va_arg(value $pointer, type $result_type)
 - `alloca` flags: `inalloca` (64), `swifterror` (256). The alignment is a
   positive power of two.
 - `load` and `store` flags: `volatile` (16), `atomic` (32), `elementwise`
-  (8192). The ordering defaults to `seq_cst` and uses the parser's atomic
-  ordering encoding; the scope is a sync-scope name.
+  (8192). The ordering is 1 `unordered`, 2 `monotonic`, 4 `acquire`,
+  5 `release`, 6 `acq_rel`, or 7 `seq_cst`; it defaults to 7. The scope is a
+  sync-scope name.
 - `getelementptr` flags: `nuw` (1), `nusw` (512), `inbounds` (8).
 - `va_arg` returns a value of `$result_type`.
 
@@ -414,6 +438,11 @@ macros should use the named constructor instead.
 `attribute_type` recognizes `byval`, `byref`, `sret`, `preallocated`,
 `inalloca`, `elementtype`, and `initializes`, and otherwise produces a generic
 type attribute.
+
+`attribute_allockind` accepts the LLVM allocation-kind names, such as
+`alloc`, `realloc`, `free`, and `uninitialized`. `add_module_flag` uses the
+LLVM module-flag behavior numbers: 0 `error`, 1 `warning`, 2 `require`,
+3 `override`, 4 `append`, 5 `append_unique`, 6 `max`, and 7 `min`.
 
 ## Metadata
 
@@ -562,19 +591,42 @@ These are spelled `@pllvm.meta.*` and are available in pure meta functions.
 
 | Interface | Result | Notes |
 | --- | --- | --- |
-| `type_size(type)`, `type_align(type)` | `i64` | Size and ABI alignment. |
-| `type_is_void(type)`, `type_is_integer(type)`, `type_is_float(type)`, `type_is_pointer(type)`, `type_is_array(type)`, `type_is_vector(type)`, `type_is_struct(type)`, `type_is_function(type)` | `i1` | Type predicates. |
-| `size_is(type, value)`, `size_le(type, value)`, `size_ge(type, value)` | `i1` | Size comparison. |
-| `align_is(type, value)`, `align_le(type, value)`, `align_ge(type, value)` | `i1` | Alignment comparison. |
-| `field_index_is(type, name, index)`, `field_offset_is(type, name, offset)` | `i1` | Field checks. |
-| `struct_field_count(type)`, `array_length(type)`, `function_param_count(type)` | `i64` | Aggregate counts. |
-| `field_index(type, name)`, `field_offset(type, name)` | `i64` | Field lookup. |
-| `struct_field_type(type, index)` | `type` | Field type. |
-| `function_return_type(type)`, `function_param_type(type, index)` | `type` | Function type components. |
-| `type_kind(type)` | `i64` | Type-kind number. |
-| `require_true(condition)`, `require_false(condition)` | `void` | Assert a condition. |
-| `require_field_count(type, count)`, `require_array_length(type, count)`, `require_param_count(type, count)` | `void` | Assert aggregate shape. |
-| `require_type_size(type, size)`, `require_type_align(type, align)` | `void` | Assert layout. |
+| `@pllvm.meta.type_size(type $type)` | `i64` | Size in bytes. |
+| `@pllvm.meta.type_align(type $type)` | `i64` | ABI alignment in bytes. |
+| `@pllvm.meta.type_is_void(type $type)` | `i1` | Type predicate. |
+| `@pllvm.meta.type_is_integer(type $type)` | `i1` | Type predicate. |
+| `@pllvm.meta.type_is_float(type $type)` | `i1` | Type predicate. |
+| `@pllvm.meta.type_is_pointer(type $type)` | `i1` | Type predicate. |
+| `@pllvm.meta.type_is_array(type $type)` | `i1` | Type predicate. |
+| `@pllvm.meta.type_is_vector(type $type)` | `i1` | Type predicate. |
+| `@pllvm.meta.type_is_struct(type $type)` | `i1` | Type predicate. |
+| `@pllvm.meta.type_is_function(type $type)` | `i1` | Type predicate. |
+| `@pllvm.meta.size_is(type $type, i64 $value)` | `i1` | Size comparison. |
+| `@pllvm.meta.size_le(type $type, i64 $value)` | `i1` | Size comparison. |
+| `@pllvm.meta.size_ge(type $type, i64 $value)` | `i1` | Size comparison. |
+| `@pllvm.meta.align_is(type $type, i64 $value)` | `i1` | Alignment comparison. |
+| `@pllvm.meta.align_le(type $type, i64 $value)` | `i1` | Alignment comparison. |
+| `@pllvm.meta.align_ge(type $type, i64 $value)` | `i1` | Alignment comparison. |
+| `@pllvm.meta.field_index_is(type $type, symbol|str $field, i64 $index)` | `i1` | Field check. |
+| `@pllvm.meta.field_offset_is(type $type, symbol|str $field, i64 $offset)` | `i1` | Field check. |
+| `@pllvm.meta.struct_field_count(type $type)` | `i64` | Struct field count. |
+| `@pllvm.meta.array_length(type $type)` | `i64` | Array length. |
+| `@pllvm.meta.function_param_count(type $type)` | `i64` | Function parameter count. |
+| `@pllvm.meta.field_index(type $type, symbol|str $field)` | `i64` | Field index. |
+| `@pllvm.meta.field_offset(type $type, symbol|str $field)` | `i64` | Field offset. |
+| `@pllvm.meta.struct_field_type(type $type, i64 $index)` | `type` | Field type. |
+| `@pllvm.meta.function_return_type(type $type)` | `type` | Function return type. |
+| `@pllvm.meta.function_param_type(type $type, i64 $index)` | `type` | Function parameter type. |
+| `@pllvm.meta.type_kind(type $type)` | `i64` | Type-kind number. |
+| `@pllvm.meta.require_true(i1 $condition)` | `void` | Assert true. |
+| `@pllvm.meta.require_false(i1 $condition)` | `void` | Assert false. |
+| `@pllvm.meta.require_field_count(type $type, i64 $count)` | `void` | Assert struct shape. |
+| `@pllvm.meta.require_array_length(type $type, i64 $count)` | `void` | Assert array shape. |
+| `@pllvm.meta.require_param_count(type $type, i64 $count)` | `void` | Assert function shape. |
+| `@pllvm.meta.require_type_size(type $type, i64 $size)` | `void` | Assert layout. |
+| `@pllvm.meta.require_type_align(type $type, i64 $align)` | `void` | Assert layout. |
+| `@pllvm.meta.error(str $message)` | `void` | Meta-level error. |
+| `@pllvm.meta.warning(str $message)` | `void` | Meta-level warning. |
 
 Reflection names return compile-time values and do not emit IR.
 
@@ -582,7 +634,9 @@ Reflection names return compile-time values and do not emit IR.
 
 The JIT also binds builder and meta-value symbols for generated meta code. They
 are implementation details of the ABI rather than the source-level surface
-above; use them only when writing code against the C ABI.
+above; use them only when writing code against the C ABI. Their exact C
+signatures are in `include/pllvm/IR/BuilderABI.h` and
+`include/pllvm/Meta/ValueABI.h`.
 
 Additional builder symbols:
 
