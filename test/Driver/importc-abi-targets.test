@@ -28,7 +28,10 @@
 ; RV32: declare fp128 @ld_identity(fp128)
 ; RV32: declare i24 @make_triple(i24)
 ; PPC: declare i64 @make_pair(i64)
-; PPC: declare ppc_fp128 @ld_identity(ppc_fp128)
+; clang builds choose the powerpc64le Linux long double convention with
+; PPC_LINUX_DEFAULT_IEEELONGDOUBLE, so either IEEE binary128 or IBM
+; double-double is valid; the parameter and result must agree.
+; PPC: declare [[PPC_LD:(ppc_fp128|fp128)]] @ld_identity([[PPC_LD]])
 ; PPC: declare i24 @make_triple(i24)
 ; PPC: declare [4 x float] @make_floats([4 x float])
 
