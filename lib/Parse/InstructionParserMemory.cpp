@@ -29,14 +29,14 @@ bool InstructionParserImpl::parseMemory() {
         parseAlignment(ExtraAlignment, HasAlignment);
       } else if (Cursor.atKeyword("addrspace")) {
         Cursor.advance();
-        expect(Cursor, TokenKind::LParen, "(");
+        Cursor.consume(TokenKind::LParen);
         if (Cursor.at(TokenKind::Integer)) {
           uint64_t Value = 0;
           Cursor.spelling().getAsInteger(10, Value);
           AddressSpace = static_cast<unsigned>(Value);
         }
         Cursor.advance();
-        expect(Cursor, TokenKind::RParen, ")");
+        Cursor.consume(TokenKind::RParen);
       } else if (FirstOperand) {
         auto Typed = parseInstructionTypedValue();
         Operands.push_back(Typed.second);
@@ -306,7 +306,7 @@ bool InstructionParserImpl::parseMemory() {
       Cursor.consume(TokenKind::Comma);
       semir::ValueId BlockValue =
           parseInstructionValue(Context.Module.LabelType);
-      expect(Cursor, TokenKind::RBracket, "]");
+      Cursor.consume(TokenKind::RBracket);
       Operands.push_back(Incoming);
       Operands.push_back(BlockValue);
       if (!Cursor.consume(TokenKind::Comma))

@@ -301,13 +301,6 @@ std::optional<uint32_t> atomicOperation(llvm::StringRef Name) {
       .Default(std::nullopt);
 }
 
-bool expect(TokenCursor &Cursor, TokenKind Kind, llvm::StringRef What) {
-  (void)What;
-  if (Cursor.consume(Kind))
-    return true;
-  return false;
-}
-
 std::string parseString(TokenCursor &Cursor) {
   if (!Cursor.at(TokenKind::String) && !Cursor.at(TokenKind::CString))
     return {};
@@ -343,12 +336,6 @@ std::string parseString(TokenCursor &Cursor) {
     Result.push_back(C);
   }
   return Result;
-}
-
-semir::ValueId makeConstantValue(semir::Module &Module, semir::TypeId Type,
-                                 semir::ConstantId Constant) {
-  return Module.Values.add(semir::ValueKind::Constant, Type,
-                           Constant.getRawEncoding());
 }
 
 std::optional<unsigned> getPredicate(llvm::StringRef Name, bool IsFloat) {

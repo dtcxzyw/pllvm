@@ -126,24 +126,17 @@ bool SyntaxBuilder::buildTemplateFragment(
       ParsedToTemplate.size() != ParsedTemplate->Tokens.size())
     return false;
 
-  struct CodeArg {
-    std::shared_ptr<ParsedFile> Parsed;
-    llvm::SmallVector<uint32_t, 0> ParsedToRaw;
-  };
   if (CodeArguments.size() != RuntimeSlots.size())
     return false;
-  llvm::SmallVector<CodeArg, 0> CodeArgs(RuntimeSlots.size());
   for (size_t SlotIndex = 0; SlotIndex != RuntimeSlots.size(); ++SlotIndex) {
-    CodeArgs[SlotIndex].Parsed = CodeArguments[SlotIndex].Parsed;
-    CodeArgs[SlotIndex].ParsedToRaw = CodeArguments[SlotIndex].ParsedToRaw;
     if (!TemplateSlots[SlotIndex].IsSplice ||
         TemplateSlots[SlotIndex].SpliceKind != TemplateSpliceKind::Code)
       continue;
     if (RuntimeSlots[SlotIndex].RawBegin == RuntimeSlots[SlotIndex].RawEnd)
       continue;
-    if (!CodeArgs[SlotIndex].Parsed ||
-        CodeArgs[SlotIndex].ParsedToRaw.size() !=
-            CodeArgs[SlotIndex].Parsed->Tokens.size())
+    if (!CodeArguments[SlotIndex].Parsed ||
+        CodeArguments[SlotIndex].ParsedToRaw.size() !=
+            CodeArguments[SlotIndex].Parsed->Tokens.size())
       return false;
   }
 
@@ -272,7 +265,7 @@ bool SyntaxBuilder::buildTemplateFragment(
 
   auto ArgumentBegin = [&](uint32_t SlotIndex,
                            uint32_t ParsedToken) -> TokenIndex {
-    const CodeArg &Argument = CodeArgs[SlotIndex];
+    const ParsedCodeArgument &Argument = CodeArguments[SlotIndex];
     if (!Argument.Parsed || ParsedToken >= Argument.ParsedToRaw.size())
       return TokenIndex();
     uint32_t RawArgument = Argument.ParsedToRaw[ParsedToken];
@@ -313,7 +306,7 @@ bool SyntaxBuilder::buildTemplateFragment(
         CodeOnlySlot = CodeSlotAt(
             ParsedTemplate->Tree.getTokenIndex(Instructions.Children.front()));
       if (CodeOnlySlot >= 0) {
-        const CodeArg &Argument = CodeArgs[CodeOnlySlot];
+        const ParsedCodeArgument &Argument = CodeArguments[CodeOnlySlot];
         if (!Argument.Parsed)
           continue;
         NodeId ArgumentFunction;
@@ -370,7 +363,7 @@ bool SyntaxBuilder::buildTemplateFragment(
         int SlotIndex =
             CodeSlotAt(ParsedTemplate->Tree.getTokenIndex(Instruction));
         if (SlotIndex >= 0) {
-          const CodeArg &Argument = CodeArgs[SlotIndex];
+          const ParsedCodeArgument &Argument = CodeArguments[SlotIndex];
           if (!Argument.Parsed)
             continue;
           NodeId ArgumentFunction;
@@ -427,13 +420,13 @@ bool SyntaxBuilder::buildTemplateFragment(
         NodeId ArgumentBlock = Pending.second;
         uint32_t ExtraFirstChild = static_cast<uint32_t>(FinalTree.size());
         for (NodeId ArgumentInstruction :
-             CodeArgs[SlotIndex].Parsed->Tree.children(ArgumentBlock))
+             CodeArguments[SlotIndex].Parsed->Tree.children(ArgumentBlock))
           CloneSubtree(
-              CodeArgs[SlotIndex].Parsed->Tree, ArgumentInstruction,
+              CodeArguments[SlotIndex].Parsed->Tree, ArgumentInstruction,
               [&](uint32_t Token) { return ArgumentBegin(SlotIndex, Token); },
               [&](uint32_t Token) { return ArgumentEnd(SlotIndex, Token); });
         TokenIndex ExtraLabel = ArgumentBegin(
-            SlotIndex, CodeArgs[SlotIndex]
+            SlotIndex, CodeArguments[SlotIndex]
                            .Parsed->Tree.getTokenIndex(ArgumentBlock)
                            .getRawEncoding());
         TokenIndex ExtraEnd = ExtraLabel;
@@ -475,7 +468,7 @@ bool SyntaxBuilder::buildTemplateFragment(
     for (NodeId Item : ParsedTemplate->Items) {
       int SlotIndex = CodeSlotAt(ParsedTemplate->Tree.getTokenIndex(Item));
       if (SlotIndex >= 0) {
-        const CodeArg &Argument = CodeArgs[SlotIndex];
+        const ParsedCodeArgument &Argument = CodeArguments[SlotIndex];
         if (!Argument.Parsed)
           continue;
         for (NodeId ArgumentItem : Argument.Parsed->Items) {

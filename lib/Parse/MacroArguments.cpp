@@ -167,12 +167,9 @@ bool Expander::parseInvocation(
                          {"empty macro argument"});
       continue;
     }
-    bool Negative = false;
     uint32_t LiteralBegin = Begin;
-    if (LiteralBegin < ArgumentEnd && at(LiteralBegin, TokenKind::Minus)) {
-      Negative = true;
+    if (LiteralBegin < ArgumentEnd && at(LiteralBegin, TokenKind::Minus))
       ++LiteralBegin;
-    }
     bool SingleLiteral = LiteralBegin + 1 == ArgumentEnd;
     if (!ExplicitKind && Arguments.size() < Parameters.size() &&
         SingleLiteral) {
@@ -193,7 +190,6 @@ bool Expander::parseInvocation(
                (Integer || Floating || String))
         Argument.Kind = meta::Parameter::Kind::Value;
     }
-    (void)Negative;
     for (uint32_t J = Begin; J < ArgumentEnd; ++J) {
       Argument.Tokens.push_back(Tokens.getToken(TokenIndex(J)));
       Argument.Lines.push_back(Tokens.getLine(TokenIndex(J)));

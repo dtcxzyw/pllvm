@@ -111,10 +111,7 @@ bool allowsFastMath(semir::Opcode Kind);
 bool isFloatingPointType(semir::Module &Module, semir::TypeId Type);
 uint16_t parseAtomicOrdering(TokenCursor &Cursor, TokenIndex &InvalidAt);
 std::optional<uint32_t> atomicOperation(llvm::StringRef Name);
-bool expect(TokenCursor &Cursor, TokenKind Kind, llvm::StringRef What);
 std::string parseString(TokenCursor &Cursor);
-semir::ValueId makeConstantValue(semir::Module &Module, semir::TypeId Type,
-                                 semir::ConstantId Constant);
 std::optional<unsigned> getPredicate(llvm::StringRef Name, bool IsFloat);
 
 /// Parses one instruction into an InstructionEmission. The public

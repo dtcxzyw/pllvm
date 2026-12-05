@@ -61,14 +61,14 @@ bool InstructionParserImpl::parseCall() {
     TokenIndex AddressSpaceIndex = Cursor.getIndex();
     if (Cursor.atKeyword("addrspace")) {
       Cursor.advance();
-      expect(Cursor, TokenKind::LParen, "(");
+      Cursor.consume(TokenKind::LParen);
       if (Cursor.at(TokenKind::Integer)) {
         uint64_t Value = 0;
         Cursor.spelling().getAsInteger(10, Value);
         CallAddressSpace = static_cast<uint32_t>(Value);
         Cursor.advance();
       }
-      expect(Cursor, TokenKind::RParen, ")");
+      Cursor.consume(TokenKind::RParen);
       if (OpcodeName == "callbr") {
         Context.Host.reportError(
             DiagnosticID::err_unsupported_construct, AddressSpaceIndex,
@@ -116,16 +116,7 @@ bool InstructionParserImpl::parseCall() {
         Cursor.consume(TokenKind::RParen);
       }
     }
-    auto IsFloatingPointType = [&](semir::TypeId Type) {
-      const semir::Type &Record = Context.Module.Types.get(Type);
-      if (Record.Kind == semir::TypeKind::Float)
-        return true;
-      if (Record.Kind != semir::TypeKind::Vector)
-        return false;
-      return Context.Module.Types.get(semir::TypeId(Record.Data0)).Kind ==
-             semir::TypeKind::Float;
-    };
-    if (HasFastMath && !IsFloatingPointType(ReturnType)) {
+    if (HasFastMath && !isFloatingPointType(Context.Module, ReturnType)) {
       Context.Host.reportError(
           DiagnosticID::err_invalid_instruction, OpcodeToken,
           {"fast-math flags require a floating-point return type"});
@@ -144,7 +135,7 @@ bool InstructionParserImpl::parseCall() {
         if (!Cursor.consume(TokenKind::Comma))
           break;
       }
-      expect(Cursor, TokenKind::RParen, ")");
+      Cursor.consume(TokenKind::RParen);
     }
     semir::TypeId CalleeType;
     semir::FunctionId DirectCallee;
@@ -191,16 +182,16 @@ bool InstructionParserImpl::parseCall() {
           if (!Cursor.consume(TokenKind::Comma))
             break;
         }
-        expect(Cursor, TokenKind::RParen, ")");
+        Cursor.consume(TokenKind::RParen);
       }
       CalleeType =
           Context.Module.Types.addFunction(ReturnType, ArgumentTypes, false);
       Context.Host.validateInlineAsm(CalleeType, Constraints, AsmLocation);
       Operands.insert(
           Operands.begin(),
-          makeConstantValue(Context.Module, CalleeType,
-                            Context.Module.Constants.addInlineAsm(
-                                CalleeType, AsmString, Constraints, AsmFlags)));
+          Context.Host.makeConstantValue(
+              CalleeType, Context.Module.Constants.addInlineAsm(
+                              CalleeType, AsmString, Constraints, AsmFlags)));
       ArgumentsParsed = true;
     } else if (Cursor.at(TokenKind::GlobalName) ||
                Cursor.at(TokenKind::LocalName)) {
@@ -301,16 +292,14 @@ bool InstructionParserImpl::parseCall() {
             semir::Function &Callee =
                 Context.Module.Functions[ResolvedFunction.getRawEncoding()];
             CalleeType = Callee.Type;
-            Operands.push_back(
-                makeConstantValue(Context.Module, Callee.Type,
-                                  Context.Module.Constants.addFunction(
-                                      Callee.Type, ResolvedFunction)));
+            Operands.push_back(Context.Host.makeConstantValue(
+                Callee.Type, Context.Module.Constants.addFunction(
+                                 Callee.Type, ResolvedFunction)));
           } else {
             CalleeType = Context.Module.Types.addFunction(ReturnType, {}, true);
-            Operands.push_back(
-                makeConstantValue(Context.Module, CalleeType,
-                                  Context.Module.Constants.addSimple(
-                                      semir::ConstantKind::Undef, CalleeType)));
+            Operands.push_back(Context.Host.makeConstantValue(
+                CalleeType, Context.Module.Constants.addSimple(
+                                semir::ConstantKind::Undef, CalleeType)));
           }
         } else if (!Fit.isValid()) {
           semir::FunctionId Deferred =
@@ -321,25 +310,24 @@ bool InstructionParserImpl::parseCall() {
             semir::Function &Callee =
                 Context.Module.Functions[Deferred.getRawEncoding()];
             CalleeType = Callee.Type;
-            Operands.push_back(makeConstantValue(
-                Context.Module, Callee.Type,
+            Operands.push_back(Context.Host.makeConstantValue(
+                Callee.Type,
                 Context.Module.Constants.addFunction(Callee.Type, Deferred)));
           } else {
             Context.Host.reportError(DiagnosticID::err_unknown_symbol,
                                      CalleeIndex, {CalleeName});
             CalleeType = Context.Module.Types.addFunction(ReturnType, {}, true);
-            Operands.push_back(
-                makeConstantValue(Context.Module, CalleeType,
-                                  Context.Module.Constants.addSimple(
-                                      semir::ConstantKind::Undef, CalleeType)));
+            Operands.push_back(Context.Host.makeConstantValue(
+                CalleeType, Context.Module.Constants.addSimple(
+                                semir::ConstantKind::Undef, CalleeType)));
           }
         } else {
           DirectCallee = Fit;
           semir::Function &Callee =
               Context.Module.Functions[Fit.getRawEncoding()];
           CalleeType = Callee.Type;
-          Operands.push_back(makeConstantValue(
-              Context.Module, CalleeType,
+          Operands.push_back(Context.Host.makeConstantValue(
+              CalleeType,
               Context.Module.Constants.addFunction(Callee.Type, Fit)));
         }
       } else {
@@ -367,7 +355,7 @@ bool InstructionParserImpl::parseCall() {
         if (!Cursor.consume(TokenKind::Comma))
           break;
       }
-      expect(Cursor, TokenKind::RParen, ")");
+      Cursor.consume(TokenKind::RParen);
     }
     // Store the call-site function type written in the instruction.  LLVM
     // permits a call whose written signature differs from the callee's
@@ -424,7 +412,7 @@ bool InstructionParserImpl::parseCall() {
             if (!Cursor.consume(TokenKind::Comma))
               break;
           }
-          expect(Cursor, TokenKind::RParen, ")");
+          Cursor.consume(TokenKind::RParen);
         }
         Bundles.push_back({Context.Module.Names.add(Tag), std::move(Inputs)});
         BundleRanges.push_back({BundleStart, Cursor.previousIndex()});

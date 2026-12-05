@@ -1,31 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Parse/ConstantParser.h"
 
+#include "pllvm/Parse/TypeParser.h"
+
 #include "llvm/ADT/StringSwitch.h"
 
 namespace pllvm {
-
-static bool isIntegerTypeName(llvm::StringRef Spelling) {
-  if (!Spelling.starts_with("i") || Spelling.size() < 2)
-    return false;
-  uint64_t Bits = 0;
-  return !Spelling.drop_front().getAsInteger(10, Bits) && Bits != 0;
-}
-
-static bool isByteTypeName(llvm::StringRef Spelling) {
-  if (!Spelling.starts_with("b") || Spelling.size() < 2)
-    return false;
-  uint64_t Bits = 0;
-  return !Spelling.drop_front().getAsInteger(10, Bits) && Bits != 0;
-}
-
-static bool isFloatTypeName(llvm::StringRef Spelling) {
-  return llvm::StringSwitch<bool>(Spelling)
-      .Cases({"half", "bfloat", "float", "double", "x86_fp80", "fp128",
-              "ppc_fp128"},
-             true)
-      .Default(false);
-}
 
 namespace {
 
@@ -97,8 +77,8 @@ static bool isTypeStart(const TokenCursor &Cursor) {
                    true)
             .Default(false))
       return true;
-    return isIntegerTypeName(Spelling) || isByteTypeName(Spelling) ||
-           isFloatTypeName(Spelling);
+    return isIntegerTypeSpelling(Spelling) || isByteTypeSpelling(Spelling) ||
+           isFloatTypeSpelling(Spelling);
   }
   default:
     return false;
@@ -227,14 +207,12 @@ static NodeId parseExpression(ParseTree &Tree, TokenCursor &Cursor,
   Cursor.advance();
   uint32_t FirstChild = static_cast<uint32_t>(Tree.size());
   bool HasRange = false;
-  NodeId RangeStart;
-  NodeId RangeEnd;
   if (Opcode == "getelementptr" && Cursor.atKeyword("inrange")) {
     Cursor.advance();
     if (Cursor.consume(TokenKind::LParen)) {
-      RangeStart = parseConstant(Tree, Cursor, Depth + 1);
+      parseConstant(Tree, Cursor, Depth + 1);
       Cursor.consume(TokenKind::Comma);
-      RangeEnd = parseConstant(Tree, Cursor, Depth + 1);
+      parseConstant(Tree, Cursor, Depth + 1);
       Cursor.consume(TokenKind::RParen);
       HasRange = true;
     }
@@ -280,8 +258,6 @@ static NodeId parseExpression(ParseTree &Tree, TokenCursor &Cursor,
   uint16_t Kind =
       static_cast<uint16_t>(HasRange ? ConstantNodeKind::ExpressionInRange
                                      : ConstantNodeKind::Expression);
-  (void)RangeStart;
-  (void)RangeEnd;
   return addNode(Tree, NodeKind::Constant, Begin,
                  TokenIndex(Cursor.getIndex().getRawEncoding() - 1), FirstChild,
                  Kind);
