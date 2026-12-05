@@ -404,8 +404,10 @@ The tree contains `ir/<module>.ll`, generated C headers, copied native inputs,
 PGO profiles, exported data, a `Makefile`, and a `README.md`. The IR already has
 the target triple, data layout, CPU, features, and tuning attributes. Use
 `make`, `make bin`, `make test`, or the other Makefile targets to build it.
-Cross-linking still needs the target toolchain and sysroot. Custom build scripts
-are rejected because they can generate arbitrary code.
+Cross-linking still needs the target toolchain and sysroot. The Makefile builds
+every library target as a static archive; shared library artifacts are produced
+by `pllvm build` only. Custom build scripts are rejected because they can
+generate arbitrary code.
 
 ## Command reference
 
