@@ -1,0 +1,15 @@
+; RUN: %pllvm --emit-llvm-text --package helpers=%S/../Inputs/metahelper %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; CHECK: call i32 @twice(i32 1, i32 2)
+; CHECK: define i32 @twice(i32 %a, i32 %b)
+; CHECK: add i32 %a, %b
+
+import helpers
+
+@helpers.gen_add!(i32, @twice)
+
+define i32 @main() {
+entry:
+  %r = call i32 @twice(i32 1, i32 2)
+  ret i32 %r
+}

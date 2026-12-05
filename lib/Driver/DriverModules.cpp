@@ -983,6 +983,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
         } else {
           Exposed.push_back(MacroName);
         }
+        Exposed.push_back(Spec.Path + "." + MacroName);
         if (!Spec.Alias.empty())
           Exposed.push_back(Spec.Alias + "." + MacroName);
         llvm::StringSet<> Seen;
