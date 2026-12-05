@@ -71,9 +71,13 @@ jobs:
           if (-not $version) {
             throw "no released LLVM $env:LLVM_VERSION build found"
           }
-          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/LLVM-$version-win64.msi"
+          # The official release MSI is built with LLVM_INSTALL_TOOLCHAIN_ONLY,
+          # so it has no headers, libraries, CMake package files, or
+          # llvm-config. The full release archive is the development SDK.
+          $archive = "clang+llvm-$version-x86_64-pc-windows-msvc.tar.xz"
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/$archive"
           Write-Host "Using LLVM $version from $url"
-          ./setup.ps1 -LLVMInstallerUrl $url
+          ./setup.ps1 -LLVMArchiveUrl $url
 
       - name: Build and test (Unix)
         if: runner.os != 'Windows'

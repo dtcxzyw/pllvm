@@ -36,13 +36,19 @@ LLVM_ARCHIVE_SHA256=<sha256> \
 
 On Windows, `setup.ps1` looks for `llvm-config.exe` on `PATH`, in
 `PLLVM_LLVM_PREFIX`, and in `%ProgramFiles%\LLVM`. It can install LLVM with
-winget, install a nightly MSI, or unpack an archive:
+winget, install an MSI that contains development files, or unpack the full
+release archive:
 
 ```powershell
-.\setup.ps1 -LLVMInstallerUrl https://example.invalid/LLVM-24-nightly-win64.msi
 .\setup.ps1 -LLVMArchiveUrl https://example.invalid/llvm-win64.tar.xz `
   -LLVMArchiveSha256 <sha256>
 ```
+
+The official `LLVM-<version>-win64.msi` is built with
+`LLVM_INSTALL_TOOLCHAIN_ONLY` and contains no headers, libraries, CMake
+package files, or `llvm-config`; use the
+`clang+llvm-<version>-x86_64-pc-windows-msvc.tar.xz` archive when building
+pllvm.
 
 The build does not use MLIR APIs. MLIR is loaded only because the pinned Clang
 was built with ClangIR. Python tooling is managed by uv through `pyproject.toml`

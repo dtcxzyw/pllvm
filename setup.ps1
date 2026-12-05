@@ -143,7 +143,7 @@ function Install-LLVM() {
     }
 
     if (-not $Installed) {
-        Stop-Setup "LLVM $LLVMVersion is not available. Install a matching nightly build and pass -LLVMPrefix, or pass -LLVMInstallerUrl."
+        Stop-Setup "LLVM $LLVMVersion development files were not found. Install the full LLVM development archive with -LLVMArchiveUrl, or pass -LLVMPrefix."
     }
     return $Installed
 }
