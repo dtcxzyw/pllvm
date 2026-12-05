@@ -10,6 +10,7 @@ linked LLVM rejects. Rows for pllvm-only syntax opt out with
 `skip_source_assemble`. Rows that describe a construct introduced in a newer
 LLVM major version set `min_llvm` and are skipped when the linked toolchain is
 older; an `expect_llvm<major>` field overrides the expected text for a version.
+Rows that only apply to one target set `target` and are compiled for it.
 Invalid rows pin the diagnostic for a rejected form. Rows are the source of
 truth: adding a construct to the manifest adds a test.
 """
@@ -44,11 +45,11 @@ def run(pllvm, llvm_as, row, llvm_major):
                     f"describe LLVM {llvm_major} IR:\n" + assembled_source.stderr
                 )
 
-        result = subprocess.run(
-            [pllvm, "--emit-llvm-text", str(source), "-o", str(output)],
-            capture_output=True,
-            text=True,
-        )
+        command = [pllvm, "--emit-llvm-text"]
+        if row.get("target"):
+            command += ["--target", row["target"]]
+        command += [str(source), "-o", str(output)]
+        result = subprocess.run(command, capture_output=True, text=True)
         if "error" in row:
             if result.returncode == 0:
                 return "expected a diagnostic, compilation succeeded"

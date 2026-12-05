@@ -4,7 +4,7 @@
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; CHECK: define linkonce_odr i32 @{{.*}}errno_get{{.*}}() #[[ATTR:[0-9]+]] {
 ; CHECK: attributes #[[ATTR]] = { alwaysinline nounwind }
-; SYM: Name: main
+; SYM: Name: {{_?}}main
 
 import pllvm.libc.errno
 

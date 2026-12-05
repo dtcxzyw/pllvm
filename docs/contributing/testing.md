@@ -88,7 +88,7 @@ and host-execution commands assume an x86-64 Linux environment.
 Source features are gated by the dialect version, which equals the LLVM major
 version. Lit exposes an `llvm-<major>` feature and a `%llvm_major` substitution.
 Tests that need a newer LLVM use `REQUIRES` or `UNSUPPORTED`; manifest rows use
-`min_llvm`, and textual differences use `expect_llvm<major>` or version-specific
-FileCheck prefixes. `ci.yml` runs the LLVM 24 nightly development line as the
+`min_llvm`, rows that only apply to one target set `target`, and textual
+differences use `expect_llvm<major>` or version-specific FileCheck prefixes. `ci.yml` runs the LLVM 24 nightly development line as the
 merge gate, and `release.yml` runs the supported LLVM 23 release line on Linux,
 macOS, and Windows.

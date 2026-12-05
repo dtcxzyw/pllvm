@@ -219,6 +219,7 @@
     "kind": "type",
     "name": "x86_amx",
     "source": "declare x86_amx @llvm.x86.tileloadd64.internal(i16, i16, ptr, i64)\n",
+    "target": "x86_64-unknown-linux-gnu",
     "expect": "x86_amx"
   },
   {

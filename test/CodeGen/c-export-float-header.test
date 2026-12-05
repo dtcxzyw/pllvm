@@ -1,4 +1,4 @@
-; RUN: %pllvm --emit-llvm-text --emit-header %t.h %s -o %t.ll
+; RUN: %pllvm --target x86_64-unknown-linux-gnu --emit-llvm-text --emit-header %t.h %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.h
 ; RUN: %llvm-as %t.ll -o %t.bc
 

@@ -1,4 +1,4 @@
-; RUN: %pllvm --emit-llvm-text %s -o %t.x86.ll
+; RUN: %pllvm --target x86_64-unknown-linux-gnu --emit-llvm-text %s -o %t.x86.ll
 ; RUN: %FileCheck %s --check-prefix=X86-%llvm_major --input-file=%t.x86.ll
 ; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-llvm-text %s -o %t.aarch64.ll
 ; RUN: %FileCheck %s --check-prefix=AARCH64 --input-file=%t.aarch64.ll
