@@ -1,0 +1,4 @@
+define i32 @wWinMain(ptr %instance, ptr %previous, ptr %command, i32 %show) {
+entry:
+  ret i32 7
+}

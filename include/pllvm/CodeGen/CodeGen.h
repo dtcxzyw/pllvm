@@ -87,6 +87,9 @@ struct LinkSettings {
   bool Shared = false;
   /// Windows subsystem: "console", "windows", or empty for the driver default.
   std::string Subsystem;
+  /// Windows entry point symbol. Empty lets the linker choose, which is right
+  /// for the C runtime's default entry points.
+  std::string EntryPoint;
   /// Emit a Windows PDB by linking with /DEBUG.
   bool DebugInfo = false;
   /// "", "thin", or "full". Empty disables LTO.

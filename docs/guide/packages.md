@@ -130,9 +130,10 @@ subsystem = "windows"
 ```
 
 `console` is the default. `windows` produces a GUI-subsystem executable without
-a console window. Programs keep the C `main` entry point, so the compiler links
-`mainCRTStartup` as the entry point. The setting is ignored for non-Windows
-targets.
+a console window. When `subsystem` is omitted, a binary that defines `wWinMain` or
+`WinMain` selects `windows` automatically, and the compiler derives the C runtime
+entry point from the defined symbol. An explicit `/ENTRY` link argument overrides
+that choice. The setting is ignored for non-Windows targets.
 
 Output lives under `build/<profile>` for a standalone package and
 `build/<profile>/<package>` in a workspace. Binaries and library artifacts are

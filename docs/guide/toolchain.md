@@ -102,9 +102,12 @@ any `--link-object` inputs; the archive format follows the target (COFF on
 Windows, Mach-O on macOS, and GNU elsewhere).
 
 `--subsystem` selects the Windows PE subsystem for executables. `windows`
-produces a GUI-subsystem binary without a console window; the driver keeps
-`mainCRTStartup` as the entry point so a C `main` still runs. The option is
-rejected for non-Windows targets, shared libraries, and archives.
+produces a GUI-subsystem binary without a console window; `console` keeps the
+console. When the subsystem is not given, a program that defines `wWinMain` or
+`WinMain` selects `windows` automatically. The driver derives the C runtime entry
+point from the defined symbol: `wWinMainCRTStartup`, `WinMainCRTStartup`, or
+`mainCRTStartup`. An explicit `/ENTRY` link argument overrides the derived entry.
+The option is rejected for non-Windows targets, shared libraries, and archives.
 
 The package `[codegen]` table sets the default CPU, features, and tuning. A
 non-external function can override them with `#[target(...)]`; see

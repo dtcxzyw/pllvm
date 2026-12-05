@@ -274,6 +274,70 @@ int writeProgramInterface(const Options &Options, const ModuleUnit &MainUnit,
   return 0;
 }
 
+/// Returns true when a linker option is already present in the raw arguments.
+static bool hasLinkerOption(llvm::ArrayRef<std::string> LinkArgs,
+                            llvm::StringRef Option) {
+  for (llvm::StringRef Argument : LinkArgs) {
+    std::string Lower = Argument.lower();
+    if (llvm::StringRef(Lower).contains(Option))
+      return true;
+  }
+  return false;
+}
+
+/// Derives the Windows subsystem and entry point from the symbols the modules
+/// define, so a program with wWinMain gets a GUI subsystem and the matching C
+/// runtime entry without extra flags.
+static void
+applyWindowsEntryDefaults(const Options &Options,
+                          llvm::ArrayRef<std::unique_ptr<ModuleUnit>> Units,
+                          codegen::LinkSettings &Settings) {
+  if (Settings.Shared || Options.Freestanding)
+    return;
+  llvm::Triple Triple(Settings.Triple.empty()
+                          ? llvm::sys::getDefaultTargetTriple()
+                          : Settings.Triple);
+  if (!Triple.isOSWindows())
+    return;
+  bool HasWWinMain = false;
+  bool HasWinMain = false;
+  bool HasMain = false;
+  for (const std::unique_ptr<ModuleUnit> &Unit : Units) {
+    if (!Unit || !Unit->LLVM)
+      continue;
+    for (const llvm::Function &Function : *Unit->LLVM) {
+      if (Function.isDeclaration())
+        continue;
+      llvm::StringRef Name = Function.getName();
+      if (Name == "wWinMain")
+        HasWWinMain = true;
+      else if (Name == "WinMain")
+        HasWinMain = true;
+      else if (Name == "main")
+        HasMain = true;
+    }
+  }
+  bool ExplicitSubsystem = !Settings.Subsystem.empty() ||
+                           hasLinkerOption(Options.LinkArgs, "/subsystem");
+  if (!ExplicitSubsystem && (HasWWinMain || HasWinMain))
+    Settings.Subsystem = "windows";
+  if (hasLinkerOption(Options.LinkArgs, "/entry"))
+    return;
+  if (Settings.Subsystem == "windows") {
+    if (HasWWinMain)
+      Settings.EntryPoint = "wWinMainCRTStartup";
+    else if (HasWinMain)
+      Settings.EntryPoint = "WinMainCRTStartup";
+    else if (HasMain)
+      Settings.EntryPoint = "mainCRTStartup";
+  } else if (Settings.Subsystem == "console") {
+    if (HasWWinMain)
+      Settings.EntryPoint = "wWinMainCRTStartup";
+    else if (HasWinMain && !HasMain)
+      Settings.EntryPoint = "WinMainCRTStartup";
+  }
+}
+
 int linkProgram(const Options &Options,
                 llvm::ArrayRef<std::unique_ptr<ModuleUnit>> Units,
                 llvm::StringRef Output) {
@@ -444,8 +508,10 @@ int linkProgram(const Options &Options,
     return 0;
   }
 
+  codegen::LinkSettings LinkSettings = makeLinkSettings(Options);
+  applyWindowsEntryDefaults(Options, Units, LinkSettings);
   llvm::Error LinkError =
-      codegen::linkExecutable(Objects, Output, makeLinkSettings(Options));
+      codegen::linkExecutable(Objects, Output, LinkSettings);
   RemoveTemporaryObjects();
   if (LinkError) {
     reportError() << llvm::toString(std::move(LinkError)) << '\n';

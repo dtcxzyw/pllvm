@@ -4,5 +4,13 @@
 ; RUN: %python %S/../Support/run-exit-code.py %t%exe 42
 ; RUN: %pllvm %S/Inputs/subsystem_main.pll --subsystem console -o %t-console%exe
 ; RUN: %llvm-readobj --file-headers %t-console%exe | %FileCheck %s --check-prefix=CUI
+; A program that defines wWinMain or WinMain selects the GUI subsystem and the
+; matching C runtime entry point without extra flags.
+; RUN: %pllvm %S/Inputs/wWinMain.pll -o %t-wwin%exe
+; RUN: %llvm-readobj --file-headers %t-wwin%exe | %FileCheck %s --check-prefix=GUI
+; RUN: %python %S/../Support/run-exit-code.py %t-wwin%exe 7
+; RUN: %pllvm %S/Inputs/WinMain.pll -o %t-win%exe
+; RUN: %llvm-readobj --file-headers %t-win%exe | %FileCheck %s --check-prefix=GUI
+; RUN: %python %S/../Support/run-exit-code.py %t-win%exe 9
 ; GUI: Subsystem: IMAGE_SUBSYSTEM_WINDOWS_GUI
 ; CUI: Subsystem: IMAGE_SUBSYSTEM_WINDOWS_CUI

@@ -652,18 +652,14 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
   if (!Settings.Subsystem.empty()) {
     if (!Triple.isOSWindows())
       return makeError("--subsystem is only supported for Windows targets");
-    bool HasEntryPoint = hasLinkerOption(Settings.LinkArgs, "/entry") ||
-                         hasLinkerOption(Settings.LinkArgs, "-entry");
     Arguments.push_back("-Xlinker");
     std::string SubsystemName = llvm::StringRef(Settings.Subsystem).upper();
     Arguments.push_back("/SUBSYSTEM:" + SubsystemName);
-    // lld-link selects the entry point from the subsystem. Programs written
-    // against the C runtime define main, so keep mainCRTStartup for the GUI
-    // subsystem unless the caller chose an entry point.
-    if (Settings.Subsystem == "windows" && !HasEntryPoint) {
-      Arguments.push_back("-Xlinker");
-      Arguments.push_back("/ENTRY:mainCRTStartup");
-    }
+  }
+  if (!Settings.EntryPoint.empty() &&
+      !hasLinkerOption(Settings.LinkArgs, "/entry")) {
+    Arguments.push_back("-Xlinker");
+    Arguments.push_back("/ENTRY:" + Settings.EntryPoint);
   }
   if (Settings.DebugInfo && Settings.Strip.empty() && Triple.isOSWindows() &&
       !hasLinkerOption(Settings.LinkArgs, "/debug")) {
