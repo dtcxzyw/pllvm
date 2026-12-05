@@ -4,6 +4,8 @@ config.pllvm_obj_root = "@PLLVM_BINARY_DIR@"
 config.pllvm_source_root = "@PLLVM_SOURCE_DIR@"
 config.pllvm_clang = "@PLLVM_CLANG_EXECUTABLE@"
 config.pllvm_llvm_version_major = "@LLVM_VERSION_MAJOR@"
+config.pllvm_llvm_targets = [target for target in
+                             "@PLLVM_LLVM_TARGETS@".split(";") if target]
 config.pllvm_filecheck = "@PLLVM_FILECHECK_EXECUTABLE@"
 config.pllvm_target_triple = "@PLLVM_TARGET_TRIPLE@"
 config.pllvm_not = "@PLLVM_NOT_EXECUTABLE@"

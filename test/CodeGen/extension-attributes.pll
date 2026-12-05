@@ -6,8 +6,8 @@
 ; RUN: %FileCheck %s --check-prefix=RISCV --input-file=%t.riscv.ll
 ; RUN: %pllvm --target armv7-unknown-linux-gnueabihf --emit-llvm-text -I %S/../Inputs %s -o %t.arm.ll
 ; RUN: %FileCheck %s --check-prefix=ARM --input-file=%t.arm.ll
-; RUN: %pllvm --target powerpc64le-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.ppc.ll
-; RUN: %FileCheck %s --check-prefix=PPC --input-file=%t.ppc.ll
+; RUN: %if target-powerpc %{ %pllvm --target powerpc64le-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.ppc.ll %}
+; RUN: %if target-powerpc %{ %FileCheck %s --check-prefix=PPC --input-file=%t.ppc.ll %}
 ; Definitions and imported pllvm functions get the extension attributes that
 ; clang's target ABI selects.
 ; X86: define zeroext i1 @bool_ret(i1 %x)

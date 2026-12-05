@@ -50,6 +50,9 @@ if(PLLVM_LIT_EXECUTABLE)
   set(PLLVM_BINARY_DIR "${CMAKE_BINARY_DIR}")
   set(PLLVM_SOURCE_DIR "${PROJECT_SOURCE_DIR}")
   set(PLLVM_TARGET_TRIPLE "${LLVM_DEFAULT_TARGET_TRIPLE}")
+  # A distribution may ship only a subset of the LLVM backends. Expose each
+  # built target to lit so target-specific tests skip when it is unavailable.
+  set(PLLVM_LLVM_TARGETS "${LLVM_TARGETS_TO_BUILD}")
   find_program(PLLVM_QEMU_AARCH64 NAMES qemu-aarch64)
   set(PLLVM_AARCH64_SYSROOT "/usr/aarch64-linux-gnu")
   find_program(PLLVM_AARCH64_GCC NAMES aarch64-linux-gnu-gcc)

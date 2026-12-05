@@ -1,3 +1,4 @@
+; REQUIRES: target-mips
 ; RUN: %pllvm --target mips64el-unknown-linux-gnu --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; CHECK: define <16 x i8> @f

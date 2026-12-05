@@ -1,3 +1,4 @@
+; REQUIRES: target-powerpc
 ; RUN: %pllvm --target powerpc64le-unknown-linux-gnu --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; CHECK: define <256 x i1> @f

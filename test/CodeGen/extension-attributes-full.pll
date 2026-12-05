@@ -6,8 +6,8 @@
 ; RUN: %FileCheck %s --check-prefix=RISCV --input-file=%t.riscv.ll
 ; RUN: %pllvm --target armv7-unknown-linux-gnueabihf --emit-llvm-text %s -o %t.arm.ll
 ; RUN: %FileCheck %s --check-prefix=ARM --input-file=%t.arm.ll
-; RUN: %pllvm --target powerpc64le-unknown-linux-gnu --emit-llvm-text %s -o %t.ppc.ll
-; RUN: %FileCheck %s --check-prefix=PPC --input-file=%t.ppc.ll
+; RUN: %if target-powerpc %{ %pllvm --target powerpc64le-unknown-linux-gnu --emit-llvm-text %s -o %t.ppc.ll %}
+; RUN: %if target-powerpc %{ %FileCheck %s --check-prefix=PPC --input-file=%t.ppc.ll %}
 ; RUN: %pllvm --target wasm32-unknown-unknown --emit-llvm-text %s -o %t.wasm.ll
 ; RUN: %FileCheck %s --check-prefix=WASM --input-file=%t.wasm.ll
 

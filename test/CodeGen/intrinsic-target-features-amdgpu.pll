@@ -1,3 +1,4 @@
+; REQUIRES: target-amdgpu
 ; RUN: %pllvm --target amdgcn-amd-amdhsa --emit-llvm-text %s -o %t.ll 2>/dev/null
 ; RUN: %FileCheck %s --input-file=%t.ll --check-prefix=IR
 ; IR: define i32 @f

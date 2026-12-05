@@ -1,3 +1,4 @@
+; REQUIRES: target-hexagon
 ; RUN: %pllvm --target hexagon-unknown-linux-musl --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; CHECK: define <16 x i32> @f

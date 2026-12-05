@@ -2,10 +2,10 @@
 ; RUN: %FileCheck %s --check-prefix=RV64 --input-file=%t.rv64.ll
 ; RUN: %pllvm --target riscv32-unknown-linux-gnu --emit-llvm-text %s -o %t.rv32.ll
 ; RUN: %FileCheck %s --check-prefix=RV32 --input-file=%t.rv32.ll
-; RUN: %pllvm --target powerpc64le-unknown-linux-gnu --emit-llvm-text %s -o %t.ppc64.ll
-; RUN: %FileCheck %s --check-prefix=PPC64 --input-file=%t.ppc64.ll
-; RUN: %pllvm --target mips64-unknown-linux-gnuabi64 --emit-llvm-text %s -o %t.mips64.ll
-; RUN: %FileCheck %s --check-prefix=MIPS64 --input-file=%t.mips64.ll
+; RUN: %if target-powerpc %{ %pllvm --target powerpc64le-unknown-linux-gnu --emit-llvm-text %s -o %t.ppc64.ll %}
+; RUN: %if target-powerpc %{ %FileCheck %s --check-prefix=PPC64 --input-file=%t.ppc64.ll %}
+; RUN: %if target-mips %{ %pllvm --target mips64-unknown-linux-gnuabi64 --emit-llvm-text %s -o %t.mips64.ll %}
+; RUN: %if target-mips %{ %FileCheck %s --check-prefix=MIPS64 --input-file=%t.mips64.ll %}
 ; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-llvm-text %s -o %t.aarch64.ll
 ; RUN: %FileCheck %s --check-prefix=AARCH64 --input-file=%t.aarch64.ll
 ; RUN: %pllvm --target x86_64-unknown-linux-gnu --emit-llvm-text %s -o %t.x64.ll
