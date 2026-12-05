@@ -1,4 +1,5 @@
 add_library(pllvmSupport STATIC
+  Color.cpp
   Diagnostics.cpp
   SourceManager.cpp
   Config.cpp

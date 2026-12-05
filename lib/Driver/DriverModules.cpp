@@ -10,6 +10,7 @@
 #include "pllvm/Parse/Macros.h"
 #include "pllvm/Parse/Parser.h"
 #include "pllvm/Sema/Sema.h"
+#include "pllvm/Support/Color.h"
 #include "pllvm/Support/Demangle.h"
 #include "pllvm/Support/Diagnostics.h"
 #include "pllvm/Support/SourceManager.h"
@@ -917,8 +918,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   } else {
     auto FileOrErr = SourceManager.addFile(Canonical);
     if (!FileOrErr) {
-      llvm::errs() << "pllvm: " << llvm::toString(FileOrErr.takeError())
-                   << '\n';
+      reportError() << llvm::toString(FileOrErr.takeError()) << '\n';
       return nullptr;
     }
     File = *FileOrErr;
@@ -1143,7 +1143,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
       Unit.ObjectPath = std::move(Cached->ObjectPath);
       Unit.InProgress = false;
       if (Options.Verbose)
-        llvm::errs() << "pllvm: cache hit for " << Canonical << "\n";
+        reportVerbose() << "cache hit for " << Canonical << "\n";
       return &Unit;
     }
   }
@@ -1262,7 +1262,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   if (!ModuleOrErr) {
     llvm::Error Error = ModuleOrErr.takeError();
     if (!Diagnostics.hasErrors())
-      llvm::errs() << "pllvm: " << llvm::toString(std::move(Error)) << '\n';
+      reportError() << llvm::toString(std::move(Error)) << '\n';
     else
       llvm::consumeError(std::move(Error));
     return nullptr;

@@ -73,6 +73,7 @@ Common options:
 | `-g`, `-gline-tables-only` | Emit debug information. |
 | `--emit-header <file>` | Write generated C headers. |
 | `--pgo-generate`, `--pgo-use=<file>` | Profile-guided optimization. |
+| `--color <mode>` | Colored diagnostics: `auto` (default), `always`, or `never`. |
 
 `pllvm compile --help` lists the complete set, including C import paths, PGO
 modes, LTO, stripping, optimization remarks, and output controls.

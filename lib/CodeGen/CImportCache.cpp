@@ -3,6 +3,7 @@
 
 #include "CImportInternal.h"
 
+#include "pllvm/Support/Color.h"
 #include "pllvm/Support/Version.h"
 
 #include "clang/AST/ASTContext.h"
@@ -325,7 +326,7 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
     if (loadCachedUnit(*ParsedUnit, Set.CachePath, *Invocation)) {
       CacheHit = true;
       if (Options.Verbose)
-        llvm::errs() << "pllvm: importC cache hit for '" << HeaderText << "'\n";
+        reportVerbose() << "importC cache hit for '" << HeaderText << "'\n";
     } else {
       ParsedUnit.reset();
     }
@@ -333,7 +334,7 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
   if (!ParsedUnit) {
     ParsedUnit = parseTranslationUnit(Set.ParsePath, "C header: ", true);
     if (Options.Verbose && !Set.CachePath.empty())
-      llvm::errs() << "pllvm: importC cache miss for '" << HeaderText << "'\n";
+      reportVerbose() << "importC cache miss for '" << HeaderText << "'\n";
   }
   if (!ParsedUnit) {
     Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),

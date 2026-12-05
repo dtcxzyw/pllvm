@@ -1,0 +1,19 @@
+; Diagnostics and driver messages follow the selected color mode. Auto keeps
+; color off while stderr is redirected, --color=always forces ANSI escape
+; sequences, and --color=never suppresses them.
+; RUN: %not %pllvm --check --color=always %s 2> %t.always.err
+; RUN: %python -c 'import sys; d = open(sys.argv[1], "rb").read(); assert b"\x1b[0;1;31merror:" in d, d; assert b"\x1b[1m" in d, d; assert b"\x1b[0;1;32m^" in d, d' %t.always.err
+; RUN: %not %pllvm --check --color=never %s 2> %t.never.err
+; RUN: %python -c 'import sys; d = open(sys.argv[1], "rb").read(); assert b"\x1b" not in d, d' %t.never.err
+; RUN: %not %pllvm --check %s 2> %t.auto.err
+; RUN: %python -c 'import sys; d = open(sys.argv[1], "rb").read(); assert b"\x1b" not in d, d' %t.auto.err
+
+; Driver messages use the same mode; this invocation has no input file.
+; RUN: %not %pllvm --color=always 2> %t.driver.err
+; RUN: %python -c 'import sys; d = open(sys.argv[1], "rb").read(); assert b"pllvm: \x1b[0;1;31merror: \x1b[0mno input files" in d, d' %t.driver.err
+
+#[cfg(foo &&)]
+define i32 @f() {
+entry:
+  ret i32 0
+}

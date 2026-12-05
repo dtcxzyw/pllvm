@@ -7,7 +7,32 @@
 using namespace pllvm;
 
 static llvm::Expected<Options> parse(llvm::ArrayRef<const char *> Args) {
-  return Options::parse(Args, "pllvm");
+  return Options::parse(Args);
+}
+
+TEST(Options, ColorModes) {
+  const char *Auto[] = {"--color=auto", "in.pll"};
+  auto AutoParsed = parse(Auto);
+  ASSERT_TRUE(static_cast<bool>(AutoParsed))
+      << llvm::toString(AutoParsed.takeError());
+  EXPECT_EQ(AutoParsed->Color, ColorMode::Auto);
+
+  const char *Always[] = {"--color", "always", "in.pll"};
+  auto AlwaysParsed = parse(Always);
+  ASSERT_TRUE(static_cast<bool>(AlwaysParsed))
+      << llvm::toString(AlwaysParsed.takeError());
+  EXPECT_EQ(AlwaysParsed->Color, ColorMode::Always);
+
+  const char *Never[] = {"--color=never", "in.pll"};
+  auto NeverParsed = parse(Never);
+  ASSERT_TRUE(static_cast<bool>(NeverParsed))
+      << llvm::toString(NeverParsed.takeError());
+  EXPECT_EQ(NeverParsed->Color, ColorMode::Never);
+
+  const char *Invalid[] = {"--color=sometimes", "in.pll"};
+  auto InvalidParsed = parse(Invalid);
+  EXPECT_FALSE(static_cast<bool>(InvalidParsed));
+  llvm::consumeError(InvalidParsed.takeError());
 }
 
 TEST(Options, ParsesCompilerFlags) {

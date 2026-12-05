@@ -12,10 +12,10 @@
 ; RUN: %not %pllvm iface bogus 2>&1 | %FileCheck %s --check-prefix=BAD-IFACE
 ; RUN: %not %pllvm pgo 2>&1 | %FileCheck %s --check-prefix=NOARG-PGO
 ; RUN: %not %pllvm compile 2>&1 | %FileCheck %s --check-prefix=NOARG-COMPILE
-; NOARG-DEMANGLE: pllvm: demangle requires a symbol
-; NOARG-IFACE: pllvm: iface requires a command (dump)
-; BAD-IFACE: pllvm: unknown iface command 'bogus'
-; NOARG-PGO: pllvm: pgo requires a command (merge or show)
-; NOARG-COMPILE: pllvm: compile requires an input file
+; NOARG-DEMANGLE: pllvm: error: demangle requires a symbol
+; NOARG-IFACE: pllvm: error: iface requires a command (dump)
+; BAD-IFACE: pllvm: error: unknown iface command 'bogus'
+; NOARG-PGO: pllvm: error: pgo requires a command (merge or show)
+; NOARG-COMPILE: pllvm: error: compile requires an input file
 ; RUN: %not %pllvm pgo bogus 2>&1 | %FileCheck %s --check-prefix=BAD-PGO
 ; BAD-PGO: invalid pgo command 'bogus'; expected merge or show

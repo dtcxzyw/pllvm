@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/CodeGen/CodeGen.h"
 
+#include "pllvm/Support/Color.h"
+
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -106,6 +108,25 @@ static llvm::StringRef clangAction(llvm::StringRef Purpose) {
   return Purpose == "linking" ? "linking" : "compiling";
 }
 
+/// Forwards the selected color mode to clang so diagnostics produced by the
+/// clang driver and its jobs follow the same policy as pllvm's own.
+static void addColorArguments(llvm::SmallVectorImpl<std::string> &Arguments) {
+  switch (getColorMode()) {
+  case ColorMode::Auto:
+    return;
+  case ColorMode::Always:
+    Arguments.push_back("-fcolor-diagnostics");
+#ifdef _WIN32
+    Arguments.push_back("-fansi-escape-codes");
+#endif
+    return;
+  case ColorMode::Never:
+    Arguments.push_back("-fno-color-diagnostics");
+    return;
+  }
+  llvm_unreachable("unknown color mode");
+}
+
 static llvm::Error runSubprocess(llvm::StringRef ClangPath,
                                  llvm::ArrayRef<std::string> Arguments,
                                  bool Verbose, llvm::StringRef Purpose) {
@@ -114,7 +135,7 @@ static llvm::Error runSubprocess(llvm::StringRef ClangPath,
   for (const std::string &Argument : Arguments)
     Argv.push_back(Argument);
   if (Verbose) {
-    llvm::errs() << "pllvm: " << Purpose << ":";
+    reportVerbose() << Purpose << ":";
     for (llvm::StringRef Argument : Argv)
       llvm::errs() << ' ' << Argument;
     llvm::errs() << '\n';
@@ -124,7 +145,7 @@ static llvm::Error runSubprocess(llvm::StringRef ClangPath,
                                          0, &Error);
   if (Result != 0) {
     if (!Error.empty())
-      llvm::errs() << "pllvm: " << Error << '\n';
+      reportError() << Error << '\n';
     return makeError(llvm::Twine("clang failed while ") + clangAction(Purpose));
   }
   return llvm::Error::success();
@@ -138,6 +159,16 @@ static llvm::Expected<bool> runInProcess(llvm::StringRef ClangPath,
                                          bool Verbose,
                                          llvm::StringRef Purpose) {
   clang::DiagnosticOptions DiagnosticOptions;
+  switch (getColorMode()) {
+  case ColorMode::Auto:
+    break;
+  case ColorMode::Always:
+    DiagnosticOptions.setShowColors(clang::ShowColorsKind::On);
+    break;
+  case ColorMode::Never:
+    DiagnosticOptions.setShowColors(clang::ShowColorsKind::Off);
+    break;
+  }
   clang::TextDiagnosticPrinter Printer(llvm::errs(), DiagnosticOptions);
   llvm::IntrusiveRefCntPtr<clang::DiagnosticIDs> DiagnosticIDs(
       new clang::DiagnosticIDs());
@@ -154,7 +185,7 @@ static llvm::Expected<bool> runInProcess(llvm::StringRef ClangPath,
     Argv.push_back(Argument.c_str());
 
   if (Verbose) {
-    llvm::errs() << "pllvm: " << Purpose << ": (in-process)";
+    reportVerbose() << Purpose << ": (in-process)";
     for (const char *Argument : Argv)
       llvm::errs() << ' ' << Argument;
     llvm::errs() << '\n';
@@ -301,6 +332,7 @@ static llvm::Error writeModuleWithClang(llvm::Module &Module,
   llvm::SmallVector<std::string, 16> Arguments;
   Arguments.reserve(32);
   Arguments.push_back(*ClangOrErr);
+  addColorArguments(Arguments);
   Arguments.push_back("-x");
   Arguments.push_back("ir");
   Arguments.push_back(BitcodePath.str().str());
@@ -581,6 +613,7 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
                     Settings.SearchPaths.size() + Settings.Libraries.size() +
                     Settings.LinkArgs.size());
   Arguments.push_back(*ClangOrErr);
+  addColorArguments(Arguments);
   if (Settings.Freestanding)
     Arguments.push_back("-nostdlib");
   for (const std::string &Object : Objects)

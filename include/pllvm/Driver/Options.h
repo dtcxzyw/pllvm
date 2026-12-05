@@ -2,6 +2,8 @@
 #ifndef PLLVM_DRIVER_OPTIONS_H
 #define PLLVM_DRIVER_OPTIONS_H
 
+#include "pllvm/Support/Color.h"
+
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
@@ -49,6 +51,7 @@ struct Options {
   bool OptimizationRecordFormatSet = false;
   bool Verbose = false;
   bool EmitHeaderFlag = false;
+  ColorMode Color = ColorMode::Auto;
 
   std::string Output;
   std::string Target;
@@ -99,8 +102,7 @@ struct Options {
   llvm::SmallVector<std::string, 0> PathRemaps;
   llvm::SmallVector<std::string, 0> RunArgs;
 
-  static llvm::Expected<Options> parse(llvm::ArrayRef<const char *> Args,
-                                       llvm::StringRef ProgramName);
+  static llvm::Expected<Options> parse(llvm::ArrayRef<const char *> Args);
 };
 
 /// Prints the generated help text for the option table.

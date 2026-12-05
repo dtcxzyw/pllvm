@@ -3,6 +3,7 @@
 
 #include "pllvm/CodeGen/CodeGen.h"
 #include "pllvm/CodeGen/ExportHeader.h"
+#include "pllvm/Support/Color.h"
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
@@ -186,7 +187,7 @@ int writeProgramOutput(const Options &Options, llvm::Module &Module,
                        llvm::StringRef Output) {
   if (llvm::Error Error =
           codegen::writeModule(Module, Output, makeEmissionSettings(Options))) {
-    llvm::errs() << "pllvm: " << llvm::toString(std::move(Error)) << '\n';
+    reportError() << llvm::toString(std::move(Error)) << '\n';
     return 1;
   }
   return 0;
@@ -232,14 +233,14 @@ int writeProgramHeader(const Options &Options, const ModuleUnit &MainUnit,
   llvm::Error Error =
       writeCHeader(*MainUnit.Interface, HeaderBuffer, ExportHeaderName);
   if (Error) {
-    llvm::errs() << "pllvm: " << llvm::toString(std::move(Error)) << '\n';
+    reportError() << llvm::toString(std::move(Error)) << '\n';
     return 1;
   }
   HeaderBuffer.flush();
   std::error_code Ec;
   llvm::raw_fd_ostream HeaderStream(HeaderPath, Ec, llvm::sys::fs::OF_None);
   if (Ec) {
-    llvm::errs() << "pllvm: cannot write header '" << HeaderPath << "'\n";
+    reportError() << "cannot write header '" << HeaderPath << "'\n";
     return 1;
   }
   HeaderStream << HeaderContents;
@@ -255,8 +256,8 @@ int writeProgramInterface(const Options &Options, const ModuleUnit &MainUnit,
   llvm::raw_fd_ostream InterfaceStream(Options.EmitInterfacePath, Ec,
                                        llvm::sys::fs::OF_None);
   if (Ec) {
-    llvm::errs() << "pllvm: cannot write interface '"
-                 << Options.EmitInterfacePath << "'\n";
+    reportError() << "cannot write interface '" << Options.EmitInterfacePath
+                  << "'\n";
     return 1;
   }
   std::string InterfaceTarget = Options.Target;
@@ -290,8 +291,7 @@ int linkProgram(const Options &Options,
   if (SaveRecord) {
     auto FormatOrErr = parseRemarkFormat(Options);
     if (!FormatOrErr) {
-      llvm::errs() << "pllvm: " << llvm::toString(FormatOrErr.takeError())
-                   << '\n';
+      reportError() << llvm::toString(FormatOrErr.takeError()) << '\n';
       return 1;
     }
     RecordFormat = *FormatOrErr;
@@ -317,8 +317,8 @@ int linkProgram(const Options &Options,
   if (Options.StaticLib && !Units.empty()) {
     if (std::error_code Error = llvm::sys::fs::createUniqueDirectory(
             "pllvm-static", ArchiveDirectory)) {
-      llvm::errs() << "pllvm: cannot create temporary directory: "
-                   << Error.message() << '\n';
+      reportError() << "cannot create temporary directory: " << Error.message()
+                    << '\n';
       return 1;
     }
   }
@@ -376,7 +376,7 @@ int linkProgram(const Options &Options,
     };
     if (llvm::Error Error = codegen::emitCodeGenUnits(*Unit.LLVM, CodegenUnits,
                                                       WritePartition)) {
-      llvm::errs() << "pllvm: " << llvm::toString(std::move(Error)) << '\n';
+      reportError() << llvm::toString(std::move(Error)) << '\n';
       return 1;
     }
   }
@@ -420,7 +420,7 @@ int linkProgram(const Options &Options,
   }
   if (RecordError) {
     RemoveTemporaryObjects();
-    llvm::errs() << "pllvm: " << llvm::toString(std::move(RecordError)) << '\n';
+    reportError() << llvm::toString(std::move(RecordError)) << '\n';
     return 1;
   }
 
@@ -433,8 +433,7 @@ int linkProgram(const Options &Options,
         codegen::writeStaticArchive(ArchiveObjects, Output, Options.Target);
     RemoveTemporaryObjects();
     if (ArchiveError) {
-      llvm::errs() << "pllvm: " << llvm::toString(std::move(ArchiveError))
-                   << '\n';
+      reportError() << llvm::toString(std::move(ArchiveError)) << '\n';
       return 1;
     }
     return 0;
@@ -444,7 +443,7 @@ int linkProgram(const Options &Options,
       codegen::linkExecutable(Objects, Output, makeLinkSettings(Options));
   RemoveTemporaryObjects();
   if (LinkError) {
-    llvm::errs() << "pllvm: " << llvm::toString(std::move(LinkError)) << '\n';
+    reportError() << llvm::toString(std::move(LinkError)) << '\n';
     return 1;
   }
   return 0;

@@ -124,8 +124,7 @@ static bool hasArg(const llvm::opt::InputArgList &Args,
   return Args.hasArg(Id);
 }
 
-llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
-                                       llvm::StringRef ProgramName) {
+llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
   const llvm::opt::OptTable &Table = getOptionTable();
   llvm::SmallVector<const char *, 32> Normalized;
   Normalized.reserve(Args.size());
@@ -151,16 +150,16 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
   llvm::opt::InputArgList Parsed =
       Table.ParseArgs(Normalized, MissingIndex, MissingCount);
   if (MissingCount) {
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(), "%s: missing argument for option '%s'",
-        ProgramName.str().c_str(), Normalized[MissingIndex]);
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "missing argument for option '%s'",
+                                   Normalized[MissingIndex]);
   }
 
   for (const llvm::opt::Arg *Arg : Parsed) {
     if (Arg->getOption().getID() == OPT_UNKNOWN) {
-      return llvm::createStringError(
-          llvm::inconvertibleErrorCode(), "%s: unknown argument '%s'",
-          ProgramName.str().c_str(), Arg->getSpelling().str().c_str());
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "unknown argument '%s'",
+                                     Arg->getSpelling().str().c_str());
     }
   }
 
@@ -222,6 +221,22 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
   Options.PgoContextSensitive =
       hasArg(Parsed, OPT_pgo_context_sensitive) || hasArg(Parsed, OPT_pgo_cs);
   Options.Verbose = hasArg(Parsed, OPT_v);
+  if (const llvm::opt::Arg *ColorArg = Parsed.getLastArg(OPT_color)) {
+    llvm::StringRef Value = ColorArg->getValue();
+    if (!Value.empty() && Value.front() == '=')
+      Value = Value.drop_front();
+    if (Value == "auto")
+      Options.Color = ColorMode::Auto;
+    else if (Value == "always")
+      Options.Color = ColorMode::Always;
+    else if (Value == "never")
+      Options.Color = ColorMode::Never;
+    else
+      return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
+          "invalid color mode '%s'; expected auto, always, or never",
+          Value.str().c_str());
+  }
 
   Options.Output = getValue(Parsed, OPT_o).str();
   Options.Target = getFlagValue(Parsed, OPT_target);

@@ -2,6 +2,7 @@
 #include "pllvm/Driver/Driver.h"
 #include "pllvm/Driver/Library.h"
 #include "pllvm/Driver/Options.h"
+#include "pllvm/Support/Color.h"
 #include "pllvm/Support/Demangle.h"
 #include "pllvm/Support/Version.h"
 
@@ -106,8 +107,8 @@ static int runPackageCommand(int Argc, char **Argv) {
   if (!PythonDirectory.empty()) {
     Program = findPython();
     if (Program.empty()) {
-      llvm::errs() << "pllvm: Python 3.11 or newer is required for package "
-                      "commands\n";
+      pllvm::reportError()
+          << "Python 3.11 or newer is required for package commands\n";
       return 1;
     }
     setEnvVar("PYTHONPATH", PythonDirectory);
@@ -117,15 +118,15 @@ static int runPackageCommand(int Argc, char **Argv) {
   } else {
     auto Uv = llvm::sys::findProgramByName("uv");
     if (!Uv) {
-      llvm::errs() << "pllvm: uv is required to run package commands from a "
-                      "source tree\n";
+      pllvm::reportError()
+          << "uv is required to run package commands from a source tree\n";
       return 1;
     }
     Program = *Uv;
     SourceDirectory = PLLVM_SOURCE_DIR;
     if (!llvm::sys::fs::is_directory(SourceDirectory)) {
-      llvm::errs() << "pllvm: package tooling is not installed; expected "
-                      "share/pllvm/python next to the executable\n";
+      pllvm::reportError() << "package tooling is not installed; expected "
+                              "share/pllvm/python next to the executable\n";
       return 1;
     }
     llvm::SmallString<256> PythonPath(SourceDirectory);
@@ -145,7 +146,7 @@ static int runPackageCommand(int Argc, char **Argv) {
   int Result = llvm::sys::ExecuteAndWait(Program, Arguments, std::nullopt, {},
                                          0, 0, &Error);
   if (Result == -1 && !Error.empty())
-    llvm::errs() << "pllvm: " << Error << '\n';
+    pllvm::reportError() << Error << '\n';
   return Result;
 }
 
@@ -162,22 +163,22 @@ int main(int argc, char **argv) {
     return runPackageCommand(argc, argv);
   if (Command == "compile") {
     if (argc == 2) {
-      llvm::errs() << "pllvm: compile requires an input file\n";
+      pllvm::reportError() << "compile requires an input file\n";
       return 1;
     }
     llvm::SmallVector<const char *, 16> Forwarded = {"--compile"};
     for (int I = 2; I < argc; ++I)
       Forwarded.push_back(argv[I]);
-    auto OptionsOrErr = pllvm::Options::parse(Forwarded, argv[0]);
+    auto OptionsOrErr = pllvm::Options::parse(Forwarded);
     if (!OptionsOrErr) {
-      llvm::errs() << llvm::toString(OptionsOrErr.takeError()) << '\n';
+      pllvm::reportError() << llvm::toString(OptionsOrErr.takeError()) << '\n';
       return 1;
     }
     return pllvm::driver::run(*OptionsOrErr);
   }
   if (Command == "demangle") {
     if (argc < 3) {
-      llvm::errs() << "pllvm: demangle requires a symbol\n";
+      pllvm::reportError() << "demangle requires a symbol\n";
       return 1;
     }
     llvm::outs() << pllvm::demangle(argv[2]) << '\n';
@@ -185,39 +186,39 @@ int main(int argc, char **argv) {
   }
   if (Command == "iface") {
     if (argc < 3) {
-      llvm::errs() << "pllvm: iface requires a command (dump)\n";
+      pllvm::reportError() << "iface requires a command (dump)\n";
       return 1;
     }
     if (llvm::StringRef(argv[2]) != "dump") {
-      llvm::errs() << "pllvm: unknown iface command '" << argv[2] << "'\n";
+      pllvm::reportError() << "unknown iface command '" << argv[2] << "'\n";
       return 1;
     }
     if (argc < 4) {
-      llvm::errs() << "pllvm: iface dump requires a module path\n";
+      pllvm::reportError() << "iface dump requires a module path\n";
       return 1;
     }
     llvm::SmallVector<const char *, 16> Forwarded = {"--iface", "dump",
                                                      argv[3]};
     for (int I = 4; I < argc; ++I)
       Forwarded.push_back(argv[I]);
-    auto OptionsOrErr = pllvm::Options::parse(Forwarded, argv[0]);
+    auto OptionsOrErr = pllvm::Options::parse(Forwarded);
     if (!OptionsOrErr) {
-      llvm::errs() << llvm::toString(OptionsOrErr.takeError()) << '\n';
+      pllvm::reportError() << llvm::toString(OptionsOrErr.takeError()) << '\n';
       return 1;
     }
     return pllvm::driver::run(*OptionsOrErr);
   }
   if (Command == "pgo") {
     if (argc < 3) {
-      llvm::errs() << "pllvm: pgo requires a command (merge or show)\n";
+      pllvm::reportError() << "pgo requires a command (merge or show)\n";
       return 1;
     }
     llvm::SmallVector<const char *, 16> Forwarded = {"--pgo", argv[2]};
     for (int I = 3; I < argc; ++I)
       Forwarded.push_back(argv[I]);
-    auto OptionsOrErr = pllvm::Options::parse(Forwarded, argv[0]);
+    auto OptionsOrErr = pllvm::Options::parse(Forwarded);
     if (!OptionsOrErr) {
-      llvm::errs() << llvm::toString(OptionsOrErr.takeError()) << '\n';
+      pllvm::reportError() << llvm::toString(OptionsOrErr.takeError()) << '\n';
       return 1;
     }
     return pllvm::driver::run(*OptionsOrErr);
@@ -228,9 +229,9 @@ int main(int argc, char **argv) {
   for (int I = 1; I < argc; ++I)
     Args.push_back(argv[I]);
 
-  auto OptionsOrErr = pllvm::Options::parse(Args, argv[0]);
+  auto OptionsOrErr = pllvm::Options::parse(Args);
   if (!OptionsOrErr) {
-    llvm::errs() << llvm::toString(OptionsOrErr.takeError()) << '\n';
+    pllvm::reportError() << llvm::toString(OptionsOrErr.takeError()) << '\n';
     return 1;
   }
   pllvm::Options Options = std::move(*OptionsOrErr);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Support/Diagnostics.h"
 
+#include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -223,16 +224,50 @@ void DiagnosticEngine::clear() {
   Finalized = false;
 }
 
+static llvm::raw_ostream::Colors severityColor(Severity Level) {
+  switch (Level) {
+  case Severity::Note:
+    return llvm::raw_ostream::BLACK;
+  case Severity::Warning:
+    return llvm::raw_ostream::MAGENTA;
+  case Severity::Error:
+  case Severity::Fatal:
+    return llvm::raw_ostream::RED;
+  }
+  llvm_unreachable("unknown severity");
+}
+
+/// Writes a bold "file:line:col: " location prefix.
+static void printLocation(llvm::raw_ostream &Os,
+                          const SourceManager &SourceManager,
+                          SourceLocation Location) {
+  LineCol LineCol = SourceManager.getLineCol(Location);
+  llvm::WithColor Bold(Os, llvm::raw_ostream::SAVEDCOLOR, /*Bold=*/true);
+  Os << SourceManager.getDisplayName(Location.getFile()) << ':' << LineCol.Line
+     << ':' << LineCol.Column << ": ";
+}
+
+/// Writes the severity label in its color and the message in bold.
+static void printSeverityAndMessage(llvm::raw_ostream &Os, Severity Level,
+                                    llvm::StringRef Message) {
+  {
+    llvm::WithColor Color(Os, severityColor(Level), /*Bold=*/true);
+    Os << severityName(Level) << ": ";
+  }
+  llvm::WithColor Bold(Os, llvm::raw_ostream::SAVEDCOLOR, /*Bold=*/true);
+  Os << Message;
+}
+
 void printDiagnostic(llvm::raw_ostream &Os, const SourceManager &SourceManager,
                      const Diagnostic &Diagnostic) {
   bool HasLocation = Diagnostic.Location.isValid();
   LineCol LocationLineCol;
   if (HasLocation) {
     LocationLineCol = SourceManager.getLineCol(Diagnostic.Location);
-    Os << SourceManager.getDisplayName(Diagnostic.Location.getFile()) << ':'
-       << LocationLineCol.Line << ':' << LocationLineCol.Column << ": ";
+    printLocation(Os, SourceManager, Diagnostic.Location);
   }
-  Os << severityName(Diagnostic.Level) << ": " << Diagnostic.Message << '\n';
+  printSeverityAndMessage(Os, Diagnostic.Level, Diagnostic.Message);
+  Os << '\n';
 
   if (HasLocation) {
     llvm::StringRef Line = SourceManager.getLine(Diagnostic.Location);
@@ -263,26 +298,35 @@ void printDiagnostic(llvm::raw_ostream &Os, const SourceManager &SourceManager,
       Os << "   ";
     for (size_t I = Start; I < Column && I < Line.size(); ++I)
       Os << (Line[I] == '\t' ? '\t' : ' ');
-    Os << "^\n";
+    {
+      llvm::WithColor Caret(Os, llvm::raw_ostream::GREEN, /*Bold=*/true);
+      Os << '^';
+    }
+    Os << '\n';
   }
 
   for (const Note &Note : Diagnostic.Notes) {
-    if (Note.Location.isValid()) {
-      LineCol LineCol = SourceManager.getLineCol(Note.Location);
-      Os << SourceManager.getDisplayName(Note.Location.getFile()) << ':'
-         << LineCol.Line << ':' << LineCol.Column << ": ";
-    }
-    Os << "note: " << Note.Message << '\n';
+    if (Note.Location.isValid())
+      printLocation(Os, SourceManager, Note.Location);
+    printSeverityAndMessage(Os, Severity::Note, Note.Message);
+    Os << '\n';
   }
 
   for (const FixIt &FixIt : Diagnostic.FixIts) {
     if (!FixIt.Range.isValid())
       continue;
     LineCol LineCol = SourceManager.getLineCol(FixIt.Range.getBegin());
-    Os << "fix-it:"
-       << SourceManager.getDisplayName(FixIt.Range.getBegin().getFile()) << ':'
-       << LineCol.Line << ':' << LineCol.Column << ": \"" << FixIt.Replacement
-       << "\"\n";
+    {
+      llvm::WithColor Bold(Os, llvm::raw_ostream::SAVEDCOLOR, /*Bold=*/true);
+      Os << "fix-it:"
+         << SourceManager.getDisplayName(FixIt.Range.getBegin().getFile())
+         << ':' << LineCol.Line << ':' << LineCol.Column << ':';
+    }
+    {
+      llvm::WithColor Green(Os, llvm::raw_ostream::GREEN, /*Bold=*/true);
+      Os << " \"" << FixIt.Replacement << '"';
+    }
+    Os << '\n';
   }
 }
 

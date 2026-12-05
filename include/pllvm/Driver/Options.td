@@ -7,6 +7,9 @@ def help : Flag<["-", "--"], "help">, HelpText<"Display this help">;
 def help_hidden : Flag<["--"], "help-hidden">,
                   HelpText<"Display all options, including hidden ones">;
 def version : Flag<["--"], "version">, HelpText<"Display the compiler version">;
+def color : JoinedOrSeparate<["--"], "color">,
+            MetaVarName<"<mode>">,
+            HelpText<"Control colored diagnostics: auto, always, or never">;
 
 def compile : Flag<["--"], "compile">, HelpText<"Compile source files">;
 def demangle : Flag<["--"], "demangle">, HelpText<"Demangle a pllvm symbol">;

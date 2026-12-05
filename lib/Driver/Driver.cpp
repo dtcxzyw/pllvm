@@ -4,6 +4,7 @@
 #include "DriverInternal.h"
 
 #include "pllvm/SemIR/SemIRDump.h"
+#include "pllvm/Support/Color.h"
 #include "pllvm/Support/Demangle.h"
 #include "pllvm/Support/Diagnostics.h"
 #include "pllvm/Support/SourceManager.h"
@@ -29,9 +30,9 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
     unsigned Dialect = 0;
     if (llvm::StringRef(Opts.Dialect).getAsInteger(10, Dialect) ||
         Dialect != LLVM_VERSION_MAJOR) {
-      llvm::errs() << "pllvm: source requires LLVM dialect " << Opts.Dialect
-                   << ", but the compiler targets LLVM " << LLVM_VERSION_MAJOR
-                   << '\n';
+      reportError() << "source requires LLVM dialect " << Opts.Dialect
+                    << ", but the compiler targets LLVM " << LLVM_VERSION_MAJOR
+                    << '\n';
       return 1;
     }
   }
@@ -50,7 +51,7 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
   if (Input.ends_with(".plli")) {
     auto BufferOrErr = llvm::MemoryBuffer::getFile(Input);
     if (!BufferOrErr) {
-      llvm::errs() << "pllvm: cannot read interface '" << Input << "'\n";
+      reportError() << "cannot read interface '" << Input << "'\n";
       return 1;
     }
     llvm::outs() << (*BufferOrErr)->getBuffer();
@@ -61,8 +62,7 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
   TargetConfiguration Target(Opts);
   auto DataLayoutOrErr = Target.dataLayout();
   if (!DataLayoutOrErr) {
-    llvm::errs() << "pllvm: " << llvm::toString(DataLayoutOrErr.takeError())
-                 << '\n';
+    reportError() << llvm::toString(DataLayoutOrErr.takeError()) << '\n';
     return 1;
   }
   std::string DataLayout = std::move(*DataLayoutOrErr);
@@ -73,12 +73,11 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
   if ((Opts.EmitLLVM || Opts.EmitLLVMText) && wantsOptimizationRemarks(Opts)) {
     auto FormatOrErr = parseRemarkFormat(Opts);
     if (!FormatOrErr) {
-      llvm::errs() << "pllvm: " << llvm::toString(FormatOrErr.takeError())
-                   << '\n';
+      reportError() << llvm::toString(FormatOrErr.takeError()) << '\n';
       return 1;
     }
-    llvm::errs() << "pllvm: warning: optimization remarks and records require "
-                    "object or assembly output; ignoring them for IR output\n";
+    reportWarning() << "optimization remarks and records require object or "
+                       "assembly output; ignoring them for IR output\n";
   }
   ModuleCompiler Compiler(Opts, SourceManager, Diagnostics, Target,
                           std::move(DataLayout), Output, Link);
@@ -114,7 +113,7 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
   }
   if (!Opts.Iface.empty()) {
     if (Opts.Iface != "dump") {
-      llvm::errs() << "pllvm: unknown iface command '" << Opts.Iface << "'\n";
+      reportError() << "unknown iface command '" << Opts.Iface << "'\n";
       return 1;
     }
     const semir::Module &Interface = *MainUnit->Interface;
@@ -179,7 +178,7 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
 static int runPgoCommand(const Options &Opts) {
   auto Profdata = llvm::sys::findProgramByName("llvm-profdata");
   if (!Profdata) {
-    llvm::errs() << "pllvm: llvm-profdata not found\n";
+    reportError() << "llvm-profdata not found\n";
     return 1;
   }
   llvm::StringRef Command;
@@ -202,11 +201,12 @@ static int runPgoCommand(const Options &Opts) {
   int Result = llvm::sys::ExecuteAndWait(*Profdata, Arguments, std::nullopt, {},
                                          0, 0, &Error);
   if (Result != 0 && !Error.empty())
-    llvm::errs() << "pllvm: " << Error << '\n';
+    reportError() << Error << '\n';
   return Result;
 }
 
 int run(const Options &Opts) {
+  setColorMode(Opts.Color);
   if (!Opts.Pgo.empty())
     return runPgoCommand(Opts);
   if (Opts.Inputs.empty()) {
@@ -214,17 +214,16 @@ int run(const Options &Opts) {
     // alone, e.g. when the package tool has already compiled the modules.
     if (Opts.Shared || Opts.StaticLib) {
       if (Opts.LinkObjects.empty()) {
-        llvm::errs() << "pllvm: no input files\n";
+        reportError() << "no input files\n";
         return 1;
       }
       return linkProgram(Opts, {}, defaultOutputPath("", Opts));
     }
-    llvm::errs() << "pllvm: no input files\n";
+    reportError() << "no input files\n";
     return 1;
   }
   if (Opts.Inputs.size() != 1) {
-    llvm::errs()
-        << "pllvm: exactly one input file is supported per invocation\n";
+    reportError() << "exactly one input file is supported per invocation\n";
     return 1;
   }
   return compileProgram(Opts, Opts.Inputs[0]);
