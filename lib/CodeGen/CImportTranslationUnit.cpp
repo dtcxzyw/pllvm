@@ -36,7 +36,14 @@
 #include <csetjmp>
 #include <csignal>
 #include <pthread.h>
+#if defined(__APPLE__)
+// Darwin's <ucontext.h> only exposes the type when _XOPEN_SOURCE is set
+// because the context-switching functions are deprecated. The non-deprecated
+// <sys/ucontext.h> provides the type without those declarations.
+#include <sys/ucontext.h>
+#else
 #include <ucontext.h>
+#endif
 #endif
 
 #include <memory>
