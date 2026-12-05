@@ -310,8 +310,6 @@ def fetch_project(manifest: Manifest, force: bool = False) -> None:
         return
     if not manifest.source:
         raise PortError("upstream.source is required to prepare the vendor tree")
-    if force and vendor.exists():
-        shutil.rmtree(vendor)
 
     source = Path(manifest.source)
     if not source.is_absolute():

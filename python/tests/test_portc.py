@@ -59,6 +59,20 @@ def test_fetch_rejects_a_network_source(tmp_path):
         portc.fetch_project(portc.Manifest(recipe))
 
 
+def test_fetch_with_missing_source_keeps_the_vendor_tree(tmp_path):
+    recipe = tmp_path / "portc.toml"
+    recipe.write_text('[upstream]\nname = "pkg"\nsource = "missing.tar.gz"\n')
+    vendor = tmp_path / "vendor"
+    vendor.mkdir()
+    marker = vendor / "marker"
+    marker.write_text("keep\n")
+
+    with pytest.raises(portc.PortError, match="not a local archive"):
+        portc.fetch_project(portc.Manifest(recipe), force=True)
+
+    assert marker.read_text() == "keep\n"
+
+
 def test_write_recipe_records_link_args(tmp_path):
     path = tmp_path / "portc.toml"
     portc.write_recipe(
