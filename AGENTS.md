@@ -63,11 +63,14 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
   the development environment. Both scripts are idempotent and install the
   pinned LLVM/clang, uv, the locked Python tooling, GoogleTest, and the
   pre-commit hook. Windows assumes the Visual Studio C++ workload is installed.
-- The compiler targets the pinned LLVM nightly development branch (currently
-  24). The Linux setup installs versioned nightly packages from apt.llvm.org
-  and verifies the snapshot marker. The macOS and Windows setup scripts use a
-  matching local toolchain, a Homebrew formula, or an explicitly supplied
-  nightly archive.
+- The development line targets the pinned LLVM nightly branch (currently 24).
+  Release builds target the released LLVM majors covered by `release.yml`
+  (currently 23). The same source builds against every supported major; select
+  version-dependent code with `LLVM_VERSION_MAJOR` and version-dependent tests
+  with the lit `llvm-<major>` features. The Linux setup installs versioned
+  nightly or release packages from apt.llvm.org and verifies the snapshot or
+  release line. The macOS and Windows setup scripts use a matching local
+  toolchain, a Homebrew formula, or an explicitly supplied archive.
 - The compiler is C++ and links LLVM and clang in-process. MLIR is required by
   the pinned clang build because ClangIR is enabled, but pllvm does not use
   MLIR APIs directly.
@@ -115,9 +118,9 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
   - Coding Standards: https://github.com/llvm/llvm-project/blob/main/llvm/docs/CodingStandards.md
   - Programmer's Manual: https://github.com/llvm/llvm-project/blob/main/llvm/docs/ProgrammersManual.md
   - Language Reference: https://github.com/llvm/llvm-project/blob/main/llvm/docs/LangRef.md
-- Textual IR is defined only against the pinned development LLVM major version.
-  Do not add cross-version IR compatibility paths, tests, or setup steps for
-  older LLVM releases.
+- Textual IR is defined against each supported LLVM major version: the pinned
+  development line and the released lines in `release.yml`. Do not add
+  compatibility paths, tests, or setup steps for other LLVM majors.
 - When the pinned LLVM version marks a construct deprecated but still accepts
   it, pllvm rejects it instead of implementing compatibility behavior.
 - Before reading any online documentation, download the Markdown source files
@@ -222,14 +225,16 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 - Pre-commit uses `.pre-commit-config.yaml`; install it with
   `uv run pre-commit install`. Hooks include Ruff, clang-format, and
   repository hygiene checks.
-- CI runs `uv sync --locked`, `uv run ruff check`, `uv run ruff format --check`,
-  `uv run pre-commit run --all-files`, the full
+- `ci.yml` runs `uv sync --locked`, `uv run ruff check`,
+  `uv run ruff format --check`, `uv run pre-commit run --all-files`, the full
   build/test suite, `clang-tidy`, ASan/UBSan, cross-target builds for aarch64
-  and riscv64, aarch64 execution under QEMU, and scheduled fuzzing.  macOS and
-  Windows are supported by the setup scripts, but CI runs only on Linux until
-  upstream publishes matching LLVM nightly builds for those platforms.
-- The scheduled CI build runs against the latest LLVM nightly.  The pinned
-  LLVM major version remains the merge gate.
+  and riscv64, aarch64 execution under QEMU, and scheduled fuzzing against the
+  latest LLVM nightly on Linux.
+- `release.yml` builds and tests the supported released LLVM line on Linux,
+  macOS, and Windows. Linux uses apt.llvm.org release packages, Windows uses
+  the official LLVM release MSI, and macOS uses Homebrew because LLVM does not
+  publish a macOS binary for that line. The pinned nightly major remains the
+  merge gate.
 
 ### License
 

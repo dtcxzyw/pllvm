@@ -10,15 +10,23 @@ LLVM toolchain and the rest of the development environment.
 scripts are idempotent and install the pinned LLVM/clang, uv, the locked Python
 tooling, and the pre-commit hook. They also build or install GoogleTest.
 
-The compiler targets the pinned LLVM nightly development branch, currently 24.
-On Linux the setup script installs it from apt.llvm.org and works around
-incomplete MLIR packages by creating placeholder files for tool paths referenced
-by LLVM's CMake files. Nightly packages advance, so rerun `./setup.sh` before
-testing to stay on the same snapshot as CI.
+The development line targets the LLVM 24 nightly branch. Release builds target
+the supported released lines, currently LLVM 23. On Linux the setup script
+installs either line from apt.llvm.org and works around incomplete MLIR
+packages by creating placeholder files for tool paths referenced by LLVM's
+CMake files. Nightly packages advance, so rerun `./setup.sh` before testing to
+stay on the same snapshot as `ci.yml`.
 
-On macOS, `setup.sh` uses a matching Homebrew `llvm` formula when one exists.
-Because Homebrew packages releases rather than nightlies, a nightly toolchain
-can be supplied explicitly:
+To use the released line locally, request it explicitly:
+
+```sh
+LLVM_VERSION=23 LLVM_CHANNEL=release ./setup.sh
+```
+
+On macOS, `setup.sh` uses a matching Homebrew `llvm@<major>` formula when one
+exists and otherwise falls back to `llvm`, then verifies the requested major.
+Homebrew currently packages the LLVM 23 release line. A nightly toolchain can
+be supplied explicitly:
 
 ```sh
 LLVM_ARCHIVE_URL=https://example.invalid/llvm-nightly.tar.xz \
@@ -88,12 +96,11 @@ optional LLVM features and are not required.
 - `PLLVM_ENABLE_FUZZERS` builds the libFuzzer targets.
 - `CMAKE_BUILD_TYPE` selects the optimization level.
 
-The dev preset enables warnings as errors. CI builds dev, release, ASan, and
-UBSan on Linux. macOS and Windows are supported by the setup scripts but have no
-CI jobs: upstream does not publish matching LLVM nightly builds for them, so the
-jobs would test a different toolchain. The `Driver` and `Execution` suites also
-assume x86-64 Linux objects and POSIX host execution, so they are excluded
-outside Linux until they grow per-platform expectations.
+The dev preset enables warnings as errors. `ci.yml` builds dev, release, ASan,
+and UBSan on Linux against the latest LLVM nightly. `release.yml` builds and
+tests the released LLVM line on Linux, macOS, and Windows. The `Driver` and
+`Execution` suites assume x86-64 Linux objects and POSIX host execution, so they
+are excluded outside Linux until they grow per-platform expectations.
 
 ## Outputs
 

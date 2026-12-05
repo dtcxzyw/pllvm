@@ -93,4 +93,4 @@ locations. Debug line information is preserved for sample profiles. `!prof` and
 
 BOLT is a post-link optimizer and is not integrated with pllvm. If you use it,
 link with `-Wl,--emit-relocs` (for example via `[build] link-args`), keep
-symbols, and use the BOLT tools from the same LLVM 24 toolchain.
+symbols, and use the BOLT tools from the same LLVM toolchain.
