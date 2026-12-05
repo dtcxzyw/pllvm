@@ -12,6 +12,7 @@
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/InitLLVM.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/PrettyStackTrace.h"
 #include "llvm/Support/Process.h"
 #include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
@@ -150,6 +151,10 @@ static int runPackageCommand(int Argc, char **Argv) {
 
 int main(int argc, char **argv) {
   llvm::InitLLVM Init(argc, argv);
+  llvm::setBugReportMsg(
+      "PLEASE submit a bug report to https://github.com/dtcxzyw/pllvm/issues "
+      "and include the crash backtrace and instructions to reproduce the "
+      "bug.\n");
   configureLibrarySource(argv[0]);
   llvm::StringRef Command =
       argc > 1 ? llvm::StringRef(argv[1]) : llvm::StringRef();
