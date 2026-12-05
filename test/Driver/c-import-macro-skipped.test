@@ -1,6 +1,7 @@
 ; RUN: %pllvm --emit-llvm-text -Wextra -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
-; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s --check-prefix=OFF
-; Skipping an unevaluable macro is an extra warning, off by default.
+; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s --check-prefix=OFF --allow-empty
+; Skipping an unevaluable macro is an extra warning, off by default. The OFF
+; run succeeds silently, so FileCheck must accept empty input.
 ; CHECK: warning: C macro 'c.UNEVALUABLE' cannot be evaluated and was skipped
 ; OFF-NOT: cannot be evaluated
 
