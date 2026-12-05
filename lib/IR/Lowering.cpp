@@ -616,6 +616,25 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
     }
   }
 
+  // Link-once symbols can be discarded and merged only when the object format
+  // provides COMDAT sections. Attach the conventional `any` COMDAT
+  // automatically so IR and `.pll` sources do not have to spell it out.
+  llvm::Triple ObjectTriple = Options.TargetTriple.empty()
+                                  ? Out->getTargetTriple()
+                                  : llvm::Triple(Options.TargetTriple);
+  if (ObjectTriple.isOSBinFormatELF() || ObjectTriple.isOSBinFormatCOFF()) {
+    auto AttachComdat = [&](llvm::GlobalObject &Value) {
+      if (Value.isDeclaration() || !Value.hasLinkOnceLinkage() ||
+          Value.hasComdat())
+        return;
+      Value.setComdat(Out->getOrInsertComdat(Value.getName()));
+    };
+    for (llvm::Function &Function : *Out)
+      AttachComdat(Function);
+    for (llvm::GlobalVariable &Global : Out->globals())
+      AttachComdat(Global);
+  }
+
   for (const semir::NameId Assembly : Sem.ModuleAsm)
     Out->appendModuleInlineAsm(Sem.Names.get(Assembly));
 

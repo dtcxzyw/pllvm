@@ -1,0 +1,27 @@
+; Link-once symbols need a COMDAT in object formats that support one, even when
+; the source does not spell it out. Mach-O has no COMDAT and keeps the symbol.
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --check-prefix=COMDAT --input-file=%t.ll
+; RUN: %pllvm --emit-llvm-text --target=x86_64-apple-darwin %s -o %t.macho.ll
+; RUN: %FileCheck %s --check-prefix=MACHO --input-file=%t.macho.ll
+; COMDAT: $helper = comdat any
+; COMDAT: $table = comdat any
+; COMDAT: @table = linkonce_odr global i32 0, comdat
+; COMDAT: define linkonce_odr i32 @helper() comdat {
+; MACHO-NOT: = comdat any
+; MACHO-NOT: , comdat
+; MACHO-NOT: ) comdat
+; MACHO: @table = linkonce_odr global i32 0
+; MACHO: define linkonce_odr i32 @helper() {
+
+@table = linkonce_odr global i32 0
+
+define linkonce_odr i32 @helper() {
+entry:
+  ret i32 7
+}
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

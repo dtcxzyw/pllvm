@@ -2,7 +2,7 @@
 ; RUN: %llvm-readobj --symbols %t.o | %FileCheck %s --check-prefix=SYM --implicit-check-not=errno_get --implicit-check-not=errno_ptr --implicit-check-not=errno_set
 ; RUN: %pllvm -O0 --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
-; CHECK: define linkonce_odr i32 @{{.*}}errno_get{{.*}}() #[[ATTR:[0-9]+]] {
+; CHECK: define linkonce_odr i32 @{{.*}}errno_get{{.*}}() #[[ATTR:[0-9]+]] comdat {
 ; CHECK: attributes #[[ATTR]] = { alwaysinline nounwind }
 ; SYM: Name: {{_?}}main
 
