@@ -71,6 +71,34 @@ The result prefix and argument names below use these meta value kinds:
 Only `value` handles become runtime SSA values. The other kinds are
 compiler-side handles and disappear from the emitted module.
 
+## Meta function bodies
+
+A `meta define` body is a compiler-side JIT function. It uses LLVM IR syntax
+with `%` SSA values and labels, but it is not a full LLVM IR function. The
+supported statements are:
+
+- Integer and floating-point arithmetic: `add`, `sub`, `mul`, `udiv`, `sdiv`,
+  `urem`, `srem`, `and`, `or`, `xor`, `shl`, `lshr`, `ashr`, `fadd`, `fsub`,
+  `fmul`, `fdiv`, and `frem`.
+- Comparisons and selection: `icmp`, `fcmp`, and `select`.
+- Memory and addressing: `alloca`, `load`, `store`, and `getelementptr`.
+- Aggregates and vectors: `extractvalue`, `insertvalue`, `extractelement`,
+  `insertelement`, and `shufflevector`.
+- Casts: `trunc`, `zext`, `sext`, `fptrunc`, `fpext`, `fptoui`, `fptosi`,
+  `uitofp`, `sitofp`, `ptrtoint`, `ptrtoaddr`, `inttoptr`, `bitcast`, and
+  `addrspacecast`.
+- Control flow: `br`, `phi`, `ret`, and `unreachable`.
+- Calls to other pure meta functions.
+
+Unsupported LLVM IR instructions include `switch`, `indirectbr`, `invoke`,
+`callbr`, atomics, exception-handling instructions, `va_arg`, and `freeze`.
+Arbitrary LLVM intrinsics and builder intrinsics that inspect or emit IR are
+also unavailable in a pure meta function. `meta if` is a module-item
+conditional, not a runtime branch.
+
+Meta functions are compiled into the compiler process. Their instructions never
+appear in the emitted program.
+
 ## Configuration and target queries
 
 | Interface | Result | Notes |
