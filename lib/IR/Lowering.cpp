@@ -597,6 +597,25 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
     return Error;
   }
 
+  // The C importer creates a wrapper for every declaration whose native ABI
+  // differs from its logical signature. Each wrapper calls its C symbol, so an
+  // unused wrapper would require linking a library the program never uses.
+  // Remove the wrappers the module does not reference; iterate because a
+  // wrapper can be referenced only by another wrapper that is itself unused.
+  bool RemovedWrapper = true;
+  while (RemovedWrapper) {
+    RemovedWrapper = false;
+    llvm::SmallVector<llvm::Function *, 32> UnusedWrappers;
+    for (llvm::Function &Function : *Out)
+      if (Function.getName().starts_with(semir::CAbiWrapperPrefix) &&
+          Function.hasNUses(0))
+        UnusedWrappers.push_back(&Function);
+    for (llvm::Function *Function : UnusedWrappers) {
+      Function->eraseFromParent();
+      RemovedWrapper = true;
+    }
+  }
+
   for (const semir::NameId Assembly : Sem.ModuleAsm)
     Out->appendModuleInlineAsm(Sem.Names.get(Assembly));
 

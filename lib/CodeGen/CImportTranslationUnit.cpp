@@ -14,6 +14,9 @@
 #include "clang/Basic/TargetInfo.h"
 #include "clang/Basic/Version.h"
 #include "clang/CodeGen/ModuleBuilder.h"
+#include "clang/Driver/Compilation.h"
+#include "clang/Driver/Driver.h"
+#include "clang/Driver/Job.h"
 #include "clang/Frontend/ASTUnit.h"
 #include "clang/Frontend/CompilerInvocation.h"
 #include "clang/Frontend/FrontendOptions.h"
@@ -25,6 +28,7 @@
 #include "llvm/Config/llvm-config.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Host.h"
 #include "llvm/TargetParser/Triple.h"
@@ -69,6 +73,83 @@ void ImportDiagnosticConsumer::HandleDiagnostic(
 
 std::shared_ptr<clang::CompilerInvocation>
 CImporter::Impl::makeInvocation(llvm::StringRef Path, bool DetailedRecord) {
+  // Ask the clang driver for the target configuration. Rebuilding the
+  // invocation by hand duplicated driver logic (target flags, Microsoft
+  // extensions, system header search) and missed target defaults such as the
+  // predefined macros that the Windows SDK expects.
+  llvm::SmallString<256> ClangPath(PLLVM_CLANG_PATH);
+  std::string Clang = ClangPath.str().str();
+  if (Clang.empty()) {
+    if (auto Found = llvm::sys::findProgramByName("clang"))
+      Clang = *Found;
+  }
+  if (!Clang.empty()) {
+    llvm::SmallString<256> ClangBin(llvm::sys::path::parent_path(Clang));
+    llvm::SmallString<256> ClangPrefix(llvm::sys::path::parent_path(ClangBin));
+    llvm::SmallString<256> ResourceDir(ClangPrefix);
+    llvm::sys::path::append(ResourceDir, "lib", "clang",
+                            CLANG_VERSION_MAJOR_STRING, "include");
+
+    std::vector<std::string> DriverArgs;
+    DriverArgs.push_back(Clang);
+    DriverArgs.push_back("-fsyntax-only");
+    DriverArgs.push_back("-x");
+    DriverArgs.push_back("c");
+    DriverArgs.push_back("-target");
+    DriverArgs.push_back(TargetTriple.str());
+    DriverArgs.push_back("-resource-dir");
+    DriverArgs.push_back(ResourceDir.str().str());
+    if (!Options.Standard.empty())
+      DriverArgs.push_back("-std=" + Options.Standard);
+    if (!Options.SourceDirectory.empty()) {
+      DriverArgs.push_back("-iquote");
+      DriverArgs.push_back(Options.SourceDirectory);
+    }
+    for (const std::string &Include : Options.IncludePaths) {
+      DriverArgs.push_back("-I");
+      DriverArgs.push_back(Include);
+    }
+    for (const std::string &Include : Options.SystemIncludePaths) {
+      DriverArgs.push_back("-isystem");
+      DriverArgs.push_back(Include);
+    }
+    for (const std::string &Define : Options.Defines)
+      DriverArgs.push_back("-D" + Define);
+    DriverArgs.push_back(Path.str());
+
+    std::vector<const char *> DriverArgv;
+    DriverArgv.reserve(DriverArgs.size());
+    for (const std::string &Argument : DriverArgs)
+      DriverArgv.push_back(Argument.c_str());
+
+    auto DiagOpts = std::make_shared<clang::DiagnosticOptions>();
+    clang::DiagnosticsEngine Diags(new clang::DiagnosticIDs(), *DiagOpts,
+                                   new clang::IgnoringDiagConsumer(), true);
+    clang::driver::Driver Driver(Clang, TargetTriple.str(), Diags);
+    Driver.setCheckInputsExist(false);
+    std::unique_ptr<clang::driver::Compilation> Compilation(
+        Driver.BuildCompilation(DriverArgv));
+    if (Compilation && !Diags.hasErrorOccurred()) {
+      for (const clang::driver::Command &Job : Compilation->getJobs()) {
+        llvm::ArrayRef<const char *> JobArgs = Job.getArguments();
+        if (!JobArgs.empty() && llvm::StringRef(JobArgs.front()) == "-cc1")
+          JobArgs = JobArgs.drop_front();
+        if (JobArgs.empty() || llvm::StringRef(JobArgs.front()) != "-triple")
+          continue;
+        auto Invocation = std::make_shared<clang::CompilerInvocation>();
+        if (!clang::CompilerInvocation::CreateFromArgs(*Invocation, JobArgs,
+                                                       Diags))
+          continue;
+        Invocation->getPreprocessorOpts().DetailedRecord = DetailedRecord;
+#if LLVM_VERSION_MAJOR >= 24
+        Invocation->getCodeGenOpts().setSmallIntABICompat(
+            clang::CodeGenOptions::SmallIntABICompatKind::Platform);
+#endif
+        return Invocation;
+      }
+    }
+  }
+
   auto Invocation = std::make_shared<clang::CompilerInvocation>();
   auto &FrontendOpts = Invocation->getFrontendOpts();
   FrontendOpts.Inputs.emplace_back(
@@ -103,14 +184,17 @@ CImporter::Impl::makeInvocation(llvm::StringRef Path, bool DetailedRecord) {
   }
 
   auto &HeaderSearch = Invocation->getHeaderSearchOpts();
-  llvm::SmallString<256> ClangPath(PLLVM_CLANG_PATH);
-  llvm::SmallString<256> ClangBin(llvm::sys::path::parent_path(ClangPath));
-  llvm::SmallString<256> ClangPrefix(llvm::sys::path::parent_path(ClangBin));
-  llvm::SmallString<256> ResourceDir(ClangPrefix);
-  llvm::sys::path::append(ResourceDir, "lib", "clang",
+  llvm::SmallString<256> FallbackClangPath(PLLVM_CLANG_PATH);
+  llvm::SmallString<256> FallbackClangBin(
+      llvm::sys::path::parent_path(FallbackClangPath));
+  llvm::SmallString<256> FallbackClangPrefix(
+      llvm::sys::path::parent_path(FallbackClangBin));
+  llvm::SmallString<256> FallbackResourceDir(FallbackClangPrefix);
+  llvm::sys::path::append(FallbackResourceDir, "lib", "clang",
                           CLANG_VERSION_MAJOR_STRING, "include");
-  HeaderSearch.ResourceDir = ResourceDir.str();
-  HeaderSearch.AddPath(ResourceDir, clang::frontend::System, false, false);
+  HeaderSearch.ResourceDir = FallbackResourceDir.str();
+  HeaderSearch.AddPath(FallbackResourceDir, clang::frontend::System, false,
+                       false);
   if (!Options.SourceDirectory.empty())
     HeaderSearch.AddPath(Options.SourceDirectory, clang::frontend::Quoted,
                          false, false);
@@ -289,7 +373,32 @@ CImporter::Impl::parseTranslationUnit(llvm::StringRef Path,
       new clang::DiagnosticIDs(), *DiagOpts,
       new ImportDiagnosticConsumer(Diagnostics, DiagnosticPrefix), true);
   Result->PCHContainerOps = std::make_shared<clang::PCHContainerOperations>();
-  Result->Invocation = makeInvocation(Path, DetailedRecord);
+  // A header named relative to the header search path is not a file the driver
+  // can open as the main input. Parse a small wrapper that includes it so the
+  // regular include search resolves system headers such as windows.h.
+  struct TemporaryInput {
+    llvm::SmallString<256> Path;
+    bool Active = false;
+    ~TemporaryInput() {
+      if (Active)
+        llvm::sys::fs::remove(Path);
+    }
+  } TemporaryInputFile;
+  llvm::StringRef InputPath = Path;
+  if (!llvm::sys::fs::exists(Path) && !Path.contains('"') &&
+      !Path.contains('\n')) {
+    int Fd = -1;
+    if (std::error_code Error = llvm::sys::fs::createTemporaryFile(
+            "pllvm-import", "c", Fd, TemporaryInputFile.Path))
+      return nullptr;
+    {
+      llvm::raw_fd_ostream Stream(Fd, true);
+      Stream << "#include \"" << Path << "\"\n";
+    }
+    TemporaryInputFile.Active = true;
+    InputPath = TemporaryInputFile.Path;
+  }
+  Result->Invocation = makeInvocation(InputPath, DetailedRecord);
   auto Invocation = Result->Invocation;
   auto FileMgr = llvm::IntrusiveRefCntPtr<clang::FileManager>(
       new clang::FileManager(clang::FileSystemOptions()));

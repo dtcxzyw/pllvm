@@ -387,6 +387,16 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
   llvm::StringRef FunctionName = Decl->getName();
   if (FunctionName.empty())
     return;
+  // Compiler intrinsics have no linkable symbol: clang lowers calls in its own
+  // code generation, but importing the declaration would make the module call
+  // an external function. Windows libraries declare their entry points with
+  // __declspec(dllimport); intrinsics and other compiler-provided declarations
+  // in system headers do not.
+  if (TargetTriple.isWindowsMSVCEnvironment() &&
+      !Decl->hasAttr<clang::DLLImportAttr>() &&
+      (Decl->getBuiltinID() != 0 ||
+       Parsed->Unit->getSourceManager().isInSystemHeader(Decl->getLocation())))
+    return;
   llvm::SmallString<64> QualifiedName;
   setQualifiedName(QualifiedName, NameSpace, FunctionName,
                    /*AlwaysSeparate=*/false);

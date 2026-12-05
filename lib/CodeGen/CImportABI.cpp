@@ -368,9 +368,9 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
     llvm::ArrayRef<CAbiInfo> ParameterAbi, CAbiInfo ReturnAbi,
     llvm::StringRef SourceName) {
   static unsigned WrapperCounter = 0;
-  std::string WrapperName =
-      ("__pllvm_c_abi_" + llvm::Twine(WrapperCounter++) + "_" + SourceName)
-          .str();
+  std::string WrapperName = (llvm::Twine(semir::CAbiWrapperPrefix) +
+                             llvm::Twine(WrapperCounter++) + "_" + SourceName)
+                                .str();
   semir::Function Wrapper;
   Wrapper.Name = Module.Names.add(WrapperName);
   Wrapper.Type =

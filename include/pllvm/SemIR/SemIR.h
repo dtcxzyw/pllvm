@@ -19,6 +19,11 @@
 namespace pllvm {
 namespace semir {
 
+/// Prefix of the ABI wrappers the C importer creates for declarations whose
+/// native ABI differs from their logical signature. Wrappers are internal to
+/// the importing module; unused ones are removed before lowering completes.
+inline constexpr llvm::StringLiteral CAbiWrapperPrefix = "__pllvm_c_abi_";
+
 template <typename Tag> class Id {
 public:
   static constexpr uint32_t Invalid = ~0u;

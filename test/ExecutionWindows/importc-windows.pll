@@ -1,0 +1,22 @@
+; RUN: %pllvm %s -l user32 -o %t%exe
+; RUN: %t%exe | %FileCheck %s
+; CHECK: windows import ok
+
+importC "windows.h" as win
+
+declare i32 @puts(ptr)
+
+@msg = private constant [18 x i8] c"windows import ok\00"
+
+define i32 @main() {
+entry:
+  %width = call i32 @win.GetSystemMetrics(i32 0)
+  %ok = icmp sgt i32 %width, 0
+  br i1 %ok, label %print, label %fail
+print:
+  %p = getelementptr [18 x i8], ptr @msg, i64 0, i64 0
+  %r = call i32 @puts(ptr %p)
+  ret i32 0
+fail:
+  ret i32 1
+}
