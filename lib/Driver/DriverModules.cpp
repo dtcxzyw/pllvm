@@ -1304,7 +1304,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     }
     PassManager.run(*Unit.LLVM, ModuleAnalyses);
   }
-  if (AllowCache) {
+  if (AllowCache && Cache.enabled()) {
     Cache.writeInterface(*Unit.Interface, Unit.ModulePath, Canonical,
                          Unit.CacheHash);
     llvm::SmallString<256> ObjectPath =

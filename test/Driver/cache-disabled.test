@@ -1,0 +1,18 @@
+; RUN: rm -rf %t.dir %t.empty
+; RUN: mkdir -p %t.dir
+; RUN: cp %S/../Inputs/cache_dep.pll %t.dir/dep.pll
+; RUN: cp %S/../Inputs/cache_main.pll %t.dir/main.pll
+; RUN: echo '#!/bin/sh' > %t.clang
+; RUN: echo 'prev=' >> %t.clang
+; RUN: echo 'for arg in "$@"; do' >> %t.clang
+; RUN: echo '  if [ "$prev" = "-o" ] && [ -z "$arg" ]; then touch %t.empty; fi' >> %t.clang
+; RUN: echo '  prev="$arg"' >> %t.clang
+; RUN: echo 'done' >> %t.clang
+; RUN: echo 'exec %clang "$@"' >> %t.clang
+; RUN: chmod +x %t.clang
+; RUN: env PLLVM_CLANG=%t.clang %pllvm -I %t.dir %t.dir/main.pll -o %t.app
+; RUN: %not test -e %t.empty
+
+; Without --cache-dir the module cache is disabled, so dependency objects are
+; emitted while linking instead of through the cache. Clang must never receive
+; an empty output path from the disabled cache.
