@@ -81,7 +81,10 @@ def test_manifest_edit_preserves_comments(tmp_path, monkeypatch):
     manifest.write_text(
         manifest.read_text() + '\n[dependencies]\ndep = { path = "../dep" }\n'
     )
-    assert manifest.read_text().startswith("# package identity")
+    assert cli.main(["remove", "dep"]) == 0
+    text = manifest.read_text()
+    assert text.startswith("# package identity")
+    assert 'dep = { path = "../dep" }' not in text
 
 
 def test_git_dependency_is_pinned(tmp_path, monkeypatch):

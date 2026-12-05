@@ -31,6 +31,7 @@ from .profiles import _profile_cfg_flags, resolve_profile
 from .targets import (
     DEFAULT_TARGET_DIR,
     Target,
+    _filter_required_features,
     _module_codegen_flags,
     _module_codegen_settings,
     _module_name,
@@ -156,11 +157,7 @@ def _collect_export_package(
         )
 
     all_targets = collect_targets(document, root)
-    package.targets = [
-        target
-        for target in all_targets
-        if all(feature in selection.active for feature in target.required_features)
-    ]
+    package.targets = _filter_required_features(all_targets, selection.active)[0]
     if full and not package.targets:
         raise SystemExit(f"pllvm: manifest has no selected targets in '{root}'")
     for target in package.targets:

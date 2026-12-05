@@ -228,6 +228,35 @@ def _target_key(target: Target) -> str:
     return f"{target.kind}/{target.name}"
 
 
+def _write_build_metadata(
+    output_dir: Path,
+    root: Path,
+    profile_config: dict,
+    targets: dict[str, str],
+    headers: dict[str, str],
+    interfaces: dict[str, str],
+) -> None:
+    metadata: dict[str, object] = {
+        "targets": targets,
+        "headers": headers,
+        "interfaces": interfaces,
+    }
+    pgo_output = profile_config.get("pgo-output")
+    if pgo_output:
+        output_path = Path(str(pgo_output))
+        if not output_path.is_absolute():
+            output_path = root / output_path
+        output_path.mkdir(parents=True, exist_ok=True)
+        metadata["pgo-output"] = str(output_path)
+    pgo_profile = profile_config.get("pgo-profile")
+    if pgo_profile:
+        profile_path = Path(str(pgo_profile))
+        if not profile_path.is_absolute():
+            profile_path = root / profile_path
+        metadata["pgo-profile"] = str(profile_path)
+    (output_dir / "build.json").write_text(json.dumps(metadata, indent=2))
+
+
 def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> int:
     progress = _build_progress(state, args)
     manifest_path = root / MANIFEST
@@ -731,25 +760,14 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         for path in context.extra_objects:
             flags.extend(["--link-object", str(path)])
         if context.default_called:
-            metadata = {
-                "targets": context.built,
-                "headers": context.headers,
-                "interfaces": context.interfaces,
-            }
-            pgo_output = profile_config.get("pgo-output")
-            if pgo_output:
-                output_path = Path(str(pgo_output))
-                if not output_path.is_absolute():
-                    output_path = root / output_path
-                output_path.mkdir(parents=True, exist_ok=True)
-                metadata["pgo-output"] = str(output_path)
-            pgo_profile = profile_config.get("pgo-profile")
-            if pgo_profile:
-                profile_path = Path(str(pgo_profile))
-                if not profile_path.is_absolute():
-                    profile_path = root / profile_path
-                metadata["pgo-profile"] = str(profile_path)
-            (output_dir / "build.json").write_text(json.dumps(metadata, indent=2))
+            _write_build_metadata(
+                output_dir,
+                root,
+                profile_config,
+                context.built,
+                context.headers,
+                context.interfaces,
+            )
             return 0
         build_custom = {
             "targets": {
@@ -1031,23 +1049,12 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             if target.is_library:
                 interfaces[key] = output_dir / "cache" / f"{target.name}.plli"
     if built and not check_mode:
-        metadata = {
-            "targets": {key: str(path) for key, path in built.items()},
-            "headers": {key: str(path) for key, path in headers.items()},
-            "interfaces": {key: str(path) for key, path in interfaces.items()},
-        }
-        pgo_output = profile_config.get("pgo-output")
-        if pgo_output:
-            output_path = Path(str(pgo_output))
-            if not output_path.is_absolute():
-                output_path = root / output_path
-            output_path.mkdir(parents=True, exist_ok=True)
-            metadata["pgo-output"] = str(output_path)
-        pgo_profile = profile_config.get("pgo-profile")
-        if pgo_profile:
-            profile_path = Path(str(pgo_profile))
-            if not profile_path.is_absolute():
-                profile_path = root / profile_path
-            metadata["pgo-profile"] = str(profile_path)
-        (output_dir / "build.json").write_text(json.dumps(metadata, indent=2))
+        _write_build_metadata(
+            output_dir,
+            root,
+            profile_config,
+            {key: str(path) for key, path in built.items()},
+            {key: str(path) for key, path in headers.items()},
+            {key: str(path) for key, path in interfaces.items()},
+        )
     return 0
