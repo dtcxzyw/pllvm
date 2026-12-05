@@ -2,7 +2,7 @@
 ; RUN: printf '\n[features]\ndefault = []\nfast = []\n' >> %t/app/pllvm.toml
 ; RUN: printf 'meta define i1 @use_fast() {\nentry:\n  ret i1 @pllvm.feature("fast")\n}\n\nmeta if @use_fast() {\ndefine i32 @value() {\nentry:\n  ret i32 0\n}\n} else {\ndefine i32 @value() {\nentry:\n  ret i32 1\n}\n}\n\ndefine i32 @main() {\nentry:\n  %%%%r = call i32 @value()\n  ret i32 %%%%r\n}\n' > %t/app/src/main.pll
 ; RUN: cd %t/app && %pllvm run --features fast
-; RUN: cd %t/app && not %pllvm build --features missing 2>&1 | %FileCheck %s
+; RUN: cd %t/app && %not %pllvm build --features missing 2>&1 | %FileCheck %s
 ; RUN: cd %t/app && %pllvm build --all-features
 ; RUN: cd %t/app && %pllvm build --no-default-features --features fast
 ; CHECK: unknown feature 'missing'

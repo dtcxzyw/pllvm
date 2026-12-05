@@ -1,6 +1,6 @@
-; RUN: not %pllvm --keep-ir -o %t.o %s
+; RUN: %not %pllvm --keep-ir -o %t.o %s
 ; RUN: %FileCheck %s --input-file=%t.o.ll --check-prefix=KEEP
-; RUN: not %pllvm --emit-ir-on-error %t.explicit.ll -o %t2.o %s
+; RUN: %not %pllvm --emit-ir-on-error %t.explicit.ll -o %t2.o %s
 ; RUN: %FileCheck %s --input-file=%t.explicit.ll --check-prefix=KEEP
 
 ; The unverified module is preserved so invalid constructs can be inspected

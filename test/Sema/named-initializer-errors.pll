@@ -1,4 +1,4 @@
-; RUN: not %pllvm --check %s 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
 
 ; CHECK-DAG: struct initializer for '%S' is missing field 'b'
 ; CHECK-DAG: duplicate field 'a' in struct initializer

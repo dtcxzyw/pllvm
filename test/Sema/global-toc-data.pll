@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
 
 ; LLVM 24 has no textual representation for the toc-data global property.
 

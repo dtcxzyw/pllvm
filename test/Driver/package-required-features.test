@@ -2,7 +2,7 @@
 ; RUN: printf '\n[[test]]\nname = "gated"\npath = "tests/gated.pll"\nrequired-features = ["extra"]\n\n[features]\ndefault = []\nextra = []\n' >> %t/app/pllvm.toml
 ; RUN: mkdir -p %t/app/tests
 ; RUN: printf 'define i32 @main() {\nentry:\n  ret i32 0\n}\n' > %t/app/tests/gated.pll
-; RUN: cd %t/app && not %pllvm build --test gated 2>&1 | %FileCheck %s --check-prefix=MISSING
-; RUN: cd %t/app && not %pllvm test gated 2>&1 | %FileCheck %s --check-prefix=MISSING
+; RUN: cd %t/app && %not %pllvm build --test gated 2>&1 | %FileCheck %s --check-prefix=MISSING
+; RUN: cd %t/app && %not %pllvm test gated 2>&1 | %FileCheck %s --check-prefix=MISSING
 ; RUN: cd %t/app && %pllvm test --features extra gated
 ; MISSING: target 'gated' requires features: extra

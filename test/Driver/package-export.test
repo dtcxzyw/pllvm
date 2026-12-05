@@ -19,8 +19,8 @@
 ; RUN: test -f %t/export/ir/libpkg.ll
 ; RUN: test -f %t/export/ir/libpkg.util.ll
 ; RUN: grep -q 'source_filename = "packages/app/src/main.pll"' %t/export/ir/app.main.ll
-; RUN: not grep -q 'template define\|macro @\|proc_macro\|importC\|#\[cfg\|^import ' %t/export/ir/*.ll
-; RUN: not grep -q '^\t.*pllvm' %t/export/Makefile
+; RUN: %not grep -q 'template define\|macro @\|proc_macro\|importC\|#\[cfg\|^import ' %t/export/ir/*.ll
+; RUN: %not grep -q '^\t.*pllvm' %t/export/Makefile
 ; RUN: make -C %t/export -j 4 CLANG=%clang
 ; RUN: %t/export/bin/app/app | %FileCheck %s --check-prefix=APP
 ; RUN: make -C %t/export test CLANG=%clang | %FileCheck %s --check-prefix=TEST

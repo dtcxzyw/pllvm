@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
 ; CHECK: integer division by zero
 
 meta define i64 @div(i64 %x) {

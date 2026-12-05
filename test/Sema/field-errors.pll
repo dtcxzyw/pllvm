@@ -1,4 +1,4 @@
-; RUN: not %pllvm --check %s 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
 
 ; CHECK-DAG: duplicate field 'x' in struct type 'S'
 ; CHECK-DAG: struct type '%S' has no field named 'missing'

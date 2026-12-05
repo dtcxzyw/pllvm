@@ -4,7 +4,7 @@
 ; RUN: %pllvm --emit-obj -g --split-dwarf-kind packed %s -o %t.packed.o
 ; RUN: test -f %t.packed.o
 ; RUN: test ! -f %t.packed.dwo
-; RUN: not %pllvm --emit-obj -g --split-dwarf-kind invalid %s -o %t.bad.o 2>&1 | %FileCheck %s --check-prefix=BAD
+; RUN: %not %pllvm --emit-obj -g --split-dwarf-kind invalid %s -o %t.bad.o 2>&1 | %FileCheck %s --check-prefix=BAD
 ; BAD: unknown split debug info kind 'invalid'
 
 define i32 @main() {

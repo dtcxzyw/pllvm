@@ -1,4 +1,4 @@
-; RUN: not %pllvm --check %s 2>&1 | %FileCheck %s --implicit-check-not="module verification failed"
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s --implicit-check-not="module verification failed"
 
 ; LLVM has one function-local value namespace for parameters, instruction
 ; results, and basic block labels. All three kinds of collision are errors.

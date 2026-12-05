@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
 ; CHECK: block expects a function and a name
 ; CHECK: function_type expects a result type and parameter list
 ; CHECK: function expects a module, symbol, and function type

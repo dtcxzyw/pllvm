@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
 ; CHECK-DAG: macro parameter requires a name
 ; CHECK-DAG: redefinition of 'a'
 ; CHECK-DAG: unknown macro parameter kind 'bogus'

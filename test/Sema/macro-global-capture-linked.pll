@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
 ; CHECK-DAG: macro quote defines '@internal_g' without a symbol splice
 ; CHECK-DAG: macro quote defines '@external_g' without a symbol splice
 ; CHECK-DAG: macro quote defines '@fn' without a symbol splice

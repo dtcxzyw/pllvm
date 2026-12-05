@@ -1,7 +1,7 @@
 ; RUN: rm -rf %t && mkdir %t
 ; RUN: %pllvm --check %s -o %t/out.o
-; RUN: not test -e %t/out.o
-; RUN: not %pllvm --check --module-path bad..path %s 2>&1 | %FileCheck %s
+; RUN: %not test -e %t/out.o
+; RUN: %not %pllvm --check --module-path bad..path %s 2>&1 | %FileCheck %s
 ; CHECK: invalid module path
 
 define i32 @value() {

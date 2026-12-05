@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s --check-prefix=TOKEN
+; RUN: %not %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s --check-prefix=TOKEN
 ; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %S/../Inputs/c_scope_token_cycle.pll -o %t.cycle.ll 2>/dev/null
 ; RUN: %FileCheck %s --check-prefix=CYCLE --input-file=%t.cycle.ll
 ; A stray scope token in a transitively included header must be reported

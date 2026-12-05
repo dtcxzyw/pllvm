@@ -6,7 +6,7 @@
 ; RUN: %pllvm --emit-llvm-text --package helper=%t.dir %s -o %t.dir.ll
 ; RUN: %FileCheck %s --input-file=%t.dir.ll
 ; RUN: printf 'not an interface\n' > %t.bad.plli
-; RUN: not %pllvm --emit-llvm-text --package helper=%t.bad.plli %s -o %t.bad.ll 2>&1 | %FileCheck %s --check-prefix=BAD
+; RUN: %not %pllvm --emit-llvm-text --package helper=%t.bad.plli %s -o %t.bad.ll 2>&1 | %FileCheck %s --check-prefix=BAD
 ; BAD: cannot read interface
 ; CHECK: declare i32 @add(i32, i32)
 ; CHECK: call i32 @add(i32 20, i32 22)

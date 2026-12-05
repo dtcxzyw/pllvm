@@ -11,4 +11,4 @@
 ; CACHED: is up to date
 ; RUN: rm -rf %t/app/build
 ; RUN: cd %t/app && %pllvm check
-; RUN: not test -e %t/app/build/dev/app
+; RUN: %not test -e %t/app/build/dev/app

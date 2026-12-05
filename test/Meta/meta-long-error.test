@@ -1,6 +1,6 @@
 ; RUN: mkdir -p %t.dir
 ; RUN: %python %S/generate-long-error.py > %t.dir/long_error.pll
-; RUN: not %pllvm --emit-llvm-text %t.dir/long_error.pll -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text %t.dir/long_error.pll -o %t.ll 2>&1 | %FileCheck %s
 
 ; The diagnostic is longer than the 512-byte buffer that used to hold it.
 ; It must arrive intact, including the closing quote.

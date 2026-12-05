@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text --package helper=%S/../Inputs/macro_error_helper %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text --package helper=%S/../Inputs/macro_error_helper %s -o %t.ll 2>&1 | %FileCheck %s
 
 import helper::broken
 

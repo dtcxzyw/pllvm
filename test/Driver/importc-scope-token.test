@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
 ; CHECK: error: C interoperability error: cannot parse C header 'c_scope_token.h'
 ; CHECK: error: '::' is not valid in C outside a C23 attribute specification
 

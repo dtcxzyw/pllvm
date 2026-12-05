@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
 ; CHECK: function-like C macro 'c.C_ADD' cannot be imported
 ; CHECK: write a wrapper function
 

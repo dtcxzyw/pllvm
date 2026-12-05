@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text --template-depth 2 %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text --template-depth 2 %s -o %t.ll 2>&1 | %FileCheck %s
 ; CHECK: template instantiation depth exceeds 2
 
 template define i64 @f<i64 N>(i64 %x) {

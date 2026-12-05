@@ -11,7 +11,7 @@
 ; RUN: test -f %t/export/ir/app.runtime.hash.ll
 ; RUN: make -C %t/export
 ; RUN: printf '%%s\n' 'import hash::{mix}' '' 'define i64 @s() {' 'entry:' '  %%r = call i64 @mix()' '  ret i64 %%r' '}' > %t/app/src/kernel/store.pll
-; RUN: cd %t/app && not %pllvm build 2>&1 | %FileCheck %s
+; RUN: cd %t/app && %not %pllvm build 2>&1 | %FileCheck %s
 
 ; Directory structure becomes the module name. Duplicate file stems are legal
 ; when imports use the hierarchical name; a bare stem that matches two modules

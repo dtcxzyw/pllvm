@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
 
 ; LLVM requires every explicit alignment to be a non-zero power of two.
 ; CHECK: error: invalid attribute: alignment must be a non-zero power of two

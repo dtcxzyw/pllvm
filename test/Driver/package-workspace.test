@@ -10,7 +10,7 @@
 ; RUN: test -f %t/ws/pllvm.lock
 ; RUN: cd %t/ws && %pllvm build -p b
 ; RUN: cd %t/ws && %pllvm metadata --no-deps | %FileCheck %s
-; RUN: cd %t/ws && not %pllvm build -p missing 2>&1 | %FileCheck %s --check-prefix=MISSING
+; RUN: cd %t/ws && %not %pllvm build -p missing 2>&1 | %FileCheck %s --check-prefix=MISSING
 ; CHECK-DAG: "name": "a"
 ; CHECK-DAG: "name": "b"
 ; CHECK-DAG: "workspace_members"

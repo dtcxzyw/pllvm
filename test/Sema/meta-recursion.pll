@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
 
 ; The integer meta-function JIT path used to compile a self-call into real IR
 ; and recurse forever. Both direct and mutual recursion must report the same

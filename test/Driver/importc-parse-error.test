@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
 ; CHECK: error: C interoperability error: C header: expected function body after function declarator
 ; CHECK: error: C interoperability error: cannot parse C header 'c_error.h'
 

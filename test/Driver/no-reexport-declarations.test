@@ -1,11 +1,11 @@
 ; RUN: rm -rf %t && %pllvm new %t/app --bin
 ; RUN: printf '%%s\n' 'declare i32 @puts(ptr)' > %t/app/src/ffi.pll
 ; RUN: printf '%%s\n' 'import ffi::{puts}' '' 'define i32 @main() {' 'entry:' '  ret i32 0' '}' > %t/app/src/main.pll
-; RUN: cd %t/app && not %pllvm build 2>&1 | %FileCheck %s --check-prefix=DECLARE
+; RUN: cd %t/app && %not %pllvm build 2>&1 | %FileCheck %s --check-prefix=DECLARE
 ; RUN: printf '%%s\n' 'int make_value(void);' > %t/app/src/ffi.h
 ; RUN: printf '%%s\n' 'importC "ffi.h" as ffi' > %t/app/src/ffi.pll
 ; RUN: printf '%%s\n' 'import ffi::{make_value}' '' 'define i32 @main() {' 'entry:' '  ret i32 0' '}' > %t/app/src/main.pll
-; RUN: cd %t/app && not %pllvm build 2>&1 | %FileCheck %s --check-prefix=IMPORTC
+; RUN: cd %t/app && %not %pllvm build 2>&1 | %FileCheck %s --check-prefix=IMPORTC
 
 ; Declarations stay local unless they are explicitly pub. The same applies to
 ; bindings created by a plain importC.

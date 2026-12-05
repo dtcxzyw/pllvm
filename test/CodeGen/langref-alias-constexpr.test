@@ -3,7 +3,7 @@
 ; RUN: %llvm-as %t.ll -o %t.bc
 
 ; An aliasee may be a constant expression that is computable at assembly time,
-; not only a global value. The alias must not be dropped.
+; %not only a global value. The alias must not be dropped.
 
 @storage = global [4 x i8] zeroinitializer
 

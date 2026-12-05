@@ -14,5 +14,5 @@
 ; RUN: printf '\n[dependencies]\ndep = { path = "../dep" }\n' >> %t.stale/app/pllvm.toml
 ; RUN: cd %t.stale/app && %pllvm build
 ; RUN: sed -i 's#../dep#../dep2#' %t.stale/app/pllvm.toml
-; RUN: cd %t.stale/app && not %pllvm build 2>&1 | %FileCheck %s --check-prefix=STALE
+; RUN: cd %t.stale/app && %not %pllvm build 2>&1 | %FileCheck %s --check-prefix=STALE
 ; STALE: no longer matches pllvm.lock

@@ -1,4 +1,4 @@
-; RUN: not %pllvm --check %s 2>&1 | %FileCheck %s --implicit-check-not="module verification failed"
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s --implicit-check-not="module verification failed"
 
 ; LLVM classifies attributes by the position they may appear in. Reject a
 ; function attribute in return or parameter position, and a value attribute

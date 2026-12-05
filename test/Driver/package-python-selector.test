@@ -3,5 +3,5 @@
 ; RUN: %python -c 'import sys; sys.stdout.write(sys.executable)' > %t.expected
 ; RUN: cd %t/app && %pllvm build --python %python
 ; RUN: diff %t.expected %t/app/build/dev/python.txt
-; RUN: cd %t/app && not %pllvm build --python /nonexistent/python 2>&1 | %FileCheck %s
+; RUN: cd %t/app && %not %pllvm build --python /nonexistent/python 2>&1 | %FileCheck %s
 ; CHECK: was not found

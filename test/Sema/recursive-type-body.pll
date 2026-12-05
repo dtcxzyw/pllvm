@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
 
 ; A named struct that contains itself is not a valid LLVM type: recursion is
 ; only allowed through a pointer, and SemIR pointers have no pointee. This

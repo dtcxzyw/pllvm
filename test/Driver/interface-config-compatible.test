@@ -12,7 +12,7 @@
 ; RUN: %pllvm --emit-llvm-text --package iface_config_dep=%t.dir %S/../Inputs/iface_config_import.pll -o %t.third.ll --cfg feature=z -O3
 ; RUN: %FileCheck %s --input-file=%t.third.ll
 ; The same interface is still rejected for a different target.
-; RUN: not %pllvm --emit-llvm-text -I %t.dir --target aarch64-unknown-linux-gnu %S/../Inputs/iface_config_import.pll -o %t.aarch64.ll 2>&1 | %FileCheck %s --check-prefix=MISMATCH
+; RUN: %not %pllvm --emit-llvm-text -I %t.dir --target aarch64-unknown-linux-gnu %S/../Inputs/iface_config_import.pll -o %t.aarch64.ll 2>&1 | %FileCheck %s --check-prefix=MISMATCH
 ; CHECK: declare i32 @dep_value()
 ; CHECK: define i32 @main()
 ; MISMATCH: incompatible target, configuration, or interface version

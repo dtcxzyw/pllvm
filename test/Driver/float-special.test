@@ -1,6 +1,6 @@
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
-; RUN: not %pllvm --check %S/../Inputs/float-special-bad-width.pll 2>&1 | %FileCheck %s --check-prefix=BAD
+; RUN: %not %pllvm --check %S/../Inputs/float-special-bad-width.pll 2>&1 | %FileCheck %s --check-prefix=BAD
 
 @positive_inf = global double +inf
 @negative_inf = global double -inf

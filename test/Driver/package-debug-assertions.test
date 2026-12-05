@@ -1,6 +1,6 @@
 ; RUN: rm -rf %t && %pllvm new %t/app --bin
 ; RUN: printf '%%s\n' '#[cfg(debug_assertions)]' 'define i32 @main() {' 'entry:' '  ret i32 0' '}' '' '#[cfg(!debug_assertions)]' 'define i32 @main() {' 'entry:' '  ret i32 1' '}' > %t/app/src/main.pll
 ; RUN: cd %t/app && %pllvm run
-; RUN: cd %t/app && not %pllvm run --release
+; RUN: cd %t/app && %not %pllvm run --release
 ; RUN: printf '\n[profile.dev.cfg]\ndebug-assertions = false\n' >> %t/app/pllvm.toml
-; RUN: cd %t/app && not %pllvm run
+; RUN: cd %t/app && %not %pllvm run

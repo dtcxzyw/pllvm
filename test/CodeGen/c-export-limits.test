@@ -1,7 +1,7 @@
-; RUN: not %pllvm --emit-llvm-text %S/../Inputs/c-export-limits/vector.pll -o %t 2>&1 | %FileCheck %s --check-prefix=VECTOR
-; RUN: not %pllvm --emit-llvm-text %S/../Inputs/c-export-limits/array.pll -o %t 2>&1 | %FileCheck %s --check-prefix=ARRAY
-; RUN: not %pllvm --emit-llvm-text %S/../Inputs/c-export-limits/opaque.pll -o %t 2>&1 | %FileCheck %s --check-prefix=OPAQUE
-; RUN: not %pllvm --emit-llvm-text %S/../Inputs/c-export-limits/empty.pll -o %t 2>&1 | %FileCheck %s --check-prefix=EMPTY
+; RUN: %not %pllvm --emit-llvm-text %S/../Inputs/c-export-limits/vector.pll -o %t 2>&1 | %FileCheck %s --check-prefix=VECTOR
+; RUN: %not %pllvm --emit-llvm-text %S/../Inputs/c-export-limits/array.pll -o %t 2>&1 | %FileCheck %s --check-prefix=ARRAY
+; RUN: %not %pllvm --emit-llvm-text %S/../Inputs/c-export-limits/opaque.pll -o %t 2>&1 | %FileCheck %s --check-prefix=OPAQUE
+; RUN: %not %pllvm --emit-llvm-text %S/../Inputs/c-export-limits/empty.pll -o %t 2>&1 | %FileCheck %s --check-prefix=EMPTY
 
 ; VECTOR: C export does not support array or vector returns
 ; ARRAY: C export does not support array or vector parameters

@@ -1,7 +1,7 @@
-; RUN: not %pllvm --check %s 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
 
 ; An interface carries the source of a linkonce_odr alwaysinline definition but
-; not the internal symbols it references. Reject the definition where it is
+; %not the internal symbols it references. Reject the definition where it is
 ; written instead of failing in every importer with an undeclared symbol.
 
 ; CHECK-DAG: error: linkonce_odr alwaysinline definition 'read_internal' references internal symbol 'counter'

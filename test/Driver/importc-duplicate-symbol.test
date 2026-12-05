@@ -2,7 +2,7 @@
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; RUN: %pllvm --target x86_64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %S/../Inputs/c_duplicate_same.pll -o %t.same.ll
 ; RUN: %FileCheck %s --check-prefix=SAME --input-file=%t.same.ll
-; RUN: not %pllvm --target x86_64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %S/../Inputs/c_duplicate_conflict.pll -o %t.bad.ll 2>&1 | %FileCheck %s --check-prefix=CONFLICT
+; RUN: %not %pllvm --target x86_64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %S/../Inputs/c_duplicate_conflict.pll -o %t.bad.ll 2>&1 | %FileCheck %s --check-prefix=CONFLICT
 ; The same C symbol imported under two namespaces must bind to one
 ; declaration; a second declaration would make LLVM rename the symbol and the
 ; linker fail.

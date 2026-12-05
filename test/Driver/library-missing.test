@@ -1,5 +1,5 @@
 ; RUN: mkdir -p %t.lib
-; RUN: not env PLLVM_LIBRARY_DIR=%t.lib %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not env PLLVM_LIBRARY_DIR=%t.lib %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
 ; CHECK: unknown library module 'pllvm.libc.string'
 
 import pllvm.libc.string

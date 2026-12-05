@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
 
 ; getelementptr indices must be integers (or vectors of integers).
 ; CHECK: error: invalid getelementptr: index must have an integer type, but got 'double'

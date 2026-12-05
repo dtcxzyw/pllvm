@@ -1,5 +1,5 @@
 ; REQUIRES: llvm-23
-; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
 
 ; Constructs added in LLVM 24 are rejected by the release line instead of
 ; being silently dropped from the generated IR.

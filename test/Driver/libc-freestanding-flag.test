@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text --freestanding --target x86_64-pc-linux-gnu %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text --freestanding --target x86_64-pc-linux-gnu %s -o %t.ll 2>&1 | %FileCheck %s
 ; CHECK: static assertion failed: pllvm.libc requires a hosted target
 
 import pllvm.libc.string

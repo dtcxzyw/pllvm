@@ -8,4 +8,4 @@
 ; CHECK: running check
 ; RUN: rm -rf %t/app/build
 ; RUN: cd %t/app && %pllvm check --all-targets
-; RUN: not test -e %t/app/build/dev/tests/check
+; RUN: %not test -e %t/app/build/dev/tests/check

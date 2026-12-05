@@ -1,7 +1,7 @@
 ; RUN: rm -rf %t && mkdir -p %t
 ; RUN: printf '%%s\n' 'declare i32 @puts(ptr)' > %t/ffi.pll
 ; RUN: printf '%%s\n' 'import ffi::{puts}' '' 'define i32 @main() {' 'entry:' '  ret i32 0' '}' > %t/main.pll
-; RUN: not %pllvm %t/main.pll -I %t -o %t/app 2>&1 | %FileCheck %s
+; RUN: %not %pllvm %t/main.pll -I %t -o %t/app 2>&1 | %FileCheck %s
 
 ; A source module imported without a prebuilt interface must use the same
 ; declaration visibility as an emitted interface.

@@ -1,4 +1,4 @@
-; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
 
 ; Failed builder operations store a message that `@pllvm.last_error` returns.
 ; `@pllvm.clear_error` empties it, `@pllvm.is_valid` reports handle validity,

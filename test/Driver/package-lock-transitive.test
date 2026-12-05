@@ -9,5 +9,5 @@
 ; RUN: printf '\n[dependencies]\nmiddle = { path = "../middle" }\n' >> %t/app/pllvm.toml
 ; RUN: cd %t/app && %pllvm build
 ; RUN: sed -i 's#../leaf#../leaf2#' %t/middle/pllvm.toml
-; RUN: cd %t/app && not %pllvm build 2>&1 | %FileCheck %s
+; RUN: cd %t/app && %not %pllvm build 2>&1 | %FileCheck %s
 ; CHECK: no longer matches pllvm.lock
