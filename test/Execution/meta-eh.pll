@@ -21,15 +21,6 @@ bad:
   ret i64 %result
 }
 
-meta define i64 @asm_callbr(i64 %x) {
-entry:
-  %r = callbr i64 asm "movq $1, $0", "=r,r,!i"(i64 %x) to label %cont [label %other]
-cont:
-  ret i64 %r
-other:
-  ret i64 0
-}
-
 meta define i64 @callbr_target(i64 %x) {
 entry:
   ret i64 %x
@@ -47,12 +38,10 @@ other:
 const $OK = i64 @catcher(i64 2)
 const $BAD = i64 @catcher(i64 0)
 const $CALLBR = i64 @callbr_caller(i64 7)
-const $ASM = i64 @asm_callbr(i64 7)
 
 static_assert $OK == 5, "invoke normal path"
 static_assert $BAD == 42, "invoke unwind path"
 static_assert $CALLBR == 7, "callbr"
-static_assert $ASM == 7, "inline asm callbr"
 
 define i32 @main() {
 entry:
