@@ -5,7 +5,6 @@ env:
   # Released LLVM line supported by this workflow. The development line stays
   # in ci.yml and tracks the latest nightly.
   LLVM_VERSION: "23"
-  LLVM_RELEASE: "23.1.7"
   LLVM_CHANNEL: release
 
 on:
@@ -49,8 +48,31 @@ jobs:
       - name: Set up toolchain (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$env:LLVM_RELEASE/LLVM-$env:LLVM_RELEASE-win64.msi"
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = "application/vnd.github+json"
+            "X-GitHub-Api-Version" = "2022-11-28"
+          }
+          $releases = Invoke-RestMethod `
+            -Uri "https://api.github.com/repos/llvm/llvm-project/releases?per_page=100" `
+            -Headers $headers
+          $line = [regex]::Escape($env:LLVM_VERSION)
+          $version = $releases |
+            Where-Object {
+              -not $_.draft -and -not $_.prerelease -and
+              $_.tag_name -match "^llvmorg-$line\.\d+\.\d+$"
+            } |
+            ForEach-Object { $_.tag_name -replace '^llvmorg-', '' } |
+            Sort-Object { [version]$_ } -Descending |
+            Select-Object -First 1
+          if (-not $version) {
+            throw "no released LLVM $env:LLVM_VERSION build found"
+          }
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/LLVM-$version-win64.msi"
+          Write-Host "Using LLVM $version from $url"
           ./setup.ps1 -LLVMInstallerUrl $url
 
       - name: Build and test (Unix)
