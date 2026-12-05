@@ -1,5 +1,5 @@
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
-; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %FileCheck %s --check-prefixes=CHECK,CHECK-%llvm_major --input-file=%t.ll
 ; RUN: %llvm-as %t.ll -o %t.bc
 
 ; Field names are compile-time only.  They are erased from the LLVM types and
@@ -21,8 +21,9 @@ entry:
 }
 
 ; CHECK-LABEL: define i64 @get_inner_y
-; CHECK: getelementptr {{.*}}i64 8
-; CHECK: getelementptr {{.*}}i64 8
+; CHECK-24: getelementptr {{.*}}i64 8
+; CHECK-24: getelementptr {{.*}}i64 8
+; CHECK-23: getelementptr %Outer, ptr %p, i32 0, i32 1, i32 1
 ; CHECK: load i64
 
 define i64 @extract_y(%Outer %value) {

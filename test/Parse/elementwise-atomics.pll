@@ -1,3 +1,4 @@
+; UNSUPPORTED: llvm-23
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
 ; RUN: %pllvm --check %s
 ; RUN: %llvm-as %t.ll -o %t.bc

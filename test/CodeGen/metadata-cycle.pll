@@ -1,10 +1,12 @@
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
-; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %FileCheck %s --check-prefixes=CHECK,CHECK-%llvm_major --input-file=%t.ll
 ; RUN: %llvm-as %t.ll -o %t.bc
 
 ; CHECK: br label %loop, !llvm.loop ![[LOOP:[0-9]+]]
-; CHECK: ![[MUST:[0-9]+]] = !{!"llvm.loop.mustprogress"}
-; CHECK: ![[LOOP]] = distinct !{![[LOOP]], ![[MUST]]}
+; CHECK-24: ![[MUST:[0-9]+]] = !{!"llvm.loop.mustprogress"}
+; CHECK-24: ![[LOOP]] = distinct !{![[LOOP]], ![[MUST]]}
+; CHECK-23: ![[LOOP]] = distinct !{![[LOOP]], ![[MUST:[0-9]+]]}
+; CHECK-23: ![[MUST]] = !{!"llvm.loop.mustprogress"}
 
 define void @f() {
 entry:

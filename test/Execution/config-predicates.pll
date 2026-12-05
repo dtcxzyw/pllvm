@@ -3,8 +3,8 @@
 ; RUN: %pllvm %s -o %t.slow
 ; RUN: sh -c '%t.slow; test $? -eq 0'
 
-static_assert @pllvm.llvm_version_at_least(24) || @pllvm.cfg("fast"), "config expression"
-static_assert @pllvm.llvm_version_at_least(24), "llvm version"
+static_assert @pllvm.llvm_version_at_least(23) || @pllvm.cfg("fast"), "config expression"
+static_assert @pllvm.llvm_version_at_least(23), "llvm version"
 static_assert @pllvm.target_arch() == "x86_64", "target arch"
 static_assert @pllvm.target_pointer_width() == 64, "pointer width"
 static_assert @pllvm.str_eq("a", "a"), "string equality"

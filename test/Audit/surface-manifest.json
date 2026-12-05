@@ -753,7 +753,8 @@
     "kind": "instruction",
     "name": "getelementptr",
     "source": "define i64 @f(i64 %x, i64 %y, i1 %c, ptr %p) {\nentry:\n  %r = getelementptr i32, ptr %p, i64 %x\n  ret i64 0\n}\n",
-    "expect": "%0 = getelementptr [4 x i8], ptr %p, i64 %x"
+    "expect": "%0 = getelementptr [4 x i8], ptr %p, i64 %x",
+    "expect_llvm23": "%0 = getelementptr i32, ptr %p, i64 %x"
   },
   {
     "kind": "instruction",
@@ -843,13 +844,15 @@
     "kind": "instruction",
     "name": "bitextract",
     "source": "define i8 @f(b32 %x) {\nentry:\n  %r = bitextract i8, b32 %x, i32 8\n  ret i8 %r\n}\n",
-    "expect": "%0 = bitextract i8, b32 %x, i32 8"
+    "expect": "%0 = bitextract i8, b32 %x, i32 8",
+    "min_llvm": 24
   },
   {
     "kind": "instruction",
     "name": "bitinsert",
     "source": "define b32 @f(b32 %x, i8 %y) {\nentry:\n  %r = bitinsert b32 %x, i8 %y, i32 8\n  ret b32 %r\n}\n",
-    "expect": "%0 = bitinsert b32 %x, i8 %y, i32 8"
+    "expect": "%0 = bitinsert b32 %x, i8 %y, i32 8",
+    "min_llvm": 24
   },
   {
     "kind": "instruction",
@@ -1197,7 +1200,8 @@
     "kind": "attribute",
     "name": "nofreeobj",
     "source": "declare void @f(ptr nofreeobj)\n",
-    "expect": "nofreeobj"
+    "expect": "nofreeobj",
+    "min_llvm": 24
   },
   {
     "kind": "attribute",
@@ -1227,7 +1231,8 @@
     "kind": "attribute",
     "name": "likely_module_local",
     "source": "declare void @f() likely_module_local\n",
-    "expect": "likely_module_local"
+    "expect": "likely_module_local",
+    "min_llvm": 24
   },
   {
     "kind": "attribute",
@@ -1467,7 +1472,8 @@
     "kind": "attribute",
     "name": "sanitize_concurrency",
     "source": "declare void @f() sanitize_concurrency\n",
-    "expect": "sanitize_concurrency"
+    "expect": "sanitize_concurrency",
+    "min_llvm": 24
   },
   {
     "kind": "attribute",
@@ -2428,7 +2434,8 @@
     "kind": "instruction",
     "name": "cc_wasm_emscripten_invokecc",
     "source": "define wasm_emscripten_invokecc void @f() {\nentry:\n  ret void\n}\n",
-    "expect": "define wasm_emscripten_invokecc void @f()"
+    "expect": "define wasm_emscripten_invokecc void @f()",
+    "min_llvm": 24
   },
   {
     "kind": "instruction",
@@ -2524,13 +2531,15 @@
     "kind": "instruction",
     "name": "load_elementwise",
     "source": "define <4 x i32> @f(ptr %p) {\nentry:\n  %v = load atomic elementwise <4 x i32>, ptr %p monotonic, align 16\n  ret <4 x i32> %v\n}\n",
-    "expect": "load atomic elementwise <4 x i32>"
+    "expect": "load atomic elementwise <4 x i32>",
+    "min_llvm": 24
   },
   {
     "kind": "instruction",
     "name": "store_elementwise",
     "source": "define void @f(ptr %p, <4 x i32> %v) {\nentry:\n  store atomic elementwise <4 x i32> %v, ptr %p monotonic, align 16\n  ret void\n}\n",
-    "expect": "store atomic elementwise <4 x i32>"
+    "expect": "store atomic elementwise <4 x i32>",
+    "min_llvm": 24
   },
   {
     "kind": "instruction",
@@ -2926,7 +2935,8 @@
     "kind": "metadata",
     "name": "alias_scope",
     "source": "define void @f(ptr %p, ptr %q) {\nentry:\n  %v = load i32, ptr %p, align 4, !alias.scope !0\n  store i32 %v, ptr %q, align 4, !noalias !0\n  ret void\n}\n!0 = !{!1}\n!1 = !{!1, !2}\n!2 = !{!2, i1 false}\n",
-    "expect": "!alias.scope !"
+    "expect": "!alias.scope !",
+    "min_llvm": 24
   },
   {
     "kind": "metadata",

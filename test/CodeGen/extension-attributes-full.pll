@@ -1,5 +1,5 @@
 ; RUN: %pllvm --target x86_64-unknown-linux-gnu --emit-llvm-text %s -o %t.x86.ll
-; RUN: %FileCheck %s --check-prefix=X86 --input-file=%t.x86.ll
+; RUN: %FileCheck %s --check-prefixes=X86,X86-%llvm_major --input-file=%t.x86.ll
 ; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-llvm-text %s -o %t.aarch64.ll
 ; RUN: %FileCheck %s --check-prefix=AARCH64 --input-file=%t.aarch64.ll
 ; RUN: %pllvm --target riscv64-unknown-linux-gnu --emit-llvm-text %s -o %t.riscv.ll
@@ -14,11 +14,15 @@
 ; X86-DAG:  declare i8 @external_small(i8)
 
 ; X86:      define zeroext i1 @bool_param(i1 %x)
-; X86:      define i8 @small_param(i8 %x)
-; X86:      define i16 @half_param(i16 %x)
+; X86-24:   define i8 @small_param(i8 %x)
+; X86-23:   define signext i8 @small_param(i8 signext %x)
+; X86-24:   define i16 @half_param(i16 %x)
+; X86-23:   define signext i16 @half_param(i16 signext %x)
 ; X86:      call zeroext i1 @bool_param(i1 %x)
-; X86:      call i8 @small_param(i8 %x)
-; X86:      call i16 @half_param(i16 %x)
+; X86-24:   call i8 @small_param(i8 %x)
+; X86-23:   call signext i8 @small_param(i8 signext %x)
+; X86-24:   call i16 @half_param(i16 %x)
+; X86-23:   call signext i16 @half_param(i16 signext %x)
 ; X86:      call i8 @external_small(i8 %x)
 
 ; AARCH64-DAG: declare i8 @external_small(i8)

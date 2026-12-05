@@ -1,5 +1,5 @@
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
-; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %FileCheck %s --check-prefixes=CHECK,CHECK-%llvm_major --input-file=%t.ll
 ; RUN: %llvm-as %t.ll -o %t.bc
 
 ; LLVM pointers are opaque, so a phi declared as ptr may use any GEP result.
@@ -20,4 +20,5 @@ right:
 }
 
 ; CHECK: phi ptr [
-; CHECK: getelementptr i8, ptr %base
+; CHECK-24: getelementptr i8, ptr %base
+; CHECK-23: getelementptr [4 x i32], ptr %base

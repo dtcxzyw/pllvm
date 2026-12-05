@@ -1,3 +1,4 @@
+; UNSUPPORTED: llvm-23
 ; RUN: %not %pllvm --target riscv64-unknown-linux-gnu %s -o %t 2>&1 | %FileCheck %s
 ; CHECK: llvm.riscv.ssh1sadd.i32 has no known RISC-V target feature requirement
 

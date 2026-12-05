@@ -7,7 +7,7 @@
 
 ; CHECK-DAG: @splat = global <4 x i32> splat (i32 1)
 ; CHECK-DAG: @indices = global <4 x i32> <i32 1, i32 2, i32 7, i32 8>
-; CHECK-DAG: @poison = global <4 x i32> <i32 1, i32 poison, i32 7, i32 8>
+; CHECK-DAG: @poison = global <4 x i32> <i32 1, i32 {{(poison|undef)}}, i32 7, i32 8>
 
 @splat = global <4 x i32> shufflevector (<4 x i32> <i32 1, i32 2, i32 3, i32 4>, <4 x i32> <i32 5, i32 6, i32 7, i32 8>, <4 x i32> zeroinitializer)
 @indices = global <4 x i32> shufflevector (<4 x i32> <i32 1, i32 2, i32 3, i32 4>, <4 x i32> <i32 5, i32 6, i32 7, i32 8>, <4 x i32> <i32 0, i32 1, i32 6, i32 7>)

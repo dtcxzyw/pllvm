@@ -1,3 +1,4 @@
+; UNSUPPORTED: llvm-23
 ; RUN: %not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
 
 ; Elementwise atomic validity is checked by the LLVM verifier, so the parser

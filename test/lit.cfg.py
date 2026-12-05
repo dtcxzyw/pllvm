@@ -31,8 +31,10 @@ else:
     )
 if platform.machine().lower() in {"x86_64", "amd64", "i386", "i686"}:
     config.available_features.add("x86")
+config.available_features.add(f"llvm-{config.pllvm_llvm_version_major}")
 config.test_source_root = os.path.dirname(__file__)
 config.test_exec_root = os.path.join(config.pllvm_obj_root, "test")
+config.substitutions.append(("%llvm_major", config.pllvm_llvm_version_major))
 config.substitutions.append(("%pllvm", config.pllvm_tool))
 config.substitutions.append(("%python", sys.executable))
 config.substitutions.append(("%clang", config.pllvm_clang))

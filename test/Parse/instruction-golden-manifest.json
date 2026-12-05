@@ -1537,7 +1537,8 @@
       "  Type 'i8' [13..13]",
       "  Operand '%x' [16..16] role=1",
       "  Operand '8' [19..19] role=5"
-    ]
+    ],
+    "min_llvm": 24
   },
   {
     "name": "bitinsert",
@@ -1550,7 +1551,8 @@
       "  Operand '%x' [17..17] role=1",
       "  Operand '%y' [20..20] role=1",
       "  Operand '8' [23..23] role=5"
-    ]
+    ],
+    "min_llvm": 24
   },
   {
     "name": "extractelement",

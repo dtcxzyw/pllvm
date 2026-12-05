@@ -1,5 +1,5 @@
 ; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.x86.ll
-; RUN: %FileCheck %s --check-prefix=X86 --input-file=%t.x86.ll
+; RUN: %FileCheck %s --check-prefixes=X86,X86-%llvm_major --input-file=%t.x86.ll
 ; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.aarch64.ll
 ; RUN: %FileCheck %s --check-prefix=AARCH64 --input-file=%t.aarch64.ll
 ; RUN: %pllvm --target riscv64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.riscv.ll
@@ -11,8 +11,10 @@
 ; Definitions and imported pllvm functions get the extension attributes that
 ; clang's target ABI selects.
 ; X86: define zeroext i1 @bool_ret(i1 %x)
-; X86: define i8 @small(i8 %x)
-; X86: call i8 @module_small(i8 %x)
+; X86-24: define i8 @small(i8 %x)
+; X86-23: define signext i8 @small(i8 signext %x)
+; X86-24: call i8 @module_small(i8 %x)
+; X86-23: call signext i8 @module_small(i8 signext %x)
 ; AARCH64: define i1 @bool_ret(i1 %x)
 ; AARCH64: define i8 @small(i8 %x)
 ; AARCH64: call i8 @module_small(i8 %x)

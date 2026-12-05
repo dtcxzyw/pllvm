@@ -4,7 +4,7 @@
 ; A definition supersedes the forward declaration: attributes written on the
 ; definition must be kept, and attributes that only appeared on the
 ; declaration must not leak into the definition.
-; CHECK: define zeroext i8 @ret_attr(i8 %x) {
+; CHECK: define zeroext i8 @ret_attr(i8 {{(signext )?}}%x) {
 ; CHECK: define void @fn_attr() {
 ; CHECK-NOT: alwaysinline
 ; CHECK-NOT: nounwind

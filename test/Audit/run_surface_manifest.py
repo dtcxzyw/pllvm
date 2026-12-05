@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Execute every row of the LLVM 24 surface manifest.
+"""Execute every row of the LLVM surface manifest.
 
 Each valid row is compiled on its own. The emitted textual IR must contain the
 row's expected construct and, when llvm-as is available, must assemble with the
-pinned LLVM toolchain. When a row claims to describe an LLVM 24 construct, its
-source must also assemble with llvm-as, so a row cannot pass by relying on
-syntax that the pinned LLVM rejects. Rows for pllvm-only syntax opt out with
-`skip_source_assemble`. Invalid rows pin the diagnostic for a rejected form.
-Rows are the source of truth: adding a construct to the manifest adds a test.
+linked LLVM toolchain. When a row claims to describe LLVM IR, its source must
+also assemble with llvm-as, so a row cannot pass by relying on syntax that the
+linked LLVM rejects. Rows for pllvm-only syntax opt out with
+`skip_source_assemble`. Rows that describe a construct introduced in a newer
+LLVM major version set `min_llvm` and are skipped when the linked toolchain is
+older; an `expect_llvm<major>` field overrides the expected text for a version.
+Invalid rows pin the diagnostic for a rejected form. Rows are the source of
+truth: adding a construct to the manifest adds a test.
 """
 
 import argparse
@@ -19,7 +22,7 @@ import tempfile
 from pathlib import Path
 
 
-def run(pllvm, llvm_as, row):
+def run(pllvm, llvm_as, row, llvm_major):
     with tempfile.TemporaryDirectory(prefix="pllvm-surface-") as directory:
         directory = Path(directory)
         source = directory / "case.pll"
@@ -38,7 +41,7 @@ def run(pllvm, llvm_as, row):
             if assembled_source.returncode != 0:
                 return (
                     "llvm-as rejected the row source; the row does not "
-                    "describe LLVM 24 IR:\n" + assembled_source.stderr
+                    f"describe LLVM {llvm_major} IR:\n" + assembled_source.stderr
                 )
 
         result = subprocess.run(
@@ -57,7 +60,8 @@ def run(pllvm, llvm_as, row):
         if result.returncode != 0:
             return f"compilation failed:\n{result.stderr}"
         text = output.read_text()
-        for expected in row.get("expect_all", [row["expect"]]):
+        base_expected = row.get(f"expect_llvm{llvm_major}", row["expect"])
+        for expected in row.get("expect_all", [base_expected]):
             if expected not in text:
                 return f"expected {expected!r} not found in:\n{text}"
         if llvm_as and not row.get("skip_assemble"):
@@ -76,13 +80,18 @@ def main():
     parser.add_argument("--pllvm", required=True)
     parser.add_argument("--llvm-as")
     parser.add_argument("--manifest", required=True)
+    parser.add_argument("--llvm-major", type=int, default=24)
     parser.add_argument("--verbose", action="store_true")
     options = parser.parse_args()
 
-    rows = json.loads(Path(options.manifest).read_text())
+    rows = [
+        row
+        for row in json.loads(Path(options.manifest).read_text())
+        if row.get("min_llvm", 23) <= options.llvm_major
+    ]
     failures = []
     for row in rows:
-        failure = run(options.pllvm, options.llvm_as, row)
+        failure = run(options.pllvm, options.llvm_as, row, options.llvm_major)
         if failure:
             failures.append(f"{row['kind']}:{row['name']}: {failure}")
         elif options.verbose:

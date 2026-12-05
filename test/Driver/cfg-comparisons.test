@@ -27,13 +27,13 @@ entry:
   ret i32 3
 }
 
-#[cfg(llvm_version >= 24)]
+#[cfg(llvm_version >= 23)]
 define i32 @version_kept() {
 entry:
   ret i32 4
 }
 
-#[cfg(llvm_version != 24)]
+#[cfg(llvm_version != 23)]
 define i32 @version_dropped() {
 entry:
   ret i32 5

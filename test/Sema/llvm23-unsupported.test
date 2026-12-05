@@ -1,0 +1,35 @@
+; REQUIRES: llvm-23
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+
+; Constructs added in LLVM 24 are rejected by the release line instead of
+; being silently dropped from the generated IR.
+; CHECK: bitextract requires LLVM 24
+; CHECK: bitinsert requires LLVM 24
+; CHECK: elementwise load and store require LLVM 24
+; CHECK: construct 'nofreeobj' requires LLVM 24
+
+define i8 @extract(b32 %x) {
+entry:
+  %r = bitextract i8, b32 %x, i32 8
+  ret i8 %r
+}
+
+define b32 @insert(b32 %x, i8 %y) {
+entry:
+  %r = bitinsert b32 %x, i8 %y, i32 8
+  ret b32 %r
+}
+
+define <4 x i32> @load_elementwise(ptr %p) {
+entry:
+  %v = load atomic elementwise <4 x i32>, ptr %p monotonic, align 16
+  ret <4 x i32> %v
+}
+
+define void @store_elementwise(ptr %p, <4 x i32> %v) {
+entry:
+  store atomic elementwise <4 x i32> %v, ptr %p monotonic, align 16
+  ret void
+}
+
+declare void @attribute(ptr nofreeobj)

@@ -1,5 +1,5 @@
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
-; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %FileCheck %s --check-prefixes=CHECK,CHECK-%llvm_major --input-file=%t.ll
 ; RUN: %pllvm --dump-parse-tree %s | %FileCheck %s --check-prefix=TREE
 ; RUN: %pllvm --dump-semir %s | %FileCheck %s --check-prefix=SEMIR
 ; TREE-DAG: FunctionDefinition
@@ -92,7 +92,8 @@
 ; CHECK-DAG: alloca i32
 ; CHECK-DAG: load i32
 ; CHECK-DAG: store i32
-; CHECK-DAG: getelementptr [4 x i8]
+; CHECK-24-DAG: getelementptr [4 x i8]
+; CHECK-23-DAG: getelementptr i32, ptr %p
 ; CHECK-DAG: extractelement <4 x i32>
 ; CHECK-DAG: insertelement <4 x i32>
 ; CHECK-DAG: shufflevector

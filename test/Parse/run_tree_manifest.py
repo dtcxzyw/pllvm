@@ -4,7 +4,9 @@
 
 Every valid row names one opcode and the exact dump of its InstructionSyntax
 subtree, including token ranges, Type/Operand/Metadata children, and operand
-roles. Invalid rows pin the diagnostic produced for a malformed form.
+roles. Invalid rows pin the diagnostic produced for a malformed form. Rows
+that describe a construct introduced in a newer LLVM major version set
+`min_llvm` and are skipped when the linked toolchain is older.
 """
 
 import argparse
@@ -55,10 +57,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--pllvm", required=True)
     parser.add_argument("--manifest", required=True)
+    parser.add_argument("--llvm-major", type=int, default=24)
     parser.add_argument("--verbose", action="store_true")
     options = parser.parse_args()
 
-    rows = json.loads(Path(options.manifest).read_text())
+    rows = [
+        row
+        for row in json.loads(Path(options.manifest).read_text())
+        if row.get("min_llvm", 23) <= options.llvm_major
+    ]
     failures = []
     for row in rows:
         name = row["name"]

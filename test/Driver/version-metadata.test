@@ -1,11 +1,11 @@
 ; RUN: %pllvm --version | %FileCheck %s --check-prefix=VERSION
-; VERSION: pllvm version 24.0.0{{(-dev\+llvm\.[0-9a-f]+)?}}
+; VERSION: pllvm version {{2[34]}}.0.0{{(-dev\+llvm\.[0-9a-f]+)?}}
 
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --check-prefix=IR --input-file=%t.ll
 ; IR: define i32 @main()
 
-static_assert @pllvm.llvm_version_at_least(24), "linked LLVM major"
+static_assert @pllvm.llvm_version_at_least(23), "linked LLVM major"
 
 define i32 @main() {
 entry:

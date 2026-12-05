@@ -1,3 +1,4 @@
+; UNSUPPORTED: llvm-23
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
 $c = comdat any

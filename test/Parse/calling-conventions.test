@@ -1,9 +1,10 @@
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
-; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %FileCheck %s --check-prefixes=CHECK,CHECK-%llvm_major --input-file=%t.ll
 
 ; CHECK-DAG: call graalcc void @f()
 ; CHECK-DAG: call m68k_rtdcc void @f()
-; CHECK-DAG: call wasm_emscripten_invokecc void @f()
+; CHECK-24-DAG: call wasm_emscripten_invokecc void @f()
+; CHECK-23-DAG: call cc99 void @f()
 ; CHECK-DAG: call amdgpu_gfx void @f()
 ; CHECK-DAG: call aarch64_sve_vector_pcs void @f()
 ; CHECK-DAG: call x86_intrcc void @f()

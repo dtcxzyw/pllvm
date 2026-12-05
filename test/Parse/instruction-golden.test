@@ -1,1 +1,1 @@
-; RUN: %python %S/run_tree_manifest.py --pllvm %pllvm --manifest %S/instruction-golden-manifest.json
+; RUN: %python %S/run_tree_manifest.py --pllvm %pllvm --llvm-major %llvm_major --manifest %S/instruction-golden-manifest.json

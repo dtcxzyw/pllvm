@@ -18,7 +18,7 @@ entry:
   ret i8 %t
 }
 
-; CHECK-LABEL: define i8 @folded()
+; CHECK-LABEL: define {{(signext )?}}i8 @folded()
 ; CHECK: ret i8 44
-; CHECK-LABEL: define i8 @kept
+; CHECK-LABEL: define {{(signext )?}}i8 @kept
 ; CHECK: trunc nuw nsw i64 %x to i8

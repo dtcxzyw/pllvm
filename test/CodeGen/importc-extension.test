@@ -1,12 +1,14 @@
 ; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.x86.ll
-; RUN: %FileCheck %s --check-prefix=X86 --input-file=%t.x86.ll
+; RUN: %FileCheck %s --check-prefixes=X86,X86-%llvm_major --input-file=%t.x86.ll
 ; RUN: %pllvm --target aarch64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.aarch64.ll
 ; RUN: %FileCheck %s --check-prefix=AARCH64 --input-file=%t.aarch64.ll
 ; RUN: %pllvm --target riscv64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %s -o %t.riscv.ll
 ; RUN: %FileCheck %s --check-prefix=RISCV --input-file=%t.riscv.ll
-; X86: declare i8 @c_signed_char(i8)
+; X86-24: declare i8 @c_signed_char(i8)
+; X86-23: declare signext i8 @c_signed_char(i8 signext)
 ; X86: declare zeroext i1 @c_bool(i1)
-; X86: call i8 @c_signed_char(i8
+; X86-24: call i8 @c_signed_char(i8
+; X86-23: call signext i8 @c_signed_char(i8 signext
 ; AARCH64: declare i8 @c_signed_char(i8)
 ; AARCH64: declare i1 @c_bool(i1)
 ; AARCH64: call i8 @c_signed_char(i8
