@@ -13,7 +13,11 @@ bool isKnownAttributeName(llvm::StringRef Spelling) {
       .Cases({"inaccessiblememonly", "inaccessiblemem_or_argmemonly",
               "may_unwind", "maybe_undef", "no_default_attributes", "norewrite",
               "frame-pointer", "stack-protector", "target-cpu",
-              "target-features", "tune-cpu", "no-profile"},
+              "target-features", "tune-cpu", "no-profile",
+              // Spellings from newer LLVM releases are recognized so Sema can
+              // diagnose them against the linked version instead of dropping
+              // them as unknown tokens.
+              "nofreeobj", "likely_module_local", "sanitize_concurrency"},
              true)
       .Default(false);
 }

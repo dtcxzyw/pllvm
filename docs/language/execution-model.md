@@ -23,13 +23,14 @@ produced, and it does not change the semantics of the generated code.
 ## Dialect version
 
 pllvm's major version matches the LLVM major version it targets. pllvm 24.x
-targets LLVM 24.
+targets LLVM 24, and pllvm 23.x targets LLVM 23.
 
 During development, the dialect follows the pinned LLVM nightly, and the
 LangRef at that revision is normative. A release line pins an LLVM release
 branch; the LangRef and the frozen pllvm dialect at that release are normative
 for the line. Features that require post-release LLVM changes do not belong to
-a release line.
+a release line. The build selects these differences with the LLVM version
+macros and records them in the meta dialect feature table.
 
 ## Targets
 

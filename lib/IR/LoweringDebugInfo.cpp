@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "LoweringInternal.h"
 #include "llvm/BinaryFormat/Dwarf.h"
+#include "llvm/Config/llvm-config.h"
 #include "llvm/IR/DIBuilder.h"
 #include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -85,6 +86,19 @@ llvm::DIType *Lowering::getDebugTypeFor(llvm::Type *Ty) {
   return Result;
 }
 
+void Lowering::insertDbgValue(llvm::Value *Value,
+                              llvm::DILocalVariable *Variable,
+                              llvm::DIExpression *Expression,
+                              const llvm::DILocation *Location,
+                              llvm::InsertPosition Position) {
+#if LLVM_VERSION_MAJOR >= 24
+  DebugBuilder->insertDbgValue(Value, Variable, Expression, Location, Position);
+#else
+  DebugBuilder->insertDbgValueIntrinsic(Value, Variable, Expression, Location,
+                                        Position);
+#endif
+}
+
 void Lowering::emitValueDebugInfo(llvm::StringRef Name,
                                   llvm::Instruction *Lowered,
                                   llvm::Value *Value,
@@ -128,8 +142,7 @@ void Lowering::emitValueDebugInfo(llvm::StringRef Name,
     DebugBuilder->insertDeclare(Value, Variable, Expression, Location,
                                 Position);
   else
-    DebugBuilder->insertDbgValue(Value, Variable, Expression, Location,
-                                 Position);
+    insertDbgValue(Value, Variable, Expression, Location, Position);
 }
 
 void Lowering::emitParameterDebugInfo(semir::Function &Function,
@@ -154,9 +167,9 @@ void Lowering::emitParameterDebugInfo(semir::Function &Function,
     llvm::DILocalVariable *Variable = DebugBuilder->createParameterVariable(
         Subprogram, Name, static_cast<unsigned>(I + 1), DebugFile, Line, Type,
         true);
-    DebugBuilder->insertDbgValue(
-        Argument, Variable, DebugBuilder->createExpression(),
-        llvm::DILocation::get(Context, Line, 1, Subprogram), Entry.begin());
+    insertDbgValue(Argument, Variable, DebugBuilder->createExpression(),
+                   llvm::DILocation::get(Context, Line, 1, Subprogram),
+                   Entry.begin());
   }
 }
 
@@ -177,9 +190,8 @@ void Lowering::flushPendingDebugValues(llvm::BasicBlock *Block) {
         Pending.Subprogram, Pending.Name, DebugFile, Line, Type);
     const llvm::DILocation *Location = llvm::DILocation::get(
         Context, Line, Pending.Column ? Pending.Column : 1, Pending.Subprogram);
-    DebugBuilder->insertDbgValue(Pending.Value, Variable,
-                                 DebugBuilder->createExpression(), Location,
-                                 Position);
+    insertDbgValue(Pending.Value, Variable, DebugBuilder->createExpression(),
+                   Location, Position);
   }
   PendingDebugValues.clear();
 }

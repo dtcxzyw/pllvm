@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "LoweringInternal.h"
 #include "llvm/ADT/Twine.h"
+#include "llvm/Config/llvm-config.h"
 #include "llvm/IR/ConstantRange.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -296,10 +297,16 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
       if (Constant.HasRange)
         InRange.emplace(llvm::APInt(64, Constant.RangeStart),
                         llvm::APInt(64, Constant.RangeEnd));
-      Result = llvm::ConstantExpr::getGetElementPtr(
-          Out->getDataLayout(), SourceType, Operands[0],
-          llvm::ArrayRef<llvm::Constant *>(Operands).drop_front(), GepFlags,
-          InRange);
+      llvm::ArrayRef<llvm::Constant *> Indices(Operands);
+      Indices = Indices.drop_front();
+#if LLVM_VERSION_MAJOR >= 24
+      Result = llvm::ConstantExpr::getGetElementPtr(Out->getDataLayout(),
+                                                    SourceType, Operands[0],
+                                                    Indices, GepFlags, InRange);
+#else
+      Result = llvm::ConstantExpr::getGetElementPtr(SourceType, Operands[0],
+                                                    Indices, GepFlags, InRange);
+#endif
       break;
     }
     case semir::Opcode::ShuffleVector: {

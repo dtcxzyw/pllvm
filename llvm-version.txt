@@ -1,5 +1,6 @@
 # Pinned development toolchain. The major version must match pllvm's major
 # version. The nightly channel advances, so rerun ./setup.sh (or upgrade the
 # installed llvm/clang nightly packages) before testing to keep local builds on
-# the same snapshot as CI.
+# the same snapshot as CI. Release builds select a released line explicitly:
+# LLVM_VERSION=23 LLVM_CHANNEL=release ./setup.sh
 24

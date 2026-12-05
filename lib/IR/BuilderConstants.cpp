@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "BuilderInternal.h"
 
+#include "llvm/Config/llvm-config.h"
 #include "llvm/IR/ConstantFold.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -200,10 +201,15 @@ Handle Builder::constantGEP(Handle SourceType, Handle Pointer,
     }
     Values.push_back(Constant);
   }
+  llvm::GEPNoWrapFlags Flags = Inbounds ? llvm::GEPNoWrapFlags::inBounds()
+                                        : llvm::GEPNoWrapFlags::none();
+#if LLVM_VERSION_MAJOR >= 24
   return P->Store.addValue(llvm::ConstantExpr::getGetElementPtr(
-      Module->getDataLayout(), Type, Base, Values,
-      Inbounds ? llvm::GEPNoWrapFlags::inBounds()
-               : llvm::GEPNoWrapFlags::none()));
+      Module->getDataLayout(), Type, Base, Values, Flags));
+#else
+  return P->Store.addValue(
+      llvm::ConstantExpr::getGetElementPtr(Type, Base, Values, Flags));
+#endif
 }
 
 Handle Builder::constantICmp(unsigned Predicate, Handle Lhs, Handle Rhs) {
@@ -324,11 +330,18 @@ Handle Builder::constantExpr(unsigned Opcode, Handle TypeHandle,
           static_cast<llvm::Instruction::CastOps>(Opcode), Values[0], Type);
     break;
   case llvm::Instruction::GetElementPtr:
-    if (!Values.empty())
+    if (!Values.empty()) {
+      llvm::ArrayRef<llvm::Constant *> Indices(Values);
+      Indices = Indices.drop_front();
+#if LLVM_VERSION_MAJOR >= 24
       Result = llvm::ConstantExpr::getGetElementPtr(
-          Module->getDataLayout(), Type, Values[0],
-          llvm::ArrayRef<llvm::Constant *>(Values).drop_front(),
+          Module->getDataLayout(), Type, Values[0], Indices,
           llvm::GEPNoWrapFlags::none());
+#else
+      Result = llvm::ConstantExpr::getGetElementPtr(
+          Type, Values[0], Indices, llvm::GEPNoWrapFlags::none());
+#endif
+    }
     break;
   case llvm::Instruction::ICmp:
     if (Values.size() == 2 &&

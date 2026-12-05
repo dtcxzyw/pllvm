@@ -1,7 +1,14 @@
 cmake_minimum_required(VERSION 3.20)
-project(pllvm VERSION 24.0.0 LANGUAGES C CXX)
+project(pllvm LANGUAGES C CXX)
 
 include(GNUInstallDirs)
+
+# The dialect is defined against the LLVM IR of the linked toolchain, so the
+# pllvm major version follows the linked LLVM major version. The latest LLVM
+# development line is the default, while release lines remain buildable from
+# the same source.
+set(PLLVM_SUPPORTED_LLVM_MAJOR_MIN 23)
+set(PLLVM_SUPPORTED_LLVM_MAJOR_MAX 24)
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -39,7 +46,10 @@ if(APPLE)
     if(_pllvm_brew_result EQUAL 0)
       list(APPEND CMAKE_PREFIX_PATH "${_pllvm_brew_prefix}")
     endif()
-    foreach(_formula "llvm@${PROJECT_VERSION_MAJOR}" llvm)
+    foreach(_formula
+        "llvm@${PLLVM_SUPPORTED_LLVM_MAJOR_MAX}"
+        "llvm@${PLLVM_SUPPORTED_LLVM_MAJOR_MIN}"
+        llvm)
       execute_process(
         COMMAND "${PLLVM_BREW_EXECUTABLE}" --prefix "${_formula}"
         OUTPUT_VARIABLE _brew_prefix
@@ -97,9 +107,16 @@ if(NOT PLLVM_CLANG_EXECUTABLE)
 endif()
 file(TO_CMAKE_PATH "${PLLVM_CLANG_EXECUTABLE}" PLLVM_CLANG_EXECUTABLE)
 
-# pllvm's major version follows the linked LLVM major version. The dialect is
-# defined against the LLVM IR of that toolchain, so a mismatch is a configure
-# error rather than a runtime surprise.
+if(LLVM_VERSION_MAJOR LESS PLLVM_SUPPORTED_LLVM_MAJOR_MIN OR
+   LLVM_VERSION_MAJOR GREATER PLLVM_SUPPORTED_LLVM_MAJOR_MAX)
+  message(FATAL_ERROR
+    "pllvm supports LLVM ${PLLVM_SUPPORTED_LLVM_MAJOR_MIN} through "
+    "${PLLVM_SUPPORTED_LLVM_MAJOR_MAX}, but the linked toolchain is "
+    "LLVM ${LLVM_VERSION_MAJOR}")
+endif()
+set(PLLVM_VERSION_MAJOR "${LLVM_VERSION_MAJOR}")
+set(PLLVM_VERSION "${PLLVM_VERSION_MAJOR}.0.0")
+
 if(NOT MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   message(FATAL_ERROR
     "pllvm requires Clang, but CMake selected ${CMAKE_CXX_COMPILER_ID} "
@@ -112,15 +129,31 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND
     "pllvm requires Clang ${LLVM_VERSION_MAJOR} or newer to match the linked "
     "LLVM, but CMake selected Clang ${CMAKE_CXX_COMPILER_VERSION}.")
 endif()
-if(NOT "${PROJECT_VERSION_MAJOR}" STREQUAL "${LLVM_VERSION_MAJOR}")
-  message(FATAL_ERROR
-    "pllvm ${PROJECT_VERSION} requires LLVM ${PROJECT_VERSION_MAJOR}, "
-    "but the linked toolchain is LLVM ${LLVM_VERSION_MAJOR}")
+
+# The newest supported LLVM major is the development line; older supported
+# majors are release lines. Release repositories also record an upstream
+# revision, so the channel cannot be inferred from the revision alone.
+set(PLLVM_CHANNEL "auto" CACHE STRING
+  "Build channel: auto, nightly, or release")
+set_property(CACHE PLLVM_CHANNEL PROPERTY STRINGS auto nightly release)
+if(PLLVM_CHANNEL STREQUAL "auto")
+  if(LLVM_VERSION_MAJOR EQUAL PLLVM_SUPPORTED_LLVM_MAJOR_MAX)
+    set(PLLVM_CHANNEL "nightly")
+  else()
+    set(PLLVM_CHANNEL "release")
+  endif()
+endif()
+if(NOT PLLVM_CHANNEL MATCHES "^(nightly|release)$")
+  message(FATAL_ERROR "PLLVM_CHANNEL must be auto, nightly, or release")
+endif()
+if(PLLVM_CHANNEL STREQUAL "nightly")
+  set(PLLVM_CHANNEL_IS_NIGHTLY 1)
+else()
+  set(PLLVM_CHANNEL_IS_NIGHTLY 0)
 endif()
 
 # Nightlies are identified by the upstream commit recorded in the LLVM build
-# or package metadata. Release builds have no revision and keep the plain
-# version string.
+# or package metadata. Release builds keep the plain release version.
 set(PLLVM_LLVM_REVISION "")
 file(STRINGS "${LLVM_INCLUDE_DIRS}/llvm/Config/llvm-config.h"
   _PLLVM_LLVM_REVISION_LINE REGEX "#define LLVM_REVISION ")
@@ -143,34 +176,11 @@ if(NOT PLLVM_LLVM_REVISION)
     endif()
   endif()
 endif()
-if(PLLVM_LLVM_REVISION)
+if(PLLVM_CHANNEL STREQUAL "nightly" AND PLLVM_LLVM_REVISION)
   set(PLLVM_VERSION_STRING
-    "${PROJECT_VERSION}-dev+llvm.${PLLVM_LLVM_REVISION}")
+    "${PLLVM_VERSION}-dev+llvm.${PLLVM_LLVM_REVISION}")
 else()
-  set(PLLVM_VERSION_STRING "${PROJECT_VERSION}")
-endif()
-set(PLLVM_CHANNEL "auto" CACHE STRING
-  "Build channel: auto, nightly, or release")
-set_property(CACHE PLLVM_CHANNEL PROPERTY STRINGS auto nightly release)
-if(PLLVM_CHANNEL STREQUAL "auto")
-  if(PLLVM_LLVM_REVISION)
-    set(PLLVM_CHANNEL "nightly")
-  else()
-    set(PLLVM_CHANNEL "release")
-  endif()
-endif()
-if(NOT PLLVM_CHANNEL MATCHES "^(nightly|release)$")
-  message(FATAL_ERROR "PLLVM_CHANNEL must be auto, nightly, or release")
-endif()
-if(PLLVM_CHANNEL STREQUAL "release" AND PLLVM_LLVM_REVISION)
-  message(FATAL_ERROR
-    "release channel requires an LLVM release branch, but the linked "
-    "toolchain is nightly (${PLLVM_LLVM_REVISION})")
-endif()
-if(PLLVM_CHANNEL STREQUAL "nightly")
-  set(PLLVM_CHANNEL_IS_NIGHTLY 1)
-else()
-  set(PLLVM_CHANNEL_IS_NIGHTLY 0)
+  set(PLLVM_VERSION_STRING "${PLLVM_VERSION}")
 endif()
 message(STATUS "pllvm version ${PLLVM_VERSION_STRING} (${PLLVM_CHANNEL} channel)")
 

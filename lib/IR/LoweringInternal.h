@@ -178,6 +178,10 @@ private:
   void emitValueDebugInfo(llvm::StringRef Name, llvm::Instruction *Lowered,
                           llvm::Value *Value, llvm::DISubprogram *Subprogram,
                           unsigned Line, unsigned Column);
+  void insertDbgValue(llvm::Value *Value, llvm::DILocalVariable *Variable,
+                      llvm::DIExpression *Expression,
+                      const llvm::DILocation *Location,
+                      llvm::InsertPosition Position);
   void emitParameterDebugInfo(semir::Function &Function, llvm::Function *LlvmFn,
                               llvm::DISubprogram *Subprogram);
   void flushPendingDebugValues(llvm::BasicBlock *Block);

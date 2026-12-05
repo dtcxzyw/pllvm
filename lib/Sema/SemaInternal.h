@@ -46,6 +46,7 @@
 #include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/BinaryFormat/Dwarf.h"
+#include "llvm/Config/llvm-config.h"
 #include "llvm/IR/Attributes.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DebugInfoMetadata.h"
@@ -390,6 +391,25 @@ struct Sema::Impl : codegen::CImportHooks,
     if (Emission.Alignment != 0 && !isValidAlignment(Emission.Alignment))
       error(DiagnosticID::err_invalid_attribute, Location,
             {"alignment must be a non-zero power of two"});
+#if LLVM_VERSION_MAJOR < 24
+    if (Emission.Kind == semir::Opcode::BitExtract) {
+      error(DiagnosticID::err_invalid_instruction, Location,
+            {"bitextract requires LLVM 24"});
+      return {};
+    }
+    if (Emission.Kind == semir::Opcode::BitInsert) {
+      error(DiagnosticID::err_invalid_instruction, Location,
+            {"bitinsert requires LLVM 24"});
+      return {};
+    }
+    if ((Emission.Kind == semir::Opcode::Load ||
+         Emission.Kind == semir::Opcode::Store) &&
+        (Emission.Flags & semir::InstFlagElementwise) != 0) {
+      error(DiagnosticID::err_invalid_instruction, Location,
+            {"elementwise load and store require LLVM 24"});
+      return {};
+    }
+#endif
     if (Emission.Kind == semir::Opcode::GetElementPtr) {
       for (size_t I = 1; I < Emission.Operands.size(); ++I) {
         semir::ValueId Operand = Emission.Operands[I];

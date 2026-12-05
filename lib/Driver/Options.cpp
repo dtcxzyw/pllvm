@@ -3,6 +3,7 @@
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/Config/llvm-config.h"
 #include "llvm/Option/Arg.h"
 #include "llvm/Option/ArgList.h"
 #include "llvm/Option/OptTable.h"
@@ -17,10 +18,6 @@ namespace {
 
 using namespace llvm::opt;
 
-#define OPTTABLE_CODE
-#include "Options.inc"
-#undef OPTTABLE_CODE
-
 enum OptionID : unsigned {
   OPT_INVALID = 0,
 #define OPTION(PREFIX, NAME, ID, KIND, GROUP, ALIAS, ALIASARGS, FLAGS, VIS,    \
@@ -31,15 +28,70 @@ enum OptionID : unsigned {
   OPT_LAST
 };
 
+#if LLVM_VERSION_MAJOR >= 24
+#define OPTTABLE_CODE
+#include "Options.inc"
+#undef OPTTABLE_CODE
+
 class PlLvmOptTable : public llvm::opt::OptTable {
 public:
   explicit PlLvmOptTable(const Tables &Tables) : OptTable(Tables) {}
 };
+#else
+#define OPTTABLE_STR_TABLE_CODE
+#define OPTTABLE_PREFIXES_TABLE_CODE
+#define OPTTABLE_SUBCOMMAND_IDS_TABLE_CODE
+#define OPTTABLE_PREFIXES_UNION_CODE
+#define OPTTABLE_SUBCOMMANDS_CODE
+#include "Options.inc"
+#undef OPTTABLE_STR_TABLE_CODE
+#undef OPTTABLE_PREFIXES_TABLE_CODE
+#undef OPTTABLE_SUBCOMMAND_IDS_TABLE_CODE
+#undef OPTTABLE_PREFIXES_UNION_CODE
+#undef OPTTABLE_SUBCOMMANDS_CODE
+
+#define OPTION(PREFIX, NAME, ID, KIND, GROUP, ALIAS, ALIASARGS, FLAGS, VIS,    \
+               PARAM, HELPTEXT, HELPTEXTSFORVARIANTS, METAVAR, VALUES,         \
+               SUBCOMMANDS)                                                    \
+  {PREFIX,                                                                     \
+   NAME,                                                                       \
+   HELPTEXT,                                                                   \
+   HELPTEXTSFORVARIANTS,                                                       \
+   METAVAR,                                                                    \
+   OPT_##ID,                                                                   \
+   llvm::opt::Option::KIND##Class,                                             \
+   PARAM,                                                                      \
+   FLAGS,                                                                      \
+   VIS,                                                                        \
+   OPT_##GROUP,                                                                \
+   OPT_##ALIAS,                                                                \
+   ALIASARGS,                                                                  \
+   VALUES,                                                                     \
+   SUBCOMMANDS},
+static constexpr llvm::opt::OptTable::Info OptionInfoTable[] = {
+#include "Options.inc"
+};
+#undef OPTION
+
+class PlLvmOptTable : public llvm::opt::GenericOptTable {
+public:
+  PlLvmOptTable()
+      : GenericOptTable(OptionStrTable, OptionPrefixesTable, OptionInfoTable,
+                        /*IgnoreCase=*/false, /*SubCommands=*/{},
+                        OptionSubCommandIDsTable) {
+    buildPrefixChars();
+  }
+};
+#endif
 
 } // namespace
 
 static const llvm::opt::OptTable &getOptionTable() {
+#if LLVM_VERSION_MAJOR >= 24
   static PlLvmOptTable Table(optionTables());
+#else
+  static PlLvmOptTable Table;
+#endif
   return Table;
 }
 

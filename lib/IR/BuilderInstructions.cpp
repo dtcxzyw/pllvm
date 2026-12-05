@@ -3,6 +3,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Config/llvm-config.h"
 #include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
@@ -77,7 +78,9 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
     if (Facts.Alignment)
       Load->setAlignment(llvm::Align(Facts.Alignment));
     Load->setVolatile((Facts.Flags & 16) != 0);
+#if LLVM_VERSION_MAJOR >= 24
     Load->setElementwise((Facts.Flags & (1u << 13)) != 0);
+#endif
     if (Facts.Flags & 32)
       Load->setAtomic(static_cast<llvm::AtomicOrdering>(Facts.Predicate),
                       Facts.SyncScope == ~0u
@@ -88,7 +91,9 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
     if (Facts.Alignment)
       Store->setAlignment(llvm::Align(Facts.Alignment));
     Store->setVolatile((Facts.Flags & 16) != 0);
+#if LLVM_VERSION_MAJOR >= 24
     Store->setElementwise((Facts.Flags & (1u << 13)) != 0);
+#endif
     if (Facts.Flags & 32)
       Store->setAtomic(static_cast<llvm::AtomicOrdering>(Facts.Predicate),
                        Facts.SyncScope == ~0u
@@ -626,6 +631,14 @@ Handle Builder::instruction(unsigned Opcode, Handle Block,
                             llvm::ArrayRef<Handle> Operands, Handle ResultType,
                             llvm::StringRef Name,
                             const InstructionFacts &Facts) {
+#if LLVM_VERSION_MAJOR < 24
+  if ((Opcode == llvm::Instruction::Load ||
+       Opcode == llvm::Instruction::Store) &&
+      (Facts.Flags & (1u << 13)) != 0) {
+    P->setError("elementwise load and store require LLVM 24");
+    return InvalidHandle;
+  }
+#endif
   Handle Handle = instruction(Opcode, Block, Operands, ResultType, Name);
   llvm::Instruction *Instruction = P->LastInstruction;
   if (!Instruction) {
@@ -1333,8 +1346,13 @@ Handle Builder::bitExtract(Handle BlockHandle, Handle TypeHandle, Handle Source,
     P->setError("invalid bit extract operand");
     return InvalidHandle;
   }
+#if LLVM_VERSION_MAJOR >= 24
   llvm::IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateBitExtract(Type, Value, OffsetValue));
+#else
+  P->setError("bitextract requires LLVM 24");
+  return InvalidHandle;
+#endif
 }
 
 Handle Builder::bitInsert(Handle BlockHandle, Handle Base, Handle Value,
@@ -1347,9 +1365,14 @@ Handle Builder::bitInsert(Handle BlockHandle, Handle Base, Handle Value,
     P->setError("invalid bit insert operand");
     return InvalidHandle;
   }
+#if LLVM_VERSION_MAJOR >= 24
   llvm::IRBuilder<> Builder(Block);
   return P->Store.addValue(
       Builder.CreateBitInsert(BaseValue, Inserted, OffsetValue));
+#else
+  P->setError("bitinsert requires LLVM 24");
+  return InvalidHandle;
+#endif
 }
 
 Handle Builder::shuffleVector(Handle BlockHandle, Handle First, Handle Second,

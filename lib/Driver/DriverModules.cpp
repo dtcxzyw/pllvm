@@ -21,6 +21,7 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSet.h"
+#include "llvm/Config/llvm-config.h"
 #include "llvm/IR/PassManager.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Support/FileSystem.h"
@@ -1279,7 +1280,11 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
     llvm::FunctionAnalysisManager FunctionAnalyses;
     llvm::CGSCCAnalysisManager CgsccAnalyses;
     llvm::ModuleAnalysisManager ModuleAnalyses;
+#if LLVM_VERSION_MAJOR >= 24
     llvm::PassBuilder PassBuilder(Context);
+#else
+    llvm::PassBuilder PassBuilder;
+#endif
     PassBuilder.registerModuleAnalyses(ModuleAnalyses);
     PassBuilder.registerCGSCCAnalyses(CgsccAnalyses);
     PassBuilder.registerFunctionAnalyses(FunctionAnalyses);

@@ -3,6 +3,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/Twine.h"
+#include "llvm/Config/llvm-config.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DIBuilder.h"
 #include "llvm/IR/DebugInfoMetadata.h"
@@ -314,9 +315,21 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   case semir::Opcode::Xor:
     return Builder.CreateXor(Values[0], Values[1]);
   case semir::Opcode::BitExtract:
+#if LLVM_VERSION_MAJOR >= 24
     return Builder.CreateBitExtract(Type, Values[0], Values[1]);
+#else
+    setPendingError(llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                            "bitextract requires LLVM 24"));
+    return nullptr;
+#endif
   case semir::Opcode::BitInsert:
+#if LLVM_VERSION_MAJOR >= 24
     return Builder.CreateBitInsert(Values[0], Values[1], Values[2]);
+#else
+    setPendingError(llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                            "bitinsert requires LLVM 24"));
+    return nullptr;
+#endif
   case semir::Opcode::FAdd: {
     return Builder.CreateFAdd(Values[0], Values[1]);
   }
@@ -370,7 +383,9 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
     if (Extra.Alignment)
       Load->setAlignment(llvm::Align(Extra.Alignment));
     Load->setVolatile((Inst.Flags & 16) != 0);
+#if LLVM_VERSION_MAJOR >= 24
     Load->setElementwise((Inst.Flags & semir::InstFlagElementwise) != 0);
+#endif
     if (Inst.Flags & 32) {
       Load->setAtomic(getAtomicOrdering(Extra.Predicate));
       Load->setSyncScopeID(getSyncScope(Extra.Extra1));
@@ -384,7 +399,9 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
     if (Extra.Alignment)
       Store->setAlignment(llvm::Align(Extra.Alignment));
     Store->setVolatile((Inst.Flags & 16) != 0);
+#if LLVM_VERSION_MAJOR >= 24
     Store->setElementwise((Inst.Flags & semir::InstFlagElementwise) != 0);
+#endif
     if (Inst.Flags & 32) {
       Store->setAtomic(getAtomicOrdering(Extra.Predicate));
       Store->setSyncScopeID(getSyncScope(Extra.Extra1));
@@ -693,8 +710,7 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
       DebugBuilder->insertDeclare(Value, Variable, Expression, Location,
                                   Position);
     else
-      DebugBuilder->insertDbgValue(Value, Variable, Expression, Location,
-                                   Position);
+      insertDbgValue(Value, Variable, Expression, Location, Position);
     return nullptr;
   }
   case semir::Opcode::DsoLocalEquivalent:
@@ -746,7 +762,12 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId InstId,
   // Build instructions that carry metadata without folding, matching LLVM IR.
   if (!Sem.Insts.getMetadataAttachments(InstId).empty() &&
       mayFoldWhenLowered(Sem.Insts.get(InstId).Kind)) {
+#if LLVM_VERSION_MAJOR >= 24
     llvm::IRBuilder<llvm::NoFolder> NoFolderBuilder(Builder.GetInsertPoint());
+#else
+    llvm::IRBuilder<llvm::NoFolder> NoFolderBuilder(
+        Builder.GetInsertBlock(), Builder.GetInsertPoint(), llvm::NoFolder());
+#endif
     return lowerInstructionImpl(InstId, NoFolderBuilder, Function, Reachable);
   }
   return lowerInstructionImpl(InstId, Builder, Function, Reachable);

@@ -2,6 +2,7 @@
 #include "pllvm/IR/Builder.h"
 #include "pllvm/IR/BuilderABI.h"
 
+#include "llvm/Config/llvm-config.h"
 #include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/Instruction.h"
 #include "llvm/IR/Instructions.h"
@@ -168,6 +169,7 @@ TEST(Builder, CoversConstantExpressionsAddressSpacesAndFloats) {
   EXPECT_NE(Text.find("@equal = global i1 false"), std::string::npos);
 }
 
+#if LLVM_VERSION_MAJOR >= 24
 TEST(Builder, BitExtractAndInsert) {
   llvm::LLVMContext Context;
   Builder Builder(Context, "bit-access");
@@ -192,6 +194,7 @@ TEST(Builder, BitExtractAndInsert) {
   EXPECT_NE(Text.find("bitextract"), std::string::npos) << Text;
   EXPECT_NE(Text.find("bitinsert"), std::string::npos) << Text;
 }
+#endif
 
 TEST(Builder, InvalidHandlesProduceErrors) {
   llvm::LLVMContext Context;

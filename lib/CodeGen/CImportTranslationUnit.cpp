@@ -24,6 +24,7 @@
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringSet.h"
+#include "llvm/Config/llvm-config.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
@@ -119,8 +120,10 @@ CImporter::Impl::makeInvocation(llvm::StringRef Path, bool DetailedRecord) {
                        false, false);
   HeaderSearch.AddPath("/usr/include", clang::frontend::System, false, false);
 
+#if LLVM_VERSION_MAJOR >= 24
   Invocation->getCodeGenOpts().setSmallIntABICompat(
       clang::CodeGenOptions::SmallIntABICompatKind::Platform);
+#endif
   auto &PreprocessorOpts = Invocation->getPreprocessorOpts();
   PreprocessorOpts.DetailedRecord = DetailedRecord;
   for (const std::string &Define : Options.Defines)
