@@ -289,6 +289,21 @@ $set = call value @pllvm.or($lhs, $rhs, i64 2048) ; disjoint
 $cmp = call value @pllvm.icmp(@eq, $lhs, $rhs, i64 4096) ; samesign
 ```
 
+### Select and phi
+
+```llvm
+$result = call value @pllvm.select(value $condition, value $true_value,
+                                   value $false_value [, i64 $flags])
+$result = call value @pllvm.phi(type $result_type,
+                                value $incoming_value, block $incoming_block, ...)
+```
+
+`@pllvm.select` requires an `i1` condition and two values of the same type;
+the result has that type. It accepts an optional flag mask, but no flag bits
+are currently defined for this constructor. `@pllvm.phi` takes the result type
+followed by `value`/`block` pairs; every incoming block must be a predecessor
+of the block containing the phi.
+
 ### Control flow
 
 ```llvm
@@ -352,14 +367,26 @@ $result = call value @pllvm.insertelement(value $vector, value $element,
                                           value $index)
 $result = call value @pllvm.shufflevector(value $first, value $second,
                                           value $mask)
-$result = call value @pllvm.<cast>(value $value, type $target_type)
+$result = call value @pllvm.trunc(value $value, type $target_type)
+$result = call value @pllvm.zext(value $value, type $target_type)
+$result = call value @pllvm.sext(value $value, type $target_type)
+$result = call value @pllvm.fptrunc(value $value, type $target_type)
+$result = call value @pllvm.fpext(value $value, type $target_type)
+$result = call value @pllvm.fptoui(value $value, type $target_type)
+$result = call value @pllvm.fptosi(value $value, type $target_type)
+$result = call value @pllvm.uitofp(value $value, type $target_type)
+$result = call value @pllvm.sitofp(value $value, type $target_type)
+$result = call value @pllvm.ptrtoint(value $value, type $target_type)
+$result = call value @pllvm.ptrtoaddr(value $value, type $target_type)
+$result = call value @pllvm.inttoptr(value $value, type $target_type)
+$result = call value @pllvm.bitcast(value $value, type $target_type)
+$result = call value @pllvm.addrspacecast(value $value, type $target_type)
 $result = call value @pllvm.freeze(value $value)
 ```
 
-The casts are `trunc`, `zext`, `sext`, `fptrunc`, `fpext`, `fptoui`, `fptosi`,
-`uitofp`, `sitofp`, `ptrtoint`, `ptrtoaddr`, `inttoptr`, `bitcast`, and
-`addrspacecast`. `trunc` accepts `nuw` (1) and `nsw` (2); `zext` and `uitofp`
-accept `nneg` (1024). The other casts have no builder flag bits.
+Every cast takes one source value and the target type. `trunc` accepts `nuw`
+(1) and `nsw` (2); `zext` and `uitofp` accept `nneg` (1024). The other casts
+have no builder flag bits.
 
 `extractvalue` and `insertvalue` take one or more constant indices.
 `extractelement` and `insertelement` take a vector and an index value.
