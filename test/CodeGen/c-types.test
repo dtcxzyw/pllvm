@@ -1,4 +1,4 @@
-; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %S/../Execution/c-types2.pll -o %t.ll
+; RUN: %pllvm --target x86_64-unknown-linux-gnu --emit-llvm-text -I %S/../Inputs %S/../Execution/c-types2.pll -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; CHECK: %c.Point2 = type { i32, i32 }
 ; CHECK: %c.Value2 = type { [8 x i8], [0 x i32] }

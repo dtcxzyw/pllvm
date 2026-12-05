@@ -1,4 +1,4 @@
-; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %pllvm --target x86_64-unknown-linux-gnu --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; CHECK: define linkonce_odr i32 @{{.*}}f{{.*}}(i32 %x)
 ; CHECK: call i32 @add(i32 %x, i32 1)

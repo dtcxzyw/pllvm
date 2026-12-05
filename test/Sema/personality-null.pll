@@ -1,7 +1,7 @@
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
 ; RUN: rm -rf %t.dir && mkdir -p %t.dir
-; RUN: %pllvm --emit-interface %t.dir/pers.plli --emit-obj %s -o %t.dir/pers.o
+; RUN: %pllvm --target x86_64-unknown-linux-gnu --emit-interface %t.dir/pers.plli --emit-obj %s -o %t.dir/pers.o
 ; RUN: %FileCheck %s --check-prefix=IFACE --input-file=%t.dir/pers.plli
 
 ; A `null` personality is a typed pointer constant, not a symbol name. It used
