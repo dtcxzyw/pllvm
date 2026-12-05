@@ -47,7 +47,7 @@ def find_tool(explicit: str | None, name: str, llvm_bin: str | None) -> str:
     found = shutil.which(name)
     if found:
         return found
-    for directory in ("/usr/lib/llvm-24/bin", "/usr/lib/llvm-23/bin"):
+    for directory in ("/usr/lib/llvm-24/bin",):
         candidate = Path(directory) / name
         if candidate.exists():
             return str(candidate)
