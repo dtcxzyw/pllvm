@@ -81,6 +81,36 @@ def run(
 _STRING_LITERAL = re.compile(r'("(?:\\.|[^"\\])*")')
 
 
+def split_quoted(line: str) -> list[str]:
+    """Split a line into alternating code and string-literal parts."""
+    return _STRING_LITERAL.split(line)
+
+
+def location_offset(location) -> int | None:
+    """Return a source byte offset from a clang JSON location, if present."""
+    if not isinstance(location, dict):
+        return None
+    offset = location.get("offset")
+    if isinstance(offset, int):
+        return offset
+    return None
+
+
+def source_line_map(ir_lines: list[str]) -> dict[int, int]:
+    """Map IR line indexes to source lines through !DILocation metadata."""
+    locations: dict[int, int] = {}
+    for line in ir_lines:
+        match = re.match(r"^!(\d+)\s*=\s*!DILocation\(line:\s*(\d+)", line)
+        if match:
+            locations[int(match.group(1))] = int(match.group(2))
+    source_lines: dict[int, int] = {}
+    for index, line in enumerate(ir_lines):
+        match = re.search(r"!dbg\s*!(\d+)", line)
+        if match and int(match.group(1)) in locations:
+            source_lines[index] = locations[int(match.group(1))]
+    return source_lines
+
+
 def strip_extension_hints(line: str) -> str:
     """Drop signext/zeroext while leaving string literals untouched.
 

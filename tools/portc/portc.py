@@ -36,7 +36,6 @@ else:
     for directory in (
         here,
         here.parent / "share" / "pllvm" / "portc",
-        here.parent / "lib" / "pllvm" / "portc",
     ):
         if (directory / "portlib.py").is_file():
             sys.path.insert(0, str(directory))
@@ -547,7 +546,6 @@ class CompileCommand:
     native_object: Path
     cwd: Path
     argv: list[str]
-    tag: str
     flags: list[str] = field(default_factory=list)
     rel_source: Path = Path()
     module: Module | None = None
@@ -559,7 +557,6 @@ class LinkCommand:
     argv: list[str]
     output: Path
     rel_output: Path
-    tag: str
 
 
 @dataclass
@@ -603,7 +600,7 @@ def in_scratch_dir(path: Path) -> bool:
 
 
 def parse_compile(
-    cwd: Path, argv: list[str], tag: str, native_src: Path
+    cwd: Path, argv: list[str], native_src: Path
 ) -> CompileCommand | None:
     source = find_source(argv, cwd)
     if source is None or not is_under(source, native_src):
@@ -630,7 +627,6 @@ def parse_compile(
         native_object=native_object,
         cwd=cwd,
         argv=argv,
-        tag=tag,
     )
 
 
@@ -642,9 +638,7 @@ def is_elf(path: Path) -> bool:
         return False
 
 
-def parse_link(
-    cwd: Path, argv: list[str], tag: str, native_src: Path
-) -> LinkCommand | None:
+def parse_link(cwd: Path, argv: list[str], native_src: Path) -> LinkCommand | None:
     if "-c" in argv or "-shared" in argv or "-r" in argv:
         return None
     output = option_value(argv, "-o")
@@ -672,7 +666,6 @@ def parse_link(
         argv=argv,
         output=native_output,
         rel_output=native_output.relative_to(native_src),
-        tag=tag,
     )
 
 
@@ -715,7 +708,7 @@ def parse_log(manifest: Manifest) -> tuple[list[CompileCommand], list[LinkComman
             if tag == "cxx":
                 skipped_cxx += 1
                 continue
-            compile_command = parse_compile(cwd, argv, tag, native_src)
+            compile_command = parse_compile(cwd, argv, native_src)
             if compile_command is not None:
                 compiles[compile_command.native_object] = compile_command
         else:
@@ -730,7 +723,6 @@ def parse_log(manifest: Manifest) -> tuple[list[CompileCommand], list[LinkComman
                         native_object=native_object,
                         cwd=cwd,
                         argv=compile_argv,
-                        tag=tag,
                     )
                     replacements[source.name] = native_object
                 link_argv = [
@@ -741,14 +733,14 @@ def parse_log(manifest: Manifest) -> tuple[list[CompileCommand], list[LinkComman
                     else item
                     for item in argv
                 ]
-                link_command = parse_link(cwd, link_argv, tag, native_src)
+                link_command = parse_link(cwd, link_argv, native_src)
                 if link_command is not None:
                     link_command.rel_output = artifact_relative(
                         link_command.output, manifest
                     )
                     links[link_command.output] = link_command
                 continue
-            link_command = parse_link(cwd, argv, tag, native_src)
+            link_command = parse_link(cwd, argv, native_src)
             if link_command is not None:
                 link_command.rel_output = artifact_relative(
                     link_command.output, manifest
@@ -1305,7 +1297,6 @@ def find_main(
 @dataclass
 class ProjectTarget:
     name: str
-    link: LinkCommand
     objects: list[Path]
     main_object: Path
     main_module: Module
@@ -1525,7 +1516,6 @@ def generate_project(manifest: Manifest, args: argparse.Namespace) -> list[str]:
         targets.append(
             ProjectTarget(
                 name=name,
-                link=link,
                 objects=objects,
                 main_object=main_object,
                 main_module=main_module,

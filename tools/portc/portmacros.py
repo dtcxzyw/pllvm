@@ -18,9 +18,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 if __package__:
-    from . import portast
+    from . import portast, portlib
 else:
     import portast
+    import portlib
 
 _DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_][A-Za-z0-9_]*)(.*)$")
 _INTEGER = re.compile(
@@ -136,13 +137,6 @@ def _scan_definitions(source: bytes) -> list[Macro]:
     return macros
 
 
-def _location_offset(location) -> int | None:
-    if not isinstance(location, dict):
-        return None
-    offset = location.get("offset")
-    return offset if isinstance(offset, int) else None
-
-
 def _type_width(qual_type: str) -> int | None:
     text = re.sub(r"\b(const|volatile|restrict|_Atomic)\b", "", qual_type)
     text = " ".join(text.split())
@@ -160,9 +154,9 @@ def _collect_uses(
     if kind == "IntegerLiteral":
         node_range = node.get("range") or {}
         begin = node_range.get("begin") or {}
-        spelling = _location_offset(begin.get("spellingLoc"))
+        spelling = portlib.location_offset(begin.get("spellingLoc"))
         expansion = begin.get("expansionLoc") or {}
-        expansion_offset = _location_offset(expansion)
+        expansion_offset = portlib.location_offset(expansion)
         if spelling is not None and expansion_offset is not None:
             macro = next(
                 (
@@ -204,8 +198,8 @@ def _array_uses(document: dict, source_text: bytes, macros: list[Macro]) -> list
             qual_type = (node.get("type") or {}).get("qualType", "")
             dimensions = {int(value) for value in re.findall(r"\[(\d+)\]", qual_type)}
             node_range = node.get("range") or {}
-            begin = _location_offset(node_range.get("begin"))
-            end = _location_offset(node_range.get("end"))
+            begin = portlib.location_offset(node_range.get("begin"))
+            end = portlib.location_offset(node_range.get("end"))
             if name and dimensions and begin is not None and end is not None:
                 declaration = text[begin : end + 1]
                 for macro in macros:
@@ -264,7 +258,7 @@ def _collect_enum_uses(document: dict, source: bytes, uses: list[Use]) -> None:
         if name not in values:
             continue
         begin = (node.get("range") or {}).get("begin") or {}
-        offset = _location_offset(begin)
+        offset = portlib.location_offset(begin)
         encoded = name.encode("latin-1")
         if offset is not None:
             if source[offset : offset + len(encoded)] != encoded:
@@ -332,13 +326,9 @@ def _matches(value: int, candidate: int, width: int | None) -> bool:
     return (value & mask) == (candidate & mask)
 
 
-def _code_parts(line: str) -> list[str]:
-    return re.split(r'("(?:\\.|[^"\\])*")', line)
-
-
 def _line_tokens(line: str) -> list[tuple[int, int | None]]:
     tokens: list[tuple[int, int | None]] = []
-    parts = _code_parts(line)
+    parts = portlib.split_quoted(line)
     for index in range(0, len(parts), 2):
         part = parts[index]
         typed_spans: list[tuple[int, int]] = []
@@ -420,7 +410,7 @@ def _rewrite_constants(
     ]
     if not candidates:
         return line
-    parts = _code_parts(line)
+    parts = portlib.split_quoted(line)
     for index in range(0, len(parts), 2):
         part = parts[index]
 
@@ -516,20 +506,6 @@ def _line_value_counts(
     return counts
 
 
-def _source_line_map(ir_lines: list[str]) -> dict[int, int]:
-    locations: dict[int, int] = {}
-    for line in ir_lines:
-        match = re.match(r"^!(\d+)\s*=\s*!DILocation\(line:\s*(\d+)", line)
-        if match:
-            locations[int(match.group(1))] = int(match.group(2))
-    source_lines: dict[int, int] = {}
-    for index, line in enumerate(ir_lines):
-        match = re.search(r"!dbg\s*!(\d+)", line)
-        if match and int(match.group(1)) in locations:
-            source_lines[index] = locations[int(match.group(1))]
-    return source_lines
-
-
 def rewrite(
     ir_text: str,
     *,
@@ -562,7 +538,7 @@ def rewrite(
             by_declaration.setdefault(use.declaration, []).append(use)
 
     ir_lines = ir_text.splitlines()
-    source_lines = _source_line_map(ir_lines)
+    source_lines = portlib.source_line_map(ir_lines)
     line_value_counts = _line_value_counts(ir_lines, source_lines)
     switch_starts = _switch_starts(document, uses)
     names: dict[tuple[str, int], str] = {}

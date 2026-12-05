@@ -75,16 +75,6 @@ def _scan_comments(text: bytes, begin: int, end: int) -> list[tuple[int, int]]:
     return blocks
 
 
-def _location_offset(location) -> int | None:
-    """Return a source byte offset from a clang JSON location, if present."""
-    if not isinstance(location, dict):
-        return None
-    offset = location.get("offset")
-    if isinstance(offset, int):
-        return offset
-    return None
-
-
 def _leading_comments(text: bytes, position: int) -> list[tuple[int, int]]:
     """Return the comment block that immediately precedes position."""
     blocks: list[tuple[int, int]] = []
@@ -152,12 +142,12 @@ def _file_decls(document: dict, skipped: list[str] | None = None) -> list[dict]:
                 if kind != "FunctionDecl" or bodies:
                     name = node.get("mangledName") or node.get("name")
                     range_ = node.get("range") or {}
-                    begin = _location_offset(range_.get("begin"))
+                    begin = portlib.location_offset(range_.get("begin"))
                     body = None
                     if bodies:
                         body_range = bodies[0].get("range") or {}
-                        body_begin = _location_offset(body_range.get("begin"))
-                        body_end = _location_offset(body_range.get("end"))
+                        body_begin = portlib.location_offset(body_range.get("begin"))
+                        body_end = portlib.location_offset(body_range.get("end"))
                         if body_begin is not None and body_end is not None:
                             body = (body_begin, body_end)
                     if name and begin is not None:
@@ -179,20 +169,6 @@ def _file_decls(document: dict, skipped: list[str] | None = None) -> list[dict]:
 
     walk(document, "")
     return decls
-
-
-def _parse_line_map(ir_lines: list[str]) -> dict[int, int]:
-    locations: dict[int, int] = {}
-    for line in ir_lines:
-        match = re.match(r"^!(\d+)\s*=\s*!DILocation\(line:\s*(\d+)", line)
-        if match:
-            locations[int(match.group(1))] = int(match.group(2))
-    source_lines: dict[int, int] = {}
-    for index, line in enumerate(ir_lines):
-        match = re.search(r"!dbg\s*!(\d+)", line)
-        if match and int(match.group(1)) in locations:
-            source_lines[index] = locations[int(match.group(1))]
-    return source_lines
 
 
 def _function_spans(ir_lines: list[str]) -> dict[str, tuple[int, int]]:
@@ -217,11 +193,6 @@ def _type_targets(ir_lines: list[str]) -> dict[str, int]:
     return targets
 
 
-def _split_quoted(line: str) -> list[str]:
-    """Split a line into alternating code and string-literal parts."""
-    return re.split(r'("(?:\\.|[^"\\])*")', line)
-
-
 def _strip_debug(text: str) -> str:
     debug_numbers = {
         int(match.group(1))
@@ -234,7 +205,7 @@ def _strip_debug(text: str) -> str:
         return "" if int(match.group(1)) in debug_numbers else match.group(0)
 
     def strip_dbg(line: str) -> str:
-        parts = _split_quoted(line)
+        parts = portlib.split_quoted(line)
         for index in range(0, len(parts), 2):
             part = re.sub(r",\s*!dbg\s*!\d+", "", parts[index])
             parts[index] = re.sub(r"\s*!dbg\s*!\d+", "", part)
@@ -248,7 +219,7 @@ def _strip_debug(text: str) -> str:
         if re.match(r"^!(\d+)\s*=\s*(?:distinct\s+)?!DI", line):
             continue
         if line.startswith("!"):
-            parts = _split_quoted(line)
+            parts = portlib.split_quoted(line)
             for index in range(0, len(parts), 2):
                 part = re.sub(r"!(\d+)\b", drop, parts[index])
                 for _ in range(3):
@@ -278,7 +249,7 @@ def _renumber_metadata(text: str) -> str:
         if re.match(r"^\s*;", line):
             lines.append(line)
             continue
-        parts = _split_quoted(line)
+        parts = portlib.split_quoted(line)
         for index in range(0, len(parts), 2):
             parts[index] = re.sub(r"!(\d+)\b", replace, parts[index])
         lines.append("".join(parts))
@@ -330,7 +301,7 @@ def annotate(
             del result
     decls = _file_decls(document, skipped)
     ir_lines = ir_text.splitlines()
-    source_lines = _parse_line_map(ir_lines)
+    source_lines = portlib.source_line_map(ir_lines)
     spans = _function_spans(ir_lines)
     type_targets = _type_targets(ir_lines)
     globals_map: dict[str, int] = {}

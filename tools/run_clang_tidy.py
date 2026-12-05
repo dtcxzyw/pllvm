@@ -48,7 +48,7 @@ def find_tidy_diff() -> str | None:
     return sorted(matches)[-1] if matches else None
 
 
-def find_build_dir(root: Path, required: bool) -> Path | None:
+def find_build_dir(root: Path) -> Path | None:
     build_dir = next(
         (
             root / candidate
@@ -69,12 +69,10 @@ def find_build_dir(root: Path, required: bool) -> Path | None:
             file=sys.stderr,
         )
         return None
-    if not required:
-        return build_dir
     return build_dir
 
 
-def run_all(root: Path, build_dir: Path, tidy: str) -> int:
+def run_all(build_dir: Path, tidy: str) -> int:
     listed = run(
         ["git", "ls-files", "--", *CPP_SUFFIXES],
         capture_output=True,
@@ -112,14 +110,14 @@ def main() -> int:
     )
 
     if all_files:
-        build_dir = find_build_dir(root, True)
+        build_dir = find_build_dir(root)
         if build_dir is None:
             return 1
         tidy = find_tool("clang-tidy")
         if tidy is None:
             print("clang-tidy: clang-tidy was not found", file=sys.stderr)
             return 1
-        return run_all(root, build_dir, tidy)
+        return run_all(build_dir, tidy)
 
     changed = run(
         ["git", "diff", "--cached", "--unified=0", "--no-color", "--", *CPP_SUFFIXES],
@@ -134,7 +132,7 @@ def main() -> int:
         print("clang-tidy: no staged C/C++ changes")
         return 0
 
-    build_dir = find_build_dir(root, False)
+    build_dir = find_build_dir(root)
     if build_dir is None:
         return 0
 

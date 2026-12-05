@@ -45,8 +45,6 @@ class LayoutRecord:
     tag: str
     name: str
     offsets: list[int] = field(default_factory=list)
-    texts: list[str] = field(default_factory=list)
-    size: int = 0
     fields: list[tuple[str, int, str]] = field(default_factory=list)
 
 
@@ -211,9 +209,7 @@ def _parse_layouts(layout_text: str) -> dict[tuple[str, str], LayoutRecord]:
             continue
         if current is None:
             continue
-        size = _LAYOUT_SIZE.match(line)
-        if size:
-            current.size = int(size.group(1))
+        if _LAYOUT_SIZE.match(line):
             if not bitfield:
                 records[(current.tag, current.name)] = current
             current = None
@@ -229,7 +225,6 @@ def _parse_layouts(layout_text: str) -> dict[tuple[str, str], LayoutRecord]:
             continue
         offset = int(re.match(r"^\s*([0-9]+)", line).group(1))
         current.offsets.append(offset)
-        current.texts.append(field.group(2).strip())
     return records
 
 
