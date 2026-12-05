@@ -1054,11 +1054,7 @@ uint64_t pllvmPendingError(char *Buffer, size_t Capacity) {
 }
 
 uint64_t pllvmVerifyModule() {
-  Builder *Builder = Builder::getCurrent();
-  if (!Builder)
-    return 0;
-  std::string Error;
-  return Builder->verify(Error) ? 1 : 0;
+  return static_cast<uint64_t>(pllvmBuilderVerify(Builder::getCurrent()));
 }
 
 int pllvmBuilderEraseFunction(void *Opaque, uint64_t Function) {

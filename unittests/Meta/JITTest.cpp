@@ -77,6 +77,68 @@ TEST(JIT, BuilderAbiSymbolsAreCallable) {
   EXPECT_NE(*Result, 0);
 }
 
+TEST(JIT, VerifyModuleFailureReachesLastError) {
+  JITContext State;
+  ASSERT_NE(State.JIT, nullptr);
+
+  builder::Builder InvalidBuilder(State.JIT->getContext(), "invalid-module");
+  builder::Handle I64 = InvalidBuilder.integerType(64);
+  builder::Handle InvalidType =
+      InvalidBuilder.functionType(I64, llvm::ArrayRef<builder::Handle>());
+  builder::Handle InvalidFunction =
+      InvalidBuilder.function(InvalidType, "invalid");
+  ASSERT_NE(InvalidFunction, builder::InvalidHandle);
+  // Leave the entry block unterminated so the module fails verification.
+  ASSERT_NE(InvalidBuilder.block(InvalidFunction, "entry"),
+            builder::InvalidHandle);
+
+  builder::Builder &Builder = *State.Builder;
+  builder::Handle BuilderI64 = Builder.integerType(64);
+  builder::Handle Pointer = Builder.pointerType();
+  builder::Handle VerifyType =
+      Builder.functionType(BuilderI64, llvm::ArrayRef<builder::Handle>());
+  builder::Handle Verify = Builder.function(VerifyType, "pllvm.verify_module");
+  builder::Handle LastErrorType =
+      Builder.functionType(BuilderI64, {Pointer, BuilderI64});
+  builder::Handle LastError =
+      Builder.function(LastErrorType, "pllvm.last_error");
+  builder::Handle Function = Builder.function(VerifyType, "check");
+  builder::Handle Block = Builder.block(Function, "entry");
+  builder::Handle Verified = Builder.call(Block, Verify, {});
+  ASSERT_NE(Verified, builder::InvalidHandle) << Builder.lastError().str();
+  builder::Handle Null = Builder.constantNull(Pointer);
+  builder::Handle Zero = Builder.constantInteger(BuilderI64, 0);
+  builder::Handle ErrorLength = Builder.call(Block, LastError, {Null, Zero});
+  ASSERT_NE(ErrorLength, builder::InvalidHandle) << Builder.lastError().str();
+  builder::Handle HasError =
+      Builder.icmp(llvm::CmpInst::ICMP_NE, Block, ErrorLength, Zero);
+  ASSERT_NE(HasError, builder::InvalidHandle) << Builder.lastError().str();
+  builder::Handle One = Builder.constantInteger(BuilderI64, 1);
+  builder::Handle ErrorFlag = Builder.select(Block, HasError, One, Zero);
+  ASSERT_NE(ErrorFlag, builder::InvalidHandle) << Builder.lastError().str();
+  builder::Handle Result = Builder.add(Block, Verified, ErrorFlag);
+  ASSERT_NE(Result, builder::InvalidHandle) << Builder.lastError().str();
+  Builder.ret(Block, Result);
+
+  std::string Error;
+  ASSERT_TRUE(Builder.verify(Error)) << Error;
+  ASSERT_FALSE(State.JIT->addModule(Builder.takeModule()));
+  InvalidBuilder.setCurrent();
+  auto Value = State.JIT->callInt("check", {});
+  State.Builder->setCurrent();
+  if (!Value) {
+    ADD_FAILURE() << llvm::toString(Value.takeError());
+    return;
+  }
+  EXPECT_EQ(*Value, 1);
+
+  char Message[512] = {};
+  EXPECT_GT(pllvmBuilderLastError(&InvalidBuilder, Message, sizeof(Message)),
+            0u);
+  EXPECT_NE(std::string(Message).find("terminator"), std::string::npos)
+      << Message;
+}
+
 TEST(JIT, ErrorIntrinsicAbortsAJITCall) {
   JITContext State;
   ASSERT_NE(State.JIT, nullptr);
