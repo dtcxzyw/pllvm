@@ -262,6 +262,170 @@ def _write_build_metadata(
     (output_dir / "build.json").write_text(json.dumps(metadata, indent=2))
 
 
+def _native_c_flags(
+    document: dict,
+    root: Path,
+    target: str,
+    profile_config: dict,
+    release: bool,
+) -> list[str]:
+    """Flags shared by the C sources a package builds natively."""
+    flags: list[str] = []
+    if target:
+        flags.extend(["-target", target])
+    c_config = document.get("c", {})
+    if isinstance(c_config, dict):
+        for directory in c_config.get("include-dirs", []):
+            path = Path(str(directory))
+            if not path.is_absolute():
+                path = root / path
+            flags.extend(["-I", str(path)])
+        for directory in c_config.get("system-include-dirs", []):
+            path = Path(str(directory))
+            if not path.is_absolute():
+                path = root / path
+            flags.extend(["-isystem", str(path)])
+        for define in c_config.get("defines", []):
+            flags.extend(["-D", str(define)])
+        if c_config.get("standard"):
+            flags.extend(["-std", str(c_config["standard"])])
+    opt_level = profile_config.get("opt-level")
+    if opt_level is not None:
+        flags.append(f"-O{opt_level}")
+    elif release:
+        flags.append("-O2")
+    debug = profile_config.get("debug")
+    if debug is True or debug == "full":
+        flags.append("-g")
+    return flags
+
+
+def _build_c_source_objects(
+    document: dict,
+    root: Path,
+    args: argparse.Namespace,
+    profile_config: dict,
+    cache_dir: Path,
+) -> list[str]:
+    """Compile [build].sources C files and return the object paths."""
+    build_config = document.get("build", {})
+    if not isinstance(build_config, dict):
+        return []
+    entries = build_config.get("sources", [])
+    if isinstance(entries, str):
+        entries = [entries]
+    if not entries:
+        return []
+    clang = os.environ.get("PLLVM_CLANG") or shutil.which("clang")
+    if not clang:
+        raise SystemExit("pllvm: [build].sources requires clang; set PLLVM_CLANG")
+    target = getattr(args, "target", None) or host_target_triple()
+    platform = target_platform(target)
+    common = ["-c"]
+    common.extend(
+        _native_c_flags(
+            document,
+            root,
+            target,
+            profile_config,
+            bool(getattr(args, "release", False)),
+        )
+    )
+    if platform == "windows":
+        debug = profile_config.get("debug")
+        if debug is True or debug == "full":
+            common.append("-gcodeview")
+    objects_dir = cache_dir / "c"
+    objects_dir.mkdir(parents=True, exist_ok=True)
+    objects: list[str] = []
+    for entry in entries:
+        source = Path(str(entry))
+        if not source.is_absolute():
+            source = root / source
+        if source.suffix.lower() != ".c" or not source.is_file():
+            raise SystemExit(
+                f"pllvm: [build].sources entry '{entry}' is not a local C source"
+            )
+        object_path = objects_dir / f"{source.stem}.o"
+        result = subprocess.run([clang, str(source), "-o", str(object_path), *common])
+        if result.returncode != 0:
+            raise SystemExit(f"pllvm: failed to compile C source '{source}'")
+        objects.append(str(object_path))
+    return objects
+
+
+def _find_resource_compiler() -> str:
+    for variable in ("PLLVM_RC", "RC"):
+        candidate = os.environ.get(variable)
+        if candidate:
+            return candidate
+    candidate = shutil.which("llvm-rc")
+    if candidate:
+        return candidate
+    clang = os.environ.get("PLLVM_CLANG") or shutil.which("clang")
+    if clang:
+        suffix = ".exe" if os.name == "nt" else ""
+        sibling = Path(clang).parent / f"llvm-rc{suffix}"
+        if sibling.is_file():
+            return str(sibling)
+    candidate = shutil.which("rc")
+    if candidate:
+        return candidate
+    raise SystemExit("pllvm: cannot find a resource compiler; set PLLVM_RC")
+
+
+def _build_resource_objects(
+    document: dict,
+    root: Path,
+    args: argparse.Namespace,
+    cache_dir: Path,
+) -> list[str]:
+    """Compile [build].resources resource scripts and return the .res paths."""
+    build_config = document.get("build", {})
+    if not isinstance(build_config, dict):
+        return []
+    entries = build_config.get("resources", [])
+    if isinstance(entries, str):
+        entries = [entries]
+    if not entries:
+        return []
+    if target_platform(getattr(args, "target", None)) != "windows":
+        raise SystemExit(
+            "pllvm: [build].resources is only supported for Windows targets"
+        )
+    compiler = _find_resource_compiler()
+    include_dirs: list[str] = []
+    c_config = document.get("c", {})
+    if isinstance(c_config, dict):
+        for directory in c_config.get("include-dirs", []):
+            path = Path(str(directory))
+            if not path.is_absolute():
+                path = root / path
+            include_dirs.append(str(path))
+    objects_dir = cache_dir / "res"
+    objects_dir.mkdir(parents=True, exist_ok=True)
+    objects: list[str] = []
+    for entry in entries:
+        source = Path(str(entry))
+        if not source.is_absolute():
+            source = root / source
+        if source.suffix.lower() != ".rc" or not source.is_file():
+            raise SystemExit(
+                f"pllvm: [build].resources entry '{entry}' is not a local resource "
+                "script"
+            )
+        object_path = objects_dir / f"{source.stem}.res"
+        command = [compiler, "/FO", str(object_path)]
+        for directory in include_dirs:
+            command.extend(["/I", directory])
+        command.append(str(source))
+        result = subprocess.run(command)
+        if result.returncode != 0:
+            raise SystemExit(f"pllvm: failed to compile resource script '{source}'")
+        objects.append(str(object_path))
+    return objects
+
+
 def _without_lto(flags: list[str]) -> list[str]:
     """Drop LTO options; library artifacts link native objects."""
     result: list[str] = []
@@ -606,6 +770,13 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
     check_mode = bool(getattr(args, "check", False))
     check_flags = ["--check"] if check_mode else []
     remark_options = _remark_options(args)
+    if not check_mode:
+        for path in _build_c_source_objects(
+            document, root, args, profile_config, cache_dir
+        ):
+            flags.extend(["--link-object", path])
+        for path in _build_resource_objects(document, root, args, cache_dir):
+            flags.extend(["--link-arg", "-Xlinker", "--link-arg", path])
 
     check_files = list(getattr(args, "check_files", None) or [])
     if check_files:
@@ -956,6 +1127,8 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                 shutil.copy2(cached_output, output)
                 for dwo in artifact.glob("*.dwo"):
                     shutil.copy2(dwo, output.parent / dwo.name)
+                for pdb in artifact.glob("*.pdb"):
+                    shutil.copy2(pdb, output.parent / pdb.name)
                 for header in artifact.glob("*.h"):
                     shutil.copy2(header, include_dir / header.name)
                 if is_library:
@@ -1018,6 +1191,9 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             dwo = output.with_suffix(".dwo")
             if dwo.exists():
                 shutil.copy2(dwo, artifact / dwo.name)
+            pdb = output.with_suffix(".pdb")
+            if pdb.exists():
+                shutil.copy2(pdb, artifact / pdb.name)
             if header.exists():
                 shutil.copy2(header, artifact / header.name)
             if is_library:

@@ -1578,3 +1578,62 @@ def test_metadata_reports_crate_types(tmp_path, monkeypatch, capsys):
         if package["targets"][0]["kind"] == ["lib"]
     )
     assert lib["crate_types"] == ["dylib", "staticlib"]
+
+
+def test_build_links_native_sources_and_resources(tmp_path, monkeypatch):
+    root = tmp_path / "pkg"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "main.pll").write_text(
+        "define i32 @main() {\nentry:\n  ret i32 0\n}\n"
+    )
+    (root / "src" / "helper.c").write_text("int native_value(void) { return 42; }\n")
+    (root / "src" / "app.rc").write_text("1 RCDATA\nBEGIN\n  0x41\nEND\n")
+    (root / "pllvm.toml").write_text(
+        '[package]\nname = "pkg"\nversion = "0.1.0"\n'
+        '[[bin]]\nname = "pkg"\npath = "src/main.pll"\n'
+        '[build]\nsources = ["src/helper.c"]\nresources = ["src/app.rc"]\n'
+    )
+    commands = []
+
+    def fake_run(command, cwd=None, env=None, **kwargs):
+        commands.append(list(command))
+        executable = Path(command[0]).name
+        stdout = ""
+        if executable == "fake-clang":
+            if "-dumpmachine" in command:
+                stdout = "x86_64-pc-windows-msvc"
+            else:
+                Path(command[command.index("-o") + 1]).write_text("object")
+        elif executable == "fake-rc":
+            Path(command[command.index("/FO") + 1]).write_text("resource")
+        elif "-o" in command:
+            output = Path(command[command.index("-o") + 1])
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text("binary")
+            if "--emit-header-dir" in command:
+                directory = Path(command[command.index("--emit-header-dir") + 1])
+                directory.mkdir(parents=True, exist_ok=True)
+                (directory / "pkg.h").write_text("/* header */")
+
+        class Result:
+            returncode = 0
+
+        Result.stdout = stdout
+        return Result()
+
+    monkeypatch.setenv("PLLVM_CLANG", "fake-clang")
+    monkeypatch.setenv("PLLVM_RC", "fake-rc")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.chdir(root)
+    assert cli.main(["build", "--target", "x86_64-pc-windows-msvc"]) == 0
+    compiles = [
+        command for command in commands if Path(command[0]).name == "fake-clang"
+    ]
+    assert compiles and "-c" in compiles[0]
+    assert any(str(path).endswith("helper.c") for path in compiles[0])
+    resources = [command for command in commands if Path(command[0]).name == "fake-rc"]
+    assert resources and resources[0][-1].endswith("app.rc")
+    link = next(command for command in commands if command[0] == "pllvm")
+    assert any(argument.endswith("helper.o") for argument in link)
+    assert any(argument.endswith("app.res") for argument in link)
+    assert "-Xlinker" in link

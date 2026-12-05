@@ -170,7 +170,7 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
             raise SystemExit("pllvm: [build] must be a table")
         if "script" in build and not isinstance(build["script"], str):
             raise SystemExit("pllvm: [build].script must be a string")
-        for key in ("libs", "link-search", "link-args", "sources"):
+        for key in ("libs", "link-search", "link-args", "sources", "resources"):
             value = build.get(key, [])
             if isinstance(value, str):
                 continue

@@ -305,11 +305,17 @@ libs = ["m", "pthread"]
 link-search = ["native/lib"]
 link-args = ["-rdynamic"]
 sources = ["runtime/helper.c"]
+resources = ["res/app.rc"]
 ```
 
 `libs` and `link-search` become linker flags. `link-args` passes extra arguments
-to the linker driver. Local C sources named in `link-args` or listed in
-`sources` are compiled as part of the build.
+to the linker driver. Local C sources listed in `sources` are compiled with clang
+for the build target and linked into the package targets; they use the `[c]`
+include directories, defines, and standard. `resources` names Windows resource
+scripts. They are compiled with `llvm-rc` (or the `rc` found on `PATH`, or the
+compiler named by `PLLVM_RC`) and the resulting resource objects are embedded in
+Windows executables and shared libraries. Resource scripts are only supported for
+Windows targets.
 
 Modules under `src/**/*.pll` that are not a declared target are precompiled as
 support objects and linked into the package binaries. They are imported by
