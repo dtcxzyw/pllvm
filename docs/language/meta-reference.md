@@ -30,15 +30,16 @@ are `module`, `type`, `function`, `global`, `block`, `value`, `attribute`,
 the actual handle kind when a value is consumed. Instructions use the current
 insertion point, so their calls do not take an insertion-point argument.
 
-A builder call may also appear directly in an argument position. The inner call
-runs first and its handle is passed to the outer call:
+Builder calls cannot be nested in an argument position. Name the intermediate
+handle first:
 
 ```llvm
-call void @pllvm.set_insertion_point(@pllvm.insertion_point_at_end($bb))
+$ip = call ip @pllvm.insertion_point_at_end($bb)
+call void @pllvm.set_insertion_point($ip)
 ```
 
-Naming the result is clearer when it is used more than once. Neither form
-produces a runtime call.
+This keeps the data flow explicit and avoids a second expression grammar. A
+builder call never produces a runtime call.
 
 Handles are ordinary meta values. `$name` names a handle or meta value;
 `%name` names a runtime SSA value; `@name` names a global symbol; `!name` names
