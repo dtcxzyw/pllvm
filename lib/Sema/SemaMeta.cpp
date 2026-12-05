@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#include "MetaJITEvaluator.h"
-
 #include "SemaInternal.h"
 
 namespace pllvm {
@@ -651,28 +649,6 @@ Sema::Impl::evaluateMetaFunctionValue(llvm::StringRef Name,
       Function.ReturnKind = meta::ValueKind::Float;
     } else if (Spelling == "str") {
       Function.ReturnKind = meta::ValueKind::String;
-    }
-  }
-  if (Function.ReturnKind == meta::ValueKind::Integer &&
-      llvm::all_of(Args, [](const meta::Value &Value) {
-        return Value.Kind == meta::ValueKind::Integer ||
-               Value.Kind == meta::ValueKind::String ||
-               Value.Kind == meta::ValueKind::List;
-      })) {
-    llvm::SmallVector<llvm::APInt, 4> IntegerArgs;
-    for (const meta::Value &Value : Args) {
-      if (Value.Kind == meta::ValueKind::Integer)
-        IntegerArgs.push_back(Value.Integer);
-      else
-        IntegerArgs.push_back(llvm::APInt(64, meta::boxValue(Value)));
-    }
-    if (auto Evaluated =
-            MetaJITEvaluator(MetaFunctions)
-                .evaluate(Definition, IntegerArgs, Function.ReturnKind,
-                          Function.ReturnBits)) {
-      MetaFunctionCache[Key] = meta::Value::integer(*Evaluated);
-      ActiveMetaCalls.erase(Key);
-      return MetaFunctionCache[Key];
     }
   }
   CompileTimeRuntime Runtime(*this, false);

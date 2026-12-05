@@ -77,6 +77,18 @@ builder::Handle BuilderEmitter::emitIntegerData(builder::Handle Block,
                       {Value});
 }
 
+builder::Handle BuilderEmitter::emitBoxInteger(builder::Handle Block,
+                                               builder::Handle Value) {
+  return emitHostCall(Block, "pllvm_meta_value_integer", I64, {I64}, {Value});
+}
+
+builder::Handle BuilderEmitter::emitBoxFloat(builder::Handle Block,
+                                             builder::Handle Value) {
+  builder::Handle Double =
+      Builder.floatType(static_cast<unsigned>(semir::FloatKind::Double));
+  return emitHostCall(Block, "pllvm_meta_value_float", I64, {Double}, {Value});
+}
+
 builder::Handle BuilderEmitter::emitBinary(builder::Handle Block,
                                            unsigned Opcode, builder::Handle Lhs,
                                            builder::Handle Rhs) {

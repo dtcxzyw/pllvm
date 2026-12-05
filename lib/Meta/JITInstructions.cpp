@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "JITExecutorInternal.h"
 
+#include "llvm/ADT/APFloat.h"
+#include "llvm/ADT/APInt.h"
 #include "llvm/IR/InstrTypes.h"
 #include "llvm/IR/Instruction.h"
 #include "llvm/Support/Error.h"
@@ -16,6 +18,76 @@ static bool isNestedBuilderCall(TokenCursor &Cursor) {
       Cursor.peek(1).Kind != TokenKind::LParen)
     return false;
   return stripSigil(Cursor.spelling()).starts_with("pllvm.");
+}
+
+static const llvm::fltSemantics &metaFloatSemantics(semir::FloatKind Kind) {
+  switch (Kind) {
+  case semir::FloatKind::Half:
+    return llvm::APFloat::IEEEhalf();
+  case semir::FloatKind::BFloat:
+    return llvm::APFloat::BFloat();
+  case semir::FloatKind::Float:
+    return llvm::APFloat::IEEEsingle();
+  case semir::FloatKind::Double:
+    return llvm::APFloat::IEEEdouble();
+  case semir::FloatKind::X86_FP80:
+    return llvm::APFloat::x87DoubleExtended();
+  case semir::FloatKind::FP128:
+    return llvm::APFloat::IEEEquad();
+  case semir::FloatKind::PPC_FP128:
+    return llvm::APFloat::PPCDoubleDouble();
+  }
+  llvm_unreachable("unknown meta floating-point kind");
+}
+
+builder::Handle Compiler::zeroMetaValue(const MetaType &Type) {
+  switch (Type.Kind) {
+  case MetaType::Kind::Void:
+    return Emitter->boxConstant(Value::integer(llvm::APInt(64, 0)));
+  case MetaType::Kind::Integer:
+    return Emitter->boxConstant(
+        Value::integer(llvm::APInt(Type.Bits ? Type.Bits : 64, 0)));
+  case MetaType::Kind::Float:
+    return Emitter->boxConstant(Value::floating(
+        llvm::APFloat::getZero(metaFloatSemantics(Type.FloatKind))));
+  case MetaType::Kind::Pointer:
+    return Emitter->boxConstant(Value::integer(llvm::APInt(64, 0)));
+  case MetaType::Kind::Aggregate: {
+    llvm::SmallVector<builder::Handle, 4> Elements;
+    if (Type.IsArray || Type.IsVector) {
+      if (!Type.Elements.empty())
+        for (uint64_t I = 0; I != Type.ArrayCount; ++I)
+          Elements.push_back(zeroMetaValue(Type.Elements.front()));
+    } else {
+      for (const MetaType &Element : Type.Elements)
+        Elements.push_back(zeroMetaValue(Element));
+    }
+    return Emitter->emitList(Current, Elements);
+  }
+  }
+  llvm_unreachable("unknown meta type kind");
+}
+
+static bool isValueAbiCall(llvm::StringRef Callee, unsigned &ParamCount) {
+  if (Callee == "pllvm.meta.value_text_length" ||
+      Callee == "pllvm.meta.value_text_data" ||
+      Callee == "pllvm.meta.value_integer_data" ||
+      Callee == "pllvm.meta.value_float_data" ||
+      Callee == "pllvm.meta.value_kind" ||
+      Callee == "pllvm.meta.value_element_count" ||
+      Callee == "pllvm.value_text_length" ||
+      Callee == "pllvm.value_text_data" ||
+      Callee == "pllvm.value_integer_data" ||
+      Callee == "pllvm.value_float_data" || Callee == "pllvm.value_kind" ||
+      Callee == "pllvm.value_element_count") {
+    ParamCount = 1;
+    return true;
+  }
+  if (Callee == "pllvm.meta.value_element" || Callee == "pllvm.value_element") {
+    ParamCount = 2;
+    return true;
+  }
+  return false;
 }
 
 static std::optional<uint64_t> parseSwitchCase(TokenCursor &Cursor) {
@@ -570,27 +642,50 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
                                          "malformed shufflevector mask");
         Value = Emitter->emitShuffle(Current, *First, *Second, *Mask);
       } else if (Opcode == "extractvalue") {
-        if (Body.at(TokenKind::Identifier))
-          skipType(Body);
-        auto Aggregate = operand(Body);
-        if (!Aggregate || !Body.consume(TokenKind::Comma) ||
-            !Body.at(TokenKind::Integer))
+        MetaType AggregateType;
+        if (!parseMetaType(Body, AggregateType))
+          return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                         "malformed extractvalue type");
+        builder::Handle Aggregate = builder::InvalidHandle;
+        if (Body.atKeyword("zeroinitializer") || Body.atKeyword("undef")) {
+          Body.advance();
+          Aggregate = zeroMetaValue(AggregateType);
+        } else {
+          auto Found = operand(Body);
+          if (Found)
+            Aggregate = *Found;
+        }
+        if (Aggregate == builder::InvalidHandle ||
+            !Body.consume(TokenKind::Comma) || !Body.at(TokenKind::Integer))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed extractvalue");
         uint64_t Index = 0;
         Body.spelling().getAsInteger(10, Index);
         Body.advance();
-        Value = Emitter->emitExtract(Current, *Aggregate,
+        Value = Emitter->emitExtract(Current, Aggregate,
                                      static_cast<unsigned>(Index));
       } else if (Opcode == "insertvalue") {
-        if (Body.at(TokenKind::Identifier))
-          skipType(Body);
-        auto Aggregate = operand(Body);
-        if (!Aggregate || !Body.consume(TokenKind::Comma))
+        MetaType AggregateType;
+        if (!parseMetaType(Body, AggregateType))
+          return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                         "malformed insertvalue type");
+        builder::Handle Aggregate = builder::InvalidHandle;
+        if (Body.atKeyword("zeroinitializer") || Body.atKeyword("undef")) {
+          Body.advance();
+          Aggregate = zeroMetaValue(AggregateType);
+        } else {
+          auto Found = operand(Body);
+          if (Found)
+            Aggregate = *Found;
+        }
+        if (Aggregate == builder::InvalidHandle ||
+            !Body.consume(TokenKind::Comma))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed insertvalue");
-        if (Body.at(TokenKind::Identifier))
-          skipType(Body);
+        MetaType ElementType;
+        if (!parseMetaType(Body, ElementType))
+          return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                         "malformed insertvalue element type");
         auto Element = operand(Body);
         if (!Element || !Body.consume(TokenKind::Comma) ||
             !Body.at(TokenKind::Integer))
@@ -599,7 +694,7 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         uint64_t Index = 0;
         Body.spelling().getAsInteger(10, Index);
         Body.advance();
-        Value = Emitter->emitInsert(Current, *Aggregate, *Element,
+        Value = Emitter->emitInsert(Current, Aggregate, *Element,
                                     static_cast<unsigned>(Index));
       } else if (Opcode == "call") {
         if (Body.at(TokenKind::Identifier))
@@ -631,7 +726,31 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         if (!Body.consume(TokenKind::RParen))
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          "malformed call");
-        Value = Emitter->emitRuntimeCall(Current, Callee, Arguments, Location);
+        unsigned AbiParams = 0;
+        if (isValueAbiCall(Callee, AbiParams)) {
+          if (Arguments.size() != AbiParams)
+            return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                           "malformed value ABI call");
+          if (Callee.ends_with("value_element") && Arguments.size() == 2)
+            Arguments[1] = Emitter->emitIntegerData(Current, Arguments[1]);
+          llvm::SmallVector<builder::Handle, 4> Params(AbiParams, I64);
+          builder::Handle ResultType =
+              Callee.ends_with("value_float_data")
+                  ? Builder.floatType(
+                        static_cast<unsigned>(semir::FloatKind::Double))
+                  : I64;
+          Value = Emitter->emitHostCall(Current, Callee, ResultType, Params,
+                                        Arguments);
+          if (Value != builder::InvalidHandle &&
+              !Callee.ends_with("value_element")) {
+            Value = Callee.ends_with("value_float_data")
+                        ? Emitter->emitBoxFloat(Current, Value)
+                        : Emitter->emitBoxInteger(Current, Value);
+          }
+        } else {
+          Value =
+              Emitter->emitRuntimeCall(Current, Callee, Arguments, Location);
+        }
       } else if (Opcode == "phi") {
         unsigned PhiBits = 0;
         unsigned PhiFloat = static_cast<unsigned>(FloatKind::Double);
@@ -928,8 +1047,27 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
       if (!Body.consume(TokenKind::RParen))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "malformed call");
-      if (Emitter->emitRuntimeCall(Current, Callee, Arguments, Location) ==
-          builder::InvalidHandle)
+      unsigned AbiParams = 0;
+      builder::Handle CallResult = builder::InvalidHandle;
+      if (isValueAbiCall(Callee, AbiParams)) {
+        if (Arguments.size() != AbiParams)
+          return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                         "malformed value ABI call");
+        if (Callee.ends_with("value_element") && Arguments.size() == 2)
+          Arguments[1] = Emitter->emitIntegerData(Current, Arguments[1]);
+        llvm::SmallVector<builder::Handle, 4> Params(AbiParams, I64);
+        builder::Handle ResultType =
+            Callee.ends_with("value_float_data")
+                ? Builder.floatType(
+                      static_cast<unsigned>(semir::FloatKind::Double))
+                : I64;
+        CallResult = Emitter->emitHostCall(Current, Callee, ResultType, Params,
+                                           Arguments);
+      } else {
+        CallResult =
+            Emitter->emitRuntimeCall(Current, Callee, Arguments, Location);
+      }
+      if (CallResult == builder::InvalidHandle)
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "call failed");
       while (!Body.atEnd() && Body.getTokens().getLine(Body.getIndex()) == Line)

@@ -138,6 +138,8 @@ public:
                                llvm::ArrayRef<builder::Handle> Args);
   builder::Handle emitTruthy(builder::Handle Block, builder::Handle Value);
   builder::Handle emitIntegerData(builder::Handle Block, builder::Handle Value);
+  builder::Handle emitBoxInteger(builder::Handle Block, builder::Handle Value);
+  builder::Handle emitBoxFloat(builder::Handle Block, builder::Handle Value);
   builder::Handle emitBinary(builder::Handle Block, unsigned Opcode,
                              builder::Handle Lhs, builder::Handle Rhs);
   builder::Handle emitICmp(builder::Handle Block, unsigned Predicate,
@@ -199,6 +201,7 @@ private:
   std::optional<builder::Handle>
   operand(TokenCursor &Cursor, unsigned IntegerBits = 0,
           unsigned FloatType = static_cast<unsigned>(FloatKind::Double));
+  builder::Handle zeroMetaValue(const MetaType &Type);
   llvm::Expected<bool> compileBody(const FunctionDefinition &Definition,
                                    builder::Handle Function,
                                    builder::Handle Entry,
