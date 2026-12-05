@@ -26,3 +26,11 @@ TEST(Config, EvaluatesBuiltinPredicates) {
   EXPECT_TRUE(Config.evaluate("(slow || fast) && target_arch = \"x86_64\""));
   EXPECT_FALSE(Config.evaluate("(fast && slow) || target_os == \"darwin\""));
 }
+
+TEST(Config, TargetOSExcludesDarwinVersion) {
+  Config Config;
+  Config.setTarget("arm64-apple-darwin24.6.0");
+  EXPECT_TRUE(Config.getOS() == "darwin");
+  EXPECT_TRUE(Config.evaluate("target_os == \"darwin\""));
+  EXPECT_FALSE(Config.evaluate("target_os == \"darwin24.6.0\""));
+}

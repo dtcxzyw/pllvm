@@ -58,7 +58,9 @@ void Config::setTarget(llvm::StringRef Triple) {
   TargetTriple = Triple.str();
   llvm::Triple Parsed(Triple);
   Arch = Parsed.getArchName().str();
-  OS = Parsed.getOSName().str();
+  // getOSName includes the Darwin release number (darwin24.6.0), while
+  // `target_os` predicates name the OS family.
+  OS = llvm::Triple::getOSTypeName(Parsed.getOS()).str();
   Environment = Parsed.getEnvironmentName().str();
   PointerWidth = Parsed.getArchPointerBitWidth();
   if (PointerWidth == 0)
