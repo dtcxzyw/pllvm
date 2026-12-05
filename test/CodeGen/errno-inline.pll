@@ -1,9 +1,15 @@
 ; RUN: %pllvm -O0 --emit-obj %s -o %t.o
 ; RUN: %llvm-readobj --symbols %t.o | %FileCheck %s --check-prefix=SYM --implicit-check-not=errno_get --implicit-check-not=errno_ptr --implicit-check-not=errno_set
-; RUN: %pllvm -O0 --emit-llvm-text %s -o %t.ll
-; RUN: %FileCheck %s --input-file=%t.ll
-; CHECK: define linkonce_odr i32 @{{.*}}errno_get{{.*}}() #[[ATTR:[0-9]+]] comdat {
-; CHECK: attributes #[[ATTR]] = { alwaysinline nounwind }
+; RUN: %pllvm -O0 --emit-llvm-text --target=x86_64-unknown-linux-gnu %s -o %t.linux.ll
+; RUN: %FileCheck %s --check-prefix=LINUX --input-file=%t.linux.ll
+; RUN: %pllvm -O0 --emit-llvm-text --target=x86_64-apple-darwin %s -o %t.darwin.ll
+; RUN: %FileCheck %s --check-prefix=DARWIN --input-file=%t.darwin.ll
+; The helpers are link-once: the ELF module carries the inferred COMDAT and the
+; Mach-O module keeps the definition without one.
+; LINUX: define linkonce_odr i32 @{{.*}}errno_get{{.*}}() #[[ATTR:[0-9]+]] comdat {
+; LINUX: attributes #[[ATTR]] = { alwaysinline nounwind }
+; DARWIN: define linkonce_odr i32 @errno_get() #[[ATTR:[0-9]+]] {
+; DARWIN: attributes #[[ATTR]] = { alwaysinline nounwind }
 ; SYM: Name: {{_?}}main
 
 import pllvm.libc.errno
