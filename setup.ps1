@@ -388,11 +388,24 @@ function Import-MSVCSEnvironment([string]$VisualStudio) {
         return
     }
     Write-Log "Initializing the MSVC environment"
-    $Output = & cmd.exe /d /s /c "`"`"$VcVars`" >nul 2>&1 && set`""
-    if ($LASTEXITCODE -ne 0) {
-        Stop-Setup "vcvars64.bat failed"
+    # Start cmd directly so PowerShell does not re-quote the batch path. `call`
+    # keeps the quoted path with spaces a single argument.
+    $StartInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $StartInfo.FileName = $env:ComSpec
+    if (-not $StartInfo.FileName) {
+        $StartInfo.FileName = "cmd.exe"
     }
-    foreach ($Line in $Output) {
+    $StartInfo.Arguments = "/d /c call `"$VcVars`" >nul 2>&1 && set"
+    $StartInfo.UseShellExecute = $false
+    $StartInfo.RedirectStandardOutput = $true
+    $StartInfo.CreateNoWindow = $true
+    $Process = [System.Diagnostics.Process]::Start($StartInfo)
+    $Output = $Process.StandardOutput.ReadToEnd()
+    $Process.WaitForExit()
+    if ($Process.ExitCode -ne 0) {
+        Stop-Setup "vcvars64.bat failed with exit code $($Process.ExitCode)"
+    }
+    foreach ($Line in ($Output -split "`r?`n")) {
         $Parts = $Line -split "=", 2
         if ($Parts.Count -ne 2) {
             continue
