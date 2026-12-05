@@ -83,6 +83,17 @@ Sema::Impl::ProcValue Sema::Impl::emitProcInstruction(
     return {};
   }
   InsertionPoint &Point = InsertionPoints[InsertionPointId];
+  if (!Point.Block.isValid() ||
+      Point.Block.getRawEncoding() >= Module.Blocks.size()) {
+    error(DiagnosticID::err_builder, Location,
+          {"instruction creation requires a valid block"});
+    return {};
+  }
+  if (Type.isValid() && Type.getRawEncoding() >= Module.Types.size()) {
+    error(DiagnosticID::err_builder, Location,
+          {"instruction creation requires a valid result type"});
+    return {};
+  }
   // An operand that is itself an instruction in the target block must already
   // precede the insertion point. A later definition would make lowering use a
   // value that does not exist yet.
@@ -90,6 +101,11 @@ Sema::Impl::ProcValue Sema::Impl::emitProcInstruction(
   for (semir::ValueId Operand : Operands) {
     if (!Operand.isValid())
       continue;
+    if (Operand.getRawEncoding() >= Module.Values.size()) {
+      error(DiagnosticID::err_builder, Location,
+            {"instruction creation requires a valid operand"});
+      return {};
+    }
     const semir::Value &Record = Module.Values.get(Operand);
     if (Record.Kind != semir::ValueKind::Instruction)
       continue;
@@ -207,8 +223,68 @@ meta::Value Sema::Impl::toMetaValue(const ProcValue &Value) const {
     return meta::Value::handle(meta::ValueKind::InsertionPoint, Value.ID);
   case ProcValue::Kind::List: {
     std::vector<meta::Value> Elements;
-    for (uint64_t Id : Value.Elements)
-      Elements.push_back(meta::Value::handle(meta::ValueKind::Type, Id));
+    for (size_t I = 0; I != Value.Elements.size(); ++I) {
+      ProcValue::Kind Kind = I < Value.ElementKinds.size()
+                                 ? Value.ElementKinds[I]
+                                 : ProcValue::Kind::Invalid;
+      uint64_t Id = Value.Elements[I];
+      switch (Kind) {
+      case ProcValue::Kind::Type:
+        Elements.push_back(meta::Value::handle(meta::ValueKind::Type, Id));
+        break;
+      case ProcValue::Kind::Function:
+        Elements.push_back(meta::Value::handle(meta::ValueKind::Function, Id));
+        break;
+      case ProcValue::Kind::Global:
+        Elements.push_back(meta::Value::handle(meta::ValueKind::Global, Id));
+        break;
+      case ProcValue::Kind::Block:
+        Elements.push_back(meta::Value::handle(meta::ValueKind::Block, Id));
+        break;
+      case ProcValue::Kind::Value:
+        Elements.push_back(meta::Value::handle(meta::ValueKind::Value, Id));
+        break;
+      case ProcValue::Kind::Attribute:
+        Elements.push_back(meta::Value::handle(meta::ValueKind::Attribute, Id));
+        break;
+      case ProcValue::Kind::Metadata:
+        Elements.push_back(meta::Value::handle(meta::ValueKind::Metadata, Id));
+        break;
+      case ProcValue::Kind::DebugMetadata:
+        Elements.push_back(
+            meta::Value::handle(meta::ValueKind::DebugMetadata, Id));
+        break;
+      case ProcValue::Kind::Alias:
+        Elements.push_back(meta::Value::handle(meta::ValueKind::Alias, Id));
+        break;
+      case ProcValue::Kind::Module:
+        Elements.push_back(meta::Value::handle(meta::ValueKind::Module, Id));
+        break;
+      case ProcValue::Kind::InsertionPoint:
+        Elements.push_back(
+            meta::Value::handle(meta::ValueKind::InsertionPoint, Id));
+        break;
+      case ProcValue::Kind::Integer:
+        Elements.push_back(meta::Value::integer(llvm::APInt(64, Id)));
+        break;
+      case ProcValue::Kind::String:
+        Elements.push_back(
+            meta::Value::text(meta::ValueKind::String, std::string()));
+        break;
+      case ProcValue::Kind::Symbol:
+        Elements.push_back(
+            meta::Value::text(meta::ValueKind::Symbol, std::string()));
+        break;
+      case ProcValue::Kind::Float:
+        Elements.push_back(meta::Value::floating(llvm::APFloat(0.0)));
+        break;
+      case ProcValue::Kind::List:
+      case ProcValue::Kind::Code:
+      case ProcValue::Kind::Invalid:
+        Elements.push_back(meta::Value());
+        break;
+      }
+    }
     return meta::Value::list(std::move(Elements));
   }
   }
@@ -292,12 +368,81 @@ Sema::Impl::fromMetaValue(const meta::Value &Value) const {
   case meta::ValueKind::List:
     Result.ValueKind = ProcValue::Kind::List;
     for (const meta::Value &Element : Value.Elements) {
-      if (Element.isHandle() || Element.Kind == meta::ValueKind::Type)
-        Result.Elements.push_back(Element.Handle);
-      else if (Element.Kind == meta::ValueKind::Integer)
-        Result.Elements.push_back(Element.Integer.getZExtValue());
-      else
-        Result.Elements.push_back(0);
+      ProcValue::Kind Kind = ProcValue::Kind::Invalid;
+      uint64_t Id = 0;
+      switch (Element.Kind) {
+      case meta::ValueKind::Void:
+        break;
+      case meta::ValueKind::Integer:
+        Id = Element.Integer.getZExtValue();
+        Kind = ProcValue::Kind::Integer;
+        break;
+      case meta::ValueKind::Float:
+        Kind = ProcValue::Kind::Float;
+        break;
+      case meta::ValueKind::String:
+        Kind = ProcValue::Kind::String;
+        break;
+      case meta::ValueKind::Symbol:
+        Kind = ProcValue::Kind::Symbol;
+        break;
+      case meta::ValueKind::Type:
+        Id = Element.Handle;
+        Kind = ProcValue::Kind::Type;
+        break;
+      case meta::ValueKind::InsertionPoint:
+        Id = Element.Handle;
+        Kind = ProcValue::Kind::InsertionPoint;
+        break;
+      case meta::ValueKind::Module:
+        Id = Element.Handle;
+        Kind = ProcValue::Kind::Module;
+        break;
+      case meta::ValueKind::Function:
+        Id = Element.Handle;
+        Kind = ProcValue::Kind::Function;
+        break;
+      case meta::ValueKind::Global:
+        Id = Element.Handle;
+        Kind = ProcValue::Kind::Global;
+        break;
+      case meta::ValueKind::Block:
+        Id = Element.Handle;
+        Kind = ProcValue::Kind::Block;
+        break;
+      case meta::ValueKind::Value:
+        Id = Element.Handle;
+        Kind = ProcValue::Kind::Value;
+        break;
+      case meta::ValueKind::Attribute:
+        Id = Element.Handle;
+        Kind = ProcValue::Kind::Attribute;
+        break;
+      case meta::ValueKind::Metadata:
+        Id = Element.Handle;
+        Kind = ProcValue::Kind::Metadata;
+        break;
+      case meta::ValueKind::DebugMetadata:
+        Id = Element.Handle;
+        Kind = ProcValue::Kind::DebugMetadata;
+        break;
+      case meta::ValueKind::Alias:
+        Id = Element.Handle;
+        Kind = ProcValue::Kind::Alias;
+        break;
+      case meta::ValueKind::Code:
+        Kind = ProcValue::Kind::Code;
+        break;
+      case meta::ValueKind::Aggregate:
+      case meta::ValueKind::List:
+        Kind = ProcValue::Kind::List;
+        break;
+      case meta::ValueKind::Null:
+        Kind = ProcValue::Kind::Integer;
+        break;
+      }
+      Result.Elements.push_back(Id);
+      Result.ElementKinds.push_back(Kind);
     }
     break;
   case meta::ValueKind::Null:

@@ -2,6 +2,7 @@
 #include "pllvm/Meta/JIT.h"
 #include "pllvm/IR/Builder.h"
 #include "pllvm/IR/BuilderABI.h"
+#include "pllvm/Meta/ValueABI.h"
 
 #include "pllvm/Syntax/TokenKinds.h"
 
@@ -517,4 +518,21 @@ TEST(JIT, ExecutesMetaStringAndQuoteAbi) {
   auto QuoteLength = State.JIT->callInt("append_quote", {});
   ASSERT_TRUE(static_cast<bool>(QuoteLength));
   EXPECT_EQ(*QuoteLength, 1);
+}
+
+TEST(JIT, MetaAbiRejectsInvalidKindsWithoutAsserting) {
+  EXPECT_EQ(
+      pllvmMetaValueHandle(static_cast<uint64_t>(meta::ValueKind::Integer), 1),
+      0u);
+  EXPECT_EQ(
+      pllvmMetaValueHandle(static_cast<uint64_t>(meta::ValueKind::Null) + 1, 1),
+      0u);
+
+  uint64_t Wide =
+      meta::boxValue(meta::Value::integer(llvm::APInt::getAllOnes(128)));
+  EXPECT_EQ(pllvmMetaValueIntegerData(Wide), ~uint64_t(0));
+
+  uint64_t Quote = pllvmMetaQuoteBegin(0);
+  ASSERT_NE(Quote, 0u);
+  EXPECT_EQ(pllvmMetaQuoteAppend(Quote, 255, "x", 1, 0), 0u);
 }

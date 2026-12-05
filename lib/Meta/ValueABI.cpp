@@ -122,6 +122,30 @@ uint64_t pllvmMetaValueAggregate(const uint64_t *Elements, size_t Count) {
 uint64_t pllvmMetaValueHandle(uint64_t Kind, uint64_t Handle) {
   if (Kind > static_cast<uint64_t>(pllvm::meta::ValueKind::Null))
     return 0;
+  switch (static_cast<pllvm::meta::ValueKind>(Kind)) {
+  case pllvm::meta::ValueKind::Type:
+  case pllvm::meta::ValueKind::InsertionPoint:
+  case pllvm::meta::ValueKind::Module:
+  case pllvm::meta::ValueKind::Function:
+  case pllvm::meta::ValueKind::Global:
+  case pllvm::meta::ValueKind::Block:
+  case pllvm::meta::ValueKind::Value:
+  case pllvm::meta::ValueKind::Attribute:
+  case pllvm::meta::ValueKind::Metadata:
+  case pllvm::meta::ValueKind::DebugMetadata:
+  case pllvm::meta::ValueKind::Alias:
+    break;
+  case pllvm::meta::ValueKind::Void:
+  case pllvm::meta::ValueKind::Integer:
+  case pllvm::meta::ValueKind::Float:
+  case pllvm::meta::ValueKind::Aggregate:
+  case pllvm::meta::ValueKind::String:
+  case pllvm::meta::ValueKind::Symbol:
+  case pllvm::meta::ValueKind::Code:
+  case pllvm::meta::ValueKind::List:
+  case pllvm::meta::ValueKind::Null:
+    return 0;
+  }
   return pllvm::meta::boxValue(pllvm::meta::Value::handle(
       static_cast<pllvm::meta::ValueKind>(Kind), Handle));
 }
@@ -147,7 +171,7 @@ uint64_t pllvmMetaValueKind(uint64_t Value) {
 uint64_t pllvmMetaValueIntegerData(uint64_t Value) {
   auto *Boxed = pllvm::meta::getValue(Value);
   return Boxed && Boxed->Kind == pllvm::meta::ValueKind::Integer
-             ? Boxed->Integer.getZExtValue()
+             ? Boxed->Integer.getLimitedValue()
              : 0;
 }
 
@@ -190,7 +214,7 @@ uint64_t pllvmMetaQuoteBegin(uint64_t TemplateId) {
 uint64_t pllvmMetaQuoteAppend(uint64_t Quote, uint64_t Kind, const char *Text,
                               size_t Length, uint64_t Line) {
   auto *Fragment = pllvm::meta::getFragment(Quote);
-  if (!Fragment)
+  if (!Fragment || Kind > static_cast<uint64_t>(pllvm::TokenKind::Underscore))
     return 0;
   pllvm::meta::CodeFragment::Piece Piece;
   Piece.Tok.Kind = static_cast<pllvm::TokenKind>(Kind);

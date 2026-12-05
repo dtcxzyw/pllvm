@@ -285,7 +285,7 @@ bool Sema::Impl::isValidTypePosition(semir::TypeId Type,
 bool Sema::Impl::isValidTypePosition(
     semir::TypeId Type, TypePosition Position,
     llvm::SmallDenseSet<uint32_t, 8> &Active) const {
-  if (!Type.isValid())
+  if (!Type.isValid() || Type.getRawEncoding() >= Module.Types.size())
     return false;
   // A repeated type on the current path is a recursive type. Recursive value
   // types are rejected when their body is formed; stop here instead of
@@ -812,7 +812,7 @@ semir::TypeId Sema::Impl::parseNodeType(NodeId Node, unsigned Depth) {
 }
 
 std::string Sema::Impl::typeSpelling(semir::TypeId Type) const {
-  if (!Type.isValid())
+  if (!Type.isValid() || Type.getRawEncoding() >= Module.Types.size())
     return "<invalid>";
   const semir::Type &Record = Module.Types.get(Type);
   auto Element = [&](uint32_t Raw) { return typeSpelling(semir::TypeId(Raw)); };

@@ -73,6 +73,17 @@ static bool valuesEqual(const Value &Lhs, const Value &Rhs) {
   llvm_unreachable("unknown meta value kind");
 }
 
+static bool isValidAtomicOrdering(unsigned Ordering) {
+  return Ordering == static_cast<unsigned>(llvm::AtomicOrdering::Unordered) ||
+         Ordering == static_cast<unsigned>(llvm::AtomicOrdering::Monotonic) ||
+         Ordering == static_cast<unsigned>(llvm::AtomicOrdering::Acquire) ||
+         Ordering == static_cast<unsigned>(llvm::AtomicOrdering::Release) ||
+         Ordering ==
+             static_cast<unsigned>(llvm::AtomicOrdering::AcquireRelease) ||
+         Ordering == static_cast<unsigned>(
+                         llvm::AtomicOrdering::SequentiallyConsistent);
+}
+
 static std::memory_order memoryOrder(unsigned Ordering) {
   switch (static_cast<llvm::AtomicOrdering>(Ordering)) {
   case llvm::AtomicOrdering::NotAtomic:
@@ -99,7 +110,7 @@ static uint64_t *atomicSlot(uint64_t PointerHandle, uint32_t RawPointer) {
     setError("atomic pointer must be an integer address");
     return nullptr;
   }
-  return reinterpret_cast<uint64_t *>(Pointer->Integer.getZExtValue());
+  return reinterpret_cast<uint64_t *>(Pointer->Integer.getLimitedValue());
 }
 
 static bool atomicInteger(const Value &Value, unsigned Width,
@@ -625,7 +636,7 @@ uint64_t pllvmMetaJitShuffle(uint64_t FirstHandle, uint64_t SecondHandle,
         Result.push_back(Value::aggregate({}));
       continue;
     }
-    uint64_t Position = Index.Integer.getZExtValue();
+    uint64_t Position = Index.Integer.getLimitedValue();
     if (Position >= CombinedCount) {
       setError("invalid shufflevector mask");
       return 0;
@@ -647,7 +658,7 @@ uint64_t pllvmMetaJitGep(uint64_t BaseHandle, const uint64_t *Indices,
   }
   uint64_t Address = 0;
   if (Base->Kind == ValueKind::Integer)
-    Address = Base->Integer.getZExtValue();
+    Address = Base->Integer.getLimitedValue();
   else if (Base->Kind != ValueKind::Null) {
     setError("getelementptr base must be an integer address");
     return 0;
@@ -663,7 +674,7 @@ uint64_t pllvmMetaJitGep(uint64_t BaseHandle, const uint64_t *Indices,
       setError("invalid getelementptr index");
       return 0;
     }
-    Offset += Index->Integer.getZExtValue() * Scales[I];
+    Offset += Index->Integer.getLimitedValue() * Scales[I];
   }
   return box(Value::integer(llvm::APInt(64, Address + Offset)));
 }
@@ -689,6 +700,10 @@ uint64_t pllvmMetaJitFneg(uint64_t Handle) {
 }
 
 void pllvmMetaJitFence(uint32_t Ordering) {
+  if (!isValidAtomicOrdering(Ordering)) {
+    setError("invalid fence ordering");
+    return;
+  }
   std::atomic_thread_fence(memoryOrder(Ordering));
 }
 
@@ -699,7 +714,7 @@ uint64_t pllvmMetaJitIndirectIndex(uint64_t AddressHandle, uint64_t Count) {
     return Count;
   }
   if (Address->Kind == ValueKind::Integer)
-    return Address->Integer.getZExtValue();
+    return Address->Integer.getLimitedValue();
   if (Address->Kind == ValueKind::Null)
     return Count;
   setError("indirectbr address must be an integer label index");
@@ -709,6 +724,11 @@ uint64_t pllvmMetaJitIndirectIndex(uint64_t AddressHandle, uint64_t Count) {
 uint64_t pllvmMetaJitAtomicRMW(uint32_t Opcode, uint64_t PointerHandle,
                                uint64_t ValueHandle, uint32_t Ordering,
                                uint32_t RawPointer) {
+  if (Opcode > static_cast<uint32_t>(llvm::AtomicRMWInst::LAST_BINOP) ||
+      !isValidAtomicOrdering(Ordering)) {
+    setError("invalid atomicrmw operation");
+    return 0;
+  }
   std::lock_guard<std::mutex> Lock(MetaAtomicMutex);
   uint64_t *Slot = atomicSlot(PointerHandle, RawPointer);
   if (!Slot)
@@ -911,6 +931,11 @@ uint64_t pllvmMetaJitCmpxchg(uint64_t PointerHandle, uint64_t CompareHandle,
                              uint64_t NewHandle, uint32_t SuccessOrdering,
                              uint32_t FailureOrdering, uint32_t Weak,
                              uint32_t RawPointer) {
+  if (!isValidAtomicOrdering(SuccessOrdering) ||
+      !isValidAtomicOrdering(FailureOrdering)) {
+    setError("invalid cmpxchg ordering");
+    return 0;
+  }
   std::lock_guard<std::mutex> Lock(MetaAtomicMutex);
   uint64_t *Slot = atomicSlot(PointerHandle, RawPointer);
   if (!Slot)

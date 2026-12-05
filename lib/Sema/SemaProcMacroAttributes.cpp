@@ -4,6 +4,27 @@
 
 namespace pllvm {
 
+static bool isValidCallingConvValue(uint64_t Value) {
+  switch (static_cast<semir::CallingConv>(Value)) {
+  case semir::CallingConv::C:
+  case semir::CallingConv::Fast:
+  case semir::CallingConv::Cold:
+  case semir::CallingConv::GHC:
+  case semir::CallingConv::HiPE:
+  case semir::CallingConv::AnyReg:
+  case semir::CallingConv::PreserveMost:
+  case semir::CallingConv::PreserveAll:
+  case semir::CallingConv::Swift:
+  case semir::CallingConv::CXX_FAST_TLS:
+  case semir::CallingConv::Tail:
+  case semir::CallingConv::CFGuard:
+  case semir::CallingConv::SwiftTail:
+  case semir::CallingConv::PreserveNone:
+    return true;
+  }
+  return false;
+}
+
 std::optional<Sema::Impl::ProcValue>
 Sema::Impl::evalProcDebugCall(ProcMacroContext &Context,
                               llvm::StringRef Callee) {
@@ -61,6 +82,13 @@ Sema::Impl::evalProcDebugCall(ProcMacroContext &Context,
     semir::DebugMetadata Node;
     Node.Kind = semir::DebugMetadataKind::SubroutineType;
     Node.FlagsBits = DebugInteger(1);
+    if (!Args.empty() &&
+        (!Context.listElementsAre(0, ProcValue::Kind::DebugMetadata) ||
+         !Context.listIdsInRange(0, Module.DebugMetadata.size()))) {
+      reportBuilderError(Context.Location,
+                         {"debug type list contains an invalid handle"});
+      return Result;
+    }
     if (!Args.empty())
       for (uint64_t Element : Args[0].Elements)
         Node.Elements.push_back(
@@ -80,6 +108,13 @@ Sema::Impl::evalProcDebugCall(ProcMacroContext &Context,
     Node.SizeInBits = DebugInteger(5);
     Node.AlignInBits = DebugInteger(6);
     Node.FlagsBits = DebugInteger(7);
+    if (Args.size() > 8 &&
+        (!Context.listElementsAre(8, ProcValue::Kind::DebugMetadata) ||
+         !Context.listIdsInRange(8, Module.DebugMetadata.size()))) {
+      reportBuilderError(Context.Location,
+                         {"debug type list contains an invalid handle"});
+      return Result;
+    }
     if (Args.size() > 8)
       for (uint64_t Element : Args[8].Elements)
         Node.Elements.push_back(
@@ -206,14 +241,15 @@ Sema::Impl::evalProcAliasCall(ProcMacroContext &Context,
   if (Callee == "@pllvm.alias" || Callee == "@pllvm.ifunc") {
     size_t Base = Args.size() >= 4 ? 1 : 0;
     if (Args.size() < Base + 3 ||
+        (Base != 0 && !Context.requireKind(0, ProcValue::Kind::Module)) ||
         Args[Base].ValueKind != ProcValue::Kind::Symbol ||
-        Args[Base + 1].ValueKind != ProcValue::Kind::Type) {
+        Args[Base + 1].ValueKind != ProcValue::Kind::Type ||
+        !Context.typeArg(Base + 1).isValid()) {
       reportBuilderError(Location, {"alias expects a name, type, and target"});
       return Result;
     }
     std::string Name = Args[Base].Text;
-    semir::TypeId Type =
-        semir::TypeId(static_cast<uint32_t>(Args[Base + 1].ID));
+    semir::TypeId Type = Context.typeArg(Base + 1);
     semir::ConstantId Aliasee;
     const ProcValue &Target = Args[Base + 2];
     if (Target.ValueKind == ProcValue::Kind::Value) {
@@ -264,9 +300,22 @@ Sema::Impl::evalProcAliasCall(ProcMacroContext &Context,
       Node.IntValue = llvm::APInt(64, Value).zextOrTrunc(32);
     } else {
       Node.Kind = semir::MetadataKind::Node;
+      if (!Args.empty() &&
+          (!Context.listElementsAre(0, ProcValue::Kind::Metadata) ||
+           !Context.listIdsInRange(0, Module.Metadata.size()))) {
+        reportBuilderError(Location,
+                           {"metadata node operands are not metadata handles"});
+        return Result;
+      }
       if (!Args.empty())
-        for (uint64_t Id : Args[0].Elements)
+        for (uint64_t Id : Args[0].Elements) {
+          if (Id >= Module.Metadata.size()) {
+            reportBuilderError(Location,
+                               {"metadata node operand is not a valid handle"});
+            return Result;
+          }
           Node.Operands.push_back(semir::MetadataId(static_cast<uint32_t>(Id)));
+        }
     }
     Result.ValueKind = ProcValue::Kind::Metadata;
     Result.ID = Module.Metadata.add(std::move(Node)).getRawEncoding();
@@ -323,9 +372,18 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
   TokenIndex Location = Context.Location;
   ProcValue Result;
   if (Callee == "@pllvm.global") {
-    if (!Context.require(3) || Args[1].ValueKind != ProcValue::Kind::Symbol ||
-        Args[2].ValueKind != ProcValue::Kind::Type)
+    if (!Context.require(3) ||
+        !Context.requireKind(0, ProcValue::Kind::Module) ||
+        Args[1].ValueKind != ProcValue::Kind::Symbol ||
+        Args[2].ValueKind != ProcValue::Kind::Type) {
+      reportBuilderError(Location,
+                         {"global expects a module, symbol, and type"});
       return Result;
+    }
+    if (!Context.typeArg(2).isValid()) {
+      reportBuilderError(Location, {"global type is not a valid handle"});
+      return Result;
+    }
     std::string Name = Args[1].Text;
     if (GlobalNames.count(Name)) {
       reportBuilderError(Location, {"redefinition of '" + Name + "'"});
@@ -370,7 +428,8 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
       Callee == "@pllvm.set_function_unnamed_addr") {
     if (!PropertyHandle(0, ProcValue::Kind::Function) ||
         !PropertyHandle(1, ProcValue::Kind::Integer)) {
-      reportBuilderError(Location, {});
+      reportBuilderError(Location,
+                         {"function property expects a function handle"});
       return Result;
     }
     semir::Function &Function = Module.Functions[Args[0].ID];
@@ -389,6 +448,11 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
       return Result;
     if (Callee == "@pllvm.set_function_unnamed_addr" && InvalidEnum(2))
       return Result;
+    if (Callee == "@pllvm.set_function_calling_conv" &&
+        !isValidCallingConvValue(Value)) {
+      reportBuilderError(Location, {"calling convention is out of range"});
+      return Result;
+    }
     if (Callee == "@pllvm.set_function_linkage")
       Function.Link = static_cast<semir::Linkage>(Value);
     else if (Callee == "@pllvm.set_function_visibility")
@@ -409,7 +473,7 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
       Callee == "@pllvm.set_global_unnamed_addr" ||
       Callee == "@pllvm.set_global_alignment") {
     if (!PropertyHandle(0, ProcValue::Kind::Global)) {
-      reportBuilderError(Location, {});
+      reportBuilderError(Location, {"global property expects a global handle"});
       return Result;
     }
     semir::Global &Global = Module.Globals[Args[0].ID];
@@ -434,9 +498,13 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
     else if (Callee == "@pllvm.set_global_visibility")
       Global.Vis = static_cast<semir::Visibility>(Value);
     else if (Callee == "@pllvm.set_global_thread_local") {
+      uint64_t Model = Args.size() > 2 ? procInt(Args[2]) : 0;
+      if (Model > static_cast<uint64_t>(semir::TLSModel::LocalExec)) {
+        reportBuilderError(Location, {"thread-local model is out of range"});
+        return Result;
+      }
       Global.IsThreadLocal = Value != 0;
-      Global.TLS =
-          static_cast<semir::TLSModel>(Args.size() > 2 ? procInt(Args[2]) : 0);
+      Global.TLS = static_cast<semir::TLSModel>(Model);
     } else if (Callee == "@pllvm.set_global_dso_local")
       Global.DsoLocal = Value != 0;
     else if (Callee == "@pllvm.set_global_unnamed_addr")
@@ -466,9 +534,18 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
     return Result;
   }
   if (Callee == "@pllvm.set_function_dll_storage") {
-    if (Context.require(2) && PropertyHandle(0, ProcValue::Kind::Function))
-      Module.Functions[Args[0].ID].DLLStorage =
-          static_cast<semir::DLLStorageClass>(procInt(Args[1]));
+    if (!Context.require(2) || !PropertyHandle(0, ProcValue::Kind::Function)) {
+      reportBuilderError(Location,
+                         {"function property expects a function handle"});
+      return Result;
+    }
+    uint64_t Storage = procInt(Args[1]);
+    if (Storage > static_cast<uint64_t>(semir::DLLStorageClass::Export)) {
+      reportBuilderError(Location, {"DLL storage class is out of range"});
+      return Result;
+    }
+    Module.Functions[Args[0].ID].DLLStorage =
+        static_cast<semir::DLLStorageClass>(Storage);
     return Result;
   }
   if (Callee == "@pllvm.set_function_personality") {
@@ -536,9 +613,17 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
     return Result;
   }
   if (Callee == "@pllvm.set_global_dll_storage") {
-    if (Context.require(2) && PropertyHandle(0, ProcValue::Kind::Global))
-      Module.Globals[Args[0].ID].DLLStorage =
-          static_cast<semir::DLLStorageClass>(procInt(Args[1]));
+    if (!Context.require(2) || !PropertyHandle(0, ProcValue::Kind::Global)) {
+      reportBuilderError(Location, {"global property expects a global handle"});
+      return Result;
+    }
+    uint64_t Storage = procInt(Args[1]);
+    if (Storage > static_cast<uint64_t>(semir::DLLStorageClass::Export)) {
+      reportBuilderError(Location, {"DLL storage class is out of range"});
+      return Result;
+    }
+    Module.Globals[Args[0].ID].DLLStorage =
+        static_cast<semir::DLLStorageClass>(Storage);
     return Result;
   }
   if (Callee == "@pllvm.set_function_section" ||
@@ -602,20 +687,42 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
       return Result;
     }
     semir::Alias &Alias = Module.Aliases[Args[0].ID];
-    if (Callee == "@pllvm.set_alias_linkage")
-      Alias.Link = static_cast<semir::Linkage>(procInt(Args[1]));
-    else if (Callee == "@pllvm.set_alias_visibility")
-      Alias.Vis = static_cast<semir::Visibility>(procInt(Args[1]));
-    else if (Callee == "@pllvm.set_alias_dso_local")
+    auto InvalidEnum = [&](uint64_t Value, uint64_t Limit,
+                           llvm::StringRef What) {
+      if (Value <= Limit)
+        return false;
+      reportBuilderError(Location, {(What + " is out of range").str()});
+      return true;
+    };
+    if (Callee == "@pllvm.set_alias_linkage") {
+      uint64_t Value = procInt(Args[1]);
+      if (InvalidEnum(Value, 10, "linkage"))
+        return Result;
+      Alias.Link = static_cast<semir::Linkage>(Value);
+    } else if (Callee == "@pllvm.set_alias_visibility") {
+      uint64_t Value = procInt(Args[1]);
+      if (InvalidEnum(Value, 2, "visibility"))
+        return Result;
+      Alias.Vis = static_cast<semir::Visibility>(Value);
+    } else if (Callee == "@pllvm.set_alias_dso_local")
       Alias.DsoLocal = procInt(Args[1]) != 0;
-    else if (Callee == "@pllvm.set_alias_unnamed_addr")
-      Alias.UnnamedAddr = static_cast<uint8_t>(procInt(Args[1]));
-    else if (Callee == "@pllvm.set_alias_partition")
+    else if (Callee == "@pllvm.set_alias_unnamed_addr") {
+      uint64_t Value = procInt(Args[1]);
+      if (InvalidEnum(Value, 2, "unnamed address kind"))
+        return Result;
+      Alias.UnnamedAddr = static_cast<uint8_t>(Value);
+    } else if (Callee == "@pllvm.set_alias_partition")
       Alias.Partition = Module.Names.add(Context.symbolText(1));
     else if (Callee == "@pllvm.set_alias_thread_local") {
       Alias.IsThreadLocal = procInt(Args[1]) != 0;
-      if (Alias.IsThreadLocal && Args.size() > 2)
-        Alias.TLS = static_cast<semir::TLSModel>(procInt(Args[2]));
+      if (Alias.IsThreadLocal && Args.size() > 2) {
+        uint64_t Model = procInt(Args[2]);
+        if (InvalidEnum(Model,
+                        static_cast<uint64_t>(semir::TLSModel::LocalExec),
+                        "thread-local model"))
+          return Result;
+        Alias.TLS = static_cast<semir::TLSModel>(Model);
+      }
     }
     return Result;
   }
@@ -675,8 +782,15 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
     } else if (Callee == "@pllvm.attribute_type") {
       Attribute.Kind = semir::AttributeKind::Type;
       Attribute.Name = Module.Names.add(Context.symbolText(0));
-      if (Args.size() > 1 && Args[1].ValueKind == ProcValue::Kind::Type)
-        Attribute.Type = semir::TypeId(static_cast<uint32_t>(Args[1].ID));
+      if (Args.size() > 1) {
+        if (Args[1].ValueKind != ProcValue::Kind::Type ||
+            !Context.typeArg(1).isValid()) {
+          reportBuilderError(Location,
+                             {"attribute_type expects a valid type handle"});
+          return Result;
+        }
+        Attribute.Type = Context.typeArg(1);
+      }
       llvm::StringRef Name = Context.symbolText(0);
       if (Name == "byval")
         Attribute.Kind = semir::AttributeKind::ByVal;
@@ -769,13 +883,14 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
   if (Callee == "@pllvm.add_function_attr" ||
       Callee == "@pllvm.add_return_attr" || Callee == "@pllvm.add_param_attr" ||
       Callee == "@pllvm.add_global_attr") {
+    bool GlobalTarget = Callee == "@pllvm.add_global_attr";
     if (!Context.require(2) ||
-        (Args[0].ValueKind != ProcValue::Kind::Function &&
-         Args[0].ValueKind != ProcValue::Kind::Global) ||
+        !Context.requireKind(0, GlobalTarget ? ProcValue::Kind::Global
+                                             : ProcValue::Kind::Function) ||
         Args[1].ValueKind != ProcValue::Kind::Attribute) {
       reportBuilderError(
-          Location, {"attribute attachment expects a function or global and an "
-                     "attribute"});
+          Location, {"attribute attachment expects a matching entity and an "
+                     "attribute handle"});
       return Result;
     }
     semir::AttributeId Attribute(static_cast<uint32_t>(Args[1].ID));
@@ -787,6 +902,11 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
       if (Args.size() > 2) {
         size_t Parameter = procInt(Args[2]);
         semir::Function &Function = Module.Functions[Args[0].ID];
+        if (Parameter > Function.Params.size()) {
+          reportBuilderError(Location,
+                             {"parameter attribute index is out of range"});
+          return Result;
+        }
         if (Parameter >= Function.ParamAttributes.size())
           Function.ParamAttributes.resize(Parameter + 1);
         Function.ParamAttributes[Parameter].push_back(Attribute);
@@ -808,8 +928,14 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
     return Result;
   }
   if (Callee == "@pllvm.add_operand_bundle") {
-    if (Context.require(3) && Args[0].ValueKind == ProcValue::Kind::Value &&
-        Args[2].ValueKind == ProcValue::Kind::List) {
+    if (!Context.require(3) || Args[0].ValueKind != ProcValue::Kind::Value ||
+        !Context.listElementsAre(2, ProcValue::Kind::Value) ||
+        !Context.listIdsInRange(2, Module.Values.size())) {
+      reportBuilderError(Location,
+                         {"operand bundle expects a call and value inputs"});
+      return Result;
+    }
+    {
       const semir::Value &Value = Module.Values.get(semir::ValueId(Args[0].ID));
       if (Value.Kind == semir::ValueKind::Instruction) {
         llvm::SmallVector<semir::ValueId, 4> Inputs;
@@ -826,8 +952,14 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
       Callee == "@pllvm.return_attr_count" ||
       Callee == "@pllvm.param_attr_count" ||
       Callee == "@pllvm.global_attr_count") {
-    if (!Context.require(1))
+    bool GlobalTarget = Callee == "@pllvm.global_attr_count";
+    if (!Context.require(1) ||
+        !Context.requireKind(0, GlobalTarget ? ProcValue::Kind::Global
+                                             : ProcValue::Kind::Function)) {
+      reportBuilderError(Location,
+                         {"attribute count expects a matching entity handle"});
       return Result;
+    }
     llvm::ArrayRef<semir::AttributeId> Attributes;
     if (Callee == "@pllvm.global_attr_count") {
       Attributes = Module.Globals[Args[0].ID].Attributes;
@@ -849,8 +981,14 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
   }
   if (Callee == "@pllvm.function_attr" || Callee == "@pllvm.return_attr" ||
       Callee == "@pllvm.param_attr" || Callee == "@pllvm.global_attr") {
-    if (!Context.require(2))
+    bool GlobalTarget = Callee == "@pllvm.global_attr";
+    if (!Context.require(2) ||
+        !Context.requireKind(0, GlobalTarget ? ProcValue::Kind::Global
+                                             : ProcValue::Kind::Function)) {
+      reportBuilderError(Location,
+                         {"attribute query expects a matching entity handle"});
       return Result;
+    }
     llvm::ArrayRef<semir::AttributeId> Attributes;
     if (Callee == "@pllvm.global_attr") {
       Attributes = Module.Globals[Args[0].ID].Attributes;
@@ -934,6 +1072,10 @@ Sema::Impl::evalProcMetadataCall(ProcMacroContext &Context,
     Node.Kind = semir::MetadataKind::Integer;
     unsigned Width =
         Args.empty() ? 32 : static_cast<unsigned>(procInt(Args[0]));
+    if (Width == 0 || Width > (1u << 23)) {
+      reportBuilderError(Location, {"metadata integer width is out of range"});
+      return Result;
+    }
     Node.Data0 = Width;
     uint64_t Value = Args.size() > 1 ? procInt(Args[1]) : 0;
     Node.IntValue = llvm::APInt(64, Value).zextOrTrunc(Width);
@@ -944,9 +1086,22 @@ Sema::Impl::evalProcMetadataCall(ProcMacroContext &Context,
   if (Callee == "@pllvm.metadata_distinct_node") {
     semir::Metadata Node;
     Node.Kind = semir::MetadataKind::DistinctNode;
-    if (!Args.empty() && Args[0].ValueKind == ProcValue::Kind::List)
-      for (uint64_t Id : Args[0].Elements)
+    if (!Args.empty() &&
+        (!Context.listElementsAre(0, ProcValue::Kind::Metadata) ||
+         !Context.listIdsInRange(0, Module.Metadata.size()))) {
+      reportBuilderError(Location,
+                         {"metadata node operands are not metadata handles"});
+      return Result;
+    }
+    if (!Args.empty())
+      for (uint64_t Id : Args[0].Elements) {
+        if (Id >= Module.Metadata.size()) {
+          reportBuilderError(Location,
+                             {"metadata node operand is not a valid handle"});
+          return Result;
+        }
         Node.Operands.push_back(semir::MetadataId(static_cast<uint32_t>(Id)));
+      }
     Result.ValueKind = ProcValue::Kind::Metadata;
     Result.ID = Module.Metadata.add(std::move(Node)).getRawEncoding();
     return Result;
@@ -982,8 +1137,20 @@ Sema::Impl::evalProcMetadataCall(ProcMacroContext &Context,
     semir::Metadata Node;
     Node.Kind = semir::MetadataKind::Named;
     Node.Name = Module.Names.add(Context.symbolText(0));
-    if (Args.size() > 1 && Args[1].ValueKind == ProcValue::Kind::List)
+    if (Args.size() > 1 &&
+        (!Context.listElementsAre(1, ProcValue::Kind::Metadata) ||
+         !Context.listIdsInRange(1, Module.Metadata.size()))) {
+      reportBuilderError(Location,
+                         {"named metadata operands are not metadata handles"});
+      return Result;
+    }
+    if (Args.size() > 1)
       for (uint64_t Id : Args[1].Elements) {
+        if (Id >= Module.Metadata.size()) {
+          reportBuilderError(Location,
+                             {"named metadata operand is not a valid handle"});
+          return Result;
+        }
         semir::MetadataId Operand(static_cast<uint32_t>(Id));
         if (!isMetadataNodeKind(Module.Metadata.get(Operand).Kind)) {
           reportBuilderError(

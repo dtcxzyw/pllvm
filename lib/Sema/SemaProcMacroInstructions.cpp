@@ -11,11 +11,14 @@ Sema::Impl::evalProcBlockCall(ProcMacroContext &Context,
   TokenIndex Location = Context.Location;
   ProcValue Result;
   if (Callee == "@pllvm.block") {
-    if (!Context.require(2)) {
+    if (!Context.require(2) ||
+        !Context.requireKind(0, ProcValue::Kind::Function) ||
+        (Args[1].ValueKind != ProcValue::Kind::String &&
+         Args[1].ValueKind != ProcValue::Kind::Symbol)) {
       reportBuilderError(Location, {"block expects a function and a name"});
       return Result;
     }
-    semir::FunctionId FunctionId(Args[0].ID);
+    semir::FunctionId FunctionId(static_cast<uint32_t>(Args[0].ID));
     semir::Function &Function = Module.Functions[FunctionId.getRawEncoding()];
     std::string Name = Args[1].Text;
     semir::BlockId Block =
@@ -26,12 +29,17 @@ Sema::Impl::evalProcBlockCall(ProcMacroContext &Context,
     return Result;
   }
   if (Callee == "@pllvm.param") {
-    if (!Context.require(2)) {
+    semir::BlockId Block = Context.blockArg(0);
+    semir::TypeId Type = Context.typeArg(1);
+    if (!Context.require(2) || !Block.isValid() || !Type.isValid()) {
       reportBuilderError(Location, {"param expects a block and a type"});
       return Result;
     }
-    semir::BlockId Block(Args[0].ID);
-    semir::TypeId Type(Args[1].ID);
+    if (Args.size() > 2 && Args[2].ValueKind != ProcValue::Kind::String &&
+        Args[2].ValueKind != ProcValue::Kind::Symbol) {
+      reportBuilderError(Location, {"param name must be a string or symbol"});
+      return Result;
+    }
     semir::FunctionId FunctionId = Module.Blocks.get(Block).Parent;
     semir::Function &Function = Module.Functions[FunctionId.getRawEncoding()];
     std::string Name = Args.size() > 2 ? Args[2].Text : "";
@@ -66,7 +74,8 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
     return Result;
   }
   if (Callee == "@pllvm.insertion_point_at_end") {
-    if (!Context.require(1) || Args[0].ValueKind != ProcValue::Kind::Block) {
+    if (!Context.require(1) ||
+        !Context.requireKind(0, ProcValue::Kind::Block)) {
       reportBuilderError(Location, {"insertion_point_at_end expects a block"});
       return Result;
     }
@@ -108,7 +117,8 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
   }
   if (Callee == "@pllvm.set_insertion_point") {
     if (!Context.require(1) ||
-        Args[0].ValueKind != ProcValue::Kind::InsertionPoint) {
+        Args[0].ValueKind != ProcValue::Kind::InsertionPoint ||
+        Args[0].ID >= InsertionPoints.size()) {
       reportBuilderError(Location,
                          {"set_insertion_point expects an insertion point"});
       return Result;
@@ -286,6 +296,13 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
         Operands.push_back(Context.valueArg(2));
         Next = 3;
       }
+      if (!Context.isValidValueId(Lhs) ||
+          (!Unary && !Context.isValidValueId(Operands[1]))) {
+        reportBuilderError(
+            Location,
+            {("'" + Operation.Name + "' expects valid value handles").str()});
+        return Result;
+      }
       uint16_t Flags = Context.trailingFlags(Next);
       semir::TypeId Type = Module.Values.get(Lhs).Type;
       return emitProcInstruction(Point, Operation.Op, Type, Operands, Location,
@@ -320,10 +337,13 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
     }
     uint16_t Predicate = static_cast<uint16_t>(*ResolvedPredicate);
     semir::TypeId OperandType = Module.Types.addInteger(64);
+    semir::ValueId TypeProbe;
     if (Args.size() > 3 && Args[3].ValueKind == ProcValue::Kind::Value)
-      OperandType = Module.Values.get(Context.valueArg(3)).Type;
+      TypeProbe = Context.valueArg(3);
     else if (Args[2].ValueKind == ProcValue::Kind::Value)
-      OperandType = Module.Values.get(Context.valueArg(2)).Type;
+      TypeProbe = Context.valueArg(2);
+    if (TypeProbe.isValid())
+      OperandType = Module.Values.get(TypeProbe).Type;
     semir::ValueId Lhs = Args[2].ValueKind == ProcValue::Kind::Value
                              ? Context.valueArg(2)
                              : Context.coerceValue(2, OperandType);
@@ -357,6 +377,11 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
     semir::ValueId TrueValue = Context.valueArg(2);
     semir::ValueId FalseValue =
         Args.size() > 3 ? Context.valueArg(3) : semir::ValueId();
+    if (!Condition.isValid() || !TrueValue.isValid() ||
+        (Args.size() > 3 && !FalseValue.isValid())) {
+      reportBuilderError(Location, {"select expects valid value handles"});
+      return Result;
+    }
     llvm::SmallVector<semir::ValueId, 3> Operands{Condition, TrueValue};
     if (FalseValue.isValid())
       Operands.push_back(FalseValue);
@@ -391,7 +416,10 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
     llvm::SmallVector<semir::ValueId, 1> Operands;
     if (Args.size() > 1) {
       semir::TypeId ReturnType;
-      semir::FunctionId Parent = Module.Blocks.get(Context.blockArg(0)).Parent;
+      semir::BlockId PointBlock = Context.insertionBlockArg(0);
+      if (!PointBlock.isValid())
+        return Result;
+      semir::FunctionId Parent = Module.Blocks.get(PointBlock).Parent;
       if (Parent.isValid()) {
         semir::TypeId FunctionType =
             Module.Functions[Parent.getRawEncoding()].Type;
@@ -409,7 +437,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
 
   if (Callee == "@pllvm.br") {
     if (!Context.require(2) || !Context.isInsertPointArg(0) ||
-        Args[1].ValueKind != ProcValue::Kind::Block) {
+        !Context.requireKind(1, ProcValue::Kind::Block)) {
       reportBuilderError(Location,
                          {"br expects an insertion point and a target block"});
       return Result;
@@ -421,8 +449,8 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
 
   if (Callee == "@pllvm.cond_br") {
     if (!Context.require(4) || !Context.isInsertPointArg(0) ||
-        Args[2].ValueKind != ProcValue::Kind::Block ||
-        Args[3].ValueKind != ProcValue::Kind::Block) {
+        !Context.requireKind(2, ProcValue::Kind::Block) ||
+        !Context.requireKind(3, ProcValue::Kind::Block)) {
       reportBuilderError(
           Location,
           {"cond_br expects an insertion point, condition, and two target "
@@ -444,7 +472,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
   if (Callee == "@pllvm.switch") {
     if (!Context.require(3) || !Context.isInsertPointArg(0) ||
         Args[1].ValueKind != ProcValue::Kind::Value ||
-        Args[2].ValueKind != ProcValue::Kind::Block) {
+        !Context.requireKind(2, ProcValue::Kind::Block)) {
       reportBuilderError(
           Location,
           {"switch expects an insertion point, condition, default block, and "
@@ -652,8 +680,14 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
     }
     uint32_t ArgumentCount = static_cast<uint32_t>(Operands.size() - 1);
     llvm::SmallVector<semir::TypeId, 0> ParameterTypes;
-    for (size_t I = 1; I < Operands.size(); ++I)
-      ParameterTypes.push_back(Module.Values.get(Operands[I]).Type);
+    for (size_t I = 0; I < Operands.size(); ++I) {
+      if (!Context.isValidValueId(Operands[I])) {
+        reportBuilderError(Location, {"call expects valid value handles"});
+        return Result;
+      }
+      if (I != 0)
+        ParameterTypes.push_back(Module.Values.get(Operands[I]).Type);
+    }
     semir::TypeId FunctionType =
         Module.Types.addFunction(ReturnType, ParameterTypes, false);
     validateTypePosition(ReturnType, TypePosition::Return, Location);
@@ -687,13 +721,16 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
   }
 
   if (Callee == "@pllvm.freeze") {
+    semir::ValueId Operand = Context.valueArg(1);
     if (!Context.require(2) || !Context.isInsertPointArg(0) ||
-        Args[1].ValueKind != ProcValue::Kind::Value)
+        !Operand.isValid()) {
+      reportBuilderError(Location,
+                         {"freeze expects an insertion point and a value"});
       return Result;
-    return emitProcInstruction(Context.insertionPointArg(0),
-                               semir::Opcode::Freeze,
-                               Module.Values.get(Context.valueArg(1)).Type,
-                               {Context.valueArg(1)}, Location);
+    }
+    return emitProcInstruction(
+        Context.insertionPointArg(0), semir::Opcode::Freeze,
+        Module.Values.get(Operand).Type, {Operand}, Location);
   }
 
   if (Callee == "@pllvm.extractvalue" || Callee == "@pllvm.insertvalue" ||
@@ -716,6 +753,13 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
              Args[Index].ValueKind == ProcValue::Kind::Integer) {
         Indices.push_back(static_cast<unsigned>(procInt(Args[Index])));
         ++Index;
+      }
+      for (semir::ValueId Operand : Operands) {
+        if (!Context.isValidValueId(Operand)) {
+          reportBuilderError(Location,
+                             {(Callee + " expects valid value handles").str()});
+          return Result;
+        }
       }
       semir::TypeId ResultType = Module.Values.get(Operands[0]).Type;
       if (Callee == "@pllvm.extractvalue") {
@@ -754,6 +798,19 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
     if (Shuffle) {
       Operands.push_back(Context.valueArg(Index++));
       Operands.push_back(Context.valueArg(Index++));
+    } else {
+      Operands.push_back(Context.valueArg(Index++));
+      if (Insert)
+        Operands.push_back(Context.valueArg(Index++));
+    }
+    for (semir::ValueId Operand : Operands) {
+      if (!Context.isValidValueId(Operand)) {
+        reportBuilderError(Location,
+                           {(Callee + " expects valid value handles").str()});
+        return Result;
+      }
+    }
+    if (Shuffle) {
       semir::TypeId First = Module.Values.get(Operands[0]).Type;
       semir::TypeId Mask = Module.Values.get(Operands[2]).Type;
       semir::TypeId Element(Module.Types.get(First).Data0);
@@ -763,9 +820,6 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
                                  semir::Opcode::ShuffleVector, ResultType,
                                  Operands, Location);
     }
-    Operands.push_back(Context.valueArg(Index++));
-    if (Insert)
-      Operands.push_back(Context.valueArg(Index++));
     semir::TypeId VectorType = Module.Values.get(Operands[0]).Type;
     semir::TypeId ResultType =
         Insert ? VectorType
@@ -806,10 +860,12 @@ Sema::Impl::evalProcGenericInstructionCall(ProcMacroContext &Context,
   ProcValue Result;
   if (Callee == "@pllvm.instruction") {
     if (!Context.require(4) || !Context.isInsertPointArg(0) ||
-        Args[3].ValueKind != ProcValue::Kind::Type) {
+        Args[3].ValueKind != ProcValue::Kind::Type ||
+        !Context.listElementsAre(2, ProcValue::Kind::Value) ||
+        !Context.listIdsInRange(2, Module.Values.size())) {
       reportBuilderError(
           Location,
-          {"instruction expects an opcode, operands, and result type"});
+          {"instruction expects an opcode, value operands, and result type"});
       return Result;
     }
     semir::Opcode Opcode = parseOpcode(Args[1].Text);

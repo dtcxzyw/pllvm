@@ -48,22 +48,66 @@ struct Sema::Impl::ProcMacroContext {
 
   bool require(size_t Count) const { return Args.size() >= Count; }
 
+  bool listElementsAre(size_t Index, ProcValue::Kind Kind) const {
+    if (!requireKind(Index, ProcValue::Kind::List) ||
+        Args[Index].ElementKinds.size() != Args[Index].Elements.size())
+      return false;
+    return llvm::all_of(
+        Args[Index].ElementKinds,
+        [Kind](ProcValue::Kind ElementKind) { return ElementKind == Kind; });
+  }
+
+  bool listIdsInRange(size_t Index, size_t Count) const {
+    if (!requireKind(Index, ProcValue::Kind::List))
+      return false;
+    return llvm::all_of(Args[Index].Elements,
+                        [Count](uint64_t Id) { return Id < Count; });
+  }
+
+  bool isValidValueId(semir::ValueId Value) const {
+    return Value.isValid() &&
+           Value.getRawEncoding() < Sema.Module.Values.size();
+  }
+
+  bool requireKind(size_t Index, ProcValue::Kind Kind) const {
+    return Args.size() > Index && Args[Index].ValueKind == Kind &&
+           isValidValue(Args[Index]);
+  }
+
   llvm::StringRef symbolText(size_t Index) const {
-    if (Args.size() <= Index)
+    if (Args.size() <= Index ||
+        (Args[Index].ValueKind != ProcValue::Kind::Symbol &&
+         Args[Index].ValueKind != ProcValue::Kind::String))
       return llvm::StringRef();
     return Args[Index].Text;
   }
 
   semir::BlockId blockArg(size_t Index) const {
+    if (!requireKind(Index, ProcValue::Kind::Block))
+      return {};
     return semir::BlockId(static_cast<uint32_t>(Args[Index].ID));
   }
 
   semir::ValueId valueArg(size_t Index) const {
-    if (Args[Index].ValueKind == ProcValue::Kind::Block)
+    if (Args.size() <= Index)
+      return {};
+    if (Args[Index].ValueKind == ProcValue::Kind::Block) {
+      if (!isValidValue(Args[Index]))
+        return {};
       return Sema.Module.Values.add(semir::ValueKind::BasicBlock,
                                     Sema.Module.LabelType,
                                     static_cast<uint32_t>(Args[Index].ID));
+    }
+    if (!requireKind(Index, ProcValue::Kind::Value))
+      return {};
     return semir::ValueId(static_cast<uint32_t>(Args[Index].ID));
+  }
+
+  semir::BlockId insertionBlockArg(size_t Index) const {
+    uint32_t Point = insertionPointArg(Index);
+    if (Point >= Sema.InsertionPoints.size())
+      return {};
+    return Sema.InsertionPoints[Point].Block;
   }
 
   uint32_t makeInsertionPoint(semir::BlockId Block, size_t Index) {
@@ -79,12 +123,15 @@ struct Sema::Impl::ProcMacroContext {
 
   uint32_t insertionPointArg(size_t Index) const {
     if (Args.size() <= Index ||
-        Args[Index].ValueKind != ProcValue::Kind::InsertionPoint)
+        Args[Index].ValueKind != ProcValue::Kind::InsertionPoint ||
+        Args[Index].ID >= Sema.InsertionPoints.size())
       return ~0u;
     return static_cast<uint32_t>(Args[Index].ID);
   }
 
   semir::TypeId typeArg(size_t Index) const {
+    if (!requireKind(Index, ProcValue::Kind::Type))
+      return {};
     return semir::TypeId(static_cast<uint32_t>(Args[Index].ID));
   }
 

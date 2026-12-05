@@ -785,10 +785,11 @@ struct Sema::Impl : codegen::CImportHooks,
     llvm::APFloat Float{llvm::APFloat::IEEEdouble()};
     std::string Text;
     llvm::SmallVector<uint64_t, 0> Elements;
+    llvm::SmallVector<Kind, 0> ElementKinds;
     std::shared_ptr<const meta::CodeFragment> Fragment;
   };
   static uint64_t procInt(const ProcValue &Value) {
-    return Value.Integer.getZExtValue();
+    return Value.Integer.getLimitedValue();
   }
   using ProcMacroDef = ProcMacroDefinition;
   using MetaFunctionDef = MetaFunctionDefinition;

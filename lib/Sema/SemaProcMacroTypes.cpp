@@ -13,14 +13,22 @@ Sema::Impl::evalProcTypeConstructorCall(ProcMacroContext &Context,
   if (Callee == "@pllvm.integer_type") {
     if (!Context.require(1) || Args[0].ValueKind != ProcValue::Kind::Integer)
       return Result;
-    return toHandle(
-        Module.Types.addInteger(static_cast<unsigned>(procInt(Args[0]))));
+    uint64_t Bits = procInt(Args[0]);
+    if (Bits == 0 || Bits > (1u << 23)) {
+      reportBuilderError(Location, {"integer type width is out of range"});
+      return Result;
+    }
+    return toHandle(Module.Types.addInteger(static_cast<unsigned>(Bits)));
   }
   if (Callee == "@pllvm.float_type") {
     if (!Context.require(1) || Args[0].ValueKind != ProcValue::Kind::Integer)
       return Result;
-    return toHandle(
-        Module.Types.addFloat(static_cast<semir::FloatKind>(procInt(Args[0]))));
+    uint64_t Kind = procInt(Args[0]);
+    if (Kind > static_cast<uint64_t>(semir::FloatKind::PPC_FP128)) {
+      reportBuilderError(Location, {"float type kind is out of range"});
+      return Result;
+    }
+    return toHandle(Module.Types.addFloat(static_cast<semir::FloatKind>(Kind)));
   }
   if (Callee == "@pllvm.pointer_type") {
     unsigned AddressSpace = Args.empty() ? 0 : procInt(Args[0]);
@@ -39,19 +47,29 @@ Sema::Impl::evalProcTypeConstructorCall(ProcMacroContext &Context,
         Args[1].ValueKind != ProcValue::Kind::Integer)
       return Result;
     bool Scalable = Args.size() > 2 && procInt(Args[2]) != 0;
+    if (procInt(Args[1]) == 0) {
+      reportBuilderError(Location, {"vector length must be nonzero"});
+      return Result;
+    }
     semir::TypeId Element(Args[0].ID);
     validateTypePosition(Element, TypePosition::VectorElement, Location);
     return toHandle(
         Module.Types.addVector(Element, procInt(Args[1]), Scalable));
   }
   if (Callee == "@pllvm.struct_type") {
-    if (!Context.require(2) || Args[0].ValueKind != ProcValue::Kind::List ||
-        Args[1].ValueKind != ProcValue::Kind::Integer)
+    if (!Context.require(2) ||
+        !Context.listElementsAre(0, ProcValue::Kind::Type) ||
+        !Context.listIdsInRange(0, Module.Types.size()) ||
+        Args[1].ValueKind != ProcValue::Kind::Integer) {
+      reportBuilderError(Location,
+                         {"struct_type expects a type list and packed flag"});
       return Result;
+    }
     llvm::SmallVector<semir::TypeId, 0> Fields;
     for (uint64_t Id : Args[0].Elements) {
       semir::TypeId Field(static_cast<uint32_t>(Id));
-      validateTypePosition(Field, TypePosition::StructField, Location);
+      if (!validateTypePosition(Field, TypePosition::StructField, Location))
+        return Result;
       Fields.push_back(Field);
     }
     return toHandle(
@@ -150,19 +168,37 @@ Sema::Impl::evalProcTypeDefinitionCall(ProcMacroContext &Context,
     return toHandle(Module.Types.addX86AMX());
   }
   if (Callee == "@pllvm.byte_type") {
-    if (!Context.require(1))
+    if (!Context.require(1) || Args[0].ValueKind != ProcValue::Kind::Integer)
       return Result;
-    return toHandle(
-        Module.Types.addByte(static_cast<unsigned>(procInt(Args[0]))));
+    uint64_t Bits = procInt(Args[0]);
+    if (Bits == 0 || Bits > (1u << 23)) {
+      reportBuilderError(Location, {"byte type width is out of range"});
+      return Result;
+    }
+    return toHandle(Module.Types.addByte(static_cast<unsigned>(Bits)));
   }
   if (Callee == "@pllvm.target_ext_type") {
-    if (!Context.require(1))
+    if (!Context.require(1) ||
+        (Args.size() > 1 &&
+         (!Context.listElementsAre(1, ProcValue::Kind::Type) ||
+          !Context.listIdsInRange(1, Module.Types.size()))) ||
+        (Args.size() > 2 &&
+         !Context.listElementsAre(2, ProcValue::Kind::Integer))) {
+      reportBuilderError(Location,
+                         {"target_ext_type expects a name and type lists"});
       return Result;
+    }
     llvm::SmallVector<semir::TypeId, 0> Types;
     llvm::SmallVector<uint32_t, 0> Integers;
     if (Args.size() > 1 && Args[1].ValueKind == ProcValue::Kind::List)
-      for (uint64_t Id : Args[1].Elements)
+      for (uint64_t Id : Args[1].Elements) {
+        if (Id >= Module.Types.size()) {
+          reportBuilderError(Location,
+                             {"target extension type parameter is invalid"});
+          return Result;
+        }
         Types.push_back(semir::TypeId(static_cast<uint32_t>(Id)));
+      }
     if (Args.size() > 2 && Args[2].ValueKind == ProcValue::Kind::List)
       for (uint64_t Id : Args[2].Elements)
         Integers.push_back(static_cast<uint32_t>(Id));
@@ -170,10 +206,16 @@ Sema::Impl::evalProcTypeDefinitionCall(ProcMacroContext &Context,
         Module.Names.add(Context.symbolText(0)), Types, Integers));
   }
   if (Callee == "@pllvm.struct_type_named") {
-    if (!Context.require(3) || Args[0].ValueKind != ProcValue::Kind::List ||
+    if (!Context.require(3) ||
+        !Context.listElementsAre(0, ProcValue::Kind::Type) ||
+        !Context.listIdsInRange(0, Module.Types.size()) ||
         Args[1].ValueKind != ProcValue::Kind::Integer ||
-        Args[2].ValueKind != ProcValue::Kind::String || Args[2].Text.empty())
+        Args[2].ValueKind != ProcValue::Kind::String || Args[2].Text.empty()) {
+      reportBuilderError(
+          Location,
+          {"struct_type_named expects a type list, packed flag, and name"});
       return Result;
+    }
     semir::NameId Name = Module.Names.add(Args[2].Text);
     semir::TypeId Type = Module.Types.addNamedStruct(Name);
     if (!Options.ModulePath.empty())
@@ -181,7 +223,8 @@ Sema::Impl::evalProcTypeDefinitionCall(ProcMacroContext &Context,
     llvm::SmallVector<semir::TypeId, 0> Fields;
     for (uint64_t Id : Args[0].Elements) {
       semir::TypeId Field(static_cast<uint32_t>(Id));
-      validateTypePosition(Field, TypePosition::StructField, Location);
+      if (!validateTypePosition(Field, TypePosition::StructField, Location))
+        return Result;
       Fields.push_back(Field);
     }
     Module.Types.setStructBody(Type, Fields, procInt(Args[1]) != 0);

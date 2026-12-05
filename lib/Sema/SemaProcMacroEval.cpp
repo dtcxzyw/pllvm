@@ -48,6 +48,7 @@ Sema::Impl::ProcValue Sema::Impl::evalProcArg(TokenCursor &Cursor) {
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBracket)) {
       ProcValue Element = evalProcArg(Cursor);
       Value.Elements.push_back(Element.ID);
+      Value.ElementKinds.push_back(Element.ValueKind);
       if (!Cursor.consume(TokenKind::Comma))
         break;
     }
@@ -753,16 +754,28 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     return Result;
   }
   if (Callee == "@pllvm.function_type") {
-    if (!Context.require(2)) {
+    if (!Context.require(2) || !Context.requireKind(0, ProcValue::Kind::Type) ||
+        !Context.listElementsAre(1, ProcValue::Kind::Type) ||
+        !Context.listIdsInRange(1, Module.Types.size())) {
       reportBuilderError(
           Location, {"function_type expects a result type and parameter list"});
       return Result;
     }
-    semir::TypeId ReturnType(Args[0].ID);
+    semir::TypeId ReturnType = Context.typeArg(0);
+    if (!ReturnType.isValid()) {
+      reportBuilderError(Location,
+                         {"function_type result is not a valid type handle"});
+      return Result;
+    }
     llvm::SmallVector<semir::TypeId, 0> Params;
-    if (Args[1].ValueKind == ProcValue::Kind::List)
-      for (uint64_t Id : Args[1].Elements)
-        Params.push_back(semir::TypeId(static_cast<uint32_t>(Id)));
+    for (uint64_t Id : Args[1].Elements) {
+      if (Id >= Module.Types.size()) {
+        reportBuilderError(Location,
+                           {"function_type parameter is not a valid type"});
+        return Result;
+      }
+      Params.push_back(semir::TypeId(static_cast<uint32_t>(Id)));
+    }
     bool VarArg = Args.size() > 2 && procInt(Args[2]) != 0;
     semir::TypeId FunctionType =
         Module.Types.addFunction(ReturnType, Params, VarArg);
@@ -772,12 +785,21 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
     return toHandle(FunctionType);
   }
   if (Callee == "@pllvm.function") {
-    if (!Context.require(3)) {
+    if (!Context.require(3) ||
+        !Context.requireKind(0, ProcValue::Kind::Module) ||
+        (Args[1].ValueKind != ProcValue::Kind::Symbol &&
+         Args[1].ValueKind != ProcValue::Kind::String) ||
+        Args[2].ValueKind != ProcValue::Kind::Type) {
       reportBuilderError(
           Location, {"function expects a module, symbol, and function type"});
       return Result;
     }
-    semir::TypeId FunctionType(Args[2].ID);
+    semir::TypeId FunctionType = Context.typeArg(2);
+    if (!FunctionType.isValid() ||
+        Module.Types.get(FunctionType).Kind != semir::TypeKind::Function) {
+      reportBuilderError(Location, {"function expects a function type"});
+      return Result;
+    }
     std::string Name = Args[1].Text;
     if (FunctionNames.count(Name)) {
       reportBuilderError(Location, {"redefinition of '" + Name + "'"});

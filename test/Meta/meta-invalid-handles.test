@@ -1,0 +1,50 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: block expects a function and a name
+; CHECK: function_type expects a result type and parameter list
+; CHECK: function expects a module, symbol, and function type
+; CHECK: global expects a module, symbol, and type
+; CHECK: param expects a block and a type
+; CHECK: alias expects a name, type, and target
+; CHECK: set_insertion_point expects an insertion point
+; CHECK: insertion_point_at_end expects a block
+; CHECK: metadata node operands are not metadata handles
+; CHECK: named metadata operands are not metadata handles
+; CHECK: struct_type expects a type list and packed flag
+; CHECK: function_type expects a result type and parameter list
+; CHECK: calling convention is out of range
+; CHECK: DLL storage class is out of range
+; CHECK: 'add' expects valid value handles
+
+proc_macro define void @bad_handles() {
+entry:
+  $bad_block = call block @pllvm.block(i64 1000000, "x")
+  %bad_type = call type @pllvm.function_type(i64 1000000, [])
+  %bad_function = call function @pllvm.function(i64 1000000, "f", i64 1000000)
+  %bad_global = call global @pllvm.global(i64 1000000, "g", i64 1000000)
+  %bad_param = call value @pllvm.param(i64 1000000, i64 1000000)
+  %bad_alias = call alias @pllvm.alias(i64 1000000, "a", i64 1000000, i64 1000000)
+  call void @pllvm.set_insertion_point(i64 1000000)
+  %bad_ip = call ip @pllvm.insertion_point_at_end(i64 1000000)
+  %bad_md = call metadata @pllvm.metadata_node([i64 1000000])
+  %bad_named = call metadata @pllvm.named_metadata("x", [i64 1000000])
+  %bad_struct = call type @pllvm.struct_type([i64 1000000], i64 0)
+  %bad_params = call type @pllvm.function_type(i32, [i64 1000000])
+
+  $m = call module @pllvm.current_module()
+  %ft = call type @pllvm.function_type(i32, [])
+  %f = call function @pllvm.function($m, "h", %ft)
+  %bb = call block @pllvm.block(%f, "entry")
+  %ip = call ip @pllvm.insertion_point_at_end(%bb)
+  call void @pllvm.set_insertion_point(%ip)
+  call void @pllvm.set_function_calling_conv(%f, i64 1)
+  call void @pllvm.set_function_dll_storage(%f, i64 99)
+  %bad_operand = call value @pllvm.add(%ft, %ft)
+  ret void
+}
+
+@bad_handles!()
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
