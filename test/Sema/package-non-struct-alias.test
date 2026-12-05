@@ -1,6 +1,6 @@
 ; RUN: rm -rf %t.dir && mkdir -p %t.dir/dep/src %t.dir/dep/api/src %t.dir/bin/src
-; RUN: cp %S/Inputs/pkg_dep.pll %t.dir/dep/src/lib.pll
-; RUN: cp %S/Inputs/pkg_main.pll %t.dir/bin/src/lib.pll
+; RUN: cat %S/Inputs/pkg_dep.pll > %t.dir/dep/src/lib.pll
+; RUN: cat %S/Inputs/pkg_main.pll > %t.dir/bin/src/lib.pll
 ; RUN: %pllvm --module-path dep --emit-interface %t.dir/dep/api/src/dep.plli --emit-obj %t.dir/dep/src/lib.pll -o %t.dir/dep/api/dep.o
 ; RUN: %pllvm --module-path bin --package dep=%t.dir/dep/api --emit-llvm-text %t.dir/bin/src/lib.pll -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
