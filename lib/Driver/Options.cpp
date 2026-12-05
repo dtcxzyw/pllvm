@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Driver/Options.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/Config/llvm-config.h"
@@ -73,11 +74,16 @@ static constexpr llvm::opt::OptTable::Info OptionInfoTable[] = {
 };
 #undef OPTION
 
+constexpr unsigned NumOptionSubCommands =
+    sizeof(OptionSubCommands) / sizeof(OptionSubCommands[0]);
+
 class PlLvmOptTable : public llvm::opt::GenericOptTable {
 public:
   PlLvmOptTable()
       : GenericOptTable(OptionStrTable, OptionPrefixesTable, OptionInfoTable,
-                        /*IgnoreCase=*/false, /*SubCommands=*/{},
+                        /*IgnoreCase=*/false,
+                        llvm::ArrayRef<llvm::opt::OptTable::SubCommand>(
+                            OptionSubCommands, NumOptionSubCommands),
                         OptionSubCommandIDsTable) {
     buildPrefixChars();
   }
