@@ -392,7 +392,7 @@ def _cargo_target_kind(kind: str) -> str:
 def _metadata_target(target: Target) -> dict:
     return {
         "kind": ["lib"] if target.is_library else [target.kind],
-        "crate_types": ["lib"] if target.is_library else ["bin"],
+        "crate_types": (list(target.crate_types) if target.is_library else ["bin"]),
         "name": target.name,
         "src_path": str(target.source),
         "edition": None,

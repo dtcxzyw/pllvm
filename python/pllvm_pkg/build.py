@@ -52,10 +52,12 @@ from .targets import (
     _module_search_dirs,
     _support_sources,
     collect_targets,
+    library_artifact_path,
     precompile_sources,
     prepare_package_api,
     select_targets,
     target_output_path,
+    target_platform,
     workspace_selection,
 )
 from .workspace import (
@@ -235,12 +237,15 @@ def _write_build_metadata(
     targets: dict[str, str],
     headers: dict[str, str],
     interfaces: dict[str, str],
+    artifacts: dict[str, dict[str, str]] | None = None,
 ) -> None:
     metadata: dict[str, object] = {
         "targets": targets,
         "headers": headers,
         "interfaces": interfaces,
     }
+    if artifacts:
+        metadata["artifacts"] = artifacts
     pgo_output = profile_config.get("pgo-output")
     if pgo_output:
         output_path = Path(str(pgo_output))
@@ -255,6 +260,63 @@ def _write_build_metadata(
             profile_path = root / profile_path
         metadata["pgo-profile"] = str(profile_path)
     (output_dir / "build.json").write_text(json.dumps(metadata, indent=2))
+
+
+def _without_lto(flags: list[str]) -> list[str]:
+    """Drop LTO options; library artifacts link native objects."""
+    result: list[str] = []
+    index = 0
+    while index < len(flags):
+        if flags[index] in ("--lto", "-lto") and index + 1 < len(flags):
+            index += 2
+            continue
+        result.append(flags[index])
+        index += 1
+    return result
+
+
+def _build_library_artifacts(
+    target: Target,
+    objects: list[str],
+    flags: list[str],
+    output_dir: Path,
+    platform: str,
+    progress: BuildProgress,
+) -> dict[str, Path] | None:
+    """Link a library target's static or shared artifacts."""
+    artifacts: dict[str, Path] = {}
+    for crate_type in target.crate_types:
+        if crate_type == "lib":
+            continue
+        artifact = library_artifact_path(output_dir, target, crate_type, platform)
+        artifact.parent.mkdir(parents=True, exist_ok=True)
+        command = [compiler()]
+        if crate_type == "staticlib":
+            command.append("--static-lib")
+        else:
+            command.append("--shared")
+        command.extend(["-o", str(artifact)])
+        for path in objects:
+            command.extend(["--link-object", str(path)])
+        # The shared command forwards the link inputs from the build flags,
+        # including dependency objects and local build inputs. The static
+        # command archives the same objects, so both artifacts can be consumed
+        # without linking the dependencies again.
+        command.extend(_without_lto(flags))
+        if progress.verbose:
+            print(" ".join(command), flush=True)
+        progress.clear()
+        result = subprocess.run(command)
+        if result.returncode != 0:
+            return None
+        if not artifact.exists():
+            raise SystemExit(f"pllvm: library artifact '{artifact}' was not produced")
+        artifacts[crate_type] = artifact
+        if crate_type == "dylib" and platform == "windows":
+            import_library = Path(str(artifact) + ".lib")
+            if import_library.exists():
+                artifacts["importlib"] = import_library
+    return artifacts
 
 
 def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> int:
@@ -704,6 +766,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                     )
                 ),
                 "library": target.is_library,
+                "subsystem": target.subsystem,
                 "output": str(
                     target_output_path(output_dir, target).relative_to(output_dir)
                 ),
@@ -846,6 +909,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             pass
 
     emit_llvm_text = bool(getattr(args, "emit_llvm_text", False))
+    platform = target_platform(getattr(args, "target", None))
 
     def _build_target(
         target: Target, group_flags: list[str]
@@ -926,6 +990,8 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             interface = output_dir / "cache" / f"{name}.plli"
             interface.parent.mkdir(parents=True, exist_ok=True)
             command.extend(["--emit-interface", str(interface)])
+        if target.subsystem and platform == "windows":
+            command.extend(["--subsystem", target.subsystem])
         if progress.verbose:
             print(" ".join(command), flush=True)
         progress.clear()
@@ -981,6 +1047,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
     built: dict[str, Path] = {}
     headers: dict[str, Path] = {}
     interfaces: dict[str, Path] = {}
+    library_artifacts: dict[str, dict[str, str]] = {}
     library_output: Path | None = None
     package_api: Path | None = None
     for kind in TARGET_KINDS:
@@ -1048,6 +1115,22 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                 headers[key] = header
             if target.is_library:
                 interfaces[key] = output_dir / "cache" / f"{target.name}.plli"
+                if not check_mode and not emit_llvm_text:
+                    artifacts = _build_library_artifacts(
+                        target,
+                        [str(output), *support_objects["lib"]],
+                        group_flags,
+                        output_dir,
+                        platform,
+                        progress,
+                    )
+                    if artifacts is None:
+                        return 1
+                    if artifacts:
+                        library_artifacts[key] = {
+                            crate_type: str(path)
+                            for crate_type, path in artifacts.items()
+                        }
     if built and not check_mode:
         _write_build_metadata(
             output_dir,
@@ -1056,5 +1139,6 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             {key: str(path) for key, path in built.items()},
             {key: str(path) for key, path in headers.items()},
             {key: str(path) for key, path in interfaces.items()},
+            library_artifacts,
         )
     return 0

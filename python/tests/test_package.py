@@ -1,4 +1,6 @@
+import json
 import subprocess
+from pathlib import Path
 
 from pllvm_pkg import build, cli, dependencies
 
@@ -1358,3 +1360,221 @@ def test_new_rejects_both_lib_and_bin(tmp_path, monkeypatch):
         assert "choose --lib or --bin" in str(error)
     else:
         raise AssertionError("new accepted both --lib and --bin")
+
+
+def test_crate_type_parsing_and_validation(tmp_path):
+    root = tmp_path / "pkg"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "lib.pll").write_text("")
+    manifest = root / "pllvm.toml"
+    manifest.write_text(
+        '[package]\nname = "pkg"\nversion = "0.1.0"\n'
+        '[lib]\nname = "pkg"\npath = "src/lib.pll"\n'
+        'crate-type = ["lib", "staticlib", "dylib"]\n'
+    )
+    document = cli.load_manifest(manifest)
+    targets = cli.collect_targets(document, root)
+    lib = next(target for target in targets if target.is_library)
+    assert lib.crate_types == ("lib", "staticlib", "dylib")
+
+    manifest.write_text(
+        '[package]\nname = "pkg"\nversion = "0.1.0"\n'
+        '[lib]\npath = "src/lib.pll"\ncrate-type = "dylib"\n'
+    )
+    document = cli.load_manifest(manifest)
+    lib = next(
+        target for target in cli.collect_targets(document, root) if target.is_library
+    )
+    assert lib.crate_types == ("dylib",)
+
+    for value, message in (
+        ('["bogus"]', "unknown crate-type"),
+        ('["dylib", "dylib"]', "duplicate crate-type"),
+        ("[]", "must not be empty"),
+        ("[1]", "must be a string or a list"),
+    ):
+        manifest.write_text(
+            '[package]\nname = "pkg"\nversion = "0.1.0"\n'
+            f'[lib]\npath = "src/lib.pll"\ncrate-type = {value}\n'
+        )
+        document = cli.load_manifest(manifest)
+        try:
+            cli.collect_targets(document, root)
+        except SystemExit as error:
+            assert message in str(error)
+        else:
+            raise AssertionError(f"crate-type {value} was accepted")
+
+
+def test_library_artifact_names():
+    assert cli.library_artifact_name("foo", "staticlib", "windows") == "foo.lib"
+    assert cli.library_artifact_name("foo", "staticlib", "unix") == "libfoo.a"
+    assert cli.library_artifact_name("foo", "staticlib", "darwin") == "libfoo.a"
+    assert cli.library_artifact_name("foo", "dylib", "windows") == "foo.dll"
+    assert cli.library_artifact_name("foo", "dylib", "unix") == "libfoo.so"
+    assert cli.library_artifact_name("foo", "dylib", "darwin") == "libfoo.dylib"
+    assert cli.library_artifact_name("foo", "lib", "unix") is None
+    assert cli.target_platform("x86_64-pc-windows-msvc") == "windows"
+    assert cli.target_platform("aarch64-apple-darwin") == "darwin"
+    assert cli.target_platform("aarch64-unknown-linux-gnu") == "unix"
+
+
+def test_build_produces_static_and_shared_artifacts(tmp_path, monkeypatch):
+    root = tmp_path / "pkg"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "lib.pll").write_text(
+        "define i32 @answer() {\nentry:\n  ret i32 42\n}\n"
+    )
+    (root / "pllvm.toml").write_text(
+        '[package]\nname = "pkg"\nversion = "0.1.0"\n'
+        '[lib]\nname = "pkg"\npath = "src/lib.pll"\n'
+        'crate-type = ["lib", "staticlib", "dylib"]\n'
+    )
+    calls = []
+
+    def fake_run(command, cwd=None, env=None, **kwargs):
+        calls.append(list(command))
+        if "-o" in command:
+            output = Path(command[command.index("-o") + 1])
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text("artifact")
+            if "--shared" in command:
+                Path(str(output) + ".lib").write_text("import")
+        if "--emit-header-dir" in command:
+            directory = Path(command[command.index("--emit-header-dir") + 1])
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "pkg.h").write_text("/* header */")
+
+        class Result:
+            returncode = 0
+            stdout = ""
+
+        return Result()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.chdir(root)
+    assert cli.main(["build"]) == 0
+
+    commands = [call for call in calls if call and call[0] == "pllvm"]
+    assert any("--static-lib" in command for command in commands)
+    assert any("--shared" in command for command in commands)
+
+    metadata = json.loads((root / "build" / "dev" / "build.json").read_text())
+    platform = cli.target_platform(None)
+    artifacts = metadata["artifacts"]["pkg"]
+    assert Path(artifacts["staticlib"]).name == cli.library_artifact_name(
+        "pkg", "staticlib", platform
+    )
+    assert Path(artifacts["dylib"]).name == cli.library_artifact_name(
+        "pkg", "dylib", platform
+    )
+    assert Path(artifacts["staticlib"]).is_file()
+    assert Path(artifacts["dylib"]).is_file()
+    if platform == "windows":
+        assert Path(artifacts["importlib"]).name == (
+            cli.library_artifact_name("pkg", "dylib", platform) + ".lib"
+        )
+        assert Path(artifacts["importlib"]).is_file()
+
+
+def test_bin_subsystem_parsing_and_validation(tmp_path):
+    root = tmp_path / "pkg"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "main.pll").write_text("")
+    manifest = root / "pllvm.toml"
+    manifest.write_text(
+        '[package]\nname = "pkg"\nversion = "0.1.0"\n'
+        '[[bin]]\nname = "gui"\npath = "src/main.pll"\nsubsystem = "windows"\n'
+    )
+    document = cli.load_manifest(manifest)
+    target = next(
+        target for target in cli.collect_targets(document, root) if target.kind == "bin"
+    )
+    assert target.subsystem == "windows"
+
+    manifest.write_text(
+        '[package]\nname = "pkg"\nversion = "0.1.0"\n'
+        '[[bin]]\nname = "gui"\npath = "src/main.pll"\nsubsystem = "bogus"\n'
+    )
+    document = cli.load_manifest(manifest)
+    try:
+        cli.collect_targets(document, root)
+    except SystemExit as error:
+        assert "subsystem must be" in str(error)
+    else:
+        raise AssertionError("unknown subsystem was accepted")
+
+    manifest.write_text(
+        '[package]\nname = "pkg"\nversion = "0.1.0"\n'
+        '[lib]\npath = "src/main.pll"\nsubsystem = "windows"\n'
+    )
+    document = cli.load_manifest(manifest)
+    try:
+        cli.collect_targets(document, root)
+    except SystemExit as error:
+        assert "cannot set subsystem" in str(error)
+    else:
+        raise AssertionError("library subsystem was accepted")
+
+
+def test_build_forwards_windows_subsystem(tmp_path, monkeypatch):
+    root = tmp_path / "pkg"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "main.pll").write_text(
+        "define i32 @main() {\nentry:\n  ret i32 0\n}\n"
+    )
+    (root / "pllvm.toml").write_text(
+        '[package]\nname = "pkg"\nversion = "0.1.0"\n'
+        '[[bin]]\nname = "pkg"\npath = "src/main.pll"\n'
+        'subsystem = "windows"\n'
+    )
+    calls = []
+
+    def fake_run(command, cwd=None, env=None, **kwargs):
+        calls.append(list(command))
+        if "-o" in command:
+            output = Path(command[command.index("-o") + 1])
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text("binary")
+        if "--emit-header-dir" in command:
+            directory = Path(command[command.index("--emit-header-dir") + 1])
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "pkg.h").write_text("/* header */")
+
+        class Result:
+            returncode = 0
+            stdout = ""
+
+        return Result()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(build, "target_platform", lambda target: "windows")
+    monkeypatch.chdir(root)
+    assert cli.main(["build"]) == 0
+    compiler_calls = [call for call in calls if call and call[0] == "pllvm"]
+    assert any(
+        "--subsystem" in command
+        and command[command.index("--subsystem") + 1] == "windows"
+        for command in compiler_calls
+    )
+
+
+def test_metadata_reports_crate_types(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "pkg"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "lib.pll").write_text("")
+    (root / "pllvm.toml").write_text(
+        '[package]\nname = "pkg"\nversion = "0.1.0"\n'
+        '[lib]\nname = "pkg"\npath = "src/lib.pll"\n'
+        'crate-type = ["dylib", "staticlib"]\n'
+    )
+    monkeypatch.chdir(root)
+    assert cli.main(["metadata", "--no-deps"]) == 0
+    output = capsys.readouterr().out
+    metadata = json.loads(output[output.index("{") :])
+    lib = next(
+        package["targets"][0]
+        for package in metadata["packages"]
+        if package["targets"][0]["kind"] == ["lib"]
+    )
+    assert lib["crate_types"] == ["dylib", "staticlib"]

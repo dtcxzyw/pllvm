@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import os
 import re
 import shutil
 import subprocess
@@ -25,6 +26,10 @@ from .workspace import (
 
 TARGET_KINDS = ("lib", "bin", "test", "bench", "example")
 
+# Artifacts a library target can produce. "lib" is the internal object that
+# package binaries link; the others are linkable outputs.
+CRATE_TYPES = ("lib", "staticlib", "dylib")
+
 
 TARGET_TABLE = {
     "bin": "bin",
@@ -43,7 +48,14 @@ DEFAULT_TARGET_DIR = {
 
 
 class Target:
-    __slots__ = ("kind", "name", "required_features", "source")
+    __slots__ = (
+        "crate_types",
+        "kind",
+        "name",
+        "required_features",
+        "source",
+        "subsystem",
+    )
 
     def __init__(
         self,
@@ -51,11 +63,15 @@ class Target:
         kind: str,
         source: Path,
         required_features: tuple[str, ...] = (),
+        crate_types: tuple[str, ...] = ("lib",),
+        subsystem: str | None = None,
     ) -> None:
         self.name = name
         self.kind = kind
         self.source = source
         self.required_features = required_features
+        self.crate_types = crate_types
+        self.subsystem = subsystem
 
     @property
     def is_library(self) -> bool:
@@ -63,6 +79,73 @@ class Target:
 
     def __repr__(self) -> str:
         return f"Target({self.kind}:{self.name})"
+
+
+def parse_crate_types(entry: dict, name: str) -> tuple[str, ...]:
+    """Validate the [lib] crate-type field and return the artifact kinds."""
+    value = entry.get("crate-type", "lib")
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, list) and all(isinstance(item, str) for item in value):
+        values = list(value)
+    else:
+        raise SystemExit(
+            f"pllvm: lib target '{name}' crate-type must be a string or a list "
+            "of strings"
+        )
+    if not values:
+        raise SystemExit(f"pllvm: lib target '{name}' crate-type must not be empty")
+    kinds: list[str] = []
+    for item in values:
+        if item not in CRATE_TYPES:
+            raise SystemExit(
+                f"pllvm: lib target '{name}' has unknown crate-type '{item}'; "
+                "expected one of lib, staticlib, or dylib"
+            )
+        if item in kinds:
+            raise SystemExit(
+                f"pllvm: lib target '{name}' has duplicate crate-type '{item}'"
+            )
+        kinds.append(item)
+    return tuple(kinds)
+
+
+def target_platform(target: str | None) -> str:
+    """Classify an explicit target triple, or the host when none is given."""
+    if target:
+        lower = target.lower()
+        if any(word in lower for word in ("windows", "msvc", "mingw")):
+            return "windows"
+        if any(word in lower for word in ("darwin", "apple")):
+            return "darwin"
+        return "unix"
+    if os.name == "nt":
+        return "windows"
+    if sys.platform == "darwin":
+        return "darwin"
+    return "unix"
+
+
+def library_artifact_name(name: str, crate_type: str, platform: str) -> str | None:
+    """Return the conventional artifact name, or None for the internal lib."""
+    if crate_type == "staticlib":
+        return f"{name}.lib" if platform == "windows" else f"lib{name}.a"
+    if crate_type == "dylib":
+        if platform == "windows":
+            return f"{name}.dll"
+        if platform == "darwin":
+            return f"lib{name}.dylib"
+        return f"lib{name}.so"
+    return None
+
+
+def library_artifact_path(
+    output_dir: Path, target: Target, crate_type: str, platform: str
+) -> Path:
+    name = library_artifact_name(target.name, crate_type, platform)
+    if name is None:
+        raise ValueError(f"crate type '{crate_type}' has no library artifact")
+    return output_dir / name
 
 
 def _target_entries(document, table: str) -> list[dict]:
@@ -127,6 +210,8 @@ def collect_targets(
         lib = document.get("lib")
         if isinstance(lib, dict):
             name = str(lib.get("name", package_name))
+            if "subsystem" in lib:
+                raise SystemExit(f"pllvm: lib target '{name}' cannot set subsystem")
             path = lib.get("path")
             source = (
                 (root / str(path))
@@ -138,7 +223,14 @@ def collect_targets(
                     raise SystemExit(
                         f"pllvm: lib target '{name}' source '{path}' does not exist"
                     )
-                targets.append(Target(name, "lib", source))
+                targets.append(
+                    Target(
+                        name,
+                        "lib",
+                        source,
+                        crate_types=parse_crate_types(lib, name),
+                    )
+                )
         elif include_auto:
             source = root / "src" / "lib.pll"
             if source.exists():
@@ -172,10 +264,27 @@ def collect_targets(
                 raise SystemExit(
                     f"pllvm: target '{name}' required-features must be a list"
                 )
+            subsystem = entry.get("subsystem")
+            if subsystem is not None:
+                if kind != "bin":
+                    raise SystemExit(
+                        f"pllvm: {kind} target '{name}' cannot set subsystem"
+                    )
+                if subsystem not in ("console", "windows"):
+                    raise SystemExit(
+                        f"pllvm: bin target '{name}' subsystem must be "
+                        '"console" or "windows"'
+                    )
             explicit_sources.add(source.resolve())
             explicit_names.add(name)
             targets.append(
-                Target(name, kind, source, tuple(str(item) for item in required))
+                Target(
+                    name,
+                    kind,
+                    source,
+                    tuple(str(item) for item in required),
+                    subsystem=subsystem,
+                )
             )
         if include_auto:
             for target in _discover_targets(root, kind, package_name):

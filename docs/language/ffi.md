@@ -190,6 +190,26 @@ and emits `#[c_include]` lines in source order. Declarations are wrapped in
 `build/<profile>/include` and records their paths in `build.json`.
 `--emit-header` and `--emit-header-dir` always write a header.
 
+### Windows DLLs
+
+A definition marked `dllexport` is exported from a Windows DLL. Combine it with
+`#[c_export]` so the generated header matches the exported symbol:
+
+```llvm
+#[c_header("mylib.h")]
+#[c_export("mylib_add")]
+define dllexport i32 @add(i32 %a, i32 %b) {
+entry:
+  %r = add i32 %a, %b
+  ret i32 %r
+}
+```
+
+Link the DLL with `pllvm --shared -o mylib.dll <source>`. The linker also writes
+`mylib.dll.lib`, which consumers pass when linking. A declaration marked
+`dllimport` imports the symbol. Package libraries can request the artifact with
+`crate-type = ["dylib"]`; see [Packages](../guide/packages.md).
+
 ## The bundled libc package
 
 The toolchain ships `pllvm.libc`, an opt-in set of declarations and constants

@@ -94,10 +94,50 @@ path = "tests/integration.pll"
 required-features = ["integration"]
 ```
 
+### Library artifacts
+
+A library produces the object and interface that package binaries link. Set
+`crate-type` on `[lib]` to also emit linkable artifacts:
+
+```toml
+[lib]
+name = "mylib"
+crate-type = ["lib", "staticlib", "dylib"]
+```
+
+| `crate-type` | Output |
+|---|---|
+| `lib` | Object and interface for the package's binaries (default). |
+| `staticlib` | `lib<name>.a` on Unix; `<name>.lib` on Windows. |
+| `dylib` | `lib<name>.so` on Linux, `lib<name>.dylib` on macOS, and `<name>.dll` plus `<name>.dll.lib` on Windows. |
+
+A static library bundles the package's objects together with the dependency
+objects the build already links. A shared library links them itself, and its
+consumers need the DLL import library on Windows. Windows shared libraries
+export only symbols marked `dllexport`; combine it with `#[c_export]` to
+generate the matching C header (see [C interoperability](../language/ffi.md)).
+The artifacts are recorded in `build.json` under `artifacts`.
+
+### Windows subsystem
+
+A binary target can select the PE subsystem:
+
+```toml
+[[bin]]
+name = "tool"
+path = "src/main.pll"
+subsystem = "windows"
+```
+
+`console` is the default. `windows` produces a GUI-subsystem executable without
+a console window. Programs keep the C `main` entry point, so the compiler links
+`mainCRTStartup` as the entry point. The setting is ignored for non-Windows
+targets.
+
 Output lives under `build/<profile>` for a standalone package and
-`build/<profile>/<package>` in a workspace. Binaries are at the root; tests,
-benchmarks, and examples use their own subdirectories. A cross-target build
-inserts the target triple before the package directory.
+`build/<profile>/<package>` in a workspace. Binaries and library artifacts are
+at the root; tests, benchmarks, and examples use their own subdirectories. A
+cross-target build inserts the target triple before the package directory.
 
 ## Dependencies
 

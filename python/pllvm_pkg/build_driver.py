@@ -131,6 +131,12 @@ class BuildContext:
     def default_build(self) -> None:
         if self.default_called:
             return
+        windows_target = False
+        if self.target:
+            lower = str(self.target).lower()
+            windows_target = any(word in lower for word in ("windows", "msvc", "mingw"))
+        else:
+            windows_target = os.name == "nt"
         for target in self.targets:
             name = str(target["name"])
             source = self._root / str(target["source"])
@@ -163,6 +169,8 @@ class BuildContext:
                 command.append(str(flag))
             for cfg in self.cfgs:
                 command.extend(["--cfg", str(cfg)])
+            if target.get("subsystem") and windows_target:
+                command.extend(["--subsystem", str(target["subsystem"])])
             if not target.get("library"):
                 for object_path in self.extra_objects:
                     command.extend(["--link-object", str(object_path)])
