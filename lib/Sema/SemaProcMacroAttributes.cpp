@@ -497,8 +497,21 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
   }
   if (Callee == "@pllvm.set_function_alignment" ||
       Callee == "@pllvm.set_function_preferred_alignment") {
-    if (Context.require(2) && PropertyHandle(0, ProcValue::Kind::Function))
-      (void)procInt(Args[1]);
+    if (Context.require(2) && PropertyHandle(0, ProcValue::Kind::Function)) {
+      uint64_t Alignment = procInt(Args[1]);
+      if (!isValidAlignment(Alignment)) {
+        error(DiagnosticID::err_invalid_attribute, Location,
+              {Callee == "@pllvm.set_function_alignment"
+                   ? "alignment must be a non-zero power of two"
+                   : "preferred alignment must be a non-zero power of two"});
+        return Result;
+      }
+      semir::Function &Function = Module.Functions[Args[0].ID];
+      if (Callee == "@pllvm.set_function_alignment")
+        Function.Alignment = Alignment;
+      else
+        Function.PreferredAlignment = Alignment;
+    }
     return Result;
   }
   if (Callee == "@pllvm.set_function_target_cpu" ||

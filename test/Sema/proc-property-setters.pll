@@ -7,7 +7,7 @@
 ; CHECK: %Named = type { i32 }
 ; CHECK: @named = global %Named zeroinitializer
 ; CHECK: @gvar = externally_initialized global i32 7, section "gsec"
-; CHECK: declare i32 @made() section "mysec"
+; CHECK: declare i32 @made() section "mysec" align 16 prefalign(32)
 
 proc_macro define void @gen() {
 entry:
@@ -16,6 +16,8 @@ entry:
   $ft = call type @pllvm.function_type($ty, [])
   $f = call function @pllvm.function($m, @made, $ft)
   call void @pllvm.set_function_section($f, "mysec")
+  call void @pllvm.set_function_alignment($f, i64 16)
+  call void @pllvm.set_function_preferred_alignment($f, i64 32)
   $st = call type @pllvm.struct_type_named([$ty], i64 0, "Named")
   $named = call global @pllvm.global($m, @named, $st)
   $g = call global @pllvm.global($m, @gvar, $ty)
