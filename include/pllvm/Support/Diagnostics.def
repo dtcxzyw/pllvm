@@ -75,8 +75,6 @@ PLLVM_DIAG(err_conflicting_attributes, Error,
            "'{0}' cannot be combined with '{1}'")
 PLLVM_DIAG(err_target_attribute, Error, "invalid target attribute: {0}")
 PLLVM_DIAG(err_c_abi, Error, "C interoperability error: {0}")
-PLLVM_DIAG(err_c_import_scope_token, Error,
-           "'::' is not valid in C outside a C23 attribute specification")
 PLLVM_DIAG(err_c_import_stack_exhausted, Error,
            "C header parsing exhausted the stack")
 PLLVM_DIAG(err_invalid_intrinsic, Error, "invalid intrinsic: {0}")

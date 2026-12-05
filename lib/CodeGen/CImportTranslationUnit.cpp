@@ -18,15 +18,12 @@
 #include "clang/Frontend/CompilerInvocation.h"
 #include "clang/Frontend/FrontendOptions.h"
 #include "clang/Lex/HeaderSearchOptions.h"
-#include "clang/Lex/Lexer.h"
 #include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Serialization/PCHContainerOperations.h"
 
 #include "llvm/ADT/SmallString.h"
-#include "llvm/ADT/StringSet.h"
 #include "llvm/Config/llvm-config.h"
 #include "llvm/Support/FileSystem.h"
-#include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Host.h"
@@ -136,183 +133,6 @@ CImporter::Impl::makeInvocation(llvm::StringRef Path, bool DetailedRecord) {
   for (const std::string &Define : Options.Defines)
     PreprocessorOpts.addMacroDef(Define);
   return Invocation;
-}
-
-/// Reject headers that clang's C parser cannot handle safely. A `::` token in
-/// a parenthesized expression loops forever: the type-specifier lookahead
-/// delegates to the scope annotator, which does nothing in C, and then
-/// recurses on the unchanged token (llvm/llvm-project#195367). `::` is only
-/// valid as an attribute-namespace qualifier inside a C23 attribute
-/// specification, so those tokens are accepted.
-///
-/// The scan covers the textual include closure because a stray token in an
-/// included header reaches the same parser. Includes that need preprocessing
-/// to resolve (#include_next, macro-expanded names, skipped conditional
-/// branches) are not followed; the scan is conservative rather than complete.
-namespace {
-
-struct ScopeTokenScanContext {
-  const clang::LangOptions &LangOpts;
-  DiagnosticEngine &Diagnostics;
-  llvm::SmallVector<llvm::StringRef, 16> BaseDirectories;
-  llvm::StringSet<> Visited;
-  unsigned Files = 0;
-};
-
-} // namespace
-
-static constexpr unsigned MaxScopeScanDepth = 64;
-static constexpr unsigned MaxScopeScanFiles = 4096;
-
-static bool scanScopeTokenBuffer(
-    ScopeTokenScanContext &Context, llvm::StringRef Data,
-    llvm::SmallVectorImpl<std::pair<std::string, bool>> &Includes) {
-  clang::Lexer Lexer(clang::SourceLocation(), Context.LangOpts, Data.begin(),
-                     Data.begin(), Data.end());
-  unsigned SquareDepth = 0;
-  unsigned ConsecutiveSquares = 0;
-  unsigned AttributeDepth = 0;
-  bool ExpectIncludeKeyword = false;
-  bool ExpectIncludeTarget = false;
-  size_t IncludeLineEnd = 0;
-  unsigned SkipUntil = 0;
-  unsigned PreviousTokenEnd = 0;
-  bool HavePreviousToken = false;
-  clang::Token Tok;
-  for (;;) {
-    Lexer.LexFromRawLexer(Tok);
-    if (Tok.is(clang::tok::eof))
-      return false;
-    unsigned TokenEnd = Lexer.getCurrentBufferOffset();
-    unsigned TokenLength = Tok.getLength();
-    unsigned TokenStart = TokenEnd >= TokenLength ? TokenEnd - TokenLength : 0;
-    // Comments produce no tokens, so a hash token with only horizontal space or
-    // comments between it and the previous token starts a directive.
-    bool AtLineStart = !HavePreviousToken ||
-                       Data.slice(PreviousTokenEnd, TokenStart).contains('\n');
-    PreviousTokenEnd = TokenEnd;
-    HavePreviousToken = true;
-    if (TokenStart < SkipUntil)
-      continue;
-    if ((ExpectIncludeKeyword || ExpectIncludeTarget) &&
-        TokenStart >= IncludeLineEnd) {
-      ExpectIncludeKeyword = false;
-      ExpectIncludeTarget = false;
-    }
-    if (Tok.is(clang::tok::hash) && AtLineStart) {
-      IncludeLineEnd = Data.find('\n', TokenStart);
-      if (IncludeLineEnd == llvm::StringRef::npos)
-        IncludeLineEnd = Data.size();
-      ExpectIncludeKeyword = true;
-      ExpectIncludeTarget = false;
-      continue;
-    }
-    if (Tok.is(clang::tok::l_square)) {
-      ++SquareDepth;
-      ++ConsecutiveSquares;
-      // A `[[` pair opens a C23 attribute specifier, the only place where a
-      // scope qualifier is legal in C. Brackets that merely continue an
-      // earlier unbalanced declarator must not be mistaken for one.
-      if (ConsecutiveSquares >= 2 && AttributeDepth == 0)
-        AttributeDepth = SquareDepth;
-      continue;
-    }
-    ConsecutiveSquares = 0;
-    if (Tok.is(clang::tok::r_square)) {
-      if (SquareDepth != 0)
-        --SquareDepth;
-      if (AttributeDepth != 0 && SquareDepth < AttributeDepth)
-        AttributeDepth = 0;
-      continue;
-    }
-    if (Tok.is(clang::tok::coloncolon) && AttributeDepth == 0) {
-      Context.Diagnostics.report(DiagnosticID::err_c_import_scope_token,
-                                 SourceLocation(), {});
-      return true;
-    }
-    if (ExpectIncludeKeyword) {
-      llvm::StringRef Spelling = Data.substr(TokenStart, TokenLength);
-      if (Tok.is(clang::tok::raw_identifier) && Spelling == "include") {
-        ExpectIncludeKeyword = false;
-        ExpectIncludeTarget = true;
-      } else {
-        // #include_next, #define, #endif, and other directives.
-        ExpectIncludeKeyword = false;
-      }
-      continue;
-    }
-    if (ExpectIncludeTarget) {
-      ExpectIncludeTarget = false;
-      if (Tok.is(clang::tok::string_literal)) {
-        llvm::StringRef Text = Data.substr(TokenStart, TokenLength);
-        if (Text.size() >= 2 && Text.front() == '"' && Text.back() == '"' &&
-            !Text.contains('\\'))
-          Includes.emplace_back(Text.slice(1, Text.size() - 1).str(), true);
-      } else if (Tok.is(clang::tok::less)) {
-        size_t Close = Data.find('>', TokenStart + 1);
-        size_t LineEnd = Data.find('\n', TokenStart + 1);
-        if (Close != llvm::StringRef::npos &&
-            (LineEnd == llvm::StringRef::npos || Close < LineEnd)) {
-          SkipUntil = static_cast<unsigned>(Close) + 1;
-          llvm::StringRef Name = Data.slice(TokenStart + 1, Close).trim();
-          if (!Name.contains('\\') && !Name.contains('"'))
-            Includes.emplace_back(Name.str(), false);
-        }
-      }
-    }
-  }
-}
-
-static bool scanScopeTokenFile(ScopeTokenScanContext &Context,
-                               llvm::StringRef Path, unsigned Depth) {
-  llvm::SmallString<256> Canonical;
-  if (llvm::sys::fs::real_path(Path, Canonical))
-    Canonical = Path;
-  if (!Context.Visited.insert(Canonical).second)
-    return false;
-  if (Depth > MaxScopeScanDepth || Context.Files >= MaxScopeScanFiles)
-    return false;
-  ++Context.Files;
-  auto Buffer = llvm::MemoryBuffer::getFile(Path);
-  if (!Buffer)
-    return false;
-  llvm::StringRef Data = (*Buffer)->getBuffer();
-  // A coloncolon token is spelled by two adjacent ':' bytes that a backslash
-  // newline could make adjacent in a buffer that does not spell "::", and a
-  // trigraph could introduce that backslash. Skip lexing only when neither a
-  // scope token nor an include directive can occur.
-  bool MayHaveScope = Data.contains(':') || Data.contains('\\') ||
-                      (Context.LangOpts.Trigraphs && Data.contains('?'));
-  if (!MayHaveScope && !Data.contains("include"))
-    return false;
-  llvm::SmallVector<std::pair<std::string, bool>, 8> Includes;
-  if (scanScopeTokenBuffer(Context, Data, Includes))
-    return true;
-  llvm::SmallString<256> Parent(Path);
-  llvm::sys::path::remove_filename(Parent);
-  for (const auto &Include : Includes) {
-    llvm::SmallVector<llvm::StringRef, 20> Directories;
-    if (Include.second)
-      Directories.push_back(Parent);
-    Directories.append(Context.BaseDirectories.begin(),
-                       Context.BaseDirectories.end());
-    llvm::SmallString<256> Resolved =
-        resolveHeaderPath(Directories, Include.first);
-    if (!llvm::sys::fs::exists(Resolved))
-      continue;
-    if (scanScopeTokenFile(Context, Resolved, Depth + 1))
-      return true;
-  }
-  return false;
-}
-
-static bool hasStrayScopeToken(llvm::StringRef Path,
-                               const clang::LangOptions &LangOpts,
-                               const CImportOptions &Options,
-                               DiagnosticEngine &Diagnostics) {
-  ScopeTokenScanContext Context{LangOpts, Diagnostics, {}, {}, 0};
-  collectHeaderDirectories(Options, Context.BaseDirectories);
-  return scanScopeTokenFile(Context, Path, 0);
 }
 
 #if defined(__unix__) || defined(__APPLE__)
@@ -471,8 +291,6 @@ CImporter::Impl::parseTranslationUnit(llvm::StringRef Path,
   Result->PCHContainerOps = std::make_shared<clang::PCHContainerOperations>();
   Result->Invocation = makeInvocation(Path, DetailedRecord);
   auto Invocation = Result->Invocation;
-  if (hasStrayScopeToken(Path, Invocation->getLangOpts(), Options, Diagnostics))
-    return nullptr;
   auto FileMgr = llvm::IntrusiveRefCntPtr<clang::FileManager>(
       new clang::FileManager(clang::FileSystemOptions()));
   StackOverflowRecovery Recovery;
