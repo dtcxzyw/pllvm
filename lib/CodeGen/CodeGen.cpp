@@ -526,6 +526,18 @@ archiveKindForTriple(llvm::StringRef Triple) {
   return llvm::object::Archive::K_GNU;
 }
 
+/// Returns true when LinkArgs already select Option, including options
+/// forwarded through -Wl, or /link.
+static bool hasLinkerOption(llvm::ArrayRef<std::string> LinkArgs,
+                            llvm::StringRef Option) {
+  for (llvm::StringRef Arg : LinkArgs) {
+    std::string Lower = Arg.lower();
+    if (llvm::StringRef(Lower).contains(Option))
+      return true;
+  }
+  return false;
+}
+
 llvm::Error writeStaticArchive(llvm::ArrayRef<std::string> Objects,
                                llvm::StringRef Output, llvm::StringRef Triple) {
   llvm::SmallVector<llvm::NewArchiveMember, 8> Members;
@@ -582,16 +594,8 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
     if (Triple.isOSWindows()) {
       // lld-link names the import library after /IMPLIB. Derive one unless the
       // caller already chose a path.
-      bool HasImportLibrary = false;
-      for (llvm::StringRef Arg : Settings.LinkArgs) {
-        std::string Lower = Arg.lower();
-        llvm::StringRef LowerRef(Lower);
-        if (LowerRef.starts_with("/implib:") ||
-            LowerRef.starts_with("-implib:") || LowerRef == "/implib" ||
-            LowerRef == "-implib")
-          HasImportLibrary = true;
-      }
-      if (!HasImportLibrary) {
+      if (!hasLinkerOption(Settings.LinkArgs, "/implib") &&
+          !hasLinkerOption(Settings.LinkArgs, "-implib")) {
         Arguments.push_back("-Xlinker");
         Arguments.push_back((llvm::Twine("/IMPLIB:") + Output + ".lib").str());
       }
@@ -615,14 +619,8 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
   if (!Settings.Subsystem.empty()) {
     if (!Triple.isOSWindows())
       return makeError("--subsystem is only supported for Windows targets");
-    bool HasEntryPoint = false;
-    for (llvm::StringRef Arg : Settings.LinkArgs) {
-      std::string Lower = Arg.lower();
-      llvm::StringRef LowerRef(Lower);
-      if (LowerRef.starts_with("/entry:") || LowerRef.starts_with("-entry:") ||
-          LowerRef == "/entry" || LowerRef == "-entry")
-        HasEntryPoint = true;
-    }
+    bool HasEntryPoint = hasLinkerOption(Settings.LinkArgs, "/entry") ||
+                         hasLinkerOption(Settings.LinkArgs, "-entry");
     Arguments.push_back("-Xlinker");
     std::string SubsystemName = llvm::StringRef(Settings.Subsystem).upper();
     Arguments.push_back("/SUBSYSTEM:" + SubsystemName);
