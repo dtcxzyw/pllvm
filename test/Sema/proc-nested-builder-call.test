@@ -1,0 +1,10 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: nested builder calls are not supported
+
+proc_macro define void @m() {
+entry:
+  call void @pllvm.set_insertion_point(@pllvm.insertion_point_at_end($bb))
+  ret void
+}
+
+@m!()

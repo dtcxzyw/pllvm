@@ -10,6 +10,13 @@
 
 namespace pllvm::meta {
 
+static bool isNestedBuilderCall(TokenCursor &Cursor) {
+  if (!Cursor.at(TokenKind::GlobalName) ||
+      Cursor.peek(1).Kind != TokenKind::LParen)
+    return false;
+  return stripSigil(Cursor.spelling()).starts_with("pllvm.");
+}
+
 llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
                                            builder::Handle Function,
                                            builder::Handle Entry,
@@ -521,6 +528,11 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
                                          "expected call arguments");
         llvm::SmallVector<builder::Handle, 4> Arguments;
         while (!Body.atEnd() && !Body.at(TokenKind::RParen)) {
+          if (isNestedBuilderCall(Body))
+            return llvm::createStringError(
+                llvm::inconvertibleErrorCode(),
+                "nested builder calls are not supported; assign the result to "
+                "a meta handle first");
           auto Argument = operand(Body);
           if (!Argument)
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
@@ -813,6 +825,11 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
                                        "expected call arguments");
       llvm::SmallVector<builder::Handle, 4> Arguments;
       while (!Body.atEnd() && !Body.at(TokenKind::RParen)) {
+        if (isNestedBuilderCall(Body))
+          return llvm::createStringError(
+              llvm::inconvertibleErrorCode(),
+              "nested builder calls are not supported; assign the result to "
+              "a meta handle first");
         auto Argument = operand(Body);
         if (!Argument)
           return llvm::createStringError(llvm::inconvertibleErrorCode(),

@@ -9,7 +9,8 @@
 
 proc_macro define void @m(value $a) {
 entry:
-  call void @pllvm.set_insertion_point(@pllvm.insertion_point_before($a))
+  $ip = call ip @pllvm.insertion_point_before($a)
+  call void @pllvm.set_insertion_point($ip)
   $x = call value @pllvm.add($a, $a)
   ret void
 }

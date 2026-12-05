@@ -19,7 +19,8 @@ entry:
   $f = call function @pllvm.current_function()
   $then = call block @pllvm.block($f, "macro.then")
   call void @pllvm.cond_br($cond, $then, $cont)
-  call void @pllvm.set_insertion_point(@pllvm.insertion_point_at_end($then))
+  $then_ip = call ip @pllvm.insertion_point_at_end($then)
+  call void @pllvm.set_insertion_point($then_ip)
   call void @pllvm.br($cont)
   ret void
 }

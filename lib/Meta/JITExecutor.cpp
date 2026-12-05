@@ -46,8 +46,13 @@ llvm::Error Compiler::compile(const FunctionDefinition &Definition,
                                    "cannot create meta JIT entry");
   auto Compiled =
       compileBody(Definition, Function, Entry, Arguments, ParameterCount);
-  if (!Compiled)
-    return Compiled.takeError();
+  if (!Compiled) {
+    std::string Error = llvm::toString(Compiled.takeError());
+    if (!CompileError.empty())
+      Error = CompileError;
+    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
+                                   Error.c_str());
+  }
   if (!*Compiled)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "meta function has no return");

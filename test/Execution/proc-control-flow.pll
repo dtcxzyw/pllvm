@@ -17,12 +17,15 @@ entry:
   $no = call block @pllvm.block($f, "no")
   $x = call value @pllvm.param($entry, i32, "x")
   %seven = add i64 3, 4
-  call void @pllvm.set_insertion_point(@pllvm.insertion_point_at_end($entry))
+  $entry_ip = call ip @pllvm.insertion_point_at_end($entry)
+  call void @pllvm.set_insertion_point($entry_ip)
   $cmp = call value @pllvm.icmp(i64 0, $x, i32 7)
   call void @pllvm.cond_br($cmp, $yes, $no)
-  call void @pllvm.set_insertion_point(@pllvm.insertion_point_at_end($yes))
+  $yes_ip = call ip @pllvm.insertion_point_at_end($yes)
+  call void @pllvm.set_insertion_point($yes_ip)
   call void @pllvm.ret($x)
-  call void @pllvm.set_insertion_point(@pllvm.insertion_point_at_end($no))
+  $no_ip = call ip @pllvm.insertion_point_at_end($no)
+  call void @pllvm.set_insertion_point($no_ip)
   call void @pllvm.ret(i32 0)
   ret void
 }
