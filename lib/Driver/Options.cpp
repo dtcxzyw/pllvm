@@ -74,17 +74,20 @@ static constexpr llvm::opt::OptTable::Info OptionInfoTable[] = {
 };
 #undef OPTION
 
-constexpr unsigned NumOptionSubCommands =
+// The generated array is empty for the current table. Keep the zero length
+// from selecting ArrayRef's pointer-range overload.
+constexpr size_t NumOptionSubCommands =
     sizeof(OptionSubCommands) / sizeof(OptionSubCommands[0]);
 
 class PlLvmOptTable : public llvm::opt::GenericOptTable {
 public:
   PlLvmOptTable()
-      : GenericOptTable(OptionStrTable, OptionPrefixesTable, OptionInfoTable,
-                        /*IgnoreCase=*/false,
-                        llvm::ArrayRef<llvm::opt::OptTable::SubCommand>(
-                            OptionSubCommands, NumOptionSubCommands),
-                        OptionSubCommandIDsTable) {
+      : GenericOptTable(
+            OptionStrTable, OptionPrefixesTable, OptionInfoTable,
+            /*IgnoreCase=*/false,
+            llvm::ArrayRef<llvm::opt::OptTable::SubCommand>(
+                OptionSubCommands, static_cast<size_t>(NumOptionSubCommands)),
+            OptionSubCommandIDsTable) {
     buildPrefixChars();
   }
 };
