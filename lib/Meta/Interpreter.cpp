@@ -105,7 +105,7 @@ static const llvm::fltSemantics &floatSemantics(semir::FloatKind Kind) {
   case semir::FloatKind::PPC_FP128:
     return llvm::APFloat::PPCDoubleDouble();
   }
-  return llvm::APFloat::IEEEdouble();
+  llvm_unreachable("unknown meta floating-point kind");
 }
 
 static bool isIntegerTypeName(llvm::StringRef Spelling, unsigned &Bits) {
@@ -235,12 +235,10 @@ struct Interpreter::Impl {
     if (ActiveTokens && Location.isValid()) {
       uint32_t Line = ActiveTokens->getLine(Location);
       const Token &Token = ActiveTokens->getToken(Location);
-      uint32_t Column = 1;
-      if (const SourceManager *Manager = &ActiveTokens->getSourceManager()) {
-        SourceLocation SourceLocation =
-            Manager->getLocation(ActiveTokens->getFileID(), Token.Offset);
-        Column = Manager->getLineCol(SourceLocation).Column;
-      }
+      const SourceManager &Manager = ActiveTokens->getSourceManager();
+      SourceLocation SourceLocation =
+          Manager.getLocation(ActiveTokens->getFileID(), Token.Offset);
+      uint32_t Column = Manager.getLineCol(SourceLocation).Column;
       return error(Message + " at line " + llvm::Twine(Line) + ":" +
                    llvm::Twine(Column));
     }
@@ -412,15 +410,10 @@ struct Interpreter::Impl {
     return Slot.get();
   }
 
-  llvm::Expected<ParsedFunction *>
-  getFunction(const MetaFunctionDefinition &Definition) {
-    return parseFunction(Definition);
-  }
-
   llvm::Expected<Value>
   evaluateDefinition(const MetaFunctionDefinition &Definition,
                      llvm::ArrayRef<Value> Arguments) {
-    auto FunctionOrErr = getFunction(Definition);
+    auto FunctionOrErr = parseFunction(Definition);
     if (!FunctionOrErr)
       return FunctionOrErr.takeError();
     ParsedFunction &Function = **FunctionOrErr;

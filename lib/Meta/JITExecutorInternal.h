@@ -187,10 +187,9 @@ public:
   Compiler(Runtime &Runtime, builder::Builder &Builder)
       : RuntimeRef(Runtime), Layout(Runtime.dataLayout()), Builder(Builder) {}
 
-  llvm::Expected<Value> compile(const FunctionDefinition &Definition,
-                                llvm::ArrayRef<Value> Arguments,
-                                llvm::StringRef FunctionName,
-                                unsigned &ParameterCount);
+  llvm::Error compile(const FunctionDefinition &Definition,
+                      llvm::ArrayRef<Value> Arguments,
+                      llvm::StringRef FunctionName, unsigned &ParameterCount);
 
 private:
   bool parseVectorType(TokenCursor &Cursor, uint64_t &Count, bool &IsFloat,
@@ -204,7 +203,7 @@ private:
                                    builder::Handle Entry,
                                    llvm::ArrayRef<Value> Arguments,
                                    unsigned &ParameterCount);
-  builder::Handle evaluateQuote(TokenCursor &Cursor, TokenIndex Location,
+  builder::Handle evaluateQuote(TokenCursor &Cursor,
                                 builder::Handle &ImplicitQuote,
                                 bool &HasImplicitQuote, bool Accumulate);
 

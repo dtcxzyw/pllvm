@@ -4,11 +4,9 @@
 namespace pllvm::meta {
 
 builder::Handle Compiler::evaluateQuote(TokenCursor &Cursor,
-                                        TokenIndex Location,
                                         builder::Handle &ImplicitQuote,
                                         bool &HasImplicitQuote,
                                         bool Accumulate) {
-  (void)Location;
   Cursor.consumeKeyword("quote");
   if (!Cursor.consume(TokenKind::LBrace))
     return builder::InvalidHandle;
@@ -53,10 +51,8 @@ builder::Handle Compiler::evaluateQuote(TokenCursor &Cursor,
       }
       builder::Handle Line =
           Builder.constantInteger(I64, Tokens.getLine(Token));
-      builder::Handle Splice =
-          Emitter->emitHostCall(Current, "pllvm.meta.quote_splice", I64,
-                                {I64, I64, I64}, {Quote, Found->second, Line});
-      (void)Splice;
+      Emitter->emitHostCall(Current, "pllvm.meta.quote_splice", I64,
+                            {I64, I64, I64}, {Quote, Found->second, Line});
       continue;
     }
     llvm::StringRef Spelling = Tokens.getSpelling(Token);
@@ -65,10 +61,9 @@ builder::Handle Compiler::evaluateQuote(TokenCursor &Cursor,
         I64, static_cast<uint64_t>(Tokens.getToken(Token).Kind));
     builder::Handle Length = Builder.constantInteger(I64, Spelling.size());
     builder::Handle Line = Builder.constantInteger(I64, Tokens.getLine(Token));
-    builder::Handle Append = Emitter->emitHostCall(
-        Current, "pllvm.meta.quote_append", I64, {I64, I64, Ptr, I64, I64},
-        {Quote, Kind, Text, Length, Line});
-    (void)Append;
+    Emitter->emitHostCall(Current, "pllvm.meta.quote_append", I64,
+                          {I64, I64, Ptr, I64, I64},
+                          {Quote, Kind, Text, Length, Line});
   }
   builder::Handle Finish =
       Emitter->declareHost("pllvm.meta.quote_finish", I64, {I64});

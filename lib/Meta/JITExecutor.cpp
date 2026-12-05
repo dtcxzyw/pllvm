@@ -20,10 +20,10 @@ extern "C" void pllvmMetaJitResetError();
 
 namespace pllvm::meta {
 
-llvm::Expected<Value> Compiler::compile(const FunctionDefinition &Definition,
-                                        llvm::ArrayRef<Value> Arguments,
-                                        llvm::StringRef FunctionName,
-                                        unsigned &ParameterCount) {
+llvm::Error Compiler::compile(const FunctionDefinition &Definition,
+                              llvm::ArrayRef<Value> Arguments,
+                              llvm::StringRef FunctionName,
+                              unsigned &ParameterCount) {
   CompileError.clear();
   I8 = Builder.integerType(8);
   I1 = Builder.integerType(1);
@@ -66,7 +66,7 @@ llvm::Expected<Value> Compiler::compile(const FunctionDefinition &Definition,
   if (!Builder.verify(Error))
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "meta JIT verification: " + Error);
-  return llvm::Expected<Value>(Value{});
+  return llvm::Error::success();
 }
 
 JITExecutor::JITExecutor(Runtime &Runtime, DiagnosticEngine &Diagnostics)
@@ -110,8 +110,8 @@ llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
     unsigned ParameterCount = 0;
     auto Compiled =
         Compiler.compile(Definition, Arguments, SymbolName, ParameterCount);
-    if (!Compiled)
-      return Compiled.takeError();
+    if (Compiled)
+      return Compiled;
     auto Module = Builder.takeModule();
     if (llvm::Error Error = Cache.Jit->addModule(std::move(Module)))
       return Error;

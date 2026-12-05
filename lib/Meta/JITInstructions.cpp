@@ -16,7 +16,6 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
                                            llvm::ArrayRef<Value> Arguments,
                                            unsigned &ParameterCount) {
   assert(Emitter && "compiler emitter must be configured before lowering");
-  (void)Function;
   CurrentDefinition = &Definition;
   llvm::ArrayRef<Parameter> ParameterList = Definition.Parameters;
   llvm::SmallVector<Parameter, 0> ParsedParameters;
@@ -123,9 +122,8 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
       continue;
     }
     if (Body.atKeyword("quote")) {
-      TokenIndex Location = Body.getIndex();
-      if (evaluateQuote(Body, Location, ImplicitQuote, HasImplicitQuote,
-                        true) == builder::InvalidHandle)
+      if (evaluateQuote(Body, ImplicitQuote, HasImplicitQuote, true) ==
+          builder::InvalidHandle)
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        CompileError.empty()
                                            ? "cannot evaluate quote"
@@ -133,7 +131,6 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
       continue;
     }
     if (Body.atKeyword("ret")) {
-      TokenIndex Location = Body.getIndex();
       uint32_t Line = Body.getTokens().getLine(Body.getIndex());
       Body.advance();
       if (Body.atKeyword("void")) {
@@ -158,8 +155,8 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         else if (!TypeKeyword)
           readScalarType(Body, ValueBits, ValueFloat);
         if (Body.atKeyword("quote")) {
-          builder::Handle Quote = evaluateQuote(Body, Location, ImplicitQuote,
-                                                HasImplicitQuote, false);
+          builder::Handle Quote =
+              evaluateQuote(Body, ImplicitQuote, HasImplicitQuote, false);
           if (Quote == builder::InvalidHandle)
             return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                            CompileError.empty()
@@ -175,7 +172,6 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
       }
       SawReturn = true;
       CurrentTerminated = true;
-      (void)Location;
       while (!Body.atEnd() && Body.getTokens().getLine(Body.getIndex()) == Line)
         Body.advance();
       continue;
@@ -268,9 +264,8 @@ llvm::Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
       uint32_t Line = Body.getTokens().getLine(Body.getIndex());
       Body.advance(2);
       if (Body.atKeyword("quote")) {
-        TokenIndex Location = Body.getIndex();
-        builder::Handle Quote = evaluateQuote(Body, Location, ImplicitQuote,
-                                              HasImplicitQuote, false);
+        builder::Handle Quote =
+            evaluateQuote(Body, ImplicitQuote, HasImplicitQuote, false);
         if (Quote == builder::InvalidHandle)
           return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                          CompileError.empty()

@@ -9,6 +9,7 @@
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/Support/ErrorHandling.h"
 
 #include <algorithm>
 #include <cctype>
@@ -46,7 +47,7 @@ static const llvm::fltSemantics &floatSemantics(FloatType Type) {
   case FloatType::PPC_FP128:
     return llvm::APFloat::PPCDoubleDouble();
   }
-  return llvm::APFloat::IEEEdouble();
+  llvm_unreachable("unknown meta floating-point kind");
 }
 
 static bool isIntegerName(llvm::StringRef Spelling, unsigned &Bits) {
@@ -128,9 +129,6 @@ struct TypeSpec {
   FloatType Float = FloatType::Double;
   ValueKind Meta = ValueKind::Value;
   llvm::StringRef Spelling;
-  std::vector<TypeSpec> Elements;
-  uint64_t ArrayCount = 0;
-  bool Packed = false;
 
   bool isInteger() const { return TypeKind == Kind::Integer; }
   bool isFloat() const { return TypeKind == Kind::Float; }
@@ -240,26 +238,21 @@ static bool parseTypeSpec(TokenCursor &Cursor, TypeSpec &Type) {
       Type.TypeKind = TypeSpec::Kind::Aggregate;
       Type.Spelling = "[";
       Cursor.advance();
-      if (Cursor.at(TokenKind::Integer)) {
-        Cursor.spelling().getAsInteger(10, Type.ArrayCount);
+      if (Cursor.at(TokenKind::Integer))
         Cursor.advance();
-      }
       Cursor.consumeKeyword("x");
       TypeSpec Element;
-      if (parseTypeSpec(Cursor, Element))
-        Type.Elements.push_back(std::move(Element));
+      parseTypeSpec(Cursor, Element);
       Cursor.consume(TokenKind::RBracket);
       return true;
     }
     if (Opener == TokenKind::Less && Cursor.peek(1).Kind == TokenKind::LBrace) {
       Type.TypeKind = TypeSpec::Kind::Aggregate;
-      Type.Packed = true;
       Cursor.advance(2);
       while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
         TypeSpec Element;
         if (!parseTypeSpec(Cursor, Element))
           break;
-        Type.Elements.push_back(std::move(Element));
         if (!Cursor.consume(TokenKind::Comma))
           break;
       }
@@ -274,7 +267,6 @@ static bool parseTypeSpec(TokenCursor &Cursor, TypeSpec &Type) {
         TypeSpec Element;
         if (!parseTypeSpec(Cursor, Element))
           break;
-        Type.Elements.push_back(std::move(Element));
         if (!Cursor.consume(TokenKind::Comma))
           break;
       }

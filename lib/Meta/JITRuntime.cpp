@@ -31,30 +31,6 @@ static uint64_t box(Value MetaValue) { return boxValue(std::move(MetaValue)); }
 
 extern "C" {
 
-uint64_t pllvmMetaJitBoxInt(uint64_t Value) {
-  return box(Value::integer(llvm::APInt(64, Value)));
-}
-
-uint64_t pllvmMetaJitBoxFloat(double Value) {
-  return box(Value::floating(llvm::APFloat(Value)));
-}
-
-uint64_t pllvmMetaJitBoxString(const char *Data, size_t Length) {
-  return box(
-      Value::text(ValueKind::String, std::string(Data ? Data : "", Length)));
-}
-
-uint64_t pllvmMetaJitBoxSymbol(const char *Data, size_t Length) {
-  return box(
-      Value::text(ValueKind::Symbol, std::string(Data ? Data : "", Length)));
-}
-
-uint64_t pllvmMetaJitBoxNull() {
-  Value NullValue;
-  NullValue.Kind = ValueKind::Null;
-  return box(std::move(NullValue));
-}
-
 uint64_t pllvmMetaJitTruthy(uint64_t Handle) {
   Value *MetaValue = get(Handle);
   if (!MetaValue)
@@ -637,23 +613,6 @@ uint64_t pllvmMetaJitCall(uint64_t RuntimeHandle, const char *Callee,
   return box(std::move(*Result));
 }
 
-uint64_t pllvmMetaJitLookup(uint64_t RuntimeHandle, const char *Name,
-                            size_t Length, uint64_t Location) {
-  (void)Location;
-  auto *RuntimePointer = reinterpret_cast<Runtime *>(RuntimeHandle);
-  if (!RuntimePointer) {
-    setError("missing meta runtime");
-    return 0;
-  }
-  auto Result =
-      RuntimePointer->findConstant(llvm::StringRef(Name ? Name : "", Length));
-  if (!Result) {
-    setError(llvm::toString(Result.takeError()));
-    return 0;
-  }
-  return box(std::move(*Result));
-}
-
 uint64_t pllvmMetaJitType(uint64_t RuntimeHandle, const char *Text,
                           size_t Length, uint64_t Location) {
   auto *RuntimePointer = reinterpret_cast<Runtime *>(RuntimeHandle);
@@ -688,17 +647,12 @@ void pllvmMetaJitResetError() { JITError.clear(); }
 void registerJITRuntimeSymbols(llvm::orc::LLJIT &Jit) {
   llvm::orc::ExecutionSession &Session = Jit.getExecutionSession();
   llvm::orc::SymbolMap Symbols;
-  Symbols.reserve(21);
+  Symbols.reserve(15);
   auto Add = [&](llvm::StringRef Name, auto *Function) {
     llvm::orc::ExecutorAddr Address =
         llvm::orc::ExecutorAddr::fromPtr(Function);
     Symbols[Session.intern(Name)] = {Address, llvm::JITSymbolFlags::Exported};
   };
-  Add("pllvm_meta_jit_box_int", &pllvmMetaJitBoxInt);
-  Add("pllvm_meta_jit_box_float", &pllvmMetaJitBoxFloat);
-  Add("pllvm_meta_jit_box_string", &pllvmMetaJitBoxString);
-  Add("pllvm_meta_jit_box_symbol", &pllvmMetaJitBoxSymbol);
-  Add("pllvm_meta_jit_box_null", &pllvmMetaJitBoxNull);
   Add("pllvm_meta_jit_truthy", &pllvmMetaJitTruthy);
   Add("pllvm_meta_jit_binary", &pllvmMetaJitBinary);
   Add("pllvm_meta_jit_icmp", &pllvmMetaJitIcmp);
@@ -711,7 +665,6 @@ void registerJITRuntimeSymbols(llvm::orc::LLJIT &Jit) {
   Add("pllvm_meta_jit_shuffle", &pllvmMetaJitShuffle);
   Add("pllvm_meta_jit_gep", &pllvmMetaJitGep);
   Add("pllvm_meta_jit_call", &pllvmMetaJitCall);
-  Add("pllvm_meta_jit_lookup", &pllvmMetaJitLookup);
   Add("pllvm_meta_jit_type", &pllvmMetaJitType);
   Add("pllvm_meta_jit_pending_error", &pllvmMetaJitPendingError);
   Add("pllvm_meta_jit_reset_error", &pllvmMetaJitResetError);
