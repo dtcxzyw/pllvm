@@ -82,10 +82,13 @@ skipped with a warning. Function-like macros and macros that cannot be evaluated
 are skipped with a diagnostic.
 
 Include paths and defines come from the package `[c]` section or the compiler's
-`--c-include` and `--c-define` flags. Importing a header does not link a
-library; link flags belong in the manifest or profile. Results are cached by
-header set, include paths, defines, target, C standard, and compiler version.
-`importC` does not participate in the module import graph.
+`--c-include` and `--c-define` flags. The importer asks the clang driver for the
+target configuration, so the driver's target defaults (including the Microsoft
+extensions and the Visual Studio and Windows SDK include directories) apply
+without restating them. Importing a header does not link a library; link flags
+belong in the manifest or profile. Results are cached by header set, include
+paths, defines, target, C standard, and compiler version. `importC` does not
+participate in the module import graph.
 
 A plain `importC` binding is local to its module. Use `pub importC` to put the
 imported functions, globals, and types in the module interface:

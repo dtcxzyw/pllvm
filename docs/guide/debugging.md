@@ -43,6 +43,19 @@ In a manifest, `debug = "full"` or `debug = "line-tables"` sets the profile
 default. `split-debuginfo` and `debug-info-format` control packaging. A release
 profile commonly uses line tables only.
 
+### Windows
+
+Windows debuggers read CodeView, so `-g` and `-gline-tables-only` select CodeView
+automatically when the target is Windows, and a debug link writes a PDB next to
+the executable or DLL. `-gdwarf-4` or `-gdwarf-5` keeps DWARF on Windows when a
+different consumer needs it, and `-gcodeview` selects CodeView explicitly.
+Linux and macOS targets keep DWARF.
+
+For the PDB to describe everything, link the same debug configuration: the
+compiler already passes `/DEBUG` for Windows debug links. `llvm-readobj
+--sections` shows the CodeView `.debug$S` and `.debug$T` sections in objects,
+and `llvm-pdbutil dump -modules` reads the PDB.
+
 ## When verification fails
 
 The compiler verifies each lowered function and the complete module before

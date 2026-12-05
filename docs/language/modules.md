@@ -82,6 +82,11 @@ reference an `internal` or `private` function, global, or alias. The compiler
 rejects such a definition instead of leaving every importer with an undeclared
 symbol.
 
+A `linkonce` or `linkonce_odr` function or global gets a COMDAT automatically on
+ELF and COFF targets: pllvm names the group after the symbol and uses the `any`
+selection kind. Do not spell out a `comdat` for those symbols. Mach-O has no
+COMDAT sections, so the symbol is emitted as written.
+
 ## Re-exported declarations
 
 A declaration is local by default. Add `pub` to put it in the interface:
