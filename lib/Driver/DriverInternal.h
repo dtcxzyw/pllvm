@@ -28,14 +28,6 @@
 
 namespace pllvm::driver {
 
-/// One importC statement's header set. Each statement is parsed as its own
-/// translation unit, so the cache fingerprint must be computed per set rather
-/// than over every header imported by the module.
-using CHeaderSet = llvm::SmallVector<std::string, 2>;
-
-void collectImportCHeaders(const ParsedFile &Parsed,
-                           llvm::SmallVectorImpl<CHeaderSet> &HeaderSets);
-
 /// The source file and prebuilt interface selected for a module path.
 struct ResolvedSource {
   std::string Canonical;
@@ -65,7 +57,6 @@ struct ImportSpec {
 
 /// A compiled module and the inputs and artifacts that belong to it.
 struct ModuleUnit {
-  std::string Path;
   std::string ModulePath;
   std::unique_ptr<semir::Module> Interface;
   std::unique_ptr<MetaExports> CompileTimeExports;
@@ -73,7 +64,6 @@ struct ModuleUnit {
   std::string ObjectPath;
   std::string SplitDwarfName;
   bool InProgress = false;
-  bool Compiled = false;
   uint64_t CacheHash = 0;
   std::unique_ptr<ParsedFile> Parsed;
   llvm::SmallVector<std::unique_ptr<TokenizedBuffer>, 0> MetaBuffers;
@@ -262,14 +252,11 @@ codegen::TargetSettings makeTargetSettings(const Options &Options);
 
 bool wantsOptimizationRemarks(const Options &Options);
 llvm::Expected<llvm::remarks::Format> parseRemarkFormat(const Options &Options);
-std::string defaultRecordPath(llvm::StringRef Output,
-                              llvm::remarks::Format Format);
 std::string defaultOutputPath(llvm::StringRef Input, const Options &Options);
 
 void applyOutputKind(codegen::EmissionSettings &Settings,
                      const Options &Options, codegen::OutputKind Kind);
 codegen::EmissionSettings makeEmissionSettings(const Options &Options);
-codegen::LinkSettings makeLinkSettings(const Options &Options);
 
 /// Resolves a package-qualified module name to its prebuilt interface.
 std::string resolveInterfaceModule(llvm::StringRef Module,

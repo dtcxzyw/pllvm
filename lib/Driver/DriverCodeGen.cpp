@@ -49,8 +49,8 @@ parseRemarkFormat(const Options &Options) {
   return llvm::remarks::parseFormat(Options.OptimizationRecordFormat);
 }
 
-std::string defaultRecordPath(llvm::StringRef Output,
-                              llvm::remarks::Format Format) {
+static std::string defaultRecordPath(llvm::StringRef Output,
+                                     llvm::remarks::Format Format) {
   llvm::SmallString<256> Path(Output);
   llvm::sys::path::replace_extension(Path, "");
   Path += Format == llvm::remarks::Format::Bitstream ? ".opt.bitstream"
@@ -110,7 +110,7 @@ codegen::EmissionSettings makeEmissionSettings(const Options &Options) {
   return Settings;
 }
 
-codegen::LinkSettings makeLinkSettings(const Options &Options) {
+static codegen::LinkSettings makeLinkSettings(const Options &Options) {
   codegen::LinkSettings Settings;
   Settings.Triple = Options.Target;
   if (!Options.LTO.empty() && Options.LTO != "false" && Options.LTO != "none")
@@ -124,8 +124,7 @@ codegen::LinkSettings makeLinkSettings(const Options &Options) {
   Settings.Verbose = Options.Verbose;
   // LTO runs the optimization pipeline during the link, so that invocation is
   // where remarks and records are produced.
-  bool Lto = !Settings.LTO.empty() && Settings.LTO != "false" &&
-             Settings.LTO != "none";
+  bool Lto = !Settings.LTO.empty();
   if (Lto) {
     Settings.RpassRemarks = Options.RpassRemarks;
     Settings.RpassMissedRemarks = Options.RpassMissedRemarks;
@@ -158,39 +157,26 @@ int writeProgramOutput(const Options &Options, llvm::Module &Module,
 
 int writeProgramHeader(const Options &Options, const ModuleUnit &MainUnit,
                        llvm::StringRef ModulePath, llvm::StringRef Output) {
+  std::string HeaderName = MainUnit.Interface->CHeaderName;
+  if (HeaderName.empty()) {
+    llvm::StringRef ModuleName = llvm::StringRef(ModulePath).rsplit('.').second;
+    if (ModuleName.empty())
+      ModuleName = ModulePath;
+    llvm::SmallString<256> Path(ModuleName);
+    llvm::sys::path::replace_extension(Path, "h");
+    HeaderName = Path.str().str();
+  }
   std::string HeaderPath = Options.EmitHeaderPath;
-  if (HeaderPath.empty() && Options.EmitHeaderDir.empty() &&
-      Options.EmitHeaderPath.empty() && Options.EmitObj &&
+  if (HeaderPath.empty() && Options.EmitHeaderDir.empty() && Options.EmitObj &&
       !Options.NoEmitHeader &&
-      (MainUnit.Interface->CHeaderName.size() != 0 ||
+      (!MainUnit.Interface->CHeaderName.empty() ||
        MainUnit.Interface->HasCExports)) {
-    if (!MainUnit.Interface->CHeaderName.empty()) {
-      llvm::SmallString<256> Path(Output);
-      llvm::sys::path::remove_filename(Path);
-      llvm::sys::path::append(Path, MainUnit.Interface->CHeaderName);
-      HeaderPath = Path.str().str();
-    } else {
-      llvm::StringRef ModuleName =
-          llvm::StringRef(ModulePath).rsplit('.').second;
-      if (ModuleName.empty())
-        ModuleName = ModulePath;
-      llvm::SmallString<256> Path(ModuleName);
-      llvm::sys::path::replace_extension(Path, "h");
-      llvm::SmallString<256> OutputDir(Output);
-      llvm::sys::path::remove_filename(OutputDir);
-      llvm::sys::path::append(OutputDir, Path);
-      HeaderPath = OutputDir.str().str();
-    }
+    llvm::SmallString<256> Path(Output);
+    llvm::sys::path::remove_filename(Path);
+    llvm::sys::path::append(Path, HeaderName);
+    HeaderPath = Path.str().str();
   }
   if (HeaderPath.empty() && !Options.EmitHeaderDir.empty()) {
-    std::string HeaderName = MainUnit.Interface->CHeaderName;
-    if (HeaderName.empty()) {
-      llvm::StringRef ModuleName =
-          llvm::StringRef(ModulePath).rsplit('.').second;
-      if (ModuleName.empty())
-        ModuleName = ModulePath;
-      HeaderName = ModuleName.str() + ".h";
-    }
     llvm::SmallString<256> Path(Options.EmitHeaderDir);
     llvm::sys::fs::create_directories(Path);
     llvm::sys::path::append(Path, HeaderName);
@@ -199,15 +185,15 @@ int writeProgramHeader(const Options &Options, const ModuleUnit &MainUnit,
   if (HeaderPath.empty())
     return 0;
 
-  std::string HeaderName = llvm::sys::path::filename(HeaderPath).str();
+  std::string ExportHeaderName = llvm::sys::path::filename(HeaderPath).str();
   if (!MainUnit.Interface->CHeaderName.empty())
-    HeaderName = MainUnit.Interface->CHeaderName;
+    ExportHeaderName = MainUnit.Interface->CHeaderName;
   // Generate the header before opening the destination so a rejected
   // declaration does not leave an empty file behind.
   std::string HeaderContents;
   llvm::raw_string_ostream HeaderBuffer(HeaderContents);
   llvm::Error Error =
-      writeCHeader(*MainUnit.Interface, HeaderBuffer, HeaderName);
+      writeCHeader(*MainUnit.Interface, HeaderBuffer, ExportHeaderName);
   if (Error) {
     llvm::errs() << "pllvm: " << llvm::toString(std::move(Error)) << '\n';
     return 1;
