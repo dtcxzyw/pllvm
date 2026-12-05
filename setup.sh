@@ -100,11 +100,12 @@ PY
 
 install_uv() {
   log "Installing uv"
-  export PATH="$HOME/.local/bin:$PATH"
   if ! command -v uv >/dev/null 2>&1; then
+    # The installer only records its directory in the shell profiles when that
+    # directory is not already on PATH, so extend PATH after it has run.
     curl -LsSf https://astral.sh/uv/install.sh | sh
-    export PATH="$HOME/.local/bin:$PATH"
   fi
+  export PATH="$HOME/.local/bin:$PATH"
   command -v uv >/dev/null 2>&1 || die "uv installation failed"
 }
 
