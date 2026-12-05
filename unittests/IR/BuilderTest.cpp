@@ -44,6 +44,17 @@ TEST(Builder, BuildsAndVerifiesAFunction) {
   EXPECT_TRUE(Builder.eraseFunction(Function));
 }
 
+TEST(Builder, ConstantIntegerAcceptsUnsignedBitPatterns) {
+  llvm::LLVMContext Context;
+  Builder Builder(Context, "unsigned-constants");
+  Handle I1 = Builder.integerType(1);
+  Handle I8 = Builder.integerType(8);
+  ASSERT_NE(I1, InvalidHandle);
+  ASSERT_NE(I8, InvalidHandle);
+  EXPECT_NE(Builder.constantInteger(I1, 1), InvalidHandle);
+  EXPECT_NE(Builder.constantInteger(I8, 255), InvalidHandle);
+}
+
 TEST(Builder, ErasedHandlesBecomeInvalid) {
   llvm::LLVMContext Context;
   Builder Builder(Context, "erased-handles");

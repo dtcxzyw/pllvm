@@ -138,7 +138,7 @@ Handle Builder::constantInteger(Handle Type, uint64_t Value) {
     return InvalidHandle;
   }
   return P->Store.addValue(llvm::ConstantInt::get(
-      IntegerType, llvm::APInt(IntegerType->getBitWidth(), Value, true)));
+      IntegerType, llvm::APInt(IntegerType->getBitWidth(), Value)));
 }
 Handle Builder::constantInteger(Handle Type, const llvm::APInt &Value) {
   auto *IntegerType =
