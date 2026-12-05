@@ -116,7 +116,7 @@ uint64_t CImporter::headerSetFingerprint(const CImportOptions &Options,
   DiagnosticEngine Diagnostics(SourceManagerRef);
   Impl Compiler(Module, Options, Hooks, Diagnostics);
   std::unique_ptr<ParsedUnit> Unit =
-      Compiler.parseTranslationUnit(Set.ParsePath, "", true, false);
+      Compiler.parseTranslationUnit(Set.ParsePath, "", true);
   if (!Unit)
     return 0;
   uint64_t Hash = 0;

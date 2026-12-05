@@ -41,9 +41,6 @@ static std::string getStructName(const semir::Module &Module,
   if (semir::NameId(static_cast<uint32_t>(Type.Data2)).isValid()) {
     llvm::StringRef Name =
         Module.Names.get(semir::NameId(static_cast<uint32_t>(Type.Data2)));
-    auto CName = Module.CTypeNames.find(Name);
-    if (CName != Module.CTypeNames.end())
-      return CName->second;
     if (!Name.empty())
       return Name.str();
   }
@@ -53,9 +50,6 @@ static std::string getStructName(const semir::Module &Module,
 static std::string getStructDefinition(const semir::Module &Module,
                                        semir::TypeId Id, CTypeState &State,
                                        llvm::StringRef Name) {
-  auto Generated = State.Generated.find(Id.getRawEncoding());
-  if (Generated != State.Generated.end())
-    return Generated->second;
   State.Generated[Id.getRawEncoding()] = Name.str();
   llvm::ArrayRef<semir::TypeId> Fields = Module.Types.getTypeList(
       Module.Types.get(Id).Data0, Module.Types.get(Id).Data1);

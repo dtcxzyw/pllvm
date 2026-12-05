@@ -44,7 +44,6 @@ void CImporter::Impl::warnFallback(llvm::StringRef Name,
 bool CImporter::Impl::classifyValue(const clang::CodeGen::ABIArgInfo &Info,
                                     bool IsReturn, clang::QualType CType,
                                     semir::TypeId Logical, CAbiInfo &Result) {
-  (void)CType;
   Result = CAbiInfo();
   Result.LogicalType = Logical;
   if (Logical.isValid() &&

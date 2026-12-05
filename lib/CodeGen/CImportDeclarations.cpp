@@ -612,9 +612,7 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
   ImportedCFunctions[FunctionName] = std::move(Entry);
 }
 
-void CImporter::Impl::importCDeclarations(llvm::StringRef NameSpace,
-                                          llvm::StringRef HeaderPath) {
-  (void)HeaderPath;
+void CImporter::Impl::importCDeclarations(llvm::StringRef NameSpace) {
   clang::TranslationUnitDecl *TranslationUnit =
       Parsed->Unit->getASTContext().getTranslationUnitDecl();
   for (clang::Decl *Decl : TranslationUnit->decls()) {

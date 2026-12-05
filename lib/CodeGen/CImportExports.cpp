@@ -268,78 +268,11 @@ void CImporter::Impl::createCExportWrapper(
         .second;
   };
 
-  size_t AbiIndex = 0;
-  auto AddAttribute = [&](size_t Index, semir::AttributeKind Kind,
-                          llvm::StringRef Name, semir::TypeId Type,
-                          uint64_t Value) {
-    if (Index >= Stored.ParamAttributes.size())
-      return;
-    semir::Attribute Attribute;
-    Attribute.Kind = Kind;
-    Attribute.Name = Module.Names.add(Name);
-    Attribute.Type = Type;
-    Attribute.Value = Value;
-    Stored.ParamAttributes[Index].push_back(Module.Attributes.add(Attribute));
-  };
-  if (ReturnAbi.SRet) {
-    AddAttribute(AbiIndex, semir::AttributeKind::Type, "sret", LogicalReturn,
-                 0);
-    AddAttribute(AbiIndex, semir::AttributeKind::Integer, "align",
-                 semir::TypeId(), ReturnAbi.Align);
-    ++AbiIndex;
-  }
-  for (const CAbiInfo &Info : ParameterAbi) {
-    if (Info.Ignored)
-      continue;
-    if (Info.Indirect) {
-      if (Info.ByVal) {
-        AddAttribute(AbiIndex, semir::AttributeKind::Type, "byval",
-                     Info.LogicalType, 0);
-        AddAttribute(AbiIndex, semir::AttributeKind::Integer, "align",
-                     semir::TypeId(), Info.Align);
-      }
-      ++AbiIndex;
-      continue;
-    }
-    if (Info.Aggregate) {
-      if (Info.InReg)
-        AddAttribute(AbiIndex, semir::AttributeKind::Enum, "inreg",
-                     semir::TypeId(), 0);
-      if (Info.AlignStack)
-        AddAttribute(AbiIndex, semir::AttributeKind::Integer, "alignstack",
-                     semir::TypeId(), 8);
-      AbiIndex += Info.ParamParts.size();
-      continue;
-    }
-    if (Info.InReg)
-      AddAttribute(AbiIndex, semir::AttributeKind::Enum, "inreg",
-                   semir::TypeId(), 0);
-    if (Info.SignExt)
-      AddAttribute(AbiIndex, semir::AttributeKind::Enum, "signext",
-                   semir::TypeId(), 0);
-    if (Info.ZeroExt)
-      AddAttribute(AbiIndex, semir::AttributeKind::Enum, "zeroext",
-                   semir::TypeId(), 0);
-    ++AbiIndex;
-  }
-  if (!ReturnAbi.Aggregate && !ReturnAbi.SRet && !ReturnAbi.Ignored) {
-    auto AddReturnAttribute = [&](llvm::StringRef Name) {
-      semir::Attribute Attribute;
-      Attribute.Kind = semir::AttributeKind::Enum;
-      Attribute.Name = Module.Names.add(Name);
-      Stored.ReturnAttributes.push_back(Module.Attributes.add(Attribute));
-    };
-    if (ReturnAbi.InReg)
-      AddReturnAttribute("inreg");
-    if (ReturnAbi.SignExt)
-      AddReturnAttribute("signext");
-    if (ReturnAbi.ZeroExt)
-      AddReturnAttribute("zeroext");
-  }
+  addABIAttributes(Stored, ReturnAbi, ParameterAbi);
 
   llvm::SmallVector<semir::ValueId, 8> CallArguments;
   CallArguments.reserve(LogicalParams.size() + 1);
-  AbiIndex = ReturnAbi.SRet ? 1 : 0;
+  size_t AbiIndex = ReturnAbi.SRet ? 1 : 0;
   for (size_t I = 0; I != LogicalParams.size(); ++I) {
     const CAbiInfo &Info = ParameterAbi[I];
     if (Info.Ignored)

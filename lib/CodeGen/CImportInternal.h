@@ -178,7 +178,7 @@ struct CImporter::Impl {
   // Clang translation-unit setup and parsing.
   std::unique_ptr<ParsedUnit>
   parseTranslationUnit(llvm::StringRef Path, llvm::StringRef DiagnosticPrefix,
-                       bool DetailedRecord, bool ForExport);
+                       bool DetailedRecord);
   std::unique_ptr<ParsedUnit>
   parseExportSource(llvm::StringRef Source,
                     llvm::StringRef DiagnosticPrefix = "C ABI classifier: ");
@@ -201,8 +201,7 @@ struct CImporter::Impl {
   void importCVar(clang::VarDecl *Decl, llvm::StringRef NameSpace);
   void importCMacro(clang::MacroInfo *Info, llvm::StringRef Name,
                     llvm::StringRef NameSpace);
-  void importCDeclarations(llvm::StringRef NameSpace,
-                           llvm::StringRef HeaderPath);
+  void importCDeclarations(llvm::StringRef NameSpace);
   void importCFunction(clang::FunctionDecl *Decl, llvm::StringRef NameSpace);
 
   /// C symbols already imported, keyed by their unqualified C name. These

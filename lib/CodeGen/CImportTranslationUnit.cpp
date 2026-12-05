@@ -452,8 +452,7 @@ public:
 std::unique_ptr<ParsedUnit>
 CImporter::Impl::parseTranslationUnit(llvm::StringRef Path,
                                       llvm::StringRef DiagnosticPrefix,
-                                      bool DetailedRecord, bool ForExport) {
-  (void)ForExport;
+                                      bool DetailedRecord) {
   auto Result = std::make_unique<ParsedUnit>();
   auto DiagOpts = std::make_shared<clang::DiagnosticOptions>();
   Result->Diagnostics = new clang::DiagnosticsEngine(
@@ -518,7 +517,7 @@ CImporter::Impl::parseExportSource(llvm::StringRef Source,
     llvm::raw_fd_ostream Stream(Fd, true);
     Stream << Source;
   }
-  auto Result = parseTranslationUnit(Path, DiagnosticPrefix, false, true);
+  auto Result = parseTranslationUnit(Path, DiagnosticPrefix, false);
   llvm::sys::fs::remove(Path);
   return Result;
 }

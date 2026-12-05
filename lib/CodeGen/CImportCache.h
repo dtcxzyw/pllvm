@@ -50,9 +50,6 @@ public:
   /// Resolves the header names and prepares the parse input and cache paths.
   const CImportHeaderSet &prepare();
 
-  /// Cache key for a prepared set; zero when caching is disabled.
-  uint64_t key() const { return CacheKey; }
-
   /// Hashes every file clang loaded for the parsed unit.
   static llvm::SmallVector<std::pair<std::string, uint64_t>, 16>
   collectDependencies(clang::ASTUnit &Unit);

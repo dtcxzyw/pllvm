@@ -331,7 +331,7 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
     }
   }
   if (!ParsedUnit) {
-    ParsedUnit = parseTranslationUnit(Set.ParsePath, "C header: ", true, false);
+    ParsedUnit = parseTranslationUnit(Set.ParsePath, "C header: ", true);
     if (Options.Verbose && !Set.CachePath.empty())
       llvm::errs() << "pllvm: importC cache miss for '" << HeaderText << "'\n";
   }
@@ -343,7 +343,7 @@ void CImporter::Impl::importCHeaders(llvm::ArrayRef<std::string> Headers,
 
   Parsed = ParsedUnit.get();
   AST = &ParsedUnit->Unit->getASTContext();
-  importCDeclarations(NameSpace, HeaderText);
+  importCDeclarations(NameSpace);
   CRecordNamespace.clear();
   Parsed = nullptr;
   AST = nullptr;
