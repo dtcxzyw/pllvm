@@ -115,6 +115,9 @@ appear in the emitted program.
 | `@pllvm.target_pointer_width()` | `i64` | Pointer width in bits. |
 | `@pllvm.target_cpu()` | `str` | Configured target CPU. |
 | `@pllvm.target_feature(str $name)` | `i1` | Whether a target feature is enabled. |
+| `@pllvm.target_arch_is(str $arch)` | `i1` | Whether the target architecture matches. |
+| `@pllvm.target_os_is(str $os)` | `i1` | Whether the target OS matches. |
+| `@pllvm.target_env_is(str $env)` | `i1` | Whether the target environment matches. |
 | `@pllvm.feature(str $name)` | `i1` | Whether a package feature is enabled. |
 | `@pllvm.str_eq(str $a, str $b)` | `i1` | Compile-time string comparison. |
 | `@pllvm.str_concat(str $a, str $b)` | `str` | Compile-time string concatenation. |
@@ -217,6 +220,12 @@ declaration and clears the initializer. Linkage numbers are listed in
 names; `@pllvm.value_use_count` counts operands in instructions, not metadata
 uses.
 
+```llvm
+$params = call i64 @pllvm.function_param_count($f)
+$blocks = call i64 @pllvm.function_block_count($f)
+$first = call value @pllvm.function_param($f, i64 0)
+```
+
 ## Insertion points and names
 
 | Interface | Result | Notes |
@@ -227,6 +236,16 @@ uses.
 | `@pllvm.set_insertion_point(ip $point)` | `void` | Make a point current. |
 | `@pllvm.split_block()` | `block` | Split at the current point and return the continuation. |
 | `@pllvm.set_name(value $value, symbol $name)` | `void` | Attach an SSA name to a generated instruction. |
+
+Save and restore a point around a temporary insertion:
+
+```llvm
+$saved = call ip @pllvm.current_insertion_point()
+$then_ip = call ip @pllvm.insertion_point_at_end($then)
+call void @pllvm.set_insertion_point($then_ip)
+; emit into $then
+call void @pllvm.set_insertion_point($saved)
+```
 
 ## Instructions
 
@@ -640,6 +659,14 @@ call void @pllvm.set_alias_thread_local(alias $alias, i64 $is_thread_local
 | `@pllvm.erase_named_metadata(metadata $metadata)` | `void` | Erase named metadata. |
 | `@pllvm.replace_all_uses(value $value, value $replacement)` | `void` | Replace all uses of a value. |
 
+A common verification guard:
+
+```llvm
+$ok = call i64 @pllvm.verify_module()
+%valid = icmp eq i64 $ok, 1
+call void @pllvm.meta.require_true(%valid)
+```
+
 ## Reflection
 
 These are spelled `@pllvm.meta.*` and are available in pure meta functions.
@@ -691,16 +718,19 @@ The JIT also binds builder and meta-value symbols for generated meta code. They
 are implementation details of the ABI rather than the source-level surface
 above; use them only when writing code against the C ABI. Their exact C
 signatures are in `include/pllvm/IR/BuilderABI.h` and
-`include/pllvm/Meta/ValueABI.h`.
+`include/pllvm/Meta/ValueABI.h`. Each low-level symbol is also registered with
+the `pllvm.meta.` prefix.
 
 Additional builder symbols:
 
 - `@pllvm.atomicrmw`, `@pllvm.cmpxchg`, `@pllvm.fence`, `@pllvm.cast`
-- `@pllvm.instruction_metadata`
+- `@pllvm.instruction_metadata`, `@pllvm.indirect_br`
 - `@pllvm.catch_pad`, `@pllvm.catch_ret`, `@pllvm.catch_switch`,
   `@pllvm.cleanup_pad`, `@pllvm.cleanup_ret`, `@pllvm.landing_pad`
 - `@pllvm.extract_element`, `@pllvm.extract_value`, `@pllvm.insert_element`,
   `@pllvm.insert_value`, `@pllvm.shuffle_vector`
+- `@pllvm.type_size`, `@pllvm.type_align`, `@pllvm.type_kind`,
+  `@pllvm.struct_field_count`
 - `@pllvm.constant_array`, `@pllvm.constant_block_address`,
   `@pllvm.constant_expr`, `@pllvm.constant_float`,
   `@pllvm.constant_inline_asm`, `@pllvm.constant_null`,
@@ -747,6 +777,131 @@ Quote ABI:
 | `@pllvm.quote_finish(quote)` | quote | Finish a quote. |
 | `@pllvm.quote_size(quote)` | `i64` | Token count. |
 | `@pllvm.quote_text(quote, index, buffer, capacity)` | `i64` | Copy token text. |
+
+## Worked examples
+
+### Meta configuration and control flow
+
+`meta define` bodies use `%` SSA values and ordinary branches:
+
+```llvm
+meta define i64 @word_bits() {
+entry:
+  %bits = call i64 @pllvm.target_pointer_width()
+  %is64 = icmp eq i64 %bits, 64
+  br i1 %is64, label %wide, label %narrow
+wide:
+  ret i64 64
+narrow:
+  ret i64 32
+}
+
+const $WORD = i64 @word_bits()
+```
+
+`meta if` selects module items; it is not a runtime branch:
+
+```llvm
+meta if @pllvm.cfg("fast") {
+define i32 @value() {
+entry:
+  ret i32 1
+}
+} else {
+define i32 @value() {
+entry:
+  ret i32 0
+}
+}
+```
+
+### Reflection
+
+```llvm
+meta define i1 @pair_layout() {
+entry:
+  %size = call i64 @pllvm.meta.type_size(type { i32, i32 })
+  %ok = icmp eq i64 %size, 8
+  ret i1 %ok
+}
+
+static_assert @pair_layout(), "pair layout"
+```
+
+### Building a function
+
+This macro creates a function, four blocks, parameters, an insertion point,
+a comparison, a conditional branch, two subtractions, a phi, and a return:
+
+```llvm
+proc_macro define void @gen_absdiff() {
+entry:
+  $m = call module @pllvm.current_module()
+  $i32 = call type @pllvm.integer_type(i64 32)
+  $ft = call type @pllvm.function_type($i32, [$i32, $i32], i1 0)
+  $f = call function @pllvm.function($m, @absdiff, $ft)
+  $entry = call block @pllvm.block($f, "entry")
+  $then = call block @pllvm.block($f, "then")
+  $else = call block @pllvm.block($f, "else")
+  $merge = call block @pllvm.block($f, "merge")
+  $a = call value @pllvm.param($entry, $i32, "a")
+  $b = call value @pllvm.param($entry, $i32, "b")
+  $ip = call ip @pllvm.insertion_point_at_end($entry)
+  call void @pllvm.set_insertion_point($ip)
+  $cmp = call value @pllvm.icmp(@sgt, $a, $b)
+  call void @pllvm.cond_br($cmp, $then, $else)
+  $ip_then = call ip @pllvm.insertion_point_at_end($then)
+  call void @pllvm.set_insertion_point($ip_then)
+  $sub1 = call value @pllvm.sub($a, $b)
+  call void @pllvm.br($merge)
+  $ip_else = call ip @pllvm.insertion_point_at_end($else)
+  call void @pllvm.set_insertion_point($ip_else)
+  $sub2 = call value @pllvm.sub($b, $a)
+  call void @pllvm.br($merge)
+  $ip_merge = call ip @pllvm.insertion_point_at_end($merge)
+  call void @pllvm.set_insertion_point($ip_merge)
+  $phi = call value @pllvm.phi($i32, $sub1, $then, $sub2, $else)
+  call void @pllvm.ret($phi)
+  ret void
+}
+
+@gen_absdiff!()
+```
+
+### Attributes, metadata, and properties
+
+```llvm
+proc_macro define void @annotate() {
+entry:
+  $m = call module @pllvm.current_module()
+  $i32 = call type @pllvm.integer_type(i64 32)
+  $ft = call type @pllvm.function_type($i32, [], i1 0)
+  $f = call function @pllvm.function($m, @annotated, $ft)
+  $entry = call block @pllvm.block($f, "entry")
+  $ip = call ip @pllvm.insertion_point_at_end($entry)
+  call void @pllvm.set_insertion_point($ip)
+  $zero = call value @pllvm.constant_zero($i32)
+  call void @pllvm.ret($zero)
+
+  $name = call metadata @pllvm.metadata_string("demo")
+  $node = call metadata @pllvm.metadata_node([$name])
+  call void @pllvm.attach_metadata($f, "annotation", $node)
+
+  $noundef = call attribute @pllvm.attribute_enum("noundef")
+  call void @pllvm.add_return_attr($f, $noundef)
+  call void @pllvm.set_function_linkage($f, i64 7) ; internal
+  ret void
+}
+
+@annotate!()
+```
+
+### Debug information
+
+Debug metadata is emitted only when compiling with `-g`. A complete tested
+example is in `test/CodeGen/meta-debug-wrappers.pll`: it builds a file, compile
+unit, subroutine type, subprogram, and location, then attaches the subprogram
+and location to a generated function and instruction.
 
 ## See also
 
