@@ -325,6 +325,13 @@ install_macos() {
     || die "Homebrew is required: https://brew.sh"
 
   log "Installing base packages"
+  # Homebrew maps the host macOS release to a symbol when it resolves bottles
+  # and requirements. A Homebrew that predates the host release maps it to
+  # :dunno and cannot install packages, so refresh it first. The cached formula
+  # data remains usable if the taps are unreachable.
+  if ! brew update >/dev/null; then
+    log "Homebrew update failed; continuing with the installed version"
+  fi
   brew install cmake ninja ccache wget jq ripgrep googletest \
     >/dev/null
   if ! command -v python3 >/dev/null 2>&1; then
