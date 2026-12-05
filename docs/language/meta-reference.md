@@ -170,8 +170,8 @@ nonzero for true.
 | `@pllvm.global(module $module, symbol $name, type $type [, i64 $linkage [, i64 $address_space [, i64 $constant [, value $initializer [, i64 $declaration]]]]])` | `global` | Create a global. |
 | `@pllvm.block(function $function, str $name)` | `block` | Append a block. |
 | `@pllvm.param(block $block, type $type [, str $name])` | `value` | Append a function parameter. |
-| `@pllvm.alias([module $module,] symbol $name, type $type, global|function|value $target)` | `alias` | Create an alias. |
-| `@pllvm.ifunc([module $module,] symbol $name, type $type, global|function|value $target)` | `alias` | Create an ifunc. |
+| `@pllvm.alias([module $module,] symbol $name, type $type, global, function, or value $target)` | `alias` | Create an alias. |
+| `@pllvm.ifunc([module $module,] symbol $name, type $type, global, function, or value $target)` | `alias` | Create an ifunc. |
 
 `@pllvm.function` creates a declaration. Add a block with `@pllvm.block` to
 make it a definition. `@pllvm.global` creates a zero-initialized global unless
@@ -485,7 +485,7 @@ macros should use the named constructor instead.
 | `@pllvm.add_param_attr(function $function, i64 $parameter, attribute $attribute)` | `void` | Attach a parameter attribute. |
 | `@pllvm.add_global_attr(global $global, attribute $attribute)` | `void` | Attach a global attribute. |
 | `@pllvm.add_call_site_attr(value $call, attribute $attribute)` | `void` | Attach a call-site attribute. |
-| `@pllvm.add_operand_bundle(value $call, symbol|str $name, list $inputs)` | `void` | Add an operand bundle. |
+| `@pllvm.add_operand_bundle(value $call, symbol or str $name, list $inputs)` | `void` | Add an operand bundle. |
 
 `attribute_int` recognizes the names `align`, `stackalign`,
 `dereferenceable`, `dereferenceable_or_null`, `allocsize`, `nofpclass`,
@@ -511,9 +511,9 @@ LLVM module-flag behavior numbers: 0 `error`, 1 `warning`, 2 `require`,
 | `@pllvm.metadata_distinct_node(list $operands)` | `metadata` | Distinct tuple node. |
 | `@pllvm.metadata_null()` | `metadata` | Null node. |
 | `@pllvm.metadata_global(symbol $symbol)` | `metadata` | Global reference node. |
-| `@pllvm.named_metadata(symbol|str $name, list $operands)` | `metadata` | Named metadata node. |
-| `@pllvm.attach_metadata(function|global|alias|value $target, symbol|str $kind, metadata $node)` | `void` | Attach metadata. |
-| `@pllvm.add_module_flag(metadata $node, symbol|str $name, i64 $behavior)` | `void` | Add a module flag. |
+| `@pllvm.named_metadata(symbol or str $name, list $operands)` | `metadata` | Named metadata node. |
+| `@pllvm.attach_metadata(function, global, alias, or value $target, symbol or str $kind, metadata $node)` | `void` | Attach metadata. |
+| `@pllvm.add_module_flag(metadata $node, symbol or str $name, i64 $behavior)` | `void` | Add a module flag. |
 | `@pllvm.metadata_kind(metadata $node)` | `i64` | Metadata kind number. |
 | `@pllvm.metadata_operand_count(metadata $node)` | `i64` | Operand count. |
 | `@pllvm.metadata_operand(metadata $node, i64 $index)` | `metadata` | Operand by index. |
@@ -628,7 +628,7 @@ call void @pllvm.set_alias_thread_local(alias $alias, i64 $is_thread_local
 | `@pllvm.error(str $message)` | `void` | Report a compile-time error. |
 | `@pllvm.meta.error(str $message)` | `void` | Meta-level error. |
 | `@pllvm.meta.warning(str $message)` | `void` | Meta-level warning. |
-| `@pllvm.is_valid(value|handle $handle)` | `i64` | `1` when the handle is valid. |
+| `@pllvm.is_valid(value or handle $handle)` | `i64` | `1` when the handle is valid. |
 | `@pllvm.last_error()` | `str` | Last builder error. |
 | `@pllvm.clear_error()` | `i64` | Clear the stored error. |
 | `@pllvm.verify_module()` | `i64` | `1` when the module verifies. |
@@ -662,13 +662,13 @@ These are spelled `@pllvm.meta.*` and are available in pure meta functions.
 | `@pllvm.meta.align_is(type $type, i64 $value)` | `i1` | Alignment comparison. |
 | `@pllvm.meta.align_le(type $type, i64 $value)` | `i1` | Alignment comparison. |
 | `@pllvm.meta.align_ge(type $type, i64 $value)` | `i1` | Alignment comparison. |
-| `@pllvm.meta.field_index_is(type $type, symbol|str $field, i64 $index)` | `i1` | Field check. |
-| `@pllvm.meta.field_offset_is(type $type, symbol|str $field, i64 $offset)` | `i1` | Field check. |
+| `@pllvm.meta.field_index_is(type $type, symbol or str $field, i64 $index)` | `i1` | Field check. |
+| `@pllvm.meta.field_offset_is(type $type, symbol or str $field, i64 $offset)` | `i1` | Field check. |
 | `@pllvm.meta.struct_field_count(type $type)` | `i64` | Struct field count. |
 | `@pllvm.meta.array_length(type $type)` | `i64` | Array length. |
 | `@pllvm.meta.function_param_count(type $type)` | `i64` | Function parameter count. |
-| `@pllvm.meta.field_index(type $type, symbol|str $field)` | `i64` | Field index. |
-| `@pllvm.meta.field_offset(type $type, symbol|str $field)` | `i64` | Field offset. |
+| `@pllvm.meta.field_index(type $type, symbol or str $field)` | `i64` | Field index. |
+| `@pllvm.meta.field_offset(type $type, symbol or str $field)` | `i64` | Field offset. |
 | `@pllvm.meta.struct_field_type(type $type, i64 $index)` | `type` | Field type. |
 | `@pllvm.meta.function_return_type(type $type)` | `type` | Function return type. |
 | `@pllvm.meta.function_param_type(type $type, i64 $index)` | `type` | Function parameter type. |

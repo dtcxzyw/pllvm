@@ -27,3 +27,23 @@ def test_every_meta_interface_is_in_the_reference() -> None:
         "meta interfaces missing from docs/language/meta-reference.md: "
         + ", ".join(missing)
     )
+
+
+def test_reference_tables_are_well_formed() -> None:
+    blocks = []
+    current = []
+    for line in REFERENCE.read_text(encoding="utf-8").splitlines():
+        if line.startswith("|"):
+            current.append(line)
+        elif current:
+            blocks.append(current)
+            current = []
+    if current:
+        blocks.append(current)
+
+    for block in blocks:
+        columns = {line.count("|") for line in block}
+        assert len(columns) == 1, f"inconsistent table columns: {block[0]}"
+        for line in block:
+            for span in line.split("`")[1::2]:
+                assert "|" not in span, f"unescaped pipe in code span: {span}"
