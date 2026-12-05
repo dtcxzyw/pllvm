@@ -6,6 +6,7 @@
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Remarks/RemarkLinker.h"
 #include "llvm/Support/FileSystem.h"
@@ -13,6 +14,7 @@
 #include "llvm/Support/Path.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Host.h"
+#include "llvm/TargetParser/Triple.h"
 
 #include <string>
 #include <utility>
@@ -22,6 +24,19 @@ namespace pllvm::driver {
 std::string defaultOutputPath(llvm::StringRef Input, const Options &Options) {
   if (!Options.Output.empty())
     return Options.Output;
+  if (Options.Shared || Options.StaticLib) {
+    std::string TripleName = Options.Target.empty()
+                                 ? llvm::sys::getDefaultTargetTriple()
+                                 : Options.Target;
+    llvm::Triple Triple(TripleName);
+    if (Options.StaticLib)
+      return Triple.isOSWindows() ? "a.lib" : "a.a";
+    if (Triple.isOSWindows())
+      return "a.dll";
+    if (Triple.isOSDarwin())
+      return "a.dylib";
+    return "a.so";
+  }
   llvm::SmallString<128> Path(Input);
   llvm::sys::path::replace_extension(Path, "");
   if (Options.EmitLLVM)
@@ -56,6 +71,26 @@ static std::string defaultRecordPath(llvm::StringRef Output,
   Path += Format == llvm::remarks::Format::Bitstream ? ".opt.bitstream"
                                                      : ".opt.yaml";
   return Path.str().str();
+}
+
+/// Names an archive member after its module. Temporary objects would otherwise
+/// embed a random file name in the archive.
+static std::string archiveMemberStem(llvm::StringRef ModulePath,
+                                     unsigned Partition) {
+  std::string Name;
+  Name.reserve(ModulePath.size() + 8);
+  for (char Character : ModulePath)
+    Name.push_back(llvm::isAlnum(Character) || Character == '.' ||
+                           Character == '_' || Character == '-'
+                       ? Character
+                       : '_');
+  if (Name.empty())
+    Name = "module";
+  if (Partition != 0) {
+    Name += '.';
+    Name += std::to_string(Partition);
+  }
+  return Name;
 }
 
 void applyOutputKind(codegen::EmissionSettings &Settings,
@@ -113,6 +148,8 @@ codegen::EmissionSettings makeEmissionSettings(const Options &Options) {
 static codegen::LinkSettings makeLinkSettings(const Options &Options) {
   codegen::LinkSettings Settings;
   Settings.Triple = Options.Target;
+  Settings.Shared = Options.Shared;
+  Settings.Subsystem = Options.Subsystem;
   if (!Options.LTO.empty() && Options.LTO != "false" && Options.LTO != "none")
     Settings.LTO = Options.LTO;
   if (!Options.Strip.empty() && Options.Strip != "false" &&
@@ -274,6 +311,17 @@ int linkProgram(const Options &Options,
                       : codegen::OutputKind::Object);
   llvm::SmallVector<std::string, 0> Objects;
   llvm::SmallVector<std::string, 0> TemporaryObjects;
+  // Archives keep deterministic member names, so their temporary objects use
+  // names derived from the module path instead of random file names.
+  llvm::SmallString<256> ArchiveDirectory;
+  if (Options.StaticLib && !Units.empty()) {
+    if (std::error_code Error = llvm::sys::fs::createUniqueDirectory(
+            "pllvm-static", ArchiveDirectory)) {
+      llvm::errs() << "pllvm: cannot create temporary directory: "
+                   << Error.message() << '\n';
+      return 1;
+    }
+  }
   for (const auto &UnitPtr : Units) {
     ModuleUnit &Unit = *UnitPtr;
     if (!Unit.ObjectPath.empty()) {
@@ -282,12 +330,20 @@ int linkProgram(const Options &Options,
     }
     if (!Unit.LLVM)
       continue;
+    unsigned PartitionIndex = 0;
     auto WritePartition = [&](llvm::Module &Partition) -> llvm::Error {
-      llvm::SmallString<128> ObjectPath;
-      if (std::error_code Error = llvm::sys::fs::createTemporaryFile(
-              "pllvm", Lto ? "bc" : "o", ObjectPath))
+      llvm::SmallString<256> ObjectPath;
+      if (!ArchiveDirectory.empty()) {
+        ObjectPath = ArchiveDirectory;
+        std::string FileName =
+            archiveMemberStem(Unit.ModulePath, PartitionIndex++);
+        FileName += Lto ? ".bc" : ".o";
+        llvm::sys::path::append(ObjectPath, FileName);
+      } else if (std::error_code Error = llvm::sys::fs::createTemporaryFile(
+                     "pllvm", Lto ? "bc" : "o", ObjectPath)) {
         return llvm::createStringError(Error,
                                        "cannot create temporary output file");
+      }
       codegen::EmissionSettings Settings = UnitSettings;
       if (Settings.SplitDwarf) {
         llvm::SmallString<256> DwoPath(Output);
@@ -327,6 +383,8 @@ int linkProgram(const Options &Options,
   auto RemoveTemporaryObjects = [&]() {
     for (const std::string &Object : TemporaryObjects)
       llvm::sys::fs::remove(Object);
+    if (!ArchiveDirectory.empty())
+      llvm::sys::fs::remove(ArchiveDirectory);
   };
 
   llvm::Error RecordError = llvm::Error::success();
@@ -364,6 +422,22 @@ int linkProgram(const Options &Options,
     RemoveTemporaryObjects();
     llvm::errs() << "pllvm: " << llvm::toString(std::move(RecordError)) << '\n';
     return 1;
+  }
+
+  if (Options.StaticLib) {
+    llvm::SmallVector<std::string, 0> ArchiveObjects(Objects.begin(),
+                                                     Objects.end());
+    ArchiveObjects.append(Options.LinkObjects.begin(),
+                          Options.LinkObjects.end());
+    llvm::Error ArchiveError =
+        codegen::writeStaticArchive(ArchiveObjects, Output, Options.Target);
+    RemoveTemporaryObjects();
+    if (ArchiveError) {
+      llvm::errs() << "pllvm: " << llvm::toString(std::move(ArchiveError))
+                   << '\n';
+      return 1;
+    }
+    return 0;
   }
 
   llvm::Error LinkError =

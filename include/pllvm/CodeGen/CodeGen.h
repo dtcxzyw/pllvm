@@ -82,6 +82,11 @@ enum class LinkDriver {
 
 struct LinkSettings {
   std::string Triple;
+  /// Link a shared library instead of an executable. On Windows the linker
+  /// also writes an import library next to the output.
+  bool Shared = false;
+  /// Windows subsystem: "console", "windows", or empty for the driver default.
+  std::string Subsystem;
   /// "", "thin", or "full". Empty disables LTO.
   std::string LTO;
   /// "", "debug", or "all". Empty keeps all symbols.
@@ -155,6 +160,11 @@ emitCodeGenUnits(llvm::Module &Module, unsigned Units,
 llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
                            llvm::StringRef Output,
                            const LinkSettings &Settings);
+
+/// Writes objects into a static library archive for the target identified by
+/// Triple. An empty triple selects the host.
+llvm::Error writeStaticArchive(llvm::ArrayRef<std::string> Objects,
+                               llvm::StringRef Output, llvm::StringRef Triple);
 
 } // namespace pllvm::codegen
 

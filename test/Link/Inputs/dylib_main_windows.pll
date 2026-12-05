@@ -1,0 +1,7 @@
+declare dllimport i32 @dylib_answer()
+
+define i32 @main() {
+entry:
+  %r = call i32 @dylib_answer()
+  ret i32 %r
+}

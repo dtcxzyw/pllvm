@@ -1,0 +1,4 @@
+define dllexport i32 @dylib_answer() {
+entry:
+  ret i32 42
+}

@@ -77,6 +77,14 @@ def link_object : Separate<["--"], "link-object">,
 def link_arg : Separate<["--"], "link-arg">,
                MetaVarName<"<arg>">,
                HelpText<"Pass an argument to the linker driver">;
+def shared : Flag<["--"], "shared">,
+             HelpText<"Link a shared library instead of an executable">;
+def static_lib : Flag<["--"], "static-lib">,
+                 HelpText<"Write a static library archive instead of linking">;
+def subsystem : Separate<["--"], "subsystem">,
+                MetaVarName<"<name>">,
+                HelpText<"Windows subsystem for executables: console or "
+                         "windows">;
 
 def emit_llvm : Flag<["--"], "emit-llvm">,
                 HelpText<"Emit LLVM bitcode instead of an object">;

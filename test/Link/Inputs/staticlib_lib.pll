@@ -1,0 +1,9 @@
+; A library exported as a static archive and consumed by a linked program.
+; RUN: %pllvm %S/Inputs/staticlib-lib.pll --static-lib -o %t%staticlib
+; RUN: %pllvm %S/Inputs/staticlib-main.pll --link-object %t%staticlib -o %t%exe
+; RUN: %python %S/../Support/run-exit-code.py %t%exe 42
+
+define i32 @static_answer() {
+entry:
+  ret i32 42
+}

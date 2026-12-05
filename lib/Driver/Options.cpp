@@ -178,6 +178,8 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
   Options.DumpSemIR = hasArg(Parsed, OPT_dump_semir);
   Options.EmitAsm = hasArg(Parsed, OPT_emit_asm) || hasArg(Parsed, OPT_S);
   Options.EmitObj = hasArg(Parsed, OPT_emit_obj) || hasArg(Parsed, OPT_c);
+  Options.Shared = hasArg(Parsed, OPT_shared);
+  Options.StaticLib = hasArg(Parsed, OPT_static_lib);
   Options.Check = hasArg(Parsed, OPT_check);
   Options.DebugInfo = hasArg(Parsed, OPT_g) || hasArg(Parsed, OPT_gdwarf_4) ||
                       hasArg(Parsed, OPT_gdwarf_5) || hasArg(Parsed, OPT_gz) ||
@@ -242,6 +244,13 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
   if (Options.PgoSample.empty())
     Options.PgoSample = getFlagValue(Parsed, OPT_pgo_sample_use);
   Options.PgoKind = getFlagValue(Parsed, OPT_pgo_kind);
+  Options.Subsystem = getValue(Parsed, OPT_subsystem).str();
+  if (!Options.Subsystem.empty() && Options.Subsystem != "console" &&
+      Options.Subsystem != "windows")
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "invalid subsystem '%s'; expected console or windows",
+        Options.Subsystem.c_str());
   if (!Options.PgoKind.empty()) {
     if (Options.PgoKind == "ir") {
       // `--pgo-kind=ir` selects IR profiles. Without an explicit use profile
@@ -387,6 +396,22 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args,
         llvm::inconvertibleErrorCode(),
         "conflicting output modes: choose one of --emit-llvm, "
         "--emit-llvm-text, --emit-asm, or --emit-obj");
+  if (Options.Shared && Options.StaticLib)
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "--shared and --static-lib are mutually exclusive");
+  if ((Options.Shared || Options.StaticLib) &&
+      (OutputModes != 0 || Options.Check || Options.Compile))
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "cannot combine --shared or --static-lib with an output mode, "
+        "--check, or --compile");
+  if (!Options.Subsystem.empty() &&
+      (Options.Shared || Options.StaticLib || OutputModes != 0 ||
+       Options.Check || Options.Compile))
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "--subsystem requires linking an executable");
   if (Options.PgoGenerate &&
       (!Options.PgoUse.empty() || !Options.PgoSample.empty()))
     return llvm::createStringError(

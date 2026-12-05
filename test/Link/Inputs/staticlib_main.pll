@@ -1,0 +1,7 @@
+declare i32 @static_answer()
+
+define i32 @main() {
+entry:
+  %r = call i32 @static_answer()
+  ret i32 %r
+}

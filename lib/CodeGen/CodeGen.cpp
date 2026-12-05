@@ -11,6 +11,8 @@
 #include "llvm/IR/Verifier.h"
 #include "llvm/Linker/Linker.h"
 #include "llvm/MC/TargetRegistry.h"
+#include "llvm/Object/Archive.h"
+#include "llvm/Object/ArchiveWriter.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Process.h"
@@ -513,6 +515,41 @@ emitCodeGenUnits(llvm::Module &Module, unsigned Units,
   return FirstError;
 }
 
+static llvm::object::Archive::Kind
+archiveKindForTriple(llvm::StringRef Triple) {
+  llvm::Triple Parsed(Triple.empty() ? llvm::sys::getDefaultTargetTriple()
+                                     : Triple);
+  if (Parsed.isOSBinFormatCOFF())
+    return llvm::object::Archive::K_COFF;
+  if (Parsed.isOSBinFormatMachO())
+    return llvm::object::Archive::K_DARWIN;
+  return llvm::object::Archive::K_GNU;
+}
+
+llvm::Error writeStaticArchive(llvm::ArrayRef<std::string> Objects,
+                               llvm::StringRef Output, llvm::StringRef Triple) {
+  llvm::SmallVector<llvm::NewArchiveMember, 8> Members;
+  llvm::SmallVector<std::string, 8> MemberNames;
+  Members.reserve(Objects.size());
+  MemberNames.reserve(Objects.size());
+  for (const std::string &Object : Objects) {
+    auto Member =
+        llvm::NewArchiveMember::getFile(Object, /*Deterministic=*/true);
+    if (!Member)
+      return Member.takeError();
+    Members.push_back(std::move(*Member));
+    // Archive members are named by file name so the archive does not embed the
+    // directory of the object or a random temporary name.
+    MemberNames.push_back(llvm::sys::path::filename(Object).str());
+  }
+  for (size_t I = 0; I != Members.size(); ++I)
+    Members[I].MemberName = MemberNames[I];
+  return llvm::writeArchive(Output, Members,
+                            llvm::SymtabWritingMode::NormalSymtab,
+                            archiveKindForTriple(Triple),
+                            /*Deterministic=*/true, /*Thin=*/false);
+}
+
 llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
                            llvm::StringRef Output,
                            const LinkSettings &Settings) {
@@ -540,6 +577,26 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
     Arguments.push_back(Object);
   Arguments.push_back("-o");
   Arguments.push_back(Output.str());
+  if (Settings.Shared) {
+    Arguments.push_back("-shared");
+    if (Triple.isOSWindows()) {
+      // lld-link names the import library after /IMPLIB. Derive one unless the
+      // caller already chose a path.
+      bool HasImportLibrary = false;
+      for (llvm::StringRef Arg : Settings.LinkArgs) {
+        std::string Lower = Arg.lower();
+        llvm::StringRef LowerRef(Lower);
+        if (LowerRef.starts_with("/implib:") ||
+            LowerRef.starts_with("-implib:") || LowerRef == "/implib" ||
+            LowerRef == "-implib")
+          HasImportLibrary = true;
+      }
+      if (!HasImportLibrary) {
+        Arguments.push_back("-Xlinker");
+        Arguments.push_back((llvm::Twine("/IMPLIB:") + Output + ".lib").str());
+      }
+    }
+  }
   for (const std::string &Path : Settings.SearchPaths)
     Arguments.push_back("-L" + Path);
   for (const std::string &Library : Settings.Libraries)
@@ -554,6 +611,28 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
   if (!Settings.Triple.empty()) {
     Arguments.push_back("-target");
     Arguments.push_back(Settings.Triple);
+  }
+  if (!Settings.Subsystem.empty()) {
+    if (!Triple.isOSWindows())
+      return makeError("--subsystem is only supported for Windows targets");
+    bool HasEntryPoint = false;
+    for (llvm::StringRef Arg : Settings.LinkArgs) {
+      std::string Lower = Arg.lower();
+      llvm::StringRef LowerRef(Lower);
+      if (LowerRef.starts_with("/entry:") || LowerRef.starts_with("-entry:") ||
+          LowerRef == "/entry" || LowerRef == "-entry")
+        HasEntryPoint = true;
+    }
+    Arguments.push_back("-Xlinker");
+    std::string SubsystemName = llvm::StringRef(Settings.Subsystem).upper();
+    Arguments.push_back("/SUBSYSTEM:" + SubsystemName);
+    // lld-link selects the entry point from the subsystem. Programs written
+    // against the C runtime define main, so keep mainCRTStartup for the GUI
+    // subsystem unless the caller chose an entry point.
+    if (Settings.Subsystem == "windows" && !HasEntryPoint) {
+      Arguments.push_back("-Xlinker");
+      Arguments.push_back("/ENTRY:mainCRTStartup");
+    }
   }
   if (!Settings.Sanitizers.empty()) {
     Arguments.push_back("-fsanitize=" + llvm::join(Settings.Sanitizers, ","));

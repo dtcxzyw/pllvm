@@ -253,3 +253,47 @@ TEST(Options, HelpAndVersion) {
   ASSERT_TRUE(static_cast<bool>(VersionResult));
   EXPECT_TRUE(VersionResult->Version);
 }
+
+TEST(Options, LinkArtifactModes) {
+  const char *SharedArgs[] = {"--shared", "-o", "lib.so", "in.pll"};
+  auto Shared = parse(SharedArgs);
+  ASSERT_TRUE(static_cast<bool>(Shared)) << llvm::toString(Shared.takeError());
+  EXPECT_TRUE(Shared->Shared);
+  EXPECT_FALSE(Shared->StaticLib);
+
+  const char *StaticArgs[] = {"--static-lib", "-o", "lib.a", "--link-object",
+                              "a.o"};
+  auto Static = parse(StaticArgs);
+  ASSERT_TRUE(static_cast<bool>(Static)) << llvm::toString(Static.takeError());
+  EXPECT_TRUE(Static->StaticLib);
+  EXPECT_FALSE(Static->Shared);
+  ASSERT_EQ(Static->LinkObjects.size(), 1u);
+  EXPECT_EQ(Static->LinkObjects[0], "a.o");
+
+  const char *Conflict[] = {"--shared", "--static-lib", "in.pll"};
+  auto ConflictResult = parse(Conflict);
+  EXPECT_FALSE(static_cast<bool>(ConflictResult));
+  llvm::consumeError(ConflictResult.takeError());
+
+  const char *EmitConflict[] = {"--shared", "--emit-obj", "in.pll"};
+  auto EmitConflictResult = parse(EmitConflict);
+  EXPECT_FALSE(static_cast<bool>(EmitConflictResult));
+  llvm::consumeError(EmitConflictResult.takeError());
+}
+
+TEST(Options, WindowsSubsystem) {
+  const char *Args[] = {"--subsystem", "windows", "in.pll"};
+  auto Parsed = parse(Args);
+  ASSERT_TRUE(static_cast<bool>(Parsed)) << llvm::toString(Parsed.takeError());
+  EXPECT_EQ(Parsed->Subsystem, "windows");
+
+  const char *Invalid[] = {"--subsystem", "efi", "in.pll"};
+  auto InvalidResult = parse(Invalid);
+  EXPECT_FALSE(static_cast<bool>(InvalidResult));
+  llvm::consumeError(InvalidResult.takeError());
+
+  const char *Shared[] = {"--subsystem", "windows", "--shared", "in.pll"};
+  auto SharedResult = parse(Shared);
+  EXPECT_FALSE(static_cast<bool>(SharedResult));
+  llvm::consumeError(SharedResult.takeError());
+}

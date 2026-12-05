@@ -210,6 +210,15 @@ int run(const Options &Opts) {
   if (!Opts.Pgo.empty())
     return runPgoCommand(Opts);
   if (Opts.Inputs.empty()) {
+    // Shared libraries and static archives can be built from linked objects
+    // alone, e.g. when the package tool has already compiled the modules.
+    if (Opts.Shared || Opts.StaticLib) {
+      if (Opts.LinkObjects.empty()) {
+        llvm::errs() << "pllvm: no input files\n";
+        return 1;
+      }
+      return linkProgram(Opts, {}, defaultOutputPath("", Opts));
+    }
     llvm::errs() << "pllvm: no input files\n";
     return 1;
   }

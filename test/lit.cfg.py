@@ -39,6 +39,21 @@ config.test_exec_root = os.path.join(config.pllvm_obj_root, "test")
 config.substitutions.append(("%llvm_major", config.pllvm_llvm_version_major))
 config.substitutions.append(("%pllvm", config.pllvm_tool))
 config.substitutions.append(("%python", sys.executable))
+if sys.platform == "win32":
+    config.substitutions.extend(
+        [
+            ("%exe", ".exe"),
+            ("%staticlib", ".lib"),
+            ("%dylib", ".dll"),
+            ("%importlib", ".dll.lib"),
+        ]
+    )
+elif sys.platform == "darwin":
+    config.substitutions.extend(
+        [("%exe", ""), ("%staticlib", ".a"), ("%dylib", ".dylib")]
+    )
+else:
+    config.substitutions.extend([("%exe", ""), ("%staticlib", ".a"), ("%dylib", ".so")])
 config.substitutions.append(("%clang", config.pllvm_clang))
 config.substitutions.append(("%FileCheck", config.pllvm_filecheck))
 config.substitutions.append(("%target_triple", config.pllvm_target_triple))

@@ -67,6 +67,9 @@ Common options:
 | `--package <name>=<dir>` | Map a dependency package to its root. |
 | `--cfg <name>[=<value>]` | Set a compile-time configuration value. |
 | `--target <triple>` | Select the target triple. |
+| `--shared` | Link a shared library. |
+| `--static-lib` | Write a static library archive. |
+| `--subsystem <name>` | Windows subsystem: `console` or `windows`. |
 | `-g`, `-gline-tables-only` | Emit debug information. |
 | `--emit-header <file>` | Write generated C headers. |
 | `--pgo-generate`, `--pgo-use=<file>` | Profile-guided optimization. |
@@ -89,6 +92,18 @@ matrix.
 The compiler emits object code, assembly, or bitcode. The clang driver performs
 final code generation and linking and supplies the C ABI. Link flags belong in
 the manifest or profile, not in a language declaration.
+
+`--shared` links a shared library instead of an executable. On Windows the
+linker also writes an import library next to the output, named after the DLL
+(`foo.dll` produces `foo.dll.lib`). Symbols must be marked `dllexport` to appear
+in the export table. `--static-lib` writes an archive of the emitted objects and
+any `--link-object` inputs; the archive format follows the target (COFF on
+Windows, Mach-O on macOS, and GNU elsewhere).
+
+`--subsystem` selects the Windows PE subsystem for executables. `windows`
+produces a GUI-subsystem binary without a console window; the driver keeps
+`mainCRTStartup` as the entry point so a C `main` still runs. The option is
+rejected for non-Windows targets, shared libraries, and archives.
 
 The package `[codegen]` table sets the default CPU, features, and tuning. A
 non-external function can override them with `#[target(...)]`; see

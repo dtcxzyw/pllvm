@@ -1,0 +1,5 @@
+; A shared library and the import library generated for it on Windows.
+; REQUIRES: system-windows
+; RUN: %pllvm %S/Inputs/dylib_lib.pll --shared -o %t%dylib
+; RUN: %pllvm %S/Inputs/dylib_main_windows.pll --link-object %t%importlib -o %t%exe
+; RUN: %python %S/../Support/run-exit-code.py %t%exe 42

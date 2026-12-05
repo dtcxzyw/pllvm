@@ -26,6 +26,8 @@ struct Options {
   bool DumpSemIR = false;
   bool EmitAsm = false;
   bool EmitObj = false;
+  bool Shared = false;
+  bool StaticLib = false;
   bool Check = false;
   bool EmitHeader = false;
   bool NoEmitHeader = false;
@@ -65,6 +67,7 @@ struct Options {
   std::string PgoUse;
   std::string PgoSample;
   std::string PgoKind;
+  std::string Subsystem;
   std::string OptimizationRecordFile;
   std::string OptimizationRecordPasses;
   std::string OptimizationRecordFormat;
