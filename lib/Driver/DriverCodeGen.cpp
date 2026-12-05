@@ -127,6 +127,10 @@ codegen::EmissionSettings makeEmissionSettings(const Options &Options) {
   Settings.DwarfVersion = Options.DwarfVersion;
   Settings.DebugLineTablesOnly = Options.DebugLineTablesOnly;
   Settings.DebugCodeView = Options.DebugCodeView;
+  // Windows debuggers consume CodeView rather than DWARF. Select it for debug
+  // info on Windows unless the user asked for a specific DWARF version.
+  if (debugUsesCodeView(Options))
+    Settings.DebugCodeView = true;
   Settings.Sanitizers.assign(Options.Sanitizers.begin(),
                              Options.Sanitizers.end());
   Settings.RpassRemarks.assign(Options.RpassRemarks.begin(),
@@ -151,6 +155,7 @@ static codegen::LinkSettings makeLinkSettings(const Options &Options) {
   Settings.Triple = Options.Target;
   Settings.Shared = Options.Shared;
   Settings.Subsystem = Options.Subsystem;
+  Settings.DebugInfo = Options.DebugInfo || Options.DebugLineTablesOnly;
   if (!Options.LTO.empty() && Options.LTO != "false" && Options.LTO != "none")
     Settings.LTO = Options.LTO;
   if (!Options.Strip.empty() && Options.Strip != "false" &&

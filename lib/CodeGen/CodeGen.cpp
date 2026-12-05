@@ -665,6 +665,11 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
       Arguments.push_back("/ENTRY:mainCRTStartup");
     }
   }
+  if (Settings.DebugInfo && Settings.Strip.empty() && Triple.isOSWindows() &&
+      !hasLinkerOption(Settings.LinkArgs, "/debug")) {
+    Arguments.push_back("-Xlinker");
+    Arguments.push_back("/DEBUG");
+  }
   if (!Settings.Sanitizers.empty()) {
     Arguments.push_back("-fsanitize=" + llvm::join(Settings.Sanitizers, ","));
   }

@@ -250,6 +250,10 @@ private:
 
 codegen::TargetSettings makeTargetSettings(const Options &Options);
 
+/// True when debug info for the target uses CodeView, i.e. Windows unless the
+/// user selected a specific DWARF version.
+bool debugUsesCodeView(const Options &Options);
+
 bool wantsOptimizationRemarks(const Options &Options);
 llvm::Expected<llvm::remarks::Format> parseRemarkFormat(const Options &Options);
 std::string defaultOutputPath(llvm::StringRef Input, const Options &Options);

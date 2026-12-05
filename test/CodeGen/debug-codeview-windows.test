@@ -1,0 +1,15 @@
+; Debug info on Windows uses CodeView, not DWARF. Other targets keep DWARF.
+; REQUIRES: system-windows
+; RUN: %pllvm -g --emit-obj %s -o %t.o
+; RUN: %llvm-readobj --sections %t.o | %FileCheck %s
+; RUN: %pllvm -g --target=x86_64-unknown-linux-gnu --emit-obj %s -o %t.linux.o
+; RUN: %llvm-readobj --sections %t.linux.o | %FileCheck %s --check-prefix=DWARF
+; CHECK: .debug$S
+; CHECK: .debug$T
+; CHECK-NOT: .debug_info
+; DWARF: .debug_info
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

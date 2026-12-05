@@ -49,7 +49,7 @@ const std::string &ModuleCache::configuration() const {
     Configuration += ";line-tables";
   if (Options.DebugPubnames)
     Configuration += ";pubnames";
-  if (Options.DebugCodeView)
+  if (Options.DebugCodeView || debugUsesCodeView(Options))
     Configuration += ";codeview";
   if (Options.SplitDwarf)
     Configuration += ";split-dwarf";

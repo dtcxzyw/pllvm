@@ -30,6 +30,16 @@ codegen::TargetSettings makeTargetSettings(const Options &Options) {
   return Settings;
 }
 
+bool debugUsesCodeView(const Options &Options) {
+  if ((!Options.DebugInfo && !Options.DebugLineTablesOnly) ||
+      !Options.DwarfVersion.empty())
+    return false;
+  llvm::Triple Triple(Options.Target.empty()
+                          ? llvm::sys::getDefaultTargetTriple()
+                          : Options.Target);
+  return Triple.isOSWindows();
+}
+
 static std::string expandTargetFeatures(llvm::StringRef TripleName,
                                         llvm::StringRef Cpu,
                                         llvm::StringRef Features) {

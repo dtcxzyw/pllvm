@@ -1,0 +1,4 @@
+; -g on Windows selects CodeView and links a PDB automatically.
+; RUN: %pllvm -g %S/hello.pll -o %t%exe
+; RUN: %python %S/../Support/check-file.py %t.pdb
+; RUN: %python %S/../Support/run-exit-code.py %t%exe 0

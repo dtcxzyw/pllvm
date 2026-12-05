@@ -87,6 +87,8 @@ struct LinkSettings {
   bool Shared = false;
   /// Windows subsystem: "console", "windows", or empty for the driver default.
   std::string Subsystem;
+  /// Emit a Windows PDB by linking with /DEBUG.
+  bool DebugInfo = false;
   /// "", "thin", or "full". Empty disables LTO.
   std::string LTO;
   /// "", "debug", or "all". Empty keeps all symbols.

@@ -1223,7 +1223,8 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   LoweringOptions.DebugInfo = Options.DebugInfo;
   LoweringOptions.DebugLineTablesOnly = Options.DebugLineTablesOnly;
   LoweringOptions.DebugPubnames = Options.DebugPubnames;
-  LoweringOptions.DebugCodeView = Options.DebugCodeView;
+  LoweringOptions.DebugCodeView =
+      Options.DebugCodeView || debugUsesCodeView(Options);
   LoweringOptions.SplitDwarf = Options.SplitDwarf;
   LoweringOptions.DebugCompilationDir = Options.DebugCompilationDir;
   if (Options.SplitDwarf) {

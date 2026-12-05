@@ -661,16 +661,16 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
   }
 
   if (DebugBuilder) {
-    if (!hasModuleFlag(*Out, "Dwarf Version"))
+    if (Options.DebugCodeView) {
+      if (!hasModuleFlag(*Out, "CodeView"))
+        Out->addModuleFlag(llvm::Module::Warning, "CodeView", 1);
+    } else if (!hasModuleFlag(*Out, "Dwarf Version")) {
       Out->addModuleFlag(llvm::Module::Max, "Dwarf Version",
                          Options.DwarfVersion);
+    }
     if (!hasModuleFlag(*Out, "Debug Info Version"))
       Out->addModuleFlag(llvm::Module::Warning, "Debug Info Version",
                          llvm::DEBUG_METADATA_VERSION);
-    llvm::Triple Triple(Options.TargetTriple);
-    if ((Options.DebugCodeView || Triple.isOSWindows()) &&
-        !hasModuleFlag(*Out, "CodeView"))
-      Out->addModuleFlag(llvm::Module::Warning, "CodeView", 1);
     DebugBuilder->finalize();
   }
 
