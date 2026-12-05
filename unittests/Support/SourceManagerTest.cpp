@@ -66,6 +66,13 @@ TEST(SourceManager, SearchPathsAndRemapping) {
   llvm::sys::fs::remove(Directory);
 }
 
+TEST(SourceManager, RemapWindowsPathToPosixDisplay) {
+  SourceManager Manager;
+  FileID File = Manager.addBuffer("C:\\src\\input.pll", "contents");
+  Manager.addPathRemap("C:\\src", "/src");
+  EXPECT_EQ(Manager.getDisplayName(File), "/src/input.pll");
+}
+
 TEST(SourceManager, InvalidFile) {
   SourceManager Manager;
   FileID Invalid;

@@ -66,7 +66,15 @@ std::string SourceManager::remapPath(llvm::StringRef Path) const {
   if (!Best)
     return Path.str();
   llvm::SmallString<128> Result(Best->second);
-  llvm::sys::path::append(Result, Path.drop_front(Best->first.size()));
+  // Keep the separator style of the replacement prefix so a virtual POSIX
+  // display path stays POSIX on Windows.
+  llvm::sys::path::Style Style = llvm::sys::path::Style::native;
+  if (Best->second.find('/') != std::string::npos)
+    Style = llvm::sys::path::Style::posix;
+  // The prefix match ends before a separator; drop it so append can insert
+  // the replacement prefix's separator instead of preserving a backslash.
+  llvm::StringRef Suffix = Path.drop_front(Best->first.size()).ltrim("/\\");
+  llvm::sys::path::append(Result, Style, Suffix);
   return std::string(Result.str());
 }
 
