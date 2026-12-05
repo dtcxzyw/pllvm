@@ -152,6 +152,14 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
 - Report user errors through the diagnostic engine with stable IDs, source
   locations, notes, and fix-its where possible.
 - Fatal invariants use `llvm_unreachable`; exceptions are forbidden.
+- Every interface exposed to meta code, including the builder, value, quote,
+  and reflection interfaces, must validate its handles before use: a handle
+  must name a live object of the expected kind, and indices, flags, ordering
+  values, and enum values must be legal. Calling a meta interface with an
+  invalid, stale, wrong-kind, or out-of-range handle must report a diagnostic
+  or return a defined error; it must never reach an assertion or crash. This
+  contract covers the meta interface boundary only; undefined behavior in
+  user-written IR outside that boundary is not diagnosed.
 - Frontend validation exists to keep lowering safe, not to reimplement the
   LLVM verifier. Reject input only when the parser, Sema, or IR builder cannot
   construct LLVM IR, such as an operand shape that would assert during
