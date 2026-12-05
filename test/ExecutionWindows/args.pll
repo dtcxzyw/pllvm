@@ -1,0 +1,10 @@
+; The C runtime passes argc and argv to main.
+; RUN: %pllvm %s -o %t%exe
+; RUN: %python %S/../Support/run-exit-code.py %t%exe 0 alpha beta
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %ok = icmp eq i32 %argc, 3
+  %status = select i1 %ok, i32 0, i32 1
+  ret i32 %status
+}

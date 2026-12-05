@@ -24,7 +24,9 @@ test/
   CodeGen/
   Driver/
   Execution/
+  ExecutionWindows/
   Inputs/
+  Link/
   Meta/
   Parse/
   Sema/
@@ -39,7 +41,7 @@ unittests/
   Sema/
   Support/
   Syntax/
-python/tests/
+  python/tests/
 ```
 
 Lit tests use `.test` and `.pll` files with FileCheck. Feature-specific
@@ -83,7 +85,10 @@ target.
 
 macOS and Windows run the parser, Sema, Meta, CodeGen, and Support suites. The
 `Driver` and `Execution` suites are gated to Linux because their golden objects
-and host-execution commands assume an x86-64 Linux environment.
+and host-execution commands assume an x86-64 Linux environment. The `Link` suite
+builds static and shared artifacts and links programs against them on every
+host. `ExecutionWindows` is gated to Windows and covers native executable
+linking, exit codes, argv, and the PE subsystem.
 
 Source features are gated by the dialect version, which equals the LLVM major
 version. Lit exposes an `llvm-<major>` feature and a `%llvm_major` substitution.

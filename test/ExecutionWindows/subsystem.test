@@ -1,0 +1,8 @@
+; The Windows subsystem is recorded in the PE optional header.
+; RUN: %pllvm %S/Inputs/subsystem_main.pll --subsystem windows -o %t%exe
+; RUN: %llvm-readobj --file-headers %t%exe | %FileCheck %s --check-prefix=GUI
+; RUN: %python %S/../Support/run-exit-code.py %t%exe 42
+; RUN: %pllvm %S/Inputs/subsystem_main.pll --subsystem console -o %t-console%exe
+; RUN: %llvm-readobj --file-headers %t-console%exe | %FileCheck %s --check-prefix=CUI
+; GUI: Subsystem: IMAGE_SUBSYSTEM_WINDOWS_GUI
+; CUI: Subsystem: IMAGE_SUBSYSTEM_WINDOWS_CUI

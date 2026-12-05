@@ -1,0 +1,15 @@
+; Link and run a native Windows executable.
+; RUN: %pllvm %s -o %t%exe
+; RUN: %t%exe | %FileCheck %s
+; CHECK: hello windows
+
+declare i32 @puts(ptr)
+
+@msg = private constant [14 x i8] c"hello windows\00"
+
+define i32 @main() {
+entry:
+  %p = getelementptr [14 x i8], ptr @msg, i64 0, i64 0
+  %r = call i32 @puts(ptr %p)
+  ret i32 0
+}

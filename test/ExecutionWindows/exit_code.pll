@@ -1,0 +1,8 @@
+; The process exit status comes from the value returned by main.
+; RUN: %pllvm %s -o %t%exe
+; RUN: %python %S/../Support/run-exit-code.py %t%exe 7
+
+define i32 @main() {
+entry:
+  ret i32 7
+}
