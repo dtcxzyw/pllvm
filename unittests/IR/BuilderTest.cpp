@@ -227,8 +227,6 @@ TEST(Builder, CoversInstructionFamiliesAndReflection) {
   Handle I32 = Builder.integerType(32);
   Handle I64 = Builder.integerType(64);
   Handle DoubleType = Builder.floatType(3);
-  Handle VoidType = Builder.functionType(I32, {});
-  (void)VoidType;
 
   // Memory, GEP, casts, and select.
   Handle FunctionType = Builder.functionType(I32, {});

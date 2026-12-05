@@ -503,13 +503,6 @@ TEST_F(ParityTest, FloatingArithmeticAndComparisonMatchJIT) {
     Entries.push_back({TestCase.Name, TestCase.A, TestCase.B, *Interpreted});
   }
 
-  struct CompareCase {
-    std::string Name;
-    unsigned Predicate;
-    int64_t A;
-    int64_t B;
-  };
-  llvm::SmallVector<CompareCase, 0> CompareCases;
   for (unsigned I = 0; I != 16; ++I) {
     setSource(std::string("meta define i64 @fcmp_") + Predicates[I] +
               "(i64 %a, i64 %b) {\nentry:\n"
@@ -536,8 +529,6 @@ TEST_F(ParityTest, FloatingArithmeticAndComparisonMatchJIT) {
     EXPECT_EQ(Builder.ret(Entry, Out), builder::InvalidHandle);
     Entries.push_back(
         {Name, 0x3ff0000000000000ll, 0x4000000000000000ll, *Interpreted});
-    CompareCases.push_back(
-        {Name, I, 0x3ff0000000000000ll, 0x4000000000000000ll});
   }
 
   // NaN exercises the unordered predicates.
@@ -583,7 +574,6 @@ TEST_F(ParityTest, FloatingArithmeticAndComparisonMatchJIT) {
       Builder.cast(llvm::Instruction::BitCast, NegEntry, Negated, I64);
   EXPECT_EQ(Builder.ret(NegEntry, NegOut), builder::InvalidHandle);
   Entries.push_back({"fneg", 0x3ff0000000000000ll, 0, *NegInterpreted});
-  (void)CompareCases;
 
   std::string Error;
   ASSERT_TRUE(Builder.verify(Error)) << Error;

@@ -40,7 +40,7 @@ TEST(ParseTree, PostorderChildrenAndSubtreeSkipping) {
   ParseTree &Tree = Fixture.Tree;
   uint32_t RootStart = static_cast<uint32_t>(Tree.size());
   uint32_t ListStart = static_cast<uint32_t>(Tree.size());
-  NodeId First = Tree.addTokenNode(NodeKind::Identifier, TokenIndex(0));
+  Tree.addTokenNode(NodeKind::Identifier, TokenIndex(0));
   Tree.addTokenNode(NodeKind::Identifier, TokenIndex(1));
   NodeId List = Tree.addNode(NodeKind::ParameterList, TokenIndex(0),
                              TokenIndex(1), ListStart);
@@ -59,7 +59,6 @@ TEST(ParseTree, PostorderChildrenAndSubtreeSkipping) {
   ASSERT_EQ(RootChildren.size(), 2u);
   EXPECT_EQ(RootChildren[0], List);
   EXPECT_EQ(RootChildren[1], Third);
-  EXPECT_EQ(First, First);
 
   auto Range = Tree.getTokenRange(Root);
   EXPECT_EQ(Range.first, TokenIndex(0));
@@ -81,10 +80,9 @@ TEST(ParseTree, EmptyTreeAndSingleNode) {
 TEST(ParseTree, AppendSubtreeRemapsTokens) {
   ParseTree Source;
   NodeId First = Source.addTokenNode(NodeKind::Identifier, TokenIndex(1));
-  NodeId Second = Source.addTokenNode(NodeKind::Literal, TokenIndex(2));
+  Source.addTokenNode(NodeKind::Literal, TokenIndex(2));
   NodeId Group = Source.addNode(NodeKind::Operand, TokenIndex(1), TokenIndex(2),
                                 static_cast<uint32_t>(First.getRawEncoding()));
-  (void)Second;
 
   ParseTree Target;
   Target.addTokenNode(NodeKind::Punctuation, TokenIndex(0));

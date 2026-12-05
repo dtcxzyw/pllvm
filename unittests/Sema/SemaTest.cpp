@@ -63,7 +63,6 @@ entry:
   EXPECT_EQ(Module.Names.get(Module.Globals[0].Name), "g");
   EXPECT_FALSE(Module.Globals[0].IsConstant);
 
-  auto PairIt = llvm::StringMap<semir::TypeId>();
   bool FoundStruct = false;
   for (size_t I = 0; I != Module.Types.size(); ++I) {
     const semir::Type &Type = Module.Types.get(semir::TypeId(I));

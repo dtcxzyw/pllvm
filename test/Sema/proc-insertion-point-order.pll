@@ -4,6 +4,8 @@
 ; operand that does not exist yet and crashed the IR builder.
 
 ; CHECK: builder operation failed: operand is not defined before the insertion point
+; CHECK-NOT: PLEASE submit a bug report
+; CHECK-NOT: Stack dump
 
 proc_macro define void @m(value $a) {
 entry:

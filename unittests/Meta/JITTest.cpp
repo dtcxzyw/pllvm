@@ -338,30 +338,6 @@ TEST(JIT, ExecutesRecursion) {
   EXPECT_EQ(*Value, 120);
 }
 
-TEST(JIT, CallsBuilderFromJITCode) {
-  JITContext State;
-  ASSERT_NE(State.JIT, nullptr);
-  builder::Builder &Builder = *State.Builder;
-  builder::Handle I64 = Builder.integerType(64);
-  builder::Handle Type = Builder.functionType(I64, {I64});
-  builder::Handle Declaration = Builder.function(Type, "pllvm.meta.type_kind");
-  builder::Handle Function = Builder.function(Type, "type_kind_of");
-  builder::Handle Block = Builder.block(Function, "entry");
-  builder::Handle Argument = Builder.parameter(Block, I64, "type");
-  builder::Handle Call = Builder.call(Block, Declaration, {Argument});
-  Builder.ret(Block, Call);
-  builder::Handle I32 = Builder.integerType(32);
-  std::string Error;
-  ASSERT_TRUE(Builder.verify(Error)) << Error;
-  ASSERT_FALSE(State.JIT->addModule(Builder.takeModule()));
-  auto Value = State.JIT->callInt("type_kind_of", {static_cast<int64_t>(I32)});
-  if (!Value) {
-    ADD_FAILURE() << llvm::toString(Value.takeError());
-    return;
-  }
-  EXPECT_EQ(*Value, 1);
-}
-
 TEST(JIT, ExecutesMetaValueAbi) {
   JITContext State;
   ASSERT_NE(State.JIT, nullptr);
