@@ -162,12 +162,16 @@ void CImporter::Impl::createCExportWrapper(
   bool VarArg = (SourceFunctionType.Flags & 1) != 0;
 
   semir::TypeId SourceType = Source.Type;
+  // The C symbol is the wrapper, so the source's DLL storage class moves to
+  // the wrapper. The source becomes local and must keep the default class.
+  semir::DLLStorageClass ExportStorage = Source.DLLStorage;
   static unsigned ExportCounter = 0;
   std::string InternalName =
       ("__pllvm_c_export_" + llvm::Twine(ExportCounter++) + "_" + SourceName)
           .str();
   Source.Name = Module.Names.add(InternalName);
   Source.Link = semir::Linkage::Internal;
+  Source.DLLStorage = semir::DLLStorageClass::Default;
   Source.CExportName = Module.Names.add(ExportName);
 
   llvm::SmallVector<semir::TypeId, 8> AbiParams;
@@ -197,6 +201,7 @@ void CImporter::Impl::createCExportWrapper(
   Wrapper.Name = Module.Names.add(ExportName);
   Wrapper.Type = AbiType;
   Wrapper.Link = semir::Linkage::External;
+  Wrapper.DLLStorage = ExportStorage;
   Wrapper.IsDeclaration = false;
   Wrapper.IsExternal = true;
   semir::FunctionId WrapperId(static_cast<uint32_t>(Module.Functions.size()));

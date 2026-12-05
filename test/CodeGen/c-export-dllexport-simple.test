@@ -1,0 +1,13 @@
+; RUN: %pllvm %s --emit-llvm-text -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; A scalar export needs no ABI wrapper, so the definition keeps its name and
+; its DLL storage class.
+#[c_export("pllvm_add")]
+define dllexport i32 @add(i32 %a, i32 %b) {
+entry:
+  %r = add i32 %a, %b
+  ret i32 %r
+}
+
+; CHECK: define dllexport i32 @pllvm_add(

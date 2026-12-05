@@ -1,0 +1,19 @@
+; RUN: %pllvm %s --emit-llvm-text -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; An exported aggregate needs an ABI wrapper. The wrapper is the C symbol and
+; inherits the DLL storage class; the internal source keeps the default class.
+#[c_header("pair.h")]
+#[c_struct("Pair", { a: u32, b: u32 })]
+%Pair = type { i32, i32 }
+
+#[c_export("pllvm_make_pair")]
+define dllexport %Pair @make_pair(i32 %a, i32 %b) {
+entry:
+  %p = insertvalue %Pair undef, i32 %a, 0
+  %q = insertvalue %Pair %p, i32 %b, 1
+  ret %Pair %q
+}
+
+; CHECK-DAG: define internal {{.*}} @__pllvm_c_export_{{[0-9]+}}_make_pair(
+; CHECK-DAG: define dllexport {{.*}} @pllvm_make_pair(
