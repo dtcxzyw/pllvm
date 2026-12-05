@@ -221,6 +221,9 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
   Options.PgoContextSensitive =
       hasArg(Parsed, OPT_pgo_context_sensitive) || hasArg(Parsed, OPT_pgo_cs);
   Options.Verbose = hasArg(Parsed, OPT_v);
+  if (const llvm::opt::Arg *WarnArg =
+          Parsed.getLastArg(OPT_Wextra, OPT_Wno_extra))
+    Options.WarnExtra = WarnArg->getOption().matches(OPT_Wextra);
   if (const llvm::opt::Arg *ColorArg = Parsed.getLastArg(OPT_color)) {
     llvm::StringRef Value = ColorArg->getValue();
     if (!Value.empty() && Value.front() == '=')

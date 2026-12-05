@@ -14,12 +14,17 @@ struct DiagnosticInfo {
   llvm::StringRef Name;
   llvm::StringRef Message;
   Severity Level;
+  DiagnosticLevel DisplayLevel;
 };
 
 const DiagnosticInfo DiagnosticInfos[] = {
-#define PLLVM_DIAG(ID, SEVERITY, MESSAGE) {#ID, MESSAGE, Severity::SEVERITY},
+#define PLLVM_DIAG(ID, SEVERITY, MESSAGE)                                      \
+  {#ID, MESSAGE, Severity::SEVERITY, DiagnosticLevel::Default},
+#define PLLVM_DIAG_EXTRA(ID, SEVERITY, MESSAGE)                                \
+  {#ID, MESSAGE, Severity::SEVERITY, DiagnosticLevel::Extra},
 #include "pllvm/Support/Diagnostics.def"
 #undef PLLVM_DIAG
+#undef PLLVM_DIAG_EXTRA
 };
 
 } // namespace
@@ -99,6 +104,13 @@ Severity getDiagnosticSeverity(DiagnosticID Id) {
   return DiagnosticInfos[Index].Level;
 }
 
+DiagnosticLevel getDiagnosticLevel(DiagnosticID Id) {
+  unsigned Index = static_cast<unsigned>(Id);
+  if (Index >= std::size(DiagnosticInfos))
+    return DiagnosticLevel::Default;
+  return DiagnosticInfos[Index].DisplayLevel;
+}
+
 DiagnosticBuilder::DiagnosticBuilder(DiagnosticBuilder &&Other) noexcept
     : Engine(Other.Engine), Index(Other.Index) {
   Other.Engine = nullptr;
@@ -147,6 +159,8 @@ DiagnosticBuilder DiagnosticEngine::report(DiagnosticID Id,
 DiagnosticBuilder DiagnosticEngine::report(DiagnosticID Id,
                                            SourceLocation Location,
                                            llvm::ArrayRef<std::string> Args) {
+  if (getDiagnosticLevel(Id) == DiagnosticLevel::Extra && !ExtraWarnings)
+    return {};
   Severity Level = getDiagnosticSeverity(Id);
   std::string Message = formatMessage(getDiagnosticMessage(Id), Args);
   // Template calls are pre-instantiated and then parsed again, which can

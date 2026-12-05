@@ -16,16 +16,24 @@ namespace pllvm {
 
 enum class Severity : uint8_t { Note, Warning, Error, Fatal };
 
+/// Controls whether a diagnostic is shown by default or only when extra
+/// warnings are enabled. Severity stays independent: an extra warning is still
+/// a warning when it is shown.
+enum class DiagnosticLevel : uint8_t { Default, Extra };
+
 enum class DiagnosticID : uint16_t {
 #define PLLVM_DIAG(ID, SEVERITY, MESSAGE) ID,
+#define PLLVM_DIAG_EXTRA(ID, SEVERITY, MESSAGE) ID,
 #include "pllvm/Support/Diagnostics.def"
 #undef PLLVM_DIAG
+#undef PLLVM_DIAG_EXTRA
   Last
 };
 
 llvm::StringRef getDiagnosticName(DiagnosticID Id);
 llvm::StringRef getDiagnosticMessage(DiagnosticID Id);
 Severity getDiagnosticSeverity(DiagnosticID Id);
+DiagnosticLevel getDiagnosticLevel(DiagnosticID Id);
 
 struct Note {
   SourceLocation Location;
@@ -88,6 +96,10 @@ public:
   void setErrorLimit(unsigned Limit) { ErrorLimit = Limit; }
   unsigned getErrorLimit() const { return ErrorLimit; }
 
+  /// Shows diagnostics whose level is Extra. Extra warnings are off by default.
+  void setExtraWarnings(bool Enable) { ExtraWarnings = Enable; }
+  bool getExtraWarnings() const { return ExtraWarnings; }
+
   llvm::ArrayRef<Diagnostic> getDiagnostics() const { return Diagnostics; }
 
   /// Sorts diagnostics by source location and ID for deterministic output.
@@ -114,6 +126,7 @@ private:
   unsigned SuppressedCount = 0;
   bool LimitReported = false;
   bool Finalized = false;
+  bool ExtraWarnings = false;
 };
 
 /// Renders a source line with a caret and prints one diagnostic.

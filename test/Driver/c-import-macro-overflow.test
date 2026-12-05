@@ -1,4 +1,4 @@
-; RUN: %pllvm --emit-llvm-text -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
+; RUN: %pllvm --emit-llvm-text -Wextra -I %S/../Inputs %s -o %t.ll 2>&1 | %FileCheck %s
 ; CHECK-DAG: warning: C macro 'c.SHIFT_OVERFLOW' cannot be evaluated and was skipped
 ; CHECK-DAG: warning: C macro 'c.NEGATE_OVERFLOW' cannot be evaluated and was skipped
 ; CHECK-DAG: warning: C macro 'c.DIVIDE_OVERFLOW' cannot be evaluated and was skipped

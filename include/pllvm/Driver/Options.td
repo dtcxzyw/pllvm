@@ -10,6 +10,10 @@ def version : Flag<["--"], "version">, HelpText<"Display the compiler version">;
 def color : JoinedOrSeparate<["--"], "color">,
             MetaVarName<"<mode>">,
             HelpText<"Control colored diagnostics: auto, always, or never">;
+def Wextra : Flag<["-"], "Wextra">,
+             HelpText<"Enable extra warnings">;
+def Wno_extra : Flag<["-"], "Wno-extra">,
+                HelpText<"Disable extra warnings">;
 
 def compile : Flag<["--"], "compile">, HelpText<"Compile source files">;
 def demangle : Flag<["--"], "demangle">, HelpText<"Demangle a pllvm symbol">;

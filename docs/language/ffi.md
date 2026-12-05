@@ -79,7 +79,7 @@ are available to GEP and `extractvalue`/`insertvalue`.
 Declarations are lowered with the target ABI, so `sret`, `byval`, `signext`,
 `zeroext`, alignment, and varargs match the header. Unsupported declarations are
 skipped with a warning. Function-like macros and macros that cannot be evaluated
-are skipped with a diagnostic.
+are skipped too; that is an extra warning and is only reported with `-Wextra`.
 
 Include paths and defines come from the package `[c]` section or the compiler's
 `--c-include` and `--c-define` flags. The importer asks the clang driver for the

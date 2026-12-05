@@ -74,6 +74,7 @@ Common options:
 | `--emit-header <file>` | Write generated C headers. |
 | `--pgo-generate`, `--pgo-use=<file>` | Profile-guided optimization. |
 | `--color <mode>` | Colored diagnostics: `auto` (default), `always`, or `never`. |
+| `-Wextra` | Show extra warnings, such as skipped C macros. `-Wno-extra` turns them off again. |
 
 `pllvm compile --help` lists the complete set, including C import paths, PGO
 modes, LTO, stripping, optimization remarks, and output controls.

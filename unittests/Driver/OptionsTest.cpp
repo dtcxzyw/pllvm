@@ -35,6 +35,26 @@ TEST(Options, ColorModes) {
   llvm::consumeError(InvalidParsed.takeError());
 }
 
+TEST(Options, WarningLevels) {
+  const char *Default[] = {"in.pll"};
+  auto DefaultParsed = parse(Default);
+  ASSERT_TRUE(static_cast<bool>(DefaultParsed))
+      << llvm::toString(DefaultParsed.takeError());
+  EXPECT_FALSE(DefaultParsed->WarnExtra);
+
+  const char *Extra[] = {"-Wextra", "in.pll"};
+  auto ExtraParsed = parse(Extra);
+  ASSERT_TRUE(static_cast<bool>(ExtraParsed))
+      << llvm::toString(ExtraParsed.takeError());
+  EXPECT_TRUE(ExtraParsed->WarnExtra);
+
+  const char *Disabled[] = {"-Wextra", "-Wno-extra", "in.pll"};
+  auto DisabledParsed = parse(Disabled);
+  ASSERT_TRUE(static_cast<bool>(DisabledParsed))
+      << llvm::toString(DisabledParsed.takeError());
+  EXPECT_FALSE(DisabledParsed->WarnExtra);
+}
+
 TEST(Options, ParsesCompilerFlags) {
   const char *Args[] = {
       "-o",  "out.o", "--target", "aarch64-linux-gnu", "-O2",      "-I",

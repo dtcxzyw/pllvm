@@ -59,6 +59,7 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
   }
 
   DiagnosticEngine Diagnostics(SourceManager);
+  Diagnostics.setExtraWarnings(Opts.WarnExtra);
   TargetConfiguration Target(Opts);
   auto DataLayoutOrErr = Target.dataLayout();
   if (!DataLayoutOrErr) {

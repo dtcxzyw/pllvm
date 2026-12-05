@@ -50,6 +50,7 @@ struct Options {
   bool DiagnosticsShowHotness = false;
   bool OptimizationRecordFormatSet = false;
   bool Verbose = false;
+  bool WarnExtra = false;
   bool EmitHeaderFlag = false;
   ColorMode Color = ColorMode::Auto;
 
