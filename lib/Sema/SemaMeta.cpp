@@ -667,8 +667,9 @@ Sema::Impl::evaluateMetaFunctionValue(llvm::StringRef Name,
         IntegerArgs.push_back(llvm::APInt(64, meta::boxValue(Value)));
     }
     if (auto Evaluated =
-            evaluateMetaFunctionJIT(Definition, IntegerArgs,
-                                    Function.ReturnKind, Function.ReturnBits)) {
+            MetaJITEvaluator(MetaFunctions)
+                .evaluate(Definition, IntegerArgs, Function.ReturnKind,
+                          Function.ReturnBits)) {
       MetaFunctionCache[Key] = meta::Value::integer(*Evaluated);
       ActiveMetaCalls.erase(Key);
       return MetaFunctionCache[Key];
@@ -1012,35 +1013,6 @@ void Sema::Impl::importMetaDefinitions() {
       }
     }
   }
-}
-
-std::optional<llvm::APInt> Sema::Impl::evaluateMetaFunctionJIT(
-    const MetaFunctionDef &Definition, llvm::ArrayRef<llvm::APInt> Arguments,
-    meta::ValueKind ReturnKind, unsigned ReturnBits) {
-  MetaJITEvaluator Evaluator(MetaFunctions);
-  return Evaluator.evaluate(Definition, Arguments, ReturnKind, ReturnBits);
-}
-
-std::optional<llvm::APInt>
-Sema::Impl::evaluateMetaFunction(llvm::StringRef Name,
-                                 llvm::ArrayRef<llvm::APInt> Args,
-                                 TokenIndex Location) {
-  llvm::SmallVector<meta::Value, 4> Values;
-  for (const llvm::APInt &Argument : Args)
-    Values.push_back(meta::Value::integer(Argument));
-  auto Value = evaluateMetaFunctionValue(Name, Values, Location);
-  if (!Value) {
-    std::string Message = llvm::toString(Value.takeError());
-    error(DiagnosticID::err_meta_type, Location, {Message});
-    return std::nullopt;
-  }
-  if (Value->Kind == meta::ValueKind::Integer)
-    return Value->Integer;
-  if (Value->Kind == meta::ValueKind::Float)
-    return Value->Float.bitcastToAPInt();
-  error(DiagnosticID::err_meta_type, Location,
-        {"meta function '" + Name.str() + "' does not return a scalar"});
-  return std::nullopt;
 }
 
 } // namespace pllvm

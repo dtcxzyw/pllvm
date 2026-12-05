@@ -427,9 +427,6 @@ void Sema::Impl::collectCDeclarations() {
       }
       Output += "} " + Name + ";";
       Module.CDeclarations.push_back(std::move(Output));
-      if (llvm::StringRef(AttributeName) == "c_union") {
-        // Unions and structs share validation, but the C tag differs.
-      }
       CRecords.push_back(std::move(Info));
     }
   }

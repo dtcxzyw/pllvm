@@ -83,7 +83,6 @@ void Sema::Impl::prepareGlobals() {
         continue;
       }
       parseGlobal(Item);
-      GlobalNodes.push_back(Item);
     }
   }
 }

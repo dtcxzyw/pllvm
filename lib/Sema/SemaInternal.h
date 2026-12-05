@@ -218,12 +218,6 @@ struct Sema::Impl : codegen::CImportHooks,
   }
 
   struct TemplateDef;
-  meta::Interpreter &getMetaInterpreter() {
-    if (!MetaInterpreter)
-      MetaInterpreter = std::make_unique<meta::Interpreter>(*this, Diagnostics);
-    return *MetaInterpreter;
-  }
-
   const MetaFunctionDefinition *
   findMetaFunction(llvm::StringRef Name) const override {
     auto Found = MetaFunctions.find(Name);
@@ -633,7 +627,6 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::StringSet<> TypeBodiesInProgress;
   llvm::StringMap<NodeId> ConstDefinitionNodes;
   llvm::StringSet<> ConstsInProgress;
-  llvm::SmallVector<NodeId, 0> GlobalNodes;
   llvm::DenseMap<unsigned, llvm::SmallVector<semir::AttributeId, 0>>
       AttributeGroups;
   llvm::StringMap<semir::TypeId> NamedTypes;
@@ -666,7 +659,6 @@ struct Sema::Impl : codegen::CImportHooks,
   std::unique_ptr<codegen::CImporter> CImporterState;
   /// Set while importing the declarations of a `pub importC` statement.
   bool CurrentCImportPublic = false;
-  std::unique_ptr<meta::Interpreter> MetaInterpreter;
   const FunctionInfo *ActiveFunctionInfo = nullptr;
   bool FileFastMathSeen = false;
   uint16_t FileFastMathFlags = 0;
@@ -750,7 +742,6 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::StringMap<semir::TypeId> TemplateDependencyTypes;
   llvm::StringMap<semir::ConstantId> TemplateDependencyConstants;
   llvm::StringMap<semir::FunctionId> TemplateDependencyFunctions;
-  llvm::StringMap<semir::GlobalId> TemplateDependencyGlobals;
   llvm::StringMap<semir::FunctionId> DeferredFunctions;
   llvm::DenseMap<uint32_t, TokenIndex> DeferredLocations;
   llvm::StringSet<> TemplateDependencyTemplates;
@@ -799,16 +790,11 @@ struct Sema::Impl : codegen::CImportHooks,
   static uint64_t procInt(const ProcValue &Value) {
     return Value.Integer.getZExtValue();
   }
-  struct ProcMacroParam {
-    std::string MetaType;
-    std::string Name;
-  };
   using ProcMacroDef = ProcMacroDefinition;
   using MetaFunctionDef = MetaFunctionDefinition;
   llvm::StringMap<ProcMacroDef> ProcMacros;
   llvm::StringMap<MetaFunctionDef> MetaFunctions;
   llvm::StringMap<meta::Value> MetaFunctionCache;
-  llvm::StringMap<ProcValue> ProcValueHandles;
   semir::BlockId ActiveProcBlock;
   uint32_t ActiveProcInsertionPoint = ~0u;
   TokenIndex ActiveProcInvocation;
@@ -964,17 +950,10 @@ struct Sema::Impl : codegen::CImportHooks,
   void importMetaDefinitions();
   void importInlineDefinitions();
   void parseMetaFunction(NodeId Node);
-  std::optional<llvm::APInt>
-  evaluateMetaFunction(llvm::StringRef Name, llvm::ArrayRef<llvm::APInt> Args,
-                       TokenIndex Location);
   llvm::Expected<meta::Value>
   evaluateMetaFunctionValue(llvm::StringRef Name,
                             llvm::ArrayRef<meta::Value> Args,
                             TokenIndex Location);
-  std::optional<llvm::APInt>
-  evaluateMetaFunctionJIT(const MetaFunctionDef &Definition,
-                          llvm::ArrayRef<llvm::APInt> Arguments,
-                          meta::ValueKind ReturnKind, unsigned ReturnBits);
   void parseProcMacroDefinition(NodeId Node);
   bool parseProcMacroArguments(llvm::StringRef Name, TokenCursor &Invocation,
                                TokenIndex Location,
@@ -1098,8 +1077,6 @@ struct Sema::Impl : codegen::CImportHooks,
   std::string typeSpelling(semir::TypeId Type) const;
   semir::ValueId lookupGlobal(llvm::StringRef Name, TokenIndex Index,
                               semir::TypeId Expected);
-  semir::FunctionId getOrCreateFunction(llvm::StringRef Name);
-  semir::GlobalId getOrCreateGlobal(llvm::StringRef Name);
   void parseAttributes(TokenCursor &Cursor,
                        llvm::SmallVectorImpl<semir::AttributeId> &Attrs,
                        bool StopAtBrace);
@@ -1225,7 +1202,6 @@ struct Sema::Impl : codegen::CImportHooks,
   llvm::StringRef getFunctionTargetCPU(const FunctionInfo &Info) const;
   bool evaluateAttributeRange(TokenIndex Begin, TokenIndex End) const;
   bool isTypeKeyword(llvm::StringRef Spelling) const;
-  size_t getFixedParamCount(semir::TypeId FunctionType) const;
   void applyDefaultAttributes(semir::Function &Function, bool CImport = false);
 };
 

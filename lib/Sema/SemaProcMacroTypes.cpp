@@ -191,24 +191,6 @@ Sema::Impl::evalProcTypeDefinitionCall(ProcMacroContext &Context,
     }
     return toHandle(Type);
   }
-  if (Callee == "@pllvm.struct_type" && Args.size() > 2 &&
-      Args[2].ValueKind == ProcValue::Kind::String && !Args[2].Text.empty()) {
-    if (!Context.require(3) || Args[0].ValueKind != ProcValue::Kind::List ||
-        Args[1].ValueKind != ProcValue::Kind::Integer)
-      return Result;
-    semir::NameId Name = Module.Names.add(Args[2].Text);
-    semir::TypeId Type = Module.Types.addNamedStruct(Name);
-    if (!Options.ModulePath.empty())
-      Module.Types.setStructModule(Type, Module.Names.add(Options.ModulePath));
-    llvm::SmallVector<semir::TypeId, 0> Fields;
-    for (uint64_t Id : Args[0].Elements) {
-      semir::TypeId Field(static_cast<uint32_t>(Id));
-      validateTypePosition(Field, TypePosition::StructField, Location);
-      Fields.push_back(Field);
-    }
-    Module.Types.setStructBody(Type, Fields, procInt(Args[1]) != 0);
-    return toHandle(Type);
-  }
   return std::nullopt;
 }
 

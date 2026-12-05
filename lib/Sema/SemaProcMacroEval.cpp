@@ -11,9 +11,6 @@ Sema::Impl::ProcValue Sema::Impl::evalProcArg(TokenCursor &Cursor) {
   if (Cursor.at(TokenKind::MetaName) || Cursor.at(TokenKind::LocalName)) {
     std::string Name = stripSigil(Cursor.spelling());
     Cursor.advance();
-    auto Handle = ProcValueHandles.find(Name);
-    if (Handle != ProcValueHandles.end())
-      return Handle->second;
     auto It = NamedValues.find(Name);
     if (It != NamedValues.end()) {
       Value.ValueKind = ProcValue::Kind::Value;
