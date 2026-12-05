@@ -259,36 +259,34 @@ static void registerBuilderSymbols(llvm::orc::LLJIT &Jit) {
           &pllvmMetadataIntValue);
   AddBoth("pllvm.instruction_metadata", "pllvm_instruction_metadata",
           &pllvmInstructionMetadata);
-  AddBoth("pllvm.erase_function", "pllvm_builder_erase_function",
-          &pllvmBuilderEraseFunction);
   AddBoth("pllvm.erase_instruction", "pllvm_builder_erase_instruction",
-          &pllvmBuilderEraseInstruction);
+          &BuilderThunk<&pllvmBuilderEraseInstruction>::call);
   AddBoth("pllvm.erase_block", "pllvm_builder_erase_block",
-          &pllvmBuilderEraseBlock);
+          &BuilderThunk<&pllvmBuilderEraseBlock>::call);
   AddBoth("pllvm.erase_global", "pllvm_builder_erase_global",
-          &pllvmBuilderEraseGlobal);
+          &BuilderThunk<&pllvmBuilderEraseGlobal>::call);
   AddBoth("pllvm.erase_metadata", "pllvm_builder_erase_metadata",
-          &pllvmBuilderEraseMetadata);
+          &BuilderThunk<&pllvmBuilderEraseMetadata>::call);
   AddBoth("pllvm.erase_named_metadata", "pllvm_builder_erase_named_metadata",
-          &pllvmBuilderEraseNamedMetadata);
+          &BuilderThunk<&pllvmBuilderEraseNamedMetadata>::call);
   AddBoth("pllvm.replace_all_uses", "pllvm_builder_replace_all_uses",
-          &pllvmBuilderReplaceAllUses);
+          &BuilderThunk<&pllvmBuilderReplaceAllUses>::call);
   AddBoth("pllvm.module_triple", "pllvm_builder_module_triple",
-          &pllvmBuilderModuleTriple);
+          &BuilderThunk<&pllvmBuilderModuleTriple>::call);
   AddBoth("pllvm.module_data_layout", "pllvm_builder_module_data_layout",
-          &pllvmBuilderModuleDataLayout);
+          &BuilderThunk<&pllvmBuilderModuleDataLayout>::call);
   AddBoth("pllvm.set_module_data_layout",
           "pllvm_builder_set_module_data_layout",
-          &pllvmBuilderSetModuleDataLayout);
+          &BuilderThunk<&pllvmBuilderSetModuleDataLayout>::call);
   AddBoth("pllvm.add_call_function_attr",
           "pllvm_builder_add_call_function_attr",
-          &pllvmBuilderAddCallFunctionAttr);
+          &BuilderThunk<&pllvmBuilderAddCallFunctionAttr>::call);
   AddBoth("pllvm.add_call_return_attr", "pllvm_builder_add_call_return_attr",
-          &pllvmBuilderAddCallReturnAttr);
+          &BuilderThunk<&pllvmBuilderAddCallReturnAttr>::call);
   AddBoth("pllvm.add_call_param_attr", "pllvm_builder_add_call_param_attr",
-          &pllvmBuilderAddCallParamAttr);
+          &BuilderThunk<&pllvmBuilderAddCallParamAttr>::call);
   AddBoth("pllvm.add_operand_bundle", "pllvm_builder_add_operand_bundle",
-          &pllvmBuilderAddOperandBundle);
+          &BuilderThunk<&pllvmBuilderAddOperandBundle>::call);
   AddBoth("pllvm.error", "pllvm_error", &pllvmError);
   AddBoth("pllvm.verify_module", "pllvm_verify_module", &pllvmVerifyModule);
 

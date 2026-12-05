@@ -365,6 +365,42 @@ TEST(JIT, ExecutesMetaValueAbi) {
   EXPECT_EQ(*Value, 42);
 }
 
+TEST(JIT, EraseFunctionThunkUsesTheCurrentBuilder) {
+  JITContext State;
+  ASSERT_NE(State.JIT, nullptr);
+  builder::Builder &Builder = *State.Builder;
+  builder::Handle I64 = Builder.integerType(64);
+  builder::Handle NoArgType =
+      Builder.functionType(I64, llvm::ArrayRef<builder::Handle>());
+  builder::Builder Target(State.JIT->getContext(), "jit-target");
+  builder::Handle TargetI64 = Target.integerType(64);
+  builder::Handle TargetType =
+      Target.functionType(TargetI64, llvm::ArrayRef<builder::Handle>());
+  builder::Handle Victim = Target.function(TargetType, "victim");
+  ASSERT_TRUE(Target.isValidHandle(Victim));
+
+  builder::Handle EraseType = Builder.functionType(I64, {I64});
+  builder::Handle Erase = Builder.function(EraseType, "pllvm.erase_function");
+  builder::Handle Function = Builder.function(NoArgType, "erase_victim");
+  builder::Handle Block = Builder.block(Function, "entry");
+  builder::Handle VictimHandle = Builder.constantInteger(I64, Victim);
+  builder::Handle Erased = Builder.call(Block, Erase, {VictimHandle});
+  Builder.ret(Block, Erased);
+
+  std::string Error;
+  ASSERT_TRUE(Builder.verify(Error)) << Error;
+  ASSERT_FALSE(State.JIT->addModule(Builder.takeModule()));
+  Target.setCurrent();
+  auto Result = State.JIT->callInt("erase_victim", {});
+  Builder.setCurrent();
+  if (!Result) {
+    ADD_FAILURE() << llvm::toString(Result.takeError());
+    return;
+  }
+  EXPECT_EQ(*Result, 1);
+  EXPECT_FALSE(Target.isValidHandle(Victim));
+}
+
 TEST(JIT, ExecutesMetaStringAndQuoteAbi) {
   JITContext State;
   ASSERT_NE(State.JIT, nullptr);
