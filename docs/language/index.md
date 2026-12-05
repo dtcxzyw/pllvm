@@ -47,7 +47,9 @@ clang supplies startup code and linking.
    visibility, link names, and interfaces.
 5. [Templates](templates.md), [hygienic macros](macros.md), and
    [procedural macros](proc-macros.md) cover the compile-time layer.
-6. [C interoperability](ffi.md) covers declarations, `importC`, C exports, and
+6. [Meta and builder reference](meta-reference.md) lists the compile-time
+   interfaces.
+7. [C interoperability](ffi.md) covers declarations, `importC`, C exports, and
    the bundled libc package.
 7. [Attributes and defaults](attributes.md) covers opt-in attributes, fast-math,
    and target settings.

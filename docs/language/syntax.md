@@ -88,7 +88,8 @@ entry:
   $bb = call block @pllvm.block($f, "entry")
   $a = call value @pllvm.param($bb, $ty)
   $b = call value @pllvm.param($bb, $ty)
-  call void @pllvm.set_insertion_point(@pllvm.insertion_point_at_end($bb))
+  $ip = call ip @pllvm.insertion_point_at_end($bb)
+  call void @pllvm.set_insertion_point($ip)
   $sum = call value @pllvm.add($a, $b)
   call void @pllvm.ret($sum)
   ret void

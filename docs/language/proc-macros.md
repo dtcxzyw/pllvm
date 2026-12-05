@@ -21,7 +21,8 @@ entry:
   $bb = call block @pllvm.block($f, "entry")
   $a = call value @pllvm.param($bb, $ty, "a")
   $b = call value @pllvm.param($bb, $ty, "b")
-  call void @pllvm.set_insertion_point(@pllvm.insertion_point_at_end($bb))
+  $ip = call ip @pllvm.insertion_point_at_end($bb)
+  call void @pllvm.set_insertion_point($ip)
   $sum = call value @pllvm.add($a, $b)
   call void @pllvm.ret($sum)
   ret void
@@ -83,7 +84,8 @@ entry:
   $f = call function @pllvm.current_function()
   $then = call block @pllvm.block($f, "macro.then")
   call void @pllvm.cond_br($cond, $then, $cont)
-  call void @pllvm.set_insertion_point(@pllvm.insertion_point_at_end($then))
+  $then_ip = call ip @pllvm.insertion_point_at_end($then)
+  call void @pllvm.set_insertion_point($then_ip)
   call void @pllvm.br($cont)
   ret void
 }
@@ -138,7 +140,8 @@ blocks, instructions, attributes, and metadata. There are type constructors for
 integers, floats, pointers, arrays, vectors, structs, and function types, plus
 function and global property setters. Debug metadata intrinsics build files,
 compile units, basic and composite types, members, derived types, subprograms,
-locations, lexical blocks, and local variables.
+locations, lexical blocks, and local variables. The complete interface list is
+in [Meta and builder reference](meta-reference.md).
 
 Keep a procedural macro when generation is actually parameterized or repeated.
 The compiler does not ship generators for trivial binary functions; a two-line

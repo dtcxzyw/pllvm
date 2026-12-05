@@ -23,6 +23,7 @@
 - [Templates](language/templates.md)
 - [Hygienic macros](language/macros.md)
 - [Procedural macros](language/proc-macros.md)
+- [Meta and builder reference](language/meta-reference.md)
 - [C interoperability](language/ffi.md)
 - [Attributes and defaults](language/attributes.md)
 
