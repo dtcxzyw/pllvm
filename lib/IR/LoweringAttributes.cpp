@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "LoweringInternal.h"
+#include "PredicateEncoding.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/ADT/Twine.h"
 #include "llvm/IR/Attributes.h"
@@ -287,8 +288,6 @@ void Lowering::applyAttributes(const semir::Function &Function,
   if (Function.PreferredAlignment)
     LlvmFn->setPreferredAlignment(
         llvm::MaybeAlign(Function.PreferredAlignment));
-  if (!Function.Section.isValid())
-    return;
   // Sections are attached in lowerFunction because they are not attributes.
 }
 
@@ -320,68 +319,9 @@ llvm::FastMathFlags Lowering::getFastMath(semir::InstId Id,
 
 unsigned Lowering::getPredicate(semir::Opcode Opcode,
                                 unsigned Predicate) const {
-  if (Opcode == semir::Opcode::FCmp) {
-    switch (Predicate) {
-    case 10:
-      return llvm::CmpInst::FCMP_FALSE;
-    case 11:
-      return llvm::CmpInst::FCMP_OEQ;
-    case 12:
-      return llvm::CmpInst::FCMP_OGT;
-    case 13:
-      return llvm::CmpInst::FCMP_OGE;
-    case 14:
-      return llvm::CmpInst::FCMP_OLT;
-    case 15:
-      return llvm::CmpInst::FCMP_OLE;
-    case 16:
-      return llvm::CmpInst::FCMP_ONE;
-    case 17:
-      return llvm::CmpInst::FCMP_ORD;
-    case 18:
-      return llvm::CmpInst::FCMP_UEQ;
-    case 19:
-      return llvm::CmpInst::FCMP_UGT;
-    case 20:
-      return llvm::CmpInst::FCMP_UGE;
-    case 21:
-      return llvm::CmpInst::FCMP_ULT;
-    case 22:
-      return llvm::CmpInst::FCMP_ULE;
-    case 23:
-      return llvm::CmpInst::FCMP_UNE;
-    case 24:
-      return llvm::CmpInst::FCMP_UNO;
-    case 25:
-      return llvm::CmpInst::FCMP_TRUE;
-    default:
-      llvm_unreachable("invalid fcmp predicate encoding");
-    }
-  }
-  switch (Predicate) {
-  case 0:
-    return llvm::CmpInst::ICMP_EQ;
-  case 1:
-    return llvm::CmpInst::ICMP_NE;
-  case 2:
-    return llvm::CmpInst::ICMP_UGT;
-  case 3:
-    return llvm::CmpInst::ICMP_UGE;
-  case 4:
-    return llvm::CmpInst::ICMP_ULT;
-  case 5:
-    return llvm::CmpInst::ICMP_ULE;
-  case 6:
-    return llvm::CmpInst::ICMP_SGT;
-  case 7:
-    return llvm::CmpInst::ICMP_SGE;
-  case 8:
-    return llvm::CmpInst::ICMP_SLT;
-  case 9:
-    return llvm::CmpInst::ICMP_SLE;
-  default:
-    llvm_unreachable("invalid icmp predicate encoding");
-  }
+  if (Opcode == semir::Opcode::FCmp)
+    return decodeFCmpPredicate(Predicate);
+  return decodeICmpPredicate(Predicate);
 }
 
 llvm::AtomicOrdering Lowering::getAtomicOrdering(uint16_t Encoded) const {

@@ -132,72 +132,6 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
   }
 }
 
-llvm::CmpInst::Predicate decodeICmpPredicate(unsigned Predicate) {
-  switch (Predicate) {
-  case 0:
-    return llvm::CmpInst::ICMP_EQ;
-  case 1:
-    return llvm::CmpInst::ICMP_NE;
-  case 2:
-    return llvm::CmpInst::ICMP_UGT;
-  case 3:
-    return llvm::CmpInst::ICMP_UGE;
-  case 4:
-    return llvm::CmpInst::ICMP_ULT;
-  case 5:
-    return llvm::CmpInst::ICMP_ULE;
-  case 6:
-    return llvm::CmpInst::ICMP_SGT;
-  case 7:
-    return llvm::CmpInst::ICMP_SGE;
-  case 8:
-    return llvm::CmpInst::ICMP_SLT;
-  case 9:
-    return llvm::CmpInst::ICMP_SLE;
-  default:
-    llvm_unreachable("invalid icmp predicate encoding");
-  }
-}
-
-llvm::CmpInst::Predicate decodeFCmpPredicate(unsigned Predicate) {
-  switch (Predicate) {
-  case 10:
-    return llvm::CmpInst::FCMP_FALSE;
-  case 11:
-    return llvm::CmpInst::FCMP_OEQ;
-  case 12:
-    return llvm::CmpInst::FCMP_OGT;
-  case 13:
-    return llvm::CmpInst::FCMP_OGE;
-  case 14:
-    return llvm::CmpInst::FCMP_OLT;
-  case 15:
-    return llvm::CmpInst::FCMP_OLE;
-  case 16:
-    return llvm::CmpInst::FCMP_ONE;
-  case 17:
-    return llvm::CmpInst::FCMP_ORD;
-  case 18:
-    return llvm::CmpInst::FCMP_UEQ;
-  case 19:
-    return llvm::CmpInst::FCMP_UGT;
-  case 20:
-    return llvm::CmpInst::FCMP_UGE;
-  case 21:
-    return llvm::CmpInst::FCMP_ULT;
-  case 22:
-    return llvm::CmpInst::FCMP_ULE;
-  case 23:
-    return llvm::CmpInst::FCMP_UNE;
-  case 24:
-    return llvm::CmpInst::FCMP_UNO;
-  case 25:
-    return llvm::CmpInst::FCMP_TRUE;
-  default:
-    llvm_unreachable("invalid fcmp predicate encoding");
-  }
-}
-
 static bool isIntegerLike(llvm::Type *Type) {
   return Type && Type->isIntOrIntVectorTy();
 }
@@ -497,13 +431,6 @@ Handle Builder::instruction(unsigned Opcode, Handle BlockHandle,
   llvm::SmallVector<llvm::Value *, 8> Values;
   for (Handle Operand : Operands) {
     llvm::Value *Value = P->Store.value(Operand);
-    if (!Value &&
-        kindOf(Operand) == static_cast<uint32_t>(ObjectKind::Function))
-      Value = P->Store.function(Operand);
-    if (!Value && kindOf(Operand) == static_cast<uint32_t>(ObjectKind::Global))
-      Value = P->Store.global(Operand);
-    if (!Value && kindOf(Operand) == static_cast<uint32_t>(ObjectKind::Block))
-      Value = P->Store.block(Operand);
     if (!Value) {
       P->setError("invalid operand handle");
       return InvalidHandle;
@@ -673,8 +600,6 @@ Handle Builder::instruction(unsigned Opcode, Handle BlockHandle,
     llvm::Value *Callee = Values[0];
     llvm::FunctionType *FunctionType = nullptr;
     if (auto *Function = llvm::dyn_cast<llvm::Function>(Callee))
-      FunctionType = Function->getFunctionType();
-    else if (auto *Function = llvm::dyn_cast<llvm::Function>(Values[0]))
       FunctionType = Function->getFunctionType();
     if (!FunctionType) {
       P->setError("call callee has no function type");

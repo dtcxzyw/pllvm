@@ -3,6 +3,7 @@
 #define PLLVM_LIB_IR_BUILDERINTERNAL_H
 
 #include "BuilderObjectStore.h"
+#include "PredicateEncoding.h"
 #include "pllvm/IR/Builder.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -22,9 +23,6 @@ struct Builder::Impl {
 
   void setError(llvm::StringRef Message) { Error = Message.str(); }
 };
-
-llvm::CmpInst::Predicate decodeICmpPredicate(unsigned Predicate);
-llvm::CmpInst::Predicate decodeFCmpPredicate(unsigned Predicate);
 
 } // namespace pllvm::builder
 

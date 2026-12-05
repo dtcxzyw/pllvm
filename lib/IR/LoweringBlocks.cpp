@@ -121,8 +121,6 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
       (void)lowerInstruction(InstId, TailBuilder, Function, Reachable);
   }
   flushPendingDebugValues(LlvmBlock);
-  (void)Function;
-  (void)LlvmFn;
 }
 
 void Lowering::orderBlocks(semir::Function &Function,
