@@ -74,26 +74,28 @@ compiler-side handles and disappear from the emitted module.
 ## Meta function bodies
 
 A `meta define` body is a compiler-side JIT function. It uses LLVM IR syntax
-with `%` SSA values and labels, but it is not a full LLVM IR function. The
-supported statements are:
+with `%` SSA values and labels. The meta compiler accepts the full LLVM
+instruction set:
 
-- Integer and floating-point arithmetic: `add`, `sub`, `mul`, `udiv`, `sdiv`,
-  `urem`, `srem`, `and`, `or`, `xor`, `shl`, `lshr`, `ashr`, `fadd`, `fsub`,
-  `fmul`, `fdiv`, and `frem`.
-- Comparisons and selection: `icmp`, `fcmp`, and `select`.
-- Memory and addressing: `alloca`, `load`, `store`, and `getelementptr`.
-- Aggregates and vectors: `extractvalue`, `insertvalue`, `extractelement`,
-  `insertelement`, and `shufflevector`.
-- Casts: `trunc`, `zext`, `sext`, `fptrunc`, `fpext`, `fptoui`, `fptosi`,
-  `uitofp`, `sitofp`, `ptrtoint`, `ptrtoaddr`, `inttoptr`, `bitcast`, and
-  `addrspacecast`.
-- Control flow: `br`, `switch`, `phi`, `ret`, and `unreachable`.
-- Calls to other pure meta functions.
+- Arithmetic, comparisons, selection, casts, aggregates, vectors, and
+  `getelementptr`.
+- Memory operations: `alloca`, `load`, `store`, `fence`, `cmpxchg`, and
+  `atomicrmw`.
+- Control flow: `br`, `switch`, `indirectbr`, `invoke`, `callbr`, `ret`,
+  `unreachable`, `resume`, and the exception-handling pad instructions.
+- `phi`, `freeze`, `fneg`, and `va_arg`.
+- Calls to other meta functions, LLVM intrinsics, and builder interfaces.
 
-Unsupported LLVM IR instructions include `indirectbr`, `invoke`, `callbr`,
-atomics, exception-handling instructions, `va_arg`, and `freeze`.
-Arbitrary LLVM intrinsics and builder intrinsics that inspect or emit IR are
-also unavailable in a pure meta function. `meta if` is a module-item
+The meta ABI keeps compiler objects, strings, lists, and handles boxed while a
+meta function runs. Ordinary instruction operands are the declared meta values;
+atomic instructions update a compiler-side slot, exception handling maps a
+compiler error to a landing-pad string value, and `blockaddress` names a block
+in the enclosing meta function. `va_arg` reads arguments after the named
+parameters of a variadic `meta define`. Intrinsic arguments must be scalars or
+pointers produced by `alloca` or a pointer cast; aggregate arguments and
+extended-precision floating-point values are not part of the meta intrinsic
+ABI. Builder intrinsics that inspect or emit target IR remain builder calls and
+are available only where IR construction is allowed. `meta if` is a module-item
 conditional, not a runtime branch.
 
 Meta functions are compiled into the compiler process. Their instructions never
@@ -116,6 +118,29 @@ default:
   ret i64 13
 }
 ```
+
+Atomics, varargs, and exception handling use their normal LLVM syntax:
+
+```llvm
+meta define i64 @sum_first(i64 %first, ...) {
+entry:
+  %slot = alloca i64
+  store i64 10, ptr %slot
+  %old = atomicrmw add ptr %slot, i64 5 seq_cst
+  %ap = alloca ptr
+  call void @llvm.va_start(ptr %ap)
+  %extra = va_arg ptr %ap, i64
+  call void @llvm.va_end(ptr %ap)
+  %sum = add i64 %old, %extra
+  ret i64 %sum
+}
+```
+
+`invoke` branches to its unwind destination when a called meta function reports
+an error. The unwind block receives the message through `landingpad`; `resume`
+propagates it. `blockaddress(@name, %block)` addresses a block of the enclosing
+meta function and is consumed by `indirectbr`. A `callbr` may use an inline asm
+callee with the usual label constraints.
 
 ## Configuration and target queries
 
@@ -767,6 +792,7 @@ Meta-value ABI:
 | Interface | Result | Notes |
 | --- | --- | --- |
 | `@pllvm.value_integer(value)` | meta value | Box an integer. |
+| `@pllvm.value_integer_width(bits, value)` | meta value | Box an integer with an explicit bit width. |
 | `@pllvm.value_float(value)` | meta value | Box a float. |
 | `@pllvm.value_string(text)` | meta value | Box a string. |
 | `@pllvm.value_symbol(text)` | meta value | Box a symbol. |

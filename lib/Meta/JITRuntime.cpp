@@ -9,10 +9,13 @@
 #include "llvm/ExecutionEngine/Orc/LLJIT.h"
 #include "llvm/IR/InstrTypes.h"
 #include "llvm/IR/Instruction.h"
+#include "llvm/IR/Instructions.h"
 #include "llvm/Support/ErrorHandling.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
+#include <mutex>
 #include <string>
 
 namespace pllvm::meta {
@@ -20,6 +23,8 @@ namespace pllvm::meta {
 namespace {
 
 thread_local std::string JITError;
+thread_local std::string JITCaughtError;
+std::mutex MetaAtomicMutex;
 
 } // namespace
 
@@ -28,6 +33,84 @@ static void setError(llvm::StringRef Message) { JITError = Message.str(); }
 static Value *get(uint64_t Handle) { return getValue(Handle); }
 
 static uint64_t box(Value MetaValue) { return boxValue(std::move(MetaValue)); }
+
+static bool valuesEqual(const Value &Lhs, const Value &Rhs) {
+  if (Lhs.Kind != Rhs.Kind)
+    return false;
+  switch (Lhs.Kind) {
+  case ValueKind::Void:
+  case ValueKind::Null:
+    return true;
+  case ValueKind::Integer:
+    return Lhs.Integer == Rhs.Integer;
+  case ValueKind::Float:
+    return Lhs.Float.bitcastToAPInt() == Rhs.Float.bitcastToAPInt();
+  case ValueKind::String:
+  case ValueKind::Symbol:
+  case ValueKind::Code:
+    return Lhs.Text == Rhs.Text;
+  case ValueKind::Aggregate:
+  case ValueKind::List:
+    if (Lhs.Elements.size() != Rhs.Elements.size())
+      return false;
+    for (size_t I = 0; I != Lhs.Elements.size(); ++I)
+      if (!valuesEqual(Lhs.Elements[I], Rhs.Elements[I]))
+        return false;
+    return true;
+  case ValueKind::Type:
+  case ValueKind::InsertionPoint:
+  case ValueKind::Module:
+  case ValueKind::Function:
+  case ValueKind::Global:
+  case ValueKind::Block:
+  case ValueKind::Value:
+  case ValueKind::Attribute:
+  case ValueKind::Metadata:
+  case ValueKind::DebugMetadata:
+  case ValueKind::Alias:
+    return Lhs.Handle == Rhs.Handle;
+  }
+  llvm_unreachable("unknown meta value kind");
+}
+
+static std::memory_order memoryOrder(unsigned Ordering) {
+  switch (static_cast<llvm::AtomicOrdering>(Ordering)) {
+  case llvm::AtomicOrdering::NotAtomic:
+  case llvm::AtomicOrdering::Unordered:
+  case llvm::AtomicOrdering::Monotonic:
+    return std::memory_order_relaxed;
+  case llvm::AtomicOrdering::Acquire:
+    return std::memory_order_acquire;
+  case llvm::AtomicOrdering::Release:
+    return std::memory_order_release;
+  case llvm::AtomicOrdering::AcquireRelease:
+    return std::memory_order_acq_rel;
+  case llvm::AtomicOrdering::SequentiallyConsistent:
+    return std::memory_order_seq_cst;
+  }
+  llvm_unreachable("unknown atomic ordering");
+}
+
+static uint64_t *atomicSlot(uint64_t PointerHandle, uint32_t RawPointer) {
+  if (RawPointer)
+    return reinterpret_cast<uint64_t *>(PointerHandle);
+  Value *Pointer = get(PointerHandle);
+  if (!Pointer || Pointer->Kind != ValueKind::Integer) {
+    setError("atomic pointer must be an integer address");
+    return nullptr;
+  }
+  return reinterpret_cast<uint64_t *>(Pointer->Integer.getZExtValue());
+}
+
+static bool atomicInteger(const Value &Value, unsigned Width,
+                          llvm::StringRef Operation, llvm::APInt &Result) {
+  if (Value.Kind != ValueKind::Integer) {
+    setError(("atomic " + Operation + " requires integer values").str());
+    return false;
+  }
+  Result = Value.Integer.sextOrTrunc(Width);
+  return true;
+}
 
 extern "C" {
 
@@ -585,6 +668,318 @@ uint64_t pllvmMetaJitGep(uint64_t BaseHandle, const uint64_t *Indices,
   return box(Value::integer(llvm::APInt(64, Address + Offset)));
 }
 
+uint64_t pllvmMetaJitFreeze(uint64_t Handle) {
+  Value *MetaValue = get(Handle);
+  if (!MetaValue) {
+    setError("invalid freeze value");
+    return 0;
+  }
+  return box(*MetaValue);
+}
+
+uint64_t pllvmMetaJitFneg(uint64_t Handle) {
+  Value *MetaValue = get(Handle);
+  if (!MetaValue || MetaValue->Kind != ValueKind::Float) {
+    setError("fneg requires a floating-point value");
+    return 0;
+  }
+  llvm::APFloat Result = MetaValue->Float;
+  Result.changeSign();
+  return box(Value::floating(std::move(Result)));
+}
+
+void pllvmMetaJitFence(uint32_t Ordering) {
+  std::atomic_thread_fence(memoryOrder(Ordering));
+}
+
+uint64_t pllvmMetaJitIndirectIndex(uint64_t AddressHandle, uint64_t Count) {
+  Value *Address = get(AddressHandle);
+  if (!Address) {
+    setError("invalid indirectbr address");
+    return Count;
+  }
+  if (Address->Kind == ValueKind::Integer)
+    return Address->Integer.getZExtValue();
+  if (Address->Kind == ValueKind::Null)
+    return Count;
+  setError("indirectbr address must be an integer label index");
+  return Count;
+}
+
+uint64_t pllvmMetaJitAtomicRMW(uint32_t Opcode, uint64_t PointerHandle,
+                               uint64_t ValueHandle, uint32_t Ordering,
+                               uint32_t RawPointer) {
+  std::lock_guard<std::mutex> Lock(MetaAtomicMutex);
+  uint64_t *Slot = atomicSlot(PointerHandle, RawPointer);
+  if (!Slot)
+    return 0;
+  Value *NewValue = get(ValueHandle);
+  if (!NewValue) {
+    setError("invalid atomicrmw operand");
+    return 0;
+  }
+  uint64_t OldHandle = *Slot;
+  Value *OldValue = get(OldHandle);
+  if (!OldValue) {
+    setError("atomicrmw slot does not contain a meta value");
+    return 0;
+  }
+  std::atomic_thread_fence(memoryOrder(Ordering));
+  Value Result;
+  switch (static_cast<llvm::AtomicRMWInst::BinOp>(Opcode)) {
+  case llvm::AtomicRMWInst::Xchg:
+    Result = *NewValue;
+    break;
+  case llvm::AtomicRMWInst::Add:
+  case llvm::AtomicRMWInst::Sub:
+  case llvm::AtomicRMWInst::And:
+  case llvm::AtomicRMWInst::Nand:
+  case llvm::AtomicRMWInst::Or:
+  case llvm::AtomicRMWInst::Xor:
+  case llvm::AtomicRMWInst::Max:
+  case llvm::AtomicRMWInst::Min:
+  case llvm::AtomicRMWInst::UMax:
+  case llvm::AtomicRMWInst::UMin:
+  case llvm::AtomicRMWInst::UIncWrap:
+  case llvm::AtomicRMWInst::UDecWrap:
+  case llvm::AtomicRMWInst::USubCond:
+  case llvm::AtomicRMWInst::USubSat: {
+    unsigned Width = OldValue->Integer.getBitWidth();
+    llvm::APInt Old;
+    llvm::APInt New;
+    if (!atomicInteger(*OldValue, Width, "operation", Old) ||
+        !atomicInteger(*NewValue, Width, "operation", New))
+      return 0;
+    llvm::APInt Updated = Old;
+    switch (static_cast<llvm::AtomicRMWInst::BinOp>(Opcode)) {
+    case llvm::AtomicRMWInst::Add:
+      Updated = Old + New;
+      break;
+    case llvm::AtomicRMWInst::Sub:
+      Updated = Old - New;
+      break;
+    case llvm::AtomicRMWInst::And:
+      Updated = Old & New;
+      break;
+    case llvm::AtomicRMWInst::Nand:
+      Updated = ~(Old & New);
+      break;
+    case llvm::AtomicRMWInst::Or:
+      Updated = Old | New;
+      break;
+    case llvm::AtomicRMWInst::Xor:
+      Updated = Old ^ New;
+      break;
+    case llvm::AtomicRMWInst::Max:
+      Updated = Old.sgt(New) ? Old : New;
+      break;
+    case llvm::AtomicRMWInst::Min:
+      Updated = Old.slt(New) ? Old : New;
+      break;
+    case llvm::AtomicRMWInst::UMax:
+      Updated = Old.ugt(New) ? Old : New;
+      break;
+    case llvm::AtomicRMWInst::UMin:
+      Updated = Old.ult(New) ? Old : New;
+      break;
+    case llvm::AtomicRMWInst::UIncWrap:
+      Updated = Old.uge(New) ? llvm::APInt(Width, 0) : Old + 1;
+      break;
+    case llvm::AtomicRMWInst::UDecWrap:
+      Updated = (Old.isZero() || Old.ugt(New)) ? New : Old - 1;
+      break;
+    case llvm::AtomicRMWInst::USubCond:
+      Updated = Old.uge(New) ? Old - New : Old;
+      break;
+    case llvm::AtomicRMWInst::USubSat:
+      Updated = Old.uge(New) ? Old - New : llvm::APInt(Width, 0);
+      break;
+    case llvm::AtomicRMWInst::Xchg:
+    case llvm::AtomicRMWInst::FAdd:
+    case llvm::AtomicRMWInst::FSub:
+    case llvm::AtomicRMWInst::FMax:
+    case llvm::AtomicRMWInst::FMin:
+    case llvm::AtomicRMWInst::FMaximum:
+    case llvm::AtomicRMWInst::FMinimum:
+    case llvm::AtomicRMWInst::FMaximumNum:
+    case llvm::AtomicRMWInst::FMinimumNum:
+    case llvm::AtomicRMWInst::BAD_BINOP:
+      llvm_unreachable("integer atomicrmw opcode");
+    }
+    Result = Value::integer(std::move(Updated));
+    break;
+  }
+  case llvm::AtomicRMWInst::FAdd:
+  case llvm::AtomicRMWInst::FSub:
+  case llvm::AtomicRMWInst::FMax:
+  case llvm::AtomicRMWInst::FMin:
+  case llvm::AtomicRMWInst::FMaximum:
+  case llvm::AtomicRMWInst::FMinimum:
+  case llvm::AtomicRMWInst::FMaximumNum:
+  case llvm::AtomicRMWInst::FMinimumNum: {
+    if (OldValue->Kind != ValueKind::Float ||
+        NewValue->Kind != ValueKind::Float) {
+      setError("floating atomicrmw requires floating-point values");
+      return 0;
+    }
+    llvm::APFloat Old = OldValue->Float;
+    llvm::APFloat New = NewValue->Float;
+    bool Ordered = !Old.isNaN() && !New.isNaN();
+    llvm::APFloat Updated = Old;
+    switch (static_cast<llvm::AtomicRMWInst::BinOp>(Opcode)) {
+    case llvm::AtomicRMWInst::FAdd:
+      Updated = Old + New;
+      break;
+    case llvm::AtomicRMWInst::FSub:
+      Updated = Old - New;
+      break;
+    case llvm::AtomicRMWInst::FMax:
+      if (Old.isNaN())
+        Updated = New;
+      else if (New.isNaN())
+        Updated = Old;
+      else
+        Updated = Ordered && New > Old ? New : Old;
+      break;
+    case llvm::AtomicRMWInst::FMin:
+      if (Old.isNaN())
+        Updated = New;
+      else if (New.isNaN())
+        Updated = Old;
+      else
+        Updated = Ordered && New < Old ? New : Old;
+      break;
+    case llvm::AtomicRMWInst::FMaximum:
+      if (!Ordered)
+        Updated = Old.isNaN() ? Old : New;
+      else
+        Updated = New > Old ? New : Old;
+      break;
+    case llvm::AtomicRMWInst::FMinimum:
+      if (!Ordered)
+        Updated = Old.isNaN() ? Old : New;
+      else
+        Updated = New < Old ? New : Old;
+      break;
+    case llvm::AtomicRMWInst::FMaximumNum:
+      if (Old.isNaN())
+        Updated = New;
+      else if (New.isNaN())
+        Updated = Old;
+      else
+        Updated = New > Old ? New : Old;
+      break;
+    case llvm::AtomicRMWInst::FMinimumNum:
+      if (Old.isNaN())
+        Updated = New;
+      else if (New.isNaN())
+        Updated = Old;
+      else
+        Updated = New < Old ? New : Old;
+      break;
+    case llvm::AtomicRMWInst::Xchg:
+    case llvm::AtomicRMWInst::Add:
+    case llvm::AtomicRMWInst::Sub:
+    case llvm::AtomicRMWInst::And:
+    case llvm::AtomicRMWInst::Nand:
+    case llvm::AtomicRMWInst::Or:
+    case llvm::AtomicRMWInst::Xor:
+    case llvm::AtomicRMWInst::Max:
+    case llvm::AtomicRMWInst::Min:
+    case llvm::AtomicRMWInst::UMax:
+    case llvm::AtomicRMWInst::UMin:
+    case llvm::AtomicRMWInst::UIncWrap:
+    case llvm::AtomicRMWInst::UDecWrap:
+    case llvm::AtomicRMWInst::USubCond:
+    case llvm::AtomicRMWInst::USubSat:
+    case llvm::AtomicRMWInst::BAD_BINOP:
+      llvm_unreachable("floating atomicrmw opcode");
+    }
+    Result = Value::floating(std::move(Updated));
+    break;
+  }
+  case llvm::AtomicRMWInst::BAD_BINOP:
+    setError("invalid atomicrmw operation");
+    return 0;
+  }
+  *Slot = box(std::move(Result));
+  std::atomic_thread_fence(memoryOrder(Ordering));
+  return OldHandle;
+}
+
+uint64_t pllvmMetaJitCmpxchg(uint64_t PointerHandle, uint64_t CompareHandle,
+                             uint64_t NewHandle, uint32_t SuccessOrdering,
+                             uint32_t FailureOrdering, uint32_t Weak,
+                             uint32_t RawPointer) {
+  std::lock_guard<std::mutex> Lock(MetaAtomicMutex);
+  uint64_t *Slot = atomicSlot(PointerHandle, RawPointer);
+  if (!Slot)
+    return 0;
+  Value *Compare = get(CompareHandle);
+  Value *NewValue = get(NewHandle);
+  if (!Compare || !NewValue) {
+    setError("invalid cmpxchg operand");
+    return 0;
+  }
+  uint64_t OldHandle = *Slot;
+  Value *OldValue = get(OldHandle);
+  if (!OldValue) {
+    setError("cmpxchg slot does not contain a meta value");
+    return 0;
+  }
+  bool Equal = valuesEqual(*OldValue, *Compare);
+  if (Equal) {
+    std::atomic_thread_fence(memoryOrder(SuccessOrdering));
+    *Slot = box(*NewValue);
+    std::atomic_thread_fence(memoryOrder(SuccessOrdering));
+  } else {
+    (void)Weak;
+    std::atomic_thread_fence(memoryOrder(FailureOrdering));
+  }
+  std::vector<Value> Pair;
+  Pair.push_back(*OldValue);
+  Pair.push_back(Value::integer(llvm::APInt(1, Equal ? 1 : 0)));
+  return box(Value::aggregate(std::move(Pair)));
+}
+
+uint64_t pllvmMetaJitHasError() { return JITError.empty() ? 0 : 1; }
+
+uint64_t pllvmMetaJitLandingPad() {
+  if (JITError.empty()) {
+    Value Null;
+    Null.Kind = ValueKind::Null;
+    return box(std::move(Null));
+  }
+  std::string Message = std::move(JITError);
+  JITError.clear();
+  JITCaughtError = Message;
+  return box(Value::text(ValueKind::String, Message));
+}
+
+void pllvmMetaJitResume(uint64_t Handle) {
+  Value *MetaValue = get(Handle);
+  if (MetaValue && (MetaValue->Kind == ValueKind::String ||
+                    MetaValue->Kind == ValueKind::Symbol)) {
+    setError(MetaValue->Text);
+    return;
+  }
+  setError(JITCaughtError.empty() ? "meta exception resumed" : JITCaughtError);
+}
+
+uint64_t pllvmMetaJitVaArg(uint64_t ListHandle, uint64_t Index) {
+  Value *List = get(ListHandle);
+  if (!List ||
+      (List->Kind != ValueKind::List && List->Kind != ValueKind::Aggregate)) {
+    setError("va_arg requires a meta list");
+    return 0;
+  }
+  if (Index >= List->Elements.size()) {
+    setError("va_arg index out of range");
+    return 0;
+  }
+  return box(List->Elements[Index]);
+}
+
 uint64_t pllvmMetaJitCall(uint64_t RuntimeHandle, const char *Callee,
                           size_t Length, const uint64_t *Arguments,
                           size_t Count, uint64_t Location) {
@@ -640,7 +1035,10 @@ uint64_t pllvmMetaJitPendingError(char *Buffer, size_t Capacity) {
   return JITError.size();
 }
 
-void pllvmMetaJitResetError() { JITError.clear(); }
+void pllvmMetaJitResetError() {
+  JITError.clear();
+  JITCaughtError.clear();
+}
 
 } // extern "C"
 
@@ -666,6 +1064,16 @@ void registerJITRuntimeSymbols(llvm::orc::LLJIT &Jit) {
   Add("pllvm_meta_jit_gep", &pllvmMetaJitGep);
   Add("pllvm_meta_jit_call", &pllvmMetaJitCall);
   Add("pllvm_meta_jit_type", &pllvmMetaJitType);
+  Add("pllvm_meta_jit_freeze", &pllvmMetaJitFreeze);
+  Add("pllvm_meta_jit_fneg", &pllvmMetaJitFneg);
+  Add("pllvm_meta_jit_fence", &pllvmMetaJitFence);
+  Add("pllvm_meta_jit_indirect_index", &pllvmMetaJitIndirectIndex);
+  Add("pllvm_meta_jit_atomicrmw", &pllvmMetaJitAtomicRMW);
+  Add("pllvm_meta_jit_cmpxchg", &pllvmMetaJitCmpxchg);
+  Add("pllvm_meta_jit_has_error", &pllvmMetaJitHasError);
+  Add("pllvm_meta_jit_landing_pad", &pllvmMetaJitLandingPad);
+  Add("pllvm_meta_jit_resume", &pllvmMetaJitResume);
+  Add("pllvm_meta_jit_va_arg", &pllvmMetaJitVaArg);
   Add("pllvm_meta_jit_pending_error", &pllvmMetaJitPendingError);
   Add("pllvm_meta_jit_reset_error", &pllvmMetaJitResetError);
   if (llvm::Error Error = Jit.getMainJITDylib().define(

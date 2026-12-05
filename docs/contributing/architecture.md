@@ -133,8 +133,11 @@ All meta code is compiled to LLVM IR and executed with LLVM ORC `LLJIT` through
 `meta::JITExecutor`. Values cross the boundary as boxed meta-value handles:
 strings expose pointer plus length, lists pointer plus count, and compiler
 objects use opaque handles. Host helpers dispatch arithmetic, aggregates,
-quotes, runtime calls, and builder intrinsics. The interpreter is retained only
-as an internal reference and is not on the production path.
+quotes, runtime calls, and builder intrinsics. Meta functions accept the full
+LLVM instruction set; atomics, exception handling, varargs, and LLVM intrinsics
+lower to real LLVM IR, and only operations that cross the compiler-object ABI
+go through a host helper. The interpreter is retained only as an internal
+reference and is not on the production path.
 
 The JIT registers the `pllvmIR` builder C ABI on its main JITDylib. Builder calls
 use the current builder, which also backs `@pllvm.current_module` and

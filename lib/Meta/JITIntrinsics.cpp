@@ -77,9 +77,25 @@ builder::Handle BuilderEmitter::emitIntegerData(builder::Handle Block,
                       {Value});
 }
 
+builder::Handle BuilderEmitter::emitFloatData(builder::Handle Block,
+                                              builder::Handle Value) {
+  builder::Handle Double =
+      Builder.floatType(static_cast<unsigned>(semir::FloatKind::Double));
+  return emitHostCall(Block, "pllvm_meta_value_float_data", Double, {I64},
+                      {Value});
+}
+
 builder::Handle BuilderEmitter::emitBoxInteger(builder::Handle Block,
                                                builder::Handle Value) {
   return emitHostCall(Block, "pllvm_meta_value_integer", I64, {I64}, {Value});
+}
+
+builder::Handle BuilderEmitter::emitBoxIntegerWidth(builder::Handle Block,
+                                                    unsigned Bits,
+                                                    builder::Handle Value) {
+  builder::Handle Width = Builder.constantInteger(I64, Bits);
+  return emitHostCall(Block, "pllvm_meta_value_integer_width", I64, {I64, I64},
+                      {Width, Value});
 }
 
 builder::Handle BuilderEmitter::emitBoxFloat(builder::Handle Block,
@@ -87,6 +103,78 @@ builder::Handle BuilderEmitter::emitBoxFloat(builder::Handle Block,
   builder::Handle Double =
       Builder.floatType(static_cast<unsigned>(semir::FloatKind::Double));
   return emitHostCall(Block, "pllvm_meta_value_float", I64, {Double}, {Value});
+}
+
+builder::Handle BuilderEmitter::emitFneg(builder::Handle Block,
+                                         builder::Handle Value) {
+  return emitHostCall(Block, "pllvm_meta_jit_fneg", I64, {I64}, {Value});
+}
+
+builder::Handle BuilderEmitter::emitFence(builder::Handle Block,
+                                          unsigned Ordering) {
+  builder::Handle OrderingValue = Builder.constantInteger(I64, Ordering);
+  return emitHostCall(Block, "pllvm_meta_jit_fence", Builder.voidType(), {I64},
+                      {OrderingValue});
+}
+
+builder::Handle BuilderEmitter::emitHasError(builder::Handle Block) {
+  return emitHostCall(Block, "pllvm_meta_jit_has_error", I1,
+                      llvm::ArrayRef<builder::Handle>(),
+                      llvm::ArrayRef<builder::Handle>());
+}
+
+builder::Handle BuilderEmitter::emitLandingPad(builder::Handle Block) {
+  return emitHostCall(Block, "pllvm_meta_jit_landing_pad", I64,
+                      llvm::ArrayRef<builder::Handle>(),
+                      llvm::ArrayRef<builder::Handle>());
+}
+
+builder::Handle BuilderEmitter::emitResume(builder::Handle Block,
+                                           builder::Handle Value) {
+  return emitHostCall(Block, "pllvm_meta_jit_resume", Builder.voidType(), {I64},
+                      {Value});
+}
+
+builder::Handle BuilderEmitter::emitIndirectIndex(builder::Handle Block,
+                                                  builder::Handle Address,
+                                                  uint64_t Count) {
+  builder::Handle CountValue = Builder.constantInteger(I64, Count);
+  return emitHostCall(Block, "pllvm_meta_jit_indirect_index", I64, {I64, I64},
+                      {Address, CountValue});
+}
+
+builder::Handle
+BuilderEmitter::emitAtomicRMW(builder::Handle Block, unsigned Operation,
+                              builder::Handle Pointer, builder::Handle Value,
+                              unsigned Ordering, bool RawPointer) {
+  builder::Handle OperationValue = Builder.constantInteger(I64, Operation);
+  builder::Handle OrderingValue = Builder.constantInteger(I64, Ordering);
+  builder::Handle RawValue = Builder.constantInteger(I64, RawPointer ? 1 : 0);
+  return emitHostCall(
+      Block, "pllvm_meta_jit_atomicrmw", I64, {I64, I64, I64, I64, I64},
+      {OperationValue, Pointer, Value, OrderingValue, RawValue});
+}
+
+builder::Handle
+BuilderEmitter::emitCmpxchg(builder::Handle Block, builder::Handle Pointer,
+                            builder::Handle Compare, builder::Handle NewValue,
+                            unsigned SuccessOrdering, unsigned FailureOrdering,
+                            bool Weak, bool RawPointer) {
+  builder::Handle SuccessValue = Builder.constantInteger(I64, SuccessOrdering);
+  builder::Handle FailureValue = Builder.constantInteger(I64, FailureOrdering);
+  builder::Handle WeakValue = Builder.constantInteger(I64, Weak ? 1 : 0);
+  builder::Handle RawValue = Builder.constantInteger(I64, RawPointer ? 1 : 0);
+  return emitHostCall(Block, "pllvm_meta_jit_cmpxchg", I64,
+                      {I64, I64, I64, I64, I64, I64, I64},
+                      {Pointer, Compare, NewValue, SuccessValue, FailureValue,
+                       WeakValue, RawValue});
+}
+
+builder::Handle BuilderEmitter::emitVaArg(builder::Handle Block,
+                                          builder::Handle List,
+                                          builder::Handle Index) {
+  return emitHostCall(Block, "pllvm_meta_jit_va_arg", I64, {I64, I64},
+                      {List, Index});
 }
 
 builder::Handle BuilderEmitter::emitBinary(builder::Handle Block,

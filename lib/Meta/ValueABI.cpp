@@ -74,6 +74,11 @@ uint64_t pllvmMetaValueInteger(uint64_t Value) {
       pllvm::meta::Value::integer(llvm::APInt(64, Value)));
 }
 
+uint64_t pllvmMetaValueIntegerWidth(uint32_t Bits, uint64_t Value) {
+  return pllvm::meta::boxValue(
+      pllvm::meta::Value::integer(llvm::APInt(Bits == 0 ? 64 : Bits, Value)));
+}
+
 uint64_t pllvmMetaValueFloat(double Value) {
   llvm::APFloat Floating(Value);
   return pllvm::meta::boxValue(pllvm::meta::Value::floating(Floating));

@@ -45,6 +45,7 @@ Value *getValue(uint64_t Handle);
 extern "C" {
 
 uint64_t pllvmMetaValueInteger(uint64_t Value);
+uint64_t pllvmMetaValueIntegerWidth(uint32_t Bits, uint64_t Value);
 uint64_t pllvmMetaValueFloat(double Value);
 uint64_t pllvmMetaValueString(const char *Data, size_t Length);
 uint64_t pllvmMetaValueSymbol(const char *Data, size_t Length);

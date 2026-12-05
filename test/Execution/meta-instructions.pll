@@ -1,0 +1,134 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %pllvm %s -o %t
+; RUN: %t
+
+meta define i64 @fneg_chain() {
+entry:
+  %x = fadd double 1.0, 2.5
+  %y = fneg double %x
+  %z = freeze double %y
+  %i = fptosi double %z to i64
+  ret i64 %i
+}
+
+meta define i64 @fenced() {
+entry:
+  fence seq_cst
+  ret i64 5
+}
+
+meta define i64 @atomic_add() {
+entry:
+  %p = alloca i64
+  store i64 10, ptr %p
+  %old = atomicrmw add ptr %p, i64 5 seq_cst
+  %new = load i64, ptr %p
+  %sum = add i64 %old, %new
+  ret i64 %sum
+}
+
+meta define i64 @compare_exchange() {
+entry:
+  %p = alloca i64
+  store i64 7, ptr %p
+  %pair = cmpxchg ptr %p, i64 7, i64 9 seq_cst seq_cst
+  %old = extractvalue { i64, i1 } %pair, 0
+  %ok = extractvalue { i64, i1 } %pair, 1
+  %wide = zext i1 %ok to i64
+  %sum = add i64 %old, %wide
+  ret i64 %sum
+}
+
+meta define i64 @raw_gep() {
+entry:
+  %p = alloca [2 x i64]
+  %q = getelementptr inbounds [2 x i64], ptr %p, i64 0, i64 1
+  store i64 7, ptr %q
+  %v = load i64, ptr %q
+  ret i64 %v
+}
+
+meta define i64 @raw_cast() {
+entry:
+  %p = alloca i64
+  %a = ptrtoint ptr %p to i64
+  %b = inttoptr i64 %a to ptr
+  store i64 9, ptr %b
+  %v = load i64, ptr %b
+  ret i64 %v
+}
+
+meta define i64 @intrinsic_cttz(i64 %x) {
+entry:
+  %r = call i64 @llvm.cttz.i64(i64 %x, i1 false)
+  ret i64 %r
+}
+
+meta define i64 @intrinsic_assume(i64 %x) {
+entry:
+  call void @llvm.assume(i1 true)
+  ret i64 %x
+}
+
+meta define i64 @jump() {
+entry:
+  %addr = blockaddress(@jump, %one)
+  indirectbr ptr %addr, [label %zero, label %one]
+zero:
+  ret i64 10
+one:
+  ret i64 11
+}
+
+meta define i64 @eh_shapes(i64 %x) {
+entry:
+  br label %normal
+normal:
+  ret i64 %x
+catch.dispatch:
+  %p = catchswitch within none [label %handler] unwind to caller
+handler:
+  %cp = catchpad within %p [ptr null, i32 0]
+  catchret from %cp to label %normal
+cleanup:
+  %cu = cleanuppad within none []
+  cleanupret from %cu unwind to caller
+}
+
+meta define i64 @first_extra(i64 %first, ...) {
+entry:
+  %ap = alloca ptr
+  call void @llvm.va_start(ptr %ap)
+  %v = va_arg ptr %ap, i64
+  call void @llvm.va_end(ptr %ap)
+  ret i64 %v
+}
+
+const $FNEG = i64 @fneg_chain()
+const $FENCED = i64 @fenced()
+const $ATOMIC = i64 @atomic_add()
+const $CAS = i64 @compare_exchange()
+const $RAW_GEP = i64 @raw_gep()
+const $RAW_CAST = i64 @raw_cast()
+const $CTZ = i64 @intrinsic_cttz(i64 8)
+const $ASSUME = i64 @intrinsic_assume(i64 6)
+const $JUMP = i64 @jump()
+const $EH = i64 @eh_shapes(i64 9)
+const $VA = i64 @first_extra(i64 1, i64 22, i64 33)
+
+static_assert $FNEG == -3, "fneg and freeze"
+static_assert $FENCED == 5, "fence"
+static_assert $ATOMIC == 25, "atomicrmw"
+static_assert $CAS == 8, "cmpxchg"
+static_assert $RAW_GEP == 7, "getelementptr over an alloca"
+static_assert $RAW_CAST == 9, "pointer casts over an alloca"
+static_assert $CTZ == 3, "intrinsic call"
+static_assert $ASSUME == 6, "void intrinsic call"
+static_assert $JUMP == 11, "indirectbr"
+static_assert $EH == 9, "exception handling shapes"
+static_assert $VA == 22, "va_arg"
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

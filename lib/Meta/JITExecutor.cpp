@@ -23,7 +23,7 @@ namespace pllvm::meta {
 llvm::Error Compiler::compile(const FunctionDefinition &Definition,
                               llvm::ArrayRef<Value> Arguments,
                               llvm::StringRef FunctionName,
-                              unsigned &ParameterCount) {
+                              unsigned &ParameterCount, bool &VarArg) {
   CompileError.clear();
   I8 = Builder.integerType(8);
   I1 = Builder.integerType(1);
@@ -44,8 +44,8 @@ llvm::Error Compiler::compile(const FunctionDefinition &Definition,
   if (Entry == builder::InvalidHandle)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "cannot create meta JIT entry");
-  auto Compiled =
-      compileBody(Definition, Function, Entry, Arguments, ParameterCount);
+  auto Compiled = compileBody(Definition, Function, Entry, Arguments,
+                              ParameterCount, VarArg);
   if (!Compiled) {
     std::string Error = llvm::toString(Compiled.takeError());
     if (!CompileError.empty())
@@ -102,7 +102,9 @@ llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
   if (Cached != Cache.Functions.end()) {
     // The parameter count is fixed by the definition, so a cached body only
     // accepts the argument count it was compiled with.
-    if (Cached->second.ParameterCount != Arguments.size())
+    if (Arguments.size() < Cached->second.ParameterCount ||
+        (!Cached->second.VarArg &&
+         Cached->second.ParameterCount != Arguments.size()))
       return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                      "meta argument count mismatch");
     Address = Cached->second.Address;
@@ -113,8 +115,9 @@ llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
     builder::Builder Builder(Cache.Jit->getContext(), "pllvm-meta");
     Compiler Compiler(Runtime, Builder);
     unsigned ParameterCount = 0;
-    auto Compiled =
-        Compiler.compile(Definition, Arguments, SymbolName, ParameterCount);
+    bool VarArg = false;
+    auto Compiled = Compiler.compile(Definition, Arguments, SymbolName,
+                                     ParameterCount, VarArg);
     if (Compiled)
       return Compiled;
     auto Module = Builder.takeModule();
@@ -126,8 +129,8 @@ llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
     if (!AddressOrErr)
       return AddressOrErr.takeError();
     Address = *AddressOrErr;
-    Cache.Functions.try_emplace(Key,
-                                CompiledDefinition{Address, ParameterCount});
+    Cache.Functions.try_emplace(
+        Key, CompiledDefinition{Address, ParameterCount, VarArg});
   }
 
   llvm::SmallVector<uint64_t, 8> Boxed;

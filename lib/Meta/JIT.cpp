@@ -292,6 +292,8 @@ static void registerBuilderSymbols(llvm::orc::LLJIT &Jit) {
 
   AddBoth("pllvm.value_integer", "pllvm_meta_value_integer",
           &pllvmMetaValueInteger);
+  AddBoth("pllvm.value_integer_width", "pllvm_meta_value_integer_width",
+          &pllvmMetaValueIntegerWidth);
   AddBoth("pllvm.value_float", "pllvm_meta_value_float", &pllvmMetaValueFloat);
   AddBoth("pllvm.value_string", "pllvm_meta_value_string",
           &pllvmMetaValueString);

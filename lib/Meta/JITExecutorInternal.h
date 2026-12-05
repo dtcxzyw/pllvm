@@ -138,8 +138,28 @@ public:
                                llvm::ArrayRef<builder::Handle> Args);
   builder::Handle emitTruthy(builder::Handle Block, builder::Handle Value);
   builder::Handle emitIntegerData(builder::Handle Block, builder::Handle Value);
+  builder::Handle emitFloatData(builder::Handle Block, builder::Handle Value);
   builder::Handle emitBoxInteger(builder::Handle Block, builder::Handle Value);
+  builder::Handle emitBoxIntegerWidth(builder::Handle Block, unsigned Bits,
+                                      builder::Handle Value);
   builder::Handle emitBoxFloat(builder::Handle Block, builder::Handle Value);
+  builder::Handle emitFneg(builder::Handle Block, builder::Handle Value);
+  builder::Handle emitFence(builder::Handle Block, unsigned Ordering);
+  builder::Handle emitHasError(builder::Handle Block);
+  builder::Handle emitLandingPad(builder::Handle Block);
+  builder::Handle emitResume(builder::Handle Block, builder::Handle Value);
+  builder::Handle emitIndirectIndex(builder::Handle Block,
+                                    builder::Handle Address, uint64_t Count);
+  builder::Handle emitAtomicRMW(builder::Handle Block, unsigned Operation,
+                                builder::Handle Pointer, builder::Handle Value,
+                                unsigned Ordering, bool RawPointer);
+  builder::Handle emitCmpxchg(builder::Handle Block, builder::Handle Pointer,
+                              builder::Handle Compare, builder::Handle NewValue,
+                              unsigned SuccessOrdering,
+                              unsigned FailureOrdering, bool Weak,
+                              bool RawPointer);
+  builder::Handle emitVaArg(builder::Handle Block, builder::Handle List,
+                            builder::Handle Index);
   builder::Handle emitBinary(builder::Handle Block, unsigned Opcode,
                              builder::Handle Lhs, builder::Handle Rhs);
   builder::Handle emitICmp(builder::Handle Block, unsigned Predicate,
@@ -192,7 +212,8 @@ public:
 
   llvm::Error compile(const FunctionDefinition &Definition,
                       llvm::ArrayRef<Value> Arguments,
-                      llvm::StringRef FunctionName, unsigned &ParameterCount);
+                      llvm::StringRef FunctionName, unsigned &ParameterCount,
+                      bool &VarArg);
 
 private:
   bool parseVectorType(TokenCursor &Cursor, uint64_t &Count, bool &IsFloat,
@@ -202,11 +223,21 @@ private:
   operand(TokenCursor &Cursor, unsigned IntegerBits = 0,
           unsigned FloatType = static_cast<unsigned>(FloatKind::Double));
   builder::Handle zeroMetaValue(const MetaType &Type);
+  builder::Handle builderType(const MetaType &Type);
+  std::optional<builder::Handle> typeHandle(TokenCursor &Cursor);
+  llvm::Expected<builder::Handle> unboxValue(builder::Handle Value,
+                                             const MetaType &Type);
+  llvm::Expected<builder::Handle> boxRawValue(builder::Handle Value,
+                                              const MetaType &Type);
+  llvm::Error emitIntrinsicCall(TokenCursor &Cursor, const MetaType &ResultType,
+                                builder::Handle ResultTypeHandle,
+                                llvm::StringRef Callee, bool ResultIsVoid,
+                                builder::Handle &Value);
   llvm::Expected<bool> compileBody(const FunctionDefinition &Definition,
                                    builder::Handle Function,
                                    builder::Handle Entry,
                                    llvm::ArrayRef<Value> Arguments,
-                                   unsigned &ParameterCount);
+                                   unsigned &ParameterCount, bool &VarArg);
   builder::Handle evaluateQuote(TokenCursor &Cursor,
                                 builder::Handle &ImplicitQuote,
                                 bool &HasImplicitQuote, bool Accumulate);
@@ -221,6 +252,13 @@ private:
   std::unique_ptr<BuilderEmitter> Emitter;
   llvm::StringMap<builder::Handle> Values;
   llvm::StringMap<builder::Handle> Blocks;
+  /// Source-order index of every block, used to lower blockaddress constants
+  /// and indirectbr in meta functions.
+  llvm::StringMap<unsigned> BlockIndices;
+  /// Slot holding the boxed list of variadic arguments, when the definition is
+  /// variadic.
+  builder::Handle VarArgsSlot = builder::InvalidHandle;
+  bool IsVarArg = false;
   struct DeferredPhiIncoming {
     builder::Handle Phi;
     unsigned Index;

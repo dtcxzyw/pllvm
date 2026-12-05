@@ -1,0 +1,20 @@
+; RUN: not %pllvm --emit-llvm-text %s -o %t.ll 2>&1 | %FileCheck %s
+; CHECK: integer division by zero
+
+meta define i64 @div(i64 %x) {
+entry:
+  %r = udiv i64 10, %x
+  ret i64 %r
+}
+
+meta define i64 @resumer(i64 %x) {
+entry:
+  %r = invoke i64 @div(i64 %x) to label %ok unwind label %unwind
+ok:
+  ret i64 %r
+unwind:
+  %lp = landingpad { ptr, i32 } cleanup
+  resume { ptr, i32 } %lp
+}
+
+const $VALUE = i64 @resumer(i64 0)

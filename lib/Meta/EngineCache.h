@@ -16,6 +16,7 @@ struct CompiledDefinition {
   /// Resolved entry address; valid while the owning JIT is alive.
   uint64_t Address = 0;
   unsigned ParameterCount = 0;
+  bool VarArg = false;
 };
 
 /// State shared by every execution of one engine. A meta definition lowers to

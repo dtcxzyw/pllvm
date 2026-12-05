@@ -246,6 +246,54 @@ static void tokenText(const TokenizedBuffer &Tokens, TokenIndex Begin,
   }
 }
 
+builder::Handle Compiler::builderType(const MetaType &Type) {
+  switch (Type.Kind) {
+  case MetaType::Kind::Void:
+    return Builder.voidType();
+  case MetaType::Kind::Integer:
+    return Builder.integerType(Type.Bits ? Type.Bits : 64);
+  case MetaType::Kind::Float:
+    return Builder.floatType(static_cast<unsigned>(Type.FloatKind));
+  case MetaType::Kind::Pointer:
+    return Builder.pointerType(Type.AddressSpace);
+  case MetaType::Kind::Aggregate: {
+    if (!Type.Complete || Type.Elements.empty())
+      return builder::InvalidHandle;
+    if (Type.IsArray) {
+      builder::Handle Element = builderType(Type.Elements.front());
+      return Element == builder::InvalidHandle
+                 ? builder::InvalidHandle
+                 : Builder.arrayType(Element, Type.ArrayCount);
+    }
+    if (Type.IsVector) {
+      builder::Handle Element = builderType(Type.Elements.front());
+      return Element == builder::InvalidHandle
+                 ? builder::InvalidHandle
+                 : Builder.vectorType(Element, Type.ArrayCount);
+    }
+    llvm::SmallVector<builder::Handle, 4> Fields;
+    for (const MetaType &Element : Type.Elements) {
+      builder::Handle Field = builderType(Element);
+      if (Field == builder::InvalidHandle)
+        return builder::InvalidHandle;
+      Fields.push_back(Field);
+    }
+    return Builder.structType(Fields, Type.Packed);
+  }
+  }
+  llvm_unreachable("unknown meta type kind");
+}
+
+std::optional<builder::Handle> Compiler::typeHandle(TokenCursor &Cursor) {
+  MetaType Type;
+  if (!parseMetaType(Cursor, Type))
+    return std::nullopt;
+  builder::Handle Handle = builderType(Type);
+  if (Handle == builder::InvalidHandle)
+    return std::nullopt;
+  return Handle;
+}
+
 bool Compiler::parseVectorType(TokenCursor &Cursor, uint64_t &Count,
                                bool &IsFloat, unsigned &Bits) {
   if (!Cursor.at(TokenKind::Less) || Cursor.peek(1).Kind != TokenKind::Integer)
@@ -355,6 +403,33 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
       Cursor.atKeyword("poison")) {
     Cursor.advance();
     return Emitter->boxConstant(Value::integer(llvm::APInt(64, 0)));
+  }
+  if (Cursor.atKeyword("blockaddress") &&
+      Cursor.peek(1).Kind == TokenKind::LParen) {
+    TokenCursor Probe = Cursor;
+    Probe.advance(2);
+    if (!Probe.at(TokenKind::GlobalName))
+      return std::nullopt;
+    llvm::StringRef Function = stripSigil(Probe.spelling());
+    Probe.advance();
+    if (!Probe.consume(TokenKind::Comma) || !Probe.at(TokenKind::LocalName))
+      return std::nullopt;
+    llvm::StringRef Label = stripSigil(Probe.spelling());
+    Probe.advance();
+    if (!Probe.consume(TokenKind::RParen))
+      return std::nullopt;
+    if (!CurrentDefinition || Function != CurrentDefinition->Name) {
+      CompileError = "blockaddress must name the enclosing meta function";
+      return std::nullopt;
+    }
+    auto Found = BlockIndices.find(Label);
+    if (Found == BlockIndices.end()) {
+      CompileError =
+          "blockaddress names an unknown block '" + Label.str() + "'";
+      return std::nullopt;
+    }
+    Cursor = Probe;
+    return Emitter->boxConstant(Value::integer(llvm::APInt(64, Found->second)));
   }
   if (Cursor.atKeyword("type")) {
     Cursor.advance();
