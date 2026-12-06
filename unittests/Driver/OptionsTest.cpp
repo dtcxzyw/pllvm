@@ -74,10 +74,16 @@ TEST(Options, ParsesCompilerFlags) {
 }
 
 TEST(Options, ParsesMacOSLinkOptions) {
-  const char *Args[] = {"--deployment-target", "13.0", "--rpath",
-                        "@loader_path/../lib", "in.pll"};
+  const char *Args[] = {"--target",
+                        "x86_64-apple-darwin",
+                        "--deployment-target",
+                        "13.0",
+                        "--rpath",
+                        "@loader_path/../lib",
+                        "in.pll"};
   auto Parsed = parse(Args);
   ASSERT_TRUE(static_cast<bool>(Parsed)) << llvm::toString(Parsed.takeError());
+  EXPECT_EQ(Parsed->Target, "x86_64-apple-darwin");
   EXPECT_EQ(Parsed->DeploymentTarget, "13.0");
   ASSERT_EQ(Parsed->RPaths.size(), 1u);
   EXPECT_EQ(Parsed->RPaths[0], "@loader_path/../lib");
@@ -86,6 +92,12 @@ TEST(Options, ParsesMacOSLinkOptions) {
   auto InvalidParsed = parse(Invalid);
   EXPECT_FALSE(static_cast<bool>(InvalidParsed));
   llvm::consumeError(InvalidParsed.takeError());
+
+  const char *WrongTarget[] = {"--target", "x86_64-pc-linux-gnu",
+                               "--deployment-target", "13.0", "in.pll"};
+  auto WrongTargetParsed = parse(WrongTarget);
+  EXPECT_FALSE(static_cast<bool>(WrongTargetParsed));
+  llvm::consumeError(WrongTargetParsed.takeError());
 }
 
 TEST(Options, JoinedClangSpellings) {
