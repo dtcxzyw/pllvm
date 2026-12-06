@@ -11,8 +11,11 @@
 ; RUN:   'entry:' \
 ; RUN:   '  ret i32 0' \
 ; RUN:   '}' > %t/app/src/main.pll
+; RUN: cd %t/app && git init --quiet
+; RUN: cd %t/app && git add . && git -c user.name=Test -c user.email=test@example.com commit -qm init
+; RUN: printf '\n; dirty\n' >> %t/app/src/main.pll
 ; RUN: cd %t/app && %not %pllvm fix 2>&1 | %FileCheck %s --check-prefix=DIRTY
-; RUN: cd %t/app && %pllvm fix --allow-dirty --allow-no-vcs | %FileCheck %s --check-prefix=FIX
+; RUN: cd %t/app && %pllvm fix --allow-dirty | %FileCheck %s --check-prefix=FIX
 ; RUN: %FileCheck %s --check-prefix=FIXED < %t/app/src/main.pll
 
 ; DIRTY: found uncommitted changes
