@@ -10,6 +10,7 @@
 - [Configuration](guide/config.md)
 - [Porting C with portc](guide/portc.md)
 - [Toolchain](guide/toolchain.md)
+- [Testing](guide/testing.md)
 - [Writing fast IR](guide/performance.md)
 - [Debugging](guide/debugging.md)
 - [Profiling](guide/profiling.md)

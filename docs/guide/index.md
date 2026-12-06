@@ -10,6 +10,7 @@ These pages are task-oriented. They assume you know the basics of LLVM IR; the
 | Create a package, add dependencies, and choose a profile | [Packages](packages.md) |
 | Turn an existing C build into a pllvm package | [Porting C with portc](portc.md) |
 | Use the compiler and package commands | [Toolchain](toolchain.md) |
+| Write and run tests | [Testing](testing.md) |
 | Write IR that optimizes well | [Writing fast IR](performance.md) |
 | Debug at the source line level | [Debugging](debugging.md) |
 | Optimize with profile-guided optimization | [Profiling](profiling.md) |

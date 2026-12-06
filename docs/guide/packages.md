@@ -64,7 +64,10 @@ pllvm new myapp --bin --vcs none
 ## Targets
 
 Every target is a module. A library becomes an object plus an interface;
-binaries, tests, benchmarks, and examples become executables.
+binaries, tests, benchmarks, and examples become executables. Test targets use
+the generated harness by default and mark test functions with `#[test]`; set
+`harness = false` for an executable test with its own `main`. See
+[Testing](testing.md).
 
 Targets can be declared explicitly or discovered from the standard layout:
 
@@ -92,7 +95,12 @@ The same rule applies to benchmarks and examples.
 name = "integration"
 path = "tests/integration.pll"
 required-features = ["integration"]
+harness = true
 ```
+
+`harness` defaults to true for test targets. It may be set to false for an
+executable test that provides its own `main`; pllvm also infers false when the
+source defines `@main` and has no `#[test]`.
 
 ### Library artifacts
 

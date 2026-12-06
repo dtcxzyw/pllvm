@@ -16,21 +16,22 @@ pllvm run                      # build and run the default binary
 pllvm test                     # build and run test targets
 pllvm bench                    # build and run benchmark targets
 pllvm check                    # type-check without generating code
+pllvm fix                      # apply compiler fix-its
 pllvm clean                    # remove build output
 ```
 
-`pllvm test` and `pllvm bench` run each selected target executable. Arguments
-after `--` are passed to every executable:
+`pllvm test` uses the generated test harness for `#[test]` functions. The first
+positional argument filters test names; `--lib` selects library unit tests,
+`--tests` selects integration tests, and `--test NAME` selects one integration
+target. The runner supports `--exact`, `--skip`, `--list`, `--ignored`,
+`--include-ignored`, `--test-threads`, `--nocapture`, `--show-output`,
+`--fail-fast`, `--shuffle`, `--seed`, and `--format=pretty|json`. Arguments
+after `--` are passed to every test binary. See [Testing](testing.md).
 
-```sh
-pllvm test -- --list
-pllvm test smoke -- --list
-```
-
-Tests are ordinary executables, so pllvm does not interpret the arguments. Test
-targets are selected by name; there is no per-test function registry or
-in-process libtest equivalent. A failing target does not stop the remaining
-targets, and the command exits with the first failure code.
+Test targets that define their own `main` keep working as executables; set
+`harness = false` to make that explicit. `pllvm fix` uses the compiler's
+machine-readable fix-its and only writes files after a clean-tree or explicit
+`--allow-dirty`/`--allow-staged`/`--allow-no-vcs` check.
 
 `pllvm new` initializes a Git repository by default unless the package is
 already inside one. Pass `--vcs none` to skip that. `pllvm init [path]` adds a

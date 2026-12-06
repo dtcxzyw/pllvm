@@ -45,6 +45,31 @@ These source attributes control defaults and are not emitted to LLVM IR:
 Writing `nounwind` together with `may_unwind`, or `noundef` together with
 `maybe_undef`, is an error.
 
+## Test attributes
+
+`#[test]` marks a `void ()` function for the package test harness.
+`#[ignore]` marks a test as skipped by default. Both are source-only
+attributes; they do not appear in LLVM IR.
+
+```llvm
+#[test]
+define void @answer() {
+entry:
+  ret void
+}
+
+#[test]
+#[ignore]
+define void @slow() {
+entry:
+  ret void
+}
+```
+
+`#[test]` is only valid on a function definition with no parameters and a
+`void` return. `#[ignore]` requires `#[test]`. See [Testing](../guide/testing.md)
+for the runner and assertion helpers.
+
 ## Fast-math defaults
 
 Fast-math flags are permissions, not language defaults. They are never implicit

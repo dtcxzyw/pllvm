@@ -33,7 +33,8 @@ reference here describes only the additions.
 ## Reading paths
 
 - **Using pllvm:** [Getting started](guide/getting-started.md) →
-  [Packages](guide/packages.md) → [Toolchain](guide/toolchain.md).
+  [Packages](guide/packages.md) → [Toolchain](guide/toolchain.md) →
+  [Testing](guide/testing.md).
 - **Learning the language:** [Source syntax](language/syntax.md) →
   [Modules](language/modules.md) → [Templates](language/templates.md) and
   [Hygienic macros](language/macros.md).
