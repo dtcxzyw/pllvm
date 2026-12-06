@@ -1,0 +1,13 @@
+; REQUIRES: system-darwin, llvm-objdump
+; RUN: %pllvm %s --shared -o %t.dylib
+; RUN: %llvm-objdump --macho --dylib-id %t.dylib | %FileCheck %s --check-prefix=DEFAULT
+; RUN: %pllvm %s --shared -o %t.custom.dylib --link-arg -Wl,-install_name,@rpath/custom.dylib
+; RUN: %llvm-objdump --macho --dylib-id %t.custom.dylib | %FileCheck %s --check-prefix=OVERRIDE
+
+define i32 @value() {
+entry:
+  ret i32 42
+}
+
+; DEFAULT: @rpath/{{.*}}.dylib
+; OVERRIDE: @rpath/custom.dylib

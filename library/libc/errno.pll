@@ -6,7 +6,7 @@ static_assert @pllvm.cfg("hosted"), "pllvm.libc requires a hosted target"
 ; module emits an inlined copy.
 #[cfg(target_os = "linux")]
 pub declare noundef ptr @__errno_location() nounwind willreturn memory(none) nocallback nofree
-#[cfg(target_os = "darwin")]
+#[cfg(target_os = "macos")]
 pub declare noundef ptr @__error() nounwind willreturn memory(none) nocallback nofree
 #[cfg(target_os = "windows")]
 pub declare noundef ptr @_errno() nounwind willreturn memory(none) nocallback nofree
@@ -16,7 +16,7 @@ define linkonce_odr ptr @errno_ptr() alwaysinline nounwind memory(none) {
 entry:
 #[cfg(target_os = "linux")]
   %p = call ptr @__errno_location()
-#[cfg(target_os = "darwin")]
+#[cfg(target_os = "macos")]
   %p = call ptr @__error()
 #[cfg(target_os = "windows")]
   %p = call ptr @_errno()
@@ -28,7 +28,7 @@ define linkonce_odr i32 @errno_get() alwaysinline nounwind {
 entry:
 #[cfg(target_os = "linux")]
   %p = call ptr @__errno_location()
-#[cfg(target_os = "darwin")]
+#[cfg(target_os = "macos")]
   %p = call ptr @__error()
 #[cfg(target_os = "windows")]
   %p = call ptr @_errno()
@@ -41,7 +41,7 @@ define linkonce_odr void @errno_set(i32 %value) alwaysinline nounwind {
 entry:
 #[cfg(target_os = "linux")]
   %p = call ptr @__errno_location()
-#[cfg(target_os = "darwin")]
+#[cfg(target_os = "macos")]
   %p = call ptr @__error()
 #[cfg(target_os = "windows")]
   %p = call ptr @_errno()
@@ -129,49 +129,49 @@ const $EALREADY = i32 114
 const $EINPROGRESS = i32 115
 
 ; Darwin error codes.
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $EAGAIN = i32 35
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $EWOULDBLOCK = i32 35
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $EDEADLK = i32 11
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $EDEADLOCK = i32 11
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $ENAMETOOLONG = i32 63
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $ENOLCK = i32 77
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $ENOSYS = i32 78
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $ENOTEMPTY = i32 66
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $ELOOP = i32 62
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $EOVERFLOW = i32 84
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $EILSEQ = i32 92
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $EOPNOTSUPP = i32 102
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $ENOTSUP = i32 45
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $EADDRINUSE = i32 48
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $EADDRNOTAVAIL = i32 49
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $ENETUNREACH = i32 51
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $ECONNRESET = i32 54
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $ETIMEDOUT = i32 60
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $ECONNREFUSED = i32 61
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $EHOSTUNREACH = i32 65
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $EALREADY = i32 37
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $EINPROGRESS = i32 36
 
 ; Windows CRT error codes.

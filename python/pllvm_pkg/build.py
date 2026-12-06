@@ -273,6 +273,14 @@ def _native_c_flags(
     flags: list[str] = []
     if target:
         flags.extend(["-target", target])
+    build_config = document.get("build", {})
+    deployment_target = (
+        build_config.get("deployment-target")
+        if isinstance(build_config, dict)
+        else None
+    )
+    if deployment_target and target_platform(target or None) == "darwin":
+        flags.append(f"-mmacosx-version-min={deployment_target}")
     c_config = document.get("c", {})
     if isinstance(c_config, dict):
         for directory in c_config.get("include-dirs", []):
@@ -481,6 +489,22 @@ def _build_library_artifacts(
             if import_library.exists():
                 artifacts["importlib"] = import_library
     return artifacts
+
+
+def _dsym_path(output: Path) -> Path:
+    return output.with_name(output.name + ".dSYM")
+
+
+def _sync_dsym(source: Path, destination: Path) -> None:
+    """Copy or remove a .dSYM alongside a cached or newly built output."""
+    if source.is_dir():
+        if destination.is_dir():
+            shutil.rmtree(destination)
+        elif destination.exists():
+            destination.unlink()
+        shutil.copytree(source, destination)
+    elif destination.is_dir():
+        shutil.rmtree(destination)
 
 
 def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> int:
@@ -844,6 +868,14 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             link_args = [link_args]
         for argument in link_args:
             flags.extend(["--link-arg", str(argument)])
+        deployment_target = build_config.get("deployment-target")
+        if deployment_target:
+            flags.extend(["--deployment-target", str(deployment_target)])
+        rpaths = build_config.get("rpath", [])
+        if isinstance(rpaths, str):
+            rpaths = [rpaths]
+        for rpath in rpaths:
+            flags.extend(["--rpath", str(rpath)])
 
     all_targets = collect_targets(document, root)
     targets = select_targets(args, document, root)
@@ -1125,6 +1157,10 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             cached_output = artifact / "output"
             if cached_output.exists():
                 shutil.copy2(cached_output, output)
+                _sync_dsym(
+                    artifact / _dsym_path(output).name,
+                    _dsym_path(output),
+                )
                 for dwo in artifact.glob("*.dwo"):
                     shutil.copy2(dwo, output.parent / dwo.name)
                 for pdb in artifact.glob("*.pdb"):
@@ -1188,6 +1224,10 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         if not emit_llvm_text:
             artifact.mkdir(parents=True, exist_ok=True)
             shutil.copy2(output, artifact / "output")
+            _sync_dsym(
+                _dsym_path(output),
+                artifact / _dsym_path(output).name,
+            )
             dwo = output.with_suffix(".dwo")
             if dwo.exists():
                 shutil.copy2(dwo, artifact / dwo.name)

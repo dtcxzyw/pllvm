@@ -22,6 +22,7 @@ struct CImportOptions {
   llvm::SmallVector<std::string, 0> SystemIncludePaths;
   llvm::SmallVector<std::string, 0> Defines;
   std::string Standard;
+  std::string DeploymentTarget;
   std::string CacheDir;
   bool Verbose = false;
 };

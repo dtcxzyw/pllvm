@@ -176,6 +176,9 @@ entry:
 | `@pllvm.str_concat(str $a, str $b)` | `str` | Compile-time string concatenation. |
 | `@pllvm.int_to_str(i64 $value)` | `str` | Decimal integer formatting. |
 
+`target_arch` and `target_os` use Rust's names, for example `aarch64` and
+`macos` on Apple Silicon.
+
 These are pure and may be called from `meta` functions. The remaining builder
 interfaces are available only where IR construction is allowed: procedural
 macros and builder-backed meta code.

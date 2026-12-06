@@ -1066,6 +1066,7 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
                                          Options.SystemSearchPaths.end());
       COptions.Defines.assign(Options.CDefines.begin(), Options.CDefines.end());
       COptions.Standard = Options.CStandard;
+      COptions.DeploymentTarget = Options.DeploymentTarget;
       for (llvm::ArrayRef<std::string> CHeaders : CHeaderSets) {
         uint64_t CHash =
             codegen::CImporter::headerSetFingerprint(COptions, CHeaders);

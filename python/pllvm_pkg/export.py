@@ -365,6 +365,11 @@ def _export_compiler_flags(
             if isinstance(value, list):
                 value = ",".join(str(flag) for flag in value)
             flags.extend(["--default-fast-math", str(value)])
+    build_config = document.get("build", {})
+    if isinstance(build_config, dict):
+        deployment_target = build_config.get("deployment-target")
+        if deployment_target:
+            flags.extend(["--deployment-target", str(deployment_target)])
     c_config = document.get("c", {})
     if isinstance(c_config, dict):
         for directory in c_config.get("include-dirs", []):
@@ -727,6 +732,13 @@ def _export_make_flags(
             if flag not in library_flags:
                 library_flags.append(flag)
         link_args.extend(current.link_args_output)
+        rpaths = build.get("rpath", [])
+        if isinstance(rpaths, str):
+            rpaths = [rpaths]
+        for rpath in rpaths:
+            flag = f"-Wl,-rpath,{rpath}"
+            if flag not in ldflags:
+                ldflags.append(flag)
     ldlibs.extend(search_flags)
     ldlibs.extend(library_flags)
     ldlibs.extend(link_args)

@@ -84,10 +84,10 @@ const $CLOCK_THREAD_CPUTIME_ID = i32 3
 const $CLOCK_MONOTONIC_RAW = i32 4
 #[cfg(target_os == "linux")]
 const $CLOCK_BOOTTIME = i32 7
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $CLOCK_MONOTONIC = i32 6
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $CLOCK_PROCESS_CPUTIME_ID = i32 12
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $CLOCK_THREAD_CPUTIME_ID = i32 16
 const $TIME_UTC = i32 1

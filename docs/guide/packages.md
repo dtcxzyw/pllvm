@@ -116,6 +116,14 @@ objects the build already links. A shared library links them itself, and its
 consumers need the DLL import library on Windows. Windows shared libraries
 export only symbols marked `dllexport`; combine it with `#[c_export]` to
 generate the matching C header (see [C interoperability](../language/ffi.md)).
+On macOS, a shared library uses `@rpath/lib<name>.dylib` as its default
+install name. Consumers add the runtime search path with `[build].rpath` or
+`--rpath`:
+
+```toml
+[build]
+rpath = ["@loader_path/../lib"]
+```
 The artifacts are recorded in `build.json` under `artifacts`.
 
 ### Windows subsystem
@@ -138,11 +146,17 @@ that choice. The setting is ignored for non-Windows targets.
 Output lives under `build/<profile>` for a standalone package and
 `build/<profile>/<package>` in a workspace. Binaries and library artifacts are
 at the root; tests, benchmarks, and examples use their own subdirectories. A
-cross-target build inserts the target triple before the package directory.
+cross-target build inserts the target triple below the profile directory. On
+macOS, a debug build also writes `<output>.dSYM` next to the executable; the
+artifact cache preserves the bundle on a cache hit.
 
 ## Dependencies
 
-A dependency comes from git or a local path:
+A dependency comes from git or a local path. There is no registry, so a bare
+version requirement such as `foo = "1.0"` is rejected unless a `[patch]` entry
+provides a git or path source. `[dev-dependencies]` and target-specific
+dependency tables are not supported; declare test-only packages in
+`[dependencies]`.
 
 ```toml
 [dependencies]
@@ -219,7 +233,7 @@ The built-in profiles are `dev`, `release`, and `bench`:
 
 | Profile | `opt-level` | `debug` | `debug-assertions` |
 |---|---|---|---|
-| `dev` | 0 | false | true |
+| `dev` | 0 | true | true |
 | `release` | 2 | false | false |
 | `bench` | 3 | false | false |
 
@@ -304,9 +318,16 @@ The `[build]` table controls the default compile and link:
 libs = ["m", "pthread"]
 link-search = ["native/lib"]
 link-args = ["-rdynamic"]
+deployment-target = "13.0"
+rpath = ["@loader_path/../lib"]
 sources = ["runtime/helper.c"]
 resources = ["res/app.rc"]
 ```
+
+`deployment-target` sets the minimum macOS version and is rejected for
+non-macOS targets. On macOS, `rpath` entries become `LC_RPATH` load commands;
+on ELF targets they become runtime search paths. Both fields are also accepted
+as `--deployment-target` and `--rpath` on `pllvm compile`.
 
 `libs` and `link-search` become linker flags. `link-args` passes extra arguments
 to the linker driver. Local C sources listed in `sources` are compiled with clang

@@ -3,6 +3,7 @@
 
 #include "CImportInternal.h"
 
+#include "pllvm/CodeGen/CodeGen.h"
 #include "pllvm/Support/Color.h"
 #include "pllvm/Support/Version.h"
 
@@ -100,6 +101,8 @@ uint64_t CImportCache::computeCacheKey() const {
   std::string TargetTriple = Options.TargetTriple;
   if (TargetTriple.empty())
     TargetTriple = llvm::sys::getDefaultTargetTriple();
+  if (!Options.DeploymentTarget.empty())
+    TargetTriple = withDeploymentTarget(TargetTriple, Options.DeploymentTarget);
   ArgumentStorage.push_back("-target");
   ArgumentStorage.push_back(TargetTriple);
   for (const std::string &Path : Options.IncludePaths)

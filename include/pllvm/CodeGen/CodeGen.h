@@ -26,6 +26,8 @@ struct TargetSettings {
   /// File name recorded in split-DWARF compile units. Empty derives the name
   /// from the emitted object path.
   std::string SplitDwarfFile;
+  /// Minimum macOS deployment target. Empty keeps the driver default.
+  std::string DeploymentTarget;
 };
 
 /// Output format for writeModule.
@@ -90,8 +92,12 @@ struct LinkSettings {
   /// Windows entry point symbol. Empty lets the linker choose, which is right
   /// for the C runtime's default entry points.
   std::string EntryPoint;
-  /// Emit a Windows PDB by linking with /DEBUG.
+  /// Emit debug information and, on Darwin, a .dSYM bundle.
   bool DebugInfo = false;
+  /// Minimum macOS deployment target. Empty keeps the driver default.
+  std::string DeploymentTarget;
+  /// Runtime search paths for the linked binary.
+  llvm::ArrayRef<std::string> RPaths;
   /// "", "thin", or "full". Empty disables LTO.
   std::string LTO;
   /// "", "debug", or "all". Empty keeps all symbols.
@@ -126,6 +132,16 @@ void initializeTargets();
 /// Maps an optimization spelling ("0".."3", "s", "z", empty) to LLVM's
 /// code-generation level.
 llvm::CodeGenOptLevel parseOptimizationLevel(llvm::StringRef Level);
+
+/// Returns the canonical spelling of a target triple. macOS targets use the
+/// macosx spelling that the clang driver expects, so emitting and linking do
+/// not produce an override-module warning.
+std::string canonicalizeTriple(llvm::StringRef Triple);
+
+/// Returns Triple with its macOS deployment target set to Version. The caller
+/// must pass a Darwin triple; Version is formatted as part of the OS component.
+std::string withDeploymentTarget(llvm::StringRef Triple,
+                                 llvm::StringRef Version);
 
 /// Creates a target machine for settings, or reports an unsupported triple,
 /// CPU, feature set, or debug compression mode.

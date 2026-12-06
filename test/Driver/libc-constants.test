@@ -56,15 +56,15 @@ static_assert $CLOCK_MONOTONIC == 1, "Linux CLOCK_MONOTONIC"
 static_assert $AF_INET6 == 10, "Linux AF_INET6"
 #[cfg(target_os == "linux")]
 static_assert $SOL_SOCKET == 1, "Linux SOL_SOCKET"
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 static_assert $O_CREAT == 0x200, "Darwin O_CREAT"
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 static_assert $EAGAIN == 35, "Darwin EAGAIN"
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 static_assert $SIGCHLD == 20, "Darwin SIGCHLD"
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 static_assert $CLOCK_MONOTONIC == 6, "Darwin CLOCK_MONOTONIC"
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 static_assert $AF_INET6 == 30, "Darwin AF_INET6"
 #[cfg(target_os == "windows")]
 static_assert $O_CREAT == 0x100, "Windows O_CREAT"

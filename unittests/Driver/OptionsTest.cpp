@@ -73,6 +73,21 @@ TEST(Options, ParsesCompilerFlags) {
   EXPECT_EQ(Parsed->Inputs[0], "in.pll");
 }
 
+TEST(Options, ParsesMacOSLinkOptions) {
+  const char *Args[] = {"--deployment-target", "13.0", "--rpath",
+                        "@loader_path/../lib", "in.pll"};
+  auto Parsed = parse(Args);
+  ASSERT_TRUE(static_cast<bool>(Parsed)) << llvm::toString(Parsed.takeError());
+  EXPECT_EQ(Parsed->DeploymentTarget, "13.0");
+  ASSERT_EQ(Parsed->RPaths.size(), 1u);
+  EXPECT_EQ(Parsed->RPaths[0], "@loader_path/../lib");
+
+  const char *Invalid[] = {"--deployment-target", "not-a-version", "in.pll"};
+  auto InvalidParsed = parse(Invalid);
+  EXPECT_FALSE(static_cast<bool>(InvalidParsed));
+  llvm::consumeError(InvalidParsed.takeError());
+}
+
 TEST(Options, JoinedClangSpellings) {
   const char *Args[] = {
       "--target=aarch64-linux-gnu", "-fdebug-compilation-dir=/build",

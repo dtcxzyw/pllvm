@@ -43,6 +43,12 @@ jobs:
           # formula builds the official release source, and setup.sh verifies
           # the requested major version before continuing.
           ./setup.sh
+          prefix="$(brew --prefix "llvm@${LLVM_VERSION}" 2>/dev/null || true)"
+          if [ ! -x "$prefix/bin/llvm-config" ]; then
+            prefix="$(brew --prefix llvm)"
+          fi
+          echo "PLLVM_LLVM_PREFIX=$prefix" >> "$GITHUB_ENV"
+          echo "$prefix/bin" >> "$GITHUB_PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Set up toolchain (Windows)

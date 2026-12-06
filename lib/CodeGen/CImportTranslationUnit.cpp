@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "CImportInternal.h"
 
+#include "pllvm/CodeGen/CodeGen.h"
+
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/RecordLayout.h"
@@ -95,8 +97,12 @@ CImporter::Impl::makeInvocation(llvm::StringRef Path, bool DetailedRecord) {
     DriverArgs.push_back("-fsyntax-only");
     DriverArgs.push_back("-x");
     DriverArgs.push_back("c");
+    std::string ImportTriple = TargetTriple.str();
+    if (!Options.DeploymentTarget.empty())
+      ImportTriple =
+          withDeploymentTarget(ImportTriple, Options.DeploymentTarget);
     DriverArgs.push_back("-target");
-    DriverArgs.push_back(TargetTriple.str());
+    DriverArgs.push_back(ImportTriple);
     DriverArgs.push_back("-resource-dir");
     DriverArgs.push_back(ResourceDir.str().str());
     if (!Options.Standard.empty())
@@ -125,7 +131,7 @@ CImporter::Impl::makeInvocation(llvm::StringRef Path, bool DetailedRecord) {
     auto DiagOpts = std::make_shared<clang::DiagnosticOptions>();
     clang::DiagnosticsEngine Diags(new clang::DiagnosticIDs(), *DiagOpts,
                                    new clang::IgnoringDiagConsumer(), true);
-    clang::driver::Driver Driver(Clang, TargetTriple.str(), Diags);
+    clang::driver::Driver Driver(Clang, ImportTriple, Diags);
     Driver.setCheckInputsExist(false);
     std::unique_ptr<clang::driver::Compilation> Compilation(
         Driver.BuildCompilation(DriverArgv));

@@ -1,0 +1,8 @@
+; REQUIRES: system-darwin, llvm-dwarfdump
+; RUN: %pllvm %S/Inputs/debug.pll -g -o %t
+; RUN: test -d %t.dSYM
+; RUN: %llvm-dwarfdump --debug-line %t.dSYM | %FileCheck %s
+
+; The .dSYM must be created before the temporary objects used by the debug
+; map are removed.
+; CHECK: debug.pll

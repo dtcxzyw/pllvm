@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
-PREFIX="${PREFIX:-/usr/local}"
+PREFIX="${PREFIX:-$HOME/.pllvm}"
 PREFIX_SET=0
 PRESET="${PLLVM_INSTALL_PRESET:-release}"
 SKIP_BUILD="${PLLVM_INSTALL_SKIP_BUILD:-0}"
@@ -18,13 +18,13 @@ Build a preset and install the compiler, Python package tool, and bundled
 library sources under PREFIX.
 
 Options:
-  --prefix DIR       install prefix (default: \$PREFIX or /usr/local)
+  --prefix DIR       install prefix (default: \$PREFIX or ~/.pllvm)
   --preset NAME      CMake preset to build (default: release)
   --skip-build       install the existing build/<preset> tree
   -h, --help         show this help
 
 Environment:
-  PREFIX                    default install prefix
+  PREFIX                    default install prefix, default ~/.pllvm
   PLLVM_INSTALL_PRESET      build preset, default release
   PLLVM_INSTALL_SKIP_BUILD  set to 1 to skip the build
   PLLVM_PYTHON              Python 3.11+ interpreter for package commands

@@ -240,7 +240,8 @@ The condition can be:
 - A configuration predicate: `cfg(name)`, `llvm_version >= N`,
   `target_arch = "..."`, `target_os = "..."`, `target_env = "..."`,
   `target_pointer_width = "..."`, or `target_feature = "..."`, optionally
-  negated with `!`.
+  negated with `!`. `target_arch` and `target_os` use Rust's names, such as
+  `aarch64` and `macos`.
 - An integer comparison over constant expressions: `==`, `!=`, `<`, `<=`, `>`,
   `>=`.
 

@@ -72,6 +72,7 @@ struct Options {
   std::string PgoSample;
   std::string PgoKind;
   std::string Subsystem;
+  std::string DeploymentTarget;
   std::string OptimizationRecordFile;
   std::string OptimizationRecordPasses;
   std::string OptimizationRecordFormat;
@@ -86,6 +87,7 @@ struct Options {
   llvm::SmallVector<std::string, 0> LinkObjects;
   llvm::SmallVector<std::string, 0> LinkSearchPaths;
   llvm::SmallVector<std::string, 0> LinkArgs;
+  llvm::SmallVector<std::string, 0> RPaths;
   std::string EmitHeaderPath;
   std::string EmitHeaderDir;
   std::string EmitInterfacePath;

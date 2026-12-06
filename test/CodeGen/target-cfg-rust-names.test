@@ -1,0 +1,45 @@
+; RUN: %pllvm --target aarch64-apple-darwin --emit-llvm-text %s -o %t.aarch64.ll
+; RUN: %FileCheck %s --check-prefix=AARCH64 --input-file=%t.aarch64.ll
+; RUN: %pllvm --target x86_64-apple-darwin --emit-llvm-text %s -o %t.x86.ll
+; RUN: %FileCheck %s --check-prefix=X86 --input-file=%t.x86.ll
+;
+; cfg names use Rust's target_arch/target_os spellings.
+
+#[cfg(target_arch = "aarch64")]
+define i32 @aarch64() {
+entry:
+  ret i32 0
+}
+
+#[cfg(target_arch = "arm64")]
+define i32 @arm64() {
+entry:
+  ret i32 0
+}
+
+#[cfg(target_arch = "x86_64")]
+define i32 @x86_64() {
+entry:
+  ret i32 0
+}
+
+#[cfg(target_os = "macos")]
+define i32 @macos() {
+entry:
+  ret i32 0
+}
+
+#[cfg(target_os = "darwin")]
+define i32 @darwin() {
+entry:
+  ret i32 0
+}
+
+; AARCH64: define i32 @aarch64()
+; AARCH64-NOT: define i32 @arm64()
+; AARCH64: define i32 @macos()
+; AARCH64-NOT: define i32 @darwin()
+; X86: define i32 @x86_64()
+; X86-NOT: define i32 @aarch64()
+; X86: define i32 @macos()
+; X86-NOT: define i32 @darwin()

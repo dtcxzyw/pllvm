@@ -27,10 +27,25 @@ TEST(Config, EvaluatesBuiltinPredicates) {
   EXPECT_FALSE(Config.evaluate("(fast && slow) || target_os == \"darwin\""));
 }
 
-TEST(Config, TargetOSExcludesDarwinVersion) {
+TEST(Config, TargetOSUsesRustNameAndExcludesVersion) {
   Config Config;
   Config.setTarget("arm64-apple-darwin24.6.0");
-  EXPECT_TRUE(Config.getOS() == "darwin");
-  EXPECT_TRUE(Config.evaluate("target_os == \"darwin\""));
+  EXPECT_TRUE(Config.getArch() == "aarch64");
+  EXPECT_TRUE(Config.getOS() == "macos");
+  EXPECT_TRUE(Config.evaluate("target_os == \"macos\""));
+  EXPECT_TRUE(Config.evaluate("target_arch == \"aarch64\""));
+  EXPECT_FALSE(Config.evaluate("target_os == \"darwin\""));
   EXPECT_FALSE(Config.evaluate("target_os == \"darwin24.6.0\""));
+
+  Config.setTarget("aarch64-apple-darwin");
+  EXPECT_TRUE(Config.getArch() == "aarch64");
+  EXPECT_TRUE(Config.getOS() == "macos");
+
+  Config.setTarget("x86_64-apple-macosx13.0.0");
+  EXPECT_TRUE(Config.getArch() == "x86_64");
+  EXPECT_TRUE(Config.getOS() == "macos");
+
+  Config.setTarget("i686-pc-linux-gnu");
+  EXPECT_TRUE(Config.getArch() == "x86");
+  EXPECT_TRUE(Config.getOS() == "linux");
 }

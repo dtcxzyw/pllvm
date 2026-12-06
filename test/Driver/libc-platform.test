@@ -70,7 +70,7 @@ entry:
   ret ptr %p
 }
 
-#[cfg(target_os = "darwin")]
+#[cfg(target_os = "macos")]
 define ptr @errno_darwin() {
 entry:
   %p = call noundef ptr @__error()

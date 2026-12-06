@@ -19,6 +19,9 @@ if(PLLVM_LIT_EXECUTABLE)
     HINTS "${LLVM_TOOLS_BINARY_DIR}" "${LLVM_PREFIX}/bin")
   find_program(PLLVM_PROFDATA_EXECUTABLE NAMES llvm-profdata
     HINTS "${LLVM_TOOLS_BINARY_DIR}" "${LLVM_PREFIX}/bin")
+  find_program(PLLVM_LLVM_OBJDUMP_EXECUTABLE NAMES llvm-objdump
+    HINTS "${LLVM_TOOLS_BINARY_DIR}" "${LLVM_PREFIX}/bin")
+  find_program(PLLVM_DSYMUTIL_EXECUTABLE NAMES dsymutil)
   find_program(PLLVM_LLVM_AS_EXECUTABLE NAMES llvm-as
     HINTS "${LLVM_TOOLS_BINARY_DIR}" "${LLVM_PREFIX}/bin")
   find_program(PLLVM_LLVM_DIS_EXECUTABLE NAMES llvm-dis
@@ -35,6 +38,12 @@ if(PLLVM_LIT_EXECUTABLE)
   endif()
   if(NOT PLLVM_PROFDATA_EXECUTABLE)
     set(PLLVM_PROFDATA_EXECUTABLE "")
+  endif()
+  if(NOT PLLVM_LLVM_OBJDUMP_EXECUTABLE)
+    set(PLLVM_LLVM_OBJDUMP_EXECUTABLE "")
+  endif()
+  if(NOT PLLVM_DSYMUTIL_EXECUTABLE)
+    set(PLLVM_DSYMUTIL_EXECUTABLE "")
   endif()
   # lit's internal shell implements `not`; the external shell needs the tool.
   if(WIN32)

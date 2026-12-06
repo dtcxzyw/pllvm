@@ -88,13 +88,13 @@ const $UINTMAX_MAX = i64 0xFFFFFFFFFFFFFFFF
 ; Platform widths
 #[cfg(target_os == "linux")]
 const $MB_LEN_MAX = i32 16
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $MB_LEN_MAX = i32 6
 #[cfg(target_os == "windows")]
 const $MB_LEN_MAX = i32 5
 #[cfg(target_os == "linux")]
 const $PATH_MAX = i32 4096
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $PATH_MAX = i32 1024
 #[cfg(target_os == "windows")]
 const $PATH_MAX = i32 260
@@ -117,11 +117,11 @@ const $WCHAR_MAX = i32 0x7FFFFFFF
 const $WINT_MIN = i32 0
 #[cfg(target_os == "linux")]
 const $WINT_MAX = i32 0xFFFFFFFF
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $WCHAR_MIN = i32 0x80000000
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $WCHAR_MAX = i32 0x7FFFFFFF
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $WINT_MIN = i32 0x80000000
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $WINT_MAX = i32 0x7FFFFFFF

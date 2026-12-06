@@ -58,8 +58,8 @@ macro at compile time. Generated code carries no template or macro machinery.
 - Module imports with selective lists, aliases, globs, and interfaces.
 - `importC` for C headers, `#[c_export]` for C APIs, and bundled `pllvm.libc`
   declarations.
-- Debug line tables, PGO, optimization remarks, and cross-target code
-  generation through clang.
+- Debug line tables, macOS `.dSYM` bundles for lldb, PGO, optimization remarks,
+  and cross-target code generation through clang.
 - A package tool that resolves dependencies, builds modules, links binaries,
   and runs tests and benchmarks.
 - `portc`, which turns an existing C build into a pllvm package.
@@ -83,15 +83,43 @@ Python tooling environment, GoogleTest, and the pre-commit hook. The `release`,
 `asan`, and `ubsan` presets use the same source tree with different build
 settings.
 
-To build a release tree and install it under a prefix:
+The version in `llvm-version.txt` is the development default. Linux installs
+that nightly from apt.llvm.org. Homebrew on macOS does not package every LLVM
+nightly, so use the release line that Homebrew provides, or point the build at
+an explicit LLVM installation:
 
 ```sh
-./install.sh /usr/local
+# Homebrew shipped LLVM 23 when this manual was written.
+LLVM_VERSION=23 LLVM_CHANNEL=release ./setup.sh
+
+# Or use an existing llvm-config installation.
+PLLVM_LLVM_PREFIX=/path/to/llvm ./setup.sh
+
+# Or unpack an explicit nightly archive.
+LLVM_ARCHIVE_URL=https://example.invalid/llvm-nightly.tar.xz \
+LLVM_ARCHIVE_SHA256=<sha256> ./setup.sh
 ```
 
-The script installs the compiler, `portc`, the Python package tool, and the
-bundled library sources. Use `PLLVM_INSTALL_PRESET=dev` to install a development build,
-or `PLLVM_INSTALL_SKIP_BUILD=1` to install an existing `build/<preset>` tree.
+CI uses the matching line in `.github/workflows/`: Linux builds the nightly
+line, and macOS builds the released line. Do not rely on the default version on
+macOS without checking `brew info llvm`.
+
+pllvm does not ship a self-contained toolchain. The compiler uses the LLVM
+libraries it was built against, invokes the local clang for code generation and
+linking, and runs the package tool with a local Python 3.11+ interpreter.
+
+To build a release tree and install it:
+
+```sh
+./install.sh
+export PATH="$HOME/.pllvm/bin:$PATH"
+```
+
+The default prefix is `~/.pllvm`; `./install.sh /path/to/prefix` and
+`PREFIX=/path/to/prefix` override it. The script installs the compiler, `portc`,
+the Python package tool, and the bundled library sources. Use
+`PLLVM_INSTALL_PRESET=dev` to install a development build, or
+`PLLVM_INSTALL_SKIP_BUILD=1` to install an existing `build/<preset>` tree.
 
 ## Create a package
 
@@ -103,6 +131,17 @@ cd hello
 
 `pllvm new` writes a `pllvm.toml` manifest and a `src/main.pll`. `pllvm build`
 compiles and links the package, and `pllvm run` executes it.
+
+## Debugging
+
+The `dev` profile enables debug information. On macOS, `pllvm build` also writes
+`build/dev/<name>.dSYM` next to the executable, so lldb can set source
+breakpoints without a wrapper:
+
+```sh
+pllvm build
+lldb build/dev/hello
+```
 
 ## Documentation
 

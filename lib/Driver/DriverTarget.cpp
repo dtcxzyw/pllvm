@@ -27,6 +27,7 @@ codegen::TargetSettings makeTargetSettings(const Options &Options) {
   Settings.Features = Options.TargetFeatures;
   Settings.TuneCPU = Options.TuneCPU;
   Settings.DebugCompression = Options.DebugCompression;
+  Settings.DeploymentTarget = Options.DeploymentTarget;
   return Settings;
 }
 

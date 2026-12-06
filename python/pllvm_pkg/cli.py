@@ -515,9 +515,22 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _split_passthrough(argv: list[str]) -> tuple[list[str], list[str]]:
+    """Split package arguments from arguments destined for the built binary."""
+    if "--" not in argv:
+        return argv, []
+    index = argv.index("--")
+    return argv[:index], argv[index + 1 :]
+
+
 def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
+    head, passthrough = _split_passthrough(list(argv))
     parser = build_parser()
-    args = parser.parse_args(_normalize_remark_arguments(list(argv)))
+    args = parser.parse_args(_normalize_remark_arguments(head))
+    if passthrough:
+        if args.command not in ("run", "test", "bench"):
+            parser.error("unexpected arguments after '--'")
+        args.args = passthrough
     return args.func(args)

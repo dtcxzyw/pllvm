@@ -18,6 +18,19 @@ pllvm check                    # type-check without generating code
 pllvm clean                    # remove build output
 ```
 
+`pllvm test` and `pllvm bench` run each selected target executable. Arguments
+after `--` are passed to every executable:
+
+```sh
+pllvm test -- --list
+pllvm test smoke -- --list
+```
+
+Tests are ordinary executables, so pllvm does not interpret the arguments. Test
+targets are selected by name; there is no per-test function registry or
+in-process libtest equivalent. A failing target does not stop the remaining
+targets, and the command exits with the first failure code.
+
 `pllvm new` initializes a Git repository by default unless the package is
 already inside one. Pass `--vcs none` to skip that.
 
@@ -71,6 +84,8 @@ Common options:
 | `--static-lib` | Write a static library archive. |
 | `--subsystem <name>` | Windows subsystem: `console` or `windows`. |
 | `-g`, `-gline-tables-only` | Emit debug information. |
+| `--deployment-target <version>` | Set the minimum macOS deployment target. |
+| `--rpath <path>` | Add an rpath to the linked binary. Repeatable. |
 | `--emit-header <file>` | Write generated C headers. |
 | `--pgo-generate`, `--pgo-use=<file>` | Profile-guided optimization. |
 | `--color <mode>` | Colored diagnostics: `auto` (default), `always`, or `never`. |
@@ -95,12 +110,26 @@ The compiler emits object code, assembly, or bitcode. The clang driver performs
 final code generation and linking and supplies the C ABI. Link flags belong in
 the manifest or profile, not in a language declaration.
 
-`--shared` links a shared library instead of an executable. On Windows the
-linker also writes an import library next to the output, named after the DLL
-(`foo.dll` produces `foo.dll.lib`). Symbols must be marked `dllexport` to appear
-in the export table. `--static-lib` writes an archive of the emitted objects and
-any `--link-object` inputs; the archive format follows the target (COFF on
-Windows, Mach-O on macOS, and GNU elsewhere).
+`--shared` links a shared library instead of an executable. On macOS the
+default install name is `@rpath/<output>`, so consumers link it with an rpath
+such as `--rpath @loader_path`. Pass a `-Wl,-install_name,...` linker argument
+to override it. On Windows the linker also writes an import library next to the
+output, named after the DLL (`foo.dll` produces `foo.dll.lib`). Symbols must be
+marked `dllexport` to appear in the export table. `--static-lib` writes an
+archive of the emitted objects and any `--link-object` inputs; the archive
+format follows the target (COFF on Windows, Mach-O on macOS, and GNU elsewhere).
+
+`--deployment-target` and `--rpath` are macOS/linker settings. The deployment
+target is encoded in the target triple and applies to code generation, linking,
+and C header import; it is rejected for non-macOS targets. `--rpath` adds a
+runtime search path (`LC_RPATH` on macOS) and is rejected for Windows targets.
+The package manifest exposes the same settings in `[build]`:
+
+```toml
+[build]
+deployment-target = "13.0"
+rpath = ["@loader_path/../lib"]
+```
 
 `--subsystem` selects the Windows PE subsystem for executables. `windows`
 produces a GUI-subsystem binary without a console window; `console` keeps the

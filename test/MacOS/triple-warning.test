@@ -1,0 +1,9 @@
+; REQUIRES: system-darwin
+; RUN: %pllvm %s -g -o %t 2>&1 | %FileCheck %s --allow-empty --implicit-check-not=Woverride-module
+; RUN: %pllvm %s --target aarch64-apple-darwin -g -o %t.aarch64 2>&1 | %FileCheck %s --allow-empty --implicit-check-not=Woverride-module
+; RUN: %pllvm %s --deployment-target 13.0 -g -o %t.min 2>&1 | %FileCheck %s --allow-empty --implicit-check-not=Woverride-module
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

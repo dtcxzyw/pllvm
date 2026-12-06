@@ -1,5 +1,5 @@
 ; A shared library linked into a program on ELF and Mach-O targets.
 ; UNSUPPORTED: system-windows
 ; RUN: %pllvm %S/Inputs/dylib_lib.pll --shared -o %t%dylib
-; RUN: %pllvm %S/Inputs/dylib_main_unix.pll --link-object %t%dylib -o %t%exe
+; RUN: %pllvm %S/Inputs/dylib_main_unix.pll --link-object %t%dylib --rpath %rpath -o %t%exe
 ; RUN: %python %S/../Support/run-exit-code.py %t%exe 42

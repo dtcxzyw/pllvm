@@ -155,7 +155,10 @@ static codegen::LinkSettings makeLinkSettings(const Options &Options) {
   Settings.Triple = Options.Target;
   Settings.Shared = Options.Shared;
   Settings.Subsystem = Options.Subsystem;
-  Settings.DebugInfo = Options.DebugInfo || Options.DebugLineTablesOnly;
+  Settings.DebugInfo =
+      Options.DebugInfo || Options.DebugLineTablesOnly || Options.SplitDwarf;
+  Settings.DeploymentTarget = Options.DeploymentTarget;
+  Settings.RPaths = Options.RPaths;
   if (!Options.LTO.empty() && Options.LTO != "false" && Options.LTO != "none")
     Settings.LTO = Options.LTO;
   if (!Options.Strip.empty() && Options.Strip != "false" &&

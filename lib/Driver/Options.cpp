@@ -12,6 +12,8 @@
 #include "llvm/Support/Error.h"
 #include "llvm/Support/Regex.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/TargetParser/Host.h"
+#include "llvm/TargetParser/Triple.h"
 
 namespace pllvm {
 
@@ -263,6 +265,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
     Options.PgoSample = getFlagValue(Parsed, OPT_pgo_sample_use);
   Options.PgoKind = getFlagValue(Parsed, OPT_pgo_kind);
   Options.Subsystem = getValue(Parsed, OPT_subsystem).str();
+  Options.DeploymentTarget = getValue(Parsed, OPT_deployment_target).str();
   if (!Options.Subsystem.empty() && Options.Subsystem != "console" &&
       Options.Subsystem != "windows")
     return llvm::createStringError(
@@ -348,6 +351,9 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
     case OPT_link_arg:
       Options.LinkArgs.push_back(llvm::StringRef(Arg->getValue()).str());
       break;
+    case OPT_rpath:
+      Options.RPaths.push_back(llvm::StringRef(Arg->getValue()).str());
+      break;
     case OPT_path_remap:
     case OPT_ffile_prefix_map:
     case OPT_fdebug_prefix_map:
@@ -430,6 +436,31 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(),
         "--subsystem requires linking an executable");
+  if (!Options.DeploymentTarget.empty()) {
+    if (!llvm::all_of(Options.DeploymentTarget, [](char Character) {
+          return llvm::isDigit(Character) || Character == '.';
+        }))
+      return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
+          "invalid deployment target '%s'; expected a numeric version",
+          Options.DeploymentTarget.c_str());
+    llvm::Triple Target(Options.Target.empty()
+                            ? llvm::sys::getDefaultTargetTriple()
+                            : Options.Target);
+    if (!Target.isOSDarwin())
+      return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
+          "--deployment-target is only supported for macOS targets");
+  }
+  if (!Options.RPaths.empty()) {
+    llvm::Triple Target(Options.Target.empty()
+                            ? llvm::sys::getDefaultTargetTriple()
+                            : Options.Target);
+    if (Target.isOSWindows())
+      return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
+          "--rpath is not supported for Windows targets");
+  }
   if (Options.PgoGenerate &&
       (!Options.PgoUse.empty() || !Options.PgoSample.empty()))
     return llvm::createStringError(

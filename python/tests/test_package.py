@@ -172,6 +172,15 @@ def test_dependency_flags_support_renames_and_patches(tmp_path):
     assert f"fixed={tmp_path / 'patched'}" in flags
 
 
+def test_dev_profile_enables_debug_info():
+    import tomlkit
+
+    document = tomlkit.parse('[package]\nname = "app"\nversion = "0.1.0"\n')
+    profile = cli.resolve_profile(document, "dev")
+    assert profile["debug"] is True
+    assert profile["debug-assertions"] is True
+
+
 def test_profile_resolution_inherits_and_overrides():
     import tomlkit
 
@@ -240,6 +249,47 @@ def test_git_revision_resolves_tags_and_branches(tmp_path):
     assert cli.git_revision(str(repo), "stable") == commit
 
 
+def test_manifest_rejects_version_dependency_without_patch(tmp_path):
+    manifest = tmp_path / "pllvm.toml"
+    manifest.write_text(
+        '[package]\nname = "bad"\nversion = "0.1.0"\n[dependencies]\nfoo = "1.0"\n'
+    )
+    document = cli.load_manifest(manifest)
+    try:
+        cli.validate_manifest(document, tmp_path)
+    except SystemExit as error:
+        assert "no registry" in str(error)
+    else:
+        raise AssertionError("version dependency was accepted")
+
+
+def test_manifest_rejects_dev_and_target_dependencies(tmp_path):
+    manifest = tmp_path / "pllvm.toml"
+    for table in (
+        '[dev-dependencies]\nfoo = { path = "../foo" }\n',
+        "[target.'cfg(unix)'.dependencies]\nfoo = { path = \"../foo\" }\n",
+    ):
+        manifest.write_text('[package]\nname = "bad"\nversion = "0.1.0"\n' + table)
+        document = cli.load_manifest(manifest)
+        try:
+            cli.validate_manifest(document, tmp_path)
+        except SystemExit as error:
+            assert "not supported" in str(error)
+        else:
+            raise AssertionError("unsupported dependency table was accepted")
+
+
+def test_manifest_accepts_version_dependency_with_patch(tmp_path):
+    manifest = tmp_path / "pllvm.toml"
+    manifest.write_text(
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[dependencies]\nfixed = "1"\n'
+        '[patch]\nfixed = { path = "../fixed" }\n'
+    )
+    document = cli.load_manifest(manifest)
+    cli.validate_manifest(document, tmp_path)
+
+
 def test_manifest_accepts_documented_fields(tmp_path):
     manifest = tmp_path / "pllvm.toml"
     manifest.write_text(
@@ -249,6 +299,7 @@ def test_manifest_accepts_documented_fields(tmp_path):
         "[codegen]\ndefault-nounwind = true\ndefault-noundef = true\n"
         'default-fast-math = ["nnan", "ninf"]\n'
         '[build]\nscript = "tools/build.py"\n'
+        'deployment-target = "13.0"\nrpath = ["@loader_path/../lib"]\n'
         '[profile.fast]\ninherits = "release"\n'
         'debug = "line-tables"\nsplit-debuginfo = "packed"\n'
         'debug-info-format = "dwarf"\n'
@@ -377,6 +428,32 @@ def test_dependency_name_mismatch_is_rejected(tmp_path):
         raise AssertionError("dependency name mismatch was accepted")
 
 
+def test_test_passthrough_arguments_reach_the_binary(monkeypatch):
+    captured = {}
+
+    def fake_test(args):
+        captured["name"] = args.name
+        captured["args"] = args.args
+        return 0
+
+    monkeypatch.setattr(cli, "command_test", fake_test)
+    assert cli.main(["test", "smoke", "--", "--list"]) == 0
+    assert captured == {"name": "smoke", "args": ["--list"]}
+
+    assert cli.main(["test", "--", "--list"]) == 0
+    assert captured == {"name": None, "args": ["--list"]}
+
+
+def test_passthrough_is_rejected_for_build(monkeypatch):
+    monkeypatch.setattr(cli, "command_build", lambda args: 0)
+    try:
+        cli.main(["build", "--", "arg"])
+    except SystemExit as error:
+        assert error.code == 2
+    else:
+        raise AssertionError("build accepted arguments after --")
+
+
 def test_build_parser_accepts_remark_options():
     args = cli.build_parser().parse_args(
         cli._normalize_remark_arguments(
@@ -455,6 +532,47 @@ def test_build_forwards_remark_options(tmp_path, monkeypatch):
     command = compiler_calls[0]
     start = command.index("-Rpass=inline")
     assert command[start : start + len(remarks)] == remarks
+
+
+def test_build_forwards_macos_link_options(tmp_path, monkeypatch):
+    root = tmp_path / "demo"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "main.pll").write_text(
+        "define i32 @main() {\nentry:\n  ret i32 0\n}\n"
+    )
+    (root / "pllvm.toml").write_text(
+        '[package]\nname = "demo"\nversion = "0.1.0"\n'
+        '[[bin]]\nname = "demo"\npath = "src/main.pll"\n'
+        '[build]\ndeployment-target = "13.0"\n'
+        'rpath = ["@loader_path/../lib"]\n'
+    )
+    calls = []
+
+    def fake_run(command, cwd=None, env=None, **kwargs):
+        calls.append(list(command))
+        if "-o" in command:
+            output = Path(command[command.index("-o") + 1])
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text("binary")
+        if "--emit-header-dir" in command:
+            directory = Path(command[command.index("--emit-header-dir") + 1])
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "demo.h").write_text("/* header */")
+
+        class Result:
+            returncode = 0
+            stdout = ""
+
+        return Result()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.chdir(root)
+    assert cli.main(["build"]) == 0
+    command = next(call for call in calls if call and call[0] == "pllvm")
+    assert "--deployment-target" in command
+    assert command[command.index("--deployment-target") + 1] == "13.0"
+    assert "--rpath" in command
+    assert command[command.index("--rpath") + 1] == "@loader_path/../lib"
 
 
 def test_build_context_compile_and_link(tmp_path, monkeypatch):
@@ -1260,7 +1378,7 @@ def test_metadata_no_deps_does_not_resolve_git_dependencies(
 
 
 def test_profile_cfg_flags_include_debug_assertions():
-    dev = {"opt-level": 0, "debug": False, "debug-assertions": True}
+    dev = {"opt-level": 0, "debug": True, "debug-assertions": True}
     assert cli._profile_cfg_flags("dev", dev) == [
         "profile=dev",
         "debug_assertions",

@@ -1,0 +1,20 @@
+; REQUIRES: system-darwin, aarch64
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --check-prefix=AARCH64 --input-file=%t.ll
+;
+; Native Apple Silicon builds expose Rust's target_arch spelling.
+
+#[cfg(target_arch = "aarch64")]
+define i32 @aarch64() {
+entry:
+  ret i32 0
+}
+
+#[cfg(target_arch = "arm64")]
+define i32 @arm64() {
+entry:
+  ret i32 0
+}
+
+; AARCH64: define i32 @aarch64()
+; AARCH64-NOT: define i32 @arm64()

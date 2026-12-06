@@ -139,6 +139,10 @@ entry:
 }
 ```
 
+`target_arch` and `target_os` use the same names as Rust. Apple Silicon is
+`aarch64`, not `arm64`, and macOS is `macos`, not `darwin`. This keeps a
+condition written once portable across pllvm and Rust tooling.
+
 The compiler checks that the attribute is known for the selected target and
 linked LLVM version. Attributes that change the ABI are ABI facts, not
 performance hints; at a C boundary, ABI lowering owns them.

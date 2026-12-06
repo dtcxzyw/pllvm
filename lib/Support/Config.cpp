@@ -49,6 +49,32 @@ private:
 
 } // namespace
 
+static std::string normalizeTargetArch(llvm::StringRef Name) {
+  if (Name == "arm64" || Name == "arm64e")
+    return "aarch64";
+  if (Name == "i386" || Name == "i486" || Name == "i586" || Name == "i686")
+    return "x86";
+  if (Name == "ppc")
+    return "powerpc";
+  if (Name == "ppc64" || Name == "ppc64le")
+    return "powerpc64";
+  if (Name == "mipsel" || Name == "mipseb")
+    return "mips";
+  if (Name == "mips64el" || Name == "mips64eb")
+    return "mips64";
+  return Name.str();
+}
+
+static std::string normalizeTargetOS(llvm::StringRef Name) {
+  if (Name == "darwin" || Name == "macosx")
+    return "macos";
+  if (Name == "win32")
+    return "windows";
+  if (Name == "unknown")
+    return "none";
+  return Name.str();
+}
+
 Config::Config() {
   LLVMVersion = LLVM_VERSION_MAJOR;
   LLVMVersionFull = llvmVersionFull();
@@ -57,10 +83,10 @@ Config::Config() {
 void Config::setTarget(llvm::StringRef Triple) {
   TargetTriple = Triple.str();
   llvm::Triple Parsed(Triple);
-  Arch = Parsed.getArchName().str();
-  // getOSName includes the Darwin release number (darwin24.6.0), while
-  // `target_os` predicates name the OS family.
-  OS = llvm::Triple::getOSTypeName(Parsed.getOS()).str();
+  Arch = normalizeTargetArch(Parsed.getArchName());
+  // The OS type name excludes the Darwin release number in the triple's OS
+  // component, and normalizeTargetOS maps it to the Rust spelling.
+  OS = normalizeTargetOS(llvm::Triple::getOSTypeName(Parsed.getOS()));
   Environment = Parsed.getEnvironmentName().str();
   PointerWidth = Parsed.getArchPointerBitWidth();
   if (PointerWidth == 0)

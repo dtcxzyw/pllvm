@@ -110,9 +110,9 @@ pub declare noundef i32 @mkfifoat(i32 noundef, ptr noundef captures(none), i32 n
 pub declare noundef i32 @mknod(ptr noundef captures(none), i32 noundef, i64 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
 #[cfg(target_os == "linux")]
 pub declare noundef i32 @mknodat(i32 noundef, ptr noundef captures(none), i32 noundef, i64 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 pub declare noundef i32 @mknod(ptr noundef captures(none), i32 noundef, i32 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 pub declare noundef i32 @mknodat(i32 noundef, ptr noundef captures(none), i32 noundef, i32 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
 pub declare noundef i32 @umask(i32 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
 pub declare noundef i32 @futimens(i32 noundef, ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
@@ -230,9 +230,9 @@ pub declare noundef i32 @futimes(i32 noundef, ptr noundef captures(none)) nounwi
 pub declare noundef i32 @lutimes(ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
 pub declare noundef i32 @select(i32 noundef, ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
 pub declare noundef i32 @pselect(i32 noundef, ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 pub declare noundef i32 @poll(ptr noundef captures(none), i32 noundef, i32 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
-#[cfg(!(target_os == "darwin"))]
+#[cfg(!(target_os == "macos"))]
 pub declare noundef i32 @poll(ptr noundef captures(none), %c_long noundef, i32 noundef) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
 #[cfg(target_os == "linux")]
 pub declare noundef i32 @ppoll(ptr noundef captures(none), %c_long noundef, ptr noundef captures(none), ptr noundef captures(none)) nounwind memory(argmem: readwrite, inaccessiblemem: readwrite) nocallback nofree
@@ -326,29 +326,29 @@ const $O_SYNC = i32 0x101000
 const $O_PATH = i32 0x200000
 #[cfg(target_os == "linux")]
 const $O_TMPFILE = i32 0x410000
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $O_NONBLOCK = i32 0x4
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $O_APPEND = i32 0x8
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $O_SYNC = i32 0x80
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $O_NOFOLLOW = i32 0x100
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $O_CREAT = i32 0x200
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $O_TRUNC = i32 0x400
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $O_EXCL = i32 0x800
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $O_EVTONLY = i32 0x8000
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $O_NOCTTY = i32 0x20000
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $O_DIRECTORY = i32 0x100000
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $O_DSYNC = i32 0x400000
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $O_CLOEXEC = i32 0x1000000
 #[cfg(target_os == "windows")]
 const $O_APPEND = i32 0x8
@@ -384,27 +384,27 @@ const $F_SETLK = i32 6
 const $F_SETLKW = i32 7
 #[cfg(target_os == "linux")]
 const $F_DUPFD_CLOEXEC = i32 1030
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $F_DUPFD = i32 0
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $F_GETFD = i32 1
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $F_SETFD = i32 2
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $F_GETFL = i32 3
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $F_SETFL = i32 4
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $F_GETOWN = i32 5
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $F_SETOWN = i32 6
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $F_GETLK = i32 7
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $F_SETLK = i32 8
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $F_SETLKW = i32 9
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $F_DUPFD_CLOEXEC = i32 67
 
 ; File mode bits (POSIX platforms)
@@ -470,15 +470,15 @@ const $MAP_ANONYMOUS = i32 0x20
 const $MAP_ANON = i32 0x20
 #[cfg(target_os == "linux")]
 const $MAP_NORESERVE = i32 0x4000
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $MAP_FIXED = i32 0x10
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $MAP_RENAME = i32 0x20
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $MAP_NORESERVE = i32 0x40
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $MAP_ANONYMOUS = i32 0x1000
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $MAP_ANON = i32 0x1000
 const $MS_ASYNC = i32 1
 const $MS_INVALIDATE = i32 2
@@ -555,67 +555,67 @@ const $SIGIO = i32 29
 const $SIGPWR = i32 30
 #[cfg(target_os == "linux")]
 const $SIGSYS = i32 31
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGHUP = i32 1
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGINT = i32 2
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGQUIT = i32 3
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGILL = i32 4
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGTRAP = i32 5
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGABRT = i32 6
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGEMT = i32 7
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGFPE = i32 8
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGKILL = i32 9
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGBUS = i32 10
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGSEGV = i32 11
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGSYS = i32 12
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGPIPE = i32 13
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGALRM = i32 14
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGTERM = i32 15
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGURG = i32 16
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGSTOP = i32 17
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGTSTP = i32 18
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGCONT = i32 19
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGCHLD = i32 20
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGTTIN = i32 21
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGTTOU = i32 22
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGIO = i32 23
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGXCPU = i32 24
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGXFSZ = i32 25
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGVTALRM = i32 26
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGPROF = i32 27
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGWINCH = i32 28
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGINFO = i32 29
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGUSR1 = i32 30
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SIGUSR2 = i32 31
 #[cfg(target_os == "windows")]
 const $SIGINT = i32 2
@@ -645,19 +645,19 @@ const $SA_RESTART = i32 0x10000000
 const $SA_NODEFER = i32 0x40000000
 #[cfg(target_os == "linux")]
 const $SA_RESETHAND = i32 0x80000000
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SA_ONSTACK = i32 0x1
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SA_RESTART = i32 0x2
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SA_RESETHAND = i32 0x4
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SA_NOCLDSTOP = i32 0x8
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SA_NODEFER = i32 0x10
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SA_NOCLDWAIT = i32 0x20
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SA_SIGINFO = i32 0x40
 
 ; Sockets
@@ -666,7 +666,7 @@ const $AF_UNIX = i32 1
 const $AF_INET = i32 2
 #[cfg(target_os == "linux")]
 const $AF_INET6 = i32 10
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $AF_INET6 = i32 30
 #[cfg(target_os == "windows")]
 const $AF_INET6 = i32 23
@@ -680,43 +680,43 @@ const $IPPROTO_UDP = i32 17
 const $IPPROTO_IPV6 = i32 41
 #[cfg(target_os == "linux")]
 const $SOL_SOCKET = i32 1
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SOL_SOCKET = i32 0xFFFF
 #[cfg(target_os == "windows")]
 const $SOL_SOCKET = i32 0xFFFF
 #[cfg(target_os == "linux")]
 const $SO_REUSEADDR = i32 2
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SO_REUSEADDR = i32 4
 #[cfg(target_os == "windows")]
 const $SO_REUSEADDR = i32 4
 #[cfg(target_os == "linux")]
 const $SO_KEEPALIVE = i32 9
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SO_KEEPALIVE = i32 8
 #[cfg(target_os == "windows")]
 const $SO_KEEPALIVE = i32 8
 #[cfg(target_os == "linux")]
 const $SO_SNDBUF = i32 7
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SO_SNDBUF = i32 0x1001
 #[cfg(target_os == "windows")]
 const $SO_SNDBUF = i32 0x1001
 #[cfg(target_os == "linux")]
 const $SO_RCVBUF = i32 8
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SO_RCVBUF = i32 0x1002
 #[cfg(target_os == "windows")]
 const $SO_RCVBUF = i32 0x1002
 #[cfg(target_os == "linux")]
 const $SO_ERROR = i32 4
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SO_ERROR = i32 0x1007
 #[cfg(target_os == "windows")]
 const $SO_ERROR = i32 0x1007
 #[cfg(target_os == "linux")]
 const $SO_LINGER = i32 13
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $SO_LINGER = i32 0x80
 #[cfg(target_os == "windows")]
 const $SO_LINGER = i32 0x80
@@ -739,17 +739,17 @@ const $RTLD_GLOBAL = i32 0x100
 const $RTLD_LOCAL = i32 0
 #[cfg(target_os == "linux")]
 const $RTLD_NODELETE = i32 0x1000
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $RTLD_LAZY = i32 1
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $RTLD_NOW = i32 2
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $RTLD_LOCAL = i32 4
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $RTLD_GLOBAL = i32 8
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $RTLD_NOLOAD = i32 0x10
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $RTLD_NODELETE = i32 0x80
 
 ; wait(2) options
@@ -758,11 +758,11 @@ const $WUNTRACED = i32 2
 const $WSTOPPED = i32 2
 #[cfg(target_os == "linux")]
 const $WCONTINUED = i32 8
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $WCONTINUED = i32 0x10
 #[cfg(target_os == "linux")]
 const $WNOWAIT = i32 0x01000000
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $WNOWAIT = i32 0x20
 
 ; Pointer-valued constants
@@ -772,5 +772,5 @@ const $SIG_ERR = ptr inttoptr (i64 -1 to ptr)
 const $MAP_FAILED = ptr inttoptr (i64 -1 to ptr)
 const $RTLD_DEFAULT = ptr null
 const $RTLD_NEXT = ptr inttoptr (i64 -1 to ptr)
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $RTLD_SELF = ptr inttoptr (i64 -2 to ptr)

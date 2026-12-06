@@ -52,16 +52,55 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
             raise SystemExit(
                 f"pllvm: target '{target}' required-features must be a list"
             )
+    if "dev-dependencies" in document:
+        raise SystemExit(
+            "pllvm: [dev-dependencies] is not supported; declare test-only "
+            "packages in [dependencies]"
+        )
+    if "target" in document:
+        raise SystemExit("pllvm: target-specific dependency tables are not supported")
+    workspace = document.get("workspace")
+    if isinstance(workspace, dict) and workspace.get("dependencies"):
+        raise SystemExit(
+            "pllvm: [workspace.dependencies] is not supported; declare "
+            "dependencies in each package manifest"
+        )
+    patches = document.get("patch", {})
+    if not isinstance(patches, dict):
+        raise SystemExit("pllvm: [patch] must be a table")
+    for name, spec in patches.items():
+        if not isinstance(spec, dict) or not spec:
+            raise SystemExit(f"pllvm: patch '{name}' must be a non-empty table")
+        if "git" not in spec and "path" not in spec:
+            raise SystemExit(f"pllvm: patch '{name}' must use a git or path source")
     dependencies = document.get("dependencies", {})
     if not isinstance(dependencies, dict):
         raise SystemExit("pllvm: [dependencies] must be a table")
     for dep, spec in dependencies.items():
         if isinstance(spec, str):
+            patched = dep in patches
+            if not patched:
+                raise SystemExit(
+                    f"pllvm: dependency '{dep}' uses a version requirement, "
+                    "but no registry is available; use a git or path dependency "
+                    "or provide a [patch] entry"
+                )
             continue
         if not isinstance(spec, dict):
-            raise SystemExit(f"pllvm: dependency '{dep}' must be a string or table")
+            raise SystemExit(f"pllvm: dependency '{dep}' must be a table")
         if not spec:
             raise SystemExit(f"pllvm: dependency '{dep}' is empty")
+        if "version" in spec:
+            raise SystemExit(
+                f"pllvm: dependency '{dep}' uses a version requirement, but "
+                "no registry is available; use a git or path dependency"
+            )
+        if "git" not in spec and "path" not in spec:
+            actual = str(spec.get("package", dep))
+            if dep not in patches and actual not in patches:
+                raise SystemExit(
+                    f"pllvm: dependency '{dep}' must use a git or path source"
+                )
         if "path" in spec and "git" not in spec:
             if not str(spec.get("path", "")).strip():
                 raise SystemExit(f"pllvm: dependency '{dep}' has an empty path")
@@ -93,6 +132,10 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
     for dep, spec in build_dependencies.items():
         if not isinstance(spec, dict):
             raise SystemExit(f"pllvm: build dependency '{dep}' must be a table")
+        if "git" not in spec and "path" not in spec:
+            raise SystemExit(
+                f"pllvm: build dependency '{dep}' must use a git or path source"
+            )
         if spec.get("optional") is True:
             raise SystemExit(f"pllvm: build dependency '{dep}' cannot be optional")
     _feature_table(document)
@@ -170,12 +213,29 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
             raise SystemExit("pllvm: [build] must be a table")
         if "script" in build and not isinstance(build["script"], str):
             raise SystemExit("pllvm: [build].script must be a string")
+        deployment_target = build.get("deployment-target")
+        if deployment_target is not None and (
+            not isinstance(deployment_target, str) or not deployment_target.strip()
+        ):
+            raise SystemExit(
+                "pllvm: [build].deployment-target must be a non-empty string"
+            )
         for key in ("libs", "link-search", "link-args", "sources", "resources"):
             value = build.get(key, [])
             if isinstance(value, str):
                 continue
             if not isinstance(value, list):
                 raise SystemExit(f"pllvm: [build].{key} must be an array")
+        rpaths = build.get("rpath", [])
+        if isinstance(rpaths, str):
+            rpaths = [rpaths]
+        if not isinstance(rpaths, list):
+            raise SystemExit("pllvm: [build].rpath must be an array")
+        for entry in rpaths:
+            if not isinstance(entry, str) or not entry:
+                raise SystemExit(
+                    "pllvm: [build].rpath entries must be non-empty strings"
+                )
     export = document.get("export", {})
     if export is not None:
         if not isinstance(export, dict):

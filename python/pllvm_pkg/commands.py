@@ -292,6 +292,7 @@ def _run_target_command(args: argparse.Namespace, kind: str) -> int:
     if run_args[:1] == ["--"]:
         run_args = run_args[1:]
     any_target = False
+    failure = 0
     selected_members = members or []
     for package_root in selected_members:
         manifest_path = package_root / MANIFEST
@@ -324,10 +325,11 @@ def _run_target_command(args: argparse.Namespace, kind: str) -> int:
                         f"status {result.returncode}",
                         flush=True,
                     )
-                return result.returncode
+                if failure == 0:
+                    failure = result.returncode
     if name and not any_target:
         raise SystemExit(f"pllvm: no {kind} target named '{name}'")
-    return 0
+    return failure
 
 
 def command_test(args: argparse.Namespace) -> int:

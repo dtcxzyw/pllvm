@@ -27,6 +27,7 @@ test/
   ExecutionWindows/
   Inputs/
   Link/
+  MacOS/
   Meta/
   Parse/
   Sema/
@@ -35,6 +36,7 @@ unittests/
   CodeGen/
   Driver/
   IR/
+  MacOS/
   Meta/
   Parse/
   SemIR/
@@ -90,10 +92,17 @@ builds static and shared artifacts and links programs against them on every
 host. `ExecutionWindows` is gated to Windows and covers native executable
 linking, exit codes, argv, and the PE subsystem.
 
+`test/MacOS/` contains tests that are gated with
+`REQUIRES: system-darwin`: Rust-compatible `target_arch`/`target_os` values,
+dSYM creation, `--deployment-target`, and `--rpath`. The macOS CI job builds the
+released LLVM line from Homebrew and runs these tests with the rest of the lit
+suite.
+
 Source features are gated by the dialect version, which equals the LLVM major
 version. Lit exposes an `llvm-<major>` feature and a `%llvm_major` substitution.
 Tests that need a newer LLVM use `REQUIRES` or `UNSUPPORTED`; manifest rows use
 `min_llvm`, rows that only apply to one target set `target`, and textual
-differences use `expect_llvm<major>` or version-specific FileCheck prefixes. `ci.yml` runs the LLVM 24 nightly development line as the
-merge gate, and `release.yml` runs the supported LLVM 23 release line on Linux,
-macOS, and Windows.
+differences use `expect_llvm<major>` or version-specific FileCheck prefixes.
+`ci.yml` runs the LLVM 24 nightly development line on Linux as the merge gate
+and the LLVM 23 release line on macOS, while `release.yml` runs the supported
+LLVM 23 release line on Linux, macOS, and Windows.

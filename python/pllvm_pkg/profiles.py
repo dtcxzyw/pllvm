@@ -42,7 +42,7 @@ def resolve_profile(
                     table.get(str(profile), {}), raw
                 )
     builtins = {
-        "dev": {"opt-level": 0, "debug": False, "debug-assertions": True},
+        "dev": {"opt-level": 0, "debug": True, "debug-assertions": True},
         "release": {"opt-level": 2, "debug": False, "debug-assertions": False},
         "bench": {"opt-level": 3, "debug": False, "debug-assertions": False},
     }

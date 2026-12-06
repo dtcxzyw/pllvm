@@ -149,25 +149,25 @@ const $IOLBF = i32 1
 const $IONBF = i32 2
 #[cfg(target_os == "linux")]
 const $BUFSIZ = i32 8192
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $BUFSIZ = i32 1024
 #[cfg(target_os == "windows")]
 const $BUFSIZ = i32 512
 #[cfg(target_os == "linux")]
 const $FILENAME_MAX = i32 4096
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $FILENAME_MAX = i32 1024
 #[cfg(target_os == "windows")]
 const $FILENAME_MAX = i32 260
 #[cfg(target_os == "linux")]
 const $FOPEN_MAX = i32 16
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $FOPEN_MAX = i32 20
 #[cfg(target_os == "windows")]
 const $FOPEN_MAX = i32 20
 #[cfg(target_os == "linux")]
 const $TMP_MAX = i32 238328
-#[cfg(target_os == "darwin")]
+#[cfg(target_os == "macos")]
 const $TMP_MAX = i32 308915776
 #[cfg(target_os == "windows")]
 const $TMP_MAX = i32 32767

@@ -1,0 +1,10 @@
+; REQUIRES: system-darwin, llvm-readobj
+; RUN: %pllvm %s --deployment-target 13.0 -o %t
+; RUN: %llvm-readobj --macho-version-min %t | %FileCheck %s
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
+
+; CHECK: Version: 13.0

@@ -54,6 +54,55 @@ static llvm::Error makeError(const llvm::Twine &Message) {
   return llvm::createStringError(Message);
 }
 
+std::string canonicalizeTriple(llvm::StringRef Triple) {
+  llvm::Triple Parsed(Triple);
+  // The generic Darwin OS spelling is accepted by clang, but the driver
+  // canonicalizes it to macosx and arm64 before code generation. Emitting the
+  // canonical spelling ourselves keeps the module triple and the driver target
+  // in sync and avoids -Woverride-module.
+  if (Parsed.getOS() != llvm::Triple::Darwin &&
+      Parsed.getOS() != llvm::Triple::MacOSX)
+    return Parsed.str();
+  if (Parsed.getArch() == llvm::Triple::aarch64)
+    Parsed.setArchName("arm64");
+  llvm::VersionTuple Version = Parsed.getOSVersion();
+  if (Version.empty()) {
+    // clang fills an unversioned macOS target with the host OS version.
+    llvm::Triple Host(llvm::sys::getDefaultTargetTriple());
+    if (Host.isOSDarwin())
+      Version = Host.getOSVersion();
+  }
+  Parsed.setOS(llvm::Triple::MacOSX);
+  std::string OSName = "macosx";
+  if (!Version.empty())
+    OSName += Version.getAsString();
+  Parsed.setOSName(OSName);
+  return Parsed.str();
+}
+
+static std::string normalizeDeploymentVersion(llvm::StringRef Version) {
+  llvm::SmallVector<llvm::StringRef, 3> Parts;
+  Version.split(Parts, '.');
+  unsigned Numbers[3] = {0, 0, 0};
+  for (size_t I = 0; I != Parts.size() && I != 3; ++I) {
+    if (Parts[I].getAsInteger(10, Numbers[I]))
+      return Version.str();
+  }
+  return (llvm::Twine(Numbers[0]) + "." + llvm::Twine(Numbers[1]) + "." +
+          llvm::Twine(Numbers[2]))
+      .str();
+}
+
+std::string withDeploymentTarget(llvm::StringRef Triple,
+                                 llvm::StringRef Version) {
+  llvm::Triple Parsed(canonicalizeTriple(Triple));
+  Parsed.setOS(llvm::Triple::MacOSX);
+  std::string OSName = "macosx";
+  OSName += normalizeDeploymentVersion(Version);
+  Parsed.setOSName(OSName);
+  return Parsed.str();
+}
+
 /// Locates the clang driver used for code generation and linking. An explicit
 /// PLLVM_CLANG overrides the clang installed alongside the linked LLVM, and
 /// PATH is the fallback.
@@ -317,6 +366,21 @@ static llvm::Error writeModuleWithClang(llvm::Module &Module,
   if (Settings.StripDebugInfo)
     llvm::StripDebugInfo(Module);
 
+  std::string Triple = Settings.Target.Triple;
+  if (Triple.empty())
+    Triple = llvm::sys::getDefaultTargetTriple();
+  Triple = canonicalizeTriple(Triple);
+  llvm::Triple ParsedTriple(Triple);
+  if (!Settings.Target.DeploymentTarget.empty()) {
+    if (!ParsedTriple.isOSDarwin())
+      return makeError(
+          "--deployment-target is only supported for macOS targets");
+    Triple = withDeploymentTarget(Triple, Settings.Target.DeploymentTarget);
+  }
+  // clang warns when the module triple differs from the driver target. Keep
+  // the module in the same canonical spelling the driver uses.
+  Module.setTargetTriple(llvm::Triple(Triple));
+
   llvm::SmallString<128> BitcodePath;
   if (std::error_code Error =
           llvm::sys::fs::createTemporaryFile("pllvm", "bc", BitcodePath))
@@ -330,9 +394,6 @@ static llvm::Error writeModuleWithClang(llvm::Module &Module,
     llvm::WriteBitcodeToFile(Module, Stream);
   }
 
-  std::string Triple = Settings.Target.Triple;
-  if (Triple.empty())
-    Triple = llvm::sys::getDefaultTargetTriple();
   llvm::SmallVector<std::string, 16> Arguments;
   Arguments.reserve(32);
   Arguments.push_back(*ClangOrErr);
@@ -458,6 +519,18 @@ llvm::Error writeModule(llvm::Module &Module, llvm::StringRef Output,
                                   Settings.Kind == OutputKind::Assembly))
     return writeModuleWithClang(Module, Output, Settings);
 
+  std::string Triple = Settings.Target.Triple;
+  if (Triple.empty())
+    Triple = llvm::sys::getDefaultTargetTriple();
+  Triple = canonicalizeTriple(Triple);
+  if (!Settings.Target.DeploymentTarget.empty()) {
+    if (!llvm::Triple(Triple).isOSDarwin())
+      return makeError(
+          "--deployment-target is only supported for macOS targets");
+    Triple = withDeploymentTarget(Triple, Settings.Target.DeploymentTarget);
+  }
+  Module.setTargetTriple(llvm::Triple(Triple));
+
   auto StreamOrErr = openOutput(Output);
   if (!StreamOrErr)
     return StreamOrErr.takeError();
@@ -475,10 +548,6 @@ llvm::Error writeModule(llvm::Module &Module, llvm::StringRef Output,
     break;
   }
 
-  std::string Triple = Settings.Target.Triple;
-  if (Triple.empty())
-    Triple = llvm::sys::getDefaultTargetTriple();
-
   llvm::SmallString<256> DwoPath;
   if (Settings.SplitDwarf) {
     DwoPath =
@@ -493,7 +562,6 @@ llvm::Error writeModule(llvm::Module &Module, llvm::StringRef Output,
     return MachineOrErr.takeError();
   llvm::TargetMachine &Machine = **MachineOrErr;
 
-  Module.setTargetTriple(llvm::Triple(Triple));
   Module.setDataLayout(Machine.createDataLayout());
 
   if (Settings.StripDebugInfo)
@@ -643,6 +711,59 @@ llvm::Error writeStaticArchive(llvm::ArrayRef<std::string> Objects,
                             /*Deterministic=*/true, /*Thin=*/false);
 }
 
+/// dsymutil gathers the DWARF from the temporary object files into a .dSYM
+/// bundle. It must run before linkProgram removes those objects, because the
+/// linked image only records their paths in its debug map.
+static llvm::Error createDSYM(llvm::StringRef Output,
+                              llvm::StringRef TripleName, bool Verbose) {
+  llvm::Triple TargetTriple(TripleName);
+  if (!TargetTriple.isOSDarwin())
+    return llvm::Error::success();
+  // Cross-linking a Darwin target from another host still needs a Darwin
+  // dsymutil. Do not make that path depend on a host tool that may be absent.
+  if (!llvm::Triple(llvm::sys::getDefaultTargetTriple()).isOSDarwin())
+    return llvm::Error::success();
+
+  auto DsymOrErr = llvm::sys::findProgramByName("dsymutil");
+  if (!DsymOrErr)
+    return makeError("cannot find dsymutil for the debug information: " +
+                     DsymOrErr.getError().message());
+
+  llvm::SmallString<256> DSYMPath(Output);
+  DSYMPath += ".dSYM";
+  if (llvm::sys::fs::exists(DSYMPath)) {
+    std::error_code Error;
+    if (llvm::sys::fs::is_directory(DSYMPath))
+      Error = llvm::sys::fs::remove_directories(DSYMPath);
+    else
+      Error = llvm::sys::fs::remove(DSYMPath);
+    if (Error)
+      return llvm::createStringError(Error, llvm::Twine("cannot replace '") +
+                                                DSYMPath + "'");
+  }
+
+  llvm::SmallVector<llvm::StringRef, 4> Arguments;
+  Arguments.push_back(*DsymOrErr);
+  Arguments.push_back(Output);
+  Arguments.push_back("-o");
+  Arguments.push_back(DSYMPath);
+  if (Verbose) {
+    reportVerbose() << "dsymutil:";
+    for (llvm::StringRef Argument : Arguments)
+      llvm::errs() << ' ' << Argument;
+    llvm::errs() << '\n';
+  }
+  std::string Error;
+  int Result = llvm::sys::ExecuteAndWait(*DsymOrErr, Arguments, std::nullopt,
+                                         {}, 0, 0, &Error);
+  if (Result != 0) {
+    if (!Error.empty())
+      reportError() << Error << '\n';
+    return makeError("dsymutil failed for '" + llvm::Twine(Output) + "'");
+  }
+  return llvm::Error::success();
+}
+
 llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
                            llvm::StringRef Output,
                            const LinkSettings &Settings) {
@@ -653,9 +774,20 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
   if (!llvm::sys::fs::real_path(*ClangOrErr, ResolvedClang))
     *ClangOrErr = ResolvedClang.str().str();
 
-  llvm::Triple Triple = Settings.Triple.empty()
-                            ? llvm::Triple(llvm::sys::getDefaultTargetTriple())
-                            : llvm::Triple(Settings.Triple);
+  std::string TargetName = Settings.Triple.empty()
+                               ? llvm::sys::getDefaultTargetTriple()
+                               : Settings.Triple;
+  TargetName = canonicalizeTriple(TargetName);
+  llvm::Triple Triple(TargetName);
+  if (!Settings.DeploymentTarget.empty()) {
+    if (!Triple.isOSDarwin())
+      return makeError(
+          "--deployment-target is only supported for macOS targets");
+    TargetName = withDeploymentTarget(TargetName, Settings.DeploymentTarget);
+    Triple = llvm::Triple(TargetName);
+  }
+  if (!Settings.RPaths.empty() && Triple.isOSWindows())
+    return makeError("--rpath is not supported for Windows targets");
 #if defined(_WIN32)
   llvm::Triple HostTriple(llvm::sys::getDefaultTargetTriple());
   bool CrossArch = Triple.isOSWindows() && HostTriple.isOSWindows() &&
@@ -679,6 +811,13 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
   Arguments.push_back(Output.str());
   if (Settings.Shared) {
     Arguments.push_back("-shared");
+    if (Triple.isOSDarwin() &&
+        !hasLinkerOption(Settings.LinkArgs, "-install_name")) {
+      // A relocatable dylib names itself relative to an rpath. Consumers add
+      // the search path with --rpath or [build].rpath.
+      Arguments.push_back("-Wl,-install_name,@rpath/" +
+                          llvm::sys::path::filename(Output).str());
+    }
     if (Triple.isOSWindows()) {
       // lld-link names the import library after /IMPLIB. Derive one unless the
       // caller already chose a path.
@@ -700,10 +839,10 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
                                                      : "-fprofile-generate");
     Arguments.push_back("-no-pie");
   }
-  if (!Settings.Triple.empty()) {
-    Arguments.push_back("-target");
-    Arguments.push_back(Settings.Triple);
-  }
+  Arguments.push_back("-target");
+  Arguments.push_back(TargetName);
+  for (const std::string &RPath : Settings.RPaths)
+    Arguments.push_back("-Wl,-rpath," + RPath);
   if (!Settings.Subsystem.empty()) {
     if (!Triple.isOSWindows())
       return makeError("--subsystem is only supported for Windows targets");
@@ -765,17 +904,30 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
       Arguments.push_back("-Wl,--strip-debug");
   }
 
+  llvm::Error LinkError = llvm::Error::success();
   if (Settings.Driver != LinkDriver::Subprocess) {
     auto Result =
         runInProcess(*ClangOrErr, Arguments, Settings.Verbose, "linking");
     if (!Result)
       return Result.takeError();
     if (*Result)
-      return llvm::Error::success();
-    if (Settings.Driver == LinkDriver::InProcess)
+      LinkError = llvm::Error::success();
+    else if (Settings.Driver == LinkDriver::InProcess)
       return makeError("clang driver could not build a link command");
+    else
+      LinkError =
+          runSubprocess(*ClangOrErr, Arguments, Settings.Verbose, "linking");
+  } else {
+    LinkError =
+        runSubprocess(*ClangOrErr, Arguments, Settings.Verbose, "linking");
   }
-  return runSubprocess(*ClangOrErr, Arguments, Settings.Verbose, "linking");
+  if (LinkError)
+    return LinkError;
+  // LTO keeps debug information in the linked image; there are no per-object
+  // debug maps for dsymutil to consume.
+  if (Settings.DebugInfo && Settings.Strip.empty() && Settings.LTO.empty())
+    return createDSYM(Output, TargetName, Settings.Verbose);
+  return llvm::Error::success();
 }
 
 } // namespace pllvm::codegen

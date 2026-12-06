@@ -92,6 +92,12 @@ def subsystem : Separate<["--"], "subsystem">,
                 MetaVarName<"<name>">,
                 HelpText<"Windows subsystem for executables: console or "
                          "windows">;
+def deployment_target : Separate<["--"], "deployment-target">,
+                        MetaVarName<"<version>">,
+                        HelpText<"Minimum macOS deployment target">;
+def rpath : Separate<["--"], "rpath">,
+            MetaVarName<"<path>">,
+            HelpText<"Add an rpath to the linked binary">;
 
 def emit_llvm : Flag<["--"], "emit-llvm">,
                 HelpText<"Emit LLVM bitcode instead of an object">;

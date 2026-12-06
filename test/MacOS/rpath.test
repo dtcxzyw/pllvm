@@ -1,0 +1,10 @@
+; REQUIRES: system-darwin, llvm-objdump
+; RUN: %pllvm %s --rpath @loader_path/../lib -o %t
+; RUN: %llvm-objdump --macho --rpaths %t | %FileCheck %s
+
+define i32 @main() {
+entry:
+  ret i32 0
+}
+
+; CHECK: @loader_path/../lib

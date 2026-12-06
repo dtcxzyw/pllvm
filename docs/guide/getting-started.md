@@ -27,18 +27,45 @@ The `dev` preset uses Ninja and writes binaries to `build/dev/bin`. The
 `release`, `asan`, and `ubsan` presets build the same source with different
 settings.
 
+`llvm-version.txt` selects the development LLVM line. Linux obtains that line
+from apt.llvm.org. Homebrew on macOS may provide only a released line, so choose
+it explicitly instead of assuming the default works:
+
+```sh
+LLVM_VERSION=23 LLVM_CHANNEL=release ./setup.sh
+PLLVM_LLVM_PREFIX=/path/to/llvm ./setup.sh
+```
+
+An explicit nightly archive is also supported; see
+[Building the compiler](../contributing/building.md).
+
 ## Install to a prefix
 
 `install.sh` builds the selected preset and installs the compiler, `portc`, the
 Python package tool, and the bundled library sources:
 
 ```sh
-./install.sh /usr/local
+./install.sh
+export PATH="$HOME/.pllvm/bin:$PATH"
+```
+
+The default prefix is `~/.pllvm`. Pass a directory or set `PREFIX` to install
+elsewhere:
+
+```sh
+./install.sh /path/to/prefix
+PREFIX=/path/to/prefix ./install.sh
 ```
 
 The default preset is `release`. Set `PLLVM_INSTALL_PRESET=dev` to install a
 development build, or `PLLVM_INSTALL_SKIP_BUILD=1` to install an existing
 `build/<preset>` tree.
+
+The installation is not self-contained. The compiler loads the LLVM libraries
+it was built against and invokes the clang found next to that LLVM or on
+`PATH`. Package commands use the Python 3.11+ interpreter on `PATH`, or the one
+named by `PLLVM_PYTHON`; set `PLLVM_PYTHONPATH` to override the installed
+package-tool directory.
 
 ## Your first program
 

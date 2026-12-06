@@ -30,8 +30,17 @@ unsupported DI nodes are diagnosed instead of silently replaced.
 
 ## Build with debug info
 
+`pllvm build` uses the `dev` profile, which enables full debug information,
+matching Cargo's `dev` profile. To control it explicitly:
+
+```toml
+[profile.dev]
+debug = "full"          # or "line-tables" / false
+```
+
+`pllvm compile` also accepts the clang-compatible debug flags directly:
+
 ```sh
-pllvm build --profile dev
 pllvm compile src/main.pll --module-path hello -g -o main.o
 ```
 
@@ -40,8 +49,27 @@ The clang-compatible flags are available: `-g`, `-gline-tables-only` (or
 `-gcodeview`.
 
 In a manifest, `debug = "full"` or `debug = "line-tables"` sets the profile
-default. `split-debuginfo` and `debug-info-format` control packaging. A release
-profile commonly uses line tables only.
+default. A release profile commonly uses line tables only.
+
+### macOS
+
+On macOS, the linker does not copy DWARF into the executable. It records a debug
+map pointing at the object files, so the objects must still exist when
+`dsymutil` runs. When a debug build is linked for a macOS target, pllvm runs
+`dsymutil` and writes `<output>.dSYM` next to the executable before deleting
+its temporary objects. The bundle is what lldb reads for source-level
+debugging:
+
+```sh
+pllvm build
+lldb build/dev/hello
+```
+
+There is no `pllvm-lldb` wrapper; lldb finds the `.dSYM` bundle next to the
+executable, so no extra flag is required. The `split-debuginfo` profile key is
+accepted, but a macOS debug link always produces a `.dSYM` because pllvm does
+not retain the temporary object files that an unpacked debug map would need.
+Use `strip` to remove debug information from a release.
 
 ### Windows
 
@@ -92,4 +120,5 @@ These options do not change the source paths used in diagnostics.
 - Coverage instrumentation is out of scope.
 
 `llvm-dwarfdump --debug-line <object>` shows the line table, and
-`llvm-dwarfdump --debug-info <object>` shows variables and types.
+`llvm-dwarfdump --debug-info <object>` shows variables and types. On macOS,
+inspect the bundle with `llvm-dwarfdump --debug-line <output>.dSYM`.
