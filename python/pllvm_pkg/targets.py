@@ -14,11 +14,11 @@ from pathlib import Path
 from .workspace import (
     MANIFEST,
     compiler,
-    find_manifest,
     host_executable,
     load_manifest,
     package_name_for,
     package_output_dir,
+    resolve_manifest,
     workspace_default_members,
     workspace_members,
     workspace_root_for_package,
@@ -547,6 +547,7 @@ def precompile_sources(
     package_mapping: str | None = None,
     slots: threading.BoundedSemaphore | None = None,
     document=None,
+    env: dict[str, str] | None = None,
 ) -> int:
     modules: dict[Path, str] = {}
     inverse: dict[str, Path] = {}
@@ -660,9 +661,9 @@ def precompile_sources(
 
         def run_command(command):
             if slots is None:
-                return subprocess.run(command, capture_output=True, text=True)
+                return subprocess.run(command, capture_output=True, text=True, env=env)
             with slots:
-                return subprocess.run(command, capture_output=True, text=True)
+                return subprocess.run(command, capture_output=True, text=True, env=env)
 
         with concurrent.futures.ThreadPoolExecutor(
             max_workers=max(1, min(int(jobs), len(commands)))
@@ -708,7 +709,7 @@ def prepare_package_api(root: Path, profile: str, target: str | None) -> Path | 
 
 
 def workspace_selection(start: Path, args) -> tuple[Path | None, list[Path]]:
-    manifest = find_manifest(start)
+    manifest = resolve_manifest(args, start)
     root = manifest.parent.resolve()
     workspace = workspace_root_for_package(root)
     if workspace is None:

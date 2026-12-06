@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
+from pathlib import Path
 
 from .build import (
     BuildState,
@@ -45,6 +47,14 @@ from .commands import (
     command_tree,
     command_update,
     command_vendor,
+)
+from .config import (
+    Config,
+    alias_config,
+    expand_alias,
+    load_config,
+    reset_active_config,
+    set_active_config,
 )
 from .dependencies import (
     _dependency_root,
@@ -171,6 +181,7 @@ from .workspace import (
     package_is_workspace_member,
     package_name_for,
     package_output_dir,
+    resolve_manifest,
     save_manifest,
     vendor_root,
     workspace_default_members,
@@ -376,6 +387,41 @@ def _add_workspace_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--workspace", "--all", dest="workspace", action="store_true")
 
 
+def _add_global_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--manifest-path",
+        help="path to pllvm.toml instead of searching from the working directory",
+    )
+    parser.add_argument(
+        "--target-dir",
+        help="directory for build artifacts (overrides [build] target-dir)",
+    )
+    parser.add_argument("--locked", action="store_true")
+    parser.add_argument("--frozen", action="store_true")
+    parser.add_argument("--offline", action="store_true")
+    parser.add_argument("-q", "--quiet", action="store_true")
+    parser.add_argument("--color", choices=["auto", "always", "never"])
+    parser.add_argument(
+        "--config",
+        dest="config_overrides",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="override a configuration value",
+    )
+    parser.add_argument("-k", "--keep-going", action="store_true")
+    parser.add_argument("-v", "--verbose", action="store_true")
+
+
+def _add_message_format(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--message-format",
+        choices=["human", "json"],
+        default="human",
+        help="diagnostic output format (default: human)",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pllvm")
     subcommands = parser.add_subparsers(dest="command", required=True)
@@ -390,6 +436,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="git",
         help="version control to initialize (default: git)",
     )
+    _add_global_options(new)
     new.set_defaults(func=command_new, lib=False)
     build = subcommands.add_parser("build", help="build the current package")
     build.add_argument("--release", action="store_true")
@@ -397,8 +444,6 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("-j", "--jobs", type=int)
     build.add_argument("--target")
     build.add_argument("--python")
-    build.add_argument("--offline", action="store_true")
-    build.add_argument("-v", "--verbose", action="store_true")
     build.add_argument(
         "--emit-llvm-text",
         action="store_true",
@@ -408,6 +453,8 @@ def build_parser() -> argparse.ArgumentParser:
     _add_feature_options(build)
     _add_workspace_options(build)
     _add_remark_options(build)
+    _add_global_options(build)
+    _add_message_format(build)
     build.set_defaults(func=command_build, check=False)
     export = subcommands.add_parser(
         "export", help="export the package as LLVM IR and a Makefile"
@@ -417,11 +464,11 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("-j", "--jobs", type=int)
     export.add_argument("--target")
     export.add_argument("--python")
-    export.add_argument("--offline", action="store_true")
     export.add_argument("-o", "--output")
     export.add_argument("--force", action="store_true")
     _add_feature_options(export)
     _add_workspace_options(export)
+    _add_global_options(export)
     export.set_defaults(func=command_export)
     check = subcommands.add_parser("check", help="type-check the package")
     check.add_argument("file", nargs="?")
@@ -430,11 +477,11 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("-j", "--jobs", type=int)
     check.add_argument("--target")
     check.add_argument("--python")
-    check.add_argument("--offline", action="store_true")
-    check.add_argument("-v", "--verbose", action="store_true")
     _add_target_selection(check)
     _add_feature_options(check)
     _add_workspace_options(check)
+    _add_global_options(check)
+    _add_message_format(check)
     check.set_defaults(func=command_check)
     run = subcommands.add_parser("run", help="build and run the package")
     run.add_argument("--release", action="store_true")
@@ -444,11 +491,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--bin")
     run.add_argument("--example")
     run.add_argument("--python")
-    run.add_argument("--offline", action="store_true")
-    run.add_argument("-v", "--verbose", action="store_true")
     _add_feature_options(run)
     _add_workspace_options(run)
     _add_remark_options(run)
+    _add_global_options(run)
+    _add_message_format(run)
     run.add_argument("args", nargs=argparse.REMAINDER)
     run.set_defaults(func=command_run)
     test = subcommands.add_parser("test", help="build and run tests")
@@ -458,12 +505,12 @@ def build_parser() -> argparse.ArgumentParser:
     test.add_argument("-j", "--jobs", type=int)
     test.add_argument("--target")
     test.add_argument("--python")
-    test.add_argument("--offline", action="store_true")
     test.add_argument("--no-run", action="store_true")
-    test.add_argument("-v", "--verbose", action="store_true")
     _add_feature_options(test)
     _add_workspace_options(test)
     _add_remark_options(test)
+    _add_global_options(test)
+    _add_message_format(test)
     test.add_argument("args", nargs=argparse.REMAINDER)
     test.set_defaults(func=command_test)
     bench = subcommands.add_parser("bench", help="build and run benchmarks")
@@ -473,44 +520,48 @@ def build_parser() -> argparse.ArgumentParser:
     bench.add_argument("-j", "--jobs", type=int)
     bench.add_argument("--target")
     bench.add_argument("--python")
-    bench.add_argument("--offline", action="store_true")
     bench.add_argument("--no-run", action="store_true")
-    bench.add_argument("-v", "--verbose", action="store_true")
     _add_feature_options(bench)
     _add_workspace_options(bench)
     _add_remark_options(bench)
+    _add_global_options(bench)
+    _add_message_format(bench)
     bench.add_argument("args", nargs=argparse.REMAINDER)
     bench.set_defaults(func=command_bench)
     metadata = subcommands.add_parser("metadata", help="print package metadata as JSON")
     metadata.add_argument("--no-deps", action="store_true")
     metadata.add_argument("--format-version", type=int, default=1)
-    metadata.add_argument("--offline", action="store_true")
     _add_feature_options(metadata)
     _add_workspace_options(metadata)
+    _add_global_options(metadata)
     metadata.set_defaults(func=command_metadata)
     add = subcommands.add_parser("add", help="add a git dependency pinned to a tag")
     add.add_argument("name")
     add.add_argument("--git", required=True)
     add.add_argument("--tag", required=True)
     add.add_argument("--optional", action="store_true")
+    _add_global_options(add)
     add.set_defaults(func=command_add)
     remove = subcommands.add_parser("remove", help="remove a dependency")
     remove.add_argument("name")
+    _add_global_options(remove)
     remove.set_defaults(func=command_remove)
     tree = subcommands.add_parser("tree", help="print the dependency tree")
+    _add_global_options(tree)
     tree.set_defaults(func=command_tree)
     clean = subcommands.add_parser("clean", help="remove build artifacts")
+    _add_global_options(clean)
     clean.set_defaults(func=command_clean)
     vendor = subcommands.add_parser("vendor", help="vendor dependencies")
-    vendor.add_argument("--offline", action="store_true")
     vendor.add_argument("--check", action="store_true")
+    _add_global_options(vendor)
     vendor.set_defaults(func=command_vendor)
     fetch = subcommands.add_parser("fetch", help="fetch dependencies")
-    fetch.add_argument("--offline", action="store_true")
+    _add_global_options(fetch)
     fetch.set_defaults(func=command_fetch)
     update = subcommands.add_parser("update", help="update the lockfile")
     update.add_argument("name", nargs="?")
-    update.add_argument("--offline", action="store_true")
+    _add_global_options(update)
     update.set_defaults(func=command_update)
     return parser
 
@@ -523,14 +574,98 @@ def _split_passthrough(argv: list[str]) -> tuple[list[str], list[str]]:
     return argv[:index], argv[index + 1 :]
 
 
+def _apply_config(args: argparse.Namespace, config: Config) -> None:
+    """Apply configuration to parsed arguments and install it as active."""
+    if getattr(args, "target", None) is None and config.target:
+        args.target = config.target
+    if getattr(args, "jobs", None) is None and config.jobs is not None:
+        args.jobs = config.jobs
+    if getattr(args, "target_dir", None):
+        config.target_dir = Path(args.target_dir).expanduser().resolve()
+    if getattr(args, "frozen", False):
+        args.locked = True
+        args.offline = True
+    if config.offline:
+        args.offline = True
+    if getattr(args, "quiet", False):
+        args.verbose = False
+    elif not getattr(args, "verbose", False) and config.verbose:
+        args.verbose = True
+    if config.quiet:
+        args.quiet = True
+        args.verbose = False
+    if getattr(args, "color", None) is None:
+        args.color = config.color
+    args.config = config
+
+
+def _check_locked(args: argparse.Namespace) -> None:
+    """Reject builds that would create or update the lockfile under --locked."""
+    if not getattr(args, "locked", False):
+        return
+    if getattr(args, "command", None) not in (
+        "build",
+        "check",
+        "run",
+        "test",
+        "bench",
+        "export",
+        "metadata",
+        "fetch",
+        "vendor",
+    ):
+        return
+    manifest = resolve_manifest(args)
+    root = manifest.parent.resolve()
+    workspace = workspace_root_for_package(root)
+    if workspace is not None:
+        document = _workspace_lock_document(workspace)
+        lock_dir = workspace
+    else:
+        document = load_manifest(manifest)
+        lock_dir = root
+    lock = lock_dir / LOCKFILE
+    if not lock.exists():
+        raise SystemExit(
+            f"pllvm: --locked requires {LOCKFILE}; run 'pllvm update' to create it"
+        )
+    ensure_lock(lock_dir, document, bool(getattr(args, "offline", False)))
+
+
+def _dispatch(args: argparse.Namespace) -> int:
+    # command_export predates --manifest-path and resolves the package from the
+    # working directory. Run it from the manifest directory so the global
+    # option works there too.
+    if args.command == "export" and getattr(args, "manifest_path", None):
+        manifest = resolve_manifest(args)
+        previous = Path.cwd()
+        os.chdir(manifest.parent)
+        try:
+            return args.func(args)
+        finally:
+            os.chdir(previous)
+    return args.func(args)
+
+
 def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
     head, passthrough = _split_passthrough(list(argv))
+    if head and not head[0].startswith("-"):
+        head = expand_alias(head, alias_config(head))
     parser = build_parser()
     args = parser.parse_args(_normalize_remark_arguments(head))
     if passthrough:
         if args.command not in ("run", "test", "bench"):
             parser.error("unexpected arguments after '--'")
         args.args = passthrough
-    return args.func(args)
+    config = load_config(
+        Path.cwd(), list(getattr(args, "config_overrides", []) or []), os.environ
+    )
+    _apply_config(args, config)
+    set_active_config(config)
+    try:
+        _check_locked(args)
+        return _dispatch(args)
+    finally:
+        reset_active_config()

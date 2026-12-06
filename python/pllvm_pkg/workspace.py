@@ -9,6 +9,8 @@ from pathlib import Path
 
 import tomlkit
 
+from .config import DEFAULT_TARGET_DIR, active_config
+
 MANIFEST = "pllvm.toml"
 
 
@@ -181,6 +183,27 @@ def find_manifest(start: Path) -> Path:
         current = current.parent
 
 
+def resolve_manifest(args=None, start: Path | None = None) -> Path:
+    """Locate the manifest, honoring ``--manifest-path``."""
+    value = getattr(args, "manifest_path", None) if args is not None else None
+    if value:
+        path = Path(str(value)).expanduser()
+        if path.is_dir():
+            path = path / MANIFEST
+        if not path.is_file():
+            raise SystemExit(f"pllvm: manifest '{path}' does not exist")
+        return path.resolve()
+    return find_manifest(Path.cwd() if start is None else start)
+
+
+def package_start(args=None, start: Path | None = None) -> Path:
+    """Return the directory package discovery starts from."""
+    value = getattr(args, "manifest_path", None) if args is not None else None
+    if value:
+        return resolve_manifest(args).parent
+    return Path.cwd() if start is None else start
+
+
 def _parse_toml(path: Path, kind: str) -> tomlkit.TOMLDocument:
     try:
         return tomlkit.parse(path.read_text())
@@ -200,24 +223,25 @@ def save_manifest(path: Path, document: tomlkit.TOMLDocument) -> None:
     path.write_text(tomlkit.dumps(document))
 
 
-def package_output_dir(root: Path, profile: str, target: str | None) -> Path:
+def target_directory(root: Path) -> Path:
+    """Return the base build directory for a package or workspace."""
+    config = active_config()
+    if config.target_dir is not None:
+        return config.target_dir
     workspace = workspace_root_for_package(root)
-    if workspace is not None:
-        directory = workspace / "build" / profile
-        if target:
-            safe = "".join(
-                character if character.isalnum() or character in "-_." else "_"
-                for character in target
-            )
-            directory = directory / safe
-        return directory / package_name_for(root)
-    directory = root / "build" / profile
+    return (workspace or root.resolve()) / DEFAULT_TARGET_DIR
+
+
+def package_output_dir(root: Path, profile: str, target: str | None) -> Path:
+    directory = target_directory(root) / profile
     if target:
         safe = "".join(
             character if character.isalnum() or character in "-_." else "_"
             for character in target
         )
         directory = directory / safe
+    if workspace_root_for_package(root) is not None:
+        return directory / package_name_for(root)
     return directory
 
 

@@ -49,6 +49,14 @@ Feature selection uses `--features LIST`, `--all-features`, or
 `--no-default-features`. `-p NAME` and `--workspace` select packages in a
 workspace. `-j N` limits concurrent compiler invocations.
 
+Package commands also accept `--manifest-path`, `--target-dir`, `--config
+KEY=VALUE`, `--locked`, `--frozen`, `--offline`, `--quiet`, `--color`, and
+`--keep-going`. `--locked` rejects a missing or stale `pllvm.lock`; `--frozen`
+adds `--offline`. `build`, `check`, `run`, `test`, and `bench` accept
+`--message-format json` for one JSON object per build event. See
+[Configuration](config.md) for discovery, precedence, aliases, and the JSON
+event schema.
+
 ## Compiling one module
 
 ```sh
@@ -105,6 +113,13 @@ conventions, and available features are passed to the compiler and clang.
 Sources cannot set the target triple or data layout. Cross-compilation uses the
 target's normal clang toolchain and sysroot; there is no separate platform
 matrix.
+
+`[build] target` in `.pllvm/config.toml` supplies the default triple, and
+`--target` overrides it. A `[target.<triple>]` table can add `compile-flags`,
+select a `linker` (passed to clang as `--ld-path`), choose the `ar` used for
+`staticlib` archives, and set a `runner` for `run`, `test`, and `bench`. The
+runner command is split with shell quoting and the built binary is appended.
+See [Configuration](config.md).
 
 The compiler emits object code, assembly, or bitcode. The clang driver performs
 final code generation and linking and supplies the C ABI. Link flags belong in

@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from .build_scripts import (
     run_build_script,
     save_build_script_cache,
 )
+from .config import apply_environment, target_settings
 from .dependencies import (
     _dependency_root,
     _effective_dependency,
@@ -68,6 +70,8 @@ from .workspace import (
     load_manifest,
     package_name_for,
     package_output_dir,
+    package_start,
+    target_directory,
     workspace_root_for_package,
 )
 
@@ -90,15 +94,87 @@ class BuildState:
             return self.slots
 
 
+class _QuietTask:
+    def start(self) -> None:
+        pass
+
+    def finish(self, status: str) -> None:
+        pass
+
+
+class _JsonProgress:
+    """Keep the human progress line out of JSON message streams."""
+
+    verbose = False
+
+    def add(self, label: str) -> _QuietTask:
+        return _QuietTask()
+
+    def clear(self) -> None:
+        pass
+
+
+def _json_messages(args: argparse.Namespace) -> bool:
+    return getattr(args, "message_format", "human") == "json"
+
+
+def _emit_message(args: argparse.Namespace, payload: dict) -> None:
+    if _json_messages(args):
+        print(json.dumps(payload, sort_keys=True), flush=True)
+
+
+def _status_message(args: argparse.Namespace, message: str) -> None:
+    if getattr(args, "quiet", False):
+        return
+    if _json_messages(args):
+        print(message, file=sys.stderr, flush=True)
+    else:
+        print(message, flush=True)
+
+
+def _target_message(target: Target) -> dict:
+    return {
+        "name": target.name,
+        "kind": ["lib"] if target.is_library else [target.kind],
+        "src_path": str(target.source),
+    }
+
+
+def _package_message_id(document, root: Path) -> str:
+    package = document.get("package", {})
+    name = str(package.get("name", root.name))
+    version = str(package.get("version", "0.0.0"))
+    return f"{name} {version} (path+file://{root})"
+
+
 def _build_progress(state: BuildState, args: argparse.Namespace) -> BuildProgress:
     if state.progress is None:
-        state.progress = BuildProgress(verbose=getattr(args, "verbose", False))
+        if _json_messages(args) or getattr(args, "quiet", False):
+            state.progress = _JsonProgress()
+        else:
+            state.progress = BuildProgress(verbose=getattr(args, "verbose", False))
     return state.progress
+
+
+def _finish_build(args: argparse.Namespace, status: int, root: Path) -> int:
+    if _json_messages(args) and (
+        getattr(args, "emit_build_finished", False)
+        or getattr(args, "build_state", None) is None
+    ):
+        _emit_message(
+            args,
+            {
+                "reason": "build-finished",
+                "success": status == 0,
+                "target_directory": str(target_directory(root)),
+            },
+        )
+    return status
 
 
 def command_build(args: argparse.Namespace) -> int:
     root_override = getattr(args, "root", None)
-    start = Path(root_override) if root_override else Path.cwd()
+    start = Path(root_override) if root_override else package_start(args)
     if not getattr(args, "single_package", False):
         workspace, members = workspace_selection(start, args)
         if workspace is not None and (
@@ -133,6 +209,7 @@ def command_build(args: argparse.Namespace) -> int:
                 nested.workspace = False
                 nested.build_state = state
                 nested.build_stack = (workspace,)
+                nested.emit_build_finished = False
                 nested_args.append(nested)
             jobs = getattr(args, "jobs", None) or min(32, os.cpu_count() or 1)
             results = []
@@ -144,7 +221,9 @@ def command_build(args: argparse.Namespace) -> int:
                 ]
                 for future in futures:
                     results.append(future.result())
-            return 0 if all(result == 0 for result in results) else 1
+            return _finish_build(
+                args, 0 if all(result == 0 for result in results) else 1, workspace
+            )
     root = find_manifest(start).parent
     stack = tuple(getattr(args, "build_stack", ()))
     if root in stack:
@@ -185,7 +264,7 @@ def command_build(args: argparse.Namespace) -> int:
     else:
         with state.lock:
             state.failed[root] = SystemExit(f"build failed for '{root}'")
-    return result
+    return _finish_build(args, result, root)
 
 
 def _build_environment(
@@ -314,6 +393,7 @@ def _build_c_source_objects(
     args: argparse.Namespace,
     profile_config: dict,
     cache_dir: Path,
+    environment: dict[str, str] | None = None,
 ) -> list[str]:
     """Compile [build].sources C files and return the object paths."""
     build_config = document.get("build", {})
@@ -355,7 +435,9 @@ def _build_c_source_objects(
                 f"pllvm: [build].sources entry '{entry}' is not a local C source"
             )
         object_path = objects_dir / f"{source.stem}.o"
-        result = subprocess.run([clang, str(source), "-o", str(object_path), *common])
+        result = subprocess.run(
+            [clang, str(source), "-o", str(object_path), *common], env=environment
+        )
         if result.returncode != 0:
             raise SystemExit(f"pllvm: failed to compile C source '{source}'")
         objects.append(str(object_path))
@@ -387,6 +469,7 @@ def _build_resource_objects(
     root: Path,
     args: argparse.Namespace,
     cache_dir: Path,
+    environment: dict[str, str] | None = None,
 ) -> list[str]:
     """Compile [build].resources resource scripts and return the .res paths."""
     build_config = document.get("build", {})
@@ -427,7 +510,7 @@ def _build_resource_objects(
         for directory in include_dirs:
             command.extend(["/I", directory])
         command.append(str(source))
-        result = subprocess.run(command)
+        result = subprocess.run(command, env=environment)
         if result.returncode != 0:
             raise SystemExit(f"pllvm: failed to compile resource script '{source}'")
         objects.append(str(object_path))
@@ -454,6 +537,8 @@ def _build_library_artifacts(
     output_dir: Path,
     platform: str,
     progress: BuildProgress,
+    ar: str | None = None,
+    environment: dict[str, str] | None = None,
 ) -> dict[str, Path] | None:
     """Link a library target's static or shared artifacts."""
     artifacts: dict[str, Path] = {}
@@ -462,6 +547,28 @@ def _build_library_artifacts(
             continue
         artifact = library_artifact_path(output_dir, target, crate_type, platform)
         artifact.parent.mkdir(parents=True, exist_ok=True)
+        if crate_type == "staticlib" and ar:
+            artifact.unlink(missing_ok=True)
+            archive_objects = list(objects)
+            for index, argument in enumerate(flags):
+                if argument != "--link-object" or index + 1 >= len(flags):
+                    continue
+                path = flags[index + 1]
+                if path not in archive_objects:
+                    archive_objects.append(path)
+            command = [ar, "rcs", str(artifact), *archive_objects]
+            if progress.verbose:
+                print(" ".join(command), flush=True)
+            progress.clear()
+            result = subprocess.run(command, env=environment)
+            if result.returncode != 0:
+                return None
+            if not artifact.exists():
+                raise SystemExit(
+                    f"pllvm: library artifact '{artifact}' was not produced"
+                )
+            artifacts[crate_type] = artifact
+            continue
         command = [compiler()]
         if crate_type == "staticlib":
             command.append("--static-lib")
@@ -478,7 +585,7 @@ def _build_library_artifacts(
         if progress.verbose:
             print(" ".join(command), flush=True)
         progress.clear()
-        result = subprocess.run(command)
+        result = subprocess.run(command, env=environment)
         if result.returncode != 0:
             return None
         if not artifact.exists():
@@ -668,6 +775,10 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                     jobs=getattr(args, "jobs", None),
                     python=getattr(args, "python", None),
                     verbose=getattr(args, "verbose", False),
+                    quiet=getattr(args, "quiet", False),
+                    color=getattr(args, "color", None),
+                    message_format=getattr(args, "message_format", "human"),
+                    config=getattr(args, "config", None),
                     root=dependency_root,
                     build_stack=(*stack, root),
                     build_state=state,
@@ -792,14 +903,31 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
     flags.extend(["--cache-dir", str(cache_dir)])
 
     check_mode = bool(getattr(args, "check", False))
+    config = getattr(args, "config", None)
+    settings = target_settings(config, args.target)
+    flags.extend(settings.compile_flags)
+    if settings.linker and not check_mode:
+        flags.extend(["--link-arg", f"--ld-path={settings.linker}"])
+    color = getattr(args, "color", None) or (
+        config.color if config is not None else None
+    )
+    if color and color != "auto":
+        flags.extend(["--color", color])
+    environment = _build_environment(
+        document, root, profile, profile_config, args.target, jobs
+    )
+    environment = apply_environment(environment, config)
+    environment["PLLVM_OUT_DIR"] = str(output_dir)
     check_flags = ["--check"] if check_mode else []
     remark_options = _remark_options(args)
     if not check_mode:
         for path in _build_c_source_objects(
-            document, root, args, profile_config, cache_dir
+            document, root, args, profile_config, cache_dir, environment
         ):
             flags.extend(["--link-object", path])
-        for path in _build_resource_objects(document, root, args, cache_dir):
+        for path in _build_resource_objects(
+            document, root, args, cache_dir, environment
+        ):
             flags.extend(["--link-arg", "-Xlinker", "--link-arg", path])
 
     check_files = list(getattr(args, "check_files", None) or [])
@@ -923,10 +1051,6 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
     )
     if configured_script and not build_script.exists():
         raise SystemExit(f"pllvm: configured build script '{build_script}' not found")
-    environment = _build_environment(
-        document, root, profile, profile_config, args.target, jobs
-    )
-    environment["PLLVM_OUT_DIR"] = str(output_dir)
     build_dependency_dirs: dict[str, str] = {}
     for build_root in build_roots:
         dep_name = package_name_for(build_root)
@@ -992,10 +1116,10 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         interpreter = resolve_build_python(getattr(args, "python", None))
         cached = load_build_script_cache(build_script, root, output_dir)
         if cached is not None:
-            print(f"build script {build_script} is up to date")
+            _status_message(args, f"build script {build_script} is up to date")
             apply_build_script_result(context, cached)
         else:
-            print(f"running build script {build_script}")
+            _status_message(args, f"running build script {build_script}")
             run_build_script(build_script, context, interpreter)
             save_build_script_cache(
                 build_script,
@@ -1062,6 +1186,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         jobs,
         slots=slots,
         document=document,
+        env=environment,
     )
     if precompile_status != 0:
         return precompile_status
@@ -1089,6 +1214,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             flat_stem=False,
             slots=slots,
             document=document,
+            env=environment,
         )
         if status != 0:
             return status
@@ -1147,7 +1273,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                 print(" ".join(command), flush=True)
             progress.clear()
             with slots:
-                result = subprocess.run(command)
+                result = subprocess.run(command, env=environment)
             return result.returncode, output, None, False
         before = {path: path.stat().st_mtime_ns for path in include_dir.glob("*.h")}
         artifact = artifact_cache_path(
@@ -1205,7 +1331,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             print(" ".join(command), flush=True)
         progress.clear()
         with slots:
-            result = subprocess.run(command)
+            result = subprocess.run(command, env=environment)
         if result.returncode != 0:
             return result.returncode, None, None, False
         expected = include_dir / f"{name}.h"
@@ -1242,22 +1368,83 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                     shutil.copy2(interface, artifact / f"{name}.plli")
         return 0, output, header, False
 
+    package_message_id = _package_message_id(document, root)
+    manifest_string = str(root / MANIFEST)
+
+    def _build_target_message(
+        target: Target,
+        status: str,
+        success: bool,
+        output: Path | None,
+        header: Path | None,
+        cached: bool,
+    ) -> dict:
+        filenames = []
+        if not check_mode:
+            if output is not None:
+                filenames.append(str(output))
+            if header is not None:
+                filenames.append(str(header))
+        return {
+            "reason": "target-finished",
+            "package_id": package_message_id,
+            "manifest_path": manifest_string,
+            "target": _target_message(target),
+            "success": success,
+            "status": status,
+            "fresh": cached,
+            "filenames": filenames,
+            "executable": (
+                str(output)
+                if output is not None and target.kind != "lib" and not check_mode
+                else None
+            ),
+        }
+
     def build_target(target: Target, group_flags: list[str]):
         task = progress.add(target.name)
+        _emit_message(
+            args,
+            {
+                "reason": "target-started",
+                "package_id": package_message_id,
+                "manifest_path": manifest_string,
+                "target": _target_message(target),
+            },
+        )
         task.start()
         try:
             status, output, header, cached = _build_target(target, group_flags)
         except BaseException:
             task.finish("failed")
+            _emit_message(
+                args,
+                _build_target_message(target, "failed", False, None, None, False),
+            )
             raise
         if status != 0:
             task.finish("failed")
+            message_status = "failed"
         elif cached:
             task.finish("cached")
+            message_status = "cached"
         elif check_mode:
             task.finish("checked")
+            message_status = "checked"
         else:
             task.finish("built")
+            message_status = "built"
+        _emit_message(
+            args,
+            _build_target_message(
+                target,
+                message_status,
+                status == 0,
+                output,
+                header,
+                cached,
+            ),
+        )
         return status, output, header
 
     built: dict[str, Path] = {}
@@ -1339,6 +1526,8 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                         output_dir,
                         platform,
                         progress,
+                        ar=settings.ar,
+                        environment=environment,
                     )
                     if artifacts is None:
                         return 1

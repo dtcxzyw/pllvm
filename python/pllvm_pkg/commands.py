@@ -8,11 +8,13 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import tomlkit
 
 from .build import BuildState, command_build
+from .config import apply_environment, target_settings
 from .dependencies import (
     _dependency_root,
     _effective_dependency,
@@ -40,7 +42,10 @@ from .workspace import (
     load_manifest,
     lock_root,
     package_output_dir,
+    package_start,
+    resolve_manifest,
     save_manifest,
+    target_directory,
     vendor_root,
     workspace_default_members,
     workspace_members,
@@ -53,6 +58,37 @@ def _find_git_root(start: Path) -> Path | None:
         if (directory / ".git").exists():
             return directory
     return None
+
+
+def _global_options(args: argparse.Namespace) -> dict:
+    """Copy configuration options into a nested command namespace."""
+    names = (
+        "manifest_path",
+        "target_dir",
+        "locked",
+        "frozen",
+        "quiet",
+        "color",
+        "config",
+        "keep_going",
+    )
+    return {name: getattr(args, name, None) for name in names}
+
+
+def _json_messages(args: argparse.Namespace) -> bool:
+    return getattr(args, "message_format", "human") == "json"
+
+
+def _run_command_for(
+    args: argparse.Namespace, binary: Path, run_args: list[str]
+) -> list[str]:
+    settings = target_settings(getattr(args, "config", None), args.target)
+    return [*settings.runner, str(binary), *run_args]
+
+
+def _run_environment(args: argparse.Namespace) -> dict[str, str]:
+    environment = os.environ.copy()
+    return apply_environment(environment, getattr(args, "config", None))
 
 
 def _initialize_git(root: Path) -> None:
@@ -159,14 +195,14 @@ def command_new(args: argparse.Namespace) -> int:
 
 
 def command_run(args: argparse.Namespace) -> int:
-    workspace, members = workspace_selection(Path.cwd(), args)
+    workspace, members = workspace_selection(package_start(args), args)
     if workspace is not None:
         if len(members) != 1:
             raise SystemExit("pllvm: select one package with -p to run a binary")
         root = members[0]
         manifest_path = root / MANIFEST
     else:
-        manifest_path = find_manifest(Path.cwd())
+        manifest_path = resolve_manifest(args)
         root = manifest_path.parent
     document = load_manifest(manifest_path)
     build_args = argparse.Namespace(
@@ -197,6 +233,9 @@ def command_run(args: argparse.Namespace) -> int:
         workspace=getattr(args, "workspace", False),
         single_package=False,
         remark_options=_remark_options(args),
+        message_format=getattr(args, "message_format", "human"),
+        emit_build_finished=True,
+        **_global_options(args),
     )
     if command_build(build_args) != 0:
         return 1
@@ -226,7 +265,7 @@ def command_run(args: argparse.Namespace) -> int:
     run_args = list(args.args)
     if run_args[:1] == ["--"]:
         run_args = run_args[1:]
-    environment = os.environ.copy()
+    environment = _run_environment(args)
     pgo_output = None
     build_json = package_output_dir(root, profile, args.target) / "build.json"
     if build_json.exists():
@@ -245,13 +284,15 @@ def command_run(args: argparse.Namespace) -> int:
             output = root / output
         output.mkdir(parents=True, exist_ok=True)
         environment.setdefault("LLVM_PROFILE_FILE", str(output / "default-%p.profraw"))
-    return subprocess.run([str(binary), *run_args], env=environment).returncode
+    return subprocess.run(
+        _run_command_for(args, binary, run_args), env=environment
+    ).returncode
 
 
 def _run_target_command(args: argparse.Namespace, kind: str) -> int:
-    workspace, members = workspace_selection(Path.cwd(), args)
+    workspace, members = workspace_selection(package_start(args), args)
     if workspace is None:
-        members = [find_manifest(Path.cwd()).parent]
+        members = [resolve_manifest(args).parent]
     default_profile = "bench" if kind == "bench" and not args.release else None
     build_args = argparse.Namespace(
         command="build",
@@ -281,6 +322,9 @@ def _run_target_command(args: argparse.Namespace, kind: str) -> int:
         workspace=getattr(args, "workspace", False),
         single_package=False,
         remark_options=_remark_options(args),
+        message_format=getattr(args, "message_format", "human"),
+        emit_build_finished=True,
+        **_global_options(args),
     )
     if command_build(build_args) != 0:
         return 1
@@ -291,6 +335,7 @@ def _run_target_command(args: argparse.Namespace, kind: str) -> int:
     run_args = list(args.args)
     if run_args[:1] == ["--"]:
         run_args = run_args[1:]
+    environment = _run_environment(args)
     any_target = False
     failure = 0
     selected_members = members or []
@@ -313,11 +358,14 @@ def _run_target_command(args: argparse.Namespace, kind: str) -> int:
             if not binary.exists():
                 continue
             any_target = True
-            print(f"running {target.name}", flush=True)
+            command = _run_command_for(args, binary, run_args)
+            if not getattr(args, "quiet", False):
+                stream = sys.stderr if _json_messages(args) else sys.stdout
+                print(f"running {target.name}", file=stream, flush=True)
             if getattr(args, "verbose", False):
                 print(f"  binary: {binary}")
-                print(f"  command: {binary} {' '.join(run_args)}")
-            result = subprocess.run([str(binary), *run_args])
+                print(f"  command: {' '.join(command)}")
+            result = subprocess.run(command, env=environment)
             if result.returncode != 0:
                 if getattr(args, "verbose", False):
                     print(
@@ -376,6 +424,9 @@ def command_check(args: argparse.Namespace) -> int:
         check_files=[check_file] if check_file else [],
         emit_llvm_text=False,
         root=root_override,
+        message_format=getattr(args, "message_format", "human"),
+        emit_build_finished=True,
+        **_global_options(args),
     )
     return command_build(build_args)
 
@@ -407,7 +458,7 @@ def _metadata_target(target: Target) -> dict:
 def command_metadata(args: argparse.Namespace) -> int:
     if getattr(args, "format_version", 1) != 1:
         raise SystemExit("pllvm: only metadata format version 1 is supported")
-    manifest_path = find_manifest(Path.cwd())
+    manifest_path = resolve_manifest(args)
     start_root = manifest_path.parent.resolve()
     workspace = workspace_root_for_package(start_root)
     if workspace is not None:
@@ -561,7 +612,7 @@ def command_metadata(args: argparse.Namespace) -> int:
             "nodes": list(nodes.values()),
             "root": default_ids[0] if default_ids else None,
         },
-        "target_directory": str(workspace_root / "build"),
+        "target_directory": str(target_directory(workspace_root)),
         "version": 1,
         "workspace_root": str(workspace_root),
         "metadata": None,
@@ -571,7 +622,7 @@ def command_metadata(args: argparse.Namespace) -> int:
 
 
 def command_add(args: argparse.Namespace) -> int:
-    manifest_path = find_manifest(Path.cwd())
+    manifest_path = resolve_manifest(args)
     document = load_manifest(manifest_path)
     dependencies = document.setdefault("dependencies", tomlkit.table())
     table = tomlkit.inline_table()
@@ -587,7 +638,7 @@ def command_add(args: argparse.Namespace) -> int:
 
 
 def command_remove(args: argparse.Namespace) -> int:
-    manifest_path = find_manifest(Path.cwd())
+    manifest_path = resolve_manifest(args)
     document = load_manifest(manifest_path)
     dependencies = document.get("dependencies", {})
     if args.name not in dependencies:
@@ -599,7 +650,7 @@ def command_remove(args: argparse.Namespace) -> int:
 
 
 def command_tree(args: argparse.Namespace) -> int:
-    manifest_path = find_manifest(Path.cwd())
+    manifest_path = resolve_manifest(args)
     root = manifest_path.parent
     workspace = workspace_root_for_package(root)
     roots: list[Path] = []
@@ -652,8 +703,8 @@ def command_tree(args: argparse.Namespace) -> int:
 
 
 def command_clean(args: argparse.Namespace) -> int:
-    manifest_path = find_manifest(Path.cwd())
-    build = lock_root(manifest_path.parent) / "build"
+    manifest_path = resolve_manifest(args)
+    build = target_directory(lock_root(manifest_path.parent))
     if build.exists() or build.is_symlink():
         _remove_path(build)
     print("removed build directory")
@@ -716,7 +767,7 @@ def _verify_vendor(root: Path) -> None:
 
 
 def command_vendor(args: argparse.Namespace) -> int:
-    manifest_path = find_manifest(Path.cwd())
+    manifest_path = resolve_manifest(args)
     root = manifest_path.parent
     if getattr(args, "check", False):
         _verify_vendor(root)
@@ -784,7 +835,7 @@ def command_vendor(args: argparse.Namespace) -> int:
 
 def command_lock(args: argparse.Namespace, refresh: bool = False) -> int:
     update_name = getattr(args, "update_name", None)
-    manifest_path = find_manifest(Path.cwd())
+    manifest_path = resolve_manifest(args)
     root = manifest_path.parent
     document = load_manifest(manifest_path)
     write_lockfile(
@@ -795,7 +846,7 @@ def command_lock(args: argparse.Namespace, refresh: bool = False) -> int:
 
 
 def command_fetch(args: argparse.Namespace) -> int:
-    manifest_path = find_manifest(Path.cwd())
+    manifest_path = resolve_manifest(args)
     root = manifest_path.parent
     workspace = workspace_root_for_package(root)
     if workspace is not None:

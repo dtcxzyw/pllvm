@@ -1755,3 +1755,42 @@ def test_build_links_native_sources_and_resources(tmp_path, monkeypatch):
     assert any(argument.endswith("helper.o") for argument in link)
     assert any(argument.endswith("app.res") for argument in link)
     assert "-Xlinker" in link
+
+
+def test_build_uses_config_target_and_target_dir(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("PLLVM_HOME", str(home))
+    root = tmp_path / "pkg"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "main.pll").write_text(
+        "define i32 @main() {\nentry:\n  ret i32 0\n}\n"
+    )
+    (root / "pllvm.toml").write_text(
+        '[package]\nname = "pkg"\nversion = "0.1.0"\n'
+        '[[bin]]\nname = "pkg"\npath = "src/main.pll"\n'
+    )
+    (root / ".pllvm").mkdir()
+    (root / ".pllvm" / "config.toml").write_text(
+        '[build]\ntarget-dir = "artifacts"\ntarget = "test-target"\n'
+    )
+
+    def fake_run(command, cwd=None, env=None, **kwargs):
+        if "--module-path" in command and "-o" in command:
+            output = Path(command[command.index("-o") + 1])
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text("binary")
+        if "--emit-header-dir" in command:
+            directory = Path(command[command.index("--emit-header-dir") + 1])
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "pkg.h").write_text("/* header */\n")
+
+        class Result:
+            returncode = 0
+
+        return Result()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.chdir(root)
+    assert cli.main(["build", "--quiet"]) == 0
+    assert (root / "artifacts" / "dev" / "test-target" / "pkg").is_file()

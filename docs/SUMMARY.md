@@ -7,6 +7,7 @@
 - [Overview](guide/index.md)
 - [Getting started](guide/getting-started.md)
 - [Packages](guide/packages.md)
+- [Configuration](guide/config.md)
 - [Porting C with portc](guide/portc.md)
 - [Toolchain](guide/toolchain.md)
 - [Writing fast IR](guide/performance.md)

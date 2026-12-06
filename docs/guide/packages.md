@@ -148,7 +148,9 @@ Output lives under `build/<profile>` for a standalone package and
 at the root; tests, benchmarks, and examples use their own subdirectories. A
 cross-target build inserts the target triple below the profile directory. On
 macOS, a debug build also writes `<output>.dSYM` next to the executable; the
-artifact cache preserves the bundle on a cache hit.
+artifact cache preserves the bundle on a cache hit. Set `[build] target-dir` in
+`.pllvm/config.toml` or pass `--target-dir` to move the whole tree elsewhere;
+see [Configuration](config.md).
 
 ## Dependencies
 
@@ -299,11 +301,13 @@ exclude = ["crates/experimental"]
 default-members = ["crates/app"]
 ```
 
-Members share one lockfile, one `vendor/` directory, and one `build/` directory.
+Members share one lockfile, one `vendor/` directory, and one output directory.
 Artifacts live under `build/<profile>/<package>`. At the workspace root, package
 commands operate on `default-members`, or on every member when no default is
 listed. `--workspace` selects every member and `-p <name>` selects named
 packages. `pllvm new` adds a package to `members` when run inside a workspace.
+Set [configuration](config.md) `[build] target-dir` to share or relocate the
+output directory.
 
 Workspace-level `[profile.*]` tables apply to members.
 `[profile.<profile>.package.<name>]` overrides settings for one package.
@@ -311,7 +315,10 @@ Workspace-level `[profile.*]` tables apply to members.
 
 ## Build settings
 
-The `[build]` table controls the default compile and link:
+The `[build]` table in the manifest controls the package's compile and link
+inputs. It is distinct from the user-level `[build]` table in
+[configuration](config.md), which selects the target directory, default target,
+job count, and extra compiler flags.
 
 ```toml
 [build]
