@@ -78,5 +78,10 @@ pllvm fix --all-targets
 pllvm fix --allow-dirty
 ```
 
-Benchmarks still use executable targets; the harness and the test runner do not
-implement a benchmark statistics harness.
+## Current scope
+
+The generated registry collects `#[test]` functions from the target root
+module. Tests in imported support modules and unit-test harnesses for binary
+targets are not registered yet; use an integration test target for those.
+Benchmarks still use executable targets, and the test runner does not implement
+a benchmark statistics harness.
