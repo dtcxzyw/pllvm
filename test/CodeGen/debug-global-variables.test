@@ -1,0 +1,48 @@
+; REQUIRES: target-x86
+; RUN: %pllvm -g --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --check-prefix=IR --input-file=%t.ll
+; RUN: %pllvm -g --target=x86_64-unknown-linux-gnu --emit-obj %s -o %t.o
+; RUN: %llvm-dwarfdump --debug-info %t.o | %FileCheck %s --check-prefix=DWARF
+
+; Definitions get a DIGlobalVariableExpression; declarations do not.
+; IR: @decl = external global i32
+; IR-NOT: @decl = external global i32,
+; IR: @counter = global i32 7, !dbg ![[COUNTER_EXPR:[0-9]+]]
+; IR: @name = constant [4 x i8] c"abc\00", !dbg ![[NAME_EXPR:[0-9]+]]
+; IR: @hidden = internal global i64 0, !dbg ![[HIDDEN_EXPR:[0-9]+]]
+
+; IR-DAG: ![[COUNTER_EXPR]] = !DIGlobalVariableExpression(var: ![[COUNTER:[0-9]+]], expr: !DIExpression())
+; IR-DAG: ![[COUNTER]] = distinct !DIGlobalVariable(name: "counter", linkageName: "counter", scope: !{{[0-9]+}}, file: !{{[0-9]+}}, line: 1, type: !{{[0-9]+}}, isLocal: false, isDefinition: true)
+; IR-DAG: ![[NAME_EXPR]] = !DIGlobalVariableExpression(var: ![[NAME:[0-9]+]], expr: !DIExpression())
+; IR-DAG: ![[NAME]] = distinct !DIGlobalVariable(name: "name", linkageName: "name", scope: !{{[0-9]+}}, file: !{{[0-9]+}}, line: 1, type: !{{[0-9]+}}, isLocal: false, isDefinition: true)
+; IR-DAG: ![[HIDDEN_EXPR]] = !DIGlobalVariableExpression(var: ![[HIDDEN:[0-9]+]], expr: !DIExpression())
+; IR-DAG: ![[HIDDEN]] = distinct !DIGlobalVariable(name: "hidden", linkageName: "hidden", scope: !{{[0-9]+}}, file: !{{[0-9]+}}, line: 1, type: !{{[0-9]+}}, isLocal: true, isDefinition: true)
+; IR-DAG: globals: !{{[0-9]+}}
+
+; DWARF: DW_TAG_variable
+; DWARF: DW_AT_name ("counter")
+; DWARF: DW_AT_type ({{.*}} "i32")
+; DWARF: DW_AT_external (true)
+; DWARF: DW_AT_decl_file (
+; DWARF: DW_AT_decl_line (1)
+; DWARF: DW_AT_location (DW_OP_addr
+
+; DWARF: DW_TAG_variable
+; DWARF: DW_AT_name ("name")
+; DWARF: DW_AT_type ({{.*}} "i8[4]")
+; DWARF: DW_AT_decl_file (
+; DWARF: DW_AT_location (DW_OP_addr
+
+; DWARF: DW_TAG_variable
+; DWARF: DW_AT_name ("hidden")
+; DWARF: DW_AT_type ({{.*}} "i64")
+; DWARF-NOT: DW_AT_external (true)
+; DWARF: DW_AT_decl_file (
+; DWARF: DW_AT_location (DW_OP_addr
+
+; DWARF-NOT: DW_AT_name ("decl")
+
+@decl = external global i32
+@counter = global i32 7
+@name = constant [4 x i8] c"abc\00"
+@hidden = internal global i64 0

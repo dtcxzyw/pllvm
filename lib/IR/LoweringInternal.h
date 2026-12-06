@@ -29,6 +29,8 @@ class Comdat;
 class DICompileUnit;
 class DIBuilder;
 class DIFile;
+class DILocalVariable;
+class DILocation;
 class DIScope;
 class DISubprogram;
 class DIType;
@@ -174,7 +176,14 @@ private:
                                 llvm::IRBuilder<> &Builder,
                                 semir::Function &Function, bool Reachable);
   llvm::StringRef getInstName(semir::InstId Id);
+  /// Returns the debug type describing \p Ty, or null for void. Types that
+  /// LLVM IR cannot describe are emitted as DW_TAG_unspecified_type so that a
+  /// subroutine type never uses null to mean anything but void or varargs.
   llvm::DIType *getDebugTypeFor(llvm::Type *Ty);
+  /// Returns a subroutine type with the return type, parameter types, and a
+  /// trailing null for a variadic signature.
+  llvm::DISubroutineType *
+  getDebugSubroutineType(llvm::FunctionType *FunctionType);
   void emitValueDebugInfo(llvm::StringRef Name, llvm::Instruction *Lowered,
                           llvm::Value *Value, llvm::DISubprogram *Subprogram,
                           unsigned Line, unsigned Column);
@@ -184,6 +193,12 @@ private:
                       llvm::InsertPosition Position);
   void emitParameterDebugInfo(semir::Function &Function, llvm::Function *LlvmFn,
                               llvm::DISubprogram *Subprogram);
+  /// Repeats a #dbg_value for every tracked value used by an instruction so a
+  /// debugger can find named SSA values and parameters at their uses.
+  void emitUseDebugInfo(llvm::Function *LlvmFn, llvm::DISubprogram *Subprogram);
+  /// Adds a DIGlobalVariableExpression to a named global definition.
+  void emitGlobalDebugInfo(const semir::Global &Global,
+                           llvm::GlobalVariable *Variable);
   void flushPendingDebugValues(llvm::BasicBlock *Block);
   unsigned getPredicate(semir::Opcode Opcode, unsigned Predicate) const;
   llvm::FastMathFlags getFastMath(semir::InstId Id,
@@ -225,6 +240,9 @@ private:
   llvm::DIFile *DebugFile = nullptr;
   llvm::DenseMap<const llvm::Function *, llvm::DISubprogram *> Subprograms;
   llvm::DenseMap<llvm::Type *, llvm::DIType *> DebugTypes;
+  /// Named SSA values and parameters that have a #dbg_value, so their location
+  /// can be repeated before instructions that use them.
+  llvm::DenseMap<const llvm::Value *, llvm::DILocalVariable *> DebugValues;
   bool SuppressAutoDebugInfo = false;
   struct PendingDebugValue {
     llvm::Value *Value;
@@ -234,6 +252,16 @@ private:
     unsigned Column;
   };
   llvm::SmallVector<PendingDebugValue, 4> PendingDebugValues;
+  /// A result of an invoke or callbr is defined on some outgoing edges only,
+  /// so its debug value is inserted at the start of those destinations after
+  /// every block exists.
+  struct PendingEdgeDebugValue {
+    llvm::Value *Value;
+    llvm::DILocalVariable *Variable;
+    llvm::SmallVector<llvm::BasicBlock *, 2> Blocks;
+    const llvm::DILocation *Location;
+  };
+  llvm::SmallVector<PendingEdgeDebugValue, 2> PendingEdgeDebugValues;
   MetadataCache Metadata;
   llvm::SmallVector<llvm::Metadata *, 0> DebugNodes;
   llvm::DenseMap<uint32_t, llvm::InlineAsm *> InlineAsms;

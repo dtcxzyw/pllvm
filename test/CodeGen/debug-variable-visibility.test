@@ -1,0 +1,80 @@
+; REQUIRES: target-x86
+; RUN: %pllvm -g --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --check-prefix=IR --input-file=%t.ll
+; RUN: %pllvm -g --target=x86_64-unknown-linux-gnu --emit-obj %s -o %t.o
+; RUN: %llvm-dwarfdump --debug-info %t.o | %FileCheck %s --check-prefix=O0
+; RUN: %pllvm -g -O2 --target=x86_64-unknown-linux-gnu --emit-obj %s -o %t.opt.o
+; RUN: %llvm-dwarfdump --debug-info %t.opt.o | %FileCheck %s --check-prefix=O2
+
+; Parameters are described once at entry and again before their first use.
+; IR: #dbg_value(i32 %a, ![[A:[0-9]+]], !DIExpression(), {{![0-9]+}})
+; IR-NEXT: #dbg_value(i32 %b, ![[B:[0-9]+]], !DIExpression(), {{![0-9]+}})
+; IR-NEXT: #dbg_value(i32 %c, ![[C:[0-9]+]], !DIExpression(), {{![0-9]+}})
+; IR-NEXT: #dbg_value(i32 %a, ![[A]], !DIExpression(), {{![0-9]+}})
+; IR-NEXT: #dbg_value(i32 %b, ![[B]], !DIExpression(), {{![0-9]+}})
+; IR-NEXT: %first = add i32 %a, %b
+
+; A named SSA result is described at its definition and again where it is
+; used, so it stays visible after unrelated instructions.
+; IR-NEXT: #dbg_value(i32 %first, ![[FIRST:[0-9]+]], !DIExpression(), {{![0-9]+}})
+; IR: %other = mul i32 %b, %c
+; IR-NEXT: #dbg_value(i32 %other, ![[OTHER:[0-9]+]], !DIExpression(), {{![0-9]+}})
+; IR-NEXT: #dbg_value(i32 %first, ![[FIRST]], !DIExpression(), {{![0-9]+}})
+; IR-NEXT: #dbg_value(i32 %other, ![[OTHER]], !DIExpression(), {{![0-9]+}})
+; IR-NEXT: %second = add i32 %first, %other
+; IR-NEXT: #dbg_value(i32 %second, ![[SECOND:[0-9]+]], !DIExpression(), {{![0-9]+}})
+; IR-NEXT: #dbg_value(i32 %second, ![[SECOND]], !DIExpression(), {{![0-9]+}})
+; IR-NEXT: ret i32 %second
+
+; Locals stay visible without optimization.
+; O0: DW_TAG_subprogram
+; O0: DW_AT_name ("calc")
+; O0: DW_TAG_formal_parameter
+; O0: DW_AT_location
+; O0: DW_AT_name ("a")
+; O0: DW_TAG_formal_parameter
+; O0: DW_AT_location
+; O0: DW_AT_name ("b")
+; O0: DW_TAG_formal_parameter
+; O0: DW_AT_location
+; O0: DW_AT_name ("c")
+; O0: DW_TAG_variable
+; O0: DW_AT_location
+; O0: DW_AT_name ("first")
+; O0: DW_TAG_variable
+; O0: DW_AT_location
+; O0: DW_AT_name ("other")
+; O0: DW_TAG_variable
+; O0: DW_AT_location
+; O0: DW_AT_name ("second")
+
+; The same records keep the locals visible after the optimizer rewrites the
+; function.
+; O2: DW_TAG_subprogram
+; O2: DW_AT_name ("calc")
+; O2: DW_TAG_formal_parameter
+; O2: DW_AT_location
+; O2: DW_AT_name ("a")
+; O2: DW_TAG_formal_parameter
+; O2: DW_AT_location
+; O2: DW_AT_name ("b")
+; O2: DW_TAG_formal_parameter
+; O2: DW_AT_location
+; O2: DW_AT_name ("c")
+; O2: DW_TAG_variable
+; O2: DW_AT_location
+; O2: DW_AT_name ("first")
+; O2: DW_TAG_variable
+; O2: DW_AT_location
+; O2: DW_AT_name ("other")
+; O2: DW_TAG_variable
+; O2: DW_AT_location
+; O2: DW_AT_name ("second")
+
+define i32 @calc(i32 %a, i32 %b, i32 %c) {
+entry:
+  %first = add i32 %a, %b
+  %other = mul i32 %b, %c
+  %second = add i32 %first, %other
+  ret i32 %second
+}

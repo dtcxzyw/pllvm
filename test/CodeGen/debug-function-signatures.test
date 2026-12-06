@@ -1,0 +1,112 @@
+; REQUIRES: target-x86
+; RUN: %pllvm -g --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --check-prefix=IR --input-file=%t.ll
+; RUN: %FileCheck %s --check-prefix=NOMEMBER --input-file=%t.ll
+; RUN: %pllvm -g --target=x86_64-unknown-linux-gnu --emit-obj %s -o %t.o
+; RUN: %llvm-dwarfdump --debug-info %t.o | %FileCheck %s --check-prefix=DWARF
+
+; The generated signature lists the return type, every parameter type, and a
+; trailing null for the variadic arguments.
+; IR-DAG: !{{[0-9]+}} = !{!{{[0-9]+}}, !{{[0-9]+}}, !{{[0-9]+}}}
+; IR-DAG: !{{[0-9]+}} = !{null}
+; IR-DAG: !{{[0-9]+}} = !{!{{[0-9]+}}, !{{[0-9]+}}, null}
+
+; Opaque pointers use a derived pointer type without a pointee.
+; IR-DAG: !DIDerivedType(tag: DW_TAG_pointer_type, baseType: null, size: {{[0-9]+}}, align: {{[0-9]+}})
+; IR-DAG: !DIDerivedType(tag: DW_TAG_pointer_type, baseType: null, size: {{[0-9]+}}, align: {{[0-9]+}}, dwarfAddressSpace: 1)
+
+; Aggregate parameters stay forward-declared; no field list is built.
+; IR-DAG: !DICompositeType(tag: DW_TAG_structure_type, name: "Pair", {{.*}}flags: DIFlagFwdDecl)
+; IR-DAG: !DICompositeType(tag: DW_TAG_structure_type, name: "struct", {{.*}}flags: DIFlagFwdDecl)
+
+; pllvm never describes struct fields.
+; NOMEMBER-NOT: !DIDerivedType(tag: DW_TAG_member
+; NOMEMBER-NOT: !DICompositeType(tag: DW_TAG_structure_type, name: "Pair", {{.*}}elements:
+
+; DWARF: DW_TAG_subprogram
+; DWARF: DW_AT_name ("calc")
+; DWARF: DW_AT_type ({{.*}} "i64")
+; DWARF: DW_TAG_formal_parameter
+; DWARF: DW_AT_name ("a")
+; DWARF: DW_AT_type ({{.*}} "i32")
+; DWARF: DW_TAG_formal_parameter
+; DWARF: DW_AT_name ("b")
+; DWARF: DW_AT_type ({{.*}} "double")
+
+; A void function has no return type and no parameters.
+; DWARF: DW_AT_name ("nothing")
+; DWARF-NOT: DW_AT_type
+; DWARF-NOT: DW_TAG_formal_parameter
+; DWARF: DW_AT_name ("variadic")
+; DWARF: DW_AT_type ({{.*}} "i32")
+; DWARF: DW_TAG_formal_parameter
+; DWARF: DW_AT_name ("p")
+; DWARF: DW_AT_type ({{.*}} "void *")
+; DWARF: DW_TAG_unspecified_parameters
+
+; DWARF: DW_AT_name ("pair")
+; DWARF: DW_AT_type ({{.*}} "Pair")
+; DWARF: DW_AT_name ("v")
+; DWARF: DW_AT_type ({{.*}} "Pair")
+
+; DWARF: DW_AT_name ("pointers")
+; DWARF: DW_AT_type ({{.*}} "void *")
+; DWARF: DW_AT_name ("p")
+
+; DWARF: DW_AT_name ("as_pointer")
+; DWARF: DW_AT_name ("q")
+
+; DWARF: DW_AT_name ("anon")
+; DWARF: DW_AT_type ({{.*}} "struct")
+; DWARF: DW_AT_name ("v")
+; DWARF: DW_AT_type ({{.*}} "struct")
+
+; DWARF-DAG: DW_TAG_pointer_type
+; DWARF-DAG: DW_AT_name ("Pair")
+; DWARF-DAG: DW_AT_declaration (true)
+
+; pllvm never describes struct fields.
+; DWARF-NOT: DW_TAG_member
+; DWARF-NOT: DW_AT_data_member_location
+; DWARF-NOT: DW_AT_name ("ptr")
+
+declare i32 @callee(i32, double)
+
+define i64 @calc(i32 %a, double %b) {
+entry:
+  %r = call i32 @callee(i32 %a, double %b)
+  %w = sext i32 %r to i64
+  ret i64 %w
+}
+
+define void @nothing() {
+entry:
+  ret void
+}
+
+define i32 @variadic(ptr %p, ...) {
+entry:
+  ret i32 0
+}
+
+define { i32, i8 } @anon({ i32, i8 } %v) {
+entry:
+  ret { i32, i8 } %v
+}
+
+%Pair = type { i32, double }
+
+define %Pair @pair(%Pair %v) {
+entry:
+  ret %Pair %v
+}
+
+define ptr @pointers(ptr %p) {
+entry:
+  ret ptr %p
+}
+
+define ptr addrspace(1) @as_pointer(ptr addrspace(1) %q) {
+entry:
+  ret ptr addrspace(1) %q
+}

@@ -1,0 +1,34 @@
+; REQUIRES: target-x86
+; RUN: %pllvm -g --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --check-prefix=IR --input-file=%t.ll
+; RUN: %pllvm -g --target=x86_64-unknown-linux-gnu --emit-obj %s -o %t.o
+; RUN: %llvm-dwarfdump --debug-info %t.o | %FileCheck %s --check-prefix=DWARF
+
+; An invoke result is defined on the normal edge, so its debug value starts
+; the normal destination instead of following the terminator.
+; IR: %r = invoke i32 @may_throw()
+; IR: ok:
+; IR-NEXT: #dbg_value(i32 %r, ![[R:[0-9]+]], !DIExpression(), {{![0-9]+}})
+; IR-NEXT: #dbg_value(i32 %r, ![[R]], !DIExpression(), {{![0-9]+}})
+; IR-NEXT: #dbg_value(i32 %x, !{{[0-9]+}}, !DIExpression(), {{![0-9]+}})
+; IR-NEXT: %sum = add i32 %r, %x
+; IR: ![[R]] = !DILocalVariable(name: "r"
+
+; DWARF: DW_AT_name ("invoke_user")
+; DWARF: DW_TAG_variable
+; DWARF: DW_AT_location
+; DWARF: DW_AT_name ("r")
+
+declare i32 @may_throw()
+declare i32 @pers(...)
+
+define i32 @invoke_user(i32 %x) personality ptr @pers {
+entry:
+  %r = invoke i32 @may_throw() to label %ok unwind label %err
+ok:
+  %sum = add i32 %r, %x
+  ret i32 %sum
+err:
+  %lp = landingpad { ptr, i32 } cleanup
+  resume { ptr, i32 } %lp
+}

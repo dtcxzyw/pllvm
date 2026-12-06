@@ -1,0 +1,60 @@
+; RUN: %pllvm -g -gdwarf-5 --emit-obj %s -o %t.dwarf5.o
+; RUN: %llvm-dwarfdump --debug-info %t.dwarf5.o | %FileCheck %s --check-prefix=DWARF5
+; RUN: %pllvm -g -O2 --emit-obj %s -o %t.opt.o
+; RUN: %llvm-dwarfdump --debug-info %t.opt.o | %FileCheck %s --check-prefix=OPT
+; RUN: %pllvm -g -gsplit-dwarf --emit-obj %s -o %t.split.o
+; RUN: %llvm-dwarfdump --debug-info %t.split.dwo | %FileCheck %s --check-prefix=SPLIT
+; RUN: %pllvm -g -gpubnames --emit-obj %s -o %t.pub.o
+; RUN: %llvm-dwarfdump --debug-gnu-pubnames %t.pub.o | %FileCheck %s --check-prefix=PUB
+; RUN: %pllvm -gline-tables-only --emit-obj %s -o %t.mlt.o
+; RUN: %llvm-dwarfdump --debug-info %t.mlt.o | %FileCheck %s --check-prefix=MLT
+; RUN: %llvm-dwarfdump --debug-line %t.mlt.o | %FileCheck %s --check-prefix=LINE
+; RUN: %llvm-dwarfdump --debug-info %t.dwarf5.o | %FileCheck %s --check-prefix=NOMEMBER
+
+; DWARF 5 keeps the function signature, locals, and globals.
+; DWARF5: DW_TAG_subprogram
+; DWARF5: DW_AT_name ("calc")
+; DWARF5: DW_AT_type ({{.*}} "i32")
+; DWARF5: DW_TAG_formal_parameter
+; DWARF5: DW_AT_name ("x")
+; DWARF5: DW_TAG_variable
+; DWARF5: DW_AT_name ("tmp")
+; DWARF5: DW_TAG_variable
+; DWARF5: DW_AT_name ("counter")
+
+; Optimized objects keep the local visible through its use.
+; OPT: DW_AT_name ("calc")
+; OPT: DW_TAG_variable
+; OPT: DW_AT_name ("tmp")
+; OPT: DW_AT_name ("counter")
+
+; The split unit carries the types, variables, and globals.
+; SPLIT: DW_TAG_subprogram
+; SPLIT: DW_AT_name ("calc")
+; SPLIT: DW_TAG_variable
+; SPLIT: DW_AT_name ("tmp")
+; SPLIT: DW_AT_name ("counter")
+
+; Global names from the generated debug info reach the public name table.
+; PUB: FUNCTION "calc"
+; PUB: VARIABLE "counter"
+
+; Line-tables-only keeps the line table and omits subprograms and variables.
+; MLT-NOT: DW_TAG_subprogram
+; MLT-NOT: DW_TAG_variable
+; MLT-NOT: DW_TAG_base_type
+; LINE: debug_line
+
+; Aggregate types remain forward declarations.
+; NOMEMBER-NOT: DW_TAG_member
+; NOMEMBER-NOT: DW_AT_data_member_location
+
+%Pair = type { i32, i32 }
+
+@counter = global i32 0
+
+define i32 @calc(i32 %x, %Pair %pair) {
+entry:
+  %tmp = add i32 %x, 1
+  ret i32 %tmp
+}

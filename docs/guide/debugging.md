@@ -1,27 +1,45 @@
 # Debugging
 
-pllvm emits source-location debug information. It does not try to reconstruct a
-high-level type system or a variable model: the source is IR-shaped and values
-are SSA, so line tables are enough for breakpoints, stepping, and sample
-profiles.
+pllvm emits source-level debug information for an IR-shaped language: the
+source is SSA, and every instruction has an exact source location. A debugger
+can set breakpoints, step, inspect functions, parameters, named SSA values, and
+global variables, and print scalar and pointer values.
 
 ## What you get
 
-With `-g`, each module gets a compile unit, files, subprograms, and source
-locations. Every instruction carries `!dbg` metadata pointing at the `.pll` file,
-line, and column that produced it, including instructions produced by templates,
-macros, and quotes.
+With `-g`, each module gets a compile unit, files, subprograms, function
+signatures, global variables, and source locations. Every instruction carries
+`!dbg` metadata pointing at the `.pll` file, line, and column that produced it,
+including instructions produced by templates, macros, and quotes.
+
+Each generated subprogram has a `DISubroutineType` built from the LLVM function
+type: the return type, every parameter type, and a trailing null for a variadic
+function. A `void` return has no return type, and a variadic function produces
+`DW_TAG_unspecified_parameters`. The signature also covers unnamed aggregate
+types; those stay declarations, as described below.
 
 Named SSA results and parameters get `DILocalVariable` records and
-`#dbg_value`; an alloca gets `#dbg_declare`. `-gline-tables-only` emits line
-tables without variables. A function that supplies its own `!dbg` subprogram
-keeps manual control: pllvm does not add generated variables to it.
+`#dbg_value`. A value is described at its definition and again immediately
+before instructions that use it, which keeps parameters and named results
+visible at their use sites after unrelated instructions and register
+allocation. An alloca gets `#dbg_declare` and is not repeated as a value.
+`-gline-tables-only` emits line tables without types, variables, or globals. A
+function that supplies its own `!dbg` subprogram keeps manual control: pllvm
+does not add generated variables to it.
 
-Variable types are reconstructed from the IR type. `iN` becomes a signed
-integer, `i1` a boolean, floating-point types keep their width, `ptr` is an
-address, and arrays and fixed vectors are arrays. Structure types are
-forward-declared, so a debugger can print scalars and addresses but not the
-fields of a pllvm-defined struct.
+Variable and function types are reconstructed from the LLVM type. `iN` becomes
+a signed integer, `i1` a boolean, and floating-point types keep their width.
+`ptr` becomes a `DW_TAG_pointer_type`; LLVM IR has opaque pointers, so the
+pointee is unknown, while the size, alignment, and DWARF address space describe
+the pointer itself. Arrays and fixed vectors keep their element type and
+bounds. Structure types are forward-declared, so a debugger can name the type
+and print scalars and addresses but not the fields of a pllvm-defined struct.
+
+Named global definitions get a `DIGlobalVariableExpression` attached to the
+global, with the compile unit's file and type. Global declarations do not.
+SemIR does not record a source line for a global, so its declaration line is
+the start of the compile unit's file. An explicit `!dbg` attachment on a global
+suppresses the generated entry.
 
 The compiler reads and preserves `#dbg_value`, `#dbg_declare`, and `#dbg_label`
 records. Do not rewrite them to the legacy `llvm.dbg.*` intrinsics. Standard
@@ -111,8 +129,15 @@ These options do not change the source paths used in diagnostics.
 
 ## Limitations
 
-- Struct variables are forward-declared; their fields and layout are not
-  described.
+- Struct and aggregate types are forward-declared; their fields and member
+  layout are not described. LLVM IR has no struct memory object to attach field
+  locations to, so a debugger can name and address a struct value but cannot
+  expand its fields.
+- Lexical scopes and inlined-at chains are not synthesized for template,
+  macro, or quote code. SemIR records only a line and column for each generated
+  instruction, not the expansion call site or scope nesting. Explicit
+  `DILexicalBlock` and `DILocation` metadata written in a `.pll` file is
+  preserved, including `inlinedAt`.
 - `importC` declarations add only the debug information needed for line
   mapping.
 - Optimized builds keep locations best-effort. Inlining and instruction

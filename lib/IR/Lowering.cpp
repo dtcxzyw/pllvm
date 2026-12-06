@@ -213,12 +213,12 @@ void Lowering::lowerFunction(semir::FunctionId Id) {
         ExplicitSubprogram = true;
     if (!Subprogram) {
       llvm::DISubroutineType *SubroutineType =
-          DebugBuilder->createSubroutineType(
-              DebugBuilder->getOrCreateTypeArray({}));
+          getDebugSubroutineType(LlvmFn->getFunctionType());
       unsigned Line = Function.DebugLine ? Function.DebugLine : 1;
+      // The generated signature is complete, including variadic parameters.
       Subprogram = DebugBuilder->createFunction(
           DebugFile, Sem.Names.get(Function.Name), Sem.Names.get(Function.Name),
-          DebugFile, Line, SubroutineType, Line, llvm::DINode::FlagZero,
+          DebugFile, Line, SubroutineType, Line, llvm::DINode::FlagPrototyped,
           llvm::DISubprogram::SPFlagDefinition);
     }
     LlvmFn->setSubprogram(Subprogram);
@@ -227,6 +227,8 @@ void Lowering::lowerFunction(semir::FunctionId Id) {
   }
 
   PendingPhiValues.clear();
+  DebugValues.clear();
+  PendingEdgeDebugValues.clear();
   Values.resize(Sem.Values.size(), nullptr);
   for (size_t I = 0; I != Function.Params.size(); ++I) {
     if (I < LlvmFn->arg_size()) {
@@ -261,9 +263,12 @@ void Lowering::lowerFunction(semir::FunctionId Id) {
   }
   PendingPhiValues.clear();
   if (DebugBuilder && !SuppressAutoDebugInfo) {
-    if (llvm::DISubprogram *Subprogram = Subprograms.lookup(LlvmFn))
+    if (llvm::DISubprogram *Subprogram = Subprograms.lookup(LlvmFn)) {
       emitParameterDebugInfo(Function, LlvmFn, Subprogram);
+      emitUseDebugInfo(LlvmFn, Subprogram);
+    }
   }
+  DebugValues.clear();
   SuppressAutoDebugInfo = false;
   if (llvm::Error Error = verifyLoweredFunction(Function, *LlvmFn)) {
     emitIROnError();
@@ -491,6 +496,8 @@ llvm::Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
       Variable->setCodeModel(
           static_cast<llvm::CodeModel::Model>(Global.CodeModel));
     Globals[I] = Variable;
+    if (DebugBuilder)
+      emitGlobalDebugInfo(Global, Variable);
   }
 
   // Aliases before function bodies so source-level references resolve.
