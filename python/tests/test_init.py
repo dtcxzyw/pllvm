@@ -5,6 +5,7 @@ import argparse
 import pytest
 import tomlkit
 
+from pllvm_pkg import cli
 from pllvm_pkg.init import command_init
 
 
@@ -167,6 +168,12 @@ def test_init_uses_name_option(tmp_path):
     root = tmp_path / "directory"
     assert command_init(_args(root, name="custom", vcs="none")) == 0
     assert _manifest(root)["package"]["name"] == "custom"
+
+
+def test_init_is_wired_into_cli(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["init", "package", "--vcs", "none"]) == 0
+    assert (tmp_path / "package" / "pllvm.toml").exists()
 
 
 def test_init_defaults_to_current_directory(tmp_path, monkeypatch):

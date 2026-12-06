@@ -10,6 +10,7 @@ The package tool is the normal entry point for applications:
 
 ```sh
 pllvm new hello --bin          # create a package
+pllvm init .                   # initialize a package in an existing directory
 pllvm build                    # build the default targets
 pllvm run                      # build and run the default binary
 pllvm test                     # build and run test targets
@@ -32,7 +33,10 @@ in-process libtest equivalent. A failing target does not stop the remaining
 targets, and the command exits with the first failure code.
 
 `pllvm new` initializes a Git repository by default unless the package is
-already inside one. Pass `--vcs none` to skip that.
+already inside one. Pass `--vcs none` to skip that. `pllvm init [path]` adds a
+package to an existing directory without overwriting sources or an existing
+manifest. It infers a library or binary from `src/lib.pll` or `src/main.pll`
+unless `--lib` or `--bin` is given.
 
 Dependencies are managed with `pllvm add`, `pllvm remove`, `pllvm fetch`,
 `pllvm update`, and `pllvm vendor`. `pllvm tree` prints the resolved graph, and

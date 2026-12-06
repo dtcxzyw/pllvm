@@ -115,6 +115,7 @@ from .features import (
     plan_workspace_features,
     resolve_features,
 )
+from .init import command_init
 from .manifest import (
     validate_manifest,
 )
@@ -438,6 +439,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_global_options(new)
     new.set_defaults(func=command_new, lib=False)
+    init = subcommands.add_parser(
+        "init", help="initialize a package in an existing directory"
+    )
+    init.add_argument("path", nargs="?", default=".")
+    init.add_argument("--name")
+    init.add_argument("--lib", action="store_true")
+    init.add_argument("--bin", action="store_true")
+    init.add_argument(
+        "--vcs",
+        choices=["git", "none"],
+        default="git",
+        help="version control to initialize (default: git)",
+    )
+    _add_global_options(init)
+    init.set_defaults(func=command_init, lib=False, bin=False)
     build = subcommands.add_parser("build", help="build the current package")
     build.add_argument("--release", action="store_true")
     build.add_argument("--profile")

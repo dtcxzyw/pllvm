@@ -79,8 +79,8 @@ static std::string findPython() {
 
 static bool isPackageCommand(llvm::StringRef Argument) {
   return llvm::StringSwitch<bool>(Argument)
-      .Cases({"new", "build", "run", "add", "remove", "tree", "clean", "vendor",
-              "fetch", "update", "test", "bench", "check", "metadata",
+      .Cases({"new", "init", "build", "run", "add", "remove", "tree", "clean",
+              "vendor", "fetch", "update", "test", "bench", "check", "metadata",
               "export"},
              true)
       .Default(false);
