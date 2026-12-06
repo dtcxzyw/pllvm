@@ -22,9 +22,9 @@ from .build_scripts import (
 )
 from .config import apply_environment, target_settings
 from .dependencies import (
-    _dependency_root,
     _effective_dependency,
     _workspace_lock_document,
+    active_dependency_map,
     artifact_cache_path,
     dependency_flags,
     dependency_library_objects,
@@ -140,6 +140,25 @@ def _target_message(target: Target) -> dict:
     }
 
 
+def _dev_dependencies_enabled(args: argparse.Namespace) -> bool:
+    """Return whether selected targets can use dev-dependencies."""
+    if getattr(args, "command", "") in ("test", "bench"):
+        return True
+    if any(
+        getattr(args, name, False)
+        for name in ("tests", "benches", "examples", "all_targets")
+    ):
+        return True
+    if any(
+        getattr(args, name, None) for name in ("test_name", "bench_name", "example")
+    ):
+        return True
+    for value in getattr(args, "check_files", None) or []:
+        if any(part in ("tests", "benches", "examples") for part in Path(value).parts):
+            return True
+    return False
+
+
 def _package_message_id(document, root: Path) -> str:
     package = document.get("package", {})
     name = str(package.get("name", root.name))
@@ -199,6 +218,8 @@ def command_build(args: argparse.Namespace) -> int:
                             getattr(args, "features", None),
                             bool(getattr(args, "all_features", False)),
                             bool(getattr(args, "no_default_features", False)),
+                            include_dev=_dev_dependencies_enabled(args),
+                            target=getattr(args, "target", None),
                         )
             nested_args = []
             for member in members:
@@ -665,6 +686,8 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             getattr(args, "features", None),
             bool(getattr(args, "all_features", False)),
             bool(getattr(args, "no_default_features", False)),
+            include_dev=_dev_dependencies_enabled(args),
+            target=getattr(args, "target", None),
         )
         with state.lock:
             state.feature_plans = plans
@@ -675,6 +698,8 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             getattr(args, "features", None),
             bool(getattr(args, "all_features", False)),
             bool(getattr(args, "no_default_features", False)),
+            target=getattr(args, "target", None),
+            include_dev=_dev_dependencies_enabled(args),
         )
     enabled_by_root = {path: plan.enabled_dependencies for path, plan in plans.items()}
 
@@ -682,95 +707,85 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
     output_dir.mkdir(parents=True, exist_ok=True)
     jobs = getattr(args, "jobs", None) or min(32, os.cpu_count() or 1)
     slots = state.limiter(jobs)
+    include_dev = _dev_dependencies_enabled(args)
 
-    def dependency_roots(table: str, feature_aware: bool) -> list[Path]:
-        roots: list[Path] = []
-        dependencies = document.get(table, {})
-        if not isinstance(dependencies, dict):
-            return roots
-        for name, spec in dependencies.items():
-            effective, _ = _effective_dependency(str(name), spec, patches)
-            if not isinstance(effective, dict):
-                continue
-            if (
-                feature_aware
-                and effective.get("optional") is True
-                and (str(name) not in selection.enabled_dependencies)
-            ):
-                continue
-            if "git" in effective:
-                dependency_root = ensure_git_dependency(
-                    str(name), effective, root, offline
-                )
-            elif "path" in effective:
-                dependency_root = (root / str(effective["path"])).resolve()
-            else:
-                raise SystemExit(
-                    f"pllvm: dependency '{name}' is not a path or git source"
-                )
-            if not (dependency_root / MANIFEST).exists():
-                raise SystemExit(
-                    f"pllvm: dependency '{name}' has no {MANIFEST} in "
-                    f"'{dependency_root}'"
-                )
-            if dependency_root not in roots:
-                roots.append(dependency_root)
+    def dependency_roots(
+        kinds: tuple[str, ...], feature_aware: bool
+    ) -> list[tuple[Path, str, object, str | None]]:
+        roots: list[tuple[Path, str, object, str | None]] = []
+        for kind in kinds:
+            selected = active_dependency_map(
+                document,
+                target=args.target,
+                include_dev=kind == "dev",
+                include_build=kind == "build",
+                kinds=(kind,),
+                enabled=selection.enabled_dependencies if feature_aware else None,
+            )
+            for name, spec in selected.items():
+                effective, _ = _effective_dependency(name, spec, patches)
+                if not isinstance(effective, dict):
+                    continue
+                if "git" in effective:
+                    dependency_root = ensure_git_dependency(
+                        name, effective, root, offline
+                    )
+                elif "path" in effective:
+                    dependency_root = (root / str(effective["path"])).resolve()
+                else:
+                    raise SystemExit(
+                        f"pllvm: dependency '{name}' is not a path or git source"
+                    )
+                if not (dependency_root / MANIFEST).exists():
+                    raise SystemExit(
+                        f"pllvm: dependency '{name}' has no {MANIFEST} in "
+                        f"'{dependency_root}'"
+                    )
+                child_target = None if kind == "build" else args.target
+                roots.append((dependency_root, name, effective, child_target))
         return roots
 
-    dependencies_roots = dependency_roots("dependencies", True)
-    build_roots = dependency_roots("build-dependencies", False)
-    build_root_keys = {root.resolve() for root in build_roots}
-    all_roots = list(dict.fromkeys(dependencies_roots + build_roots))
+    dependencies_roots = dependency_roots(("normal",), True)
+    dev_roots = dependency_roots(("dev",), True) if include_dev else []
+    build_roots = dependency_roots(("build",), False)
+    build_dependency_roots = list(dict.fromkeys(entry[0] for entry in build_roots))
+    jobs_by_root: dict[tuple[Path, str | None], dict] = {}
+    for dependency_root, name, spec, child_target in (
+        dependencies_roots + dev_roots + build_roots
+    ):
+        key = (dependency_root.resolve(), child_target)
+        job = jobs_by_root.get(key)
+        if job is None:
+            job = {
+                "root": dependency_root,
+                "target": child_target,
+                "specs": [],
+            }
+            jobs_by_root[key] = job
+        job["specs"].append((name, spec))
     stack = tuple(getattr(args, "build_stack", ()))
-    if all_roots:
+    if jobs_by_root:
         with concurrent.futures.ThreadPoolExecutor(
             max_workers=max(1, int(jobs))
         ) as executor:
             futures = []
-            for dependency_root in all_roots:
-                dep_document = load_manifest(dependency_root / MANIFEST)
-                dep_name = str(
-                    dep_document.get("package", {}).get("name", dependency_root.name)
-                )
-                spec = None
-                spec_key = dep_name
-                for table in ("dependencies", "build-dependencies"):
-                    entries = document.get(table, {})
-                    if not isinstance(entries, dict):
-                        continue
-                    for name, candidate in entries.items():
-                        effective, _ = _effective_dependency(
-                            str(name), candidate, patches
-                        )
-                        if not isinstance(effective, dict):
-                            continue
-                        try:
-                            candidate_root = _dependency_root(
-                                root, str(name), effective, offline
-                            ).resolve()
-                        except SystemExit:
-                            continue
-                        if candidate_root == dependency_root.resolve():
-                            spec = effective
-                            spec_key = str(name)
-                            break
-                    if spec is not None:
-                        break
+            for job in jobs_by_root.values():
+                dependency_root = job["root"]
                 features: list[str] = []
-                defaults = True
-                if isinstance(spec, dict):
-                    features, defaults = dependency_feature_requests(
-                        spec, selection, spec_key
+                defaults = False
+                for name, spec in job["specs"]:
+                    requested, requested_defaults = dependency_feature_requests(
+                        spec, selection, name
                     )
+                    for feature in requested:
+                        if feature not in features:
+                            features.append(feature)
+                    defaults = defaults or requested_defaults
                 nested = argparse.Namespace(
                     command="build",
                     release=args.release,
                     profile=getattr(args, "profile", None),
-                    target=(
-                        None
-                        if dependency_root.resolve() in build_root_keys
-                        else getattr(args, "target", None)
-                    ),
+                    target=job["target"],
                     offline=getattr(args, "offline", False),
                     jobs=getattr(args, "jobs", None),
                     python=getattr(args, "python", None),
@@ -792,15 +807,64 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             for future in futures:
                 if future.result() != 0:
                     return 1
-    for dependency_root in dependencies_roots:
-        prepare_dependency_api(dependency_root, profile, args.target)
-    flags = dependency_flags(
-        document, root, profile, args.target, offline, patches, enabled_by_root
-    )
-    for object_path in dependency_library_objects(
-        root, profile, args.target, patches, None, enabled_by_root
+    for dependency_root in dict.fromkeys(
+        entry[0] for entry in dependencies_roots + dev_roots
     ):
+        prepare_dependency_api(dependency_root, profile, args.target)
+    normal_flags = dependency_flags(
+        document,
+        root,
+        profile,
+        args.target,
+        offline,
+        patches,
+        enabled_by_root,
+        kinds=("normal",),
+    )
+    flags = list(normal_flags)
+    normal_objects = dependency_library_objects(
+        root,
+        profile,
+        args.target,
+        patches,
+        None,
+        enabled_by_root,
+        kinds=("normal",),
+    )
+    for object_path in normal_objects:
         flags.extend(["--link-object", object_path])
+    normal_packages = {
+        normal_flags[index + 1].split("=", 1)[0]
+        for index, argument in enumerate(normal_flags)
+        if argument == "--package" and index + 1 < len(normal_flags)
+    }
+    dev_flags: list[str] = []
+    dev_objects: list[str] = []
+    if include_dev:
+        dev_flags = dependency_flags(
+            document,
+            root,
+            profile,
+            args.target,
+            offline,
+            patches,
+            enabled_by_root,
+            kinds=("dev",),
+            skip_packages=normal_packages,
+        )
+        dev_objects = [
+            object_path
+            for object_path in dependency_library_objects(
+                root,
+                profile,
+                args.target,
+                patches,
+                None,
+                enabled_by_root,
+                kinds=("dev",),
+            )
+            if object_path not in normal_objects
+        ]
     dialect = package.get("dialect")
     if dialect is not None:
         flags.extend(["--dialect", str(dialect)])
@@ -1052,7 +1116,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
     if configured_script and not build_script.exists():
         raise SystemExit(f"pllvm: configured build script '{build_script}' not found")
     build_dependency_dirs: dict[str, str] = {}
-    for build_root in build_roots:
+    for build_root in build_dependency_roots:
         dep_name = package_name_for(build_root)
         build_dependency_dirs[dep_name] = str(build_root)
         key = "".join(
@@ -1203,12 +1267,13 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
     support_objects["bin"] = list(support_objects["lib"])
     for kind in ("test", "bench", "example"):
         sources = _support_sources(root, all_targets, kind)
+        kind_flags = flags + dev_flags if include_dev else flags
         status = precompile_sources(
             root,
             package_name,
             sources,
             root / DEFAULT_TARGET_DIR[kind],
-            flags + check_flags,
+            kind_flags + check_flags,
             cache_dir / f"prebuilt-{kind}s",
             jobs,
             flat_stem=False,
@@ -1458,6 +1523,10 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         if not group:
             continue
         group_flags = list(flags)
+        if include_dev and kind in ("test", "bench", "example"):
+            group_flags.extend(dev_flags)
+            for object_path in dev_objects:
+                group_flags.extend(["--link-object", object_path])
         prebuilt = cache_dir / "prebuilt"
         if prebuilt.is_dir():
             group_flags[0:0] = [

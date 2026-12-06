@@ -57,6 +57,8 @@ from .config import (
     set_active_config,
 )
 from .dependencies import (
+    DEPENDENCY_KINDS,
+    DEPENDENCY_TABLES,
     _dependency_root,
     _dependency_search_roots,
     _effective_dependency,
@@ -65,17 +67,25 @@ from .dependencies import (
     _run_git,
     _to_toml,
     _workspace_lock_document,
+    active_dependency_declarations,
+    active_dependency_map,
     artifact_cache_path,
+    declared_dependency_map,
     dependency_flags,
     dependency_library_objects,
+    dependency_source_signature,
     ensure_git_dependency,
     ensure_lock,
     fetch_dependency_graph,
     git_cache_path,
     git_revision,
+    iter_dependency_declarations,
     load_lock_commits,
     load_lock_entries,
+    parse_cfg_expression,
     prepare_dependency_api,
+    target_condition_matches,
+    validate_target_condition,
     write_lockfile,
 )
 from .export import (
@@ -183,6 +193,7 @@ from .workspace import (
     package_name_for,
     package_output_dir,
     resolve_manifest,
+    resolve_manifest_inheritance,
     save_manifest,
     vendor_root,
     workspace_default_members,
@@ -197,6 +208,8 @@ from .workspace import (
 __all__ = [
     "C_SOURCE_SUFFIXES",
     "DEFAULT_TARGET_DIR",
+    "DEPENDENCY_KINDS",
+    "DEPENDENCY_TABLES",
     "EXPORT_MARKER",
     "LOCKFILE",
     "MANIFEST",
@@ -280,6 +293,8 @@ __all__ = [
     "_verify_vendor",
     "_workspace_lock_document",
     "_workspace_patterns",
+    "active_dependency_declarations",
+    "active_dependency_map",
     "apply_build_script_result",
     "artifact_cache_path",
     "build_parser",
@@ -301,9 +316,11 @@ __all__ = [
     "command_update",
     "command_vendor",
     "compiler",
+    "declared_dependency_map",
     "dependency_feature_requests",
     "dependency_flags",
     "dependency_library_objects",
+    "dependency_source_signature",
     "ensure_git_dependency",
     "ensure_lock",
     "fetch_dependency_graph",
@@ -313,6 +330,7 @@ __all__ = [
     "git_revision",
     "host_executable",
     "host_target_triple",
+    "iter_dependency_declarations",
     "library_artifact_name",
     "library_artifact_path",
     "load_build_script_cache",
@@ -325,6 +343,7 @@ __all__ = [
     "package_is_workspace_member",
     "package_name_for",
     "package_output_dir",
+    "parse_cfg_expression",
     "parse_crate_types",
     "plan_feature_graph",
     "plan_workspace_features",
@@ -333,14 +352,17 @@ __all__ = [
     "prepare_package_api",
     "resolve_build_python",
     "resolve_features",
+    "resolve_manifest_inheritance",
     "resolve_profile",
     "run_build_script",
     "save_build_script_cache",
     "save_manifest",
     "select_targets",
+    "target_condition_matches",
     "target_output_path",
     "target_platform",
     "validate_manifest",
+    "validate_target_condition",
     "vendor_root",
     "workspace_default_members",
     "workspace_members",
@@ -556,10 +578,24 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("--git", required=True)
     add.add_argument("--tag", required=True)
     add.add_argument("--optional", action="store_true")
+    add_kind = add.add_mutually_exclusive_group()
+    add_kind.add_argument("--dev", action="store_true")
+    add_kind.add_argument("--build", action="store_true")
+    add.add_argument(
+        "--target",
+        help="target triple or cfg expression for a target-specific dependency",
+    )
     _add_global_options(add)
     add.set_defaults(func=command_add)
     remove = subcommands.add_parser("remove", help="remove a dependency")
     remove.add_argument("name")
+    remove_kind = remove.add_mutually_exclusive_group()
+    remove_kind.add_argument("--dev", action="store_true")
+    remove_kind.add_argument("--build", action="store_true")
+    remove.add_argument(
+        "--target",
+        help="target triple or cfg expression for a target-specific dependency",
+    )
     _add_global_options(remove)
     remove.set_defaults(func=command_remove)
     tree = subcommands.add_parser("tree", help="print the dependency tree")

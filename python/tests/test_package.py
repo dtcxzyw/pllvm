@@ -263,20 +263,26 @@ def test_manifest_rejects_version_dependency_without_patch(tmp_path):
         raise AssertionError("version dependency was accepted")
 
 
-def test_manifest_rejects_dev_and_target_dependencies(tmp_path):
+def test_manifest_accepts_dev_and_target_dependencies(tmp_path):
     manifest = tmp_path / "pllvm.toml"
-    for table in (
-        '[dev-dependencies]\nfoo = { path = "../foo" }\n',
-        "[target.'cfg(unix)'.dependencies]\nfoo = { path = \"../foo\" }\n",
-    ):
-        manifest.write_text('[package]\nname = "bad"\nversion = "0.1.0"\n' + table)
-        document = cli.load_manifest(manifest)
-        try:
-            cli.validate_manifest(document, tmp_path)
-        except SystemExit as error:
-            assert "not supported" in str(error)
-        else:
-            raise AssertionError("unsupported dependency table was accepted")
+    manifest.write_text(
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[dev-dependencies]\ndev = { path = "../dev" }\n'
+        "[target.'cfg(unix)'.dependencies]\n"
+        'unix = { path = "../unix" }\n'
+        "[target.'cfg(windows)'.dev-dependencies]\n"
+        'win = { path = "../win" }\n'
+        "[target.'cfg(any(unix, windows))'.build-dependencies]\n"
+        'tool = { path = "../tool" }\n'
+    )
+    document = cli.load_manifest(manifest)
+    cli.validate_manifest(document, tmp_path)
+    assert [entry.name for entry in cli.iter_dependency_declarations(document)] == [
+        "dev",
+        "unix",
+        "win",
+        "tool",
+    ]
 
 
 def test_manifest_accepts_version_dependency_with_patch(tmp_path):

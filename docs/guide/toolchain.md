@@ -39,8 +39,27 @@ manifest. It infers a library or binary from `src/lib.pll` or `src/main.pll`
 unless `--lib` or `--bin` is given.
 
 Dependencies are managed with `pllvm add`, `pllvm remove`, `pllvm fetch`,
-`pllvm update`, and `pllvm vendor`. `pllvm tree` prints the resolved graph, and
-`pllvm metadata` prints a machine-readable package description.
+`pllvm update`, and `pllvm vendor`. `pllvm add` writes a git dependency pinned
+to a tag into `[dependencies]` by default. `--dev` selects
+`[dev-dependencies]`, `--build` selects `[build-dependencies]`, and
+`--target <triple-or-cfg>` selects a target-specific table:
+
+```sh
+pllvm add serde --git https://github.com/example/serde --tag v1
+pllvm add test-helper --git https://github.com/example/helper --tag v1 --dev
+pllvm add win-tool --git https://github.com/example/tool --tag v1 \
+  --build --target x86_64-pc-windows-msvc
+```
+
+`--optional` marks a normal or dev dependency as optional; build dependencies
+cannot be optional. `pllvm remove` takes the same `--dev`, `--build`, and
+`--target` selectors. If a name exists in more than one table and the selectors
+do not identify a single entry, the command reports the ambiguity instead of
+guessing.
+
+`pllvm tree` prints the resolved graph with dependency kinds (`normal`, `dev`,
+`build`) and target conditions, and `pllvm metadata` prints a machine-readable
+package description with the same dependency information.
 
 Build and test commands report one target at a time. On a terminal they use a
 single updating status line; in CI they print one `[done/total]` line per

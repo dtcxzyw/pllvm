@@ -12,17 +12,21 @@ import sys
 from pathlib import Path
 
 import tomlkit
+from tomlkit.items import KeyType, SingleKey
 
 from .build import BuildState, command_build
 from .config import apply_environment, target_settings
 from .dependencies import (
+    DEPENDENCY_TABLES,
     _dependency_root,
     _effective_dependency,
     _workspace_lock_document,
     ensure_git_dependency,
     fetch_dependency_graph,
+    iter_dependency_declarations,
     load_lock_commits,
     load_lock_entries,
+    validate_target_condition,
     write_lockfile,
 )
 from .features import _feature_table, resolve_features
@@ -40,6 +44,7 @@ from .workspace import (
     find_workspace_root,
     host_executable,
     load_manifest,
+    load_manifest_raw,
     lock_root,
     package_output_dir,
     package_start,
@@ -170,7 +175,7 @@ def command_new(args: argparse.Namespace) -> int:
         )
     if workspace is not None and workspace != root.resolve():
         workspace_manifest = workspace / MANIFEST
-        workspace_document = load_manifest(workspace_manifest)
+        workspace_document = load_manifest_raw(workspace_manifest)
         table = workspace_document.get("workspace")
         if isinstance(table, dict) and root.resolve() not in set(
             workspace_members(workspace, workspace_document)
@@ -514,19 +519,18 @@ def command_metadata(args: argparse.Namespace) -> int:
         )
         if getattr(args, "no_deps", False):
             continue
-        dependencies = package_document.get("dependencies", {})
         patches = package_document.get("patch", {})
         if not isinstance(patches, dict):
             patches = {}
-        if not isinstance(dependencies, dict):
-            continue
-        for name, spec in dependencies.items():
-            effective, actual = _effective_dependency(str(name), spec, patches)
+        for declaration in iter_dependency_declarations(package_document):
+            effective, _ = _effective_dependency(
+                declaration.name, declaration.spec, patches
+            )
             if not isinstance(effective, dict):
                 continue
             dependency_root = _dependency_root(
                 package_root,
-                str(name),
+                declaration.name,
                 effective,
                 bool(getattr(args, "offline", False)),
             ).resolve()
@@ -537,6 +541,9 @@ def command_metadata(args: argparse.Namespace) -> int:
 
     dependency_entries: dict[str, list[dict]] = {key: [] for key in ids.values()}
     nodes: dict[str, dict] = {}
+    node_dependencies: dict[str, dict[tuple[str, str], dict]] = {
+        key: {} for key in ids.values()
+    }
     for package_root, package_id in ids.items():
         package_document = package_documents[package_root]
         selection = resolve_features(
@@ -548,6 +555,8 @@ def command_metadata(args: argparse.Namespace) -> int:
             bool(getattr(args, "no_default_features", False))
             if package_root == start_root
             else False,
+            target=getattr(args, "target", None),
+            include_dev=True,
         )
         nodes[package_id] = {
             "id": package_id,
@@ -557,51 +566,60 @@ def command_metadata(args: argparse.Namespace) -> int:
         }
         if getattr(args, "no_deps", False):
             continue
-        dependencies = package_document.get("dependencies", {})
         patches = package_document.get("patch", {})
         if not isinstance(patches, dict):
             patches = {}
-        if not isinstance(dependencies, dict):
-            continue
-        for name, spec in dependencies.items():
-            effective, actual = _effective_dependency(str(name), spec, patches)
+        for declaration in iter_dependency_declarations(package_document):
+            effective, actual = _effective_dependency(
+                declaration.name, declaration.spec, patches
+            )
             if not isinstance(effective, dict):
                 continue
             dependency_root = _dependency_root(
                 package_root,
-                str(name),
+                declaration.name,
                 effective,
                 bool(getattr(args, "offline", False)),
             ).resolve()
             dependency_id = ids.get(dependency_root)
             if dependency_id is None:
                 continue
+            kind = None if declaration.kind == "normal" else declaration.kind
             dependency_entries[package_id].append(
                 {
                     "name": actual,
                     "source": None,
                     "req": "*",
-                    "kind": None,
-                    "rename": None if actual == str(name) else str(name),
+                    "kind": kind,
+                    "kind_name": declaration.kind,
+                    "rename": None if actual == declaration.name else declaration.name,
                     "optional": bool(effective.get("optional", False)),
                     "uses_default_features": bool(
                         effective.get("default-features", True)
                     ),
                     "features": list(effective.get("features", [])),
-                    "target": None,
+                    "target": declaration.target,
                     "registry": None,
                 }
             )
-            nodes[package_id]["dependencies"].append(dependency_id)
-            nodes[package_id]["deps"].append(
-                {
-                    "name": str(name),
+            if dependency_id not in nodes[package_id]["dependencies"]:
+                nodes[package_id]["dependencies"].append(dependency_id)
+            key = (declaration.name, dependency_id)
+            entry = node_dependencies[package_id].get(key)
+            if entry is None:
+                entry = {
+                    "name": declaration.name,
                     "pkg": dependency_id,
-                    "dep_kinds": [{"kind": None, "target": None}],
+                    "dep_kinds": [],
                 }
-            )
+                node_dependencies[package_id][key] = entry
+            dep_kind = {"kind": kind, "target": declaration.target}
+            if dep_kind not in entry["dep_kinds"]:
+                entry["dep_kinds"].append(dep_kind)
     for package in packages:
         package["dependencies"] = dependency_entries.get(package["id"], [])
+    for package_id, entries in node_dependencies.items():
+        nodes[package_id]["deps"] = list(entries.values())
     member_ids = [ids[member] for member in members if member in ids]
     default_ids = [ids[member] for member in default_members if member in ids]
     output = {
@@ -621,17 +639,90 @@ def command_metadata(args: argparse.Namespace) -> int:
     return 0
 
 
+def _dependency_table(document, table: str, target: str | None):
+    if target is None:
+        return document.get(table)
+    targets = document.get("target")
+    if not isinstance(targets, dict):
+        return None
+    group = targets.get(target)
+    if not isinstance(group, dict):
+        return None
+    return group.get(table)
+
+
+def _dependency_location(document, name: str, target: str | None = None):
+    locations = []
+    for kind in ("normal", "dev", "build"):
+        table = DEPENDENCY_TABLES[kind]
+        if target is None:
+            targets = document.get("target")
+            conditions = [None]
+            if isinstance(targets, dict):
+                conditions.extend(str(key) for key in targets)
+        else:
+            conditions = [target]
+        for condition in conditions:
+            entries = _dependency_table(document, table, condition)
+            if isinstance(entries, dict) and name in entries:
+                locations.append((condition, kind))
+    return locations
+
+
+def _remove_dependency_table(document, table: str, target: str | None) -> None:
+    if target is None:
+        if table in document:
+            del document[table]
+        return
+    targets = document.get("target")
+    if not isinstance(targets, dict):
+        return
+    group = targets.get(target)
+    if not isinstance(group, dict):
+        return
+    if table in group:
+        del group[table]
+    if not group:
+        del targets[target]
+
+
 def command_add(args: argparse.Namespace) -> int:
     manifest_path = resolve_manifest(args)
-    document = load_manifest(manifest_path)
-    dependencies = document.setdefault("dependencies", tomlkit.table())
+    document = load_manifest_raw(manifest_path)
+    kind = "dev" if getattr(args, "dev", False) else "normal"
+    if getattr(args, "build", False):
+        kind = "build"
+    table_name = DEPENDENCY_TABLES[kind]
+    target = getattr(args, "target", None)
+    container = document
+    if target is not None:
+        targets = document.get("target")
+        if not isinstance(targets, dict):
+            targets = tomlkit.table()
+            document["target"] = targets
+        group = targets.get(target)
+        if not isinstance(group, dict):
+            group = tomlkit.table()
+            key = (
+                SingleKey(str(target), KeyType.Literal)
+                if "'" not in str(target)
+                else str(target)
+            )
+            targets[key] = group
+        container = group
+    dependencies = container.get(table_name)
+    if not isinstance(dependencies, dict):
+        dependencies = tomlkit.table()
+        container[table_name] = dependencies
     table = tomlkit.inline_table()
     table["git"] = args.git
     table["tag"] = args.tag
     if getattr(args, "optional", False):
         table["optional"] = True
     dependencies[args.name] = table
-    validate_manifest(document, manifest_path.parent)
+    # Validate a resolved copy so inheritance syntax in the saved manifest is
+    # preserved.
+    validate_manifest(tomlkit.parse(tomlkit.dumps(document)), manifest_path.parent)
     save_manifest(manifest_path, document)
     print(f"added dependency '{args.name}'")
     return 0
@@ -639,11 +730,33 @@ def command_add(args: argparse.Namespace) -> int:
 
 def command_remove(args: argparse.Namespace) -> int:
     manifest_path = resolve_manifest(args)
-    document = load_manifest(manifest_path)
-    dependencies = document.get("dependencies", {})
-    if args.name not in dependencies:
+    document = load_manifest_raw(manifest_path)
+    target = getattr(args, "target", None)
+    if target is not None:
+        validate_target_condition(target)
+    kinds = ["normal", "dev", "build"]
+    if getattr(args, "dev", False):
+        kinds = ["dev"]
+    elif getattr(args, "build", False):
+        kinds = ["build"]
+    locations = [
+        location
+        for location in _dependency_location(document, args.name, target)
+        if location[1] in kinds
+    ]
+    if not locations:
         raise SystemExit(f"pllvm: dependency '{args.name}' not found")
-    del dependencies[args.name]
+    if len(locations) > 1:
+        raise SystemExit(
+            f"pllvm: dependency '{args.name}' is ambiguous; select one table "
+            "with --dev, --build, or --target"
+        )
+    condition, kind = locations[0]
+    table_name = DEPENDENCY_TABLES[kind]
+    entries = _dependency_table(document, table_name, condition)
+    del entries[args.name]
+    if not entries:
+        _remove_dependency_table(document, table_name, condition)
     save_manifest(manifest_path, document)
     print(f"removed dependency '{args.name}'")
     return 0
@@ -662,36 +775,56 @@ def command_tree(args: argparse.Namespace) -> int:
         roots = [root]
     visited: set[Path] = set()
 
-    def visit(package_root: Path, package_document, depth: int) -> None:
+    def visit(
+        package_root: Path,
+        package_document,
+        depth: int,
+        edge_label: str | None = None,
+    ) -> None:
         package = package_document.get("package", {})
         name = str(package.get("name", package_root.name))
-        print(f"{'  ' * depth}{name} {package_root}")
+        print(edge_label or f"{'  ' * depth}{name} {package_root}")
         if package_root in visited:
             return
         visited.add(package_root)
-        dependencies = package_document.get("dependencies", {})
-        if not isinstance(dependencies, dict):
-            return
-        for dependency, spec in dependencies.items():
-            if isinstance(spec, str):
-                print(f"{'  ' * (depth + 1)}{dependency} {spec}")
+        patches = package_document.get("patch", {})
+        if not isinstance(patches, dict):
+            patches = {}
+        for declaration in iter_dependency_declarations(package_document):
+            effective, actual = _effective_dependency(
+                declaration.name, declaration.spec, patches
+            )
+            annotations = [declaration.kind]
+            if declaration.target is not None:
+                annotations.append(declaration.target)
+            if actual != declaration.name:
+                annotations.append(f"as {actual}")
+            suffix = f" [{', '.join(annotations)}]" if annotations else ""
+            label = f"{'  ' * (depth + 1)}{declaration.name}{suffix}"
+            if not isinstance(effective, dict):
+                print(f"{label} {effective}")
                 continue
-            if not isinstance(spec, dict):
-                continue
-            if "path" in spec:
-                dependency_root = (package_root / str(spec["path"])).resolve()
-            elif "git" in spec:
-                dependency_root = vendor_root(package_root) / "vendor" / dependency
-                if spec.get("path"):
-                    dependency_root = dependency_root / str(spec["path"])
+            if "path" in effective:
+                dependency_root = (package_root / str(effective["path"])).resolve()
+            elif "git" in effective:
+                dependency_root = (
+                    vendor_root(package_root) / "vendor" / declaration.name
+                )
+                if effective.get("path"):
+                    dependency_root = dependency_root / str(effective["path"])
             else:
-                print(f"{'  ' * (depth + 1)}{dependency} {spec}")
+                print(f"{label} {effective}")
                 continue
             dependency_manifest = dependency_root / MANIFEST
             if dependency_manifest.exists():
-                visit(dependency_root, load_manifest(dependency_manifest), depth + 1)
+                visit(
+                    dependency_root,
+                    load_manifest(dependency_manifest),
+                    depth + 1,
+                    f"{label} {dependency_root}",
+                )
             else:
-                print(f"{'  ' * (depth + 1)}{dependency} {dependency_root}")
+                print(f"{label} {dependency_root}")
 
     if workspace is not None:
         print(f"workspace {root}")
@@ -778,45 +911,49 @@ def command_vendor(args: argparse.Namespace) -> int:
         document = _workspace_lock_document(workspace)
     else:
         document = load_manifest(manifest_path)
-    dependencies = document.get("dependencies", {})
     vendor = vendor_root(root) / "vendor"
     vendor.mkdir(exist_ok=True)
     entries = []
-    if isinstance(dependencies, dict):
-        for name, spec in dependencies.items():
-            if isinstance(spec, dict) and "path" in spec and "git" not in spec:
-                source = (root / str(spec["path"])).resolve()
-                if not source.is_dir():
-                    raise SystemExit(
-                        f"pllvm: path dependency '{name}' directory "
-                        f"'{source}' does not exist"
-                    )
-                target = vendor / name
-                resolved_target = target.resolve()
-                if (
-                    source == resolved_target
-                    or source in resolved_target.parents
-                    or resolved_target in source.parents
-                ):
-                    raise SystemExit(
-                        f"pllvm: cannot vendor path dependency '{name}' from "
-                        f"'{source}' because it overlaps the vendor directory"
-                    )
-                if target.exists() or target.is_symlink():
-                    _remove_path(target)
-                shutil.copytree(source, target)
-                entries.append({"name": str(name), "path": str(name)})
-                print(f"vendored {name} from {source}")
-            elif isinstance(spec, dict) and "git" in spec:
-                ensure_git_dependency(
-                    str(name), spec, root, bool(getattr(args, "offline", False))
+    seen: set[str] = set()
+    for declaration in iter_dependency_declarations(document):
+        name = declaration.name
+        spec = declaration.spec
+        if name in seen:
+            continue
+        seen.add(name)
+        if isinstance(spec, dict) and "path" in spec and "git" not in spec:
+            source = (root / str(spec["path"])).resolve()
+            if not source.is_dir():
+                raise SystemExit(
+                    f"pllvm: path dependency '{name}' directory "
+                    f"'{source}' does not exist"
                 )
-                entry = {"name": str(name), "path": str(name)}
-                commits = load_lock_commits(root)
-                if str(name) in commits:
-                    entry["commit"] = commits[str(name)]
-                entries.append(entry)
-                print(f"vendored {name} from {spec['git']}")
+            target = vendor / name
+            resolved_target = target.resolve()
+            if (
+                source == resolved_target
+                or source in resolved_target.parents
+                or resolved_target in source.parents
+            ):
+                raise SystemExit(
+                    f"pllvm: cannot vendor path dependency '{name}' from "
+                    f"'{source}' because it overlaps the vendor directory"
+                )
+            if target.exists() or target.is_symlink():
+                _remove_path(target)
+            shutil.copytree(source, target)
+            entries.append({"name": str(name), "path": str(name)})
+            print(f"vendored {name} from {source}")
+        elif isinstance(spec, dict) and "git" in spec:
+            ensure_git_dependency(
+                str(name), spec, root, bool(getattr(args, "offline", False))
+            )
+            entry = {"name": str(name), "path": str(name)}
+            commits = load_lock_commits(root)
+            if str(name) in commits:
+                entry["commit"] = commits[str(name)]
+            entries.append(entry)
+            print(f"vendored {name} from {spec['git']}")
     status = command_lock(args)
     lock = lock_root(root) / LOCKFILE
     manifest = tomlkit.document()

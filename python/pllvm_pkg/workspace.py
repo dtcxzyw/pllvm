@@ -39,7 +39,10 @@ def find_workspace_root(start: Path) -> Path | None:
         manifest = cursor / MANIFEST
         if manifest.exists():
             try:
-                document = load_manifest(manifest)
+                # Discover the workspace from raw manifests. Fully loaded
+                # manifests resolve workspace inheritance, which needs the
+                # workspace root, so discovery must not call load_manifest.
+                document = _parse_toml(manifest, "manifest")
             except (OSError, SystemExit):
                 document = None
             if document is not None and workspace_table(document) is not None:
@@ -49,6 +52,152 @@ def find_workspace_root(start: Path) -> Path | None:
         cursor = cursor.parent
     _WORKSPACE_CACHE[key] = found
     return found
+
+
+def _copy_toml_value(value):
+    if isinstance(value, dict):
+        table = tomlkit.inline_table()
+        for key, entry in value.items():
+            table[str(key)] = _copy_toml_value(entry)
+        return table
+    if isinstance(value, list):
+        return [_copy_toml_value(entry) for entry in value]
+    return value
+
+
+def _workspace_manifest(root: Path) -> tuple[Path, tomlkit.TOMLDocument] | None:
+    workspace = find_workspace_root(root)
+    if workspace is None:
+        return None
+    return workspace, _parse_toml(workspace / MANIFEST, "manifest")
+
+
+def _workspace_package_template(root: Path) -> dict | None:
+    lookup = _workspace_manifest(root)
+    if lookup is None:
+        return None
+    _, document = lookup
+    table = document.get("workspace")
+    if not isinstance(table, dict):
+        return None
+    package = table.get("package")
+    return package if isinstance(package, dict) else None
+
+
+def _dependency_table_entries(document):
+    """Yield dependency table mappings with their target condition."""
+    for table in ("dependencies", "dev-dependencies", "build-dependencies"):
+        entries = document.get(table)
+        if isinstance(entries, dict):
+            yield str(table), None, entries
+    targets = document.get("target")
+    if not isinstance(targets, dict):
+        return
+    for condition, group in targets.items():
+        if not isinstance(group, dict):
+            continue
+        for table in ("dependencies", "dev-dependencies", "build-dependencies"):
+            entries = group.get(table)
+            if isinstance(entries, dict):
+                yield str(table), str(condition), entries
+
+
+def _workspace_dependency_template(root: Path, name: str):
+    lookup = _workspace_manifest(root)
+    if lookup is None:
+        raise SystemExit(
+            f"pllvm: dependency '{name}' sets workspace = true outside a workspace"
+        )
+    _, document = lookup
+    table = document.get("workspace")
+    dependencies = table.get("dependencies") if isinstance(table, dict) else None
+    if not isinstance(dependencies, dict):
+        raise SystemExit(
+            f"pllvm: dependency '{name}' sets workspace = true, but "
+            "[workspace.dependencies] is not defined"
+        )
+    template = dependencies.get(name)
+    if template is None:
+        raise SystemExit(
+            f"pllvm: dependency '{name}' sets workspace = true, but "
+            "[workspace.dependencies] has no entry for it"
+        )
+    return lookup[0], template
+
+
+def _merge_workspace_dependency(name: str, spec: dict, workspace: Path, template):
+    overrides = set(spec) - {"workspace", "features", "optional", "default-features"}
+    if overrides:
+        key = sorted(overrides)[0]
+        raise SystemExit(
+            f"pllvm: dependency '{name}' cannot override '{key}' when workspace = true"
+        )
+    if not isinstance(template, dict):
+        if "features" in spec or "optional" in spec or "default-features" in spec:
+            raise SystemExit(
+                f"pllvm: workspace dependency '{name}' uses a version string "
+                "and cannot be extended with member options"
+            )
+        return template
+    merged = tomlkit.inline_table()
+    for key, value in template.items():
+        merged[str(key)] = _copy_toml_value(value)
+    if merged.get("workspace") is True:
+        raise SystemExit(
+            f"pllvm: [workspace.dependencies].{name} cannot set workspace = true"
+        )
+    if "path" in merged and not str(merged["path"]).strip():
+        raise SystemExit(f"pllvm: workspace dependency '{name}' has an empty path")
+    if "path" in merged and "git" not in merged:
+        path = Path(str(merged["path"]))
+        if not path.is_absolute():
+            path = workspace / path
+        merged["path"] = str(path.resolve())
+    features = merged.get("features", [])
+    member_features = spec.get("features", [])
+    if not isinstance(features, list) or not isinstance(member_features, list):
+        raise SystemExit(
+            f"pllvm: workspace dependency '{name}' features must be a list"
+        )
+    if features or member_features:
+        combined = list(dict.fromkeys([*features, *member_features]))
+        merged["features"] = combined
+    for key in ("optional", "default-features"):
+        if key in spec:
+            merged[key] = spec[key]
+    return merged
+
+
+def resolve_manifest_inheritance(document: tomlkit.TOMLDocument, root: Path) -> None:
+    """Resolve [workspace.package] and [workspace.dependencies] inheritance."""
+    package = document.get("package")
+    if isinstance(package, dict):
+        inherited = [
+            str(key)
+            for key, value in package.items()
+            if isinstance(value, dict) and value.get("workspace") is True
+        ]
+        if inherited:
+            template = _workspace_package_template(root)
+            if template is None:
+                raise SystemExit(
+                    f"pllvm: package field '{inherited[0]}' sets workspace = true, "
+                    "but [workspace.package] is not defined"
+                )
+            for key in inherited:
+                if key not in template:
+                    raise SystemExit(
+                        f"pllvm: [workspace.package] does not define '{key}'"
+                    )
+                package[key] = _copy_toml_value(template[key])
+    for _table, _condition, entries in _dependency_table_entries(document):
+        for name, spec in entries.items():
+            if not isinstance(spec, dict) or spec.get("workspace") is not True:
+                continue
+            workspace, template = _workspace_dependency_template(root, str(name))
+            entries[name] = _merge_workspace_dependency(
+                str(name), spec, workspace, template
+            )
 
 
 def _workspace_patterns(root: Path, values) -> list[Path]:
@@ -211,8 +360,15 @@ def _parse_toml(path: Path, kind: str) -> tomlkit.TOMLDocument:
         raise SystemExit(f"pllvm: failed to parse {kind} '{path}': {error}") from None
 
 
-def load_manifest(path: Path) -> tomlkit.TOMLDocument:
+def load_manifest_raw(path: Path) -> tomlkit.TOMLDocument:
+    """Load a manifest without resolving workspace inheritance."""
     return _parse_toml(path, "manifest")
+
+
+def load_manifest(path: Path) -> tomlkit.TOMLDocument:
+    document = _parse_toml(path, "manifest")
+    resolve_manifest_inheritance(document, path.parent)
+    return document
 
 
 def load_lockfile(path: Path) -> tomlkit.TOMLDocument:

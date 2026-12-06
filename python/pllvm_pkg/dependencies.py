@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import os
+import platform
 import shutil
+import struct
 import subprocess
+import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import tomlkit
@@ -17,6 +21,7 @@ from .workspace import (
     _hash_tree,
     _remove_path,
     compiler,
+    host_target_triple,
     load_lockfile,
     load_manifest,
     lock_root,
@@ -26,6 +31,534 @@ from .workspace import (
     workspace_members,
     workspace_root_for_package,
 )
+
+DEPENDENCY_KINDS = ("normal", "dev", "build")
+
+DEPENDENCY_TABLES = {
+    "normal": "dependencies",
+    "dev": "dev-dependencies",
+    "build": "build-dependencies",
+}
+
+_TARGET_VALUE_KEYS = {
+    "target_arch": "arch",
+    "target_os": "os",
+    "target_family": "family",
+    "target_env": "env",
+    "target_vendor": "vendor",
+    "target_pointer_width": "pointer_width",
+}
+
+_UNIX_SYSTEMS = {
+    "aix",
+    "android",
+    "darwin",
+    "dragonfly",
+    "freebsd",
+    "fuchsia",
+    "haiku",
+    "horizon",
+    "illumos",
+    "ios",
+    "linux",
+    "macos",
+    "netbsd",
+    "nto",
+    "openbsd",
+    "redox",
+    "solaris",
+    "tvos",
+    "visionos",
+    "vxworks",
+    "watchos",
+}
+
+
+@dataclass(frozen=True)
+class DependencyDeclaration:
+    name: str
+    spec: object
+    kind: str
+    target: str | None = None
+
+
+@dataclass(frozen=True)
+class _TargetInfo:
+    arch: str
+    os: str
+    family: str
+    env: str
+    vendor: str
+    pointer_width: str
+
+
+def _normalize_arch(value: str) -> str:
+    arch = value.lower()
+    if arch.startswith("x86_64") or arch.startswith("amd64"):
+        return "x86_64"
+    if arch.startswith(("i386", "i486", "i586", "i686")):
+        return "x86"
+    if arch.startswith("x86"):
+        return "x86"
+    if arch.startswith("aarch64") or arch.startswith("arm64"):
+        return "aarch64"
+    if arch.startswith(("arm", "thumb")):
+        return "arm"
+    if arch.startswith("riscv64"):
+        return "riscv64"
+    if arch.startswith("riscv32"):
+        return "riscv32"
+    if arch.startswith(("powerpc64", "ppc64")):
+        return "powerpc64"
+    if arch.startswith(("powerpc", "ppc")):
+        return "powerpc"
+    if arch.startswith("mips64"):
+        return "mips64"
+    if arch.startswith("mips"):
+        return "mips"
+    if arch.startswith("s390x"):
+        return "s390x"
+    if arch.startswith("sparc64"):
+        return "sparc64"
+    if arch.startswith("sparc"):
+        return "sparc"
+    if arch.startswith("wasm64"):
+        return "wasm64"
+    if arch.startswith("wasm32"):
+        return "wasm32"
+    if arch.startswith("loongarch64"):
+        return "loongarch64"
+    if arch.startswith("loongarch32"):
+        return "loongarch32"
+    return arch
+
+
+_POINTER_WIDTHS = {
+    "x86_64": "64",
+    "x86": "32",
+    "aarch64": "64",
+    "arm": "32",
+    "riscv64": "64",
+    "riscv32": "32",
+    "powerpc64": "64",
+    "powerpc": "32",
+    "mips64": "64",
+    "mips": "32",
+    "s390x": "64",
+    "sparc64": "64",
+    "sparc": "32",
+    "wasm64": "64",
+    "wasm32": "32",
+    "loongarch64": "64",
+    "loongarch32": "32",
+}
+
+
+def _target_os(value: str) -> str:
+    system = value.lower()
+    if system in ("darwin", "macos", "macosx"):
+        return "macos"
+    if system in ("win32", "windows", "winnt"):
+        return "windows"
+    for name in (
+        "linux",
+        "freebsd",
+        "netbsd",
+        "openbsd",
+        "dragonfly",
+        "solaris",
+        "illumos",
+        "android",
+        "ios",
+        "tvos",
+        "watchos",
+        "visionos",
+        "wasi",
+        "emscripten",
+        "fuchsia",
+        "haiku",
+        "redox",
+        "none",
+        "unknown",
+    ):
+        if system.startswith(name):
+            return name
+    return system or "unknown"
+
+
+def _target_env(value: str) -> str:
+    environment = value.lower()
+    for name in (
+        "gnu",
+        "musl",
+        "msvc",
+        "uclibc",
+        "newlib",
+        "sgx",
+        "ohos",
+        "android",
+        "sim",
+        "macabi",
+        "llvm",
+    ):
+        if environment.startswith(name):
+            return name
+    if environment in ("", "unknown", "none"):
+        return ""
+    return environment
+
+
+def _target_family(arch: str, system: str) -> str:
+    if system == "windows":
+        return "windows"
+    if system in _UNIX_SYSTEMS:
+        return "unix"
+    if arch.startswith("wasm") or system in ("wasi", "emscripten"):
+        return "wasm"
+    return ""
+
+
+def _target_info_from_triple(triple: str) -> _TargetInfo:
+    parts = [part for part in triple.split("-") if part]
+    arch = _normalize_arch(parts[0]) if parts else "unknown"
+    if len(parts) >= 3:
+        vendor = parts[1]
+        system = _target_os(parts[2])
+        env = _target_env("-".join(parts[3:])) if len(parts) > 3 else ""
+    elif len(parts) == 2:
+        vendor = "unknown"
+        system = _target_os(parts[1])
+        env = ""
+    else:
+        vendor = "unknown"
+        system = "unknown"
+        env = ""
+    return _TargetInfo(
+        arch=arch,
+        os=system,
+        family=_target_family(arch, system),
+        env=env,
+        vendor=vendor,
+        pointer_width=_POINTER_WIDTHS.get(arch, ""),
+    )
+
+
+def _host_target_info() -> _TargetInfo:
+    arch = _normalize_arch(platform.machine() or "unknown")
+    if os.name == "nt":
+        system, vendor, environment = "windows", "pc", "msvc"
+    elif sys.platform == "darwin":
+        system, vendor, environment = "macos", "apple", ""
+    else:
+        system = "linux" if sys.platform.startswith("linux") else sys.platform
+        vendor, environment = "unknown", "gnu" if system == "linux" else ""
+    return _TargetInfo(
+        arch=arch,
+        os=system,
+        family=_target_family(arch, system),
+        env=environment,
+        vendor=vendor,
+        pointer_width=str(struct.calcsize("P") * 8),
+    )
+
+
+def _active_target_info(target: str | None) -> _TargetInfo:
+    triple = target or host_target_triple()
+    if triple:
+        return _target_info_from_triple(triple)
+    return _host_target_info()
+
+
+def _fallback_host_triple() -> str:
+    info = _host_target_info()
+    triple = f"{info.arch}-{info.vendor}-{info.os}"
+    if info.env:
+        triple += f"-{info.env}"
+    return triple
+
+
+class _CfgParser:
+    def __init__(self, text: str, inner: str) -> None:
+        self.text = text
+        self.inner = inner
+        self.pos = 0
+
+    def error(self, message: str):
+        raise SystemExit(f"pllvm: malformed cfg expression '{self.text}': {message}")
+
+    def peek(self) -> str:
+        if self.pos >= len(self.inner):
+            return ""
+        return self.inner[self.pos]
+
+    def skip(self) -> None:
+        while self.pos < len(self.inner) and self.inner[self.pos].isspace():
+            self.pos += 1
+
+    def identifier(self) -> str:
+        start = self.pos
+        if not self.peek() or not (self.peek().isalpha() or self.peek() == "_"):
+            self.error("expected a predicate name")
+        self.pos += 1
+        while self.pos < len(self.inner) and (
+            self.inner[self.pos].isalnum() or self.inner[self.pos] == "_"
+        ):
+            self.pos += 1
+        return self.inner[start : self.pos]
+
+    def string(self) -> str:
+        if self.peek() != '"':
+            self.error("expected a quoted value")
+        self.pos += 1
+        result: list[str] = []
+        while self.pos < len(self.inner):
+            character = self.inner[self.pos]
+            self.pos += 1
+            if character == '"':
+                return "".join(result)
+            if character == "\\":
+                if self.pos >= len(self.inner):
+                    self.error("unterminated escape")
+                escaped = self.inner[self.pos]
+                self.pos += 1
+                result.append({"n": "\n", "t": "\t"}.get(escaped, escaped))
+                continue
+            result.append(character)
+        self.error("unterminated string")
+
+    def expression(self):
+        self.skip()
+        name = self.identifier()
+        self.skip()
+        if self.peek() == "(":
+            if name not in ("all", "any", "not"):
+                self.error(f"unknown predicate function '{name}'")
+            self.pos += 1
+            arguments = []
+            self.skip()
+            if self.peek() == ")":
+                self.pos += 1
+            else:
+                while True:
+                    arguments.append(self.expression())
+                    self.skip()
+                    if self.peek() == ",":
+                        self.pos += 1
+                        self.skip()
+                        if self.peek() == ")":
+                            self.pos += 1
+                            break
+                        continue
+                    if self.peek() == ")":
+                        self.pos += 1
+                        break
+                    self.error("expected ',' or ')'")
+            if name == "not" and len(arguments) != 1:
+                self.error("not() takes exactly one predicate")
+            return (name, tuple(arguments))
+        if self.peek() == "=":
+            if name not in _TARGET_VALUE_KEYS:
+                self.error(f"unsupported predicate '{name}'")
+            self.pos += 1
+            self.skip()
+            return ("key", name, self.string())
+        if name not in ("unix", "windows"):
+            self.error(f"unsupported predicate '{name}'")
+        return ("flag", name)
+
+    def parse(self):
+        self.skip()
+        node = self.expression()
+        self.skip()
+        if self.pos != len(self.inner):
+            self.error("unexpected trailing input")
+        return node
+
+
+def parse_cfg_expression(text: str):
+    """Parse a ``cfg(...)`` target condition or report a clear error."""
+    condition = str(text).strip()
+    if not condition.startswith("cfg(") or not condition.endswith(")"):
+        raise SystemExit(f"pllvm: malformed cfg expression '{condition}'")
+    inner = condition[4:-1]
+    return _CfgParser(condition, inner).parse()
+
+
+def validate_target_condition(condition: str) -> None:
+    """Validate a target table key without evaluating it."""
+    text = str(condition).strip()
+    if text.startswith("cfg"):
+        parse_cfg_expression(text)
+        return
+    if not text or any(character.isspace() for character in text):
+        raise SystemExit(f"pllvm: invalid target condition '{condition}'")
+    if "(" in text or ")" in text:
+        raise SystemExit(f"pllvm: malformed cfg expression '{condition}'")
+
+
+def _evaluate_cfg(node, info: _TargetInfo) -> bool:
+    tag = node[0]
+    if tag == "all":
+        return all(_evaluate_cfg(argument, info) for argument in node[1])
+    if tag == "any":
+        return any(_evaluate_cfg(argument, info) for argument in node[1])
+    if tag == "not":
+        return not _evaluate_cfg(node[1][0], info)
+    if tag == "flag":
+        return node[1] == info.family
+    if tag == "key":
+        actual = getattr(info, _TARGET_VALUE_KEYS[node[1]])
+        return actual == node[2]
+    raise AssertionError(f"unknown cfg node {tag}")
+
+
+def target_condition_matches(condition: str, target: str | None = None) -> bool:
+    """Return whether a target table key applies to the active target."""
+    text = str(condition).strip()
+    if text.startswith("cfg"):
+        return _evaluate_cfg(parse_cfg_expression(text), _active_target_info(target))
+    active = target or host_target_triple() or _fallback_host_triple()
+    return text == active
+
+
+def iter_dependency_declarations(document):
+    """Yield every dependency declaration, including target-specific tables."""
+    for kind in DEPENDENCY_KINDS:
+        entries = document.get(DEPENDENCY_TABLES[kind])
+        if not isinstance(entries, dict):
+            continue
+        for name, spec in entries.items():
+            yield DependencyDeclaration(str(name), spec, kind)
+    targets = document.get("target")
+    if not isinstance(targets, dict):
+        return
+    for condition, group in targets.items():
+        if not isinstance(group, dict):
+            continue
+        validate_target_condition(str(condition))
+        for kind in DEPENDENCY_KINDS:
+            entries = group.get(DEPENDENCY_TABLES[kind])
+            if not isinstance(entries, dict):
+                continue
+            for name, spec in entries.items():
+                yield DependencyDeclaration(str(name), spec, kind, str(condition))
+
+
+def _merge_dependency_specs(specs: list[object]):
+    if all(not isinstance(spec, dict) for spec in specs):
+        return specs[0]
+    dictionaries = [spec for spec in specs if isinstance(spec, dict)]
+    merged = dict(dictionaries[0])
+    features: list[str] = []
+    for spec in dictionaries:
+        for feature in spec.get("features", []):
+            if str(feature) not in features:
+                features.append(str(feature))
+    if features:
+        merged["features"] = features
+    else:
+        merged.pop("features", None)
+    optional = all(
+        isinstance(spec, dict) and spec.get("optional") is True for spec in specs
+    )
+    if optional:
+        merged["optional"] = True
+    else:
+        merged.pop("optional", None)
+    defaults = any(
+        not isinstance(spec, dict) or spec.get("default-features", True) is not False
+        for spec in specs
+    )
+    merged["default-features"] = defaults
+    return merged
+
+
+def active_dependency_declarations(
+    document,
+    target: str | None = None,
+    include_dev: bool = False,
+    include_build: bool = True,
+    kinds: tuple[str, ...] | None = None,
+    enabled: set[str] | None = None,
+):
+    """Yield declarations selected for the active target and dependency kinds."""
+    allowed = set(kinds) if kinds is not None else set(DEPENDENCY_KINDS)
+    for declaration in iter_dependency_declarations(document):
+        if declaration.kind not in allowed:
+            continue
+        if not include_dev and declaration.kind == "dev":
+            continue
+        if not include_build and declaration.kind == "build":
+            continue
+        if declaration.target is not None and not target_condition_matches(
+            declaration.target, target
+        ):
+            continue
+        if (
+            enabled is not None
+            and isinstance(declaration.spec, dict)
+            and declaration.spec.get("optional") is True
+            and declaration.name not in enabled
+        ):
+            continue
+        yield declaration
+
+
+def active_dependency_map(
+    document,
+    target: str | None = None,
+    include_dev: bool = False,
+    include_build: bool = True,
+    kinds: tuple[str, ...] | None = None,
+    enabled: set[str] | None = None,
+) -> dict[str, object]:
+    """Return selected dependencies merged by name, preserving order."""
+    groups: dict[str, list[object]] = {}
+    for declaration in active_dependency_declarations(
+        document, target, include_dev, include_build, kinds, enabled
+    ):
+        groups.setdefault(declaration.name, []).append(declaration.spec)
+    return {name: _merge_dependency_specs(specs) for name, specs in groups.items()}
+
+
+def declared_dependency_map(document, kinds: tuple[str, ...] | None = None):
+    """Return every declared dependency merged by name, ignoring target keys."""
+    allowed = set(kinds) if kinds is not None else set(DEPENDENCY_KINDS)
+    groups: dict[str, list[object]] = {}
+    for declaration in iter_dependency_declarations(document):
+        if declaration.kind not in allowed:
+            continue
+        groups.setdefault(declaration.name, []).append(declaration.spec)
+    return {name: _merge_dependency_specs(specs) for name, specs in groups.items()}
+
+
+def dependency_source_signature(
+    spec, owner_root: Path, name: str | None = None
+) -> tuple:
+    """Return the source identity used to detect conflicting declarations."""
+    if isinstance(spec, str):
+        return ("version", spec)
+    if not isinstance(spec, dict):
+        return ("unknown", repr(spec))
+    actual = str(spec.get("package", name or ""))
+    if "path" in spec and "git" not in spec:
+        path = Path(str(spec["path"]))
+        if not path.is_absolute():
+            path = owner_root / path
+        return ("path", actual, str(path.resolve()))
+    if "git" in spec:
+        return (
+            "git",
+            actual,
+            str(spec.get("git", "")),
+            str(spec.get("rev", "")),
+            str(spec.get("tag", "")),
+            str(spec.get("branch", "")),
+            str(spec.get("path", "")),
+        )
+    if "version" in spec:
+        return ("version", actual, str(spec["version"]))
+    return ("none", actual)
 
 
 def _workspace_lock_document(root: Path) -> tomlkit.TOMLDocument:
@@ -42,25 +575,27 @@ def _workspace_lock_document(root: Path) -> tomlkit.TOMLDocument:
         if not manifest.exists():
             continue
         member_document = load_manifest(manifest)
-        member_dependencies = member_document.get("dependencies", {})
-        if isinstance(member_dependencies, dict):
-            for name, spec in member_dependencies.items():
-                effective = spec
-                if isinstance(spec, dict) and "path" in spec and "git" not in spec:
-                    resolved = (member / str(spec["path"])).resolve()
-                    if package_is_workspace_member(resolved):
-                        continue
-                    effective = tomlkit.inline_table()
-                    for key, value in spec.items():
-                        effective[key] = value
-                    effective["path"] = str(resolved)
-                existing = dependencies.get(str(name))
-                if existing is not None and dict(existing) != dict(effective):
-                    raise SystemExit(
-                        f"pllvm: workspace members require dependency "
-                        f"'{name}' with different sources"
-                    )
-                dependencies[str(name)] = effective
+        for declaration in iter_dependency_declarations(member_document):
+            name = declaration.name
+            spec = declaration.spec
+            effective = spec
+            if isinstance(spec, dict) and "path" in spec and "git" not in spec:
+                resolved = (member / str(spec["path"])).resolve()
+                if package_is_workspace_member(resolved):
+                    continue
+                effective = tomlkit.inline_table()
+                for key, value in spec.items():
+                    effective[key] = value
+                effective["path"] = str(resolved)
+            existing = dependencies.get(name)
+            if existing is not None and dependency_source_signature(
+                existing, root, name
+            ) != dependency_source_signature(effective, member, name):
+                raise SystemExit(
+                    f"pllvm: workspace members require dependency "
+                    f"'{name}' with different sources"
+                )
+            dependencies[name] = effective
         member_patches = member_document.get("patch", {})
         if isinstance(member_patches, dict):
             for name, spec in member_patches.items():
@@ -87,25 +622,24 @@ def load_lock_commits(root: Path) -> dict[str, str]:
 
 def _dependency_search_roots(document: tomlkit.TOMLDocument, root: Path) -> list[Path]:
     roots: list[Path] = []
-    dependencies = document.get("dependencies", {})
     patches = document.get("patch", {})
-    if not isinstance(dependencies, dict):
-        return roots
     if not isinstance(patches, dict):
         patches = {}
-    for name, spec in dependencies.items():
-        effective, _ = _effective_dependency(str(name), spec, patches)
+    for declaration in iter_dependency_declarations(document):
+        effective, _ = _effective_dependency(
+            declaration.name, declaration.spec, patches
+        )
         if not isinstance(effective, dict):
             continue
         if "path" in effective and "git" not in effective:
             candidate = (root / str(effective["path"])).resolve()
         elif "git" in effective:
-            candidate = vendor_root(root) / "vendor" / str(name)
+            candidate = vendor_root(root) / "vendor" / declaration.name
             if effective.get("path"):
                 candidate = candidate / str(effective["path"])
         else:
             continue
-        if candidate.is_dir():
+        if candidate.is_dir() and candidate not in roots:
             roots.append(candidate)
     return roots
 
@@ -121,21 +655,24 @@ def _hash_dependency_tree(digest, manifest_path: Path, stack: tuple[Path, ...]) 
         return
     digest.update(manifest_path.read_bytes())
     _hash_tree(digest, root / "src")
-    dependencies = document.get("dependencies", {})
     patches = document.get("patch", {})
     if not isinstance(patches, dict):
         patches = {}
-    if not isinstance(dependencies, dict):
-        return
-    for name, spec in sorted(dependencies.items()):
-        effective, _ = _effective_dependency(str(name), spec, patches)
+    declarations = sorted(
+        iter_dependency_declarations(document),
+        key=lambda entry: (entry.name, entry.kind, entry.target or ""),
+    )
+    for declaration in declarations:
+        effective, _ = _effective_dependency(
+            declaration.name, declaration.spec, patches
+        )
         if not isinstance(effective, dict):
             continue
         child = None
         if "path" in effective and "git" not in effective:
             child = (root / str(effective["path"])).resolve()
         elif "git" in effective:
-            candidate = vendor_root(root) / "vendor" / str(name)
+            candidate = vendor_root(root) / "vendor" / declaration.name
             if effective.get("path"):
                 candidate = candidate / str(effective["path"])
             if candidate.exists():
@@ -278,15 +815,19 @@ def ensure_lock(root: Path, document: tomlkit.TOMLDocument, offline: bool) -> No
                 )
 
     def visit(
-        owner_root: Path, owner_document: tomlkit.TOMLDocument, stack: tuple[Path, ...]
+        owner_root: Path,
+        owner_document: tomlkit.TOMLDocument,
+        stack: tuple[Path, ...],
+        include_dev: bool = False,
     ) -> None:
-        dependencies = owner_document.get("dependencies", {})
-        if not isinstance(dependencies, dict):
-            return
-        for name, spec in dependencies.items():
-            effective, actual = _effective_dependency(str(name), spec, patches)
+        for declaration in iter_dependency_declarations(owner_document):
+            if declaration.kind == "dev" and not include_dev:
+                continue
+            name = declaration.name
+            spec = declaration.spec
+            effective, actual = _effective_dependency(name, spec, patches)
             if isinstance(effective, str):
-                compare(str(name), effective, actual, owner_root)
+                compare(name, effective, actual, owner_root)
                 continue
             if not isinstance(effective, dict):
                 continue
@@ -294,7 +835,7 @@ def ensure_lock(root: Path, document: tomlkit.TOMLDocument, offline: bool) -> No
                 target = (owner_root / str(effective["path"])).resolve()
                 if package_is_workspace_member(target):
                     continue
-            compare(str(name), effective, actual, owner_root)
+            compare(name, effective, actual, owner_root)
             entry = entries.get(actual)
             if entry is None:
                 continue
@@ -302,7 +843,7 @@ def ensure_lock(root: Path, document: tomlkit.TOMLDocument, offline: bool) -> No
             if "path" in effective and "git" not in effective:
                 dependency_root = (owner_root / str(effective["path"])).resolve()
             elif "git" in effective:
-                candidate = vendor_root(owner_root) / "vendor" / str(name)
+                candidate = vendor_root(owner_root) / "vendor" / name
                 if effective.get("path"):
                     candidate = candidate / str(effective["path"])
                 if candidate.exists():
@@ -317,7 +858,7 @@ def ensure_lock(root: Path, document: tomlkit.TOMLDocument, offline: bool) -> No
                 (*stack, dependency_root),
             )
 
-    visit(root, document, (root,))
+    visit(root, document, (root,), True)
 
 
 def write_lockfile(
@@ -333,7 +874,6 @@ def write_lockfile(
         root = workspace
         document = _workspace_lock_document(workspace)
         patches = None
-    dependencies = document.get("dependencies", {})
     old_commits = load_lock_commits(root)
     if patches is None:
         patches = document.get("patch", {})
@@ -342,22 +882,11 @@ def write_lockfile(
     lock = tomlkit.document()
     packages = tomlkit.array()
     seen: dict[str, Path] = {}
+    seen_versions: set[str] = set()
     signatures: dict[str, tuple] = {}
 
-    def signature(spec, owner_root: Path) -> tuple:
-        if isinstance(spec, dict):
-            if "path" in spec and "git" not in spec:
-                return ("path", str((owner_root / str(spec["path"])).resolve()))
-            if "git" in spec:
-                return (
-                    "git",
-                    str(spec["git"]),
-                    str(spec.get("rev", "")),
-                    str(spec.get("tag", "")),
-                    str(spec.get("branch", "")),
-                    str(spec.get("path", "")),
-                )
-        return ("version", str(spec))
+    def signature(spec, owner_root: Path, name: str) -> tuple:
+        return dependency_source_signature(spec, owner_root, name)
 
     def source_entry(name: str, spec, owner_root: Path) -> tuple[dict, Path | None]:
         entry = {
@@ -398,24 +927,28 @@ def write_lockfile(
             entry["version"] = str(spec)
         return entry, package_root
 
-    def manifest_dependencies(package_root: Path | None) -> tuple[dict, list[str]]:
+    def manifest_dependencies(package_root: Path | None) -> tuple[list, list[str]]:
         if package_root is None:
-            return {}, []
+            return [], []
         manifest_path = package_root / MANIFEST
         if not manifest_path.exists():
-            return {}, []
+            return [], []
         dependency_document = load_manifest(manifest_path)
-        nested = dependency_document.get("dependencies", {})
-        if not isinstance(nested, dict):
-            nested = {}
+        declarations = [
+            declaration
+            for declaration in iter_dependency_declarations(dependency_document)
+            if declaration.kind != "dev"
+        ]
         names = []
-        for name, spec in nested.items():
-            _, actual = _effective_dependency(str(name), spec, patches)
+        for declaration in declarations:
+            _, actual = _effective_dependency(
+                declaration.name, declaration.spec, patches
+            )
             names.append(actual)
-        return nested, names
+        return declarations, list(dict.fromkeys(names))
 
     def check_signature(actual: str, spec, owner_root: Path) -> None:
-        current = signature(spec, owner_root)
+        current = signature(spec, owner_root, actual)
         previous = signatures.get(actual)
         if previous is not None and previous != current:
             raise SystemExit(
@@ -425,16 +958,17 @@ def write_lockfile(
         signatures[actual] = current
 
     def add_transitive(package_root: Path, dep_document, stack: tuple[Path, ...]):
-        nested, _ = manifest_dependencies(package_root)
-        for name, spec in nested.items():
-            effective, actual = _effective_dependency(str(name), spec, patches)
+        declarations, _ = manifest_dependencies(package_root)
+        for declaration in declarations:
+            name = declaration.name
+            effective, actual = _effective_dependency(name, declaration.spec, patches)
             if isinstance(effective, str):
                 continue
             check_signature(actual, effective, package_root)
             if actual in seen:
                 candidate = package_root
                 if isinstance(effective, dict) and "git" in effective:
-                    candidate = vendor_root(package_root) / "vendor" / actual
+                    candidate = vendor_root(package_root) / "vendor" / name
                 if isinstance(effective, dict) and effective.get("path"):
                     candidate = candidate / str(effective["path"])
                 candidate = candidate.resolve()
@@ -444,35 +978,43 @@ def write_lockfile(
                         f"'{seen[actual]}' and '{candidate}'"
                     )
                 continue
+            if actual in seen_versions:
+                continue
             entry, root_path = source_entry(actual, effective, package_root)
             entry["package"] = actual
             child_root = root_path
             _, child_names = manifest_dependencies(child_root)
             entry["dependencies"] = child_names
             packages.append(_to_toml(entry))
-            if child_root is not None and child_root not in stack:
+            if child_root is not None:
                 seen[actual] = child_root
                 child_manifest = child_root / MANIFEST
-                if child_manifest.exists():
+                if child_root not in stack and child_manifest.exists():
                     add_transitive(
                         child_root, load_manifest(child_manifest), (*stack, child_root)
                     )
+            else:
+                seen_versions.add(actual)
 
-    if isinstance(dependencies, dict):
-        for name, spec in dependencies.items():
-            effective, actual = _effective_dependency(str(name), spec, patches)
-            check_signature(actual, effective, root)
-            entry, package_root = source_entry(actual, effective, root)
-            _, names = manifest_dependencies(package_root)
-            entry["dependencies"] = names
-            packages.append(_to_toml(entry))
-            if package_root is not None:
-                seen[actual] = package_root
-                manifest_path = package_root / MANIFEST
-                if manifest_path.exists():
-                    add_transitive(
-                        package_root, load_manifest(manifest_path), (root, package_root)
-                    )
+    for declaration in iter_dependency_declarations(document):
+        name = declaration.name
+        effective, actual = _effective_dependency(name, declaration.spec, patches)
+        check_signature(actual, effective, root)
+        if actual in seen or actual in seen_versions:
+            continue
+        entry, package_root = source_entry(actual, effective, root)
+        _, names = manifest_dependencies(package_root)
+        entry["dependencies"] = names
+        packages.append(_to_toml(entry))
+        if package_root is not None:
+            seen[actual] = package_root
+            manifest_path = package_root / MANIFEST
+            if manifest_path.exists():
+                add_transitive(
+                    package_root, load_manifest(manifest_path), (root, package_root)
+                )
+        else:
+            seen_versions.add(actual)
     lock["version"] = 1
     lock["package"] = packages
     (root / LOCKFILE).write_text(tomlkit.dumps(lock))
@@ -600,20 +1142,21 @@ def fetch_dependency_graph(
     patches: dict,
     offline: bool,
     stack: tuple[Path, ...] | None = None,
+    include_dev: bool = True,
 ) -> None:
     stack = stack or ()
     if owner_root in stack:
         return
-    dependencies = document.get("dependencies", {})
-    if not isinstance(dependencies, dict):
-        return
-    for name, spec in dependencies.items():
-        effective, _ = _effective_dependency(str(name), spec, patches)
+    for declaration in iter_dependency_declarations(document):
+        if declaration.kind == "dev" and not include_dev:
+            continue
+        name = declaration.name
+        effective, _ = _effective_dependency(name, declaration.spec, patches)
         if not isinstance(effective, dict):
             continue
         if "git" in effective:
             dependency_root = ensure_git_dependency(
-                str(name), effective, owner_root, offline
+                name, effective, owner_root, offline
             )
         elif "path" in effective:
             dependency_root = (owner_root / str(effective["path"])).resolve()
@@ -630,6 +1173,7 @@ def fetch_dependency_graph(
             patches,
             offline,
             (*stack, dependency_root),
+            include_dev=False,
         )
 
 
@@ -714,7 +1258,11 @@ def dependency_library_objects(
     patches: dict,
     stack: tuple[Path, ...] | None = None,
     enabled: dict[Path, set[str]] | None = None,
+    kinds: tuple[str, ...] = ("normal",),
+    include_dev: bool = False,
 ) -> list[str]:
+    if include_dev and "dev" not in kinds:
+        kinds = (*kinds, "dev")
     stack = stack or ()
     if root in stack:
         return []
@@ -723,21 +1271,32 @@ def dependency_library_objects(
     if not manifest_path.exists():
         return []
     document = load_manifest(manifest_path)
-    objects: list[str] = []
-    dependencies = document.get("dependencies", {})
-    if not isinstance(dependencies, dict):
-        return objects
     allowed = enabled.get(root.resolve()) if enabled else None
-    for name, spec in dependencies.items():
-        if allowed is not None and str(name) not in allowed:
-            continue
-        effective, _ = _effective_dependency(str(name), spec, patches)
+    if allowed is None and (enabled is None or root.resolve() not in enabled):
+        from .features import resolve_features
+
+        allowed = resolve_features(
+            document,
+            target=target,
+            include_dev="dev" in kinds,
+        ).enabled_dependencies
+    selected = active_dependency_map(
+        document,
+        target=target,
+        include_dev="dev" in kinds,
+        include_build=False,
+        kinds=kinds,
+        enabled=allowed,
+    )
+    objects: list[str] = []
+    for name, spec in selected.items():
+        effective, _ = _effective_dependency(name, spec, patches)
         if not isinstance(effective, dict):
             continue
         if "path" in effective and "git" not in effective:
             dependency_root = (root / str(effective["path"])).resolve()
         elif "git" in effective:
-            dependency_root = vendor_root(root) / "vendor" / str(name)
+            dependency_root = vendor_root(root) / "vendor" / name
             if effective.get("path"):
                 dependency_root = dependency_root / str(effective["path"])
         else:
@@ -746,7 +1305,13 @@ def dependency_library_objects(
             continue
         objects.extend(
             dependency_library_objects(
-                dependency_root, profile, target, patches, stack, enabled
+                dependency_root,
+                profile,
+                target,
+                patches,
+                stack,
+                enabled,
+                ("normal",),
             )
         )
         dependency_document = load_manifest(dependency_root / MANIFEST)
@@ -777,12 +1342,18 @@ def dependency_flags(
     offline: bool = False,
     patches: dict | None = None,
     enabled: dict[Path, set[str]] | None = None,
+    kinds: tuple[str, ...] = ("normal",),
+    skip_packages: set[str] | None = None,
+    include_dev: bool = False,
 ) -> list[str]:
+    if include_dev and "dev" not in kinds:
+        kinds = (*kinds, "dev")
     flags: list[str] = []
     root_patches = patches if patches is not None else document.get("patch", {})
     if not isinstance(root_patches, dict):
         root_patches = {}
     seen: dict[str, Path] = {}
+    skipped = skip_packages or set()
 
     def add_package(package_root: Path, actual: str) -> None:
         previous = seen.get(actual)
@@ -810,22 +1381,36 @@ def dependency_flags(
         owner_document: tomlkit.TOMLDocument,
         patches: dict,
         stack: tuple[Path, ...],
+        owner_kinds: tuple[str, ...],
     ) -> None:
-        dependencies = owner_document.get("dependencies", {})
-        if not isinstance(dependencies, dict):
-            return
         allowed = enabled.get(owner_root.resolve()) if enabled else None
-        for name, spec in dependencies.items():
-            if allowed is not None and str(name) not in allowed:
-                continue
-            effective, actual = _effective_dependency(str(name), spec, patches)
+        if allowed is None and (enabled is None or owner_root.resolve() not in enabled):
+            from .features import resolve_features
+
+            allowed = resolve_features(
+                owner_document,
+                target=target,
+                include_dev="dev" in owner_kinds,
+            ).enabled_dependencies
+        selected = active_dependency_map(
+            owner_document,
+            target=target,
+            include_dev="dev" in owner_kinds,
+            include_build=False,
+            kinds=owner_kinds,
+            enabled=allowed,
+        )
+        for name, spec in selected.items():
+            effective, actual = _effective_dependency(name, spec, patches)
             if isinstance(effective, str):
                 continue
             if not isinstance(effective, dict):
                 raise SystemExit(
                     f"pllvm: dependency '{name}' must be a string or table"
                 )
-            package_root = _dependency_root(owner_root, str(name), effective, offline)
+            if actual in skipped:
+                continue
+            package_root = _dependency_root(owner_root, name, effective, offline)
             if package_root in stack:
                 raise SystemExit(f"pllvm: dependency cycle at '{package_root}'")
             manifest_path = package_root / MANIFEST
@@ -843,7 +1428,13 @@ def dependency_flags(
                     f"'{dependency_name}' but the manifest expects '{actual}'"
                 )
             add_package(package_root, actual)
-            visit(package_root, dependency_document, patches, (*stack, package_root))
+            visit(
+                package_root,
+                dependency_document,
+                patches,
+                (*stack, package_root),
+                ("normal",),
+            )
 
-    visit(root, document, root_patches, (root,))
+    visit(root, document, root_patches, (root,), kinds)
     return flags

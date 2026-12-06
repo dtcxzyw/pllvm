@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .dependencies import _dependency_root, _effective_dependency
+from .dependencies import (
+    _dependency_root,
+    _effective_dependency,
+    active_dependency_declarations,
+    active_dependency_map,
+    declared_dependency_map,
+)
 from .workspace import MANIFEST, load_manifest
 
 
@@ -29,14 +35,22 @@ def _feature_table(document) -> dict[str, list[str]]:
     return result
 
 
-def _optional_dependencies(document) -> dict[str, dict]:
-    dependencies = document.get("dependencies", {})
-    if not isinstance(dependencies, dict):
-        return {}
+def _optional_dependencies(
+    document,
+    target: str | None = None,
+    include_dev: bool = False,
+    include_build: bool = True,
+) -> dict[str, dict]:
+    dependencies = active_dependency_map(
+        document,
+        target=target,
+        include_dev=include_dev,
+        include_build=include_build,
+    )
     optional: dict[str, dict] = {}
     for name, spec in dependencies.items():
         if isinstance(spec, dict) and spec.get("optional") is True:
-            optional[str(name)] = spec
+            optional[name] = spec
     return optional
 
 
@@ -69,14 +83,25 @@ def resolve_features(
     requested=None,
     all_features: bool = False,
     no_default_features: bool = False,
+    target: str | None = None,
+    include_dev: bool = False,
+    include_build: bool = True,
 ) -> FeatureSelection:
     declared = _feature_table(document)
-    optional = _optional_dependencies(document)
+    dependencies = active_dependency_map(
+        document,
+        target=target,
+        include_dev=include_dev,
+        include_build=include_build,
+    )
+    known_dependencies = declared_dependency_map(document)
+    optional = {
+        name: spec
+        for name, spec in dependencies.items()
+        if isinstance(spec, dict) and spec.get("optional") is True
+    }
     implicit = _implicit_features(declared, optional)
     available = set(declared) | implicit
-    dependencies = document.get("dependencies", {})
-    if not isinstance(dependencies, dict):
-        dependencies = {}
     selection = FeatureSelection()
     selection.enabled_dependencies = {
         name
@@ -88,9 +113,10 @@ def resolve_features(
     deferred_weak: list[str] = []
 
     def enable_dependency(name: str) -> None:
-        if name not in optional and name not in dependencies:
+        if name not in known_dependencies:
             raise SystemExit(f"pllvm: feature refers to unknown dependency '{name}'")
-        selection.enabled_dependencies.add(name)
+        if name in dependencies:
+            selection.enabled_dependencies.add(name)
 
     def activate(feature: str) -> None:
         if feature in selection.active:
@@ -111,11 +137,15 @@ def resolve_features(
             weak = dependency.endswith("?")
             if weak:
                 dependency = dependency[:-1]
-            if dependency not in dependencies:
+            if dependency not in known_dependencies:
                 raise SystemExit(
                     f"pllvm: feature '{token}' refers to unknown dependency "
                     f"'{dependency}'"
                 )
+            if dependency not in dependencies:
+                # The dependency belongs to an inactive target or to another
+                # dependency kind in this build.
+                return
             if weak and dependency not in selection.enabled_dependencies:
                 # The dependency may still be enabled by a feature that has
                 # not been processed yet, so retry after the queue drains.
@@ -180,47 +210,56 @@ def _plan_feature_requests(
         if not manifest_path.exists():
             raise SystemExit(f"pllvm: package '{package_root}' has no {MANIFEST}")
         package_document = load_manifest(manifest_path)
+        package_target = request.get("target")
+        package_dev = bool(request.get("dev", False))
         selection = resolve_features(
             package_document,
             sorted(request["features"]),
             request["all"],
             not request["defaults"],
+            target=package_target,
+            include_dev=package_dev,
         )
         plans[package_root] = selection
-        tables = []
-        for table in ("dependencies", "build-dependencies"):
-            entries = package_document.get(table, {})
-            if isinstance(entries, dict):
-                tables.append(entries)
-        for entries in tables:
-            for name, spec in entries.items():
-                effective, _ = _effective_dependency(str(name), spec, patches)
-                if not isinstance(effective, dict):
-                    continue
-                if effective.get("optional") is True and (
-                    str(name) not in selection.enabled_dependencies
-                ):
-                    continue
-                dependency_root = _dependency_root(
-                    package_root, str(name), effective, offline
-                ).resolve()
-                features, defaults = dependency_feature_requests(
-                    effective, selection, str(name)
-                )
-                entry = requests.get(dependency_root)
-                if entry is None:
-                    entry = {"features": set(), "all": False, "defaults": False}
-                    requests[dependency_root] = entry
-                added = False
-                for feature in features:
-                    if feature not in entry["features"]:
-                        entry["features"].add(feature)
-                        added = True
-                if defaults and not entry["defaults"]:
-                    entry["defaults"] = True
+        for declaration in active_dependency_declarations(
+            package_document,
+            target=package_target,
+            include_dev=package_dev,
+            include_build=True,
+        ):
+            name = declaration.name
+            effective, _ = _effective_dependency(name, declaration.spec, patches)
+            if not isinstance(effective, dict):
+                continue
+            if effective.get("optional") is True and (
+                name not in selection.enabled_dependencies
+            ):
+                continue
+            dependency_root = _dependency_root(
+                package_root, name, effective, offline
+            ).resolve()
+            features, defaults = dependency_feature_requests(effective, selection, name)
+            child_target = None if declaration.kind == "build" else package_target
+            entry = requests.get(dependency_root)
+            if entry is None:
+                entry = {
+                    "features": set(),
+                    "all": False,
+                    "defaults": False,
+                    "dev": False,
+                    "target": child_target,
+                }
+                requests[dependency_root] = entry
+            added = False
+            for feature in features:
+                if feature not in entry["features"]:
+                    entry["features"].add(feature)
                     added = True
-                if added and dependency_root not in queue:
-                    queue.append(dependency_root)
+            if defaults and not entry["defaults"]:
+                entry["defaults"] = True
+                added = True
+            if added and dependency_root not in queue:
+                queue.append(dependency_root)
     return plans
 
 
@@ -232,6 +271,8 @@ def plan_feature_graph(
     requested=None,
     all_features: bool = False,
     no_default_features: bool = False,
+    include_dev: bool = False,
+    target: str | None = None,
 ) -> dict[Path, FeatureSelection]:
     """Resolve features for the whole graph, unioning requests per package."""
     requests: dict[Path, dict] = {
@@ -239,6 +280,8 @@ def plan_feature_graph(
             "features": set(_split_feature_list(requested)),
             "all": all_features,
             "defaults": not no_default_features,
+            "dev": include_dev,
+            "target": target,
         }
     }
     return _plan_feature_requests(requests, patches, offline)
@@ -251,6 +294,8 @@ def plan_workspace_features(
     requested=None,
     all_features: bool = False,
     no_default_features: bool = False,
+    include_dev: bool = False,
+    target: str | None = None,
 ) -> dict[Path, FeatureSelection]:
     requests: dict[Path, dict] = {}
     for member in members:
@@ -258,6 +303,8 @@ def plan_workspace_features(
             "features": set(_split_feature_list(requested)),
             "all": all_features,
             "defaults": not no_default_features,
+            "dev": include_dev,
+            "target": target,
         }
     return _plan_feature_requests(requests, patches, offline)
 

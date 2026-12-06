@@ -156,9 +156,7 @@ see [Configuration](config.md).
 
 A dependency comes from git or a local path. There is no registry, so a bare
 version requirement such as `foo = "1.0"` is rejected unless a `[patch]` entry
-provides a git or path source. `[dev-dependencies]` and target-specific
-dependency tables are not supported; declare test-only packages in
-`[dependencies]`.
+provides a git or path source.
 
 ```toml
 [dependencies]
@@ -174,24 +172,57 @@ Git submodules are not followed automatically; declare them as dependencies.
 The same package name can appear only once in the resolved graph. Use `[patch]`
 to override a transitive dependency with a local path.
 
-`pllvm fetch` downloads locked commits, `pllvm update` re-resolves tags and
-branches, and `--offline` restricts work to cached or vendored sources.
-`pllvm vendor` copies locked sources into `vendor/`; `pllvm vendor --check`
-verifies that the vendor directory matches the lockfile.
-
-A dependency can be optional:
+`[dev-dependencies]` are used by test, benchmark, and example targets. They are
+not linked into normal library or binary builds, but they participate in
+feature resolution and lockfile generation whenever those targets are built.
+The same name may appear in `[dependencies]` and `[dev-dependencies]` when both
+declarations use the same source.
 
 ```toml
-[dependencies.test-helper]
+[dev-dependencies.test-helper]
 git = "https://github.com/example/test-helper"
 tag = "v1"
 optional = true
 ```
 
+A dependency can be optional. Optional dependencies create an implicit feature
+unless a `dep:<name>` entry suppresses it.
+
+Target-specific tables select dependencies for one target. The key is an exact
+target triple or a `cfg(...)` expression:
+
+```toml
+[target.'cfg(unix)'.dependencies]
+posix = { path = "vendor/posix" }
+
+[target.'cfg(target_arch = "aarch64")'.dev-dependencies]
+arm-helper = { path = "vendor/arm-helper" }
+
+[target.x86_64-pc-windows-msvc.build-dependencies]
+win-tool = { path = "vendor/win-tool" }
+```
+
+The evaluator supports `target_arch`, `target_os`, `target_family`,
+`target_env`, `target_vendor`, `target_pointer_width`, `unix`, `windows`, and
+the `all`, `any`, and `not` combinators. Values for `target_arch` and
+`target_os` use Rust's names. Without `--target`, conditions are evaluated for
+the host triple. Target-specific dependencies are linked only when their
+condition matches, and malformed expressions are rejected.
+
 Build dependencies are host packages that run before a build script. They are
+built for the host even when the package is cross-compiled, and they are
 available through `PLLVM_BUILD_DEP_<NAME>_DIR`,
 `PLLVM_BUILD_DEP_<NAME>_BUILD`, and `ctx.build_dependencies`. Build
 dependencies cannot be optional.
+
+`pllvm.lock` includes every dependency table for the workspace, including dev
+dependencies and dependencies for targets that are not being built. Sources
+remain pinned by path or git commit; there is no registry.
+
+`pllvm fetch` downloads locked commits, `pllvm update` re-resolves tags and
+branches, and `--offline` restricts work to cached or vendored sources.
+`pllvm vendor` copies locked sources into `vendor/`; `pllvm vendor --check`
+verifies that the vendor directory matches the lockfile.
 
 ## Features
 
@@ -308,6 +339,41 @@ listed. `--workspace` selects every member and `-p <name>` selects named
 packages. `pllvm new` adds a package to `members` when run inside a workspace.
 Set [configuration](config.md) `[build] target-dir` to share or relocate the
 output directory.
+
+A workspace can define shared package metadata and dependency templates:
+
+```toml
+[workspace.package]
+version = "1.2.0"
+authors = ["Example"]
+license = "MIT"
+repository = "https://github.com/example/project"
+dialect = 3
+
+[workspace.dependencies]
+serde = { git = "https://github.com/example/serde", tag = "v1" }
+local = { path = "crates/local" }
+```
+
+A member inherits a package field with a dotted key or the table form:
+
+```toml
+[package]
+name = "app"
+version.workspace = true
+license = { workspace = true }
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+local = { workspace = true, optional = true, default-features = false }
+```
+
+Member options `features`, `optional`, and `default-features` are merged with
+the workspace template. Features are additive. A member cannot override the
+source keys `path`, `git`, `rev`, `tag`, or `branch`, and workspace dependency
+paths are resolved relative to the workspace root. Inheritance works in
+`[dependencies]`, `[dev-dependencies]`, `[build-dependencies]`, and their
+target-specific tables.
 
 Workspace-level `[profile.*]` tables apply to members.
 `[profile.<profile>.package.<name>]` overrides settings for one package.

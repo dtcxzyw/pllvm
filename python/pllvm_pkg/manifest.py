@@ -6,24 +6,151 @@ from pathlib import Path
 
 import tomlkit
 
+from .dependencies import (
+    DEPENDENCY_TABLES,
+    dependency_source_signature,
+    iter_dependency_declarations,
+    validate_target_condition,
+)
 from .features import _feature_table
+from .workspace import resolve_manifest_inheritance
+
+
+def _dependency_label(table: str) -> str:
+    if table == "dev-dependencies":
+        return "dev dependency"
+    if table == "build-dependencies":
+        return "build dependency"
+    return "dependency"
+
+
+def _validate_dependency(
+    name: str,
+    spec,
+    table: str,
+    patches: dict,
+    root: Path,
+) -> None:
+    label = _dependency_label(table)
+    prefix = f"pllvm: {label} '{name}'"
+    if isinstance(spec, str):
+        if table == "build-dependencies":
+            raise SystemExit(f"{prefix} must be a table")
+        if name not in patches:
+            raise SystemExit(
+                f"{prefix} uses a version requirement, but no registry is "
+                "available; use a git or path dependency or provide a [patch] entry"
+            )
+        return
+    if not isinstance(spec, dict):
+        raise SystemExit(f"{prefix} must be a table")
+    if not spec:
+        raise SystemExit(f"{prefix} is empty")
+    if spec.get("workspace") is True:
+        raise SystemExit(f"{prefix} has an unresolved workspace = true")
+    if "version" in spec:
+        raise SystemExit(
+            f"{prefix} uses a version requirement, but no registry is available; "
+            "use a git or path dependency"
+        )
+    if "git" not in spec and "path" not in spec:
+        actual = str(spec.get("package", name))
+        if name not in patches and actual not in patches:
+            raise SystemExit(f"{prefix} must use a git or path source")
+    if "path" in spec and "git" not in spec:
+        if not str(spec.get("path", "")).strip():
+            raise SystemExit(f"{prefix} has an empty path")
+        if any(key in spec for key in ("rev", "tag", "branch")):
+            raise SystemExit(f"path dependency '{name}' cannot pin a git revision")
+    if "git" in spec:
+        references = [key for key in ("rev", "tag", "branch") if key in spec]
+        if len(references) > 1:
+            raise SystemExit(f"{prefix} specifies multiple references")
+        if not str(spec.get("git", "")).strip():
+            raise SystemExit(f"{prefix} has an empty git URL")
+    if "package" in spec and not str(spec["package"]).strip():
+        raise SystemExit(f"{prefix} has an empty package name")
+    if "optional" in spec and not isinstance(spec["optional"], bool):
+        raise SystemExit(f"{prefix} optional must be a boolean")
+    if table == "build-dependencies" and spec.get("optional") is True:
+        raise SystemExit(f"pllvm: build dependency '{name}' cannot be optional")
+    if "default-features" in spec and not isinstance(spec["default-features"], bool):
+        raise SystemExit(f"{prefix} default-features must be a boolean")
+    if "features" in spec and (
+        not isinstance(spec["features"], list)
+        or any(not isinstance(feature, str) for feature in spec["features"])
+    ):
+        raise SystemExit(f"{prefix} features must be a list")
+
+
+def _validate_dependency_table(
+    document: dict, table: str, patches: dict, root: Path
+) -> None:
+    dependencies = document.get(table, {})
+    if not isinstance(dependencies, dict):
+        raise SystemExit(f"pllvm: [{table}] must be a table")
+    for name, spec in dependencies.items():
+        _validate_dependency(str(name), spec, table, patches, root)
+
+
+def _validate_target_tables(document, patches: dict, root: Path) -> None:
+    targets = document.get("target")
+    if targets is None:
+        return
+    if not isinstance(targets, dict):
+        raise SystemExit("pllvm: [target] must be a table")
+    for condition, group in targets.items():
+        validate_target_condition(str(condition))
+        if not isinstance(group, dict):
+            raise SystemExit(f"pllvm: [target.'{condition}'] must be a table")
+        for table in DEPENDENCY_TABLES.values():
+            _validate_dependency_table(group, table, patches, root)
+
+
+def _validate_dependency_conflicts(document, patches: dict, root: Path) -> None:
+    sources: dict[str, tuple] = {}
+    for declaration in iter_dependency_declarations(document):
+        effective = declaration.spec
+        actual = declaration.name
+        if isinstance(effective, dict):
+            actual = str(effective.get("package", declaration.name))
+            patch = patches.get(declaration.name) or patches.get(actual)
+            if patch is not None:
+                effective = patch
+        signature = dependency_source_signature(effective, root, actual)
+        previous = sources.get(declaration.name)
+        if previous is not None and previous != signature:
+            raise SystemExit(
+                f"pllvm: dependency '{declaration.name}' is declared with "
+                "different sources"
+            )
+        sources[declaration.name] = signature
 
 
 def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
+    resolve_manifest_inheritance(document, root)
+    workspace = document.get("workspace")
     package = document.get("package")
     if not isinstance(package, dict):
-        raise SystemExit("pllvm: manifest is missing [package]")
-    name = str(package.get("name", "")).strip()
-    if not name:
-        raise SystemExit("pllvm: [package].name must not be empty")
-    if "/" in name or "\\" in name:
-        raise SystemExit(f"pllvm: invalid package name '{name}'")
-    dialect = package.get("dialect")
-    if dialect is not None:
-        try:
-            int(str(dialect))
-        except ValueError:
-            raise SystemExit("pllvm: [package].dialect must be an integer") from None
+        if not isinstance(workspace, dict):
+            raise SystemExit("pllvm: manifest is missing [package]")
+        package = None
+    if package is not None:
+        name = str(package.get("name", "")).strip()
+        if not name:
+            raise SystemExit("pllvm: [package].name must not be empty")
+        if "/" in name or "\\" in name:
+            raise SystemExit(f"pllvm: invalid package name '{name}'")
+        dialect = package.get("dialect")
+        if dialect is not None:
+            try:
+                int(str(dialect))
+            except ValueError:
+                raise SystemExit(
+                    "pllvm: [package].dialect must be an integer"
+                ) from None
+    else:
+        name = root.name
     targets: set[str] = set()
     lib = document.get("lib")
     entries = []
@@ -52,19 +179,6 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
             raise SystemExit(
                 f"pllvm: target '{target}' required-features must be a list"
             )
-    if "dev-dependencies" in document:
-        raise SystemExit(
-            "pllvm: [dev-dependencies] is not supported; declare test-only "
-            "packages in [dependencies]"
-        )
-    if "target" in document:
-        raise SystemExit("pllvm: target-specific dependency tables are not supported")
-    workspace = document.get("workspace")
-    if isinstance(workspace, dict) and workspace.get("dependencies"):
-        raise SystemExit(
-            "pllvm: [workspace.dependencies] is not supported; declare "
-            "dependencies in each package manifest"
-        )
     patches = document.get("patch", {})
     if not isinstance(patches, dict):
         raise SystemExit("pllvm: [patch] must be a table")
@@ -73,71 +187,25 @@ def validate_manifest(document: tomlkit.TOMLDocument, root: Path) -> None:
             raise SystemExit(f"pllvm: patch '{name}' must be a non-empty table")
         if "git" not in spec and "path" not in spec:
             raise SystemExit(f"pllvm: patch '{name}' must use a git or path source")
-    dependencies = document.get("dependencies", {})
-    if not isinstance(dependencies, dict):
-        raise SystemExit("pllvm: [dependencies] must be a table")
-    for dep, spec in dependencies.items():
-        if isinstance(spec, str):
-            patched = dep in patches
-            if not patched:
-                raise SystemExit(
-                    f"pllvm: dependency '{dep}' uses a version requirement, "
-                    "but no registry is available; use a git or path dependency "
-                    "or provide a [patch] entry"
-                )
-            continue
-        if not isinstance(spec, dict):
-            raise SystemExit(f"pllvm: dependency '{dep}' must be a table")
-        if not spec:
-            raise SystemExit(f"pllvm: dependency '{dep}' is empty")
-        if "version" in spec:
-            raise SystemExit(
-                f"pllvm: dependency '{dep}' uses a version requirement, but "
-                "no registry is available; use a git or path dependency"
-            )
-        if "git" not in spec and "path" not in spec:
-            actual = str(spec.get("package", dep))
-            if dep not in patches and actual not in patches:
-                raise SystemExit(
-                    f"pllvm: dependency '{dep}' must use a git or path source"
-                )
-        if "path" in spec and "git" not in spec:
-            if not str(spec.get("path", "")).strip():
-                raise SystemExit(f"pllvm: dependency '{dep}' has an empty path")
-            if any(key in spec for key in ("rev", "tag", "branch")):
-                raise SystemExit(
-                    f"pllvm: path dependency '{dep}' cannot pin a git revision"
-                )
-        if "git" in spec:
-            references = [key for key in ("rev", "tag", "branch") if key in spec]
-            if len(references) > 1:
-                raise SystemExit(
-                    f"pllvm: dependency '{dep}' specifies multiple references"
-                )
-            if not str(spec.get("git", "")).strip():
-                raise SystemExit(f"pllvm: dependency '{dep}' has an empty git URL")
-        if "optional" in spec and not isinstance(spec["optional"], bool):
-            raise SystemExit(f"pllvm: dependency '{dep}' optional must be a boolean")
-        if "default-features" in spec and not isinstance(
-            spec["default-features"], bool
-        ):
-            raise SystemExit(
-                f"pllvm: dependency '{dep}' default-features must be a boolean"
-            )
-        if "features" in spec and not isinstance(spec["features"], list):
-            raise SystemExit(f"pllvm: dependency '{dep}' features must be a list")
-    build_dependencies = document.get("build-dependencies", {})
-    if not isinstance(build_dependencies, dict):
-        raise SystemExit("pllvm: [build-dependencies] must be a table")
-    for dep, spec in build_dependencies.items():
-        if not isinstance(spec, dict):
-            raise SystemExit(f"pllvm: build dependency '{dep}' must be a table")
-        if "git" not in spec and "path" not in spec:
-            raise SystemExit(
-                f"pllvm: build dependency '{dep}' must use a git or path source"
-            )
-        if spec.get("optional") is True:
-            raise SystemExit(f"pllvm: build dependency '{dep}' cannot be optional")
+    for table in DEPENDENCY_TABLES.values():
+        _validate_dependency_table(document, table, patches, root)
+    _validate_target_tables(document, patches, root)
+    if isinstance(workspace, dict):
+        template = workspace.get("package")
+        if template is not None and not isinstance(template, dict):
+            raise SystemExit("pllvm: [workspace.package] must be a table")
+        workspace_dependencies = workspace.get("dependencies")
+        if workspace_dependencies is not None:
+            if not isinstance(workspace_dependencies, dict):
+                raise SystemExit("pllvm: [workspace.dependencies] must be a table")
+            for name, spec in workspace_dependencies.items():
+                if isinstance(spec, dict) and spec.get("workspace") is True:
+                    raise SystemExit(
+                        f"pllvm: [workspace.dependencies].{name} cannot set "
+                        "workspace = true"
+                    )
+                _validate_dependency(str(name), spec, "dependencies", patches, root)
+    _validate_dependency_conflicts(document, patches, root)
     _feature_table(document)
     codegen = document.get("codegen", {})
     if isinstance(codegen, dict):
