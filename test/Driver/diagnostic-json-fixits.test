@@ -1,0 +1,11 @@
+; A warning carries a machine-readable fix-it with byte offsets and the
+; source line and column of the replacement range.
+; RUN: %pllvm --check -I %S/../Inputs --error-format=json %s 2> %t.err
+; RUN: %python -c 'import json, sys; records = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]; assert len(records) == 1, records; d = records[0]; quote = chr(39); assert d["id"] == "warn_import_unused", d; assert d["severity"] == "warning", d; assert d["message"] == "unused import " + quote + "util" + quote, d; assert d["file"].endswith("diagnostic-json-fixits.test"), d; text = open(sys.argv[2], encoding="utf-8").read(); needle = "import" + " " + "util"; start = text.index(needle); prefix = text[:start]; offset = len(prefix.encode()); line = prefix.count("\n") + 1; column = len(prefix.rsplit("\n", 1)[-1]) + 1; assert (d["line"], d["column"], d["offset"], d["end_offset"]) == (line, column, offset, offset), d; assert d["notes"] == [], d; assert len(d["fix_its"]) == 1, d; fix = d["fix_its"][0]; assert fix == {"file": d["file"], "line": line, "column": column, "start": offset, "end": offset + len(needle), "replacement": ""}, fix' %t.err %s
+
+import util
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

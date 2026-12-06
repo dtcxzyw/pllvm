@@ -21,6 +21,10 @@ enum class Severity : uint8_t { Note, Warning, Error, Fatal };
 /// a warning when it is shown.
 enum class DiagnosticLevel : uint8_t { Default, Extra };
 
+/// Selects the rendering used by DiagnosticEngine::print. Human output is the
+/// default; JSON writes one machine-readable object per diagnostic line.
+enum class DiagnosticFormat : uint8_t { Human, Json };
+
 enum class DiagnosticID : uint16_t {
 #define PLLVM_DIAG(ID, SEVERITY, MESSAGE) ID,
 #define PLLVM_DIAG_EXTRA(ID, SEVERITY, MESSAGE) ID,
@@ -49,6 +53,9 @@ struct Diagnostic {
   DiagnosticID ID = DiagnosticID::err_tool;
   Severity Level = Severity::Error;
   SourceLocation Location;
+  /// Full range of the primary location. Point reports use an empty range at
+  /// Location, so the JSON end_offset equals the start offset.
+  SourceRange Range;
   std::string Message;
   llvm::SmallVector<Note, 1> Notes;
   llvm::SmallVector<FixIt, 1> FixIts;
@@ -81,12 +88,16 @@ public:
   explicit DiagnosticEngine(SourceManager &SourceManager)
       : SourceManagerRef(&SourceManager) {}
 
-  DiagnosticBuilder report(DiagnosticID Id, SourceLocation Location);
+  DiagnosticBuilder report(DiagnosticID Id, SourceLocation Location) {
+    return report(Id, Location, {}, SourceRange(Location, Location));
+  }
   DiagnosticBuilder report(DiagnosticID Id, SourceRange Range) {
-    return report(Id, Range.getBegin());
+    return report(Id, Range.getBegin(), {}, Range);
   }
   DiagnosticBuilder report(DiagnosticID Id, SourceLocation Location,
-                           llvm::ArrayRef<std::string> Args);
+                           llvm::ArrayRef<std::string> Args) {
+    return report(Id, Location, Args, SourceRange(Location, Location));
+  }
 
   bool hasErrors() const { return ErrorCount != 0; }
   unsigned getErrorCount() const { return ErrorCount; }
@@ -99,6 +110,9 @@ public:
   /// Shows diagnostics whose level is Extra. Extra warnings are off by default.
   void setExtraWarnings(bool Enable) { ExtraWarnings = Enable; }
   bool getExtraWarnings() const { return ExtraWarnings; }
+
+  void setFormat(DiagnosticFormat NewFormat) { Format = NewFormat; }
+  DiagnosticFormat getFormat() const { return Format; }
 
   llvm::ArrayRef<Diagnostic> getDiagnostics() const { return Diagnostics; }
 
@@ -116,6 +130,8 @@ public:
 private:
   friend class DiagnosticBuilder;
 
+  DiagnosticBuilder report(DiagnosticID Id, SourceLocation Location,
+                           llvm::ArrayRef<std::string> Args, SourceRange Range);
   bool shouldEmit(Severity Level);
 
   SourceManager *SourceManagerRef;
@@ -127,6 +143,7 @@ private:
   bool LimitReported = false;
   bool Finalized = false;
   bool ExtraWarnings = false;
+  DiagnosticFormat Format = DiagnosticFormat::Human;
 };
 
 /// Renders a source line with a caret and prints one diagnostic.

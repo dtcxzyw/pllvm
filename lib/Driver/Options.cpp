@@ -244,6 +244,14 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
           "invalid color mode '%s'; expected auto, always, or never",
           Value.str().c_str());
   }
+  Options.ErrorFormat = getFlagValue(Parsed, OPT_error_format);
+  if (Options.ErrorFormat.empty())
+    Options.ErrorFormat = "human";
+  else if (Options.ErrorFormat != "human" && Options.ErrorFormat != "json")
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "invalid error format '%s'; expected human or json",
+        Options.ErrorFormat.c_str());
 
   Options.Output = getValue(Parsed, OPT_o).str();
   Options.Target = getFlagValue(Parsed, OPT_target);

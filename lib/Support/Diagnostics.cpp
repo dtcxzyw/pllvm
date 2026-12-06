@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Support/Diagnostics.h"
 
+#include "llvm/Support/JSON.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -41,6 +42,14 @@ static llvm::StringRef severityName(Severity Level) {
     return "fatal error";
   }
   llvm_unreachable("unknown severity");
+}
+
+/// Machine-readable severity names. The human spelling of Fatal includes a
+/// space, so JSON uses a distinct stable token.
+static llvm::StringRef jsonSeverityName(Severity Level) {
+  if (Level == Severity::Fatal)
+    return "fatal";
+  return severityName(Level);
 }
 
 static std::string formatMessage(llvm::StringRef Format,
@@ -152,13 +161,9 @@ bool DiagnosticEngine::shouldEmit(Severity Level) {
 }
 
 DiagnosticBuilder DiagnosticEngine::report(DiagnosticID Id,
-                                           SourceLocation Location) {
-  return report(Id, Location, {});
-}
-
-DiagnosticBuilder DiagnosticEngine::report(DiagnosticID Id,
                                            SourceLocation Location,
-                                           llvm::ArrayRef<std::string> Args) {
+                                           llvm::ArrayRef<std::string> Args,
+                                           SourceRange Range) {
   if (getDiagnosticLevel(Id) == DiagnosticLevel::Extra && !ExtraWarnings)
     return {};
   Severity Level = getDiagnosticSeverity(Id);
@@ -180,6 +185,7 @@ DiagnosticBuilder DiagnosticEngine::report(DiagnosticID Id,
       Limit.ID = DiagnosticID::err_error_limit;
       Limit.Level = Severity::Error;
       Limit.Location = Location;
+      Limit.Range = SourceRange(Location, Location);
       Limit.Message = getDiagnosticMessage(DiagnosticID::err_error_limit).str();
       Diagnostics.push_back(std::move(Limit));
     }
@@ -190,6 +196,7 @@ DiagnosticBuilder DiagnosticEngine::report(DiagnosticID Id,
   Diagnostic.ID = Id;
   Diagnostic.Level = Level;
   Diagnostic.Location = Location;
+  Diagnostic.Range = Range;
   Diagnostic.Message = std::move(Message);
   Diagnostics.push_back(std::move(Diagnostic));
   Finalized = false;
@@ -344,8 +351,81 @@ void printDiagnostic(llvm::raw_ostream &Os, const SourceManager &SourceManager,
   }
 }
 
+/// Writes the shared file, line, and column fields of a JSON location. The
+/// caller must only pass a valid location.
+static void printJsonLocation(llvm::json::OStream &Json,
+                              const SourceManager &SourceManager,
+                              SourceLocation Location) {
+  Json.attribute("file", SourceManager.getDisplayName(Location.getFile()));
+  LineCol LineCol = SourceManager.getLineCol(Location);
+  Json.attribute("line", LineCol.Line);
+  Json.attribute("column", LineCol.Column);
+}
+
+/// Writes one JSON diagnostic record. The schema is line-oriented and stable:
+///
+///   id, severity, message,
+///   file, line, column, offset, end_offset (when the location is valid),
+///   notes: [{file, line, column, message}],
+///   fix_its: [{file, line, column, start, end, replacement}]
+///
+/// Location fields in notes are omitted when the note has no valid location.
+/// Fix-its with an invalid range are omitted, matching human output. Offsets
+/// and ranges are zero-based byte offsets into the named file; lines and
+/// columns are one-based.
+static void printJsonDiagnostic(llvm::raw_ostream &Os,
+                                const SourceManager &SourceManager,
+                                const Diagnostic &Diagnostic) {
+  llvm::json::OStream Json(Os);
+  Json.object([&] {
+    Json.attribute("id", getDiagnosticName(Diagnostic.ID));
+    Json.attribute("severity", jsonSeverityName(Diagnostic.Level));
+    Json.attribute("message", Diagnostic.Message);
+    if (Diagnostic.Location.isValid()) {
+      printJsonLocation(Json, SourceManager, Diagnostic.Location);
+      uint32_t Start = Diagnostic.Location.getOffset();
+      uint32_t End = Start;
+      if (Diagnostic.Range.isValid() &&
+          Diagnostic.Range.getEnd().getFile() ==
+              Diagnostic.Location.getFile() &&
+          Diagnostic.Range.getEnd().getOffset() >= Start)
+        End = Diagnostic.Range.getEnd().getOffset();
+      Json.attribute("offset", Start);
+      Json.attribute("end_offset", End);
+    }
+    Json.attributeArray("notes", [&] {
+      for (const Note &Note : Diagnostic.Notes) {
+        Json.object([&] {
+          if (Note.Location.isValid())
+            printJsonLocation(Json, SourceManager, Note.Location);
+          Json.attribute("message", Note.Message);
+        });
+      }
+    });
+    Json.attributeArray("fix_its", [&] {
+      for (const FixIt &Entry : Diagnostic.FixIts) {
+        if (!Entry.Range.isValid() ||
+            Entry.Range.getEnd().getFile() != Entry.Range.getBegin().getFile())
+          continue;
+        Json.object([&] {
+          printJsonLocation(Json, SourceManager, Entry.Range.getBegin());
+          Json.attribute("start", Entry.Range.getBegin().getOffset());
+          Json.attribute("end", Entry.Range.getEnd().getOffset());
+          Json.attribute("replacement", Entry.Replacement);
+        });
+      }
+    });
+  });
+  Os << '\n';
+}
+
 void DiagnosticEngine::print(llvm::raw_ostream &Os) {
   finalize();
+  if (Format == DiagnosticFormat::Json) {
+    for (const Diagnostic &Diagnostic : Diagnostics)
+      printJsonDiagnostic(Os, *SourceManagerRef, Diagnostic);
+    return;
+  }
   for (const Diagnostic &Diagnostic : Diagnostics)
     printDiagnostic(Os, *SourceManagerRef, Diagnostic);
 }

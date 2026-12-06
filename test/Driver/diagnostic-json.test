@@ -1,0 +1,14 @@
+; JSON diagnostics are one object per line with stable fields. An invalid
+; source attribute reports an error with a note at the same location.
+; RUN: %not %pllvm --check --error-format=json %s 2> %t.err
+; RUN: %python -c 'import json, sys; records = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]; assert len(records) == 1, records; d = records[0]; assert d["id"] == "err_invalid_attribute", d; assert d["severity"] == "error", d; assert d["message"] == "invalid attribute: nonsense", d; assert d["file"].endswith("diagnostic-json.test"), d; text = open(sys.argv[2], encoding="utf-8").read(); needle = "#" + "[nonsense]"; marker = text.index(needle) + 1; prefix = text[:marker]; line = prefix.count("\n") + 1; column = len(prefix.rsplit("\n", 1)[-1]) + 1; offset = len(prefix.encode()); assert (d["line"], d["column"], d["offset"], d["end_offset"]) == (line, column, offset, offset), d; assert len(d["notes"]) == 1, d; note = d["notes"][0]; assert note == {"file": d["file"], "line": line, "column": column, "message": note["message"]}, note; assert note["message"].startswith("source attributes are"), note; assert d["fix_its"] == [], d' %t.err %s
+; RUN: %not %pllvm --check --error-format json %s 2> %t.separate.err
+; RUN: %python -c 'import json, sys; records = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]; assert len(records) == 1, records; assert records[0]["id"] == "err_invalid_attribute", records' %t.separate.err
+; RUN: %not %pllvm --check --module-path bad..path --error-format=json %s 2> %t.locationless.err
+; RUN: %python -c 'import json, sys; records = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]; assert len(records) == 1, records; d = records[0]; assert d["id"] == "err_invalid_module_path", d; assert not any(key in d for key in ("file", "line", "column", "offset", "end_offset")), d; assert d["notes"] == [] and d["fix_its"] == [], d' %t.locationless.err
+
+#[nonsense]
+define void @f() {
+entry:
+  ret void
+}

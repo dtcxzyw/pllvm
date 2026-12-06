@@ -60,6 +60,8 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
 
   DiagnosticEngine Diagnostics(SourceManager);
   Diagnostics.setExtraWarnings(Opts.WarnExtra);
+  Diagnostics.setFormat(Opts.ErrorFormat == "json" ? DiagnosticFormat::Json
+                                                   : DiagnosticFormat::Human);
   TargetConfiguration Target(Opts);
   auto DataLayoutOrErr = Target.dataLayout();
   if (!DataLayoutOrErr) {

@@ -55,6 +55,7 @@ struct Options {
   bool EmitHeaderFlag = false;
   ColorMode Color = ColorMode::Auto;
 
+  std::string ErrorFormat = "human";
   std::string Output;
   std::string Target;
   std::string TargetCPU;

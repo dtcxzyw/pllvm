@@ -10,6 +10,9 @@ def version : Flag<["--"], "version">, HelpText<"Display the compiler version">;
 def color : JoinedOrSeparate<["--"], "color">,
             MetaVarName<"<mode>">,
             HelpText<"Control colored diagnostics: auto, always, or never">;
+def error_format : JoinedOrSeparate<["--"], "error-format">,
+                   MetaVarName<"<format>">,
+                   HelpText<"Diagnostic output format: human or json">;
 def Wextra : Flag<["-"], "Wextra">,
              HelpText<"Enable extra warnings">;
 def Wno_extra : Flag<["-"], "Wno-extra">,
