@@ -1,0 +1,28 @@
+# Known upstream failures for the scheduled fuzz job. A matching failure is
+# printed in full but does not fail CI. Keep entries narrow: every pattern must
+# appear in the fuzzer output.
+
+[[suppress]]
+target = "FuzzCImport"
+patterns = [
+  "SUMMARY: libFuzzer: timeout",
+  "clang::Parser::",
+]
+reason = "clang's C parser loops on a scope token (llvm/llvm-project#195367)"
+
+[[suppress]]
+target = "FuzzCodeGen"
+patterns = [
+  "SUMMARY: AddressSanitizer: SEGV",
+  "llvm::parseBitcodeFile",
+]
+reason = "LLVM's bitcode reader crashes on malformed input"
+
+[[suppress]]
+target = "FuzzCodeGen"
+patterns = [
+  "SUMMARY: AddressSanitizer:",
+  "llvm::parseBitcodeFile",
+  "llvm::BitcodeReaderValueList::",
+]
+reason = "LLVM's bitcode reader leaks a forward reference"
