@@ -1,0 +1,27 @@
+; RUN: %pllvm --test --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; --test implies cfg(test) for source-level conditional compilation.
+; CHECK: @pllvm.test.registry = constant [1 x
+; CHECK-DAG: define void @only_in_tests()
+; CHECK-DAG: define i32 @not_a_test()
+; CHECK-NOT: define void @only_outside_tests()
+
+#[cfg(!(test))]
+define void @only_outside_tests() {
+entry:
+  ret void
+}
+
+#[cfg(test)]
+define i32 @not_a_test() {
+entry:
+  ret i32 0
+}
+
+#[cfg(test)]
+#[test]
+define void @only_in_tests() {
+entry:
+  ret void
+}

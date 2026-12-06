@@ -7,6 +7,7 @@ add_library(pllvmIR STATIC
   LoweringInstructions.cpp
   LoweringMetadata.cpp
   LoweringTypes.cpp
+  TestHarness.cpp
   Builder.cpp
   BuilderABI.cpp
   BuilderConstants.cpp

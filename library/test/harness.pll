@@ -1,0 +1,258 @@
+; SPDX-License-Identifier: Apache-2.0
+; Test harness for `pllvm --test`.
+;
+; The compiler emits an external constant array `pllvm.test.registry` of
+; `{ ptr, ptr, i32 }` entries and an external constant `pllvm.test.count`.
+; Each entry holds the test name, the test function, and flags; bit 0 marks an
+; ignored test. This file provides the process entry point that lists and runs
+; those entries.
+
+import pllvm.libc.stdio
+import pllvm.libc.string
+import pllvm.libc.stdlib
+
+%pllvm.test.entry = type { ptr, ptr, i32 }
+
+@pllvm.test.registry = external constant [1 x %pllvm.test.entry]
+@pllvm.test.count = external constant i64
+
+@pllvm_test_flag_list = private constant [7 x i8] c"--list\00"
+@pllvm_test_flag_exact = private constant [8 x i8] c"--exact\00"
+@pllvm_test_flag_ignored = private constant [10 x i8] c"--ignored\00"
+@pllvm_test_flag_include_ignored = private constant [18 x i8] c"--include-ignored\00"
+
+@pllvm_test_list_format = private constant [6 x i8] c"%s%s\0A\00"
+@pllvm_test_ignored_suffix = private constant [11 x i8] c" [ignored]\00"
+@pllvm_test_empty_suffix = private constant [1 x i8] zeroinitializer
+@pllvm_test_ok_format = private constant [16 x i8] c"test %s ... ok\0A\00"
+@pllvm_test_ignored_format = private constant [21 x i8] c"test %s ... ignored\0A\00"
+@pllvm_test_failed_format = private constant [11 x i8] c"FAILED %s\0A\00"
+
+; Calls one registry entry and reports success. A test that fails exits from
+; the assertion library before returning here.
+define internal void @pllvm_test_run_entry(ptr %test_entry, ptr %name) {
+entry:
+  %fn_slot = getelementptr %pllvm.test.entry, ptr %test_entry, i64 0, i32 1
+  %fn = load ptr, ptr %fn_slot
+  call void %fn()
+  %fmt = getelementptr [16 x i8], ptr @pllvm_test_ok_format, i64 0, i64 0
+  %printed = call i32 (ptr, ...) @printf(ptr %fmt, ptr %name)
+  ret void
+}
+
+; Prints every registered test, appending " [ignored]" for ignored tests.
+define internal void @pllvm_test_list() {
+entry:
+  %count = load i64, ptr @pllvm.test.count
+  %index = alloca i64
+  store i64 0, ptr %index
+  br label %loop
+
+loop:
+  %i = load i64, ptr %index
+  %done = icmp sge i64 %i, %count
+  br i1 %done, label %exit, label %body
+
+body:
+  %test_entry = getelementptr %pllvm.test.entry, ptr @pllvm.test.registry, i64 %i
+  %name_slot = getelementptr %pllvm.test.entry, ptr %test_entry, i64 0, i32 0
+  %name = load ptr, ptr %name_slot
+  %flags_slot = getelementptr %pllvm.test.entry, ptr %test_entry, i64 0, i32 2
+  %flags = load i32, ptr %flags_slot
+  %masked = and i32 %flags, 1
+  %ignored = icmp ne i32 %masked, 0
+  %suffix = select i1 %ignored, ptr @pllvm_test_ignored_suffix, ptr @pllvm_test_empty_suffix
+  %fmt = getelementptr [6 x i8], ptr @pllvm_test_list_format, i64 0, i64 0
+  %printed = call i32 (ptr, ...) @printf(ptr %fmt, ptr %name, ptr %suffix)
+  %next = add i64 %i, 1
+  store i64 %next, ptr %index
+  br label %loop
+
+exit:
+  ret void
+}
+
+; Runs exactly the named test even when it is ignored. Returns nonzero when no
+; test has that name.
+define internal i32 @pllvm_test_run_exact(ptr %wanted) {
+entry:
+  %count = load i64, ptr @pllvm.test.count
+  %index = alloca i64
+  store i64 0, ptr %index
+  br label %loop
+
+loop:
+  %i = load i64, ptr %index
+  %done = icmp sge i64 %i, %count
+  br i1 %done, label %missing, label %body
+
+body:
+  %test_entry = getelementptr %pllvm.test.entry, ptr @pllvm.test.registry, i64 %i
+  %name_slot = getelementptr %pllvm.test.entry, ptr %test_entry, i64 0, i32 0
+  %name = load ptr, ptr %name_slot
+  %cmp = call i32 @strcmp(ptr %name, ptr %wanted)
+  %match = icmp eq i32 %cmp, 0
+  br i1 %match, label %found, label %next
+
+found:
+  call void @pllvm_test_run_entry(ptr %test_entry, ptr %name)
+  ret i32 0
+
+next:
+  %next_i = add i64 %i, 1
+  store i64 %next_i, ptr %index
+  br label %loop
+
+missing:
+  %fmt = getelementptr [11 x i8], ptr @pllvm_test_failed_format, i64 0, i64 0
+  %printed = call i32 (ptr, ...) @printf(ptr %fmt, ptr %wanted)
+  ret i32 1
+}
+
+; Runs the tests selected by the ignore flags. Without either flag, ignored
+; tests are skipped; --ignored selects only ignored tests; --include-ignored
+; selects every test.
+define internal i32 @pllvm_test_run_filtered(i1 %only_ignored, i1 %include_ignored) {
+entry:
+  %count = load i64, ptr @pllvm.test.count
+  %index = alloca i64
+  store i64 0, ptr %index
+  br label %loop
+
+loop:
+  %i = load i64, ptr %index
+  %done = icmp sge i64 %i, %count
+  br i1 %done, label %exit, label %body
+
+body:
+  %test_entry = getelementptr %pllvm.test.entry, ptr @pllvm.test.registry, i64 %i
+  %name_slot = getelementptr %pllvm.test.entry, ptr %test_entry, i64 0, i32 0
+  %name = load ptr, ptr %name_slot
+  %flags_slot = getelementptr %pllvm.test.entry, ptr %test_entry, i64 0, i32 2
+  %flags = load i32, ptr %flags_slot
+  %masked = and i32 %flags, 1
+  %ignored = icmp ne i32 %masked, 0
+  %not_ignored = xor i1 %ignored, true
+  %selected_filtered = select i1 %only_ignored, i1 %ignored, i1 %not_ignored
+  %selected = select i1 %include_ignored, i1 true, i1 %selected_filtered
+  br i1 %selected, label %run, label %skip
+
+run:
+  call void @pllvm_test_run_entry(ptr %test_entry, ptr %name)
+  br label %next
+
+skip:
+  br i1 %ignored, label %print_ignored, label %next
+
+print_ignored:
+  %fmt = getelementptr [21 x i8], ptr @pllvm_test_ignored_format, i64 0, i64 0
+  %printed = call i32 (ptr, ...) @printf(ptr %fmt, ptr %name)
+  br label %next
+
+next:
+  %next_i = add i64 %i, 1
+  store i64 %next_i, ptr %index
+  br label %loop
+
+exit:
+  ret i32 0
+}
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %list = alloca i1
+  %exact = alloca i1
+  %exact_name = alloca ptr
+  %only_ignored = alloca i1
+  %include_ignored = alloca i1
+  %index = alloca i64
+  store i1 false, ptr %list
+  store i1 false, ptr %exact
+  store ptr null, ptr %exact_name
+  store i1 false, ptr %only_ignored
+  store i1 false, ptr %include_ignored
+  store i64 1, ptr %index
+  br label %parse
+
+parse:
+  %i = load i64, ptr %index
+  %argc64 = sext i32 %argc to i64
+  %done = icmp sge i64 %i, %argc64
+  br i1 %done, label %dispatch, label %parse.body
+
+parse.body:
+  %slot = getelementptr ptr, ptr %argv, i64 %i
+  %arg = load ptr, ptr %slot
+  %cmp_list = call i32 @strcmp(ptr %arg, ptr @pllvm_test_flag_list)
+  %is_list = icmp eq i32 %cmp_list, 0
+  br i1 %is_list, label %set_list, label %parse.check_exact
+
+set_list:
+  store i1 true, ptr %list
+  br label %parse.next
+
+parse.check_exact:
+  %cmp_exact = call i32 @strcmp(ptr %arg, ptr @pllvm_test_flag_exact)
+  %is_exact = icmp eq i32 %cmp_exact, 0
+  br i1 %is_exact, label %parse.exact, label %parse.check_ignored
+
+parse.exact:
+  store i1 true, ptr %exact
+  %next_i = add i64 %i, 1
+  %has_name = icmp slt i64 %next_i, %argc64
+  br i1 %has_name, label %parse.exact_name, label %parse.next
+
+parse.exact_name:
+  %name_slot = getelementptr ptr, ptr %argv, i64 %next_i
+  %name = load ptr, ptr %name_slot
+  store ptr %name, ptr %exact_name
+  %after = add i64 %i, 2
+  store i64 %after, ptr %index
+  br label %parse
+
+parse.check_ignored:
+  %cmp_ignored = call i32 @strcmp(ptr %arg, ptr @pllvm_test_flag_ignored)
+  %is_ignored = icmp eq i32 %cmp_ignored, 0
+  br i1 %is_ignored, label %set_ignored, label %parse.check_include_ignored
+
+set_ignored:
+  store i1 true, ptr %only_ignored
+  br label %parse.next
+
+parse.check_include_ignored:
+  %cmp_include = call i32 @strcmp(ptr %arg, ptr @pllvm_test_flag_include_ignored)
+  %is_include = icmp eq i32 %cmp_include, 0
+  br i1 %is_include, label %set_include_ignored, label %parse.next
+
+set_include_ignored:
+  store i1 true, ptr %include_ignored
+  br label %parse.next
+
+parse.next:
+  %next = add i64 %i, 1
+  store i64 %next, ptr %index
+  br label %parse
+
+dispatch:
+  %want_list = load i1, ptr %list
+  br i1 %want_list, label %do_list, label %do_run
+
+do_list:
+  call void @pllvm_test_list()
+  ret i32 0
+
+do_run:
+  %want_exact = load i1, ptr %exact
+  br i1 %want_exact, label %run_exact, label %run_filtered
+
+run_exact:
+  %wanted = load ptr, ptr %exact_name
+  %result = call i32 @pllvm_test_run_exact(ptr %wanted)
+  ret i32 %result
+
+run_filtered:
+  %only = load i1, ptr %only_ignored
+  %include = load i1, ptr %include_ignored
+  %result_filtered = call i32 @pllvm_test_run_filtered(i1 %only, i1 %include)
+  ret i32 %result_filtered
+}

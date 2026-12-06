@@ -1,0 +1,30 @@
+; RUN: %pllvm --test -c %S/../../library/test/harness.pll -o %t.harness.o
+; RUN: %pllvm --test -c %s -o %t.tests.o
+; RUN: %clang %t.harness.o %t.tests.o -o %t
+; RUN: %t --list | %FileCheck %s --check-prefix=LIST
+; RUN: %t --exact alpha | %FileCheck %s --check-prefix=ALPHA
+; RUN: %t --exact beta | %FileCheck %s --check-prefix=BETA
+; RUN: %pllvm -c %S/../../library/test/harness.pll -o %t.harness-plain.o
+; RUN: %clang %t.harness-plain.o %t.tests.o -o %t.plain
+; RUN: %t.plain --list | %FileCheck %s --check-prefix=LIST
+
+; A test object and a harness object are separate compilation units. The
+; registry stays a strong definition in the test object, while a harness built
+; with --test falls back to a weak empty registry.
+; LIST: alpha
+; LIST-NEXT: beta [ignored]
+; ALPHA: test alpha ... ok
+; BETA: test beta ... ok
+
+#[test]
+define void @alpha() {
+entry:
+  ret void
+}
+
+#[test]
+#[ignore]
+define void @beta() {
+entry:
+  ret void
+}

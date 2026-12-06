@@ -2,6 +2,7 @@
 #include "pllvm/Driver/Options.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/Config/llvm-config.h"
@@ -182,6 +183,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
   Options.Shared = hasArg(Parsed, OPT_shared);
   Options.StaticLib = hasArg(Parsed, OPT_static_lib);
   Options.Check = hasArg(Parsed, OPT_check);
+  Options.Test = hasArg(Parsed, OPT_test);
   Options.DebugInfo = hasArg(Parsed, OPT_g) || hasArg(Parsed, OPT_gdwarf_4) ||
                       hasArg(Parsed, OPT_gdwarf_5) || hasArg(Parsed, OPT_gz) ||
                       hasArg(Parsed, OPT_gsplit_dwarf) ||
@@ -547,6 +549,11 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
                                      "duplicate --cfg '%s'",
                                      Name.str().c_str());
   }
+  // Testing is a configuration predicate, so `--test` behaves as if
+  // `--cfg test` had been passed for both conditional compilation and the
+  // configuration recorded in module caches.
+  if (Options.Test && !llvm::is_contained(Options.CFG, "test"))
+    Options.CFG.push_back("test");
   auto ValidatePattern = [](llvm::StringRef Pattern,
                             llvm::StringRef Option) -> llvm::Error {
     llvm::Regex Regex(Pattern);

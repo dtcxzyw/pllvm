@@ -31,6 +31,7 @@ struct Options {
   bool Shared = false;
   bool StaticLib = false;
   bool Check = false;
+  bool Test = false;
   bool EmitHeader = false;
   bool NoEmitHeader = false;
   bool Freestanding = false;

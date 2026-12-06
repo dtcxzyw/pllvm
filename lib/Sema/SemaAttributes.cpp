@@ -63,9 +63,16 @@ bool Sema::Impl::hasAttribute(NodeId Item, llvm::StringRef Name) const {
                           .Tokens.getToken(TokenIndex(Open - 1))
                           .is(TokenKind::Hash))
       break;
-    for (uint32_t I = Open + 1; I < Close; ++I)
+    for (uint32_t I = Open + 1; I < Close; ++I) {
+      if (this->syntax().Tokens.getToken(TokenIndex(I)).Kind !=
+          TokenKind::Identifier)
+        continue;
+      // Only the attribute name counts. A predicate such as `#[cfg(test)]`
+      // mentions `test` but does not apply the `#[test]` attribute.
       if (this->syntax().Tokens.getSpelling(TokenIndex(I)) == Name)
         return true;
+      break;
+    }
     Position = Open - 1;
   }
   return false;
@@ -496,7 +503,8 @@ void Sema::Impl::validateSourceAttributes() {
   auto IsSourceAttribute = [](llvm::StringRef Name) {
     return llvm::StringSwitch<bool>(Name)
         .Cases({"cfg", "target", "c_header", "c_include", "c_struct", "c_union",
-                "c_enum", "c_typedef", "c_export", "c_global"},
+                "c_enum", "c_typedef", "c_export", "c_global", "test",
+                "ignore"},
                true)
         .Default(false);
   };
@@ -557,8 +565,14 @@ void Sema::Impl::validateSourceAttributes() {
         Builder.addNote(Location,
                         "source attributes are cfg, target, c_header, "
                         "c_include, c_struct, c_union, c_enum, c_typedef, "
-                        "c_export, and c_global; write LLVM attributes on the "
-                        "definition instead");
+                        "c_export, c_global, test, and ignore; write LLVM "
+                        "attributes on the definition instead");
+      } else if (Name == "test" || Name == "ignore") {
+        NodeKind Kind = Tree.getNodeKind(NodeId(I));
+        if (Kind != NodeKind::FunctionDefinition &&
+            Kind != NodeKind::FunctionDecl)
+          error(DiagnosticID::err_invalid_attribute, TokenIndex(Open),
+                {"#[" + Name + "] is only allowed on function definitions"});
       }
       Position = Open - 1;
     }

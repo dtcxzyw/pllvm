@@ -1,0 +1,39 @@
+; RUN: %not %pllvm --test --check %s 2>&1 | %FileCheck %s
+
+; A test must be a definition with the signature void ().
+; CHECK: error: invalid attribute: #[test] requires the signature 'void ()'
+; CHECK: error: invalid attribute: #[test] requires the signature 'void ()'
+; CHECK: error: invalid attribute: #[test] requires the signature 'void ()'
+; CHECK: error: invalid attribute: #[test] requires a function definition
+; CHECK: error: invalid attribute: #[ignore] requires #[test]
+; CHECK: error: invalid attribute: #[test] is only allowed on function definitions
+
+#[test]
+define i32 @wrong_result() {
+entry:
+  ret i32 0
+}
+
+#[test]
+define void @wrong_params(i32 %value) {
+entry:
+  ret void
+}
+
+#[test]
+define void @wrong_vararg(...) {
+entry:
+  ret void
+}
+
+#[test]
+declare void @declaration()
+
+#[ignore]
+define void @ignored_without_test() {
+entry:
+  ret void
+}
+
+#[test]
+@global = global i32 0

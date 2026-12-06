@@ -1,0 +1,25 @@
+; RUN: %pllvm --test --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; The registry is an external constant array of { ptr, ptr, i32 } entries and
+; an external constant i64 count. Test names use the function name, and bit 0
+; of the flags marks ignored tests.
+; CHECK-DAG: @.pllvm.test.name.0 = private unnamed_addr constant [6 x i8] c"alpha\00"
+; CHECK-DAG: @.pllvm.test.name.1 = private unnamed_addr constant [5 x i8] c"beta\00"
+; CHECK: @pllvm.test.registry = constant [2 x { ptr, ptr, i32 }] [{ ptr, ptr, i32 } { ptr @.pllvm.test.name.0, ptr @alpha, i32 0 }, { ptr, ptr, i32 } { ptr @.pllvm.test.name.1, ptr @beta, i32 1 }]
+; CHECK: @pllvm.test.count = constant i64 2
+; CHECK: define internal void @alpha()
+; CHECK: define private void @beta()
+
+#[test]
+define internal void @alpha() {
+entry:
+  ret void
+}
+
+#[test]
+#[ignore]
+define private void @beta() {
+entry:
+  ret void
+}

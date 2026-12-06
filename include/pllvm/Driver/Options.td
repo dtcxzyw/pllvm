@@ -119,6 +119,9 @@ def emit_obj : Flag<["--"], "emit-obj">,
                HelpText<"Emit a native object file (default)">;
 def check : Flag<["--"], "check">,
             HelpText<"Check sources without generating code">;
+def test : Flag<["--"], "test">,
+           HelpText<"Build with configuration predicate `test` and emit the "
+                    "test registry">;
 def emit_header : Separate<["--"], "emit-header">,
                   MetaVarName<"<file>">,
                   HelpText<"Write generated C API headers">;

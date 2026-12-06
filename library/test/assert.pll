@@ -1,0 +1,64 @@
+; SPDX-License-Identifier: Apache-2.0
+; Small assertion helpers for `pllvm --test`.
+;
+; A failing assertion prints its message to stderr and exits with status 1, so
+; the test harness and the process-isolated runner see a failed test.
+;
+;   fail(ptr message)
+;   assert(i1 condition, ptr message)
+;   assert_eq_i64(i64 actual, i64 expected, ptr message)
+;   assert_ne_i64(i64 actual, i64 expected, ptr message)
+;
+; `message` is a null-terminated string, typically a string constant.
+
+import pllvm.libc.stdio
+import pllvm.libc.stdlib
+
+@pllvm_test_assert_format = private constant [22 x i8] c"assertion failed: %s\0A\00"
+
+define linkonce_odr void @fail(ptr %message) {
+entry:
+  %err = load ptr, ptr @stderr
+  %fmt = getelementptr [22 x i8], ptr @pllvm_test_assert_format, i64 0, i64 0
+  %printed = call i32 (ptr, ...) @fprintf(ptr %err, ptr %fmt, ptr %message)
+  call void @exit(i32 1)
+  unreachable
+}
+
+define linkonce_odr void @assert(i1 %condition, ptr %message) {
+entry:
+  br i1 %condition, label %pass, label %failed
+
+failed:
+  call void @fail(ptr %message)
+  unreachable
+
+pass:
+  ret void
+}
+
+define linkonce_odr void @assert_eq_i64(i64 %actual, i64 %expected, ptr %message) {
+entry:
+  %equal = icmp eq i64 %actual, %expected
+  br i1 %equal, label %pass, label %failed
+
+failed:
+  call void @fail(ptr %message)
+  unreachable
+
+pass:
+  ret void
+}
+
+define linkonce_odr void @assert_ne_i64(i64 %actual, i64 %expected, ptr %message) {
+entry:
+  %equal = icmp eq i64 %actual, %expected
+  br i1 %equal, label %failed, label %pass
+
+failed:
+  call void @fail(ptr %message)
+  unreachable
+
+pass:
+  ret void
+}

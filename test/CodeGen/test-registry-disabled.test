@@ -1,0 +1,14 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; Test attributes are checked in normal builds, but only --test emits the
+; registry.
+; CHECK-NOT: pllvm.test.registry
+; CHECK-NOT: pllvm.test.count
+; CHECK: define internal void @alpha()
+
+#[test]
+define internal void @alpha() {
+entry:
+  ret void
+}

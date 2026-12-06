@@ -1,0 +1,40 @@
+; RUN: %pllvm --test %s -o %t
+; RUN: %t --list | %FileCheck %s --check-prefix=LIST
+; RUN: %t --exact first | %FileCheck %s --check-prefix=FIRST
+; RUN: %t --exact second | %FileCheck %s --check-prefix=SECOND
+; RUN: %t --ignored | %FileCheck %s --check-prefix=IGNORED
+; RUN: %t --include-ignored | %FileCheck %s --check-prefix=ALL
+; RUN: %not %t --exact missing | %FileCheck %s --check-prefix=MISSING
+; RUN: %t | %FileCheck %s --check-prefix=DEFAULT
+
+; LIST: first
+; LIST-NEXT: second [ignored]
+; FIRST: test first ... ok
+; SECOND: test second ... ok
+; IGNORED: test second ... ok
+; ALL: test first ... ok
+; ALL: test second ... ok
+; MISSING: FAILED missing
+; DEFAULT: test first ... ok
+; DEFAULT: test second ... ignored
+
+import pllvm.test.harness
+import pllvm.test.assert
+
+@ok_message = private constant [5 x i8] c"okay\00"
+
+#[test]
+define void @first() {
+entry:
+  call void @assert(i1 true, ptr @ok_message)
+  call void @assert_eq_i64(i64 42, i64 42, ptr @ok_message)
+  call void @assert_ne_i64(i64 1, i64 2, ptr @ok_message)
+  ret void
+}
+
+#[test]
+#[ignore]
+define void @second() {
+entry:
+  ret void
+}

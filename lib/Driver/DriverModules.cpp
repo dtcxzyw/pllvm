@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "DriverInternal.h"
 
+#include "../IR/TestHarness.h"
+
 #include "pllvm/CodeGen/CImport.h"
 #include "pllvm/CodeGen/CodeGen.h"
 #include "pllvm/Driver/Library.h"
@@ -788,6 +790,10 @@ static QualifiedImport qualifyImport(const ModuleResolver &Resolver,
 ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
                                     llvm::StringRef ModulePath, bool AllowCache,
                                     bool InterfaceOnly) {
+  // The first module compiled by an invocation is the root of the module
+  // graph. Only the root emits the test registry so the registry symbols are
+  // defined once even when imported modules also contain tests.
+  bool IsRoot = Units.empty() && ByPath.empty();
   // Cached objects are produced once and reused without running a compiler, so
   // they cannot reproduce the remarks requested for this invocation.
   if (wantsOptimizationRemarks(Options))
@@ -1271,6 +1277,12 @@ ModuleUnit *ModuleCompiler::compile(llvm::StringRef Path,
   }
   Unit.LLVM = std::move(*ModuleOrErr);
   codegen::applyTargetAttributes(*Unit.LLVM, makeTargetSettings(Options));
+  if (Options.Test && IsRoot) {
+    if (llvm::Error Error = emitTestRegistry(*Unit.Interface, *Unit.LLVM)) {
+      reportError() << llvm::toString(std::move(Error)) << '\n';
+      return nullptr;
+    }
+  }
 
   // For IR outputs the frontend applies PGO passes so the emitted IR carries
   // profile metadata. Object, assembly, and executable outputs leave PGO to

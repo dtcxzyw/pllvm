@@ -1,0 +1,17 @@
+; RUN: %pllvm --test %s -o %t
+; RUN: %not %t --exact failing 2>&1 | %FileCheck %s
+
+; A failed assertion prints its message and exits nonzero.
+; CHECK: assertion failed: expected equality
+
+import pllvm.test.harness
+import pllvm.test.assert
+
+@failure_message = private constant [18 x i8] c"expected equality\00"
+
+#[test]
+define void @failing() {
+entry:
+  call void @assert_eq_i64(i64 1, i64 2, ptr @failure_message)
+  ret void
+}

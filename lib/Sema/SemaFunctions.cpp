@@ -894,6 +894,32 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
       validateTargetSettings(Node, Stored);
     }
   }
+  bool IsTest = hasAttribute(Node, "test");
+  bool IsIgnored = hasAttribute(Node, "ignore");
+  if (IsTest) {
+    Stored.IsTest = true;
+    if (!IsDefinition) {
+      error(DiagnosticID::err_invalid_attribute, Node,
+            {"#[test] requires a function definition"});
+    } else {
+      const semir::Type &FunctionTypeRecord = Module.Types.get(Stored.Type);
+      semir::TypeId ResultType(FunctionTypeRecord.Data0);
+      bool HasTestSignature =
+          FunctionTypeRecord.Kind == semir::TypeKind::Function &&
+          FunctionTypeRecord.Data2 == 0 && FunctionTypeRecord.Flags == 0 &&
+          Module.Types.get(ResultType).Kind == semir::TypeKind::Void;
+      if (!HasTestSignature)
+        error(DiagnosticID::err_invalid_attribute, Node,
+              {"#[test] requires the signature 'void ()'"});
+    }
+  }
+  if (IsIgnored) {
+    if (!IsTest)
+      error(DiagnosticID::err_invalid_attribute, Node,
+            {"#[ignore] requires #[test]"});
+    else
+      Stored.IsTestIgnored = true;
+  }
   llvm::StringRef TargetTriple = Options.TargetTriple;
   for (semir::AttributeId Attribute : Stored.Attributes) {
     llvm::StringRef Name =

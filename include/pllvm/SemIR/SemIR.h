@@ -387,6 +387,10 @@ struct Function {
   bool IsExternal = false;
   bool IsPlaceholder = false;
   bool IsImported = false;
+  /// Function carries the source-level `#[test]` attribute.
+  bool IsTest = false;
+  /// Function carries `#[ignore]` in addition to `#[test]`.
+  bool IsTestIgnored = false;
   /// A `pub declare` is re-exported by this module's interface.
   bool IsExported = false;
   bool HasCExport = false;
