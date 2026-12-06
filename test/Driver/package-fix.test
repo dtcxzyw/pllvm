@@ -1,0 +1,22 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin --vcs none
+; RUN: printf '%%s\n' \
+; RUN:   'define i32 @helper() {' \
+; RUN:   'entry:' \
+; RUN:   '  ret i32 0' \
+; RUN:   '}' > %t/app/src/util.pll
+; RUN: printf '%%s\n' \
+; RUN:   'import util' \
+; RUN:   '' \
+; RUN:   'define i32 @main() {' \
+; RUN:   'entry:' \
+; RUN:   '  ret i32 0' \
+; RUN:   '}' > %t/app/src/main.pll
+; RUN: cd %t/app && %not %pllvm fix 2>&1 | %FileCheck %s --check-prefix=DIRTY
+; RUN: cd %t/app && %pllvm fix --allow-dirty --allow-no-vcs | %FileCheck %s --check-prefix=FIX
+; RUN: %FileCheck %s --check-prefix=FIXED < %t/app/src/main.pll
+
+; DIRTY: found uncommitted changes
+; FIX: fixed
+; FIX: applied 1 fix(es)
+; FIXED-NOT: import util
+; FIXED: define i32 @main()

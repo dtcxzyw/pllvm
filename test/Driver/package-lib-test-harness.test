@@ -1,0 +1,24 @@
+; RUN: rm -rf %t && %pllvm new %t/lib --lib --vcs none
+; RUN: printf '%%s\n' \
+; RUN:   'import pllvm.test.assert' \
+; RUN:   '' \
+; RUN:   '@ok = private constant [5 x i8] c"okay\00"' \
+; RUN:   '' \
+; RUN:   'define i32 @answer() {' \
+; RUN:   'entry:' \
+; RUN:   '  ret i32 42' \
+; RUN:   '}' \
+; RUN:   '' \
+; RUN:   '#[test]' \
+; RUN:   'define void @answer_is_42() {' \
+; RUN:   'entry:' \
+; RUN:   '  %value = call i32 @answer()' \
+; RUN:   '  %equal = icmp eq i32 %value, 42' \
+; RUN:   '  call void @assert(i1 %equal, ptr @ok)' \
+; RUN:   '  ret void' \
+; RUN:   '}' > %t/lib/src/lib.pll
+; RUN: cd %t/lib && %pllvm test --lib --list | %FileCheck %s --check-prefix=LIST
+; RUN: cd %t/lib && %pllvm test --lib --exact answer_is_42 | %FileCheck %s --check-prefix=PASS
+
+; LIST: answer_is_42
+; PASS: test answer_is_42 ... ok

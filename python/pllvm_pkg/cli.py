@@ -38,6 +38,7 @@ from .commands import (
     command_check,
     command_clean,
     command_fetch,
+    command_fix,
     command_lock,
     command_metadata,
     command_new,
@@ -425,6 +426,11 @@ def _add_global_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("-q", "--quiet", action="store_true")
     parser.add_argument("--color", choices=["auto", "always", "never"])
     parser.add_argument(
+        "--error-format",
+        choices=["human", "json"],
+        help="compiler diagnostic format",
+    )
+    parser.add_argument(
         "--config",
         dest="config_overrides",
         action="append",
@@ -537,13 +543,32 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("args", nargs=argparse.REMAINDER)
     run.set_defaults(func=command_run)
     test = subcommands.add_parser("test", help="build and run tests")
-    test.add_argument("name", nargs="?")
+    test.add_argument("filter", nargs="?")
     test.add_argument("--release", action="store_true")
     test.add_argument("--profile")
     test.add_argument("-j", "--jobs", type=int)
     test.add_argument("--target")
     test.add_argument("--python")
     test.add_argument("--no-run", action="store_true")
+    test.add_argument("--lib", action="store_true")
+    test.add_argument("--tests", action="store_true")
+    test.add_argument("--test", dest="test_name", metavar="NAME")
+    test.add_argument("--all-targets", action="store_true")
+    test.add_argument("--exact", action="store_true")
+    test.add_argument("--skip", action="append", default=[])
+    ignored = test.add_mutually_exclusive_group()
+    ignored.add_argument("--ignored", action="store_true")
+    ignored.add_argument("--include-ignored", action="store_true")
+    test.add_argument("--list", dest="list_tests", action="store_true")
+    test.add_argument("--test-threads", type=int)
+    test.add_argument("--nocapture", action="store_true")
+    test.add_argument("--show-output", action="store_true")
+    test.add_argument(
+        "--fail-fast", action=argparse.BooleanOptionalAction, default=False
+    )
+    test.add_argument("--shuffle", action="store_true")
+    test.add_argument("--seed", type=int)
+    test.add_argument("--format", choices=["pretty", "json"], default="pretty")
     _add_feature_options(test)
     _add_workspace_options(test)
     _add_remark_options(test)
@@ -551,6 +576,24 @@ def build_parser() -> argparse.ArgumentParser:
     _add_message_format(test)
     test.add_argument("args", nargs=argparse.REMAINDER)
     test.set_defaults(func=command_test)
+    fix = subcommands.add_parser("fix", help="apply compiler fix-its")
+    fix.add_argument("--release", action="store_true")
+    fix.add_argument("--profile")
+    fix.add_argument("--target")
+    fix.add_argument("--lib", action="store_true")
+    fix.add_argument("--bins", action="store_true")
+    fix.add_argument("--tests", action="store_true")
+    fix.add_argument("--benches", action="store_true")
+    fix.add_argument("--examples", action="store_true")
+    fix.add_argument("--all-targets", action="store_true")
+    fix.add_argument("--allow-dirty", action="store_true")
+    fix.add_argument("--allow-staged", action="store_true")
+    fix.add_argument("--allow-no-vcs", action="store_true")
+    fix.add_argument("--broken-code", action="store_true")
+    _add_feature_options(fix)
+    _add_workspace_options(fix)
+    _add_global_options(fix)
+    fix.set_defaults(func=command_fix)
     bench = subcommands.add_parser("bench", help="build and run benchmarks")
     bench.add_argument("name", nargs="?")
     bench.add_argument("--release", action="store_true")

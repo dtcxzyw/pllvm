@@ -438,16 +438,16 @@ def test_test_passthrough_arguments_reach_the_binary(monkeypatch):
     captured = {}
 
     def fake_test(args):
-        captured["name"] = args.name
+        captured["filter"] = args.filter
         captured["args"] = args.args
         return 0
 
     monkeypatch.setattr(cli, "command_test", fake_test)
     assert cli.main(["test", "smoke", "--", "--list"]) == 0
-    assert captured == {"name": "smoke", "args": ["--list"]}
+    assert captured == {"filter": "smoke", "args": ["--list"]}
 
     assert cli.main(["test", "--", "--list"]) == 0
-    assert captured == {"name": None, "args": ["--list"]}
+    assert captured == {"filter": None, "args": ["--list"]}
 
 
 def test_passthrough_is_rejected_for_build(monkeypatch):

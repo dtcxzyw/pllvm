@@ -67,6 +67,7 @@ from .workspace import (
     compiler,
     find_manifest,
     host_target_triple,
+    library_root,
     load_manifest,
     package_name_for,
     package_output_dir,
@@ -551,6 +552,40 @@ def _without_lto(flags: list[str]) -> list[str]:
     return result
 
 
+def _build_test_harness(
+    args: argparse.Namespace,
+    cache_dir: Path,
+    environment: dict[str, str],
+) -> Path:
+    """Compile the shared test harness object for the current target."""
+    source = library_root() / "test" / "harness.pll"
+    output = cache_dir / "test" / "harness.o"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    command = [
+        compiler(),
+        str(source),
+        "--test",
+        "--module-path",
+        "pllvm.test.harness",
+        "--emit-obj",
+        "-o",
+        str(output),
+        "--cache-dir",
+        str(cache_dir / "test" / "harness-cache"),
+    ]
+    if getattr(args, "target", None):
+        command.extend(["--target", args.target])
+    settings = target_settings(getattr(args, "config", None), args.target)
+    command.extend(settings.compile_flags)
+    color = getattr(args, "color", None)
+    if color and color != "auto":
+        command.extend(["--color", color])
+    result = subprocess.run(command, env=environment)
+    if result.returncode != 0 or not output.exists():
+        raise SystemExit("pllvm: failed to build the test harness")
+    return output
+
+
 def _build_library_artifacts(
     target: Target,
     objects: list[str],
@@ -977,6 +1012,9 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
     )
     if color and color != "auto":
         flags.extend(["--color", color])
+    error_format = getattr(args, "error_format", None)
+    if error_format and error_format != "human":
+        flags.extend(["--error-format", error_format])
     environment = _build_environment(
         document, root, profile, profile_config, args.target, jobs
     )
@@ -1304,14 +1342,23 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
 
     emit_llvm_text = bool(getattr(args, "emit_llvm_text", False))
     platform = target_platform(getattr(args, "target", None))
+    harness_object: Path | None = None
 
     def _build_target(
         target: Target, group_flags: list[str]
     ) -> tuple[int, Path | None, Path | None, bool]:
         name = target.name
         source = target.source
-        is_library = target.is_library
-        module_path = package_name if is_library else f"{package_name}.{source.stem}"
+        is_library_target = target.is_library
+        library_source = is_library_target or target.lib_test
+        module_path = (
+            package_name if library_source else f"{package_name}.{source.stem}"
+        )
+        target_flags = list(group_flags)
+        if target.kind == "test" and target.harness:
+            if harness_object is None:
+                raise SystemExit("pllvm: test harness was not built")
+            target_flags.extend(["--test", "--link-object", str(harness_object)])
         module_flags = _module_codegen_flags(
             _module_codegen_settings(document, package_name, root, source, module_path)
         )
@@ -1326,11 +1373,11 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                 "--check",
                 "--module-path",
                 module_path,
-                *group_flags,
+                *target_flags,
                 *module_flags,
                 *remark_options,
             ]
-            if is_library:
+            if is_library_target:
                 interface = output_dir / "cache" / f"{name}.plli"
                 interface.parent.mkdir(parents=True, exist_ok=True)
                 command.extend(["--emit-interface", str(interface)])
@@ -1342,7 +1389,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             return result.returncode, output, None, False
         before = {path: path.stat().st_mtime_ns for path in include_dir.glob("*.h")}
         artifact = artifact_cache_path(
-            root, profile, args.target, name, source, group_flags, profile_config
+            root, profile, args.target, name, source, target_flags, profile_config
         )
         if artifact.is_dir() and not remark_options and not emit_llvm_text:
             cached_output = artifact / "output"
@@ -1358,7 +1405,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                     shutil.copy2(pdb, output.parent / pdb.name)
                 for header in artifact.glob("*.h"):
                     shutil.copy2(header, include_dir / header.name)
-                if is_library:
+                if is_library_target:
                     cached_interface = artifact / f"{name}.plli"
                     if cached_interface.exists():
                         interface = output_dir / "cache" / f"{name}.plli"
@@ -1378,15 +1425,15 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             str(include_dir),
             "--cache-dir",
             str(cache_dir),
-            *group_flags,
+            *target_flags,
             *module_flags,
             *remark_options,
         ]
         if emit_llvm_text:
             command.insert(2, "--emit-llvm-text")
-        elif is_library:
+        elif is_library_target:
             command.insert(2, "--emit-obj")
-        if is_library:
+        if is_library_target:
             interface = output_dir / "cache" / f"{name}.plli"
             interface.parent.mkdir(parents=True, exist_ok=True)
             command.extend(["--emit-interface", str(interface)])
@@ -1427,7 +1474,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                 shutil.copy2(pdb, artifact / pdb.name)
             if header.exists():
                 shutil.copy2(header, artifact / header.name)
-            if is_library:
+            if is_library_target:
                 interface = output_dir / "cache" / f"{name}.plli"
                 if interface.exists():
                     shutil.copy2(interface, artifact / f"{name}.plli")
@@ -1466,7 +1513,12 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             ),
         }
 
+    library_link_flags: list[str] = []
+
     def build_target(target: Target, group_flags: list[str]):
+        target_group_flags = list(group_flags)
+        if not target.lib_test:
+            target_group_flags.extend(library_link_flags)
         task = progress.add(target.name)
         _emit_message(
             args,
@@ -1479,7 +1531,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         )
         task.start()
         try:
-            status, output, header, cached = _build_target(target, group_flags)
+            status, output, header, cached = _build_target(target, target_group_flags)
         except BaseException:
             task.finish("failed")
             _emit_message(
@@ -1518,6 +1570,8 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
     library_artifacts: dict[str, dict[str, str]] = {}
     library_output: Path | None = None
     package_api: Path | None = None
+    if any(target.kind == "test" and target.harness for target in targets):
+        harness_object = _build_test_harness(args, cache_dir, environment)
     for kind in TARGET_KINDS:
         group = [target for target in targets if target.kind == kind]
         if not group:
@@ -1548,7 +1602,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                 group_flags.extend(["--package", f"{package_name}={package_api}"])
                 group_flags.extend(["-I", str(package_api / "src")])
             if library_output is not None:
-                group_flags.extend(["--link-object", str(library_output)])
+                library_link_flags = ["--link-object", str(library_output)]
             if kind in ("test", "bench", "example"):
                 kind_prebuilt = cache_dir / f"prebuilt-{kind}s"
                 if kind_prebuilt.is_dir():

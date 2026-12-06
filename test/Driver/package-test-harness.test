@@ -1,0 +1,44 @@
+; RUN: rm -rf %t && %pllvm new %t/app --bin
+; RUN: mkdir -p %t/app/tests
+; RUN: printf '%%s\n' \
+; RUN:   'import pllvm.test.assert' \
+; RUN:   '' \
+; RUN:   '@ok = private constant [5 x i8] c"okay\00"' \
+; RUN:   '' \
+; RUN:   '#[test]' \
+; RUN:   'define void @passes() {' \
+; RUN:   'entry:' \
+; RUN:   '  call void @assert(i1 true, ptr @ok)' \
+; RUN:   '  ret void' \
+; RUN:   '}' \
+; RUN:   '' \
+; RUN:   '#[test]' \
+; RUN:   '#[ignore]' \
+; RUN:   'define void @skipped() {' \
+; RUN:   'entry:' \
+; RUN:   '  ret void' \
+; RUN:   '}' \
+; RUN:   '' \
+; RUN:   '#[test]' \
+; RUN:   'define void @fails() {' \
+; RUN:   'entry:' \
+; RUN:   '  call void @assert(i1 false, ptr @ok)' \
+; RUN:   '  ret void' \
+; RUN:   '}' > %t/app/tests/basic.pll
+; RUN: cd %t/app && %pllvm test --list | %FileCheck %s --check-prefix=LIST
+; RUN: cd %t/app && %pllvm test --test basic --list | %FileCheck %s --check-prefix=LIST
+; RUN: cd %t/app && %pllvm test --exact passes | %FileCheck %s --check-prefix=PASS
+; RUN: cd %t/app && %pllvm test --ignored | %FileCheck %s --check-prefix=IGNORED
+; RUN: cd %t/app && %not %pllvm test --include-ignored 2>&1 | %FileCheck %s --check-prefix=ALL
+; RUN: cd %t/app && %not %pllvm test --exact fails 2>&1 | %FileCheck %s --check-prefix=FAIL
+
+; LIST: passes
+; LIST-NEXT: skipped [ignored]
+; LIST-NEXT: fails
+; PASS: test passes ... ok
+; IGNORED: test skipped ... ok
+; ALL: test passes ... ok
+; ALL: test skipped ... ok
+; ALL: test fails ... FAILED
+; FAIL: test fails ... FAILED
+; FAIL: assertion failed: okay

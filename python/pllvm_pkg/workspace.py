@@ -298,6 +298,26 @@ def compiler() -> str:
     return os.environ.get("PLLVM_COMPILER", "pllvm")
 
 
+def library_root() -> Path:
+    """Return the root of the pllvm library sources shipped with the toolchain."""
+    configured = os.environ.get("PLLVM_LIBRARY_DIR")
+    candidates: list[Path] = []
+    if configured:
+        candidates.append(Path(configured).expanduser())
+    executable = shutil.which(compiler()) or compiler()
+    executable_path = Path(executable).resolve()
+    prefix = executable_path.parent.parent
+    candidates.append(prefix / "share" / "pllvm" / "library")
+    candidates.append(prefix / "library")
+    candidates.append(Path(__file__).resolve().parents[2] / "library")
+    for candidate in candidates:
+        if (candidate / "test" / "harness.pll").is_file():
+            return candidate.resolve()
+    raise SystemExit(
+        "pllvm: cannot locate the bundled library sources; set PLLVM_LIBRARY_DIR"
+    )
+
+
 _HOST_TRIPLE: str | None = None
 
 

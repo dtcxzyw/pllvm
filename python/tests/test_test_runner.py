@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import random
 import sys
 from io import StringIO
@@ -474,3 +475,24 @@ def test_run_with_no_tests(fake_binary: Path):
     assert summary.exit_code == 0
     assert summary.results == []
     assert summary.duration >= 0.0
+
+
+def test_run_forwards_command_prefix_and_environment(fake_binary: Path, tmp_path):
+    log = tmp_path / "prefix.log"
+    prefix = [
+        sys.executable,
+        "-c",
+        "import os, sys; os.execv(sys.argv[1], sys.argv[1:])",
+    ]
+    environment = {**os.environ, "PLLVM_FAKE_LOG": str(log)}
+    tests = discover(fake_binary, command_prefix=prefix, env=environment)
+    summary = run(
+        fake_binary,
+        select(tests, filters=["pass"], exact=True),
+        jobs=1,
+        command_prefix=prefix,
+        env=environment,
+        stream=StringIO(),
+    )
+    assert summary.passed == 1
+    assert log.read_text(encoding="utf-8") == "pass\n"

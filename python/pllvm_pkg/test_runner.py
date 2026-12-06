@@ -99,14 +99,19 @@ class TestSummary:
     seed: int | None = None
 
 
-def discover(binary: str | os.PathLike[str]) -> list[TestSpec]:
+def discover(
+    binary: str | os.PathLike[str],
+    command_prefix: Sequence[str] = (),
+    env: dict[str, str] | None = None,
+) -> list[TestSpec]:
     """List the tests reported by ``binary --list``.
 
-    Raises :class:`TestRunnerError` when the binary cannot be executed or does
-    not speak the listing protocol.
+    ``command_prefix`` is prepended for cross-target runners. Raises
+    :class:`TestRunnerError` when the binary cannot be executed or does not
+    speak the listing protocol.
     """
     executable = os.fspath(binary)
-    command = [executable, "--list"]
+    command = [*command_prefix, executable, "--list"]
     try:
         completed = subprocess.run(
             command,
@@ -114,6 +119,7 @@ def discover(binary: str | os.PathLike[str]) -> list[TestSpec]:
             text=True,
             errors="replace",
             check=False,
+            env=env,
         )
     except OSError as error:
         raise TestRunnerError(
@@ -184,6 +190,9 @@ def run(
     shuffle: bool = False,
     seed: int | None = None,
     format: str = "pretty",
+    extra_args: Sequence[str] = (),
+    command_prefix: Sequence[str] = (),
+    env: dict[str, str] | None = None,
     *,
     stream: TextIO | None = None,
 ) -> TestSummary:
@@ -222,7 +231,16 @@ def run(
         output.flush()
 
     started = time.monotonic()
-    results = _execute_all(binary, ordered, jobs, nocapture, fail_fast)
+    results = _execute_all(
+        binary,
+        ordered,
+        jobs,
+        nocapture,
+        fail_fast,
+        extra_args,
+        command_prefix,
+        env,
+    )
     duration = time.monotonic() - started
     passed = sum(result.status == "passed" for result in results)
     failed = sum(result.status == "failed" for result in results)
@@ -283,6 +301,9 @@ def _execute_all(
     jobs: int,
     nocapture: bool,
     fail_fast: bool,
+    extra_args: Sequence[str] = (),
+    command_prefix: Sequence[str] = (),
+    env: dict[str, str] | None = None,
 ) -> list[TestResult]:
     results: list[TestResult | None] = [None] * len(tests)
     runnable: list[tuple[int, TestSpec]] = []
@@ -312,7 +333,15 @@ def _execute_all(
                 return False
             index, test = runnable[next_test]
             next_test += 1
-            future = executor.submit(_execute_test, binary, test, nocapture)
+            future = executor.submit(
+                _execute_test,
+                binary,
+                test,
+                nocapture,
+                extra_args,
+                command_prefix,
+                env,
+            )
             pending[future] = index
             return True
 
@@ -341,14 +370,19 @@ def _execute_all(
 
 
 def _execute_test(
-    binary: str | os.PathLike[str], test: TestSpec, nocapture: bool
+    binary: str | os.PathLike[str],
+    test: TestSpec,
+    nocapture: bool,
+    extra_args: Sequence[str] = (),
+    command_prefix: Sequence[str] = (),
+    env: dict[str, str] | None = None,
 ) -> TestResult:
     executable = os.fspath(binary)
-    command = [executable, "--exact", test.name]
+    command = [*command_prefix, executable, "--exact", test.name, *extra_args]
     started = time.monotonic()
     try:
         if nocapture:
-            completed = subprocess.run(command, check=False)
+            completed = subprocess.run(command, check=False, env=env)
             stdout = ""
             stderr = ""
         else:
@@ -358,6 +392,7 @@ def _execute_test(
                 text=True,
                 errors="replace",
                 check=False,
+                env=env,
             )
             stdout = completed.stdout
             stderr = completed.stderr

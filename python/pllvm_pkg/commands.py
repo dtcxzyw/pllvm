@@ -14,6 +14,7 @@ from pathlib import Path
 import tomlkit
 from tomlkit.items import KeyType, SingleKey
 
+from . import test_runner
 from .build import BuildState, command_build
 from .config import apply_environment, target_settings
 from .dependencies import (
@@ -30,16 +31,25 @@ from .dependencies import (
     write_lockfile,
 )
 from .features import _feature_table, resolve_features
+from .fix import FixApplyError, FixCommandError
+from .fix import fix as apply_fix
 from .manifest import validate_manifest
 from .profiles import resolve_profile
 from .remarks import _remark_options
-from .targets import Target, collect_targets, target_output_path, workspace_selection
+from .targets import (
+    Target,
+    collect_targets,
+    select_targets,
+    target_output_path,
+    workspace_selection,
+)
 from .workspace import (
     _PACKAGE_NAME_CACHE,
     _WORKSPACE_CACHE,
     LOCKFILE,
     MANIFEST,
     _remove_path,
+    compiler,
     find_manifest,
     find_workspace_root,
     host_executable,
@@ -74,6 +84,7 @@ def _global_options(args: argparse.Namespace) -> dict:
         "frozen",
         "quiet",
         "color",
+        "error_format",
         "config",
         "keep_going",
     )
@@ -386,11 +397,265 @@ def _run_target_command(args: argparse.Namespace, kind: str) -> int:
 
 
 def command_test(args: argparse.Namespace) -> int:
-    return _run_target_command(args, "test")
+    workspace, members = workspace_selection(package_start(args), args)
+    if workspace is None:
+        members = [resolve_manifest(args).parent]
+    build_args = argparse.Namespace(
+        command="test",
+        release=args.release,
+        profile=args.profile,
+        target=args.target,
+        offline=args.offline,
+        python=getattr(args, "python", None),
+        jobs=getattr(args, "jobs", None),
+        verbose=getattr(args, "verbose", False),
+        bin=None,
+        bins=False,
+        lib=bool(getattr(args, "lib", False)),
+        tests=bool(getattr(args, "tests", False)),
+        benches=False,
+        examples=False,
+        example=None,
+        all_targets=bool(getattr(args, "all_targets", False)),
+        check=False,
+        features=args.features,
+        all_features=args.all_features,
+        no_default_features=args.no_default_features,
+        test_name=getattr(args, "test_name", None),
+        bench_name=None,
+        build_state=BuildState(),
+        package=getattr(args, "package", []),
+        workspace=getattr(args, "workspace", False),
+        single_package=False,
+        remark_options=_remark_options(args),
+        message_format=getattr(args, "message_format", "human"),
+        emit_build_finished=True,
+        **_global_options(args),
+    )
+    if command_build(build_args) != 0:
+        return 1
+    if getattr(args, "no_run", False):
+        return 0
+
+    profile = args.profile or ("release" if args.release else "dev")
+    run_args = list(getattr(args, "args", []))
+    if run_args[:1] == ["--"]:
+        run_args = run_args[1:]
+    filters = [args.filter] if getattr(args, "filter", None) else []
+    skip = list(getattr(args, "skip", None) or [])
+    list_tests = bool(getattr(args, "list_tests", False))
+    format_name = getattr(args, "format", "pretty")
+    environment = _run_environment(args)
+    test_prefix = target_settings(getattr(args, "config", None), args.target).runner
+    failure = 0
+    any_target = False
+
+    for package_root in members or []:
+        manifest_path = package_root / MANIFEST
+        if not manifest_path.exists():
+            continue
+        document = load_manifest(manifest_path)
+        selected = [
+            target
+            for target in select_targets(args, document, package_root)
+            if target.kind == "test"
+        ]
+        multiple = len(selected) > 1
+        for target in selected:
+            binary = target_output_path(
+                package_output_dir(package_root, profile, args.target), target
+            )
+            if not binary.exists():
+                continue
+            any_target = True
+            if target.harness:
+                try:
+                    specs = test_runner.discover(
+                        str(binary),
+                        command_prefix=test_prefix,
+                        env=environment,
+                    )
+                    specs = test_runner.select(
+                        specs,
+                        filters=filters,
+                        exact=bool(getattr(args, "exact", False)),
+                        skip_patterns=skip,
+                        ignored=bool(getattr(args, "ignored", False)),
+                        include_ignored=bool(getattr(args, "include_ignored", False)),
+                    )
+                    if list_tests:
+                        for spec in specs:
+                            label = spec.name
+                            if spec.ignored:
+                                label += " [ignored]"
+                            if multiple:
+                                label = f"{target.name}: {label}"
+                            print(label)
+                        continue
+                    summary = test_runner.run(
+                        str(binary),
+                        specs,
+                        jobs=getattr(args, "test_threads", None),
+                        nocapture=bool(getattr(args, "nocapture", False)),
+                        show_output=bool(getattr(args, "show_output", False)),
+                        fail_fast=bool(getattr(args, "fail_fast", False)),
+                        shuffle=bool(getattr(args, "shuffle", False)),
+                        seed=getattr(args, "seed", None),
+                        format=format_name,
+                        extra_args=run_args,
+                        command_prefix=test_prefix,
+                        env=environment,
+                    )
+                except (ValueError, test_runner.TestRunnerError) as error:
+                    raise SystemExit(f"pllvm: {error}") from None
+                if summary.exit_code != 0 and failure == 0:
+                    failure = summary.exit_code or 1
+                if summary.exit_code != 0 and getattr(args, "fail_fast", False):
+                    return failure
+                continue
+
+            command = _run_command_for(
+                args, binary, [*run_args, "--list"] if list_tests else run_args
+            )
+            if not getattr(args, "quiet", False):
+                stream = sys.stderr if _json_messages(args) else sys.stdout
+                print(f"running {target.name}", file=stream, flush=True)
+            if getattr(args, "verbose", False):
+                print(f"  binary: {binary}")
+                print(f"  command: {' '.join(command)}")
+            result = subprocess.run(command, env=environment)
+            if result.returncode != 0 and failure == 0:
+                failure = result.returncode
+            if result.returncode != 0 and getattr(args, "fail_fast", False):
+                return failure
+    if not any_target:
+        return 0
+    return failure
 
 
 def command_bench(args: argparse.Namespace) -> int:
     return _run_target_command(args, "bench")
+
+
+def _fix_check_command(args: argparse.Namespace) -> list[str]:
+    command = [
+        compiler(),
+        "check",
+        "--message-format=json",
+        "--error-format=json",
+    ]
+    if getattr(args, "manifest_path", None):
+        command.extend(["--manifest-path", str(args.manifest_path)])
+    if getattr(args, "target", None):
+        command.extend(["--target", str(args.target)])
+    if getattr(args, "release", False):
+        command.append("--release")
+    if getattr(args, "profile", None):
+        command.extend(["--profile", str(args.profile)])
+    if getattr(args, "features", None):
+        command.extend(["--features", str(args.features)])
+    if getattr(args, "all_features", False):
+        command.append("--all-features")
+    if getattr(args, "no_default_features", False):
+        command.append("--no-default-features")
+    if getattr(args, "workspace", False) or getattr(args, "all", False):
+        command.append("--workspace")
+    for name in getattr(args, "package", None) or []:
+        command.extend(["-p", str(name)])
+    if getattr(args, "all_targets", False):
+        command.append("--all-targets")
+    else:
+        for name, option in (
+            ("lib", "--lib"),
+            ("bins", "--bins"),
+            ("tests", "--tests"),
+            ("benches", "--benches"),
+            ("examples", "--examples"),
+        ):
+            if getattr(args, name, False):
+                command.append(option)
+    if getattr(args, "offline", False):
+        command.append("--offline")
+    if getattr(args, "locked", False):
+        command.append("--locked")
+    if getattr(args, "frozen", False):
+        command.append("--frozen")
+    if getattr(args, "target_dir", None):
+        command.extend(["--target-dir", str(args.target_dir)])
+    if getattr(args, "quiet", False):
+        command.append("--quiet")
+    if getattr(args, "color", None):
+        command.extend(["--color", str(args.color)])
+    if getattr(args, "keep_going", False):
+        command.append("--keep-going")
+    for override in getattr(args, "config_overrides", None) or []:
+        command.extend(["--config", str(override)])
+    return command
+
+
+def _check_fix_vcs(args: argparse.Namespace, root: Path) -> None:
+    if shutil.which("git") is None:
+        if getattr(args, "allow_no_vcs", False):
+            return
+        raise SystemExit("pllvm: fix requires git; pass --allow-no-vcs to skip")
+    result = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        if getattr(args, "allow_no_vcs", False):
+            return
+        raise SystemExit(
+            "pllvm: fix requires a git repository; pass --allow-no-vcs to skip"
+        )
+    staged = False
+    dirty = False
+    for line in result.stdout.splitlines():
+        if len(line) < 2:
+            continue
+        index = line[0]
+        worktree = line[1]
+        if line.startswith("??"):
+            dirty = True
+        elif index not in (" ", "?"):
+            staged = True
+        if worktree not in (" ", "?"):
+            dirty = True
+    if staged and not getattr(args, "allow_staged", False):
+        raise SystemExit(
+            "pllvm: fix found staged changes; pass --allow-staged to proceed"
+        )
+    if dirty and not getattr(args, "allow_dirty", False):
+        raise SystemExit(
+            "pllvm: fix found uncommitted changes; pass --allow-dirty to proceed"
+        )
+
+
+def command_fix(args: argparse.Namespace) -> int:
+    root = package_start(args)
+    _check_fix_vcs(args, root)
+    command = _fix_check_command(args)
+    try:
+        summary = apply_fix(command, root, max_iterations=10)
+    except (FixApplyError, FixCommandError) as error:
+        raise SystemExit(f"pllvm: {error}") from None
+    for path in summary.changed_files:
+        print(f"fixed {path}")
+    if summary.applied_fixes:
+        print(
+            f"applied {summary.applied_fixes} fix(es) in "
+            f"{summary.iterations} iteration(s)"
+        )
+    else:
+        print("no fixes needed")
+    remaining = [
+        diagnostic
+        for diagnostic in summary.remaining_diagnostics
+        if diagnostic.severity in ("error", "fatal")
+    ]
+    return 1 if remaining else 0
 
 
 def command_check(args: argparse.Namespace) -> int:

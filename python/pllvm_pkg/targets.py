@@ -50,7 +50,9 @@ DEFAULT_TARGET_DIR = {
 class Target:
     __slots__ = (
         "crate_types",
+        "harness",
         "kind",
+        "lib_test",
         "name",
         "required_features",
         "source",
@@ -65,6 +67,8 @@ class Target:
         required_features: tuple[str, ...] = (),
         crate_types: tuple[str, ...] = ("lib",),
         subsystem: str | None = None,
+        harness: bool | None = None,
+        lib_test: bool = False,
     ) -> None:
         self.name = name
         self.kind = kind
@@ -72,6 +76,8 @@ class Target:
         self.required_features = required_features
         self.crate_types = crate_types
         self.subsystem = subsystem
+        self.harness = harness
+        self.lib_test = lib_test
 
     @property
     def is_library(self) -> bool:
@@ -171,6 +177,36 @@ def _default_target_path(root: Path, kind: str, name: str) -> Path | None:
     return None
 
 
+_TEST_MAIN = re.compile(r"\bdefine\b[^@\n]*@main\s*\(", re.MULTILINE)
+
+
+def _infer_harness(kind: str, entry: dict, source: Path) -> bool:
+    """Return whether a test target uses the generated test harness.
+
+    Cargo defaults test targets to a harness. pllvm also has older executable
+    test targets with their own main, so an explicit harness field wins, then
+    a source-level #[test] or @main decides. Targets with neither keep the
+    Cargo default (harness enabled).
+    """
+    if kind != "test":
+        return False
+    value = entry.get("harness")
+    if value is not None:
+        if not isinstance(value, bool):
+            raise SystemExit(
+                f"pllvm: test target '{entry.get('name', source.stem)}' "
+                "harness must be a boolean"
+            )
+        return value
+    try:
+        text = source.read_text(errors="ignore")
+    except OSError:
+        return True
+    if re.search(r"^\s*#\[test\]", text, re.MULTILINE):
+        return True
+    return not _TEST_MAIN.search(text)
+
+
 def _discover_targets(root: Path, kind: str, package_name: str) -> list[Target]:
     targets: list[Target] = []
     if kind == "bin":
@@ -186,13 +222,27 @@ def _discover_targets(root: Path, kind: str, package_name: str) -> list[Target]:
     if not directory.is_dir():
         return targets
     for source in sorted(directory.glob("*.pll")):
-        targets.append(Target(source.stem, kind, source))
+        targets.append(
+            Target(
+                source.stem,
+                kind,
+                source,
+                harness=_infer_harness(kind, {}, source),
+            )
+        )
     for entry in sorted(directory.iterdir()):
         if not entry.is_dir():
             continue
         main = entry / "main.pll"
         if main.exists():
-            targets.append(Target(entry.name, kind, main))
+            targets.append(
+                Target(
+                    entry.name,
+                    kind,
+                    main,
+                    harness=_infer_harness(kind, {}, main),
+                )
+            )
     return targets
 
 
@@ -201,11 +251,13 @@ def collect_targets(
     root: Path,
     include_auto: bool = True,
     kinds: tuple[str, ...] = TARGET_KINDS,
+    include_lib_test: bool = False,
 ) -> list[Target]:
     """Return the manifest's targets, including auto-discovered ones."""
     package = document.get("package", {})
     package_name = str(package.get("name", root.name))
     targets: list[Target] = []
+    lib_target: Target | None = None
     if "lib" in kinds:
         lib = document.get("lib")
         if isinstance(lib, dict):
@@ -223,18 +275,18 @@ def collect_targets(
                     raise SystemExit(
                         f"pllvm: lib target '{name}' source '{path}' does not exist"
                     )
-                targets.append(
-                    Target(
-                        name,
-                        "lib",
-                        source,
-                        crate_types=parse_crate_types(lib, name),
-                    )
+                lib_target = Target(
+                    name,
+                    "lib",
+                    source,
+                    crate_types=parse_crate_types(lib, name),
                 )
+                targets.append(lib_target)
         elif include_auto:
             source = root / "src" / "lib.pll"
             if source.exists():
-                targets.append(Target(package_name, "lib", source))
+                lib_target = Target(package_name, "lib", source)
+                targets.append(lib_target)
     for kind in kinds:
         table = TARGET_TABLE.get(kind)
         if table is None:
@@ -284,6 +336,7 @@ def collect_targets(
                     source,
                     tuple(str(item) for item in required),
                     subsystem=subsystem,
+                    harness=_infer_harness(kind, entry, source),
                 )
             )
         if include_auto:
@@ -293,6 +346,16 @@ def collect_targets(
                 if target.name in explicit_names:
                     continue
                 targets.append(target)
+    if include_lib_test and "test" in kinds and lib_target is not None:
+        targets.append(
+            Target(
+                lib_target.name,
+                "test",
+                lib_target.source,
+                harness=True,
+                lib_test=True,
+            )
+        )
     seen: dict[str, Target] = {}
     for target in targets:
         key = f"{target.kind}:{target.name}"
@@ -348,19 +411,44 @@ def _kind_enabled(args, document, kind: str) -> bool:
 def select_targets(args, document, root: Path) -> list[Target]:
     command = getattr(args, "command", "")
     all_targets = collect_targets(document, root)
-    if command in ("test", "bench"):
-        kind = "test" if command == "test" else "bench"
+    if command == "test":
+        requested_test = getattr(args, "test_name", None)
+        want_lib = bool(getattr(args, "lib", False))
+        want_tests = bool(getattr(args, "tests", False))
+        want_all = bool(getattr(args, "all_targets", False))
+        include_lib = want_lib or (not want_tests and not requested_test) or want_all
+        selected_targets = collect_targets(document, root, include_lib_test=include_lib)
+        lib_tests = [target for target in selected_targets if target.lib_test]
+        tests = [
+            target
+            for target in selected_targets
+            if target.kind == "test" and not target.lib_test
+        ]
+        selected: list[Target] = []
+        if requested_test:
+            selected = [target for target in tests if target.name == requested_test]
+            if not selected:
+                raise SystemExit(f"pllvm: no test target named '{requested_test}'")
+        elif want_tests or want_all or not want_lib:
+            selected = tests
+        if want_lib or want_all or (not want_tests and not requested_test):
+            selected = [*lib_tests, *selected]
+        if not selected:
+            return []
+        normal_lib = [target for target in selected_targets if target.kind == "lib"]
+        return [*normal_lib, *selected]
+    if command == "bench":
         name = getattr(args, "name", None)
         if name:
             selected = []
             for target in all_targets:
-                if target.kind == kind and target.name == name:
+                if target.kind == "bench" and target.name == name:
                     selected = [target]
                     break
             if not selected:
-                raise SystemExit(f"pllvm: no {kind} target named '{name}'")
+                raise SystemExit(f"pllvm: no bench target named '{name}'")
         else:
-            selected = [target for target in all_targets if target.kind == kind]
+            selected = [target for target in all_targets if target.kind == "bench"]
         lib = [target for target in all_targets if target.kind == "lib"]
         return lib + selected
     selected = [
