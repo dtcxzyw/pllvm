@@ -46,8 +46,9 @@ LLVM_ARCHIVE_SHA256=<sha256> \
 ```
 
 `setup.sh` itself is unchanged; the version is selected with these environment
-variables. `ci.yml` uses the nightly line on Linux, while the macOS CI job
-selects the released line that Homebrew provides.
+variables. `ci.yml` uses the nightly line on Linux. `release.yml` uses the
+released line on Linux, macOS, and Windows; the macOS job obtains it from
+Homebrew.
 
 On Windows, `setup.ps1` looks for `llvm-config.exe` on `PATH`, in
 `PLLVM_LLVM_PREFIX`, and in `%ProgramFiles%\LLVM`. It can install LLVM with
@@ -121,9 +122,9 @@ optional LLVM features and are not required.
 - `CMAKE_BUILD_TYPE` selects the optimization level.
 
 The dev preset enables warnings as errors. `ci.yml` builds dev, release, ASan,
-and UBSan on Linux against the latest LLVM nightly, and runs the released
-Homebrew LLVM line on macOS. `release.yml` builds and tests the released LLVM
-line on Linux, macOS, and Windows. The `Driver` and `Execution` suites assume
+and UBSan on Linux against the latest LLVM nightly. `release.yml` builds and
+tests the released LLVM line on Linux, macOS, and Windows. The `Driver` and
+`Execution` suites assume
 x86-64 Linux objects and POSIX host execution, so they are excluded outside
 Linux until they grow per-platform expectations; `test/MacOS/` covers the
 platform-specific debugging and linking behavior.

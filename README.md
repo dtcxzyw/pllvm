@@ -100,9 +100,7 @@ LLVM_ARCHIVE_URL=https://example.invalid/llvm-nightly.tar.xz \
 LLVM_ARCHIVE_SHA256=<sha256> ./setup.sh
 ```
 
-CI uses the matching line in `.github/workflows/`: Linux builds the nightly
-line, and macOS builds the released line. Do not rely on the default version on
-macOS without checking `brew info llvm`.
+On macOS, check `brew info llvm` before choosing the version.
 
 pllvm does not ship a self-contained toolchain. The compiler uses the LLVM
 libraries it was built against, invokes the local clang for code generation and

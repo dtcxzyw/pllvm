@@ -64,36 +64,6 @@ jobs:
           ctest --preset release -j "$PLLVM_CI_JOBS"
           cmake --build --preset release --target check-pllvm --parallel "$PLLVM_CI_JOBS"
 
-  macos:
-    runs-on: macos-15
-    timeout-minutes: 60
-    env:
-      # Homebrew provides the released line, not the nightly development line.
-      LLVM_VERSION: "23"
-      LLVM_CHANNEL: release
-      PLLVM_CI_JOBS: "3"
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Set up toolchain
-        run: |
-          ./setup.sh
-          prefix="$(brew --prefix "llvm@${LLVM_VERSION}" 2>/dev/null || true)"
-          if [ ! -x "$prefix/bin/llvm-config" ]; then
-            prefix="$(brew --prefix llvm)"
-          fi
-          echo "PLLVM_LLVM_PREFIX=$prefix" >> "$GITHUB_ENV"
-          echo "$prefix/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Build and test
-        run: |
-          cmake --preset dev
-          cmake --build --preset dev --parallel "$PLLVM_CI_JOBS"
-          ctest --preset dev -j "$PLLVM_CI_JOBS"
-          cmake --build --preset dev --target check-pllvm --parallel "$PLLVM_CI_JOBS"
-
   cross-target:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
