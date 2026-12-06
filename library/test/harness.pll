@@ -27,6 +27,7 @@ import pllvm.libc.stdlib
 @pllvm_test_ok_format = private constant [16 x i8] c"test %s ... ok\0A\00"
 @pllvm_test_ignored_format = private constant [21 x i8] c"test %s ... ignored\0A\00"
 @pllvm_test_failed_format = private constant [11 x i8] c"FAILED %s\0A\00"
+@pllvm_test_exact_usage = private constant [21 x i8] c"--exact needs a name\00"
 
 ; Calls one registry entry and reports success. A test that fails exits from
 ; the assertion library before returning here.
@@ -247,6 +248,16 @@ do_run:
 
 run_exact:
   %wanted = load ptr, ptr %exact_name
+  %missing_name = icmp eq ptr %wanted, null
+  br i1 %missing_name, label %exact_usage, label %run_exact_named
+
+exact_usage:
+  %usage_fmt = getelementptr [11 x i8], ptr @pllvm_test_failed_format, i64 0, i64 0
+  %usage = getelementptr [21 x i8], ptr @pllvm_test_exact_usage, i64 0, i64 0
+  %usage_printed = call i32 (ptr, ...) @printf(ptr %usage_fmt, ptr %usage)
+  ret i32 1
+
+run_exact_named:
   %result = call i32 @pllvm_test_run_exact(ptr %wanted)
   ret i32 %result
 

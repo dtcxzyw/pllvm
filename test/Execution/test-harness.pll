@@ -5,6 +5,7 @@
 ; RUN: %t --ignored | %FileCheck %s --check-prefix=IGNORED
 ; RUN: %t --include-ignored | %FileCheck %s --check-prefix=ALL
 ; RUN: %not %t --exact missing | %FileCheck %s --check-prefix=MISSING
+; RUN: %not %t --exact | %FileCheck %s --check-prefix=EXACT-MISSING
 ; RUN: %t | %FileCheck %s --check-prefix=DEFAULT
 
 ; LIST: first
@@ -15,6 +16,7 @@
 ; ALL: test first ... ok
 ; ALL: test second ... ok
 ; MISSING: FAILED missing
+; EXACT-MISSING: FAILED --exact needs a name
 ; DEFAULT: test first ... ok
 ; DEFAULT: test second ... ignored
 
