@@ -54,6 +54,13 @@ static llvm::Error makeError(const llvm::Twine &Message) {
   return llvm::createStringError(Message);
 }
 
+static std::string formatTripleVersion(llvm::VersionTuple Version) {
+  return (llvm::Twine(Version.getMajor()) + "." +
+          llvm::Twine(Version.getMinor().value_or(0)) + "." +
+          llvm::Twine(Version.getSubminor().value_or(0)))
+      .str();
+}
+
 std::string canonicalizeTriple(llvm::StringRef Triple) {
   llvm::Triple Parsed(Triple);
   // The generic Darwin OS spelling is accepted by clang, but the driver
@@ -65,17 +72,26 @@ std::string canonicalizeTriple(llvm::StringRef Triple) {
     return Parsed.str();
   if (Parsed.getArch() == llvm::Triple::aarch64)
     Parsed.setArchName("arm64");
+
   llvm::VersionTuple Version = Parsed.getOSVersion();
   if (Version.empty()) {
-    // clang fills an unversioned macOS target with the host OS version.
+    // clang fills an unversioned macOS target with the host OS version. That
+    // triple component is a Darwin version, which must be translated to the
+    // corresponding macOS version before it is written into a macOS triple.
     llvm::Triple Host(llvm::sys::getDefaultTargetTriple());
     if (Host.isOSDarwin())
       Version = Host.getOSVersion();
+    if (!Version.empty())
+      Parsed.setOSName("darwin" + Version.getAsString());
   }
+  llvm::VersionTuple MacOSVersion;
+  if (!Version.empty() && Parsed.getMacOSXVersion(MacOSVersion))
+    Version = MacOSVersion;
+
   Parsed.setOS(llvm::Triple::MacOSX);
   std::string OSName = "macosx";
   if (!Version.empty())
-    OSName += Version.getAsString();
+    OSName += formatTripleVersion(Version);
   Parsed.setOSName(OSName);
   return Parsed.str();
 }

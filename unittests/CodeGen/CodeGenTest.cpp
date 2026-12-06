@@ -59,6 +59,17 @@ protected:
   std::string TempDirectory;
 };
 
+TEST_F(CodeGenTest, CanonicalizesDarwinTriples) {
+  EXPECT_EQ(codegen::canonicalizeTriple("arm64-apple-darwin24.6.0"),
+            "arm64-apple-macosx15.0.0");
+  EXPECT_EQ(codegen::canonicalizeTriple("aarch64-apple-darwin20.0.0"),
+            "arm64-apple-macosx11.0.0");
+  EXPECT_EQ(codegen::canonicalizeTriple("x86_64-apple-darwin20.0.0"),
+            "x86_64-apple-macosx11.0.0");
+  EXPECT_EQ(codegen::canonicalizeTriple("arm64-apple-macosx13.0.0"),
+            "arm64-apple-macosx13.0.0");
+}
+
 TEST_F(CodeGenTest, MapsOptimizationLevels) {
   EXPECT_EQ(codegen::parseOptimizationLevel(""), llvm::CodeGenOptLevel::None);
   EXPECT_EQ(codegen::parseOptimizationLevel("0"), llvm::CodeGenOptLevel::None);
