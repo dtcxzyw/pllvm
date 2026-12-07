@@ -87,6 +87,20 @@ void Sema::Impl::resolveDeferredFunctions() {
   };
   RemapFunctionMap(FunctionNames);
   RemapFunctionMap(TemplateDependencyFunctions);
+  auto RemapFunctionId = [&](semir::FunctionId Id) {
+    uint32_t Index = Id.getRawEncoding();
+    if (Index >= Remap.size() || Remap[Index] == ~0u)
+      return semir::FunctionId();
+    return semir::FunctionId(Remap[Index]);
+  };
+  // FunctionInfos outlives the placeholder removal: inline export below walks
+  // it again. A placeholder that prepareFunctionNames registered for a
+  // malformed function shifts every later id, so remap the stored ids instead
+  // of indexing the compacted vector with an old one.
+  for (FunctionInfo &Info : FunctionInfos)
+    Info.ID = RemapFunctionId(Info.ID);
+  for (auto &Entry : InstantiationCache)
+    Entry.setValue(RemapFunctionId(Entry.getValue()));
 }
 
 void Sema::Impl::prepareFunctionNames() {

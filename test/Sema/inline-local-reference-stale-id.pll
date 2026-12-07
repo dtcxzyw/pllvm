@@ -1,0 +1,18 @@
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+
+; A function that fails header parsing leaves the placeholder registered by
+; prepareFunctionNames behind. Removing that placeholder must remap the ids of
+; the functions that follow, or the inline interface check reads past the
+; compacted function table.
+
+; CHECK: error: linkonce_odr alwaysinline definition 'read_internal' references internal symbol 'counter'
+
+define @broken() { ret void }
+
+@counter = internal global i64 42
+
+define linkonce_odr i64 @read_internal() alwaysinline {
+entry:
+  %v = load i64, ptr @counter
+  ret i64 %v
+}
