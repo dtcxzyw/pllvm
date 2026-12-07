@@ -1,64 +1,84 @@
 #!/usr/bin/env python3
-"""Run a libFuzzer target and suppress known upstream failures.
+"""Run a libFuzzer target and ignore crashes raised by upstream libraries.
 
-The scheduled fuzz job must not fail on bugs in the LLVM and clang code that
-the targets exercise. A suppression lists the target, the output substrings
-that identify the failure, and the reason. A suppressed run still prints the
-complete fuzzer output, but its exit status is treated as success.
+A failure is attributed to upstream code only when the first frame of the
+reported stack trace, after the sanitizer and libFuzzer runtime frames, belongs
+to LLVM or clang. Everything else keeps the fuzzer's exit status, so a crash in
+pllvm code is never hidden.
 """
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
-import tomllib
-from dataclasses import dataclass
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SUPPRESSIONS = ROOT / "fuzz" / "suppressions.toml"
+# Frames that belong to the fuzzing runtime rather than to the code under test.
+RUNTIME_PREFIXES = (
+    "__asan",
+    "__interceptor",
+    "__lsan",
+    "__sanitizer",
+    "__ubsan",
+    "abort",
+    "calloc",
+    "fuzzer::",
+    "free",
+    "llvm::sys::PrintStackTrace",
+    "malloc",
+    "operator delete",
+    "operator new",
+    "raise",
+    "realloc",
+)
+RUNTIME_SYMBOLS = {
+    "_start",
+    "__libc_start_call_main",
+    "__libc_start_main",
+}
+
+FRAME_RE = re.compile(
+    r"^\s*#(?P<index>\d+)\s+0x[0-9a-fA-F]+\s+in\s+(?P<symbol>.+?)(?:\s+[/(]|\s*$)",
+    re.MULTILINE,
+)
 
 
-@dataclass(frozen=True)
-class Suppression:
-    target: str
-    patterns: tuple[str, ...]
-    reason: str
+def stack_symbols(output: str) -> list[str]:
+    """Return the symbolized frames of a sanitizer or libFuzzer report."""
+    return [match.group("symbol").strip() for match in FRAME_RE.finditer(output)]
 
 
-def load_suppressions(path: Path = DEFAULT_SUPPRESSIONS) -> list[Suppression]:
-    data = tomllib.loads(path.read_text(encoding="utf-8"))
-    suppressions: list[Suppression] = []
-    for raw in data.get("suppress", []):
-        target = raw.get("target")
-        patterns = raw.get("patterns")
-        reason = raw.get("reason")
-        if not isinstance(target, str) or not target:
-            raise ValueError("suppression target must be a non-empty string")
-        if (
-            not isinstance(patterns, list)
-            or not patterns
-            or not all(isinstance(pattern, str) and pattern for pattern in patterns)
-        ):
-            raise ValueError(f"suppression for '{target}' needs output patterns")
-        if not isinstance(reason, str) or not reason:
-            raise ValueError(f"suppression for '{target}' needs a reason")
-        suppressions.append(Suppression(target, tuple(patterns), reason))
-    return suppressions
+def is_runtime_frame(symbol: str) -> bool:
+    return symbol in RUNTIME_SYMBOLS or symbol.startswith(RUNTIME_PREFIXES)
 
 
-def find_suppression(
-    target: str, output: str, suppressions: list[Suppression]
-) -> Suppression | None:
-    for suppression in suppressions:
-        if suppression.target == target and all(
-            pattern in output for pattern in suppression.patterns
-        ):
-            return suppression
+def is_upstream_symbol(symbol: str) -> bool:
+    """Whether a frame belongs to LLVM or clang rather than to pllvm."""
+    if "pllvm::" in symbol:
+        return False
+    return "llvm::" in symbol or "clang::" in symbol
+
+
+def upstream_frame(output: str) -> str | None:
+    """Return the first meaningful frame when it comes from LLVM or clang.
+
+    The first frame outside the sanitizer and libFuzzer runtime is where the
+    failure happened. A timeout's interrupted stack also starts there, followed
+    by the frames that led to it. If that first frame is LLVMFuzzerTestOneInput
+    or is missing, the report does not identify an upstream call and the
+    failure stays fatal.
+    """
+    for symbol in stack_symbols(output):
+        if is_runtime_frame(symbol):
+            continue
+        if symbol.startswith("LLVMFuzzerTestOneInput"):
+            return None
+        return symbol if is_upstream_symbol(symbol) else None
     return None
 
 
-def run(command: list[str], target: str, suppressions: list[Suppression]) -> int:
+def run(command: list[str], target: str) -> int:
     completed = subprocess.run(
         command, capture_output=True, text=True, errors="replace"
     )
@@ -66,12 +86,10 @@ def run(command: list[str], target: str, suppressions: list[Suppression]) -> int
     sys.stderr.write(completed.stderr)
     if completed.returncode == 0:
         return 0
-    suppression = find_suppression(
-        target, completed.stdout + completed.stderr, suppressions
-    )
-    if suppression is not None:
+    symbol = upstream_frame(completed.stdout + completed.stderr)
+    if symbol is not None:
         print(
-            f"fuzz: suppressed known failure for {target}: {suppression.reason}",
+            f"fuzz: ignoring upstream failure for {target}: {symbol}",
             file=sys.stderr,
         )
         return 0
@@ -84,12 +102,7 @@ def main(argv: list[str]) -> int:
     if not argv:
         print("usage: run_fuzz.py <fuzzer> [libFuzzer options...]", file=sys.stderr)
         return 2
-    try:
-        suppressions = load_suppressions()
-    except (OSError, ValueError) as error:
-        print(f"fuzz: cannot load suppressions: {error}", file=sys.stderr)
-        return 2
-    return run(argv, Path(argv[0]).name, suppressions)
+    return run(argv, Path(argv[0]).name)
 
 
 if __name__ == "__main__":

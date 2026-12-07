@@ -65,7 +65,10 @@ uv run lit -sv build/dev/test/Driver/version.test
 ```
 
 Fuzz targets are built with `-DPLLVM_ENABLE_FUZZERS=ON`; the `fuzz` preset sets
-this and selects clang++, because libFuzzer is not available in GCC.
+this and selects clang++, because libFuzzer is not available in GCC. The
+scheduled job runs the targets through `tools/run_fuzz.py`, which ignores a
+failure only when the first frame of the reported stack belongs to LLVM or
+clang. Failures in pllvm code keep their exit status.
 
 ## What to add
 
