@@ -460,6 +460,17 @@ def test_passthrough_is_rejected_for_build(monkeypatch):
         raise AssertionError("build accepted arguments after --")
 
 
+def test_ubi_parser_and_passthrough():
+    args = cli.build_parser().parse_args(["ubi", "--bin", "hello"])
+    assert args.command == "ubi"
+    assert args.bin == "hello"
+    head, passthrough = cli._split_passthrough(
+        ["ubi", "--bin", "hello", "--", "alpha", "beta"]
+    )
+    assert head == ["ubi", "--bin", "hello"]
+    assert passthrough == ["alpha", "beta"]
+
+
 def test_build_parser_accepts_remark_options():
     args = cli.build_parser().parse_args(
         cli._normalize_remark_arguments(

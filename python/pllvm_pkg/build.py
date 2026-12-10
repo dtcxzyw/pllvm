@@ -1277,6 +1277,9 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             return 0
         raise SystemExit("pllvm: manifest has no selected targets")
 
+    emit_llvm_text = bool(
+        getattr(args, "emit_llvm_text", False) or getattr(args, "ubi", False)
+    )
     src_sources = _support_sources(root, all_targets, "lib")
     precompile_status = precompile_sources(
         root,
@@ -1289,6 +1292,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         slots=slots,
         document=document,
         env=environment,
+        emit_llvm_text=emit_llvm_text,
     )
     if precompile_status != 0:
         return precompile_status
@@ -1318,6 +1322,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
             slots=slots,
             document=document,
             env=environment,
+            emit_llvm_text=emit_llvm_text,
         )
         if status != 0:
             return status
@@ -1340,7 +1345,6 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
         except OSError:
             pass
 
-    emit_llvm_text = bool(getattr(args, "emit_llvm_text", False))
     platform = target_platform(getattr(args, "target", None))
     harness_object: Path | None = None
 
@@ -1601,7 +1605,7 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                 ]
                 group_flags.extend(["--package", f"{package_name}={package_api}"])
                 group_flags.extend(["-I", str(package_api / "src")])
-            if library_output is not None:
+            if library_output is not None and not emit_llvm_text:
                 library_link_flags = ["--link-object", str(library_output)]
             if kind in ("test", "bench", "example"):
                 kind_prebuilt = cache_dir / f"prebuilt-{kind}s"
@@ -1611,12 +1615,13 @@ def _build_package(args: argparse.Namespace, state: BuildState, root: Path) -> i
                         f"{package_name}={kind_prebuilt}",
                     ]
                     group_flags.extend(["-I", str(kind_prebuilt)])
-            for path in support_objects["lib"]:
-                group_flags.extend(["--link-object", path])
-            for path in support_objects[kind]:
-                if path in support_objects["lib"]:
-                    continue
-                group_flags.extend(["--link-object", path])
+            if not emit_llvm_text:
+                for path in support_objects["lib"]:
+                    group_flags.extend(["--link-object", path])
+                for path in support_objects[kind]:
+                    if path in support_objects["lib"]:
+                        continue
+                    group_flags.extend(["--link-object", path])
         results = []
         if len(group) > 1 and not custom_headers:
             with concurrent.futures.ThreadPoolExecutor(

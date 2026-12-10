@@ -81,7 +81,7 @@ static bool isPackageCommand(llvm::StringRef Argument) {
   return llvm::StringSwitch<bool>(Argument)
       .Cases({"new", "init", "build", "run", "add", "remove", "tree", "clean",
               "vendor", "fetch", "update", "test", "bench", "check", "fix",
-              "metadata", "export"},
+              "metadata", "export", "ubi"},
              true)
       .Default(false);
 }

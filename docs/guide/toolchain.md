@@ -13,11 +13,22 @@ pllvm new hello --bin          # create a package
 pllvm init .                   # initialize a package in an existing directory
 pllvm build                    # build the default targets
 pllvm run                      # build and run the default binary
+pllvm ubi                      # build to IR and run in the UB-aware interpreter
 pllvm test                     # build and run test targets
 pllvm bench                    # build and run benchmark targets
 pllvm check                    # type-check without generating code
 pllvm fix                      # apply compiler fix-its
 pllvm clean                    # remove build output
+```
+
+`pllvm ubi` compiles the selected binary target and all of its package
+modules to LLVM IR, links the modules, and executes the result with the
+UB-aware interpreter instead of a native process. `--bin NAME` selects the
+target; the target name becomes `argv[0]`, and arguments after `--` become
+`argv[1..]`:
+
+```sh
+pllvm ubi --bin coremark -- 0x0 0x0 0x66 1000 7 1 2000
 ```
 
 `pllvm test` uses the generated test harness for `#[test]` functions. The first

@@ -122,20 +122,23 @@ def emit_obj : Flag<["--"], "emit-obj">,
                HelpText<"Emit a native object file (default)">;
 def check : Flag<["--"], "check">,
             HelpText<"Check sources without generating code">;
-def ubi : Flag<["--"], "ubi">,
+def ubi : Flag<["--"], "ubi">, Flags<[HelpHidden]>,
           HelpText<"Link LLVM IR modules and execute them with the UB-aware interpreter">;
-def ubi_max_mem : Separate<["--"], "ubi-max-mem">,
+def ubi_max_mem : Separate<["--"], "ubi-max-mem">, Flags<[HelpHidden]>,
                   MetaVarName<"<bytes>">,
                   HelpText<"Memory limit for --ubi">;
-def ubi_max_steps : Separate<["--"], "ubi-max-steps">,
+def ubi_max_steps : Separate<["--"], "ubi-max-steps">, Flags<[HelpHidden]>,
                     MetaVarName<"<count>">,
                     HelpText<"Instruction limit for --ubi; 0 disables it">;
-def ubi_deterministic : Flag<["--"], "ubi-deterministic">,
+def ubi_deterministic : Flag<["--"], "ubi-deterministic">, Flags<[HelpHidden]>,
                         HelpText<"Use a deterministic virtual clock for --ubi">;
-def ubi_seed : Separate<["--"], "ubi-seed">,
+def ubi_seed : Separate<["--"], "ubi-seed">, Flags<[HelpHidden]>,
                MetaVarName<"<seed>">,
                HelpText<"Seed for non-deterministic interpreter choices">;
-def ubi_entry : Separate<["--"], "ubi-entry">,
+def ubi_argv0 : Separate<["--"], "ubi-argv0">, Flags<[HelpHidden]>,
+                MetaVarName<"<name>">,
+                HelpText<"argv[0] for --ubi (default: first input path)">;
+def ubi_entry : Separate<["--"], "ubi-entry">, Flags<[HelpHidden]>,
                 MetaVarName<"<name>">,
                 HelpText<"Entry function for --ubi (default: main)">;
 def test : Flag<["--"], "test">,

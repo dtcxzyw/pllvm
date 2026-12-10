@@ -380,7 +380,7 @@ def _kind_enabled(args, document, kind: str) -> bool:
         if getattr(args, "bin", None) or getattr(args, "bins", False):
             # Binaries link the package library, so build it with them.
             return True
-        return getattr(args, "command", "") in ("build", "check", "run")
+        return getattr(args, "command", "") in ("build", "check", "run", "ubi")
     if kind == "bin":
         if getattr(args, "bin", None) or getattr(args, "bins", False):
             return True
@@ -392,7 +392,7 @@ def _kind_enabled(args, document, kind: str) -> bool:
             or getattr(args, "example", None)
         ):
             return False
-        if getattr(args, "command", "") in ("build", "check", "run"):
+        if getattr(args, "command", "") in ("build", "check", "run", "ubi"):
             return not (
                 getattr(args, "tests", False)
                 or getattr(args, "benches", False)
@@ -487,7 +487,7 @@ def select_targets(args, document, root: Path) -> list[Target]:
             if target.kind != "example" or target.name == requested_example
         ]
     if (
-        command in ("build", "check")
+        command in ("build", "check", "ubi")
         and not selected
         and not (getattr(args, "tests", False) or getattr(args, "benches", False))
     ):
@@ -636,6 +636,7 @@ def precompile_sources(
     slots: threading.BoundedSemaphore | None = None,
     document=None,
     env: dict[str, str] | None = None,
+    emit_llvm_text: bool = False,
 ) -> int:
     modules: dict[Path, str] = {}
     inverse: dict[str, Path] = {}
@@ -651,8 +652,9 @@ def precompile_sources(
     # A regenerated package can rename or remove support modules. Remove
     # prebuilt objects and interfaces that no longer have a source so they are
     # not linked into targets or exported through the package API.
+    suffix = ".ll" if emit_llvm_text else ".o"
     expected = {
-        _module_artifact_path(prebuilt, package_name, modules[path], ".o")
+        _module_artifact_path(prebuilt, package_name, modules[path], suffix)
         for path in modules
     }
     expected.update(
@@ -714,7 +716,7 @@ def precompile_sources(
         commands = []
         for path in ready:
             module = modules[path]
-            object_path = _module_artifact_path(prebuilt, package_name, module, ".o")
+            object_path = _module_artifact_path(prebuilt, package_name, module, suffix)
             interface_path = _module_artifact_path(
                 prebuilt, package_name, module, ".plli"
             )
@@ -725,7 +727,7 @@ def precompile_sources(
                 str(path),
                 "--module-path",
                 module,
-                "--emit-obj",
+                "--emit-llvm-text" if emit_llvm_text else "--emit-obj",
                 "-o",
                 str(object_path),
                 "--emit-interface",

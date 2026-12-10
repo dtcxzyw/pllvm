@@ -89,6 +89,7 @@ struct Options {
   llvm::SmallVector<std::string, 0> RpassMissedRemarks;
   llvm::SmallVector<std::string, 0> RpassAnalysisRemarks;
   llvm::SmallVector<std::string, 0> RemarkGroups;
+  std::string UbiArgv0;
   std::string UbiEntry = "main";
   std::string Iface;
   std::string Pgo;

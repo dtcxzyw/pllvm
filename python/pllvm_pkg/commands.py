@@ -1280,3 +1280,108 @@ def command_fetch(args: argparse.Namespace) -> int:
 def command_update(args: argparse.Namespace) -> int:
     args.update_name = args.name
     return command_lock(args, refresh=True)
+
+
+def command_ubi(args: argparse.Namespace) -> int:
+    """Compile a package target to LLVM IR and interpret the linked module."""
+    workspace, members = workspace_selection(package_start(args), args)
+    if workspace is not None:
+        if len(members) != 1:
+            raise SystemExit("pllvm: select one package with -p to run ubi")
+        root = members[0]
+        manifest_path = root / MANIFEST
+    else:
+        manifest_path = resolve_manifest(args)
+        root = manifest_path.parent
+    document = load_manifest(manifest_path)
+
+    if args.example:
+        target_name = args.example
+        target_bin = None
+    else:
+        bins = [
+            target.name for target in collect_targets(document, root, kinds=("bin",))
+        ]
+        default_run = document.get("package", {}).get("default-run")
+        package_name = str(document.get("package", {}).get("name", root.name))
+        if args.bin:
+            target_name = args.bin
+        elif default_run:
+            target_name = str(default_run)
+        elif bins:
+            target_name = package_name if package_name in bins else bins[0]
+        else:
+            raise SystemExit("pllvm: no binary target to run with ubi")
+        target_bin = target_name
+
+    build_args = argparse.Namespace(
+        command="ubi",
+        release=args.release,
+        profile=args.profile,
+        target=args.target,
+        offline=args.offline,
+        python=getattr(args, "python", None),
+        jobs=getattr(args, "jobs", None),
+        verbose=getattr(args, "verbose", False),
+        bin=target_bin,
+        bins=False,
+        lib=False,
+        tests=False,
+        benches=False,
+        examples=bool(args.example),
+        example=args.example,
+        all_targets=False,
+        check=False,
+        features=args.features,
+        all_features=args.all_features,
+        no_default_features=args.no_default_features,
+        test_name=None,
+        bench_name=None,
+        build_state=BuildState(),
+        package=getattr(args, "package", []),
+        workspace=getattr(args, "workspace", False),
+        single_package=False,
+        remark_options=_remark_options(args),
+        message_format=getattr(args, "message_format", "human"),
+        emit_build_finished=True,
+        ubi=True,
+        emit_llvm_text=True,
+        **_global_options(args),
+    )
+    if command_build(build_args) != 0:
+        return 1
+
+    profile = args.profile or ("release" if args.release else "dev")
+    output_dir = package_output_dir(root, profile, args.target)
+    llvm_files: set[str] = set()
+    build_json = output_dir / "build.json"
+    if build_json.exists():
+        try:
+            metadata = json.loads(build_json.read_text())
+        except (OSError, ValueError):
+            metadata = {}
+        targets = metadata.get("targets", {}) if isinstance(metadata, dict) else {}
+        if isinstance(targets, dict):
+            llvm_files.update(str(path) for path in targets.values())
+    for directory in sorted((output_dir / "cache").glob("prebuilt*")):
+        if directory.is_dir():
+            llvm_files.update(str(path) for path in directory.rglob("*.ll"))
+    llvm_files = sorted(path for path in llvm_files if Path(path).exists())
+    if not llvm_files:
+        raise SystemExit("pllvm: ubi did not produce any LLVM IR modules")
+
+    run_args = list(args.args)
+    if run_args[:1] == ["--"]:
+        run_args = run_args[1:]
+    command = [
+        compiler(),
+        "--ubi",
+        "--ubi-argv0",
+        target_name,
+        *llvm_files,
+        "--",
+        *run_args,
+    ]
+    if getattr(args, "verbose", False):
+        print(f"  command: {' '.join(command)}")
+    return subprocess.run(command, env=_run_environment(args)).returncode

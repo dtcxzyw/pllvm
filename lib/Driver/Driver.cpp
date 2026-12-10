@@ -219,7 +219,8 @@ static int runUbi(const Options &Opts) {
   UbiOpts.Entry = Opts.UbiEntry;
 
   llvm::SmallVector<std::string, 8> GuestArgs;
-  GuestArgs.push_back(Opts.Inputs.front());
+  GuestArgs.push_back(Opts.UbiArgv0.empty() ? Opts.Inputs.front()
+                                            : Opts.UbiArgv0);
   GuestArgs.append(Opts.RunArgs.begin(), Opts.RunArgs.end());
 
   std::unique_ptr<pllvm::ubi::HostEnvironment> Env;

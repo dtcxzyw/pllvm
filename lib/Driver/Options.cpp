@@ -212,6 +212,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
                                    "invalid --ubi-seed value '%s'",
                                    Value.str().c_str());
   }
+  Options.UbiArgv0 = getValue(Parsed, OPT_ubi_argv0).str();
   Options.UbiEntry = getValue(Parsed, OPT_ubi_entry).str();
   if (Options.UbiEntry.empty())
     Options.UbiEntry = "main";

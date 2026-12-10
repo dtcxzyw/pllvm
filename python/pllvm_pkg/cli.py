@@ -46,6 +46,7 @@ from .commands import (
     command_run,
     command_test,
     command_tree,
+    command_ubi,
     command_update,
     command_vendor,
 )
@@ -314,6 +315,7 @@ __all__ = [
     "command_run",
     "command_test",
     "command_tree",
+    "command_ubi",
     "command_update",
     "command_vendor",
     "compiler",
@@ -542,6 +544,23 @@ def build_parser() -> argparse.ArgumentParser:
     _add_message_format(run)
     run.add_argument("args", nargs=argparse.REMAINDER)
     run.set_defaults(func=command_run)
+    ubi = subcommands.add_parser(
+        "ubi", help="run a package target with the UB-aware interpreter"
+    )
+    ubi.add_argument("--release", action="store_true")
+    ubi.add_argument("--profile")
+    ubi.add_argument("-j", "--jobs", type=int)
+    ubi.add_argument("--target")
+    ubi.add_argument("--bin")
+    ubi.add_argument("--example")
+    ubi.add_argument("--python")
+    _add_feature_options(ubi)
+    _add_workspace_options(ubi)
+    _add_remark_options(ubi)
+    _add_global_options(ubi)
+    _add_message_format(ubi)
+    ubi.add_argument("args", nargs=argparse.REMAINDER)
+    ubi.set_defaults(func=command_ubi)
     test = subcommands.add_parser("test", help="build and run tests")
     test.add_argument("filter", nargs="?")
     test.add_argument("--release", action="store_true")
@@ -704,6 +723,7 @@ def _check_locked(args: argparse.Namespace) -> None:
         "run",
         "test",
         "bench",
+        "ubi",
         "export",
         "metadata",
         "fetch",
@@ -751,7 +771,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(_normalize_remark_arguments(head))
     if passthrough:
-        if args.command not in ("run", "test", "bench"):
+        if args.command not in ("run", "test", "bench", "ubi"):
             parser.error("unexpected arguments after '--'")
         args.args = passthrough
     config = load_config(
