@@ -25,6 +25,7 @@ add_executable(pllvmUnitTests
   Parse/SyntaxBuilderTest.cpp
   SemIR/SemIRTest.cpp
   Driver/OptionsTest.cpp
+  Ubi/UbiTest.cpp
   Driver/LibraryTest.cpp
   Sema/SemaTest.cpp
   IR/LoweringTest.cpp
@@ -40,6 +41,7 @@ target_link_libraries(pllvmUnitTests PRIVATE
   pllvmSyntax
   pllvmParse
   pllvmSemIR
+  pllvmUbi
   pllvmDriver
   pllvmSema
   pllvmIR

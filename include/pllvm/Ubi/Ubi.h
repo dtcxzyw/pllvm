@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifndef PLLVM_UBI_UBI_H
+#define PLLVM_UBI_UBI_H
+
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/IR/Module.h"
+#include "llvm/Support/Compiler.h"
+#include "llvm/Support/Error.h"
+#include "llvm/Support/raw_ostream.h"
+#include "llvm/UBAwareInterpreter/Context.h"
+#include "llvm/UBAwareInterpreter/Value.h"
+
+#include <chrono>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <string>
+#include <utility>
+
+namespace pllvm::ubi {
+
+/// Host services used by the libc shims.
+///
+/// The interpreter itself never reads the host clock. A shim obtains time
+/// through this interface so an embedder can make execution deterministic.
+class HostEnvironment {
+public:
+  virtual ~HostEnvironment() = default;
+
+  /// Returns the value of clock \p ClockId as a duration since the epoch.
+  virtual std::chrono::nanoseconds clockGetTime(int ClockId) const = 0;
+};
+
+/// Uses the host's real-time clock.
+class NativeHostEnvironment final : public HostEnvironment {
+public:
+  std::chrono::nanoseconds clockGetTime(int ClockId) const override;
+};
+
+/// Advances a virtual clock by a fixed step on every query.
+class DeterministicHostEnvironment final : public HostEnvironment {
+  mutable uint64_t Now = 0;
+  uint64_t Step;
+
+public:
+  explicit DeterministicHostEnvironment(
+      uint64_t Step = std::chrono::nanoseconds(1'000'000).count());
+
+  std::chrono::nanoseconds clockGetTime(int ClockId) const override;
+};
+
+struct Options {
+  /// Maximum number of bytes the guest may allocate, including globals,
+  /// stack objects, and heap objects.
+  uint64_t MaxMemory = std::numeric_limits<uint64_t>::max();
+  /// Maximum number of instructions. Zero disables the limit.
+  uint32_t MaxSteps = 0;
+  /// Maximum guest call-stack depth. Zero disables the limit.
+  uint32_t MaxStackDepth = 256;
+  /// Make interpreter choices deterministic where the abstract machine allows
+  /// non-determinism.
+  bool Deterministic = false;
+  /// Seed for the interpreter's non-deterministic choices.
+  uint32_t Seed = 0;
+  /// Entry function to execute.
+  std::string Entry = "main";
+};
+
+struct Result {
+  llvm::ubi::ProgramExitInfo Exit;
+  llvm::ubi::AnyValue ReturnValue;
+  int ExitCode = 0;
+
+  Result(llvm::ubi::ProgramExitInfo Exit, llvm::ubi::AnyValue ReturnValue,
+         int ExitCode)
+      : Exit(Exit), ReturnValue(std::move(ReturnValue)), ExitCode(ExitCode) {}
+};
+
+/// Runs \p Entry from \p M with the given guest arguments. Args[0] is the
+/// program name; the remaining elements become argv[1..].
+LLVM_ABI llvm::Expected<Result>
+runModule(llvm::Module &M, llvm::ArrayRef<std::string> Args,
+          const Options &Opts, HostEnvironment &Env, llvm::raw_ostream &Out,
+          llvm::raw_ostream &Err);
+
+/// Convenience overload using a native host clock.
+LLVM_ABI llvm::Expected<Result>
+runModule(llvm::Module &M, llvm::ArrayRef<std::string> Args,
+          const Options &Opts = {}, llvm::raw_ostream &Out = llvm::outs(),
+          llvm::raw_ostream &Err = llvm::errs());
+
+} // namespace pllvm::ubi
+
+#endif // PLLVM_UBI_UBI_H
