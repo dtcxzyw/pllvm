@@ -1,0 +1,2 @@
+; RUN: %pllvm --ubi %S/Inputs/link-main.ll %S/Inputs/link-helper.ll -- | %FileCheck %s
+; CHECK: value=42
