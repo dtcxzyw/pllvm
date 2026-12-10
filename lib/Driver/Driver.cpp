@@ -16,6 +16,7 @@
 #include "llvm/Config/llvm-config.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IRReader/IRReader.h"
+#include "llvm/Linker/Linker.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
@@ -184,19 +185,30 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
 }
 
 static int runUbi(const Options &Opts) {
-  if (Opts.Inputs.size() != 1) {
-    reportError() << "--ubi requires exactly one LLVM IR input\n";
+  if (Opts.Inputs.empty()) {
+    reportError() << "--ubi requires at least one LLVM IR input\n";
     return 1;
   }
 
-  llvm::StringRef Input = Opts.Inputs[0];
   llvm::LLVMContext LLVMCtx;
-  llvm::SMDiagnostic ParseError;
-  std::unique_ptr<llvm::Module> Module =
-      llvm::parseIRFile(Input, ParseError, LLVMCtx);
-  if (!Module) {
-    ParseError.print(Input.str().c_str(), llvm::errs());
-    return 1;
+  std::unique_ptr<llvm::Module> Module;
+  for (llvm::StringRef Input : Opts.Inputs) {
+    llvm::SMDiagnostic ParseError;
+    std::unique_ptr<llvm::Module> Part =
+        llvm::parseIRFile(Input, ParseError, LLVMCtx);
+    if (!Part) {
+      ParseError.print(Input.str().c_str(), llvm::errs());
+      return 1;
+    }
+    if (!Module) {
+      Module = std::move(Part);
+      continue;
+    }
+    llvm::Linker Linker(*Module);
+    if (Linker.linkInModule(std::move(Part))) {
+      reportError() << "failed to link LLVM IR inputs\n";
+      return 1;
+    }
   }
 
   pllvm::ubi::Options UbiOpts;
@@ -207,7 +219,7 @@ static int runUbi(const Options &Opts) {
   UbiOpts.Entry = Opts.UbiEntry;
 
   llvm::SmallVector<std::string, 8> GuestArgs;
-  GuestArgs.push_back(Input.str());
+  GuestArgs.push_back(Opts.Inputs.front());
   GuestArgs.append(Opts.RunArgs.begin(), Opts.RunArgs.end());
 
   std::unique_ptr<pllvm::ubi::HostEnvironment> Env;

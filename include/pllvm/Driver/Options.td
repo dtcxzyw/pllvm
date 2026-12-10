@@ -123,7 +123,7 @@ def emit_obj : Flag<["--"], "emit-obj">,
 def check : Flag<["--"], "check">,
             HelpText<"Check sources without generating code">;
 def ubi : Flag<["--"], "ubi">,
-          HelpText<"Execute an LLVM IR module with the UB-aware interpreter">;
+          HelpText<"Link LLVM IR modules and execute them with the UB-aware interpreter">;
 def ubi_max_mem : Separate<["--"], "ubi-max-mem">,
                   MetaVarName<"<bytes>">,
                   HelpText<"Memory limit for --ubi">;
