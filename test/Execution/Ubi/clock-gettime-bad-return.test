@@ -1,0 +1,14 @@
+; RUN: %not %pllvm --ubi %s -- 2>&1 | %FileCheck %s
+; CHECK: unsupported instruction: {{.*}}@clock_gettime
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@ts = global [16 x i8] zeroinitializer, align 8
+
+declare i64 @clock_gettime(i32, ptr)
+
+define i32 @main() {
+entry:
+  %r = call i64 @clock_gettime(i32 0, ptr @ts)
+  ret i32 0
+}

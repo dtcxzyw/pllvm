@@ -1,0 +1,25 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; CHECK: sec=0 nsec=0 guard=170
+
+target datalayout = "e-m:e-p:32:32-p270:32:32-p271:32:32-p272:64:64-i128:128-f64:32:64-f80:32-n8:16:32-S128"
+target triple = "i386-unknown-linux-musl"
+
+@buf = global [20 x i8] c"\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA", align 4
+@fmt = private constant [27 x i8] c"sec=%lld nsec=%d guard=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @clock_gettime(i32, ptr)
+
+define i32 @main() {
+entry:
+  %r = call i32 @clock_gettime(i32 0, ptr @buf)
+  %secp = getelementptr i8, ptr @buf, i32 0
+  %sec = load i64, ptr %secp, align 4
+  %nsecp = getelementptr i8, ptr @buf, i32 8
+  %nsec = load i32, ptr %nsecp, align 4
+  %guardp = getelementptr i8, ptr @buf, i32 16
+  %guard = load i8, ptr %guardp, align 1
+  %guard32 = zext i8 %guard to i32
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i64 %sec, i32 %nsec, i32 %guard32)
+  ret i32 0
+}

@@ -232,7 +232,7 @@ llvm::Expected<Result> runModule(Module &M, ArrayRef<std::string> Args,
   if (!CallArgsOrErr)
     return CallArgsOrErr.takeError();
 
-  Libc Runtime(Env);
+  Libc Runtime(Env, C);
   HandlerImpl Handler(Runtime, Out, Err);
   AnyValue RetVal;
   ProgramExitInfo Exit = C.runFunction(*Entry, *CallArgsOrErr, RetVal, Handler);

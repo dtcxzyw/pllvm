@@ -1,0 +1,14 @@
+; RUN: %not %pllvm --ubi %s -- 2>&1 | %FileCheck %s
+; CHECK: UB: Poison argument passed to a library call at argument index 0.
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@ts = global [16 x i8] zeroinitializer, align 8
+
+declare i32 @clock_gettime(i32, ptr)
+
+define i32 @main() {
+entry:
+  %r = call i32 @clock_gettime(i32 poison, ptr @ts)
+  ret i32 0
+}

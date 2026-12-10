@@ -8,10 +8,33 @@ if(LLVM_LINK_LLVM_DYLIB AND TARGET LLVMUBAwareInterpreter)
     INTERFACE_LINK_LIBRARIES "")
 endif()
 
+add_executable(pllvm-libc-tblgen LibcTblGen.cpp)
+target_link_libraries(pllvm-libc-tblgen PRIVATE
+  LLVMTableGen
+  LLVMSupport)
+
+set(PLLVM_LIBC_PROTOS_INC "${CMAKE_CURRENT_BINARY_DIR}/LibcProtos.inc")
+set(PLLVM_LIBC_PROTOS_TYPES_INC
+  "${CMAKE_CURRENT_BINARY_DIR}/LibcProtos.types.inc")
+add_custom_command(
+  OUTPUT "${PLLVM_LIBC_PROTOS_INC}" "${PLLVM_LIBC_PROTOS_TYPES_INC}"
+  COMMAND $<TARGET_FILE:pllvm-libc-tblgen>
+          "${CMAKE_CURRENT_SOURCE_DIR}/LibcProtos.td"
+          -o "${PLLVM_LIBC_PROTOS_INC}"
+  DEPENDS pllvm-libc-tblgen "${CMAKE_CURRENT_SOURCE_DIR}/LibcProtos.td"
+  COMMENT "Generating libc prototype table"
+  VERBATIM)
+add_custom_target(pllvmLibcProtosInc
+  DEPENDS "${PLLVM_LIBC_PROTOS_INC}" "${PLLVM_LIBC_PROTOS_TYPES_INC}")
+
 add_library(pllvmUbi STATIC
   Libc.cpp
+  TargetABI.cpp
   Ubi.cpp)
 target_include_directories(pllvmUbi PUBLIC "${PROJECT_SOURCE_DIR}/include")
+target_include_directories(pllvmUbi PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_dependencies(pllvmUbi pllvmLibcProtosInc)
 target_link_libraries(pllvmUbi PUBLIC
   LLVMUBAwareInterpreter
-  LLVM)
+  LLVM
+  PRIVATE clangBasic)

@@ -8,6 +8,8 @@
 #include "llvm/Support/raw_ostream.h"
 #include "gtest/gtest.h"
 
+#include <chrono>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -58,6 +60,50 @@ TEST(Ubi, RunsMainWithArgumentsAndClock) {
   EXPECT_EQ(Result->Exit.Kind,
             llvm::ubi::ProgramExitInfo::ProgramExitKind::Returned);
   EXPECT_EQ(Out, "argc=3 time=0\n");
+  EXPECT_TRUE(Err.empty());
+}
+
+namespace {
+
+class FixedHostEnvironment final : public HostEnvironment {
+public:
+  explicit FixedHostEnvironment(std::chrono::nanoseconds Now) : Now(Now) {}
+
+  std::chrono::nanoseconds clockGetTime(int) const override { return Now; }
+
+private:
+  std::chrono::nanoseconds Now;
+};
+
+} // namespace
+
+TEST(Ubi, ClockGetTimeReportsOverflowWithoutWrapping) {
+  llvm::LLVMContext Ctx;
+  auto M = parse(Ctx, R"(
+    target datalayout = "e-m:e-p:32:32-p270:32:32-p271:32:32-p272:64:64-i128:128-f64:32:64-f80:32-n8:16:32-S128"
+    target triple = "i386-unknown-linux-gnu"
+    @ts = global [8 x i8] zeroinitializer, align 4
+    declare i32 @clock_gettime(i32, ptr)
+    define i32 @main() {
+    entry:
+      %r = call i32 @clock_gettime(i32 0, ptr @ts)
+      ret i32 %r
+    }
+  )");
+  ASSERT_TRUE(M);
+
+  std::string Out;
+  std::string Err;
+  llvm::raw_string_ostream OS(Out);
+  llvm::raw_string_ostream ES(Err);
+  FixedHostEnvironment Env(std::chrono::seconds(uint64_t{1} << 31));
+  Options Opts;
+  Opts.Deterministic = true;
+
+  auto Result = runModule(*M, {"prog"}, Opts, Env, OS, ES);
+  ASSERT_TRUE(static_cast<bool>(Result)) << llvm::toString(Result.takeError());
+  ASSERT_TRUE(Result->ReturnValue.isInteger());
+  EXPECT_EQ(Result->ReturnValue.asInteger().getSExtValue(), -1);
   EXPECT_TRUE(Err.empty());
 }
 
