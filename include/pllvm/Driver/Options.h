@@ -9,6 +9,8 @@
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
 
+#include <cstdint>
+#include <limits>
 #include <string>
 
 namespace pllvm {
@@ -32,6 +34,8 @@ struct Options {
   bool StaticLib = false;
   bool Check = false;
   bool Test = false;
+  bool Ubi = false;
+  bool UbiDeterministic = false;
   bool EmitHeader = false;
   bool NoEmitHeader = false;
   bool Freestanding = false;
@@ -45,6 +49,9 @@ struct Options {
   bool DefaultNounwind = false;
   bool DefaultNoundef = false;
   unsigned TemplateDepth = 256;
+  uint64_t UbiMaxMem = std::numeric_limits<uint64_t>::max();
+  uint32_t UbiMaxSteps = 0;
+  uint32_t UbiSeed = 0;
   bool PgoGenerate = false;
   bool PgoContextSensitive = false;
   bool SaveOptimizationRecord = false;
@@ -82,6 +89,7 @@ struct Options {
   llvm::SmallVector<std::string, 0> RpassMissedRemarks;
   llvm::SmallVector<std::string, 0> RpassAnalysisRemarks;
   llvm::SmallVector<std::string, 0> RemarkGroups;
+  std::string UbiEntry = "main";
   std::string Iface;
   std::string Pgo;
   std::string CStandard;

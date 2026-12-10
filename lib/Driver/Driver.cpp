@@ -9,16 +9,21 @@
 #include "pllvm/Support/Diagnostics.h"
 #include "pllvm/Support/SourceManager.h"
 #include "pllvm/Syntax/ParseTreeDump.h"
+#include "pllvm/Ubi/Ubi.h"
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Config/llvm-config.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/IRReader/IRReader.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
+#include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -178,6 +183,48 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
   return linkProgram(Opts, Compiler.getUnits(), Output);
 }
 
+static int runUbi(const Options &Opts) {
+  if (Opts.Inputs.size() != 1) {
+    reportError() << "--ubi requires exactly one LLVM IR input\n";
+    return 1;
+  }
+
+  llvm::StringRef Input = Opts.Inputs[0];
+  llvm::LLVMContext LLVMCtx;
+  llvm::SMDiagnostic ParseError;
+  std::unique_ptr<llvm::Module> Module =
+      llvm::parseIRFile(Input, ParseError, LLVMCtx);
+  if (!Module) {
+    ParseError.print(Input.str().c_str(), llvm::errs());
+    return 1;
+  }
+
+  pllvm::ubi::Options UbiOpts;
+  UbiOpts.MaxMemory = Opts.UbiMaxMem;
+  UbiOpts.MaxSteps = Opts.UbiMaxSteps;
+  UbiOpts.Deterministic = Opts.UbiDeterministic;
+  UbiOpts.Seed = Opts.UbiSeed;
+  UbiOpts.Entry = Opts.UbiEntry;
+
+  llvm::SmallVector<std::string, 8> GuestArgs;
+  GuestArgs.push_back(Input.str());
+  GuestArgs.append(Opts.RunArgs.begin(), Opts.RunArgs.end());
+
+  std::unique_ptr<pllvm::ubi::HostEnvironment> Env;
+  if (Opts.UbiDeterministic)
+    Env = std::make_unique<pllvm::ubi::DeterministicHostEnvironment>();
+  else
+    Env = std::make_unique<pllvm::ubi::NativeHostEnvironment>();
+
+  auto Result = pllvm::ubi::runModule(*Module, GuestArgs, UbiOpts, *Env,
+                                      llvm::outs(), llvm::errs());
+  if (!Result) {
+    reportError() << llvm::toString(Result.takeError()) << '\n';
+    return 1;
+  }
+  return Result->ExitCode;
+}
+
 static int runPgoCommand(const Options &Opts) {
   auto Profdata = llvm::sys::findProgramByName("llvm-profdata");
   if (!Profdata) {
@@ -212,6 +259,8 @@ int run(const Options &Opts) {
   setColorMode(Opts.Color);
   if (!Opts.Pgo.empty())
     return runPgoCommand(Opts);
+  if (Opts.Ubi)
+    return runUbi(Opts);
   if (Opts.Inputs.empty()) {
     // Shared libraries and static archives can be built from linked objects
     // alone, e.g. when the package tool has already compiled the modules.

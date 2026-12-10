@@ -122,6 +122,22 @@ def emit_obj : Flag<["--"], "emit-obj">,
                HelpText<"Emit a native object file (default)">;
 def check : Flag<["--"], "check">,
             HelpText<"Check sources without generating code">;
+def ubi : Flag<["--"], "ubi">,
+          HelpText<"Execute an LLVM IR module with the UB-aware interpreter">;
+def ubi_max_mem : Separate<["--"], "ubi-max-mem">,
+                  MetaVarName<"<bytes>">,
+                  HelpText<"Memory limit for --ubi">;
+def ubi_max_steps : Separate<["--"], "ubi-max-steps">,
+                    MetaVarName<"<count>">,
+                    HelpText<"Instruction limit for --ubi; 0 disables it">;
+def ubi_deterministic : Flag<["--"], "ubi-deterministic">,
+                        HelpText<"Use a deterministic virtual clock for --ubi">;
+def ubi_seed : Separate<["--"], "ubi-seed">,
+               MetaVarName<"<seed>">,
+               HelpText<"Seed for non-deterministic interpreter choices">;
+def ubi_entry : Separate<["--"], "ubi-entry">,
+                MetaVarName<"<name>">,
+                HelpText<"Entry function for --ubi (default: main)">;
 def test : Flag<["--"], "test">,
            HelpText<"Build with configuration predicate `test` and emit the "
                     "test registry">;

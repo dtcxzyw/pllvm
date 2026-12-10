@@ -131,11 +131,19 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
   const llvm::opt::OptTable &Table = getOptionTable();
   llvm::SmallVector<const char *, 32> Normalized;
   Normalized.reserve(Args.size());
+  bool InProgramArgs = false;
   for (size_t I = 0; I != Args.size(); ++I) {
+    // Everything after `--` is a program argument, not a compiler option.
+    llvm::StringRef Arg = Args[I];
+    if (Arg == "--") {
+      InProgramArgs = true;
+      continue;
+    }
+    if (InProgramArgs)
+      continue;
     // clang spells bare `-gz` as zlib compression. Keep the separate form when
     // the next argument is a compression kind so `-gz zlib` does not leave the
     // value behind as an input file.
-    llvm::StringRef Arg = Args[I];
     if (Arg == "-gz") {
       llvm::StringRef Next = I + 1 == Args.size()
                                  ? llvm::StringRef()
@@ -184,6 +192,29 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
   Options.StaticLib = hasArg(Parsed, OPT_static_lib);
   Options.Check = hasArg(Parsed, OPT_check);
   Options.Test = hasArg(Parsed, OPT_test);
+  Options.Ubi = hasArg(Parsed, OPT_ubi);
+  Options.UbiDeterministic = hasArg(Parsed, OPT_ubi_deterministic);
+  if (llvm::StringRef Value = getValue(Parsed, OPT_ubi_max_mem);
+      !Value.empty() && Value.getAsInteger(10, Options.UbiMaxMem)) {
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "invalid --ubi-max-mem value '%s'",
+                                   Value.str().c_str());
+  }
+  if (llvm::StringRef Value = getValue(Parsed, OPT_ubi_max_steps);
+      !Value.empty() && Value.getAsInteger(10, Options.UbiMaxSteps)) {
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "invalid --ubi-max-steps value '%s'",
+                                   Value.str().c_str());
+  }
+  if (llvm::StringRef Value = getValue(Parsed, OPT_ubi_seed);
+      !Value.empty() && Value.getAsInteger(10, Options.UbiSeed)) {
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "invalid --ubi-seed value '%s'",
+                                   Value.str().c_str());
+  }
+  Options.UbiEntry = getValue(Parsed, OPT_ubi_entry).str();
+  if (Options.UbiEntry.empty())
+    Options.UbiEntry = "main";
   Options.DebugInfo = hasArg(Parsed, OPT_g) || hasArg(Parsed, OPT_gdwarf_4) ||
                       hasArg(Parsed, OPT_gdwarf_5) || hasArg(Parsed, OPT_gz) ||
                       hasArg(Parsed, OPT_gsplit_dwarf) ||
