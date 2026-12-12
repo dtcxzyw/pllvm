@@ -1,0 +1,278 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+
+; CHECK: alpha=1,0,0
+; CHECK-NEXT: digit=1,0
+; CHECK-NEXT: space=1,1,0
+; CHECK-NEXT: upper=1,0
+; CHECK-NEXT: lower=1,0
+; CHECK-NEXT: alnum=1,0
+; CHECK-NEXT: xdigit=1,0
+; CHECK-NEXT: punct=1,0
+; CHECK-NEXT: print=1,0
+; CHECK-NEXT: graph=1,0
+; CHECK-NEXT: cntrl=1,0
+; CHECK-NEXT: blank=1,0
+; CHECK-NEXT: wctype=1,1,1,1,1,1,1,1,1,1,1,1
+; CHECK-NEXT: wctype-token=1,1,0
+; CHECK-NEXT: wctype-bogus=1
+; CHECK-NEXT: wctrans=1,81,113
+; CHECK-NEXT: wctrans-bogus=1
+; CHECK-NEXT: towlower=113,49,233
+; CHECK-NEXT: towupper=81,49,233
+; CHECK-NEXT: weof=0,0,1
+; CHECK-NEXT: iswctype-unknown=1
+; CHECK-NEXT: towctrans-unknown=1
+; CHECK-NEXT: wcsftime=19,2024-01-03 12:34:56,0
+; CHECK-NEXT: wcsftime-small=0
+; CHECK-NEXT: wcsftime-zone=3,UTC
+; CHECK-NEXT: wcsftime-empty=0,0
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+%struct.tm = type { i32, i32, i32, i32, i32, i32, i32, i32, i32, i64, ptr }
+
+@zone = private constant [4 x i8] c"UTC\00"
+@wtime_tm = global %struct.tm { i32 56, i32 34, i32 12, i32 3, i32 0, i32 124, i32 3, i32 2, i32 0, i64 0, ptr @zone }
+@wftimebuf = global [32 x i32] zeroinitializer
+@wftimebuf2 = global [32 x i32] zeroinitializer
+@wftimeout = global [32 x i8] zeroinitializer
+@wfmt_date = private constant [18 x i32] [i32 37, i32 89, i32 45, i32 37, i32 109, i32 45, i32 37, i32 100, i32 32, i32 37, i32 72, i32 58, i32 37, i32 77, i32 58, i32 37, i32 83, i32 0]
+@wfmt_zone = private constant [3 x i32] [i32 37, i32 90, i32 0]
+@wfmt_empty = private constant [1 x i32] zeroinitializer
+@fmt_wcsftime = private constant [21 x i8] c"wcsftime=%lld,%s,%d\0A\00"
+@fmt_wcsftime_small = private constant [21 x i8] c"wcsftime-small=%lld\0A\00"
+@fmt_wcsftime_zone = private constant [23 x i8] c"wcsftime-zone=%lld,%s\0A\00"
+@fmt_wcsftime_empty = private constant [24 x i8] c"wcsftime-empty=%lld,%d\0A\00"
+
+@prop_alpha = private constant [6 x i8] c"alpha\00"
+@prop_digit = private constant [6 x i8] c"digit\00"
+@prop_space = private constant [6 x i8] c"space\00"
+@prop_upper = private constant [6 x i8] c"upper\00"
+@prop_lower = private constant [6 x i8] c"lower\00"
+@prop_alnum = private constant [6 x i8] c"alnum\00"
+@prop_xdigit = private constant [7 x i8] c"xdigit\00"
+@prop_punct = private constant [6 x i8] c"punct\00"
+@prop_print = private constant [6 x i8] c"print\00"
+@prop_graph = private constant [6 x i8] c"graph\00"
+@prop_cntrl = private constant [6 x i8] c"cntrl\00"
+@prop_blank = private constant [6 x i8] c"blank\00"
+@prop_bogus = private constant [6 x i8] c"bogus\00"
+@prop_tolower = private constant [8 x i8] c"tolower\00"
+@prop_toupper = private constant [8 x i8] c"toupper\00"
+
+@fmt_alpha = private constant [16 x i8] c"alpha=%d,%d,%d\0A\00"
+@fmt_digit = private constant [13 x i8] c"digit=%d,%d\0A\00"
+@fmt_space = private constant [16 x i8] c"space=%d,%d,%d\0A\00"
+@fmt_upper = private constant [13 x i8] c"upper=%d,%d\0A\00"
+@fmt_lower = private constant [13 x i8] c"lower=%d,%d\0A\00"
+@fmt_alnum = private constant [13 x i8] c"alnum=%d,%d\0A\00"
+@fmt_xdigit = private constant [14 x i8] c"xdigit=%d,%d\0A\00"
+@fmt_punct = private constant [13 x i8] c"punct=%d,%d\0A\00"
+@fmt_print = private constant [13 x i8] c"print=%d,%d\0A\00"
+@fmt_graph = private constant [13 x i8] c"graph=%d,%d\0A\00"
+@fmt_cntrl = private constant [13 x i8] c"cntrl=%d,%d\0A\00"
+@fmt_blank = private constant [13 x i8] c"blank=%d,%d\0A\00"
+@fmt_wctype = private constant [44 x i8] c"wctype=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\0A\00"
+@fmt_wctype_token = private constant [23 x i8] c"wctype-token=%d,%d,%d\0A\00"
+@fmt_wctype_bogus = private constant [17 x i8] c"wctype-bogus=%d\0A\00"
+@fmt_wctrans = private constant [18 x i8] c"wctrans=%d,%d,%d\0A\00"
+@fmt_wctrans_bogus = private constant [18 x i8] c"wctrans-bogus=%d\0A\00"
+@fmt_towlower = private constant [19 x i8] c"towlower=%d,%d,%d\0A\00"
+@fmt_towupper = private constant [19 x i8] c"towupper=%d,%d,%d\0A\00"
+@fmt_weof = private constant [15 x i8] c"weof=%d,%d,%d\0A\00"
+@fmt_iswctype_unknown = private constant [21 x i8] c"iswctype-unknown=%d\0A\00"
+@fmt_towctrans_unknown = private constant [22 x i8] c"towctrans-unknown=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @iswalpha(i32)
+declare i32 @iswdigit(i32)
+declare i32 @iswspace(i32)
+declare i32 @iswupper(i32)
+declare i32 @iswlower(i32)
+declare i32 @iswalnum(i32)
+declare i32 @iswxdigit(i32)
+declare i32 @iswpunct(i32)
+declare i32 @iswprint(i32)
+declare i32 @iswgraph(i32)
+declare i32 @iswcntrl(i32)
+declare i32 @iswblank(i32)
+declare i32 @iswctype(i32, i32)
+declare i32 @wctype(ptr)
+declare i32 @towlower(i32)
+declare i32 @towupper(i32)
+declare i32 @towctrans(i32, i32)
+declare i32 @wctrans(ptr)
+declare i64 @wcsftime(ptr, i64, ptr, ptr)
+declare i64 @wcstombs(ptr, ptr, i64)
+
+define i32 @main() {
+entry:
+  %a1 = call i32 @iswalpha(i32 65)
+  %a2 = call i32 @iswalpha(i32 49)
+  %a3 = call i32 @iswalpha(i32 233)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_alpha, i32 %a1, i32 %a2, i32 %a3)
+
+  %d1 = call i32 @iswdigit(i32 55)
+  %d2 = call i32 @iswdigit(i32 65)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_digit, i32 %d1, i32 %d2)
+
+  %s1 = call i32 @iswspace(i32 32)
+  %s2 = call i32 @iswspace(i32 9)
+  %s3 = call i32 @iswspace(i32 65)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_space, i32 %s1, i32 %s2, i32 %s3)
+
+  %u1 = call i32 @iswupper(i32 65)
+  %u2 = call i32 @iswupper(i32 97)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_upper, i32 %u1, i32 %u2)
+
+  %l1 = call i32 @iswlower(i32 97)
+  %l2 = call i32 @iswlower(i32 65)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_lower, i32 %l1, i32 %l2)
+
+  %an1 = call i32 @iswalnum(i32 90)
+  %an2 = call i32 @iswalnum(i32 33)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_alnum, i32 %an1, i32 %an2)
+
+  %x1 = call i32 @iswxdigit(i32 102)
+  %x2 = call i32 @iswxdigit(i32 103)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_xdigit, i32 %x1, i32 %x2)
+
+  %pu1 = call i32 @iswpunct(i32 33)
+  %pu2 = call i32 @iswpunct(i32 65)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_punct, i32 %pu1, i32 %pu2)
+
+  %pr1 = call i32 @iswprint(i32 32)
+  %pr2 = call i32 @iswprint(i32 7)
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_print, i32 %pr1, i32 %pr2)
+
+  %g1 = call i32 @iswgraph(i32 33)
+  %g2 = call i32 @iswgraph(i32 32)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_graph, i32 %g1, i32 %g2)
+
+  %c1 = call i32 @iswcntrl(i32 10)
+  %c2 = call i32 @iswcntrl(i32 65)
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt_cntrl, i32 %c1, i32 %c2)
+
+  %b1 = call i32 @iswblank(i32 9)
+  %b2 = call i32 @iswblank(i32 10)
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt_blank, i32 %b1, i32 %b2)
+
+  %t_alnum = call i32 @wctype(ptr @prop_alnum)
+  %t_alpha = call i32 @wctype(ptr @prop_alpha)
+  %t_blank = call i32 @wctype(ptr @prop_blank)
+  %t_cntrl = call i32 @wctype(ptr @prop_cntrl)
+  %t_digit = call i32 @wctype(ptr @prop_digit)
+  %t_graph = call i32 @wctype(ptr @prop_graph)
+  %t_lower = call i32 @wctype(ptr @prop_lower)
+  %t_print = call i32 @wctype(ptr @prop_print)
+  %t_punct = call i32 @wctype(ptr @prop_punct)
+  %t_space = call i32 @wctype(ptr @prop_space)
+  %t_upper = call i32 @wctype(ptr @prop_upper)
+  %t_xdigit = call i32 @wctype(ptr @prop_xdigit)
+
+  %q_alnum = call i32 @iswctype(i32 90, i32 %t_alnum)
+  %q_alpha = call i32 @iswctype(i32 65, i32 %t_alpha)
+  %q_blank = call i32 @iswctype(i32 9, i32 %t_blank)
+  %q_cntrl = call i32 @iswctype(i32 10, i32 %t_cntrl)
+  %q_digit = call i32 @iswctype(i32 55, i32 %t_digit)
+  %q_graph = call i32 @iswctype(i32 33, i32 %t_graph)
+  %q_lower = call i32 @iswctype(i32 97, i32 %t_lower)
+  %q_print = call i32 @iswctype(i32 126, i32 %t_print)
+  %q_punct = call i32 @iswctype(i32 33, i32 %t_punct)
+  %q_space = call i32 @iswctype(i32 32, i32 %t_space)
+  %q_upper = call i32 @iswctype(i32 65, i32 %t_upper)
+  %q_xdigit = call i32 @iswctype(i32 102, i32 %t_xdigit)
+  %p13 = call i32 (ptr, ...) @printf(ptr @fmt_wctype, i32 %q_alnum,
+                                     i32 %q_alpha, i32 %q_blank, i32 %q_cntrl,
+                                     i32 %q_digit, i32 %q_graph, i32 %q_lower,
+                                     i32 %q_print, i32 %q_punct, i32 %q_space,
+                                     i32 %q_upper, i32 %q_xdigit)
+
+  %aok = icmp ne i32 %t_alpha, 0
+  %aoki = zext i1 %aok to i32
+  %qa = call i32 @iswctype(i32 65, i32 %t_alpha)
+  %qna = call i32 @iswctype(i32 49, i32 %t_alpha)
+  %p14 = call i32 (ptr, ...) @printf(ptr @fmt_wctype_token, i32 %aoki, i32 %qa,
+                                     i32 %qna)
+
+  %bogus_class = call i32 @wctype(ptr @prop_bogus)
+  %bogus_class_zero = icmp eq i32 %bogus_class, 0
+  %bogus_class_i = zext i1 %bogus_class_zero to i32
+  %p15 = call i32 (ptr, ...) @printf(ptr @fmt_wctype_bogus,
+                                     i32 %bogus_class_i)
+
+  %tr_upper = call i32 @wctrans(ptr @prop_toupper)
+  %tr_lower = call i32 @wctrans(ptr @prop_tolower)
+  %tru = call i32 @towctrans(i32 113, i32 %tr_upper)
+  %trl = call i32 @towctrans(i32 81, i32 %tr_lower)
+  %trok = icmp ne i32 %tr_upper, 0
+  %troki = zext i1 %trok to i32
+  %p16 = call i32 (ptr, ...) @printf(ptr @fmt_wctrans, i32 %troki, i32 %tru,
+                                     i32 %trl)
+
+  %bogus_trans = call i32 @wctrans(ptr @prop_bogus)
+  %bogus_trans_zero = icmp eq i32 %bogus_trans, 0
+  %bogus_trans_i = zext i1 %bogus_trans_zero to i32
+  %p17 = call i32 (ptr, ...) @printf(ptr @fmt_wctrans_bogus,
+                                     i32 %bogus_trans_i)
+
+  %tl1 = call i32 @towlower(i32 81)
+  %tl2 = call i32 @towlower(i32 49)
+  %tl3 = call i32 @towlower(i32 233)
+  %p18 = call i32 (ptr, ...) @printf(ptr @fmt_towlower, i32 %tl1, i32 %tl2,
+                                     i32 %tl3)
+
+  %tu1 = call i32 @towupper(i32 113)
+  %tu2 = call i32 @towupper(i32 49)
+  %tu3 = call i32 @towupper(i32 233)
+  %p19 = call i32 (ptr, ...) @printf(ptr @fmt_towupper, i32 %tu1, i32 %tu2,
+                                     i32 %tu3)
+
+  %weof_alpha = call i32 @iswalpha(i32 -1)
+  %weof_space = call i32 @iswspace(i32 -1)
+  %weof_lower = call i32 @towlower(i32 -1)
+  %weof_lower_ok = icmp eq i32 %weof_lower, -1
+  %weof_lower_i = zext i1 %weof_lower_ok to i32
+  %p20 = call i32 (ptr, ...) @printf(ptr @fmt_weof, i32 %weof_alpha,
+                                     i32 %weof_space, i32 %weof_lower_i)
+
+  %unknown_class = call i32 @iswctype(i32 65, i32 0)
+  %unknown_class_zero = icmp eq i32 %unknown_class, 0
+  %unknown_class_i = zext i1 %unknown_class_zero to i32
+  %p21 = call i32 (ptr, ...) @printf(ptr @fmt_iswctype_unknown,
+                                     i32 %unknown_class_i)
+
+  %unknown_trans = call i32 @towctrans(i32 65, i32 0)
+  %unknown_trans_ok = icmp eq i32 %unknown_trans, 65
+  %unknown_trans_i = zext i1 %unknown_trans_ok to i32
+  %p22 = call i32 (ptr, ...) @printf(ptr @fmt_towctrans_unknown,
+                                     i32 %unknown_trans_i)
+
+  %wfr = call i64 @wcsftime(ptr @wftimebuf, i64 32, ptr @wfmt_date,
+                            ptr @wtime_tm)
+  %wfn = call i64 @wcstombs(ptr @wftimeout, ptr @wftimebuf, i64 32)
+  %wfnulp = getelementptr [32 x i8], ptr @wftimeout, i64 0, i64 19
+  %wfnul = load i8, ptr %wfnulp, align 1
+  %wfnulz = zext i8 %wfnul to i32
+  %p23 = call i32 (ptr, ...) @printf(ptr @fmt_wcsftime, i64 %wfr,
+                                     ptr @wftimeout, i32 %wfnulz)
+
+  %wfs = call i64 @wcsftime(ptr @wftimebuf2, i64 8, ptr @wfmt_date,
+                            ptr @wtime_tm)
+  %p24 = call i32 (ptr, ...) @printf(ptr @fmt_wcsftime_small, i64 %wfs)
+
+  %wfz = call i64 @wcsftime(ptr @wftimebuf2, i64 32, ptr @wfmt_zone,
+                            ptr @wtime_tm)
+  %wfzn = call i64 @wcstombs(ptr @wftimeout, ptr @wftimebuf2, i64 32)
+  %p25 = call i32 (ptr, ...) @printf(ptr @fmt_wcsftime_zone, i64 %wfz,
+                                     ptr @wftimeout)
+
+  %wfe = call i64 @wcsftime(ptr @wftimebuf2, i64 32, ptr @wfmt_empty,
+                            ptr @wtime_tm)
+  %wfe0 = load i32, ptr @wftimebuf2, align 4
+  %p26 = call i32 (ptr, ...) @printf(ptr @fmt_wcsftime_empty, i64 %wfe,
+                                     i32 %wfe0)
+
+  ret i32 0
+}

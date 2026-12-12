@@ -12,11 +12,14 @@
 #include "llvm/Support/MathExtras.h"
 #include "llvm/TargetParser/Triple.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
+#include <ctime>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace pllvm::ubi {
@@ -29,6 +32,7 @@ using llvm::FunctionType;
 using llvm::PointerType;
 using llvm::StringLiteral;
 using llvm::StringRef;
+using llvm::Type;
 using llvm::ubi::AnyValue;
 using llvm::ubi::ExecutorBase;
 
@@ -45,6 +49,58 @@ constexpr int ErrnoIlseq = 84;
 /// The C locale conversion state is always the initial state. Use the glibc
 /// mbstate_t size when resetting a state object supplied by the guest.
 constexpr uint64_t MbStateSize = 8;
+
+/// C-locale wide character classes. The token value is what wctype returns
+/// and what iswctype accepts; zero is reserved for an unknown property.
+enum class WideClass : uint32_t {
+  Alnum = 1,
+  Alpha,
+  Blank,
+  Cntrl,
+  Digit,
+  Graph,
+  Lower,
+  Print,
+  Punct,
+  Space,
+  Upper,
+  Xdigit,
+};
+
+struct WideClassName {
+  StringLiteral Name;
+  WideClass Class;
+};
+
+static const WideClassName WideClassNames[] = {
+    {"alnum", WideClass::Alnum}, {"alpha", WideClass::Alpha},
+    {"blank", WideClass::Blank}, {"cntrl", WideClass::Cntrl},
+    {"digit", WideClass::Digit}, {"graph", WideClass::Graph},
+    {"lower", WideClass::Lower}, {"print", WideClass::Print},
+    {"punct", WideClass::Punct}, {"space", WideClass::Space},
+    {"upper", WideClass::Upper}, {"xdigit", WideClass::Xdigit},
+};
+
+/// C-locale wide character mapping tokens returned by wctrans.
+constexpr uint32_t WctransLower = 1;
+constexpr uint32_t WctransUpper = 2;
+
+/// Number of int fields at the start of the target struct tm.
+constexpr unsigned WideTmIntFieldCount = 9;
+
+/// Target layout information shared by the wcsftime struct tm accessors.
+struct WideTmLayout {
+  CStructLayout Record;
+  unsigned IntBits = 0;
+  unsigned LongBits = 0;
+};
+
+/// A host struct tm plus the guest tm_zone string it points at.
+struct WideGuestTm {
+  std::tm Host{};
+  std::string Zone;
+  bool HasZone = false;
+};
 
 enum class WideOp {
   Mbrtowc,
@@ -75,6 +131,25 @@ enum class WideOp {
   Wcstoul,
   Wcstoll,
   Wcstoull,
+  Iswalpha,
+  Iswdigit,
+  Iswspace,
+  Iswupper,
+  Iswlower,
+  Iswalnum,
+  Iswxdigit,
+  Iswpunct,
+  Iswprint,
+  Iswgraph,
+  Iswcntrl,
+  Iswblank,
+  Iswctype,
+  Wctype,
+  Towlower,
+  Towupper,
+  Towctrans,
+  Wctrans,
+  Wcsftime,
 };
 
 struct WideProto {
@@ -90,11 +165,14 @@ static const CType PtrPtrSizeParams[] = {CType::Ptr, CType::Ptr, CType::SizeT};
 static const CType PtrIntParams[] = {CType::Ptr, CType::Int};
 static const CType PtrIntSizeParams[] = {CType::Ptr, CType::Int, CType::SizeT};
 static const CType IntParam[] = {CType::Int};
+static const CType IntIntParams[] = {CType::Int, CType::Int};
 static const CType MbrtowcParams[] = {CType::Ptr, CType::Ptr, CType::SizeT,
                                       CType::Ptr};
 static const CType WcrtombParams[] = {CType::Ptr, CType::Int, CType::Ptr};
 static const CType MbstowcsParams[] = {CType::Ptr, CType::Ptr, CType::SizeT};
 static const CType WcstolParams[] = {CType::Ptr, CType::Ptr, CType::Int};
+static const CType WcsftimeParams[] = {CType::Ptr, CType::SizeT, CType::Ptr,
+                                       CType::Ptr};
 
 static const WideProto WideProtos[] = {
     {"mbrtowc", WideOp::Mbrtowc, CType::SizeT, MbrtowcParams},
@@ -125,6 +203,25 @@ static const WideProto WideProtos[] = {
     {"wcstoul", WideOp::Wcstoul, CType::Long, WcstolParams},
     {"wcstoll", WideOp::Wcstoll, CType::LongLong, WcstolParams},
     {"wcstoull", WideOp::Wcstoull, CType::LongLong, WcstolParams},
+    {"iswalpha", WideOp::Iswalpha, CType::Int, IntParam},
+    {"iswdigit", WideOp::Iswdigit, CType::Int, IntParam},
+    {"iswspace", WideOp::Iswspace, CType::Int, IntParam},
+    {"iswupper", WideOp::Iswupper, CType::Int, IntParam},
+    {"iswlower", WideOp::Iswlower, CType::Int, IntParam},
+    {"iswalnum", WideOp::Iswalnum, CType::Int, IntParam},
+    {"iswxdigit", WideOp::Iswxdigit, CType::Int, IntParam},
+    {"iswpunct", WideOp::Iswpunct, CType::Int, IntParam},
+    {"iswprint", WideOp::Iswprint, CType::Int, IntParam},
+    {"iswgraph", WideOp::Iswgraph, CType::Int, IntParam},
+    {"iswcntrl", WideOp::Iswcntrl, CType::Int, IntParam},
+    {"iswblank", WideOp::Iswblank, CType::Int, IntParam},
+    {"iswctype", WideOp::Iswctype, CType::Int, IntIntParams},
+    {"wctype", WideOp::Wctype, CType::Int, PtrParam},
+    {"towlower", WideOp::Towlower, CType::Int, IntParam},
+    {"towupper", WideOp::Towupper, CType::Int, IntParam},
+    {"towctrans", WideOp::Towctrans, CType::Int, IntIntParams},
+    {"wctrans", WideOp::Wctrans, CType::Int, PtrParam},
+    {"wcsftime", WideOp::Wcsftime, CType::SizeT, WcsftimeParams},
 };
 
 } // namespace
@@ -197,6 +294,166 @@ static bool storePointerSlot(const AnyValue &Slot, const AnyValue &Value,
   return true;
 }
 
+/// Looks up a C-locale wide character class by property name.
+static std::optional<WideClass> wideClassFromName(StringRef Name) {
+  for (const WideClassName &Entry : WideClassNames)
+    if (Entry.Name == Name)
+      return Entry.Class;
+  return std::nullopt;
+}
+
+/// Converts a wctype token back to a wide character class.
+static std::optional<WideClass> wideClassFromToken(uint64_t Token) {
+  if (Token < static_cast<uint64_t>(WideClass::Alnum) ||
+      Token > static_cast<uint64_t>(WideClass::Xdigit))
+    return std::nullopt;
+  return static_cast<WideClass>(Token);
+}
+
+/// Tests a 32-bit guest wide character against a C-locale ASCII class.
+static bool isWideClass(WideClass Class, uint32_t WC) {
+  bool Digit = WC >= '0' && WC <= '9';
+  bool Upper = WC >= 'A' && WC <= 'Z';
+  bool Lower = WC >= 'a' && WC <= 'z';
+  bool Alpha = Upper || Lower;
+  bool Alnum = Alpha || Digit;
+  bool Space = WC == ' ' || (WC >= '\t' && WC <= '\r');
+  bool Print = WC >= 0x20 && WC <= 0x7E;
+  bool Graph = WC >= 0x21 && WC <= 0x7E;
+  bool Cntrl = WC <= 0x1F || WC == 0x7F;
+
+  switch (Class) {
+  case WideClass::Alnum:
+    return Alnum;
+  case WideClass::Alpha:
+    return Alpha;
+  case WideClass::Blank:
+    return WC == ' ' || WC == '\t';
+  case WideClass::Cntrl:
+    return Cntrl;
+  case WideClass::Digit:
+    return Digit;
+  case WideClass::Graph:
+    return Graph;
+  case WideClass::Lower:
+    return Lower;
+  case WideClass::Print:
+    return Print;
+  case WideClass::Punct:
+    return Graph && !Alnum;
+  case WideClass::Space:
+    return Space;
+  case WideClass::Upper:
+    return Upper;
+  case WideClass::Xdigit:
+    return Digit || (WC >= 'A' && WC <= 'F') || (WC >= 'a' && WC <= 'f');
+  }
+  llvm_unreachable("unknown wide character class");
+}
+
+/// Maps an ASCII uppercase letter to lowercase in the C locale.
+static uint32_t wideToLower(uint32_t WC) {
+  return WC >= 'A' && WC <= 'Z' ? WC + ('a' - 'A') : WC;
+}
+
+/// Maps an ASCII lowercase letter to uppercase in the C locale.
+static uint32_t wideToUpper(uint32_t WC) {
+  return WC >= 'a' && WC <= 'z' ? WC - ('a' - 'A') : WC;
+}
+
+/// Returns the target struct tm field types: nine ints, tm_gmtoff, tm_zone.
+static ArrayRef<CType> wideTmFieldTypes() {
+  static constexpr CType Fields[] = {
+      CType::Int, CType::Int, CType::Int, CType::Int,  CType::Int, CType::Int,
+      CType::Int, CType::Int, CType::Int, CType::Long, CType::Ptr};
+  return Fields;
+}
+
+/// Resolves the target struct tm layout for wcsftime.
+static std::optional<WideTmLayout> getWideTmLayout(const TargetABI &ABI) {
+  std::optional<CStructLayout> Record = ABI.layout(wideTmFieldTypes());
+  std::optional<CTypeInfo> IntInfo = ABI.getCType(CType::Int);
+  std::optional<CTypeInfo> LongInfo = ABI.getCType(CType::Long);
+  if (!Record || !IntInfo || !LongInfo)
+    return std::nullopt;
+  return WideTmLayout{std::move(*Record),
+                      static_cast<unsigned>(IntInfo->Size * 8),
+                      static_cast<unsigned>(LongInfo->Size * 8)};
+}
+
+/// Loads a guest struct tm for wcsftime, including the optional timezone.
+static std::optional<WideGuestTm> loadWideGuestTm(llvm::ubi::Context &Ctx,
+                                                  ExecutorBase &Exec,
+                                                  const AnyValue &Ptr,
+                                                  const WideTmLayout &Layout) {
+  auto [Obj, Offset] = Exec.verifyMemAccess(Ptr.asPointer(), Layout.Record.Size,
+                                            llvm::Align(Layout.Record.Align),
+                                            /*IsStore=*/false);
+  if (!Obj)
+    return std::nullopt;
+
+  Type *IntTy = Type::getIntNTy(Ctx.getContext(), Layout.IntBits);
+  int Fields[WideTmIntFieldCount];
+  for (unsigned I = 0; I != WideTmIntFieldCount; ++I) {
+    bool Undef = false;
+    AnyValue Value =
+        Ctx.load(*Obj, Offset + Layout.Record.Fields[I].Offset, IntTy, &Undef);
+    if (Undef) {
+      Exec.reportImmediateUB() << "wcsftime: uninitialized struct tm field.";
+      return std::nullopt;
+    }
+    if (!Value.isInteger())
+      return std::nullopt;
+    Fields[I] = static_cast<int>(Value.asInteger().getSExtValue());
+  }
+
+  WideGuestTm Result;
+  Result.Host.tm_sec = Fields[0];
+  Result.Host.tm_min = Fields[1];
+  Result.Host.tm_hour = Fields[2];
+  Result.Host.tm_mday = Fields[3];
+  Result.Host.tm_mon = Fields[4];
+  Result.Host.tm_year = Fields[5];
+  Result.Host.tm_wday = Fields[6];
+  Result.Host.tm_yday = Fields[7];
+  Result.Host.tm_isdst = Fields[8];
+
+  Type *LongTy = Type::getIntNTy(Ctx.getContext(), Layout.LongBits);
+  bool GmtoffUndef = false;
+  AnyValue Gmtoff =
+      Ctx.load(*Obj, Offset + Layout.Record.Fields[WideTmIntFieldCount].Offset,
+               LongTy, &GmtoffUndef);
+  if (GmtoffUndef) {
+    Exec.reportImmediateUB() << "wcsftime: uninitialized tm_gmtoff.";
+    return std::nullopt;
+  }
+  if (!Gmtoff.isInteger())
+    return std::nullopt;
+#if !defined(_WIN32)
+  Result.Host.tm_gmtoff = static_cast<long>(Gmtoff.asInteger().getSExtValue());
+#endif
+
+  Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
+  bool ZoneUndef = false;
+  AnyValue Zone = Ctx.load(
+      *Obj, Offset + Layout.Record.Fields[WideTmIntFieldCount + 1].Offset,
+      PtrTy, &ZoneUndef);
+  if (ZoneUndef) {
+    Exec.reportImmediateUB() << "wcsftime: uninitialized tm_zone.";
+    return std::nullopt;
+  }
+  if (!Zone.isPointer())
+    return std::nullopt;
+  if (!Zone.asPointer().isNullPtr(0, Ctx.getDataLayout())) {
+    auto ZoneString = Exec.readCString(Zone.asPointer());
+    if (!ZoneString)
+      return std::nullopt;
+    Result.Zone = std::move(*ZoneString);
+    Result.HasZone = true;
+  }
+  return Result;
+}
+
 std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
                                        ArrayRef<AnyValue> Args,
                                        ExecutorBase &Exec) {
@@ -245,6 +502,10 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
     if (IntBits < 64)
       Raw &= (uint64_t(1) << IntBits) - 1;
     return AnyValue(APInt(IntBits, Raw));
+  };
+  auto Predicate = [&](WideClass Class) {
+    uint32_t WC = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
+    return MakeInt(isWideClass(Class, WC) ? 1 : 0);
   };
 
   auto LoadUnit = [&](const AnyValue &Base,
@@ -827,6 +1088,147 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
     return WideToInteger(/*Signed=*/true, CType::LongLong);
   case WideOp::Wcstoull:
     return WideToInteger(/*Signed=*/false, CType::LongLong);
+
+  case WideOp::Iswalpha:
+    return Predicate(WideClass::Alpha);
+  case WideOp::Iswdigit:
+    return Predicate(WideClass::Digit);
+  case WideOp::Iswspace:
+    return Predicate(WideClass::Space);
+  case WideOp::Iswupper:
+    return Predicate(WideClass::Upper);
+  case WideOp::Iswlower:
+    return Predicate(WideClass::Lower);
+  case WideOp::Iswalnum:
+    return Predicate(WideClass::Alnum);
+  case WideOp::Iswxdigit:
+    return Predicate(WideClass::Xdigit);
+  case WideOp::Iswpunct:
+    return Predicate(WideClass::Punct);
+  case WideOp::Iswprint:
+    return Predicate(WideClass::Print);
+  case WideOp::Iswgraph:
+    return Predicate(WideClass::Graph);
+  case WideOp::Iswcntrl:
+    return Predicate(WideClass::Cntrl);
+  case WideOp::Iswblank:
+    return Predicate(WideClass::Blank);
+
+  case WideOp::Iswctype: {
+    uint32_t WC = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
+    uint64_t Token = Args[1].asInteger().getZExtValue();
+    std::optional<WideClass> Class = wideClassFromToken(Token);
+    return MakeInt(Class && isWideClass(*Class, WC) ? 1 : 0);
+  }
+
+  case WideOp::Wctype: {
+    auto Name = Exec.readCString(Args[0].asPointer());
+    if (!Name)
+      return AnyValue::poison();
+    std::optional<WideClass> Class = wideClassFromName(*Name);
+    return MakeInt(Class ? static_cast<int64_t>(*Class) : 0);
+  }
+
+  case WideOp::Towlower: {
+    uint32_t WC = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
+    return MakeInt(static_cast<int64_t>(wideToLower(WC)));
+  }
+
+  case WideOp::Towupper: {
+    uint32_t WC = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
+    return MakeInt(static_cast<int64_t>(wideToUpper(WC)));
+  }
+
+  case WideOp::Towctrans: {
+    uint32_t WC = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
+    uint64_t Token = Args[1].asInteger().getZExtValue();
+    // An unknown mapping token is invalid input; leave the character
+    // unchanged rather than crashing.
+    if (Token == WctransLower)
+      return MakeInt(static_cast<int64_t>(wideToLower(WC)));
+    if (Token == WctransUpper)
+      return MakeInt(static_cast<int64_t>(wideToUpper(WC)));
+    return MakeInt(static_cast<int64_t>(WC));
+  }
+
+  case WideOp::Wctrans: {
+    auto Name = Exec.readCString(Args[0].asPointer());
+    if (!Name)
+      return AnyValue::poison();
+    if (*Name == "tolower")
+      return MakeInt(WctransLower);
+    if (*Name == "toupper")
+      return MakeInt(WctransUpper);
+    return MakeInt(0);
+  }
+
+  case WideOp::Wcsftime: {
+    std::optional<WideTmLayout> Layout = getWideTmLayout(*ABI);
+    if (!Layout) {
+      Exec.reportError() << "wcsftime: unsupported target ABI.";
+      return AnyValue::poison();
+    }
+
+    uint64_t Max = Args[1].asInteger().getZExtValue();
+
+    std::vector<uint32_t> WideFormat;
+    if (!ReadWideString(Args[2], WideFormat))
+      return AnyValue::poison();
+    std::string Format;
+    Format.reserve(WideFormat.size());
+    for (uint32_t Unit : WideFormat) {
+      if (Unit > 0xFF) {
+        // The host formatter cannot represent this literal in the C locale.
+        return MakeSizeT(0);
+      }
+      Format.push_back(static_cast<char>(Unit));
+    }
+
+    std::optional<WideGuestTm> Tm =
+        loadWideGuestTm(Ctx, Exec, Args[3], *Layout);
+    if (!Tm)
+      return AnyValue::poison();
+
+    if (Max == 0)
+      return MakeSizeT(0);
+
+    // strftime returns zero both for an empty result and for a buffer that is
+    // too small. An empty format still has to store the terminating null.
+    if (Format.size() == 1) {
+      const uint32_t Terminator = 0;
+      if (!StoreUnits(Args[0], ArrayRef<uint32_t>(&Terminator, 1)))
+        return AnyValue::poison();
+      return MakeSizeT(0);
+    }
+
+#if !defined(_WIN32)
+    if (Tm->HasZone)
+      Tm->Host.tm_zone = Tm->Zone.c_str();
+#endif
+
+    constexpr uint64_t InitialBufferSize = 256;
+    std::vector<char> Buffer(
+        static_cast<size_t>(std::min(Max, InitialBufferSize)));
+    size_t Written = 0;
+    for (;;) {
+      Written = std::strftime(Buffer.data(), Buffer.size(), Format.c_str(),
+                              &Tm->Host);
+      if (Written != 0)
+        break;
+      if (Buffer.size() >= Max)
+        return MakeSizeT(0);
+      Buffer.resize(static_cast<size_t>(
+          std::min<uint64_t>(Max, static_cast<uint64_t>(Buffer.size()) * 2)));
+    }
+
+    std::vector<uint32_t> WideResult;
+    WideResult.reserve(Written + 1);
+    for (size_t I = 0; I != Written + 1; ++I)
+      WideResult.push_back(static_cast<uint8_t>(Buffer[I]));
+    if (!StoreUnits(Args[0], WideResult))
+      return AnyValue::poison();
+    return MakeSizeT(Written);
+  }
   }
   llvm_unreachable("unhandled wide libc function");
 }
