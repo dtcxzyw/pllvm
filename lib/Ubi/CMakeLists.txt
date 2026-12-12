@@ -31,6 +31,7 @@ add_library(pllvmUbi STATIC
   Libc.cpp
   LibcCtype.cpp
   LibcDirent.cpp
+  LibcErr.cpp
   LibcEvent.cpp
   LibcFile.cpp
   LibcGetopt.cpp

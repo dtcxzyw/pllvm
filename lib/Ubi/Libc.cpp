@@ -1162,6 +1162,8 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     return Result;
   if (std::optional<AnyValue> Result = callWide(Callee, CB, Args, Exec))
     return Result;
+  if (std::optional<AnyValue> Result = callErr(Callee, CB, Args, Exec))
+    return Result;
   return std::nullopt;
 }
 
