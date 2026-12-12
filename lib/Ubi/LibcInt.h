@@ -5,6 +5,7 @@
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <cctype>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +30,8 @@ inline ParsedInteger parseInteger(StringRef Text, int Base, bool Signed,
   const char *PrefixPos = nullptr;
   if (Base == 0 || Base == 2) {
     const char *P = Begin;
+    while (std::isspace(static_cast<unsigned char>(*P)))
+      ++P;
     if (*P == '+' || *P == '-')
       ++P;
     size_t Offset = static_cast<size_t>(P - Begin);
@@ -50,8 +53,8 @@ inline ParsedInteger parseInteger(StringRef Text, int Base, bool Signed,
   SmallString<64> Adjusted;
   bool BinaryPrefix = PrefixPos != nullptr;
   if (BinaryPrefix) {
-    if (PrefixPos != Begin)
-      Adjusted.push_back(*Begin);
+    // Preserve leading whitespace and the sign, drop only the "0b" prefix.
+    Adjusted.append(Begin, PrefixPos);
     Adjusted.append(PrefixPos + 2, Text.end());
     ParseBegin = Adjusted.c_str();
   }

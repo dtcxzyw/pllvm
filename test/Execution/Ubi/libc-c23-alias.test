@@ -1,12 +1,13 @@
 ; RUN: %pllvm --ubi %s | %FileCheck %s
-; CHECK: a=5 b=0 c=11 r=3 x=5 y=3 z=11 old=1 ox=0
+; CHECK: a=5 b=0 c=11 r=3 x=5 y=3 z=11 old=1 ox=0 spaced=0 c23spaced=-3
 
 @binary = private constant [6 x i8] c"0b101\00"
 @binary2 = private constant [7 x i8] c"0B1011\00"
 @fields = private constant [14 x i8] c"0b101 0b11 11\00"
+@spaced = private constant [9 x i8] c"  -0b11z\00"
 @scanfmt = private constant [9 x i8] c"%i %b %i\00"
 @scanone = private constant [3 x i8] c"%i\00"
-@outfmt = private constant [55 x i8] c"a=%lld b=%lld c=%llu r=%d x=%d y=%d z=%d old=%d ox=%d\0A\00"
+@outfmt = private constant [82 x i8] c"a=%lld b=%lld c=%llu r=%d x=%d y=%d z=%d old=%d ox=%d spaced=%lld c23spaced=%lld\0A\00"
 
 @x = global i32 0, align 4
 @y = global i32 0, align 4
@@ -29,11 +30,14 @@ entry:
                                                  ptr @x, ptr @y, ptr @z)
   %old = call i32 (ptr, ptr, ...) @__isoc99_sscanf(ptr @binary, ptr @scanone,
                                                    ptr @ox)
+  %spaced = call i64 @strtol(ptr @spaced, ptr null, i32 0)
+  %c23spaced = call i64 @__isoc23_strtol(ptr @spaced, ptr null, i32 0)
   %xv = load i32, ptr @x, align 4
   %yv = load i32, ptr @y, align 4
   %zv = load i32, ptr @z, align 4
   %oxv = load i32, ptr @ox, align 4
   %p = call i32 (ptr, ...) @printf(ptr @outfmt, i64 %a, i64 %b, i64 %c, i32 %r,
-                                   i32 %xv, i32 %yv, i32 %zv, i32 %old, i32 %oxv)
+                                   i32 %xv, i32 %yv, i32 %zv, i32 %old, i32 %oxv,
+                                   i64 %spaced, i64 %c23spaced)
   ret i32 0
 }
