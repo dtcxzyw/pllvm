@@ -1,0 +1,45 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: a=1 d=1 sp=1 u=1 l=1 x=1 p=1 c=1 b=1 lower=a upper=A mb=1
+
+@fmt = private constant [73 x i8] c"a=%d d=%d sp=%d u=%d l=%d x=%d p=%d c=%d b=%d lower=%c upper=%c mb=%lld\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @__ctype_b_loc()
+declare i32 @tolower(i32)
+declare i32 @toupper(i32)
+declare i64 @__ctype_get_mb_cur_max()
+
+define internal i32 @check(ptr %table, i64 %index, i16 %mask) {
+entry:
+  %p = getelementptr i16, ptr %table, i64 %index
+  %v = load i16, ptr %p, align 2
+  %m = and i16 %v, %mask
+  %r = icmp ne i16 %m, 0
+  %z = zext i1 %r to i32
+  ret i32 %z
+}
+
+define i32 @main() {
+entry:
+  %loc = call ptr @__ctype_b_loc()
+  %table = load ptr, ptr %loc, align 8
+
+  %a = call i32 @check(ptr %table, i64 65, i16 1024)
+  %d = call i32 @check(ptr %table, i64 51, i16 2048)
+  %sp = call i32 @check(ptr %table, i64 9, i16 8192)
+  %u = call i32 @check(ptr %table, i64 65, i16 256)
+  %l = call i32 @check(ptr %table, i64 97, i16 512)
+  %x = call i32 @check(ptr %table, i64 70, i16 4096)
+  %p = call i32 @check(ptr %table, i64 33, i16 4)
+  %c = call i32 @check(ptr %table, i64 9, i16 2)
+  %b = call i32 @check(ptr %table, i64 9, i16 1)
+
+  %lower = call i32 @tolower(i32 65)
+  %upper = call i32 @toupper(i32 97)
+  %mb = call i64 @__ctype_get_mb_cur_max()
+
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, i32 %a, i32 %d, i32 %sp,
+                                   i32 %u, i32 %l, i32 %x, i32 %p, i32 %c,
+                                   i32 %b, i32 %lower, i32 %upper, i64 %mb)
+  ret i32 0
+}

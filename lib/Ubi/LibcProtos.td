@@ -475,3 +475,139 @@ def Dup : LibcFunc {
   let Return = Int;
   let Params = [Int];
 }
+
+// const unsigned short **__ctype_b_loc(void);
+def CtypeBLoc : LibcFunc {
+  let Name = "__ctype_b_loc";
+  let Return = Ptr;
+}
+
+// const int **__ctype_tolower_loc(void);
+def CtypeTolowerLoc : LibcFunc {
+  let Name = "__ctype_tolower_loc";
+  let Return = Ptr;
+}
+
+// const int **__ctype_toupper_loc(void);
+def CtypeToupperLoc : LibcFunc {
+  let Name = "__ctype_toupper_loc";
+  let Return = Ptr;
+}
+
+// size_t __ctype_get_mb_cur_max(void);
+def CtypeGetMbCurMax : LibcFunc {
+  let Name = "__ctype_get_mb_cur_max";
+  let Return = SizeT;
+}
+
+// int tolower(int c);
+def Tolower : LibcFunc {
+  let Name = "tolower";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int toupper(int c);
+def Toupper : LibcFunc {
+  let Name = "toupper";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int isalpha(int c);
+def Isalpha : LibcFunc {
+  let Name = "isalpha";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int isdigit(int c);
+def Isdigit : LibcFunc {
+  let Name = "isdigit";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int isspace(int c);
+def Isspace : LibcFunc {
+  let Name = "isspace";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int isupper(int c);
+def Isupper : LibcFunc {
+  let Name = "isupper";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int islower(int c);
+def Islower : LibcFunc {
+  let Name = "islower";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int isalnum(int c);
+def Isalnum : LibcFunc {
+  let Name = "isalnum";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int isxdigit(int c);
+def Isxdigit : LibcFunc {
+  let Name = "isxdigit";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int ispunct(int c);
+def Ispunct : LibcFunc {
+  let Name = "ispunct";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int isprint(int c);
+def Isprint : LibcFunc {
+  let Name = "isprint";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int isgraph(int c);
+def Isgraph : LibcFunc {
+  let Name = "isgraph";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int iscntrl(int c);
+def Iscntrl : LibcFunc {
+  let Name = "iscntrl";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int isblank(int c);
+def Isblank : LibcFunc {
+  let Name = "isblank";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int isascii(int c);
+def Isascii : LibcFunc {
+  let Name = "isascii";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int toascii(int c);
+def Toascii : LibcFunc {
+  let Name = "toascii";
+  let Return = Int;
+  let Params = [Int];
+}

@@ -334,7 +334,9 @@ llvm::Error Libc::initializeGlobals() {
   for (StringRef Name : {"stderr", "__stderrp"})
     if (llvm::Error E = seedGlobal(Name, StderrObj))
       return E;
-  return rebuildEnvironment();
+  if (llvm::Error E = rebuildEnvironment())
+    return E;
+  return initializeCTypes();
 }
 
 std::FILE *Libc::getFile(const AnyValue &Arg, ExecutorBase &Exec) {
@@ -869,6 +871,46 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     return isatty(Args, Exec);
   case LibcFunc::Dup:
     return dup(Args, Exec);
+  case LibcFunc::CtypeBLoc:
+    return ctypeBLoc(Args, Exec);
+  case LibcFunc::CtypeTolowerLoc:
+    return ctypeTolowerLoc(Args, Exec);
+  case LibcFunc::CtypeToupperLoc:
+    return ctypeToupperLoc(Args, Exec);
+  case LibcFunc::CtypeGetMbCurMax:
+    return ctypeGetMbCurMax(Args, Exec);
+  case LibcFunc::Tolower:
+    return tolower(Args, Exec);
+  case LibcFunc::Toupper:
+    return toupper(Args, Exec);
+  case LibcFunc::Isalpha:
+    return ctypeTest(Args, Exec, CtypeAlphaBit);
+  case LibcFunc::Isdigit:
+    return ctypeTest(Args, Exec, CtypeDigitBit);
+  case LibcFunc::Isspace:
+    return ctypeTest(Args, Exec, CtypeSpaceBit);
+  case LibcFunc::Isupper:
+    return ctypeTest(Args, Exec, CtypeUpperBit);
+  case LibcFunc::Islower:
+    return ctypeTest(Args, Exec, CtypeLowerBit);
+  case LibcFunc::Isalnum:
+    return ctypeTest(Args, Exec, CtypeAlnumBit);
+  case LibcFunc::Isxdigit:
+    return ctypeTest(Args, Exec, CtypeXDigitBit);
+  case LibcFunc::Ispunct:
+    return ctypeTest(Args, Exec, CtypePunctBit);
+  case LibcFunc::Isprint:
+    return ctypeTest(Args, Exec, CtypePrintBit);
+  case LibcFunc::Isgraph:
+    return ctypeTest(Args, Exec, CtypeGraphBit);
+  case LibcFunc::Iscntrl:
+    return ctypeTest(Args, Exec, CtypeCntrlBit);
+  case LibcFunc::Isblank:
+    return ctypeTest(Args, Exec, CtypeBlankBit);
+  case LibcFunc::Isascii:
+    return isascii(Args, Exec);
+  case LibcFunc::Toascii:
+    return toascii(Args, Exec);
   case LibcFunc::Printf:
     return printf(Args, Exec);
   case LibcFunc::Fprintf:

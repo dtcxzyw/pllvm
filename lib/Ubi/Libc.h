@@ -46,6 +46,18 @@ private:
   static constexpr int ErrnoRange = 34;
   static constexpr int ErrnoInvalid = 22;
   static constexpr int ErrnoBadFd = 9;
+  static constexpr uint16_t CtypeUpperBit = 0x0100;
+  static constexpr uint16_t CtypeLowerBit = 0x0200;
+  static constexpr uint16_t CtypeAlphaBit = 0x0400;
+  static constexpr uint16_t CtypeDigitBit = 0x0800;
+  static constexpr uint16_t CtypeXDigitBit = 0x1000;
+  static constexpr uint16_t CtypeSpaceBit = 0x2000;
+  static constexpr uint16_t CtypePrintBit = 0x4000;
+  static constexpr uint16_t CtypeGraphBit = 0x8000;
+  static constexpr uint16_t CtypeBlankBit = 0x0001;
+  static constexpr uint16_t CtypeCntrlBit = 0x0002;
+  static constexpr uint16_t CtypePunctBit = 0x0004;
+  static constexpr uint16_t CtypeAlnumBit = 0x0008;
 
   std::optional<llvm::ubi::AnyValue>
   clockGetTime(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
@@ -233,6 +245,33 @@ private:
          llvm::ubi::ExecutorBase &Exec);
   std::optional<llvm::ubi::AnyValue>
   dup(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  ctypeBLoc(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+            llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  ctypeTolowerLoc(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+                  llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  ctypeToupperLoc(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+                  llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  ctypeGetMbCurMax(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+                   llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  tolower(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  toupper(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  ctypeTest(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+            llvm::ubi::ExecutorBase &Exec, uint16_t Mask);
+  std::optional<llvm::ubi::AnyValue>
+  isascii(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  toascii(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
 
   /// Formats Args[FormatArg..] into \p Output. Returns the number of bytes
   /// written, or std::nullopt after reporting malformed input.
@@ -284,6 +323,7 @@ private:
   seedGlobal(llvm::StringRef Name,
              const llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> &Obj);
   llvm::Error rebuildEnvironment();
+  llvm::Error initializeCTypes();
 
   HostEnvironment &Env;
   llvm::ubi::Context &Ctx;
@@ -301,6 +341,12 @@ private:
       EnvironmentObjects;
   llvm::DenseMap<int, int> Fds;
   int NextFd = 3;
+  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeBTable;
+  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeLowerTable;
+  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeUpperTable;
+  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeBLoc;
+  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeLowerLoc;
+  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeUpperLoc;
 };
 
 } // namespace pllvm::ubi

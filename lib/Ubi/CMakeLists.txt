@@ -29,6 +29,7 @@ add_custom_target(pllvmLibcProtosInc
 
 add_library(pllvmUbi STATIC
   Libc.cpp
+  LibcCtype.cpp
   LibcFile.cpp
   LibcPosix.cpp
   LibcString.cpp
