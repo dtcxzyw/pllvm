@@ -833,6 +833,53 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
         Exec.reportError() << "printf: unsupported integer conversion type.";
         return std::nullopt;
       }
+      if (Specifier == 'b') {
+        uint64_t Width = 0;
+        if (HasWidth && llvm::StringRef(WidthText).getAsInteger(10, Width)) {
+          Exec.reportImmediateUB() << "printf: field width is too large.";
+          return std::nullopt;
+        }
+        uint64_t Precision = 0;
+        if (HasPrecision &&
+            llvm::StringRef(PrecisionText).getAsInteger(10, Precision)) {
+          Exec.reportImmediateUB() << "printf: precision is too large.";
+          return std::nullopt;
+        }
+        if (Width > static_cast<uint64_t>(INT_MAX) ||
+            Precision > static_cast<uint64_t>(INT_MAX)) {
+          Exec.reportImmediateUB()
+              << "printf: number of produced bytes exceeds INT_MAX.";
+          return std::nullopt;
+        }
+
+        uint64_t Value =
+            Arg->asInteger().zextOrTrunc(Target->Bits).getZExtValue();
+        bool IsZero = Value == 0;
+        std::string Digits;
+        if (!IsZero || !HasPrecision || Precision != 0) {
+          do {
+            Digits.insert(Digits.begin(), static_cast<char>('0' + (Value & 1)));
+            Value >>= 1;
+          } while (Value != 0);
+        }
+        if (HasPrecision && Digits.size() < Precision)
+          Digits.insert(0, static_cast<size_t>(Precision) - Digits.size(), '0');
+
+        std::string Prefix = Hash && !IsZero ? "0b" : "";
+        std::string Body = Prefix + Digits;
+        if (Width > Body.size()) {
+          size_t Padding = static_cast<size_t>(Width) - Body.size();
+          if (Minus)
+            Body.append(Padding, ' ');
+          else if (Zero && !HasPrecision)
+            Body.insert(Prefix.size(), Padding, '0');
+          else
+            Body.insert(0, Padding, ' ');
+        }
+        if (!Write(Body))
+          return std::nullopt;
+        continue;
+      }
       if (IsSignedInt) {
         long long Value = static_cast<long long>(
             Arg->asInteger().sextOrTrunc(Target->Bits).getSExtValue());
