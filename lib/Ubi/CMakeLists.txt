@@ -60,6 +60,7 @@ add_library(pllvmUbi STATIC
   LibcUB.cpp
   LibcUio.cpp
   LibcUnistd.cpp
+  Runtime.cpp
   TargetABI.cpp
   Ubi.cpp)
 target_include_directories(pllvmUbi PUBLIC "${PROJECT_SOURCE_DIR}/include")

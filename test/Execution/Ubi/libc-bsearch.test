@@ -1,0 +1,34 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: found=1 missing=0
+
+@arr = global [5 x i32] [i32 1, i32 2, i32 3, i32 4, i32 5], align 4
+@key = global i32 3, align 4
+@missing = global i32 6, align 4
+@fmt = private constant [21 x i8] c"found=%d missing=%d\0A\00"
+
+declare ptr @bsearch(ptr, ptr, i64, i64, ptr)
+declare i32 @printf(ptr, ...)
+
+define i32 @cmp(ptr %a, ptr %b) {
+entry:
+  %av = load i32, ptr %a, align 4
+  %bv = load i32, ptr %b, align 4
+  %gt = icmp sgt i32 %av, %bv
+  %lt = icmp slt i32 %av, %bv
+  %g = zext i1 %gt to i32
+  %l = zext i1 %lt to i32
+  %r = sub i32 %g, %l
+  ret i32 %r
+}
+
+define i32 @main() {
+entry:
+  %found = call ptr @bsearch(ptr @key, ptr @arr, i64 5, i64 4, ptr @cmp)
+  %missing = call ptr @bsearch(ptr @missing, ptr @arr, i64 5, i64 4, ptr @cmp)
+  %f = icmp ne ptr %found, null
+  %m = icmp ne ptr %missing, null
+  %fi = zext i1 %f to i32
+  %mi = zext i1 %m to i32
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, i32 %fi, i32 %mi)
+  ret i32 0
+}

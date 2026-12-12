@@ -1,0 +1,47 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; RUN: %pllvm --ubi --ubi-entry exit_main %s | %FileCheck %s --check-prefix=EXIT
+
+; CHECK: main
+; CHECK-NEXT: h2
+; CHECK-NEXT: h1
+; EXIT: before
+; EXIT-NEXT: h2
+; EXIT-NEXT: h1
+
+@fmt_main = private constant [6 x i8] c"main\0A\00"
+@fmt_before = private constant [8 x i8] c"before\0A\00"
+@fmt_h1 = private constant [4 x i8] c"h1\0A\00"
+@fmt_h2 = private constant [4 x i8] c"h2\0A\00"
+
+declare i32 @atexit(ptr)
+declare void @exit(i32)
+declare i32 @printf(ptr, ...)
+
+define void @h1() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_h1)
+  ret void
+}
+
+define void @h2() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_h2)
+  ret void
+}
+
+define i32 @main() {
+entry:
+  %a1 = call i32 @atexit(ptr @h1)
+  %a2 = call i32 @atexit(ptr @h2)
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_main)
+  ret i32 0
+}
+
+define i32 @exit_main() {
+entry:
+  %a1 = call i32 @atexit(ptr @h1)
+  %a2 = call i32 @atexit(ptr @h2)
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_before)
+  call void @exit(i32 0)
+  ret i32 0
+}

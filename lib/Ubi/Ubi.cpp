@@ -2,6 +2,7 @@
 #include "pllvm/Ubi/Ubi.h"
 
 #include "Libc.h"
+#include "Runtime.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/SmallVector.h"
@@ -205,6 +206,8 @@ Expected<Result> runModule(Module &M, ArrayRef<std::string> Args,
     return createStringError(inconvertibleErrorCode(),
                              "entry function '%s' has no body",
                              Opts.Entry.c_str());
+
+  installRuntime(M, *Entry);
 
   Context C(M, nullptr);
   C.setMemoryLimit(Opts.MaxMemory);
