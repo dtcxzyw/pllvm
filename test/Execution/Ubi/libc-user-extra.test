@@ -1,0 +1,174 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: pw=1 name=1 uid=1
+; CHECK-NEXT: gr=1 name=1
+; CHECK-NEXT: missing=1
+; CHECK-NEXT: pwr=0 null=1
+; CHECK-NEXT: pwr-ok=0 name=1 uid=1
+; CHECK-NEXT: grr=0 null=1
+; CHECK-NEXT: grr-ok=0 name=1 mem=1
+; CHECK-NEXT: piter=1
+; CHECK-NEXT: giter=1
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+%passwd = type { ptr, ptr, i32, i32, ptr, ptr, ptr }
+%group = type { ptr, ptr, i32, ptr }
+
+@missing = private constant [23 x i8] c"pllvm-no-such-user-xyz\00"
+
+@fmt_pw = private constant [22 x i8] c"pw=%d name=%d uid=%d\0A\00"
+@fmt_gr = private constant [15 x i8] c"gr=%d name=%d\0A\00"
+@fmt_missing = private constant [12 x i8] c"missing=%d\0A\00"
+@fmt_pwr = private constant [16 x i8] c"pwr=%d null=%d\0A\00"
+@fmt_pwr_ok = private constant [26 x i8] c"pwr-ok=%d name=%d uid=%d\0A\00"
+@fmt_grr = private constant [16 x i8] c"grr=%d null=%d\0A\00"
+@fmt_grr_ok = private constant [26 x i8] c"grr-ok=%d name=%d mem=%d\0A\00"
+@fmt_piter = private constant [10 x i8] c"piter=%d\0A\00"
+@fmt_giter = private constant [10 x i8] c"giter=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @getuid()
+declare i32 @getgid()
+declare ptr @getpwuid(i32)
+declare ptr @getgrgid(i32)
+declare ptr @getpwnam(ptr)
+declare i32 @getpwuid_r(i32, ptr, ptr, i64, ptr)
+declare i32 @getpwnam_r(ptr, ptr, ptr, i64, ptr)
+declare i32 @getgrgid_r(i32, ptr, ptr, i64, ptr)
+declare i32 @getgrnam_r(ptr, ptr, ptr, i64, ptr)
+declare void @setpwent()
+declare ptr @getpwent()
+declare void @endpwent()
+declare void @setgrent()
+declare ptr @getgrent()
+declare void @endgrent()
+
+define i32 @main() {
+entry:
+  ; getpwuid(getuid()) returns a cached entry with a non-empty name and the
+  ; requested uid.
+  %uid = call i32 @getuid()
+  %pw = call ptr @getpwuid(i32 %uid)
+  %pw.ok = icmp ne ptr %pw, null
+  %pw.namep = getelementptr %passwd, ptr %pw, i64 0, i32 0
+  %pw.name = load ptr, ptr %pw.namep, align 8
+  %pw.firstp = load i8, ptr %pw.name, align 1
+  %pw.name.ok = icmp ne i8 %pw.firstp, 0
+  %pw.uidp = getelementptr %passwd, ptr %pw, i64 0, i32 2
+  %pw.uid = load i32, ptr %pw.uidp, align 4
+  %pw.uid.ok = icmp eq i32 %pw.uid, %uid
+  %pw.ok1 = and i1 %pw.ok, %pw.name.ok
+  %pw.ok2 = and i1 %pw.ok1, %pw.uid.ok
+  %pw.oki = zext i1 %pw.ok2 to i32
+  %pw.name.oki = zext i1 %pw.name.ok to i32
+  %pw.uid.oki = zext i1 %pw.uid.ok to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_pw, i32 %pw.oki,
+                                    i32 %pw.name.oki, i32 %pw.uid.oki)
+
+  ; getgrgid(getgid()) returns a cached entry with a non-empty name.
+  %gid = call i32 @getgid()
+  %gr = call ptr @getgrgid(i32 %gid)
+  %gr.ok = icmp ne ptr %gr, null
+  %gr.namep = getelementptr %group, ptr %gr, i64 0, i32 0
+  %gr.name = load ptr, ptr %gr.namep, align 8
+  %gr.firstp = load i8, ptr %gr.name, align 1
+  %gr.name.ok = icmp ne i8 %gr.firstp, 0
+  %gr.ok1 = and i1 %gr.ok, %gr.name.ok
+  %gr.oki = zext i1 %gr.ok1 to i32
+  %gr.name.oki = zext i1 %gr.name.ok to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_gr, i32 %gr.oki,
+                                    i32 %gr.name.oki)
+
+  ; A missing user returns null without crashing.
+  %missing = call ptr @getpwnam(ptr @missing)
+  %missing.ok = icmp eq ptr %missing, null
+  %missing.oki = zext i1 %missing.ok to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_missing, i32 %missing.oki)
+
+  ; The reentrant lookup reports "not found" as 0 with a null result pointer.
+  %pwb = alloca %passwd, align 8
+  %pwb.buf = alloca [8192 x i8], align 8
+  %pwb.res = alloca ptr, align 8
+  store ptr null, ptr %pwb.res, align 8
+  %pwr = call i32 @getpwnam_r(ptr @missing, ptr %pwb, ptr %pwb.buf,
+                              i64 8192, ptr %pwb.res)
+  %pwr.res = load ptr, ptr %pwb.res, align 8
+  %pwr.null = icmp eq ptr %pwr.res, null
+  %pwr.oki = zext i1 %pwr.null to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_pwr, i32 %pwr, i32 %pwr.oki)
+
+  ; The reentrant success path writes the record into the caller struct and
+  ; the strings into the caller buffer.
+  store ptr null, ptr %pwb.res, align 8
+  %pwr.ok = call i32 @getpwuid_r(i32 %uid, ptr %pwb, ptr %pwb.buf,
+                                 i64 8192, ptr %pwb.res)
+  %pwr.ok.res = load ptr, ptr %pwb.res, align 8
+  %pwr.ptr.ok = icmp eq ptr %pwr.ok.res, %pwb
+  %pwr.namep = getelementptr %passwd, ptr %pwb, i64 0, i32 0
+  %pwr.name = load ptr, ptr %pwr.namep, align 8
+  %pwr.firstp = load i8, ptr %pwr.name, align 1
+  %pwr.name.ok = icmp ne i8 %pwr.firstp, 0
+  %pwr.uidp = getelementptr %passwd, ptr %pwb, i64 0, i32 2
+  %pwr.uid = load i32, ptr %pwr.uidp, align 4
+  %pwr.uid.ok = icmp eq i32 %pwr.uid, %uid
+  %pwr.oki1 = and i1 %pwr.ptr.ok, %pwr.name.ok
+  %pwr.oki2 = and i1 %pwr.oki1, %pwr.uid.ok
+  %pwr.name.oki = zext i1 %pwr.name.ok to i32
+  %pwr.uid.oki = zext i1 %pwr.uid.ok to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_pwr_ok, i32 %pwr.ok,
+                                    i32 %pwr.name.oki, i32 %pwr.uid.oki)
+
+  ; The group reentrant lookup handles both missing and present groups.
+  %grb = alloca %group, align 8
+  %grb.buf = alloca [8192 x i8], align 8
+  %grb.res = alloca ptr, align 8
+  store ptr null, ptr %grb.res, align 8
+  %grr = call i32 @getgrnam_r(ptr @missing, ptr %grb, ptr %grb.buf,
+                              i64 8192, ptr %grb.res)
+  %grr.res = load ptr, ptr %grb.res, align 8
+  %grr.null = icmp eq ptr %grr.res, null
+  %grr.oki = zext i1 %grr.null to i32
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_grr, i32 %grr, i32 %grr.oki)
+
+  store ptr null, ptr %grb.res, align 8
+  %grr.ok = call i32 @getgrgid_r(i32 %gid, ptr %grb, ptr %grb.buf,
+                                 i64 8192, ptr %grb.res)
+  %grr.ok.res = load ptr, ptr %grb.res, align 8
+  %grr.ptr.ok = icmp eq ptr %grr.ok.res, %grb
+  %grr.namep = getelementptr %group, ptr %grb, i64 0, i32 0
+  %grr.name = load ptr, ptr %grr.namep, align 8
+  %grr.firstp = load i8, ptr %grr.name, align 1
+  %grr.name.ok = icmp ne i8 %grr.firstp, 0
+  %grr.memp = getelementptr %group, ptr %grb, i64 0, i32 3
+  %grr.mem = load ptr, ptr %grr.memp, align 8
+  %grr.mem.ok = icmp ne ptr %grr.mem, null
+  %grr.oki1 = and i1 %grr.ptr.ok, %grr.name.ok
+  %grr.oki2 = and i1 %grr.oki1, %grr.mem.ok
+  %grr.name.oki = zext i1 %grr.name.ok to i32
+  %grr.mem.oki = zext i1 %grr.mem.ok to i32
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_grr_ok, i32 %grr.ok,
+                                    i32 %grr.name.oki, i32 %grr.mem.oki)
+
+  ; The enumeration interfaces walk the host databases.
+  call void @setpwent()
+  %piter = call ptr @getpwent()
+  %piter.namep = getelementptr %passwd, ptr %piter, i64 0, i32 0
+  %piter.name = load ptr, ptr %piter.namep, align 8
+  %piter.firstp = load i8, ptr %piter.name, align 1
+  %piter.ok = icmp ne i8 %piter.firstp, 0
+  %piter.oki = zext i1 %piter.ok to i32
+  call void @endpwent()
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_piter, i32 %piter.oki)
+
+  call void @setgrent()
+  %giter = call ptr @getgrent()
+  %giter.namep = getelementptr %group, ptr %giter, i64 0, i32 0
+  %giter.name = load ptr, ptr %giter.namep, align 8
+  %giter.firstp = load i8, ptr %giter.name, align 1
+  %giter.ok = icmp ne i8 %giter.firstp, 0
+  %giter.oki = zext i1 %giter.ok to i32
+  call void @endgrent()
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_giter, i32 %giter.oki)
+  ret i32 0
+}
