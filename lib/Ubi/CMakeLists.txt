@@ -39,6 +39,7 @@ add_library(pllvmUbi STATIC
   LibcIpc.cpp
   LibcLocale.cpp
   LibcMath.cpp
+  LibcMemory.cpp
   LibcMisc.cpp
   LibcUser.cpp
   LibcPoll.cpp

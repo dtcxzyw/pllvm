@@ -125,6 +125,10 @@ private:
   callIpc(llvm::Function &Callee, llvm::CallBase &CB,
           llvm::ArrayRef<llvm::ubi::AnyValue> Args,
           llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  callMemory(llvm::Function &Callee, llvm::CallBase &CB,
+             llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+             llvm::ubi::ExecutorBase &Exec);
 
   static constexpr int ErrnoOverflow = 75;
   static constexpr int ErrnoNoMem = 12;
