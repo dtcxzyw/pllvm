@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
@@ -237,11 +239,13 @@ std::optional<AnyValue> Libc::callDirent(Function &Callee, CallBase &CB,
   Align PtrAlign(DL.getPointerABIAlignment(0));
   uint64_t PtrSize = DL.getPointerSize(0);
 
-  auto ResolveDir = [&](const AnyValue &Arg) -> DIR * {
+  auto ResolveDir = [&](const AnyValue &Arg, StringRef Name) -> DIR * {
+    if (!checkNonNullPointer(Arg, Name, "directory", Exec, Ctx))
+      return nullptr;
     const auto &Ptr = Arg.asPointer();
     auto It = Dirs.find(Ptr.address().getZExtValue());
     if (It == Dirs.end()) {
-      Exec.reportImmediateUB() << "Unknown DIR pointer passed to libc.";
+      Exec.reportImmediateUB() << Name << ": unknown directory handle.";
       return nullptr;
     }
     return static_cast<DIR *>(It->second);
@@ -271,6 +275,8 @@ std::optional<AnyValue> Libc::callDirent(Function &Callee, CallBase &CB,
 
   switch (Proto->Op) {
   case DirentOp::OpenDir: {
+    if (!checkNonNullPointer(Args[0], Proto->Name, "path", Exec, Ctx))
+      return AnyValue::poison();
     auto Path = Exec.readCString(Args[0].asPointer());
     if (!Path)
       return AnyValue::poison();
@@ -304,7 +310,7 @@ std::optional<AnyValue> Libc::callDirent(Function &Callee, CallBase &CB,
     return Token ? *Token : AnyValue::poison();
   }
   case DirentOp::ReadDir: {
-    DIR *HostDir = ResolveDir(Args[0]);
+    DIR *HostDir = ResolveDir(Args[0], Proto->Name);
     if (!HostDir)
       return AnyValue::poison();
 
@@ -332,8 +338,17 @@ std::optional<AnyValue> Libc::callDirent(Function &Callee, CallBase &CB,
     return AnyValue(Ctx.deriveFromMemoryObject(DirentBuf));
   }
   case DirentOp::ReadDirR: {
-    DIR *HostDir = ResolveDir(Args[0]);
+    DIR *HostDir = ResolveDir(Args[0], Proto->Name);
     if (!HostDir)
+      return AnyValue::poison();
+
+    if (!checkNonNullPointer(Args[1], Proto->Name, "entry", Exec, Ctx) ||
+        !checkNonNullPointer(Args[2], Proto->Name, "result", Exec, Ctx))
+      return AnyValue::poison();
+    auto [EntryObj, EntryOffset] =
+        Exec.verifyMemAccess(Args[1].asPointer(), Layout->Size,
+                             Align(Layout->Align), /*IsStore=*/true);
+    if (!EntryObj)
       return AnyValue::poison();
 
     errno = 0;
@@ -352,11 +367,6 @@ std::optional<AnyValue> Libc::callDirent(Function &Callee, CallBase &CB,
 
     std::vector<uint8_t> Bytes =
         buildDirent(*Layout, *Entry, DL.isLittleEndian());
-    auto [EntryObj, EntryOffset] =
-        Exec.verifyMemAccess(Args[1].asPointer(), Bytes.size(),
-                             Align(Layout->Align), /*IsStore=*/true);
-    if (!EntryObj)
-      return AnyValue::poison();
     Ctx.storeRawBytes(*EntryObj, EntryOffset, Bytes.data(), Bytes.size());
 
     if (!StorePointer(Args[2], Args[1]))
@@ -364,7 +374,7 @@ std::optional<AnyValue> Libc::callDirent(Function &Callee, CallBase &CB,
     return AnyValue(APInt(Exec.getIntSize(), 0));
   }
   case DirentOp::CloseDir: {
-    DIR *HostDir = ResolveDir(Args[0]);
+    DIR *HostDir = ResolveDir(Args[0], Proto->Name);
     if (!HostDir)
       return AnyValue::poison();
 
@@ -377,7 +387,7 @@ std::optional<AnyValue> Libc::callDirent(Function &Callee, CallBase &CB,
         APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
   }
   case DirentOp::RewindDir: {
-    DIR *HostDir = ResolveDir(Args[0]);
+    DIR *HostDir = ResolveDir(Args[0], Proto->Name);
     if (!HostDir)
       return AnyValue::poison();
 
@@ -388,7 +398,7 @@ std::optional<AnyValue> Libc::callDirent(Function &Callee, CallBase &CB,
     return AnyValue();
   }
   case DirentOp::TellDir: {
-    DIR *HostDir = ResolveDir(Args[0]);
+    DIR *HostDir = ResolveDir(Args[0], Proto->Name);
     if (!HostDir)
       return AnyValue::poison();
 
@@ -406,7 +416,7 @@ std::optional<AnyValue> Libc::callDirent(Function &Callee, CallBase &CB,
     return AnyValue(APInt(Bits, static_cast<uint64_t>(Result), true));
   }
   case DirentOp::SeekDir: {
-    DIR *HostDir = ResolveDir(Args[0]);
+    DIR *HostDir = ResolveDir(Args[0], Proto->Name);
     if (!HostDir)
       return AnyValue::poison();
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
@@ -433,7 +435,8 @@ std::optional<llvm::ubi::AnyValue>
 Libc::callStat(llvm::Function &Callee, llvm::CallBase &CB,
                llvm::ArrayRef<llvm::ubi::AnyValue> Args,
                llvm::ubi::ExecutorBase &Exec) {
-  std::optional<StatFunc> Func = lookupStatFunc(Callee.getName());
+  StringRef Name = Callee.getName();
+  std::optional<StatFunc> Func = lookupStatFunc(Name);
   if (!Func)
     return std::nullopt;
 
@@ -448,20 +451,23 @@ Libc::callStat(llvm::Function &Callee, llvm::CallBase &CB,
   if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
     return Poison;
 
-  const StatLayout *Layout =
-      selectLayout(Callee.getName(), Ctx.getModule(), *ABI, Exec);
+  const StatLayout *Layout = selectLayout(Name, Ctx.getModule(), *ABI, Exec);
   if (!Layout)
     return AnyValue::poison();
 
   std::optional<std::string> Path;
   if (*Func != StatFunc::FStat) {
     unsigned PathArg = *Func == StatFunc::FStatAt ? 1 : 0;
+    if (!checkNonNullPointer(Args[PathArg], Name, "path", Exec, Ctx))
+      return AnyValue::poison();
     Path = Exec.readCString(Args[PathArg].asPointer());
     if (!Path)
       return AnyValue::poison();
   }
 
   unsigned OutArg = *Func == StatFunc::FStatAt ? 2 : 1;
+  if (!checkNonNullPointer(Args[OutArg], Name, "buffer", Exec, Ctx))
+    return AnyValue::poison();
   auto [Obj, Offset] = Exec.verifyMemAccess(
       Args[OutArg].asPointer(), Layout->Size, llvm::Align(Layout->Align), true);
   if (!Obj)

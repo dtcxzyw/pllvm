@@ -1,0 +1,55 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s --check-prefix=OK
+; RUN: %not %pllvm --ubi --ubi-entry null_uname_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-UNAME
+
+; OK: fcntl-bad=-1 errno=22
+; OK-NEXT: sysconf-bad=-1 errno=22
+; OK-NEXT: uname=0
+; OK-NEXT: sysname=1
+; NULL-UNAME: UB: uname: null buffer pointer.
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+; Linux struct utsname is six 65-byte fields.
+@uts = global [390 x i8] zeroinitializer, align 8
+@fmt_fcntl_bad = private constant [23 x i8] c"fcntl-bad=%d errno=%d\0A\00"
+@fmt_sysconf_bad = private constant [25 x i8] c"sysconf-bad=%d errno=%d\0A\00"
+@fmt_uname = private constant [10 x i8] c"uname=%d\0A\00"
+@fmt_sysname = private constant [12 x i8] c"sysname=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @__errno_location()
+declare i32 @fcntl(i32, i32, ...)
+declare i64 @sysconf(i32)
+declare i32 @uname(ptr)
+declare i64 @strlen(ptr)
+
+define i32 @main() {
+entry:
+  %ep1 = call ptr @__errno_location()
+  store i32 0, ptr %ep1, align 4
+  %fb = call i32 (i32, i32, ...) @fcntl(i32 1, i32 9999)
+  %e1 = load i32, ptr %ep1, align 4
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_fcntl_bad, i32 %fb, i32 %e1)
+
+  %ep2 = call ptr @__errno_location()
+  store i32 0, ptr %ep2, align 4
+  %sb = call i64 @sysconf(i32 999999)
+  %e2 = load i32, ptr %ep2, align 4
+  %sbi = trunc i64 %sb to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_sysconf_bad, i32 %sbi, i32 %e2)
+
+  %ur = call i32 @uname(ptr @uts)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_uname, i32 %ur)
+  %len = call i64 @strlen(ptr @uts)
+  %nonempty = icmp ne i64 %len, 0
+  %nonemptyi = zext i1 %nonempty to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_sysname, i32 %nonemptyi)
+  ret i32 0
+}
+
+define i32 @null_uname_buffer() {
+entry:
+  %r = call i32 @uname(ptr null)
+  ret i32 0
+}

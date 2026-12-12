@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/IR/Type.h"
 
 #include <cerrno>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <optional>
@@ -42,6 +45,8 @@ int Libc::registerFd(int HostFd) {
 
 std::optional<AnyValue> Libc::open(ArrayRef<AnyValue> Args,
                                    ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "open", "path", Exec, Ctx))
+    return AnyValue::poison();
   auto Path = Exec.readCString(Args[0].asPointer());
   if (!Path)
     return AnyValue::poison();
@@ -87,6 +92,12 @@ std::optional<AnyValue> Libc::read(ArrayRef<AnyValue> Args,
   uint64_t Count = Args[2].asInteger().getZExtValue();
   if (Count == 0)
     return AnyValue(APInt(getSSizeTBits(), 0));
+  if (!checkNonNullPointer(Args[1], "read", "buffer", Exec, Ctx))
+    return AnyValue::poison();
+  if (!Exec.verifyMemAccess(Args[1].asPointer(), Count, llvm::Align(1),
+                            /*IsStore=*/true)
+           .first)
+    return AnyValue::poison();
 
   std::vector<uint8_t> Buffer(Count);
   errno = 0;
@@ -111,6 +122,8 @@ std::optional<AnyValue> Libc::write(ArrayRef<AnyValue> Args,
   uint64_t Count = Args[2].asInteger().getZExtValue();
   if (Count == 0)
     return AnyValue(APInt(getSSizeTBits(), 0));
+  if (!checkNonNullPointer(Args[1], "write", "buffer", Exec, Ctx))
+    return AnyValue::poison();
 
   auto Bytes = loadBytes(Args[1], Count, Exec);
   if (!Bytes)
@@ -145,6 +158,8 @@ std::optional<AnyValue> Libc::lseek(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::access(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "access", "path", Exec, Ctx))
+    return AnyValue::poison();
   auto Path = Exec.readCString(Args[0].asPointer());
   if (!Path)
     return AnyValue::poison();
@@ -159,6 +174,8 @@ std::optional<AnyValue> Libc::access(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::unlink(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "unlink", "path", Exec, Ctx))
+    return AnyValue::poison();
   auto Path = Exec.readCString(Args[0].asPointer());
   if (!Path)
     return AnyValue::poison();
@@ -172,6 +189,9 @@ std::optional<AnyValue> Libc::unlink(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::rename(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "rename", "oldpath", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "rename", "newpath", Exec, Ctx))
+    return AnyValue::poison();
   auto OldPath = Exec.readCString(Args[0].asPointer());
   auto NewPath = Exec.readCString(Args[1].asPointer());
   if (!OldPath || !NewPath)
@@ -187,7 +207,29 @@ std::optional<AnyValue> Libc::rename(ArrayRef<AnyValue> Args,
 std::optional<AnyValue> Libc::getcwd(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
   uint64_t Size = Args[1].asInteger().getZExtValue();
-  if (Args[0].asPointer().isNullPtr(0, Ctx.getDataLayout()) || Size == 0) {
+  if (Args[0].asPointer().isNullPtr(0, Ctx.getDataLayout())) {
+    if (Size != 0) {
+      setErrno(ErrnoInvalid);
+      return nullPointer();
+    }
+
+    // The null-buffer zero-size form allocates the result.
+    errno = 0;
+    char *HostPath = ::getcwd(nullptr, 0);
+    if (!HostPath) {
+      setErrno(errno);
+      return nullPointer();
+    }
+    auto Result = allocateString("getcwd", HostPath);
+    std::free(HostPath);
+    if (!Result) {
+      llvm::consumeError(Result.takeError());
+      setErrno(ErrnoNoMem);
+      return nullPointer();
+    }
+    return AnyValue(Ctx.deriveFromMemoryObject(*Result));
+  }
+  if (Size == 0) {
     setErrno(ErrnoInvalid);
     return nullPointer();
   }
@@ -208,6 +250,8 @@ std::optional<AnyValue> Libc::getcwd(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::chdir(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "chdir", "path", Exec, Ctx))
+    return AnyValue::poison();
   auto Path = Exec.readCString(Args[0].asPointer());
   if (!Path)
     return AnyValue::poison();
@@ -282,6 +326,8 @@ std::optional<AnyValue> Libc::pipe(ArrayRef<AnyValue> Args,
     Exec.reportError() << "pipe: unsupported target ABI.";
     return AnyValue::poison();
   }
+  if (!checkNonNullPointer(Args[0], "pipe", "pipefd", Exec, Ctx))
+    return AnyValue::poison();
   auto [Obj, Offset] =
       Exec.verifyMemAccess(Args[0].asPointer(), IntInfo->Size * 2,
                            llvm::Align(IntInfo->Align), true);
@@ -336,6 +382,8 @@ std::optional<AnyValue> Libc::ftruncate(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::truncate(ArrayRef<AnyValue> Args,
                                        ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "truncate", "path", Exec, Ctx))
+    return AnyValue::poison();
   auto Path = Exec.readCString(Args[0].asPointer());
   if (!Path)
     return AnyValue::poison();
@@ -350,12 +398,16 @@ std::optional<AnyValue> Libc::truncate(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::readlink(ArrayRef<AnyValue> Args,
                                        ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "readlink", "path", Exec, Ctx))
+    return AnyValue::poison();
   auto Path = Exec.readCString(Args[0].asPointer());
   if (!Path)
     return AnyValue::poison();
   uint64_t Size = Args[2].asInteger().getZExtValue();
   if (Size == 0)
     return AnyValue(APInt(getSSizeTBits(), 0));
+  if (!checkNonNullPointer(Args[1], "readlink", "buffer", Exec, Ctx))
+    return AnyValue::poison();
 
   std::vector<char> Buffer(Size);
   errno = 0;
@@ -373,6 +425,9 @@ std::optional<AnyValue> Libc::readlink(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::symlink(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "symlink", "target", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "symlink", "linkpath", Exec, Ctx))
+    return AnyValue::poison();
   auto Target = Exec.readCString(Args[0].asPointer());
   auto LinkPath = Exec.readCString(Args[1].asPointer());
   if (!Target || !LinkPath)
@@ -387,6 +442,9 @@ std::optional<AnyValue> Libc::symlink(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::link(ArrayRef<AnyValue> Args,
                                    ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "link", "oldpath", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "link", "newpath", Exec, Ctx))
+    return AnyValue::poison();
   auto OldPath = Exec.readCString(Args[0].asPointer());
   auto NewPath = Exec.readCString(Args[1].asPointer());
   if (!OldPath || !NewPath)
@@ -401,6 +459,8 @@ std::optional<AnyValue> Libc::link(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::remove(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "remove", "path", Exec, Ctx))
+    return AnyValue::poison();
   auto Path = Exec.readCString(Args[0].asPointer());
   if (!Path)
     return AnyValue::poison();
@@ -414,6 +474,8 @@ std::optional<AnyValue> Libc::remove(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::mkdir(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "mkdir", "path", Exec, Ctx))
+    return AnyValue::poison();
   auto Path = Exec.readCString(Args[0].asPointer());
   if (!Path)
     return AnyValue::poison();
@@ -428,6 +490,8 @@ std::optional<AnyValue> Libc::mkdir(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::rmdir(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "rmdir", "path", Exec, Ctx))
+    return AnyValue::poison();
   auto Path = Exec.readCString(Args[0].asPointer());
   if (!Path)
     return AnyValue::poison();
@@ -441,6 +505,8 @@ std::optional<AnyValue> Libc::rmdir(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::chmod(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "chmod", "path", Exec, Ctx))
+    return AnyValue::poison();
   auto Path = Exec.readCString(Args[0].asPointer());
   if (!Path)
     return AnyValue::poison();

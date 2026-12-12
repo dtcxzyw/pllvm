@@ -1,0 +1,118 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s --check-prefix=OK
+; RUN: %not %pllvm --ubi --ubi-entry null_stat_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-STAT-PATH
+; RUN: %not %pllvm --ubi --ubi-entry null_stat_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-STAT-BUFFER
+; RUN: %not %pllvm --ubi --ubi-entry null_lstat_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-LSTAT-PATH
+; RUN: %not %pllvm --ubi --ubi-entry null_lstat_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-LSTAT-BUFFER
+; RUN: %not %pllvm --ubi --ubi-entry null_fstat_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-FSTAT-BUFFER
+; RUN: %not %pllvm --ubi --ubi-entry null_fstatat_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-FSTATAT-PATH
+; RUN: %not %pllvm --ubi --ubi-entry null_fstatat_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-FSTATAT-BUFFER
+
+; OK: stat=0 size=0
+; OK-NEXT: lstat=0
+; OK-NEXT: fstat=0 ok=1
+; OK-NEXT: fstatat=0
+; OK-NEXT: fstat-bad=-1 errno=9
+; OK-NEXT: fstatat-bad=-1 errno=22
+; NULL-STAT-PATH: UB: stat: null path pointer.
+; NULL-STAT-BUFFER: UB: stat: null buffer pointer.
+; NULL-LSTAT-PATH: UB: lstat: null path pointer.
+; NULL-LSTAT-BUFFER: UB: lstat: null buffer pointer.
+; NULL-FSTAT-BUFFER: UB: fstat: null buffer pointer.
+; NULL-FSTATAT-PATH: UB: fstatat: null path pointer.
+; NULL-FSTATAT-BUFFER: UB: fstatat: null buffer pointer.
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@devnull = private constant [10 x i8] c"/dev/null\00"
+; Linux x86_64 struct stat: st_mode is at offset 24, st_size at offset 48.
+@st = global [144 x i8] zeroinitializer, align 8
+@fmt_stat = private constant [19 x i8] c"stat=%d size=%lld\0A\00"
+@fmt_lstat = private constant [10 x i8] c"lstat=%d\0A\00"
+@fmt_fstat = private constant [16 x i8] c"fstat=%d ok=%d\0A\00"
+@fmt_fstatat = private constant [12 x i8] c"fstatat=%d\0A\00"
+@fmt_fstat_bad = private constant [23 x i8] c"fstat-bad=%d errno=%d\0A\00"
+@fmt_fstatat_bad = private constant [25 x i8] c"fstatat-bad=%d errno=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @stat(ptr, ptr)
+declare i32 @lstat(ptr, ptr)
+declare i32 @fstat(i32, ptr)
+declare i32 @fstatat(i32, ptr, ptr, i32)
+declare ptr @__errno_location()
+
+define i32 @main() {
+entry:
+  %rs = call i32 @stat(ptr @devnull, ptr @st)
+  %size = load i64, ptr getelementptr ([144 x i8], ptr @st, i64 0, i64 48), align 8
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_stat, i32 %rs, i64 %size)
+
+  %rl = call i32 @lstat(ptr @devnull, ptr @st)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_lstat, i32 %rl)
+
+  %rf = call i32 @fstat(i32 1, ptr @st)
+  %mf = load i32, ptr getelementptr ([144 x i8], ptr @st, i64 0, i64 24), align 4
+  %fok = icmp ne i32 %mf, 0
+  %foki = zext i1 %fok to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_fstat, i32 %rf, i32 %foki)
+
+  %ra = call i32 @fstatat(i32 -100, ptr @devnull, ptr @st, i32 0)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_fstatat, i32 %ra)
+
+  ; An unknown file descriptor is a defined EBADF failure.
+  %ep1 = call ptr @__errno_location()
+  store i32 0, ptr %ep1, align 4
+  %rb = call i32 @fstat(i32 -1, ptr @st)
+  %e1 = load i32, ptr %ep1, align 4
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_fstat_bad, i32 %rb, i32 %e1)
+
+  ; Unsupported fstatat flags are a defined EINVAL failure.
+  %ep2 = call ptr @__errno_location()
+  store i32 0, ptr %ep2, align 4
+  %rf2 = call i32 @fstatat(i32 -100, ptr @devnull, ptr @st, i32 1073741824)
+  %e2 = load i32, ptr %ep2, align 4
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_fstatat_bad, i32 %rf2, i32 %e2)
+  ret i32 0
+}
+
+define i32 @null_stat_path() {
+entry:
+  %r = call i32 @stat(ptr null, ptr @st)
+  ret i32 0
+}
+
+define i32 @null_stat_buffer() {
+entry:
+  %r = call i32 @stat(ptr @devnull, ptr null)
+  ret i32 0
+}
+
+define i32 @null_lstat_path() {
+entry:
+  %r = call i32 @lstat(ptr null, ptr @st)
+  ret i32 0
+}
+
+define i32 @null_lstat_buffer() {
+entry:
+  %r = call i32 @lstat(ptr @devnull, ptr null)
+  ret i32 0
+}
+
+define i32 @null_fstat_buffer() {
+entry:
+  %r = call i32 @fstat(i32 1, ptr null)
+  ret i32 0
+}
+
+define i32 @null_fstatat_path() {
+entry:
+  %r = call i32 @fstatat(i32 -100, ptr null, ptr @st, i32 0)
+  ret i32 0
+}
+
+define i32 @null_fstatat_buffer() {
+entry:
+  %r = call i32 @fstatat(i32 -100, ptr @devnull, ptr null, i32 0)
+  ret i32 0
+}

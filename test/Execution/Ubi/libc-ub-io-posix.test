@@ -1,0 +1,256 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s --check-prefix=OK
+; RUN: %not %pllvm --ubi --ubi-entry null_open_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-OPEN
+; RUN: %not %pllvm --ubi --ubi-entry null_read_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-READ
+; RUN: %not %pllvm --ubi --ubi-entry null_write_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-WRITE
+; RUN: %not %pllvm --ubi --ubi-entry null_pipe %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-PIPE
+; RUN: %not %pllvm --ubi --ubi-entry null_access_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-ACCESS
+; RUN: %not %pllvm --ubi --ubi-entry null_unlink_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-UNLINK
+; RUN: %not %pllvm --ubi --ubi-entry null_rename_old %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-RENAME-OLD
+; RUN: %not %pllvm --ubi --ubi-entry null_rename_new %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-RENAME-NEW
+; RUN: %not %pllvm --ubi --ubi-entry null_chdir_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-CHDIR
+; RUN: %not %pllvm --ubi --ubi-entry null_truncate_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-TRUNCATE
+; RUN: %not %pllvm --ubi --ubi-entry null_readlink_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-READLINK-PATH
+; RUN: %not %pllvm --ubi --ubi-entry null_readlink_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-READLINK-BUFFER
+; RUN: %not %pllvm --ubi --ubi-entry null_symlink_target %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-SYMLINK-TARGET
+; RUN: %not %pllvm --ubi --ubi-entry null_symlink_linkpath %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-SYMLINK-LINKPATH
+; RUN: %not %pllvm --ubi --ubi-entry null_link_old %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-LINK-OLD
+; RUN: %not %pllvm --ubi --ubi-entry null_link_new %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-LINK-NEW
+; RUN: %not %pllvm --ubi --ubi-entry null_remove_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-REMOVE
+; RUN: %not %pllvm --ubi --ubi-entry null_mkdir_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-MKDIR
+; RUN: %not %pllvm --ubi --ubi-entry null_rmdir_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-RMDIR
+; RUN: %not %pllvm --ubi --ubi-entry null_chmod_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-CHMOD
+
+; OK: cwd=1
+; OK-NEXT: cwd-alloc=1 errno=0
+; OK-NEXT: cwd-bad=-1 errno=22
+; OK-NEXT: pipe=0 read=1 cmp=1
+; OK-NEXT: readlink0=0
+; NULL-OPEN: UB: open: null path pointer.
+; NULL-READ: UB: read: null buffer pointer.
+; NULL-WRITE: UB: write: null buffer pointer.
+; NULL-PIPE: UB: pipe: null pipefd pointer.
+; NULL-ACCESS: UB: access: null path pointer.
+; NULL-UNLINK: UB: unlink: null path pointer.
+; NULL-RENAME-OLD: UB: rename: null oldpath pointer.
+; NULL-RENAME-NEW: UB: rename: null newpath pointer.
+; NULL-CHDIR: UB: chdir: null path pointer.
+; NULL-TRUNCATE: UB: truncate: null path pointer.
+; NULL-READLINK-PATH: UB: readlink: null path pointer.
+; NULL-READLINK-BUFFER: UB: readlink: null buffer pointer.
+; NULL-SYMLINK-TARGET: UB: symlink: null target pointer.
+; NULL-SYMLINK-LINKPATH: UB: symlink: null linkpath pointer.
+; NULL-LINK-OLD: UB: link: null oldpath pointer.
+; NULL-LINK-NEW: UB: link: null newpath pointer.
+; NULL-REMOVE: UB: remove: null path pointer.
+; NULL-MKDIR: UB: mkdir: null path pointer.
+; NULL-RMDIR: UB: rmdir: null path pointer.
+; NULL-CHMOD: UB: chmod: null path pointer.
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@devnull = private constant [10 x i8] c"/dev/null\00"
+@data = private constant [2 x i8] c"x\00"
+@cwd = global [256 x i8] zeroinitializer
+@buf = global [2 x i8] zeroinitializer
+@pipefds = global [2 x i32] zeroinitializer
+@fmt_cwd = private constant [8 x i8] c"cwd=%d\0A\00"
+@fmt_cwd_alloc = private constant [23 x i8] c"cwd-alloc=%d errno=%d\0A\00"
+@fmt_cwd_bad = private constant [21 x i8] c"cwd-bad=%d errno=%d\0A\00"
+@fmt_pipe = private constant [26 x i8] c"pipe=%d read=%lld cmp=%d\0A\00"
+@fmt_readlink0 = private constant [16 x i8] c"readlink0=%lld\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @__errno_location()
+declare ptr @getcwd(ptr, i64)
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare i64 @read(i32, ptr, i64)
+declare i64 @write(i32, ptr, i64)
+declare i32 @pipe(ptr)
+declare i64 @readlink(ptr, ptr, i64)
+declare i32 @access(ptr, i32)
+declare i32 @unlink(ptr)
+declare i32 @rename(ptr, ptr)
+declare i32 @chdir(ptr)
+declare i32 @truncate(ptr, i64)
+declare i32 @symlink(ptr, ptr)
+declare i32 @link(ptr, ptr)
+declare i32 @remove(ptr)
+declare i32 @mkdir(ptr, i32)
+declare i32 @rmdir(ptr)
+declare i32 @chmod(ptr, i32)
+declare i64 @strlen(ptr)
+
+define i32 @main() {
+entry:
+  %cwd = call ptr @getcwd(ptr @cwd, i64 256)
+  %cwd.ok = icmp ne ptr %cwd, null
+  %cwd.len = call i64 @strlen(ptr @cwd)
+  %cwd.nonempty = icmp ne i64 %cwd.len, 0
+  %cwd.both = and i1 %cwd.ok, %cwd.nonempty
+  %cwd.oki = zext i1 %cwd.both to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_cwd, i32 %cwd.oki)
+
+  ; The null-buffer zero-size form allocates the result.
+  %ep1 = call ptr @__errno_location()
+  store i32 0, ptr %ep1, align 4
+  %alloc = call ptr @getcwd(ptr null, i64 0)
+  %e1 = load i32, ptr %ep1, align 4
+  %alloc.ok = icmp ne ptr %alloc, null
+  %alloc.len = call i64 @strlen(ptr %alloc)
+  %alloc.nonempty = icmp ne i64 %alloc.len, 0
+  %alloc.both = and i1 %alloc.ok, %alloc.nonempty
+  %alloc.val = zext i1 %alloc.both to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_cwd_alloc, i32 %alloc.val,
+                                    i32 %e1)
+
+  ; A null buffer with a nonzero size is an invalid argument, not UB.
+  %ep2 = call ptr @__errno_location()
+  store i32 0, ptr %ep2, align 4
+  %bad = call ptr @getcwd(ptr null, i64 256)
+  %e2 = load i32, ptr %ep2, align 4
+  %bad.null = icmp eq ptr %bad, null
+  %bad.val = select i1 %bad.null, i32 -1, i32 0
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_cwd_bad, i32 %bad.val, i32 %e2)
+
+  %pr = call i32 @pipe(ptr @pipefds)
+  %rfd = load i32, ptr @pipefds, align 4
+  %wfd.p = getelementptr [2 x i32], ptr @pipefds, i64 0, i64 1
+  %wfd = load i32, ptr %wfd.p, align 4
+  %w = call i64 @write(i32 %wfd, ptr @data, i64 1)
+  %r = call i64 @read(i32 %rfd, ptr @buf, i64 1)
+  %c = load i8, ptr @buf, align 1
+  %cmp = icmp eq i8 %c, 120
+  %cmpi = zext i1 %cmp to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_pipe, i32 %pr, i64 %r, i32 %cmpi)
+  %cr = call i32 @close(i32 %rfd)
+  %cw = call i32 @close(i32 %wfd)
+
+  ; A zero-size readlink query does not write through the null buffer.
+  %rl = call i64 @readlink(ptr @devnull, ptr null, i64 0)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_readlink0, i64 %rl)
+  ret i32 0
+}
+
+define i32 @null_open_path() {
+entry:
+  %fd = call i32 (ptr, i32, ...) @open(ptr null, i32 0)
+  ret i32 0
+}
+
+define i32 @null_read_buffer() {
+entry:
+  %fd = call i32 (ptr, i32, ...) @open(ptr @devnull, i32 0)
+  %r = call i64 @read(i32 %fd, ptr null, i64 1)
+  ret i32 0
+}
+
+define i32 @null_write_buffer() {
+entry:
+  %fd = call i32 (ptr, i32, ...) @open(ptr @devnull, i32 1)
+  %r = call i64 @write(i32 %fd, ptr null, i64 1)
+  ret i32 0
+}
+
+define i32 @null_pipe() {
+entry:
+  %r = call i32 @pipe(ptr null)
+  ret i32 0
+}
+
+define i32 @null_access_path() {
+entry:
+  %r = call i32 @access(ptr null, i32 0)
+  ret i32 0
+}
+
+define i32 @null_unlink_path() {
+entry:
+  %r = call i32 @unlink(ptr null)
+  ret i32 0
+}
+
+define i32 @null_rename_old() {
+entry:
+  %r = call i32 @rename(ptr null, ptr @devnull)
+  ret i32 0
+}
+
+define i32 @null_rename_new() {
+entry:
+  %r = call i32 @rename(ptr @devnull, ptr null)
+  ret i32 0
+}
+
+define i32 @null_chdir_path() {
+entry:
+  %r = call i32 @chdir(ptr null)
+  ret i32 0
+}
+
+define i32 @null_truncate_path() {
+entry:
+  %r = call i32 @truncate(ptr null, i64 0)
+  ret i32 0
+}
+
+define i32 @null_readlink_path() {
+entry:
+  %r = call i64 @readlink(ptr null, ptr @buf, i64 1)
+  ret i32 0
+}
+
+define i32 @null_readlink_buffer() {
+entry:
+  %r = call i64 @readlink(ptr @devnull, ptr null, i64 1)
+  ret i32 0
+}
+
+define i32 @null_symlink_target() {
+entry:
+  %r = call i32 @symlink(ptr null, ptr @devnull)
+  ret i32 0
+}
+
+define i32 @null_symlink_linkpath() {
+entry:
+  %r = call i32 @symlink(ptr @devnull, ptr null)
+  ret i32 0
+}
+
+define i32 @null_link_old() {
+entry:
+  %r = call i32 @link(ptr null, ptr @devnull)
+  ret i32 0
+}
+
+define i32 @null_link_new() {
+entry:
+  %r = call i32 @link(ptr @devnull, ptr null)
+  ret i32 0
+}
+
+define i32 @null_remove_path() {
+entry:
+  %r = call i32 @remove(ptr null)
+  ret i32 0
+}
+
+define i32 @null_mkdir_path() {
+entry:
+  %r = call i32 @mkdir(ptr null, i32 511)
+  ret i32 0
+}
+
+define i32 @null_rmdir_path() {
+entry:
+  %r = call i32 @rmdir(ptr null)
+  ret i32 0
+}
+
+define i32 @null_chmod_path() {
+entry:
+  %r = call i32 @chmod(ptr null, i32 511)
+  ret i32 0
+}

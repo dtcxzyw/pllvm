@@ -1,0 +1,223 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s --check-prefix=OK
+; RUN: %not %pllvm --ubi --ubi-entry null_ttyname_r_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-TTYNAME-R
+; RUN: %not %pllvm --ubi --ubi-entry null_getlogin_r_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-GETLOGIN-R
+; RUN: %not %pllvm --ubi --ubi-entry null_gethostname_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-GETHOSTNAME
+; RUN: %not %pllvm --ubi --ubi-entry null_getdomainname_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-GETDOMAINNAME
+; RUN: %not %pllvm --ubi --ubi-entry null_sethostname_name %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-SETHOSTNAME
+; RUN: %not %pllvm --ubi --ubi-entry null_setdomainname_name %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-SETDOMAINNAME
+; RUN: %not %pllvm --ubi --ubi-entry null_confstr_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-CONFSTR
+; RUN: %not %pllvm --ubi --ubi-entry null_pipe2 %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-PIPE2
+; RUN: %not %pllvm --ubi --ubi-entry null_pread_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-PREAD
+; RUN: %not %pllvm --ubi --ubi-entry null_pwrite_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-PWRITE
+; RUN: %not %pllvm --ubi --ubi-entry null_getloadavg_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-GETLOADAVG
+; RUN: %not %pllvm --ubi --ubi-entry null_chown_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-CHOWN
+; RUN: %not %pllvm --ubi --ubi-entry null_lchown_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-LCHOWN
+; RUN: %not %pllvm --ubi --ubi-entry null_chroot_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-CHROOT
+
+; OK: hostname=1
+; OK-NEXT: domain=0
+; OK-NEXT: confstr=1
+; OK-NEXT: pipe2=0 read=1 cmp=1
+; OK-NEXT: loadavg=1
+; OK-NEXT: loadavg0=0
+; OK-NEXT: pread0=0
+; OK-NEXT: fchdir-bad=-1 errno=9
+; NULL-TTYNAME-R: UB: ttyname_r: null buffer pointer.
+; NULL-GETLOGIN-R: UB: getlogin_r: null buffer pointer.
+; NULL-GETHOSTNAME: UB: gethostname: null buffer pointer.
+; NULL-GETDOMAINNAME: UB: getdomainname: null buffer pointer.
+; NULL-SETHOSTNAME: UB: sethostname: null name pointer.
+; NULL-SETDOMAINNAME: UB: setdomainname: null name pointer.
+; NULL-CONFSTR: UB: confstr: null buffer pointer.
+; NULL-PIPE2: UB: pipe2: null pipefd pointer.
+; NULL-PREAD: UB: pread: null buffer pointer.
+; NULL-PWRITE: UB: pwrite: null buffer pointer.
+; NULL-GETLOADAVG: UB: getloadavg: null loadavg pointer.
+; NULL-CHOWN: UB: chown: null path pointer.
+; NULL-LCHOWN: UB: lchown: null path pointer.
+; NULL-CHROOT: UB: chroot: null path pointer.
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@devnull = private constant [10 x i8] c"/dev/null\00"
+@data = private constant [2 x i8] c"x\00"
+@hostname_buf = global [256 x i8] zeroinitializer
+@domain_buf = global [256 x i8] zeroinitializer
+@conf_buf = global [256 x i8] zeroinitializer
+@pipefds = global [2 x i32] zeroinitializer
+@buf = global [2 x i8] zeroinitializer
+@loads = global [3 x double] zeroinitializer
+@fmt_hostname = private constant [13 x i8] c"hostname=%d\0A\00"
+@fmt_domain = private constant [11 x i8] c"domain=%d\0A\00"
+@fmt_confstr = private constant [12 x i8] c"confstr=%d\0A\00"
+@fmt_pipe2 = private constant [27 x i8] c"pipe2=%d read=%lld cmp=%d\0A\00"
+@fmt_loadavg = private constant [12 x i8] c"loadavg=%d\0A\00"
+@fmt_loadavg0 = private constant [13 x i8] c"loadavg0=%d\0A\00"
+@fmt_pread0 = private constant [13 x i8] c"pread0=%lld\0A\00"
+@fmt_fchdir_bad = private constant [24 x i8] c"fchdir-bad=%d errno=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @__errno_location()
+declare i64 @strlen(ptr)
+declare i32 @gethostname(ptr, i64)
+declare i32 @getdomainname(ptr, i64)
+declare i32 @sethostname(ptr, i64)
+declare i32 @setdomainname(ptr, i64)
+declare i32 @ttyname_r(i32, ptr, i64)
+declare i32 @getlogin_r(ptr, i64)
+declare i64 @confstr(i32, ptr, i64)
+declare i32 @pipe2(ptr, i32)
+declare i64 @write(i32, ptr, i64)
+declare i64 @read(i32, ptr, i64)
+declare i32 @close(i32)
+declare i32 @open(ptr, i32, ...)
+declare i64 @pread(i32, ptr, i64, i64)
+declare i64 @pwrite(i32, ptr, i64, i64)
+declare i32 @getloadavg(ptr, i32)
+declare i32 @fchdir(i32)
+declare i32 @chown(ptr, i32, i32)
+declare i32 @lchown(ptr, i32, i32)
+declare i32 @chroot(ptr)
+
+define i32 @main() {
+entry:
+  %h = call i32 @gethostname(ptr @hostname_buf, i64 256)
+  %hlen = call i64 @strlen(ptr @hostname_buf)
+  %hok1 = icmp eq i32 %h, 0
+  %hok2 = icmp ugt i64 %hlen, 0
+  %hok = and i1 %hok1, %hok2
+  %hoki = zext i1 %hok to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_hostname, i32 %hoki)
+
+  %g = call i32 @getdomainname(ptr @domain_buf, i64 256)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_domain, i32 %g)
+
+  %q = call i64 @confstr(i32 0, ptr null, i64 0)
+  %c = call i64 @confstr(i32 0, ptr @conf_buf, i64 256)
+  %cok1 = icmp eq i64 %q, %c
+  %cok2 = icmp ugt i64 %q, 0
+  %cok = and i1 %cok1, %cok2
+  %coki = zext i1 %cok to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_confstr, i32 %coki)
+
+  %pr = call i32 @pipe2(ptr @pipefds, i32 0)
+  %rfd = load i32, ptr @pipefds, align 4
+  %wfd.p = getelementptr [2 x i32], ptr @pipefds, i64 0, i64 1
+  %wfd = load i32, ptr %wfd.p, align 4
+  %w = call i64 @write(i32 %wfd, ptr @data, i64 1)
+  %r = call i64 @read(i32 %rfd, ptr @buf, i64 1)
+  %ch = load i8, ptr @buf, align 1
+  %cmp = icmp eq i8 %ch, 120
+  %cmpi = zext i1 %cmp to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_pipe2, i32 %pr, i64 %r, i32 %cmpi)
+  %cr = call i32 @close(i32 %rfd)
+  %cw = call i32 @close(i32 %wfd)
+
+  %la = call i32 @getloadavg(ptr @loads, i32 3)
+  %laok = icmp sge i32 %la, 0
+  %laoki = zext i1 %laok to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_loadavg, i32 %laoki)
+
+  %la0 = call i32 @getloadavg(ptr null, i32 0)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_loadavg0, i32 %la0)
+
+  %fd = call i32 (ptr, i32, ...) @open(ptr @devnull, i32 0)
+  %r0 = call i64 @pread(i32 %fd, ptr null, i64 0, i64 0)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_pread0, i64 %r0)
+  %c1 = call i32 @close(i32 %fd)
+
+  %ep = call ptr @__errno_location()
+  store i32 0, ptr %ep, align 4
+  %fb = call i32 @fchdir(i32 -1)
+  %e = load i32, ptr %ep, align 4
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_fchdir_bad, i32 %fb, i32 %e)
+  ret i32 0
+}
+
+define i32 @null_ttyname_r_buffer() {
+entry:
+  %fd = call i32 (ptr, i32, ...) @open(ptr @devnull, i32 0)
+  %r = call i32 @ttyname_r(i32 %fd, ptr null, i64 256)
+  ret i32 0
+}
+
+define i32 @null_getlogin_r_buffer() {
+entry:
+  %r = call i32 @getlogin_r(ptr null, i64 256)
+  ret i32 0
+}
+
+define i32 @null_gethostname_buffer() {
+entry:
+  %r = call i32 @gethostname(ptr null, i64 256)
+  ret i32 0
+}
+
+define i32 @null_getdomainname_buffer() {
+entry:
+  %r = call i32 @getdomainname(ptr null, i64 256)
+  ret i32 0
+}
+
+define i32 @null_sethostname_name() {
+entry:
+  %r = call i32 @sethostname(ptr null, i64 4)
+  ret i32 0
+}
+
+define i32 @null_setdomainname_name() {
+entry:
+  %r = call i32 @setdomainname(ptr null, i64 4)
+  ret i32 0
+}
+
+define i32 @null_confstr_buffer() {
+entry:
+  %r = call i64 @confstr(i32 0, ptr null, i64 256)
+  ret i32 0
+}
+
+define i32 @null_pipe2() {
+entry:
+  %r = call i32 @pipe2(ptr null, i32 0)
+  ret i32 0
+}
+
+define i32 @null_pread_buffer() {
+entry:
+  %fd = call i32 (ptr, i32, ...) @open(ptr @devnull, i32 0)
+  %r = call i64 @pread(i32 %fd, ptr null, i64 1, i64 0)
+  ret i32 0
+}
+
+define i32 @null_pwrite_buffer() {
+entry:
+  %fd = call i32 (ptr, i32, ...) @open(ptr @devnull, i32 1)
+  %r = call i64 @pwrite(i32 %fd, ptr null, i64 1, i64 0)
+  ret i32 0
+}
+
+define i32 @null_getloadavg_buffer() {
+entry:
+  %r = call i32 @getloadavg(ptr null, i32 1)
+  ret i32 0
+}
+
+define i32 @null_chown_path() {
+entry:
+  %r = call i32 @chown(ptr null, i32 0, i32 0)
+  ret i32 0
+}
+
+define i32 @null_lchown_path() {
+entry:
+  %r = call i32 @lchown(ptr null, i32 0, i32 0)
+  ret i32 0
+}
+
+define i32 @null_chroot_path() {
+entry:
+  %r = call i32 @chroot(ptr null)
+  ret i32 0
+}

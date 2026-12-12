@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -304,6 +306,8 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
   switch (Proto->Op) {
   case UnistdOp::Chown:
   case UnistdOp::Lchown: {
+    if (!checkNonNullPointer(Args[0], Name, "path", Exec, Ctx))
+      return AnyValue::poison();
     auto Path = Exec.readCString(Args[0].asPointer());
     if (!Path)
       return AnyValue::poison();
@@ -330,6 +334,8 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
     return IntResult(Result);
   }
   case UnistdOp::Chroot: {
+    if (!checkNonNullPointer(Args[0], Name, "path", Exec, Ctx))
+      return AnyValue::poison();
     auto Path = Exec.readCString(Args[0].asPointer());
     if (!Path)
       return AnyValue::poison();
@@ -366,6 +372,11 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
     if (!HostFd)
       return IntResult(ErrnoBadFd);
 
+    uint64_t Capacity = Args[2].asInteger().getZExtValue();
+    if (Capacity != 0 &&
+        !checkNonNullPointer(Args[1], Name, "buffer", Exec, Ctx))
+      return AnyValue::poison();
+
     std::array<char, TtyNameBufferSize> Buffer{};
     int HostError = ::ttyname_r(*HostFd, Buffer.data(), Buffer.size());
     if (HostError != 0)
@@ -373,7 +384,6 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
 
     Buffer.back() = '\0';
     StringRef HostName(Buffer.data());
-    uint64_t Capacity = Args[2].asInteger().getZExtValue();
     uint64_t Required = HostName.size() + 1;
     if (Capacity < Required)
       return IntResult(ErrnoRange);
@@ -394,6 +404,11 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
     return MakeString("getlogin", Login);
   }
   case UnistdOp::GetLoginR: {
+    uint64_t Capacity = Args[1].asInteger().getZExtValue();
+    if (Capacity != 0 &&
+        !checkNonNullPointer(Args[0], Name, "buffer", Exec, Ctx))
+      return AnyValue::poison();
+
     std::array<char, LoginNameBufferSize> Buffer{};
     int HostError = ::getlogin_r(Buffer.data(), Buffer.size());
     if (HostError != 0)
@@ -401,7 +416,6 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
 
     Buffer.back() = '\0';
     StringRef Login(Buffer.data());
-    uint64_t Capacity = Args[1].asInteger().getZExtValue();
     uint64_t Required = Login.size() + 1;
     if (Capacity < Required)
       return IntResult(ErrnoRange);
@@ -414,6 +428,11 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
   }
   case UnistdOp::GetHostName:
   case UnistdOp::GetDomainName: {
+    uint64_t Capacity = Args[1].asInteger().getZExtValue();
+    if (Capacity != 0 &&
+        !checkNonNullPointer(Args[0], Name, "buffer", Exec, Ctx))
+      return AnyValue::poison();
+
     bool Domain = Proto->Op == UnistdOp::GetDomainName;
     std::string HostName;
     int HostError = 0;
@@ -422,7 +441,6 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
       return IntResult(-1);
     }
 
-    uint64_t Capacity = Args[1].asInteger().getZExtValue();
     uint64_t Required = HostName.size() + 1;
     if (Capacity < Required) {
       // Like glibc, truncate into the caller's buffer and report that the
@@ -456,6 +474,8 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
       return IntResult(-1);
     }
 #endif
+    if (Length != 0 && !checkNonNullPointer(Args[0], Name, "name", Exec, Ctx))
+      return AnyValue::poison();
     std::string Value;
     if (Length != 0) {
       std::optional<std::vector<uint8_t>> Bytes =
@@ -514,6 +534,9 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
   case UnistdOp::ConfStr: {
     int GuestName = static_cast<int>(Args[0].asInteger().getSExtValue());
     uint64_t Capacity = Args[2].asInteger().getZExtValue();
+    if (Capacity != 0 &&
+        !checkNonNullPointer(Args[1], Name, "buffer", Exec, Ctx))
+      return AnyValue::poison();
 
     errno = 0;
     size_t Required = ::confstr(GuestName, nullptr, 0);
@@ -548,6 +571,8 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
       Exec.reportError() << "pipe2: unsupported target ABI.";
       return AnyValue::poison();
     }
+    if (!checkNonNullPointer(Args[0], Name, "pipefd", Exec, Ctx))
+      return AnyValue::poison();
     auto [Obj, Offset] =
         Exec.verifyMemAccess(Args[0].asPointer(), IntInfo->Size * 2,
                              Align(IntInfo->Align), /*IsStore=*/true);
@@ -675,6 +700,8 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
     off_t Offset = static_cast<off_t>(Args[3].asInteger().getSExtValue());
     if (Count == 0)
       return SsizeResult(0);
+    if (!checkNonNullPointer(Args[1], Name, "buffer", Exec, Ctx))
+      return AnyValue::poison();
 
     if (Proto->Op == UnistdOp::PreRead) {
       auto [Obj, OffsetInObj] = Exec.verifyMemAccess(
@@ -827,6 +854,8 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
     }
     if (Nelem == 0)
       return IntResult(0);
+    if (!checkNonNullPointer(Args[0], Name, "loadavg", Exec, Ctx))
+      return AnyValue::poison();
 
     int Count = std::min(Nelem, 3);
     uint64_t Bytes = static_cast<uint64_t>(Count) * DoubleInfo->Size;
