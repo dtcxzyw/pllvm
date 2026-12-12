@@ -1,0 +1,63 @@
+; RUN: %pllvm --ubi %s -- | %FileCheck %s
+; CHECK: stat=0 chr=1 size=0
+; CHECK-NEXT: lstat=0 chr=1
+; CHECK-NEXT: fstatat=0 chr=1
+; CHECK-NEXT: fstat=0 ok=1
+; CHECK-NEXT: fstat-bad=-1 errno=9
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@devnull = private constant [10 x i8] c"/dev/null\00"
+; Linux x86_64 struct stat: st_mode is at offset 24, st_size at offset 48.
+@st = global [144 x i8] zeroinitializer, align 8
+@fmt_stat = private constant [26 x i8] c"stat=%d chr=%d size=%lld\0A\00"
+@fmt_lstat = private constant [17 x i8] c"lstat=%d chr=%d\0A\00"
+@fmt_fstatat = private constant [19 x i8] c"fstatat=%d chr=%d\0A\00"
+@fmt_fstat = private constant [16 x i8] c"fstat=%d ok=%d\0A\00"
+@fmt_bad = private constant [23 x i8] c"fstat-bad=%d errno=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @stat(ptr, ptr)
+declare i32 @lstat(ptr, ptr)
+declare i32 @fstat(i32, ptr)
+declare i32 @fstatat(i32, ptr, ptr, i32)
+declare ptr @__errno_location()
+
+define i32 @main() {
+entry:
+  %rs = call i32 @stat(ptr @devnull, ptr @st)
+  %ms = load i32, ptr getelementptr inbounds ([144 x i8], ptr @st, i64 0, i64 24), align 4
+  %mst = and i32 %ms, 61440
+  %ischr = icmp eq i32 %mst, 8192
+  %chri = zext i1 %ischr to i32
+  %size = load i64, ptr getelementptr inbounds ([144 x i8], ptr @st, i64 0, i64 48), align 8
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_stat, i32 %rs, i32 %chri, i64 %size)
+
+  %rl = call i32 @lstat(ptr @devnull, ptr @st)
+  %ml = load i32, ptr getelementptr inbounds ([144 x i8], ptr @st, i64 0, i64 24), align 4
+  %mlt = and i32 %ml, 61440
+  %lchr = icmp eq i32 %mlt, 8192
+  %lchri = zext i1 %lchr to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_lstat, i32 %rl, i32 %lchri)
+
+  %ra = call i32 @fstatat(i32 -100, ptr @devnull, ptr @st, i32 0)
+  %ma = load i32, ptr getelementptr inbounds ([144 x i8], ptr @st, i64 0, i64 24), align 4
+  %mat = and i32 %ma, 61440
+  %achr = icmp eq i32 %mat, 8192
+  %achri = zext i1 %achr to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_fstatat, i32 %ra, i32 %achri)
+
+  %rf = call i32 @fstat(i32 1, ptr @st)
+  %mf = load i32, ptr getelementptr inbounds ([144 x i8], ptr @st, i64 0, i64 24), align 4
+  %mft = and i32 %mf, 61440
+  %fok = icmp ne i32 %mft, 0
+  %foki = zext i1 %fok to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_fstat, i32 %rf, i32 %foki)
+
+  %rb = call i32 @fstat(i32 -1, ptr @st)
+  %ep = call ptr @__errno_location()
+  %e = load i32, ptr %ep, align 4
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_bad, i32 %rb, i32 %e)
+  ret i32 0
+}
