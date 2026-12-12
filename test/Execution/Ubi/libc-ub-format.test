@@ -1,0 +1,82 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; CHECK: flags=[0xff][00000042][7   ][+5][ 5][010]
+; CHECK-NEXT: star=[     3.142][he][    42][3.50][7    ][2.500000]
+; CHECK-NEXT: lens=44 44 4464 4464 -5 1234567890123 42
+; CHECK-NEXT: n=2 3 4 5 6 7 8
+; CHECK-NEXT: ret=8 str=hello buf=hello c=A
+; CHECK-NEXT: null=5
+
+@str = private constant [6 x i8] c"hello\00"
+@buf = global [128 x i8] zeroinitializer
+@n8 = global i8 0
+@n16 = global i16 0
+@n32 = global i32 0
+@n64 = global i64 0
+@nz = global i64 0
+@nt = global i64 0
+@nj = global i64 0
+
+@fmt_flags = private constant [40 x i8] c"flags=[%#x][%08d][%-4d][%+d][% d][%#o]\0A\00"
+@fmt_star = private constant [43 x i8] c"star=[%10.3f][%.2s][%*d][%.*f][%*d][%.*f]\0A\00"
+@fmt_lens = private constant [37 x i8] c"lens=%hhd %hhu %hd %hu %ld %lld %zu\0A\00"
+@fmt_nprint = private constant [32 x i8] c"n=%d %d %d %lld %lld %lld %lld\0A\00"
+@fmt_n8 = private constant [7 x i8] c"ab%hhn\00"
+@fmt_n16 = private constant [7 x i8] c"abc%hn\00"
+@fmt_n32 = private constant [7 x i8] c"abcd%n\00"
+@fmt_n64 = private constant [10 x i8] c"abcde%lln\00"
+@fmt_nz = private constant [10 x i8] c"abcdef%zn\00"
+@fmt_nt = private constant [11 x i8] c"abcdefg%tn\00"
+@fmt_nj = private constant [12 x i8] c"abcdefgh%jn\00"
+@fmt_str = private constant [6 x i8] c"%s-%d\00"
+@fmt_buf = private constant [3 x i8] c"%s\00"
+@fmt_out2 = private constant [27 x i8] c"ret=%d str=%s buf=%s c=%c\0A\00"
+@fmt_null = private constant [3 x i8] c"%s\00"
+@fmt_nullret = private constant [9 x i8] c"null=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @snprintf(ptr, i64, ptr, ...)
+declare i32 @sprintf(ptr, ptr, ...)
+
+define i32 @main() {
+entry:
+  %f1 = call i32 (ptr, ...) @printf(ptr @fmt_flags, i32 255, i32 42, i32 7,
+                                    i32 5, i32 5, i32 8)
+  %f2 = call i32 (ptr, ...) @printf(ptr @fmt_star, double 3.14159, ptr @str,
+                                    i32 6, i32 42, i32 2, double 3.5, i32 -5,
+                                    i32 7, i32 -1, double 2.5)
+  %f3 = call i32 (ptr, ...) @printf(ptr @fmt_lens, i32 300, i32 300, i32 70000,
+                                    i32 70000, i64 -5, i64 1234567890123,
+                                    i64 42)
+
+  %n1 = call i32 (ptr, ptr, ...) @sprintf(ptr @buf, ptr @fmt_n8, ptr @n8)
+  %n2 = call i32 (ptr, ptr, ...) @sprintf(ptr @buf, ptr @fmt_n16, ptr @n16)
+  %n3 = call i32 (ptr, ptr, ...) @sprintf(ptr @buf, ptr @fmt_n32, ptr @n32)
+  %n4 = call i32 (ptr, ptr, ...) @sprintf(ptr @buf, ptr @fmt_n64, ptr @n64)
+  %n5 = call i32 (ptr, ptr, ...) @sprintf(ptr @buf, ptr @fmt_nz, ptr @nz)
+  %n6 = call i32 (ptr, ptr, ...) @sprintf(ptr @buf, ptr @fmt_nt, ptr @nt)
+  %n7 = call i32 (ptr, ptr, ...) @sprintf(ptr @buf, ptr @fmt_nj, ptr @nj)
+
+  %n8v = load i8, ptr @n8
+  %n8i = zext i8 %n8v to i32
+  %n16v = load i16, ptr @n16
+  %n16i = zext i16 %n16v to i32
+  %n32v = load i32, ptr @n32
+  %n64v = load i64, ptr @n64
+  %nzv = load i64, ptr @nz
+  %ntv = load i64, ptr @nt
+  %njv = load i64, ptr @nj
+  %f4 = call i32 (ptr, ...) @printf(ptr @fmt_nprint, i32 %n8i, i32 %n16i,
+                                    i32 %n32v, i64 %n64v, i64 %nzv, i64 %ntv,
+                                    i64 %njv)
+
+  %ret = call i32 (ptr, i64, ptr, ...) @snprintf(ptr null, i64 0, ptr @fmt_str,
+                                                 ptr @str, i32 42)
+  %sv = call i32 (ptr, ptr, ...) @sprintf(ptr @buf, ptr @fmt_buf, ptr @str)
+  %cv = call i32 (ptr, ...) @printf(ptr @fmt_out2, i32 %ret, ptr @str, ptr @buf,
+                                    i32 65)
+
+  %nullret = call i32 (ptr, i64, ptr, ...) @snprintf(ptr null, i64 0,
+                                                     ptr @fmt_null, ptr @str)
+  %f5 = call i32 (ptr, ...) @printf(ptr @fmt_nullret, i32 %nullret)
+  ret i32 0
+}

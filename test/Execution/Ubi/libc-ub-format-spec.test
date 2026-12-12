@@ -1,0 +1,212 @@
+; RUN: %not %pllvm --ubi --ubi-entry bad_hash %s -- 2>&1 | %FileCheck %s --check-prefix=HASH
+; RUN: %not %pllvm --ubi --ubi-entry bad_lls %s -- 2>&1 | %FileCheck %s --check-prefix=LLS
+; RUN: %not %pllvm --ubi --ubi-entry trailing_percent %s -- 2>&1 | %FileCheck %s --check-prefix=TRAIL
+; RUN: %not %pllvm --ubi --ubi-entry unknown_spec %s -- 2>&1 | %FileCheck %s --check-prefix=UNKNOWN
+; RUN: %not %pllvm --ubi --ubi-entry bad_L_d %s -- 2>&1 | %FileCheck %s --check-prefix=LD
+; RUN: %not %pllvm --ubi --ubi-entry bad_hh_c %s -- 2>&1 | %FileCheck %s --check-prefix=HHC
+; RUN: %not %pllvm --ubi --ubi-entry bad_h_s %s -- 2>&1 | %FileCheck %s --check-prefix=HS
+; RUN: %not %pllvm --ubi --ubi-entry bad_l_p %s -- 2>&1 | %FileCheck %s --check-prefix=LP
+; RUN: %not %pllvm --ubi --ubi-entry bad_precision_c %s -- 2>&1 | %FileCheck %s --check-prefix=PRECC
+; RUN: %not %pllvm --ubi --ubi-entry bad_precision_p %s -- 2>&1 | %FileCheck %s --check-prefix=PRECP
+; RUN: %not %pllvm --ubi --ubi-entry bad_flag_n %s -- 2>&1 | %FileCheck %s --check-prefix=FLAGN
+; RUN: %not %pllvm --ubi --ubi-entry bad_width_n %s -- 2>&1 | %FileCheck %s --check-prefix=WIDTHN
+; RUN: %not %pllvm --ubi --ubi-entry bad_precision_n %s -- 2>&1 | %FileCheck %s --check-prefix=PRECN
+; RUN: %not %pllvm --ubi --ubi-entry bad_percent_mod %s -- 2>&1 | %FileCheck %s --check-prefix=PERCENT
+; RUN: %not %pllvm --ubi --ubi-entry bad_zero_s %s -- 2>&1 | %FileCheck %s --check-prefix=ZEROS
+; RUN: %not %pllvm --ubi --ubi-entry bad_plus_u %s -- 2>&1 | %FileCheck %s --check-prefix=PLUSU
+; RUN: %not %pllvm --ubi --ubi-entry bad_unknown_flag %s -- 2>&1 | %FileCheck %s --check-prefix=BANG
+; RUN: %not %pllvm --ubi --ubi-entry bad_repeated_length %s -- 2>&1 | %FileCheck %s --check-prefix=REPEAT
+; RUN: %not %pllvm --ubi --ubi-entry bad_type %s -- 2>&1 | %FileCheck %s --check-prefix=TYPE
+; RUN: %not %pllvm --ubi --ubi-entry missing_arg %s -- 2>&1 | %FileCheck %s --check-prefix=MISSING
+; RUN: %not %pllvm --ubi --ubi-entry bad_width_type %s -- 2>&1 | %FileCheck %s --check-prefix=WIDTHTYPE
+; RUN: %not %pllvm --ubi --ubi-entry wide_string %s -- 2>&1 | %FileCheck %s --check-prefix=WIDE
+; RUN: %not %pllvm --ubi --ubi-entry long_double %s -- 2>&1 | %FileCheck %s --check-prefix=LDOUBLE
+; HASH: UB: printf: flag '#' is not valid with conversion 'd'.
+; LLS: UB: printf: length modifier 'll' is not valid with conversion 's'.
+; TRAIL: UB: printf: missing conversion specifier.
+; UNKNOWN: UB: printf: unknown conversion specifier 'q'.
+; LD: UB: printf: length modifier 'L' is not valid with conversion 'd'.
+; HHC: UB: printf: length modifier 'hh' is not valid with conversion 'c'.
+; HS: UB: printf: length modifier 'h' is not valid with conversion 's'.
+; LP: UB: printf: length modifier 'l' is not valid with conversion 'p'.
+; PRECC: UB: printf: precision is not valid with conversion 'c'.
+; PRECP: UB: printf: precision is not valid with conversion 'p'.
+; FLAGN: UB: printf: flag '-' is not valid with conversion 'n'.
+; WIDTHN: UB: printf: field width is not valid with conversion 'n'.
+; PRECN: UB: printf: precision is not valid with conversion 'n'.
+; PERCENT: UB: printf: '%' conversion does not allow modifiers.
+; ZEROS: UB: printf: flag '0' is not valid with conversion 's'.
+; PLUSU: UB: printf: flag '+' is not valid with conversion 'u'.
+; BANG: UB: printf: unknown conversion specifier '!'.
+; REPEAT: UB: printf: invalid length modifier 'lll'.
+; TYPE: UB: Argument type mismatch in printf for format specifier 'd' at argument index 1.
+; MISSING: UB: printf: not enough arguments for format specifier 'd'.
+; WIDTHTYPE: UB: printf: dynamic width must be an int, but argument 1 is not a 32-bit or 64-bit integer.
+; WIDE: error: printf: wide-character conversion 's' is not supported.
+; LDOUBLE: error: printf: long double conversion 'f' is not supported.
+
+@str = private constant [6 x i8] c"hello\00"
+@n = global i32 0
+
+@fmt_hash = private constant [4 x i8] c"%#d\00"
+@fmt_lls = private constant [5 x i8] c"%lls\00"
+@fmt_trail = private constant [5 x i8] c"abc%\00"
+@fmt_unknown = private constant [3 x i8] c"%q\00"
+@fmt_Ld = private constant [4 x i8] c"%Ld\00"
+@fmt_hhc = private constant [5 x i8] c"%hhc\00"
+@fmt_hs = private constant [4 x i8] c"%hs\00"
+@fmt_lp = private constant [4 x i8] c"%lp\00"
+@fmt_precc = private constant [5 x i8] c"%.2c\00"
+@fmt_precp = private constant [5 x i8] c"%.2p\00"
+@fmt_flagn = private constant [4 x i8] c"%-n\00"
+@fmt_widthn = private constant [4 x i8] c"%5n\00"
+@fmt_precn = private constant [5 x i8] c"%.2n\00"
+@fmt_percent = private constant [4 x i8] c"%5%\00"
+@fmt_zeros = private constant [4 x i8] c"%0s\00"
+@fmt_plusu = private constant [4 x i8] c"%+u\00"
+@fmt_bang = private constant [4 x i8] c"%!d\00"
+@fmt_repeat = private constant [6 x i8] c"%llld\00"
+@fmt_d = private constant [3 x i8] c"%d\00"
+@fmt_widthtype = private constant [4 x i8] c"%*d\00"
+@fmt_wide = private constant [4 x i8] c"%ls\00"
+@fmt_ldouble = private constant [4 x i8] c"%Lf\00"
+
+declare i32 @printf(ptr, ...)
+
+define i32 @bad_hash() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_hash, i32 1)
+  ret i32 0
+}
+
+define i32 @bad_lls() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_lls, ptr @str)
+  ret i32 0
+}
+
+define i32 @trailing_percent() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_trail)
+  ret i32 0
+}
+
+define i32 @unknown_spec() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_unknown, i32 1)
+  ret i32 0
+}
+
+define i32 @bad_L_d() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_Ld, i32 1)
+  ret i32 0
+}
+
+define i32 @bad_hh_c() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_hhc, i32 65)
+  ret i32 0
+}
+
+define i32 @bad_h_s() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_hs, ptr @str)
+  ret i32 0
+}
+
+define i32 @bad_l_p() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_lp, ptr @str)
+  ret i32 0
+}
+
+define i32 @bad_precision_c() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_precc, i32 65)
+  ret i32 0
+}
+
+define i32 @bad_precision_p() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_precp, ptr @str)
+  ret i32 0
+}
+
+define i32 @bad_flag_n() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_flagn, ptr @n)
+  ret i32 0
+}
+
+define i32 @bad_width_n() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_widthn, ptr @n)
+  ret i32 0
+}
+
+define i32 @bad_precision_n() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_precn, ptr @n)
+  ret i32 0
+}
+
+define i32 @bad_percent_mod() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_percent)
+  ret i32 0
+}
+
+define i32 @bad_zero_s() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_zeros, ptr @str)
+  ret i32 0
+}
+
+define i32 @bad_plus_u() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_plusu, i32 1)
+  ret i32 0
+}
+
+define i32 @bad_unknown_flag() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_bang, i32 1)
+  ret i32 0
+}
+
+define i32 @bad_repeated_length() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_repeat, i64 1)
+  ret i32 0
+}
+
+define i32 @bad_type() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_d, ptr @str)
+  ret i32 0
+}
+
+define i32 @missing_arg() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_d)
+  ret i32 0
+}
+
+define i32 @bad_width_type() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_widthtype, ptr @str, i32 1)
+  ret i32 0
+}
+
+define i32 @wide_string() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_wide, ptr @str)
+  ret i32 0
+}
+
+define i32 @long_double() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_ldouble, double 1.5)
+  ret i32 0
+}

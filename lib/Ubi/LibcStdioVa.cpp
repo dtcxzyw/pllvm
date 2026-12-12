@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
@@ -334,11 +336,20 @@ private:
 } // namespace
 
 /// Walks the format string with the same grammar as Libc::formatMessage and
-/// pulls one guest argument per conversion into \p FormatArgs.
+/// pulls one guest argument per conversion into \p FormatArgs. Malformed
+/// formats are left for formatMessage to diagnose.
 static FormatParseStatus parseFormat(StringRef Format, const FormatTypes &Types,
                                      StdioVaListReader &Reader, StringRef Name,
                                      SmallVectorImpl<AnyValue> &FormatArgs,
                                      ExecutorBase &Exec) {
+  auto Consume = [&](const VaArgType &Type) -> FormatParseStatus {
+    std::optional<AnyValue> Value = Reader.consume(Type);
+    if (!Value)
+      return FormatParseStatus::Poison;
+    FormatArgs.push_back(std::move(*Value));
+    return FormatParseStatus::Continue;
+  };
+
   for (size_t I = 0; I < Format.size();) {
     if (Format[I] != '%') {
       ++I;
@@ -350,11 +361,29 @@ static FormatParseStatus parseFormat(StringRef Format, const FormatTypes &Types,
       continue;
     }
 
-    while (I < Format.size() &&
-           StringRef("-+ #0'0123456789.").contains(Format[I]))
+    while (I < Format.size() && StringRef("-+ #0'").contains(Format[I]))
       ++I;
-    if (I < Format.size() && Format[I] == '*')
-      return FormatParseStatus::Continue;
+
+    if (I < Format.size() && Format[I] == '*') {
+      if (Consume(Types.Int) == FormatParseStatus::Poison)
+        return FormatParseStatus::Poison;
+      ++I;
+    } else {
+      while (I < Format.size() && Format[I] >= '0' && Format[I] <= '9')
+        ++I;
+    }
+
+    if (I < Format.size() && Format[I] == '.') {
+      ++I;
+      if (I < Format.size() && Format[I] == '*') {
+        if (Consume(Types.Int) == FormatParseStatus::Poison)
+          return FormatParseStatus::Poison;
+        ++I;
+      } else {
+        while (I < Format.size() && Format[I] >= '0' && Format[I] <= '9')
+          ++I;
+      }
+    }
 
     size_t LengthStart = I;
     while (I < Format.size() && StringRef("hljztL").contains(Format[I]))
@@ -372,17 +401,22 @@ static FormatParseStatus parseFormat(StringRef Format, const FormatTypes &Types,
     case 'o':
     case 'x':
     case 'X':
-      if (Length.contains('j') || Length.count('l') >= 2)
+      if (Length == "j" || Length == "ll")
         ArgType = &Types.LongLong;
-      else if (Length.contains('l') || Length.contains('t'))
+      else if (Length == "l" || Length == "t")
         ArgType = &Types.Long;
-      else if (Length.contains('z'))
+      else if (Length == "z")
         ArgType = &Types.Size;
-      else
+      else if (Length.empty() || Length == "h" || Length == "hh")
         ArgType = &Types.Int;
+      else
+        return FormatParseStatus::Continue;
       break;
     case 'c':
-      ArgType = &Types.Int;
+      if (Length.empty() || Length == "l")
+        ArgType = &Types.Int;
+      else
+        return FormatParseStatus::Continue;
       break;
     case 'f':
     case 'F':
@@ -392,17 +426,34 @@ static FormatParseStatus parseFormat(StringRef Format, const FormatTypes &Types,
     case 'G':
     case 'a':
     case 'A':
-      if (Length.contains('L')) {
+      if (Length == "L") {
         Exec.reportError()
             << Name << ": long double va_list arguments are not supported.";
         return FormatParseStatus::Poison;
       }
-      ArgType = &Types.Double;
+      if (Length.empty() || Length == "l")
+        ArgType = &Types.Double;
+      else
+        return FormatParseStatus::Continue;
       break;
     case 'n':
+      if (Length.empty() || Length == "h" || Length == "hh" || Length == "l" ||
+          Length == "ll" || Length == "j" || Length == "z" || Length == "t")
+        ArgType = &Types.Pointer;
+      else
+        return FormatParseStatus::Continue;
+      break;
     case 'p':
+      if (Length.empty())
+        ArgType = &Types.Pointer;
+      else
+        return FormatParseStatus::Continue;
+      break;
     case 's':
-      ArgType = &Types.Pointer;
+      if (Length.empty() || Length == "l")
+        ArgType = &Types.Pointer;
+      else
+        return FormatParseStatus::Continue;
       break;
     default:
       // Leave unsupported conversions to formatMessage, which reports them
@@ -410,10 +461,8 @@ static FormatParseStatus parseFormat(StringRef Format, const FormatTypes &Types,
       return FormatParseStatus::Continue;
     }
 
-    std::optional<AnyValue> Value = Reader.consume(*ArgType);
-    if (!Value)
+    if (Consume(*ArgType) == FormatParseStatus::Poison)
       return FormatParseStatus::Poison;
-    FormatArgs.push_back(std::move(*Value));
   }
 
   return FormatParseStatus::Continue;
@@ -471,11 +520,41 @@ Libc::callStdioVa(llvm::Function &Callee, llvm::CallBase &CB,
     break;
   }
 
+  if (!checkNonNullPointer(Args[FormatArg], Proto->Name, "format", Exec,
+                           Exec.getContext()))
+    return AnyValue::poison();
+
   std::FILE *File = nullptr;
   if (Proto->Op == StdioVaOp::VFprintf) {
     File = getFile(Args[0], Exec);
     if (!File)
       return AnyValue::poison();
+  }
+
+  uint64_t SnprintfSize = 0;
+  switch (Proto->Op) {
+  case StdioVaOp::VSnprintf:
+    SnprintfSize = Args[1].asInteger().getZExtValue();
+    if (SnprintfSize != 0) {
+      if (!checkNonNullPointer(Args[0], "vsnprintf", "destination", Exec, Ctx))
+        return AnyValue::poison();
+      if (!Exec.verifyMemAccess(Args[0].asPointer(), 1, Align(1),
+                                /*IsStore=*/true)
+               .first)
+        return AnyValue::poison();
+    }
+    break;
+  case StdioVaOp::VSprintf:
+    if (!checkNonNullPointer(Args[0], "vsprintf", "destination", Exec, Ctx))
+      return AnyValue::poison();
+    if (!Exec.verifyMemAccess(Args[0].asPointer(), 1, Align(1),
+                              /*IsStore=*/true)
+             .first)
+      return AnyValue::poison();
+    break;
+  case StdioVaOp::VPrintf:
+  case StdioVaOp::VFprintf:
+    break;
   }
 
   auto FormatOrErr = Exec.readCString(Args[FormatArg].asPointer());

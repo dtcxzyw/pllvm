@@ -11,6 +11,8 @@
 // through to the unsupported-call path.
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -525,6 +527,11 @@ static bool takeDestination(ArrayRef<AnyValue> Args, unsigned &ArgIndex,
                              << " is not a pointer.";
     return false;
   }
+  if (isNullPointer(Dest, Exec.getContext())) {
+    Exec.reportImmediateUB()
+        << "scanf: destination argument " << (ArgIndex - 1) << " is null.";
+    return false;
+  }
   return true;
 }
 
@@ -768,8 +775,13 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
     case 'G':
     case 'a':
     case 'A': {
+      if (Len == LengthModifier::BigL) {
+        Exec.reportError()
+            << "scanf: long double conversions are not supported.";
+        return std::nullopt;
+      }
       if (Len != LengthModifier::None && Len != LengthModifier::L)
-        return Malformed("unsupported length modifier for a floating-point "
+        return Malformed("invalid length modifier for a floating-point "
                          "conversion.");
       bool IsDouble = Len == LengthModifier::L;
       double Value = 0;
@@ -787,8 +799,13 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
       break;
     }
     case 'c': {
+      if (Len == LengthModifier::L) {
+        Exec.reportError()
+            << "scanf: wide character conversions are not supported.";
+        return std::nullopt;
+      }
       if (Len != LengthModifier::None)
-        return Malformed("wide character conversion is not supported.");
+        return Malformed("invalid length modifier for '%c'.");
       uint64_t Count = Width == 0 ? 1 : Width;
       std::string Chars;
       for (uint64_t N = 0; N != Count; ++N) {
@@ -811,8 +828,13 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
       break;
     }
     case 's': {
+      if (Len == LengthModifier::L) {
+        Exec.reportError()
+            << "scanf: wide string conversions are not supported.";
+        return std::nullopt;
+      }
       if (Len != LengthModifier::None)
-        return Malformed("wide string conversion is not supported.");
+        return Malformed("invalid length modifier for '%s'.");
       skipWhitespace(Src);
       std::string Text;
       while (Width == 0 || Text.size() < Width) {
@@ -835,8 +857,13 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
       break;
     }
     case '[': {
+      if (Len == LengthModifier::L) {
+        Exec.reportError()
+            << "scanf: wide scanset conversions are not supported.";
+        return std::nullopt;
+      }
       if (Len != LengthModifier::None)
-        return Malformed("wide scanset conversion is not supported.");
+        return Malformed("invalid length modifier for '%['.");
       std::array<bool, 256> Set;
       if (!parseScanset(Format, I, Set))
         return Malformed("unterminated scanset.");
@@ -916,6 +943,9 @@ std::optional<AnyValue> Libc::callScanf(Function &Callee, CallBase &CB,
     Exec.reportImmediateUB() << "scanf: missing format argument.";
     return AnyValue::poison();
   }
+  if (!checkNonNullPointer(Args[FormatArg], Proto->Name, "format", Exec,
+                           Exec.getContext()))
+    return AnyValue::poison();
 
   std::optional<std::string> Format =
       Exec.readCString(Args[FormatArg].asPointer());
@@ -935,6 +965,9 @@ std::optional<AnyValue> Libc::callScanf(Function &Callee, CallBase &CB,
     break;
   }
   case ScanfOp::Sscanf: {
+    if (!checkNonNullPointer(Args[0], Proto->Name, "input string", Exec,
+                             Exec.getContext()))
+      return AnyValue::poison();
     std::optional<std::string> Input = Exec.readCString(Args[0].asPointer());
     if (!Input)
       return AnyValue::poison();

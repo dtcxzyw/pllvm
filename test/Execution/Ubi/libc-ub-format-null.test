@@ -1,0 +1,66 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry null_printf_format %s -- 2>&1 | %FileCheck %s --check-prefix=NULLFMT
+; RUN: %not %pllvm --ubi --ubi-entry null_snprintf_format %s -- 2>&1 | %FileCheck %s --check-prefix=NULLFMT
+; RUN: %not %pllvm --ubi --ubi-entry null_snprintf_dest %s -- 2>&1 | %FileCheck %s --check-prefix=NULLDEST
+; RUN: %not %pllvm --ubi --ubi-entry null_sprintf_dest %s -- 2>&1 | %FileCheck %s --check-prefix=NULLSDEST
+; RUN: %not %pllvm --ubi --ubi-entry null_s_argument %s -- 2>&1 | %FileCheck %s --check-prefix=NULLS
+; RUN: %not %pllvm --ubi --ubi-entry null_n_argument %s -- 2>&1 | %FileCheck %s --check-prefix=NULLN
+; CHECK: ok=3
+; NULLFMT: UB: printf: null format pointer.
+; NULLDEST: UB: snprintf: null destination pointer.
+; NULLSDEST: UB: sprintf: null destination pointer.
+; NULLS: UB: printf: null '%s' argument pointer.
+; NULLN: UB: printf: null '%n' argument pointer.
+
+@buf = global [16 x i8] zeroinitializer
+@fmt_abc = private constant [4 x i8] c"abc\00"
+@fmt_str = private constant [4 x i8] c"%s\0A\00"
+@fmt_n = private constant [3 x i8] c"%n\00"
+@fmt_ok = private constant [6 x i8] c"ok=%d\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @snprintf(ptr, i64, ptr, ...)
+declare i32 @sprintf(ptr, ptr, ...)
+
+define i32 @main() {
+entry:
+  %r = call i32 (ptr, i64, ptr, ...) @snprintf(ptr null, i64 0, ptr @fmt_abc)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_ok, i32 %r)
+  ret i32 0
+}
+
+define i32 @null_printf_format() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr null)
+  ret i32 0
+}
+
+define i32 @null_snprintf_format() {
+entry:
+  %r = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @buf, i64 16, ptr null)
+  ret i32 0
+}
+
+define i32 @null_snprintf_dest() {
+entry:
+  %r = call i32 (ptr, i64, ptr, ...) @snprintf(ptr null, i64 1, ptr @fmt_abc)
+  ret i32 0
+}
+
+define i32 @null_sprintf_dest() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sprintf(ptr null, ptr @fmt_abc)
+  ret i32 0
+}
+
+define i32 @null_s_argument() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_str, ptr null)
+  ret i32 0
+}
+
+define i32 @null_n_argument() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt_n, ptr null)
+  ret i32 0
+}

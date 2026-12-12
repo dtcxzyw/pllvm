@@ -1,0 +1,155 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry null_format %s -- 2>&1 | %FileCheck %s --check-prefix=NULLFMT
+; RUN: %not %pllvm --ubi --ubi-entry null_input %s -- 2>&1 | %FileCheck %s --check-prefix=NULLINPUT
+; RUN: %not %pllvm --ubi --ubi-entry null_dest %s -- 2>&1 | %FileCheck %s --check-prefix=NULLDEST
+; RUN: %not %pllvm --ubi --ubi-entry bad_conversion %s -- 2>&1 | %FileCheck %s --check-prefix=CONV
+; RUN: %not %pllvm --ubi --ubi-entry bad_length %s -- 2>&1 | %FileCheck %s --check-prefix=LENGTH
+; RUN: %not %pllvm --ubi --ubi-entry bad_n_width %s -- 2>&1 | %FileCheck %s --check-prefix=NWIDTH
+; RUN: %not %pllvm --ubi --ubi-entry bad_n_suppress %s -- 2>&1 | %FileCheck %s --check-prefix=NSUPPRESS
+; RUN: %not %pllvm --ubi --ubi-entry unterminated_scanset %s -- 2>&1 | %FileCheck %s --check-prefix=SCANSET
+; RUN: %not %pllvm --ubi --ubi-entry trailing_percent %s -- 2>&1 | %FileCheck %s --check-prefix=TRAIL
+; RUN: %not %pllvm --ubi --ubi-entry missing_arg %s -- 2>&1 | %FileCheck %s --check-prefix=MISSING
+; RUN: %not %pllvm --ubi --ubi-entry bad_p_length %s -- 2>&1 | %FileCheck %s --check-prefix=PLENGTH
+; RUN: %not %pllvm --ubi --ubi-entry bad_h_s %s -- 2>&1 | %FileCheck %s --check-prefix=HSLENGTH
+; RUN: %not %pllvm --ubi --ubi-entry wide_string %s -- 2>&1 | %FileCheck %s --check-prefix=WIDE
+; RUN: %not %pllvm --ubi --ubi-entry long_double %s -- 2>&1 | %FileCheck %s --check-prefix=LDOUBLE
+; CHECK: scanf=3 42 hello 2.5
+; CHECK-NEXT: mismatch=0
+; NULLFMT: UB: sscanf: null format pointer.
+; NULLINPUT: UB: sscanf: null input string pointer.
+; NULLDEST: UB: scanf: destination argument 2 is null.
+; CONV: UB: scanf: unsupported conversion specifier 'q'.
+; LENGTH: UB: scanf: unsupported length modifier for an integer conversion.
+; NWIDTH: UB: scanf: field width is not supported for '%n'.
+; NSUPPRESS: UB: scanf: suppression is not supported for '%n'.
+; SCANSET: UB: scanf: unterminated scanset.
+; TRAIL: UB: scanf: format string ends with '%'.
+; MISSING: UB: scanf: not enough arguments provided for the format string.
+; PLENGTH: UB: scanf: length modifier is not supported for '%p'.
+; HSLENGTH: UB: scanf: invalid length modifier for '%s'.
+; WIDE: error: scanf: wide string conversions are not supported.
+; LDOUBLE: error: scanf: long double conversions are not supported.
+
+@input = private constant [13 x i8] c"42 hello 2.5\00"
+@bad_input = private constant [4 x i8] c"abc\00"
+@sbuf = global [16 x i8] zeroinitializer
+@iv = global i32 0
+@dv = global double 0.0
+
+@fmt_main = private constant [10 x i8] c"%d %s %lf\00"
+@fmt_out = private constant [19 x i8] c"scanf=%d %d %s %g\0A\00"
+@fmt_mismatch = private constant [13 x i8] c"mismatch=%d\0A\00"
+@fmt_int = private constant [3 x i8] c"%d\00"
+@fmt_str = private constant [3 x i8] c"%s\00"
+@fmt_q = private constant [3 x i8] c"%q\00"
+@fmt_Ld = private constant [4 x i8] c"%Ld\00"
+@fmt_nwidth = private constant [4 x i8] c"%5n\00"
+@fmt_nsuppress = private constant [4 x i8] c"%*n\00"
+@fmt_set = private constant [6 x i8] c"%[abc\00"
+@fmt_trail = private constant [2 x i8] c"%\00"
+@fmt_p = private constant [4 x i8] c"%lp\00"
+@fmt_hs = private constant [4 x i8] c"%hs\00"
+@fmt_ls = private constant [4 x i8] c"%ls\00"
+@fmt_Lf = private constant [4 x i8] c"%Lf\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @sscanf(ptr, ptr, ...)
+
+define i32 @main() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_main, ptr @iv,
+                                        ptr @sbuf, ptr @dv)
+  %ivv = load i32, ptr @iv
+  %dvv = load double, ptr @dv
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_out, i32 %r, i32 %ivv, ptr @sbuf,
+                                    double %dvv)
+  %bad = call i32 (ptr, ptr, ...) @sscanf(ptr @bad_input, ptr @fmt_int,
+                                          ptr @iv)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_mismatch, i32 %bad)
+  ret i32 0
+}
+
+define i32 @null_format() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr null)
+  ret i32 0
+}
+
+define i32 @null_input() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sscanf(ptr null, ptr @fmt_int, ptr @iv)
+  ret i32 0
+}
+
+define i32 @null_dest() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_str, ptr null)
+  ret i32 0
+}
+
+define i32 @bad_conversion() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_q, ptr @iv)
+  ret i32 0
+}
+
+define i32 @bad_length() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_Ld, ptr @iv)
+  ret i32 0
+}
+
+define i32 @bad_n_width() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_nwidth, ptr @iv)
+  ret i32 0
+}
+
+define i32 @bad_n_suppress() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_nsuppress,
+                                        ptr @iv)
+  ret i32 0
+}
+
+define i32 @unterminated_scanset() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_set, ptr @sbuf)
+  ret i32 0
+}
+
+define i32 @trailing_percent() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_trail)
+  ret i32 0
+}
+
+define i32 @missing_arg() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_int)
+  ret i32 0
+}
+
+define i32 @bad_p_length() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_p, ptr @iv)
+  ret i32 0
+}
+
+define i32 @bad_h_s() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_hs, ptr @sbuf)
+  ret i32 0
+}
+
+define i32 @wide_string() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_ls, ptr @sbuf)
+  ret i32 0
+}
+
+define i32 @long_double() {
+entry:
+  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_Lf, ptr @dv)
+  ret i32 0
+}
