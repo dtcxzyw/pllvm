@@ -1,5 +1,6 @@
 @LIT_SITE_CFG_IN_HEADER@
 config.pllvm_tool = "@PLLVM_TOOL@"
+config.pllvm_llubi_ext = "@PLLVM_LLUBI_EXT@"
 config.pllvm_obj_root = "@PLLVM_BINARY_DIR@"
 config.pllvm_source_root = "@PLLVM_SOURCE_DIR@"
 config.pllvm_clang = "@PLLVM_CLANG_EXECUTABLE@"

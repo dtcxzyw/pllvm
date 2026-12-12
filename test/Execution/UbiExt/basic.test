@@ -1,0 +1,16 @@
+; RUN: %llubi-ext --deterministic %s one two | %FileCheck %s
+; RUN: %llubi-ext --deterministic --fake-argv0 fake %s | %FileCheck %s --check-prefix=FAKE
+
+; CHECK: argc=3 argv0={{.*}}basic.test
+; FAKE: argc=1 argv0=fake
+
+@fmt = private constant [18 x i8] c"argc=%d argv0=%s\0A\00"
+
+declare i32 @printf(ptr, ...)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %name = load ptr, ptr %argv
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, i32 %argc, ptr %name)
+  ret i32 0
+}

@@ -1,0 +1,22 @@
+; RUN: %llubi-ext --help | %FileCheck %s --check-prefix=HELP
+; RUN: %llubi-ext --version | %FileCheck %s --check-prefix=VERSION
+; RUN: not %llubi-ext --vscale 3 %s 2> %t.vscale
+; RUN: %FileCheck %s --check-prefix=VSCALE < %t.vscale
+; RUN: not %llubi-ext --entry-function missing %s 2> %t.entry
+; RUN: %FileCheck %s --check-prefix=ENTRY < %t.entry
+; RUN: not %llubi-ext --unknown %s 2> %t.unknown
+; RUN: %FileCheck %s --check-prefix=UNKNOWN < %t.unknown
+
+; HELP: --entry-function
+; HELP: --max-steps
+; HELP: --nan-behavior
+; HELP: --undef-behavior
+; VERSION: LLVM version
+; VSCALE: --vscale value must be a power of 2
+; ENTRY: 'missing' function not found in module.
+; UNKNOWN: unknown argument '--unknown'
+
+define i32 @main() {
+entry:
+  ret i32 0
+}

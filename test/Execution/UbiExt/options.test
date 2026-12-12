@@ -1,0 +1,18 @@
+; RUN: %llubi-ext --undef-behavior=zero %s | %FileCheck %s
+; RUN: not %llubi-ext --max-steps 1 %s 2> %t.err
+; RUN: %FileCheck %s --check-prefix=STEPS < %t.err
+
+; CHECK: x=0
+; STEPS: Exceeded maximum number of execution steps.
+
+@fmt = private constant [6 x i8] c"x=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+
+define i32 @main() {
+entry:
+  %x = alloca i32, align 4
+  %v = load i32, ptr %x
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, i32 %v)
+  ret i32 0
+}

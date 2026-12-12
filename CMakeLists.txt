@@ -294,11 +294,17 @@ enable_testing()
 
 add_subdirectory(lib)
 add_subdirectory(tools/pllvm)
+if(TARGET pllvmUbi)
+  add_subdirectory(tools/llubi-ext)
+endif()
 add_subdirectory(unittests)
 add_subdirectory(test)
 add_subdirectory(fuzz)
 
 install(TARGETS pllvm RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+if(TARGET llubi-ext)
+  install(TARGETS llubi-ext RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/library"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/pllvm"
         FILES_MATCHING PATTERN "*.pll")

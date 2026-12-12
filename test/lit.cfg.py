@@ -41,6 +41,9 @@ config.test_source_root = os.path.dirname(__file__)
 config.test_exec_root = os.path.join(config.pllvm_obj_root, "test")
 config.substitutions.append(("%llvm_major", config.pllvm_llvm_version_major))
 config.substitutions.append(("%pllvm", config.pllvm_tool))
+if config.pllvm_llubi_ext:
+    config.available_features.add("llubi-ext")
+    config.substitutions.append(("%llubi-ext", config.pllvm_llubi_ext))
 config.substitutions.append(("%python", sys.executable))
 if sys.platform == "win32":
     config.substitutions.extend(

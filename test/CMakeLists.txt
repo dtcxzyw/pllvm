@@ -56,6 +56,14 @@ if(PLLVM_LIT_EXECUTABLE)
     endif()
   endif()
   set(PLLVM_TOOL "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/pllvm${CMAKE_EXECUTABLE_SUFFIX}")
+  if(TARGET llubi-ext)
+    set(PLLVM_LLUBI_EXT
+      "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/llubi-ext${CMAKE_EXECUTABLE_SUFFIX}")
+    set(PLLVM_LLUBI_EXT_DEPENDS llubi-ext)
+  else()
+    set(PLLVM_LLUBI_EXT "")
+    set(PLLVM_LLUBI_EXT_DEPENDS "")
+  endif()
   set(PLLVM_BINARY_DIR "${CMAKE_BINARY_DIR}")
   set(PLLVM_SOURCE_DIR "${PROJECT_SOURCE_DIR}")
   set(PLLVM_TARGET_TRIPLE "${LLVM_DEFAULT_TARGET_TRIPLE}")
@@ -78,7 +86,7 @@ if(PLLVM_LIT_EXECUTABLE)
   configure_file(lit.site.cfg.py.in "${CMAKE_CURRENT_BINARY_DIR}/lit.site.cfg.py" @ONLY)
   add_custom_target(check-pllvm
     COMMAND "${PLLVM_LIT_EXECUTABLE}" -sv "${CMAKE_CURRENT_BINARY_DIR}"
-    DEPENDS pllvm ${PLLVM_FILECHECK_DEPENDS}
+    DEPENDS pllvm ${PLLVM_FILECHECK_DEPENDS} ${PLLVM_LLUBI_EXT_DEPENDS}
     USES_TERMINAL)
 else()
   message(WARNING "lit not found; the check-pllvm target is disabled")
