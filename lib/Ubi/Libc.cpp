@@ -1138,6 +1138,12 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     return Result;
   if (std::optional<AnyValue> Result = callLocale(Callee, CB, Args, Exec))
     return Result;
+  if (std::optional<AnyValue> Result = callRegex(Callee, CB, Args, Exec))
+    return Result;
+  if (std::optional<AnyValue> Result = callResource(Callee, CB, Args, Exec))
+    return Result;
+  if (std::optional<AnyValue> Result = callMisc(Callee, CB, Args, Exec))
+    return Result;
   return std::nullopt;
 }
 

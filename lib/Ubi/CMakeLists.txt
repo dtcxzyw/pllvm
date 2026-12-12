@@ -35,8 +35,11 @@ add_library(pllvmUbi STATIC
   LibcGetopt.cpp
   LibcLocale.cpp
   LibcMath.cpp
+  LibcMisc.cpp
   LibcPoll.cpp
   LibcPosix.cpp
+  LibcRegex.cpp
+  LibcResource.cpp
   LibcSocket.cpp
   LibcStat.cpp
   LibcSystem.cpp

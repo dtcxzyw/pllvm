@@ -69,6 +69,18 @@ private:
   callLocale(llvm::Function &Callee, llvm::CallBase &CB,
              llvm::ArrayRef<llvm::ubi::AnyValue> Args,
              llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  callRegex(llvm::Function &Callee, llvm::CallBase &CB,
+            llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+            llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  callResource(llvm::Function &Callee, llvm::CallBase &CB,
+               llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+               llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  callMisc(llvm::Function &Callee, llvm::CallBase &CB,
+           llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+           llvm::ubi::ExecutorBase &Exec);
 
   static constexpr int ErrnoOverflow = 75;
   static constexpr int ErrnoNoMem = 12;
