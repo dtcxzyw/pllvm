@@ -3,6 +3,7 @@
 #define PLLVM_UBI_UBI_H
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/AsmParser/AsmParserContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/Error.h"
@@ -64,13 +65,25 @@ struct Options {
   uint32_t MaxSteps = 0;
   /// Maximum guest call-stack depth. Zero disables the limit.
   uint32_t MaxStackDepth = 256;
+  /// Value of llvm.vscale for scalable vectors.
+  uint32_t VScale = 4;
+  /// Fuse llvm.fmuladd.* intrinsic calls.
+  bool FuseFMulAdd = false;
   /// Make interpreter choices deterministic where the abstract machine allows
   /// non-determinism.
   bool Deterministic = false;
+  /// Behavior of undef values and uninitialized bytes.
+  UndefValueBehavior UndefBehavior = UndefValueBehavior::NonDeterministic;
+  /// NaN propagation behavior for floating-point results.
+  NaNPropagationBehavior NaNBehavior = NaNPropagationBehavior::NonDeterministic;
   /// Seed for the interpreter's non-deterministic choices.
   uint32_t Seed = 0;
   /// Entry function to execute.
   std::string Entry = "main";
+  /// Parser context used to map IR locations back to source text.
+  const AsmParserContext *ParserContext = nullptr;
+  /// Print every executed instruction and function event to Err.
+  bool Verbose = false;
 };
 
 struct Result {

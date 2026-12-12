@@ -5,7 +5,9 @@
 #include "Runtime.h"
 
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
@@ -58,8 +60,73 @@ namespace {
 
 class HandlerImpl final : public EventHandler {
 public:
-  HandlerImpl(Libc &Runtime, raw_ostream &Out, raw_ostream &Err)
-      : Runtime(Runtime), Out(Out), Err(Err) {}
+  HandlerImpl(Libc &Runtime, Context &C, raw_ostream &Out, raw_ostream &Err,
+              bool Verbose)
+      : Runtime(Runtime), C(C), Out(Out), Err(Err), Verbose(Verbose) {}
+
+  bool onInstructionExecuted(Instruction &I, const AnyValue &Result) override {
+    if (!Verbose)
+      return true;
+    Err << I;
+    if (!Result.isNone()) {
+      Err << " => ";
+      Result.print(C, Err);
+    }
+    Err << '\n';
+    return true;
+  }
+
+  bool onBBJump(Instruction &I, BasicBlock &To) override {
+    if (!Verbose)
+      return true;
+    Err << I << " jump to ";
+    To.printAsOperand(Err, /*PrintType=*/false);
+    Err << '\n';
+    return true;
+  }
+
+  bool onFunctionEntry(Function &F, ArrayRef<AnyValue> Args,
+                       CallBase *) override {
+    if (!Verbose)
+      return true;
+    Err << "Entering function: " << F.getName() << '\n';
+    size_t ArgSize = F.arg_size();
+    for (auto &&[Idx, Arg] : enumerate(Args)) {
+      if (Idx >= ArgSize)
+        Err << "  vaarg[" << (Idx - ArgSize) << "] = ";
+      else
+        Err << "  " << *F.getArg(Idx) << " = ";
+      Arg.print(C, Err);
+      Err << '\n';
+    }
+    return true;
+  }
+
+  bool onFunctionExit(Function &F, const AnyValue &) override {
+    if (Verbose)
+      Err << "Exiting function: " << F.getName() << '\n';
+    return true;
+  }
+
+  void onProgramExit(const ProgramExitInfo &Exit) override {
+    if (!Verbose)
+      return;
+    switch (Exit.Kind) {
+    case ProgramExitInfo::ProgramExitKind::Returned:
+    case ProgramExitInfo::ProgramExitKind::Failed:
+      return;
+    case ProgramExitInfo::ProgramExitKind::Exited:
+      Err << "Program exited with code " << Exit.ExitCode << '\n';
+      return;
+    case ProgramExitInfo::ProgramExitKind::Aborted:
+      Err << "Program aborted.\n";
+      return;
+    case ProgramExitInfo::ProgramExitKind::Terminated:
+      Err << "Program terminated.\n";
+      return;
+    }
+    llvm_unreachable("unknown program exit kind");
+  }
 
   bool onPrint(StringRef Msg) override {
     Out << Msg;
@@ -82,8 +149,10 @@ public:
 
 private:
   Libc &Runtime;
+  Context &C;
   raw_ostream &Out;
   raw_ostream &Err;
+  bool Verbose;
 };
 
 } // namespace
@@ -137,37 +206,40 @@ static Expected<AnyValue> buildEmptyEnvp(Context &C, unsigned AddressSpace) {
 }
 
 static Expected<SmallVector<AnyValue, 3>>
-buildArguments(Context &C, Function &F, ArrayRef<std::string> Args) {
+buildArguments(Context &C, Function &F, ArrayRef<std::string> Args,
+               raw_ostream &Err) {
   FunctionType *FT = F.getFunctionType();
   SmallVector<AnyValue, 3> CallArgs;
   unsigned NumParams = FT->getNumParams();
 
   if (NumParams == 0)
     return CallArgs;
-  if (NumParams != 2 && NumParams != 3)
-    return createStringError(inconvertibleErrorCode(),
-                             "entry function must take (), (i32, ptr), or "
-                             "(i32, ptr, ptr)");
 
-  Type *ArgcTy = FT->getParamType(0);
-  Type *ArgvTy = FT->getParamType(1);
-  if (!ArgcTy->isIntegerTy() || !ArgvTy->isPointerTy())
-    return createStringError(inconvertibleErrorCode(),
-                             "entry function has an invalid argument type");
+  TargetLibraryInfo TLI(C.getTLIImpl());
+  Type *IntTy = IntegerType::get(C.getContext(), TLI.getIntSize());
+  bool IsMain = !FT->isVarArg() && NumParams >= 2 && NumParams <= 3 &&
+                FT->getParamType(0) == IntTy &&
+                FT->getParamType(1)->isPointerTy() &&
+                (NumParams == 2 || FT->getParamType(2)->isPointerTy());
+  if (!IsMain) {
+    Err << "warning: The signature of function '" << F.getName()
+        << "' does not match 'int main(int, char**)', passing null values for "
+           "all arguments.\n";
+    for (Argument &Arg : F.args())
+      CallArgs.push_back(AnyValue::getNullValue(C, Arg.getType()));
+    return CallArgs;
+  }
 
-  CallArgs.push_back(
-      AnyValue(APInt(ArgcTy->getIntegerBitWidth(), Args.size())));
-  auto ArgvOrErr = buildArgv(C, Args, ArgvTy->getPointerAddressSpace());
+  CallArgs.push_back(AnyValue(APInt(TLI.getIntSize(), Args.size())));
+  auto ArgvOrErr =
+      buildArgv(C, Args, FT->getParamType(1)->getPointerAddressSpace());
   if (!ArgvOrErr)
     return ArgvOrErr.takeError();
   CallArgs.push_back(std::move(*ArgvOrErr));
 
   if (NumParams == 3) {
-    Type *EnvpTy = FT->getParamType(2);
-    if (!EnvpTy->isPointerTy())
-      return createStringError(inconvertibleErrorCode(),
-                               "entry function has an invalid envp type");
-    auto EnvpOrErr = buildEmptyEnvp(C, EnvpTy->getPointerAddressSpace());
+    auto EnvpOrErr =
+        buildEmptyEnvp(C, FT->getParamType(2)->getPointerAddressSpace());
     if (!EnvpOrErr)
       return EnvpOrErr.takeError();
     CallArgs.push_back(std::move(*EnvpOrErr));
@@ -209,24 +281,28 @@ Expected<Result> runModule(Module &M, ArrayRef<std::string> Args,
 
   installRuntime(M, *Entry);
 
-  Context C(M, nullptr);
+  Context C(M, Opts.ParserContext);
   C.setMemoryLimit(Opts.MaxMemory);
+  C.setVScale(Opts.VScale);
   C.setMaxSteps(Opts.MaxSteps);
   C.setMaxStackDepth(Opts.MaxStackDepth);
+  C.setFusedMultiplyAdd(Opts.FuseFMulAdd);
   C.setDeterministic(Opts.Deterministic);
+  C.setUndefValueBehavior(Opts.UndefBehavior);
+  C.setNaNPropagationBehavior(Opts.NaNBehavior);
   C.reseed(Opts.Seed);
   if (!C.initGlobalValues())
     return createStringError(inconvertibleErrorCode(),
                              "failed to initialize global values");
 
-  auto CallArgsOrErr = buildArguments(C, *Entry, Args);
+  auto CallArgsOrErr = buildArguments(C, *Entry, Args, Err);
   if (!CallArgsOrErr)
     return CallArgsOrErr.takeError();
 
   Libc Runtime(Env, C);
   if (Error E = Runtime.initializeGlobals())
     return E;
-  HandlerImpl Handler(Runtime, Out, Err);
+  HandlerImpl Handler(Runtime, C, Out, Err, Opts.Verbose);
   AnyValue RetVal;
   ProgramExitInfo Exit = C.runFunction(*Entry, *CallArgsOrErr, RetVal, Handler);
   int ExitCode = getExitCode(Exit, RetVal);
