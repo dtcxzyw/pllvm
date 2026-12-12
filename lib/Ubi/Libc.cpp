@@ -1164,6 +1164,8 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     return Result;
   if (std::optional<AnyValue> Result = callErr(Callee, CB, Args, Exec))
     return Result;
+  if (std::optional<AnyValue> Result = callIpc(Callee, CB, Args, Exec))
+    return Result;
   return std::nullopt;
 }
 
