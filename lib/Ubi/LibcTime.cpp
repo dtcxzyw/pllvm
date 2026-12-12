@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -8,18 +9,27 @@
 #include "llvm/Support/Alignment.h"
 #include "llvm/Support/MathExtras.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
+#include <ctime>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace pllvm::ubi {
 
+using llvm::APFloat;
 using llvm::APInt;
 using llvm::ArrayRef;
+using llvm::StringRef;
 using llvm::Type;
 using llvm::ubi::AnyValue;
 using llvm::ubi::ExecutorBase;
+using llvm::ubi::MemAllocKind;
+using llvm::ubi::MemInitKind;
+using llvm::ubi::MemoryObject;
 
 /// Returns the fields of the target's struct timespec, including the explicit
 /// padding used when time_t is wider than long. Kept in sync with the layout
@@ -46,6 +56,206 @@ timespecFields(const TargetABI &ABI, CType TimeT) {
 static unsigned timespecNsecIndex(ArrayRef<CType> Fields,
                                   const TargetABI &ABI) {
   return Fields.size() == 3 && !ABI.isLittleEndian() ? 2 : 1;
+}
+
+namespace {
+
+/// Number of int fields at the start of the target struct tm.
+constexpr unsigned TmIntFieldCount = 9;
+
+/// Target layout information shared by the struct tm accessors.
+struct TmLayout {
+  CStructLayout Record;
+  unsigned IntBits = 0;
+  unsigned LongBits = 0;
+};
+
+/// A host struct tm plus the guest tm_zone string it points at.
+struct GuestTm {
+  std::tm Host{};
+  std::string Zone;
+  bool HasZone = false;
+};
+
+} // namespace
+
+/// Returns the target struct tm field types: nine ints, tm_gmtoff, tm_zone.
+static ArrayRef<CType> tmFieldTypes() {
+  static constexpr CType Fields[] = {
+      CType::Int, CType::Int, CType::Int, CType::Int,  CType::Int, CType::Int,
+      CType::Int, CType::Int, CType::Int, CType::Long, CType::Ptr};
+  return Fields;
+}
+
+static std::optional<TmLayout> getTmLayout(const TargetABI &ABI) {
+  std::optional<CStructLayout> Record = ABI.layout(tmFieldTypes());
+  std::optional<CTypeInfo> IntInfo = ABI.getCType(CType::Int);
+  std::optional<CTypeInfo> LongInfo = ABI.getCType(CType::Long);
+  if (!Record || !IntInfo || !LongInfo)
+    return std::nullopt;
+  return TmLayout{std::move(*Record), static_cast<unsigned>(IntInfo->Size * 8),
+                  static_cast<unsigned>(LongInfo->Size * 8)};
+}
+
+static AnyValue getNullPointer(llvm::ubi::Context &Ctx) {
+  return AnyValue::getNullValue(Ctx,
+                                llvm::PointerType::get(Ctx.getContext(), 0));
+}
+
+/// Point the host tm_zone at the owned zone string after the GuestTm moved.
+static void bindHostZone(GuestTm &Tm) {
+#if defined(_WIN32)
+  (void)Tm;
+#else
+  Tm.Host.tm_zone = Tm.HasZone ? Tm.Zone.c_str() : nullptr;
+#endif
+}
+
+static std::optional<GuestTm>
+loadGuestTm(llvm::ubi::Context &Ctx, ExecutorBase &Exec, MemoryObject &Obj,
+            uint64_t Offset, const TmLayout &Layout, StringRef Caller) {
+  Type *IntTy = Type::getIntNTy(Ctx.getContext(), Layout.IntBits);
+  int Fields[TmIntFieldCount];
+  for (unsigned I = 0; I != TmIntFieldCount; ++I) {
+    bool Undef = false;
+    AnyValue Value =
+        Ctx.load(Obj, Offset + Layout.Record.Fields[I].Offset, IntTy, &Undef);
+    if (Undef) {
+      Exec.reportImmediateUB() << Caller << ": uninitialized struct tm field.";
+      return std::nullopt;
+    }
+    if (!Value.isInteger())
+      return std::nullopt;
+    Fields[I] = static_cast<int>(Value.asInteger().getSExtValue());
+  }
+
+  GuestTm Result;
+  Result.Host.tm_sec = Fields[0];
+  Result.Host.tm_min = Fields[1];
+  Result.Host.tm_hour = Fields[2];
+  Result.Host.tm_mday = Fields[3];
+  Result.Host.tm_mon = Fields[4];
+  Result.Host.tm_year = Fields[5];
+  Result.Host.tm_wday = Fields[6];
+  Result.Host.tm_yday = Fields[7];
+  Result.Host.tm_isdst = Fields[8];
+
+#if !defined(_WIN32)
+  Type *LongTy = Type::getIntNTy(Ctx.getContext(), Layout.LongBits);
+  bool GmtoffUndef = false;
+  AnyValue Gmtoff =
+      Ctx.load(Obj, Offset + Layout.Record.Fields[TmIntFieldCount].Offset,
+               LongTy, &GmtoffUndef);
+  if (GmtoffUndef) {
+    Exec.reportImmediateUB() << Caller << ": uninitialized tm_gmtoff.";
+    return std::nullopt;
+  }
+  if (!Gmtoff.isInteger())
+    return std::nullopt;
+  Result.Host.tm_gmtoff = static_cast<long>(Gmtoff.asInteger().getSExtValue());
+#endif
+
+  Type *PtrTy = llvm::PointerType::get(Ctx.getContext(), 0);
+  bool ZoneUndef = false;
+  AnyValue Zone =
+      Ctx.load(Obj, Offset + Layout.Record.Fields[TmIntFieldCount + 1].Offset,
+               PtrTy, &ZoneUndef);
+  if (ZoneUndef) {
+    Exec.reportImmediateUB() << Caller << ": uninitialized tm_zone.";
+    return std::nullopt;
+  }
+  if (!Zone.isPointer())
+    return std::nullopt;
+  if (!Zone.asPointer().isNullPtr(0, Ctx.getDataLayout())) {
+    auto ZoneString = Exec.readCString(Zone.asPointer());
+    if (!ZoneString)
+      return std::nullopt;
+    Result.Zone = std::move(*ZoneString);
+    Result.HasZone = true;
+  }
+  return Result;
+}
+
+static bool fillGuestTm(llvm::ubi::Context &Ctx, MemoryObject &Obj,
+                        uint64_t Offset, const std::tm &Tm,
+                        const TmLayout &Layout) {
+  Type *IntTy = Type::getIntNTy(Ctx.getContext(), Layout.IntBits);
+  const int Fields[TmIntFieldCount] = {Tm.tm_sec,  Tm.tm_min,  Tm.tm_hour,
+                                       Tm.tm_mday, Tm.tm_mon,  Tm.tm_year,
+                                       Tm.tm_wday, Tm.tm_yday, Tm.tm_isdst};
+  for (unsigned I = 0; I != TmIntFieldCount; ++I)
+    Ctx.store(Obj, Offset + Layout.Record.Fields[I].Offset,
+              AnyValue(APInt(Layout.IntBits, static_cast<uint64_t>(Fields[I]),
+                             /*isSigned=*/true)),
+              IntTy);
+
+  long Gmtoff = 0;
+  const char *Zone = nullptr;
+#if !defined(_WIN32)
+  Gmtoff = Tm.tm_gmtoff;
+  Zone = Tm.tm_zone;
+#endif
+  Type *LongTy = Type::getIntNTy(Ctx.getContext(), Layout.LongBits);
+  Ctx.store(Obj, Offset + Layout.Record.Fields[TmIntFieldCount].Offset,
+            AnyValue(APInt(Layout.LongBits, static_cast<uint64_t>(Gmtoff),
+                           /*isSigned=*/true)),
+            LongTy);
+
+  AnyValue ZonePtr = getNullPointer(Ctx);
+  if (Zone) {
+    uint64_t Size = std::strlen(Zone) + 1;
+    uint64_t Align = Ctx.getDataLayout().getPointerABIAlignment(0).value();
+    auto ZoneObj =
+        Ctx.allocate(Size, Align, "tm_zone", 0, MemInitKind::Uninitialized,
+                     MemAllocKind::Global);
+    if (!ZoneObj)
+      return false;
+    Ctx.storeRawBytes(*ZoneObj, 0, Zone, Size);
+    ZonePtr = AnyValue(Ctx.deriveFromMemoryObject(ZoneObj));
+  }
+  Type *PtrTy = llvm::PointerType::get(Ctx.getContext(), 0);
+  Ctx.store(Obj, Offset + Layout.Record.Fields[TmIntFieldCount + 1].Offset,
+            ZonePtr, PtrTy);
+  return true;
+}
+
+static std::optional<int64_t>
+loadGuestTimeT(llvm::ubi::Context &Ctx, ExecutorBase &Exec, const AnyValue &Ptr,
+               const CTypeInfo &Info, StringRef Caller) {
+  auto [Obj, Offset] =
+      Exec.verifyMemAccess(Ptr.asPointer(), Info.Size, llvm::Align(Info.Align),
+                           /*IsStore=*/false);
+  if (!Obj)
+    return std::nullopt;
+
+  unsigned Bits = static_cast<unsigned>(Info.Size * 8);
+  bool Undef = false;
+  AnyValue Value =
+      Ctx.load(*Obj, Offset, Type::getIntNTy(Ctx.getContext(), Bits), &Undef);
+  if (Undef) {
+    Exec.reportImmediateUB() << Caller << ": uninitialized time_t.";
+    return std::nullopt;
+  }
+  if (!Value.isInteger())
+    return std::nullopt;
+  return Value.asInteger().getSExtValue();
+}
+
+static std::optional<AnyValue> getTimeTValue(const CTypeInfo &Info,
+                                             int64_t Value) {
+  unsigned Bits = static_cast<unsigned>(Info.Size * 8);
+  if (!llvm::isIntN(Bits, Value))
+    return std::nullopt;
+  return AnyValue(APInt(Bits, static_cast<uint64_t>(Value),
+                        /*isSigned=*/true));
+}
+
+static std::time_t hostTimegm(std::tm *Tm) {
+#if defined(_WIN32)
+  return _mkgmtime(Tm);
+#else
+  return ::timegm(Tm);
+#endif
 }
 
 std::optional<AnyValue> Libc::clock(ArrayRef<AnyValue> Args,
@@ -281,65 +491,364 @@ std::optional<AnyValue> Libc::clockGetRes(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::localtime(ArrayRef<AnyValue> Args,
                                         ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> TimeInfo = ABI->getCType(CType::TimeT);
+  std::optional<TmLayout> Layout = getTmLayout(*ABI);
+  if (!TimeInfo || !Layout) {
+    Exec.reportError() << "localtime: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  std::optional<int64_t> Seconds =
+      loadGuestTimeT(Ctx, Exec, Args[0], *TimeInfo, "localtime");
+  if (!Seconds)
+    return AnyValue::poison();
+
+  std::time_t HostTime = static_cast<std::time_t>(*Seconds);
+  std::tm *HostTm = std::localtime(&HostTime);
+  if (!HostTm) {
+    setErrno(ErrnoOverflow);
+    return nullPointer();
+  }
+
+  if (!TmLocalObj) {
+    auto Obj =
+        Ctx.allocate(Layout->Record.Size, Layout->Record.Align, "localtime", 0,
+                     MemInitKind::Zeroed, MemAllocKind::Global);
+    if (!Obj) {
+      setErrno(ErrnoNoMem);
+      return nullPointer();
+    }
+    TmLocalObj = std::move(Obj);
+  }
+  if (!fillGuestTm(Ctx, *TmLocalObj, 0, *HostTm, *Layout)) {
+    setErrno(ErrnoNoMem);
+    return nullPointer();
+  }
+  return AnyValue(Ctx.deriveFromMemoryObject(TmLocalObj));
 }
 
 std::optional<AnyValue> Libc::gmtime(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> TimeInfo = ABI->getCType(CType::TimeT);
+  std::optional<TmLayout> Layout = getTmLayout(*ABI);
+  if (!TimeInfo || !Layout) {
+    Exec.reportError() << "gmtime: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  std::optional<int64_t> Seconds =
+      loadGuestTimeT(Ctx, Exec, Args[0], *TimeInfo, "gmtime");
+  if (!Seconds)
+    return AnyValue::poison();
+
+  std::time_t HostTime = static_cast<std::time_t>(*Seconds);
+  std::tm *HostTm = std::gmtime(&HostTime);
+  if (!HostTm) {
+    setErrno(ErrnoOverflow);
+    return nullPointer();
+  }
+
+  if (!TmGmObj) {
+    auto Obj = Ctx.allocate(Layout->Record.Size, Layout->Record.Align, "gmtime",
+                            0, MemInitKind::Zeroed, MemAllocKind::Global);
+    if (!Obj) {
+      setErrno(ErrnoNoMem);
+      return nullPointer();
+    }
+    TmGmObj = std::move(Obj);
+  }
+  if (!fillGuestTm(Ctx, *TmGmObj, 0, *HostTm, *Layout)) {
+    setErrno(ErrnoNoMem);
+    return nullPointer();
+  }
+  return AnyValue(Ctx.deriveFromMemoryObject(TmGmObj));
 }
 
 std::optional<AnyValue> Libc::localtimeR(ArrayRef<AnyValue> Args,
                                          ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> TimeInfo = ABI->getCType(CType::TimeT);
+  std::optional<TmLayout> Layout = getTmLayout(*ABI);
+  if (!TimeInfo || !Layout) {
+    Exec.reportError() << "localtime_r: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  std::optional<int64_t> Seconds =
+      loadGuestTimeT(Ctx, Exec, Args[0], *TimeInfo, "localtime_r");
+  if (!Seconds)
+    return AnyValue::poison();
+
+  auto [Obj, Offset] =
+      Exec.verifyMemAccess(Args[1].asPointer(), Layout->Record.Size,
+                           llvm::Align(Layout->Record.Align),
+                           /*IsStore=*/true);
+  if (!Obj)
+    return AnyValue::poison();
+
+  std::time_t HostTime = static_cast<std::time_t>(*Seconds);
+  std::tm *HostTm = std::localtime(&HostTime);
+  if (!HostTm) {
+    setErrno(ErrnoOverflow);
+    return nullPointer();
+  }
+  if (!fillGuestTm(Ctx, *Obj, Offset, *HostTm, *Layout)) {
+    setErrno(ErrnoNoMem);
+    return nullPointer();
+  }
+  return Args[1];
 }
 
 std::optional<AnyValue> Libc::gmtimeR(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> TimeInfo = ABI->getCType(CType::TimeT);
+  std::optional<TmLayout> Layout = getTmLayout(*ABI);
+  if (!TimeInfo || !Layout) {
+    Exec.reportError() << "gmtime_r: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  std::optional<int64_t> Seconds =
+      loadGuestTimeT(Ctx, Exec, Args[0], *TimeInfo, "gmtime_r");
+  if (!Seconds)
+    return AnyValue::poison();
+
+  auto [Obj, Offset] =
+      Exec.verifyMemAccess(Args[1].asPointer(), Layout->Record.Size,
+                           llvm::Align(Layout->Record.Align),
+                           /*IsStore=*/true);
+  if (!Obj)
+    return AnyValue::poison();
+
+  std::time_t HostTime = static_cast<std::time_t>(*Seconds);
+  std::tm *HostTm = std::gmtime(&HostTime);
+  if (!HostTm) {
+    setErrno(ErrnoOverflow);
+    return nullPointer();
+  }
+  if (!fillGuestTm(Ctx, *Obj, Offset, *HostTm, *Layout)) {
+    setErrno(ErrnoNoMem);
+    return nullPointer();
+  }
+  return Args[1];
 }
 
 std::optional<AnyValue> Libc::mktime(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> TimeInfo = ABI->getCType(CType::TimeT);
+  std::optional<TmLayout> Layout = getTmLayout(*ABI);
+  if (!TimeInfo || !Layout) {
+    Exec.reportError() << "mktime: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  auto [Obj, Offset] =
+      Exec.verifyMemAccess(Args[0].asPointer(), Layout->Record.Size,
+                           llvm::Align(Layout->Record.Align),
+                           /*IsStore=*/false);
+  if (!Obj)
+    return AnyValue::poison();
+
+  std::optional<GuestTm> Guest =
+      loadGuestTm(Ctx, Exec, *Obj, Offset, *Layout, "mktime");
+  if (!Guest)
+    return AnyValue::poison();
+  bindHostZone(*Guest);
+
+  std::time_t HostResult = std::mktime(&Guest->Host);
+  if (std::optional<AnyValue> Result = getTimeTValue(*TimeInfo, HostResult))
+    return Result;
+
+  setErrno(ErrnoOverflow);
+  return AnyValue(APInt::getAllOnes(static_cast<unsigned>(TimeInfo->Size * 8)));
 }
 
 std::optional<AnyValue> Libc::timegm(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> TimeInfo = ABI->getCType(CType::TimeT);
+  std::optional<TmLayout> Layout = getTmLayout(*ABI);
+  if (!TimeInfo || !Layout) {
+    Exec.reportError() << "timegm: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  auto [Obj, Offset] =
+      Exec.verifyMemAccess(Args[0].asPointer(), Layout->Record.Size,
+                           llvm::Align(Layout->Record.Align),
+                           /*IsStore=*/false);
+  if (!Obj)
+    return AnyValue::poison();
+
+  std::optional<GuestTm> Guest =
+      loadGuestTm(Ctx, Exec, *Obj, Offset, *Layout, "timegm");
+  if (!Guest)
+    return AnyValue::poison();
+  bindHostZone(*Guest);
+
+  std::time_t HostResult = hostTimegm(&Guest->Host);
+  if (std::optional<AnyValue> Result = getTimeTValue(*TimeInfo, HostResult))
+    return Result;
+
+  setErrno(ErrnoOverflow);
+  return AnyValue(APInt::getAllOnes(static_cast<unsigned>(TimeInfo->Size * 8)));
 }
 
 std::optional<AnyValue> Libc::strftime(ArrayRef<AnyValue> Args,
                                        ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> SizeInfo = ABI->getCType(CType::SizeT);
+  std::optional<TmLayout> Layout = getTmLayout(*ABI);
+  if (!SizeInfo || !Layout) {
+    Exec.reportError() << "strftime: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  unsigned SizeTBits = static_cast<unsigned>(SizeInfo->Size * 8);
+  uint64_t Max = Args[1].asInteger().getZExtValue();
+
+  auto Format = Exec.readCString(Args[2].asPointer());
+  if (!Format)
+    return AnyValue::poison();
+
+  auto [TmObj, TmOffset] =
+      Exec.verifyMemAccess(Args[3].asPointer(), Layout->Record.Size,
+                           llvm::Align(Layout->Record.Align),
+                           /*IsStore=*/false);
+  if (!TmObj)
+    return AnyValue::poison();
+
+  std::optional<GuestTm> Guest =
+      loadGuestTm(Ctx, Exec, *TmObj, TmOffset, *Layout, "strftime");
+  if (!Guest)
+    return AnyValue::poison();
+
+  // A zero-sized buffer cannot hold even the terminating null, so the result
+  // is zero without accessing the destination.
+  if (Max == 0)
+    return AnyValue(APInt(SizeTBits, 0));
+
+  bindHostZone(*Guest);
+
+  constexpr uint64_t InitialBufferSize = 256;
+  std::vector<char> Buffer(
+      static_cast<size_t>(std::min(Max, InitialBufferSize)));
+  size_t Written = 0;
+  for (;;) {
+    Written = std::strftime(Buffer.data(), Buffer.size(), Format->c_str(),
+                            &Guest->Host);
+    if (Written != 0)
+      break;
+    if (Buffer.size() >= Max)
+      return AnyValue(APInt(SizeTBits, 0));
+    Buffer.resize(static_cast<size_t>(
+        std::min<uint64_t>(Max, static_cast<uint64_t>(Buffer.size()) * 2)));
+  }
+
+  auto [DestObj, DestOffset] =
+      Exec.verifyMemAccess(Args[0].asPointer(), Written + 1, llvm::Align(1),
+                           /*IsStore=*/true);
+  if (!DestObj)
+    return AnyValue::poison();
+  Ctx.storeRawBytes(*DestObj, DestOffset, Buffer.data(), Written + 1);
+  return AnyValue(APInt(SizeTBits, Written));
 }
 
 std::optional<AnyValue> Libc::difftime(ArrayRef<AnyValue> Args,
                                        ExecutorBase &Exec) {
-  (void)Args;
   (void)Exec;
-  return std::nullopt;
+  if (!ABI || !ABI->getCType(CType::TimeT))
+    return std::nullopt;
+
+  int64_t Time1 = Args[0].asInteger().getSExtValue();
+  int64_t Time0 = Args[1].asInteger().getSExtValue();
+  return AnyValue(
+      APFloat(static_cast<double>(Time1) - static_cast<double>(Time0)));
 }
 
 std::optional<AnyValue> Libc::clockNanosleep(ArrayRef<AnyValue> Args,
                                              ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<llvm::SmallVector<CType, 3>> Fields =
+      timespecFields(*ABI, CType::TimeT);
+  if (!Fields) {
+    Exec.reportError() << "clock_nanosleep: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  std::optional<CStructLayout> Layout = ABI->layout(*Fields);
+  if (!Layout) {
+    Exec.reportError() << "clock_nanosleep: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  std::optional<CTypeInfo> TimeInfo = ABI->getCType(CType::TimeT);
+  std::optional<CTypeInfo> LongInfo = ABI->getCType(CType::Long);
+  if (!TimeInfo || !LongInfo) {
+    Exec.reportError() << "clock_nanosleep: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  auto [Obj, Offset] = Exec.verifyMemAccess(Args[2].asPointer(), Layout->Size,
+                                            llvm::Align(Layout->Align),
+                                            /*IsStore=*/false);
+  if (!Obj)
+    return AnyValue::poison();
+
+  unsigned TimeBits = static_cast<unsigned>(TimeInfo->Size * 8);
+  unsigned LongBits = static_cast<unsigned>(LongInfo->Size * 8);
+  unsigned NsecIndex = timespecNsecIndex(*Fields, *ABI);
+
+  bool SecUndef = false;
+  AnyValue SecValue =
+      Ctx.load(*Obj, Offset + Layout->Fields[0].Offset,
+               Type::getIntNTy(Ctx.getContext(), TimeBits), &SecUndef);
+  bool NsecUndef = false;
+  AnyValue NsecValue =
+      Ctx.load(*Obj, Offset + Layout->Fields[NsecIndex].Offset,
+               Type::getIntNTy(Ctx.getContext(), LongBits), &NsecUndef);
+  if (SecUndef || NsecUndef) {
+    Exec.reportImmediateUB() << "clock_nanosleep: uninitialized timespec.";
+    return AnyValue::poison();
+  }
+  if (!SecValue.isInteger() || !NsecValue.isInteger())
+    return AnyValue::poison();
+
+  int64_t Sec = SecValue.asInteger().getSExtValue();
+  int64_t Nsec = NsecValue.asInteger().getSExtValue();
+  if (Sec < 0 || Nsec < 0 || Nsec >= 1'000'000'000)
+    return AnyValue(APInt(Exec.getIntSize(), ErrnoInvalid));
+
+  const auto &RemPtr = Args[3].asPointer();
+  if (!RemPtr.isNullPtr(0, Ctx.getDataLayout())) {
+    auto RemAccess =
+        Exec.verifyMemAccess(RemPtr, Layout->Size, llvm::Align(Layout->Align),
+                             /*IsStore=*/true);
+    if (!RemAccess.first)
+      return AnyValue::poison();
+  }
+
+  return AnyValue(APInt(Exec.getIntSize(), 0));
 }
 
 } // namespace pllvm::ubi

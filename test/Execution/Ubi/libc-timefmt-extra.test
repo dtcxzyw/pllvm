@@ -1,0 +1,104 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s | %FileCheck %s
+; CHECK: gmtime_r=1
+; CHECK-NEXT: date=1970-01-01 00:00:00 wday=4 yday=0 gmtoff=0
+; CHECK-NEXT: strftime=19 buf=1970-01-01 00:00:00 nul=0
+; CHECK-NEXT: strftime0=0
+; CHECK-NEXT: difftime=60.000000
+; CHECK-NEXT: clock_nanosleep=0 rem=7,7
+; CHECK-NEXT: timegm=0
+; CHECK-NEXT: gmtime=1 hour=0 cached=1
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+%struct.tm = type { i32, i32, i32, i32, i32, i32, i32, i32, i32, i64, ptr }
+%struct.timespec = type { i64, i64 }
+
+@epoch = global i64 0
+@tm = global %struct.tm zeroinitializer, align 8
+@buf = global [32 x i8] zeroinitializer, align 8
+@req = global %struct.timespec { i64 1, i64 0 }, align 8
+@rem = global %struct.timespec { i64 7, i64 7 }, align 8
+
+@fmt_date = private constant [18 x i8] c"%Y-%m-%d %H:%M:%S\00"
+@fmt_gmtime_r = private constant [13 x i8] c"gmtime_r=%d\0A\00"
+@fmt_date_line = private constant [63 x i8] c"date=%04d-%02d-%02d %02d:%02d:%02d wday=%d yday=%d gmtoff=%ld\0A\00"
+@fmt_strftime = private constant [28 x i8] c"strftime=%ld buf=%s nul=%d\0A\00"
+@fmt_strftime0 = private constant [15 x i8] c"strftime0=%ld\0A\00"
+@fmt_difftime = private constant [13 x i8] c"difftime=%f\0A\00"
+@fmt_cn = private constant [32 x i8] c"clock_nanosleep=%d rem=%ld,%ld\0A\00"
+@fmt_timegm = private constant [13 x i8] c"timegm=%lld\0A\00"
+@fmt_gmtime = private constant [29 x i8] c"gmtime=%d hour=%d cached=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @gmtime_r(ptr, ptr)
+declare ptr @gmtime(ptr)
+declare i64 @timegm(ptr)
+declare i64 @strftime(ptr, i64, ptr, ptr)
+declare double @difftime(i64, i64)
+declare i32 @clock_nanosleep(i32, i32, ptr, ptr)
+
+define i32 @main() {
+entry:
+  %r = call ptr @gmtime_r(ptr @epoch, ptr @tm)
+  %isnull = icmp eq ptr %r, null
+  %ok = xor i1 %isnull, true
+  %oki = zext i1 %ok to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_gmtime_r, i32 %oki)
+
+  %secp = getelementptr %struct.tm, ptr @tm, i64 0, i32 0
+  %sec = load i32, ptr %secp
+  %minp = getelementptr %struct.tm, ptr @tm, i64 0, i32 1
+  %min = load i32, ptr %minp
+  %hourp = getelementptr %struct.tm, ptr @tm, i64 0, i32 2
+  %hour = load i32, ptr %hourp
+  %mdayp = getelementptr %struct.tm, ptr @tm, i64 0, i32 3
+  %mday = load i32, ptr %mdayp
+  %monp = getelementptr %struct.tm, ptr @tm, i64 0, i32 4
+  %mon = load i32, ptr %monp
+  %yearp = getelementptr %struct.tm, ptr @tm, i64 0, i32 5
+  %year = load i32, ptr %yearp
+  %wdayp = getelementptr %struct.tm, ptr @tm, i64 0, i32 6
+  %wday = load i32, ptr %wdayp
+  %ydayp = getelementptr %struct.tm, ptr @tm, i64 0, i32 7
+  %yday = load i32, ptr %ydayp
+  %gmtoffp = getelementptr %struct.tm, ptr @tm, i64 0, i32 9
+  %gmtoff = load i64, ptr %gmtoffp
+  %yearfull = add i32 %year, 1900
+  %mon1 = add i32 %mon, 1
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_date_line, i32 %yearfull, i32 %mon1, i32 %mday, i32 %hour, i32 %min, i32 %sec, i32 %wday, i32 %yday, i64 %gmtoff)
+
+  %sf = call i64 @strftime(ptr @buf, i64 32, ptr @fmt_date, ptr @tm)
+  %nulp = getelementptr [32 x i8], ptr @buf, i64 0, i64 19
+  %nul = load i8, ptr %nulp
+  %nuli = zext i8 %nul to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_strftime, i64 %sf, ptr @buf, i32 %nuli)
+
+  %sf0 = call i64 @strftime(ptr @buf, i64 0, ptr @fmt_date, ptr @tm)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_strftime0, i64 %sf0)
+
+  %diff = call double @difftime(i64 100, i64 40)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_difftime, double %diff)
+
+  %cn = call i32 @clock_nanosleep(i32 0, i32 0, ptr @req, ptr @rem)
+  %remsp = getelementptr %struct.timespec, ptr @rem, i64 0, i32 0
+  %rems = load i64, ptr %remsp
+  %remnsp = getelementptr %struct.timespec, ptr @rem, i64 0, i32 1
+  %remns = load i64, ptr %remnsp
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_cn, i32 %cn, i64 %rems, i64 %remns)
+
+  %tg = call i64 @timegm(ptr @tm)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_timegm, i64 %tg)
+
+  %g = call ptr @gmtime(ptr @epoch)
+  %gnull = icmp eq ptr %g, null
+  %gok = xor i1 %gnull, true
+  %goki = zext i1 %gok to i32
+  %ghourp = getelementptr %struct.tm, ptr %g, i64 0, i32 2
+  %ghour = load i32, ptr %ghourp
+  %g2 = call ptr @gmtime(ptr @epoch)
+  %same = icmp eq ptr %g, %g2
+  %samei = zext i1 %same to i32
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_gmtime, i32 %goki, i32 %ghour, i32 %samei)
+  ret i32 0
+}
