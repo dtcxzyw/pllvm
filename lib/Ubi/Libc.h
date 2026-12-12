@@ -282,6 +282,12 @@ private:
   clockGetRes(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
               llvm::ubi::ExecutorBase &Exec);
   std::optional<llvm::ubi::AnyValue>
+  times(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+        llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  clockGetCpuClockId(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+                     llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
   localtime(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
             llvm::ubi::ExecutorBase &Exec);
   std::optional<llvm::ubi::AnyValue>

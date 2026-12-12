@@ -962,6 +962,10 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return usleep(Args, Exec);
     case LibcFunc::ClockGetRes:
       return clockGetRes(Args, Exec);
+    case LibcFunc::Times:
+      return times(Args, Exec);
+    case LibcFunc::ClockGetCpuClockId:
+      return clockGetCpuClockId(Args, Exec);
     case LibcFunc::Localtime:
       return localtime(Args, Exec);
     case LibcFunc::Gmtime:

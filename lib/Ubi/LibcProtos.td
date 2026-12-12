@@ -642,6 +642,20 @@ def ClockGetRes : LibcFunc {
   let Params = [ClockIdT, Ptr];
 }
 
+// clock_t times(struct tms *buf);
+def Times : LibcFunc {
+  let Name = "times";
+  let Return = Long;
+  let Params = [Ptr];
+}
+
+// int clock_getcpuclockid(pid_t pid, clockid_t *clock_id);
+def ClockGetCpuClockId : LibcFunc {
+  let Name = "clock_getcpuclockid";
+  let Return = Int;
+  let Params = [Int, Ptr];
+}
+
 // int fseek(FILE *stream, long offset, int whence);
 def Fseek : LibcFunc {
   let Name = "fseek";
