@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
+#include "LibcUB.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -74,6 +75,8 @@ static bool storePointerSlot(const AnyValue &Slot, const AnyValue &Value,
 
 std::optional<AnyValue> Libc::strlen(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strlen", "string", Exec, Ctx))
+    return AnyValue::poison();
   auto Str = Exec.readCString(Args[0].asPointer());
   if (!Str)
     return AnyValue::poison();
@@ -82,6 +85,8 @@ std::optional<AnyValue> Libc::strlen(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strnlen(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strnlen", "string", Exec, Ctx))
+    return AnyValue::poison();
   bool Terminated = false;
   auto Bytes = readStringUpTo(Args[0], Args[1].asInteger().getZExtValue(),
                               Terminated, Exec);
@@ -92,6 +97,9 @@ std::optional<AnyValue> Libc::strnlen(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strcmp(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strcmp", "first string", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "strcmp", "second string", Exec, Ctx))
+    return AnyValue::poison();
   auto A = Exec.readCString(Args[0].asPointer());
   auto B = Exec.readCString(Args[1].asPointer());
   if (!A || !B)
@@ -114,6 +122,9 @@ std::optional<AnyValue> Libc::strcmp(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strncmp(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strncmp", "first string", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "strncmp", "second string", Exec, Ctx))
+    return AnyValue::poison();
   uint64_t Max = Args[2].asInteger().getZExtValue();
   bool ATerminated = false;
   bool BTerminated = false;
@@ -135,8 +146,17 @@ std::optional<AnyValue> Libc::strncmp(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strcpy(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strcpy", "destination", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "strcpy", "source", Exec, Ctx))
+    return AnyValue::poison();
+
   auto Src = Exec.readCString(Args[1].asPointer());
   if (!Src)
+    return AnyValue::poison();
+
+  uint64_t Size = Src->size() + 1;
+  if (!checkNoOverlap(Args[0].asPointer(), Size, Args[1].asPointer(), Size,
+                      "strcpy", "source", "destination", Exec))
     return AnyValue::poison();
 
   std::vector<uint8_t> Bytes(Src->begin(), Src->end());
@@ -148,7 +168,15 @@ std::optional<AnyValue> Libc::strcpy(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strncpy(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strncpy", "destination", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "strncpy", "source", Exec, Ctx))
+    return AnyValue::poison();
+
   uint64_t Max = Args[2].asInteger().getZExtValue();
+  if (!checkNoOverlap(Args[0].asPointer(), Max, Args[1].asPointer(), Max,
+                      "strncpy", "source", "destination", Exec))
+    return AnyValue::poison();
+
   bool Terminated = false;
   auto Src = readStringUpTo(Args[1], Max, Terminated, Exec);
   if (!Src)
@@ -163,9 +191,19 @@ std::optional<AnyValue> Libc::strncpy(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strcat(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strcat", "destination", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "strcat", "source", Exec, Ctx))
+    return AnyValue::poison();
+
   auto Dest = Exec.readCString(Args[0].asPointer());
   auto Src = Exec.readCString(Args[1].asPointer());
   if (!Dest || !Src)
+    return AnyValue::poison();
+
+  uint64_t SrcSize = Src->size() + 1;
+  if (!checkNoOverlap(Args[0].asPointer(), Dest->size() + SrcSize,
+                      Args[1].asPointer(), SrcSize, "strcat", "source",
+                      "destination", Exec))
     return AnyValue::poison();
 
   std::vector<uint8_t> Bytes(Src->begin(), Src->end());
@@ -177,6 +215,10 @@ std::optional<AnyValue> Libc::strcat(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strncat(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strncat", "destination", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "strncat", "source", Exec, Ctx))
+    return AnyValue::poison();
+
   auto Dest = Exec.readCString(Args[0].asPointer());
   if (!Dest)
     return AnyValue::poison();
@@ -185,6 +227,13 @@ std::optional<AnyValue> Libc::strncat(ArrayRef<AnyValue> Args,
   bool Terminated = false;
   auto Src = readStringUpTo(Args[1], Max, Terminated, Exec);
   if (!Src)
+    return AnyValue::poison();
+
+  uint64_t WrittenSize = Src->size() + 1;
+  uint64_t SrcSize = Terminated ? WrittenSize : Max;
+  if (!checkNoOverlap(Args[0].asPointer(), Dest->size() + WrittenSize,
+                      Args[1].asPointer(), SrcSize, "strncat", "source",
+                      "destination", Exec))
     return AnyValue::poison();
 
   std::vector<uint8_t> Bytes = *Src;
@@ -196,6 +245,8 @@ std::optional<AnyValue> Libc::strncat(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strchr(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strchr", "string", Exec, Ctx))
+    return AnyValue::poison();
   unsigned char Target =
       static_cast<unsigned char>(Args[1].asInteger().getZExtValue());
   const auto &Ptr = Args[0].asPointer();
@@ -213,6 +264,8 @@ std::optional<AnyValue> Libc::strchr(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strrchr(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strrchr", "string", Exec, Ctx))
+    return AnyValue::poison();
   unsigned char Target =
       static_cast<unsigned char>(Args[1].asInteger().getZExtValue());
   const auto &Ptr = Args[0].asPointer();
@@ -233,6 +286,9 @@ std::optional<AnyValue> Libc::strrchr(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strstr(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strstr", "haystack", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "strstr", "needle", Exec, Ctx))
+    return AnyValue::poison();
   auto Haystack = Exec.readCString(Args[0].asPointer());
   auto Needle = Exec.readCString(Args[1].asPointer());
   if (!Haystack || !Needle)
@@ -246,6 +302,9 @@ std::optional<AnyValue> Libc::strstr(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::memcmp(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "memcmp", "first buffer", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "memcmp", "second buffer", Exec, Ctx))
+    return AnyValue::poison();
   uint64_t Size = Args[2].asInteger().getZExtValue();
   auto A = loadBytes(Args[0], Size, Exec);
   auto B = loadBytes(Args[1], Size, Exec);
@@ -265,6 +324,8 @@ std::optional<AnyValue> Libc::memcmp(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::memchr(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "memchr", "buffer", Exec, Ctx))
+    return AnyValue::poison();
   uint64_t Size = Args[2].asInteger().getZExtValue();
   auto Bytes = loadBytes(Args[0], Size, Exec);
   if (!Bytes)
@@ -280,6 +341,8 @@ std::optional<AnyValue> Libc::memchr(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strdup(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strdup", "string", Exec, Ctx))
+    return AnyValue::poison();
   auto Str = Exec.readCString(Args[0].asPointer());
   if (!Str)
     return AnyValue::poison();
@@ -295,6 +358,9 @@ std::optional<AnyValue> Libc::strdup(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strspn(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strspn", "string", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "strspn", "accept", Exec, Ctx))
+    return AnyValue::poison();
   auto S = Exec.readCString(Args[0].asPointer());
   auto Accept = Exec.readCString(Args[1].asPointer());
   if (!S || !Accept)
@@ -308,6 +374,9 @@ std::optional<AnyValue> Libc::strspn(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strcspn(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strcspn", "string", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "strcspn", "reject", Exec, Ctx))
+    return AnyValue::poison();
   auto S = Exec.readCString(Args[0].asPointer());
   auto Reject = Exec.readCString(Args[1].asPointer());
   if (!S || !Reject)
@@ -321,6 +390,9 @@ std::optional<AnyValue> Libc::strcspn(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strpbrk(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strpbrk", "string", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "strpbrk", "accept", Exec, Ctx))
+    return AnyValue::poison();
   auto S = Exec.readCString(Args[0].asPointer());
   auto Accept = Exec.readCString(Args[1].asPointer());
   if (!S || !Accept)
@@ -334,6 +406,8 @@ std::optional<AnyValue> Libc::strpbrk(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strndup(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strndup", "string", Exec, Ctx))
+    return AnyValue::poison();
   uint64_t Max = Args[1].asInteger().getZExtValue();
   bool Terminated = false;
   auto Bytes = readStringUpTo(Args[0], Max, Terminated, Exec);
@@ -357,10 +431,16 @@ std::optional<AnyValue> Libc::strcoll(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strtok(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[1], "strtok", "delimiters", Exec, Ctx))
+    return AnyValue::poison();
+
   llvm::ubi::Pointer Start = Args[0].asPointer();
   if (Start.isNullPtr(0, Ctx.getDataLayout())) {
-    if (!StrtokNext)
-      return nullPointer();
+    if (!StrtokNext) {
+      Exec.reportImmediateUB()
+          << "strtok: null string pointer without a saved context.";
+      return AnyValue::poison();
+    }
     Start = *StrtokNext;
   }
 
@@ -405,14 +485,21 @@ std::optional<AnyValue> Libc::strtok(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strtokR(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[1], "strtok_r", "delimiters", Exec, Ctx) ||
+      !checkNonNullPointer(Args[2], "strtok_r", "saveptr", Exec, Ctx))
+    return AnyValue::poison();
+
   llvm::ubi::Pointer Start = Args[0].asPointer();
   if (Start.isNullPtr(0, Ctx.getDataLayout())) {
     auto Saved = loadPointerSlot(Args[2], Ctx, Exec);
     if (!Saved)
       return AnyValue::poison();
     Start = Saved->asPointer();
-    if (Start.isNullPtr(0, Ctx.getDataLayout()))
-      return nullPointer();
+    if (Start.isNullPtr(0, Ctx.getDataLayout())) {
+      Exec.reportImmediateUB()
+          << "strtok_r: null *saveptr without a saved context.";
+      return AnyValue::poison();
+    }
   }
 
   auto Delimiters = Exec.readCString(Args[1].asPointer());
@@ -460,6 +547,9 @@ std::optional<AnyValue> Libc::strtokR(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strcasecmp(ArrayRef<AnyValue> Args,
                                          ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strcasecmp", "first string", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "strcasecmp", "second string", Exec, Ctx))
+    return AnyValue::poison();
   auto A = Exec.readCString(Args[0].asPointer());
   auto B = Exec.readCString(Args[1].asPointer());
   if (!A || !B)
@@ -482,6 +572,9 @@ std::optional<AnyValue> Libc::strcasecmp(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strncasecmp(ArrayRef<AnyValue> Args,
                                           ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strncasecmp", "first string", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "strncasecmp", "second string", Exec, Ctx))
+    return AnyValue::poison();
   uint64_t Max = Args[2].asInteger().getZExtValue();
   bool ATerminated = false;
   bool BTerminated = false;
@@ -505,6 +598,9 @@ std::optional<AnyValue> Libc::strncasecmp(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::memmem(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "memmem", "haystack", Exec, Ctx) ||
+      !checkNonNullPointer(Args[2], "memmem", "needle", Exec, Ctx))
+    return AnyValue::poison();
   uint64_t HaystackLength = Args[1].asInteger().getZExtValue();
   uint64_t NeedleLength = Args[3].asInteger().getZExtValue();
   auto Haystack = loadBytes(Args[0], HaystackLength, Exec);
@@ -524,6 +620,8 @@ std::optional<AnyValue> Libc::memmem(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::memrchr(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "memrchr", "buffer", Exec, Ctx))
+    return AnyValue::poison();
   uint64_t Size = Args[2].asInteger().getZExtValue();
   auto Bytes = loadBytes(Args[0], Size, Exec);
   if (!Bytes)
@@ -539,6 +637,9 @@ std::optional<AnyValue> Libc::memrchr(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strsep(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strsep", "stringp", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "strsep", "delimiters", Exec, Ctx))
+    return AnyValue::poison();
   auto Slot = loadPointerSlot(Args[0], Ctx, Exec);
   if (!Slot)
     return AnyValue::poison();

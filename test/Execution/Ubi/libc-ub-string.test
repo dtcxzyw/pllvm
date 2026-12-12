@@ -1,0 +1,180 @@
+; // clang-format off: lit tests are LLVM IR.
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry strcpy_overlap_main %s -- 2>&1 | %FileCheck %s --check-prefix=STRCPY_OVERLAP
+; RUN: %not %pllvm --ubi --ubi-entry strcat_overlap_main %s -- 2>&1 | %FileCheck %s --check-prefix=STRCAT_OVERLAP
+; RUN: %not %pllvm --ubi --ubi-entry strlen_null_main %s -- 2>&1 | %FileCheck %s --check-prefix=STRLEN_NULL
+; RUN: %not %pllvm --ubi --ubi-entry strcpy_null_main %s -- 2>&1 | %FileCheck %s --check-prefix=STRCPY_NULL
+; RUN: %not %pllvm --ubi --ubi-entry memchr_null_main %s -- 2>&1 | %FileCheck %s --check-prefix=MEMCHR_NULL
+; RUN: %not %pllvm --ubi --ubi-entry strtokr_saveptr_null_main %s -- 2>&1 | %FileCheck %s --check-prefix=STRTOKR_SAVEPTR_NULL
+; RUN: %not %pllvm --ubi --ubi-entry strtokr_state_null_main %s -- 2>&1 | %FileCheck %s --check-prefix=STRTOKR_STATE_NULL
+; RUN: %not %pllvm --ubi --ubi-entry strtok_null_main %s -- 2>&1 | %FileCheck %s --check-prefix=STRTOK_NULL
+
+; CHECK: dst=hello world
+; CHECK-NEXT: pad=abcde
+; CHECK-NEXT: tok=alpha
+; CHECK-NEXT: tok=beta
+; CHECK-NEXT: tok=gamma
+; CHECK-NEXT: tok-null=1
+; CHECK-NEXT: tokr=alpha
+; CHECK-NEXT: tokr=beta
+; CHECK-NEXT: tokr=gamma
+; CHECK-NEXT: tokr-null=1
+; CHECK-NEXT: sep=one
+; CHECK-NEXT: sep=two
+; CHECK-NEXT: sep=three
+; CHECK-NEXT: sep-null=1
+; CHECK-NEXT: memmem=needleyy
+; CHECK-NEXT: memmem-empty=xxneedleyy
+; STRCPY_OVERLAP: UB: strcpy: source and destination overlap.
+; STRCAT_OVERLAP: UB: strcat: source and destination overlap.
+; STRLEN_NULL: UB: strlen: null string pointer.
+; STRCPY_NULL: UB: strcpy: null destination pointer.
+; MEMCHR_NULL: UB: memchr: null buffer pointer.
+; STRTOKR_SAVEPTR_NULL: UB: strtok_r: null saveptr pointer.
+; STRTOKR_STATE_NULL: UB: strtok_r: null *saveptr without a saved context.
+; STRTOK_NULL: UB: strtok: null string pointer without a saved context.
+
+@src = private constant [6 x i8] c"hello\00"
+@suffix = private constant [7 x i8] c" world\00"
+@dst = global [16 x i8] zeroinitializer
+@pad_src = private constant [4 x i8] c"abc\00"
+@pad_dst = global [8 x i8] zeroinitializer
+@pad_suffix = private constant [3 x i8] c"de\00"
+@tokstr = global [19 x i8] c",,alpha,beta;gamma\00"
+@tokdelim = private constant [3 x i8] c",;\00"
+@tokrstr = global [19 x i8] c"  alpha beta gamma\00"
+@tokrdelim = private constant [2 x i8] c" \00"
+@sepstr = global [14 x i8] c"one:two:three\00"
+@sepdelim = private constant [2 x i8] c":\00"
+@haystack = private constant [11 x i8] c"xxneedleyy\00"
+@needle = private constant [7 x i8] c"needle\00"
+@overlap_strcpy = global [8 x i8] c"abcdefg\00"
+@overlap_strcat = global [4 x i8] c"abc\00"
+
+@fmt_dst = private constant [8 x i8] c"dst=%s\0A\00"
+@fmt_pad = private constant [8 x i8] c"pad=%s\0A\00"
+@fmt_tok = private constant [8 x i8] c"tok=%s\0A\00"
+@fmt_tok_null = private constant [13 x i8] c"tok-null=%d\0A\00"
+@fmt_tokr = private constant [9 x i8] c"tokr=%s\0A\00"
+@fmt_tokr_null = private constant [14 x i8] c"tokr-null=%d\0A\00"
+@fmt_sep = private constant [8 x i8] c"sep=%s\0A\00"
+@fmt_sep_null = private constant [13 x i8] c"sep-null=%d\0A\00"
+@fmt_memmem = private constant [11 x i8] c"memmem=%s\0A\00"
+@fmt_memmem_empty = private constant [17 x i8] c"memmem-empty=%s\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @strcpy(ptr, ptr)
+declare ptr @strncpy(ptr, ptr, i64)
+declare ptr @strcat(ptr, ptr)
+declare ptr @strncat(ptr, ptr, i64)
+declare i64 @strlen(ptr)
+declare ptr @memchr(ptr, i32, i64)
+declare ptr @strtok(ptr, ptr)
+declare ptr @strtok_r(ptr, ptr, ptr)
+declare ptr @strsep(ptr, ptr)
+declare ptr @memmem(ptr, i64, ptr, i64)
+
+define i32 @main() {
+entry:
+  call ptr @strcpy(ptr @dst, ptr @src)
+  call ptr @strcat(ptr @dst, ptr @suffix)
+  %r1 = call i32 (ptr, ...) @printf(ptr @fmt_dst, ptr @dst)
+
+  call ptr @strncpy(ptr @pad_dst, ptr @pad_src, i64 5)
+  call ptr @strncat(ptr @pad_dst, ptr @pad_suffix, i64 2)
+  %r2 = call i32 (ptr, ...) @printf(ptr @fmt_pad, ptr @pad_dst)
+
+  %t1 = call ptr @strtok(ptr @tokstr, ptr @tokdelim)
+  %r3 = call i32 (ptr, ...) @printf(ptr @fmt_tok, ptr %t1)
+  %t2 = call ptr @strtok(ptr null, ptr @tokdelim)
+  %r4 = call i32 (ptr, ...) @printf(ptr @fmt_tok, ptr %t2)
+  %t3 = call ptr @strtok(ptr null, ptr @tokdelim)
+  %r5 = call i32 (ptr, ...) @printf(ptr @fmt_tok, ptr %t3)
+  %t4 = call ptr @strtok(ptr null, ptr @tokdelim)
+  %t4.null = icmp eq ptr %t4, null
+  %t4.i = zext i1 %t4.null to i32
+  %r6 = call i32 (ptr, ...) @printf(ptr @fmt_tok_null, i32 %t4.i)
+
+  %save = alloca ptr
+  store ptr null, ptr %save
+  %u1 = call ptr @strtok_r(ptr @tokrstr, ptr @tokrdelim, ptr %save)
+  %r7 = call i32 (ptr, ...) @printf(ptr @fmt_tokr, ptr %u1)
+  %u2 = call ptr @strtok_r(ptr null, ptr @tokrdelim, ptr %save)
+  %r8 = call i32 (ptr, ...) @printf(ptr @fmt_tokr, ptr %u2)
+  %u3 = call ptr @strtok_r(ptr null, ptr @tokrdelim, ptr %save)
+  %r9 = call i32 (ptr, ...) @printf(ptr @fmt_tokr, ptr %u3)
+  %u4 = call ptr @strtok_r(ptr null, ptr @tokrdelim, ptr %save)
+  %u4.null = icmp eq ptr %u4, null
+  %u4.i = zext i1 %u4.null to i32
+  %r10 = call i32 (ptr, ...) @printf(ptr @fmt_tokr_null, i32 %u4.i)
+
+  %pp = alloca ptr
+  store ptr @sepstr, ptr %pp
+  %s1 = call ptr @strsep(ptr %pp, ptr @sepdelim)
+  %r11 = call i32 (ptr, ...) @printf(ptr @fmt_sep, ptr %s1)
+  %s2 = call ptr @strsep(ptr %pp, ptr @sepdelim)
+  %r12 = call i32 (ptr, ...) @printf(ptr @fmt_sep, ptr %s2)
+  %s3 = call ptr @strsep(ptr %pp, ptr @sepdelim)
+  %r13 = call i32 (ptr, ...) @printf(ptr @fmt_sep, ptr %s3)
+  %s4 = call ptr @strsep(ptr %pp, ptr @sepdelim)
+  %s4.null = icmp eq ptr %s4, null
+  %s4.i = zext i1 %s4.null to i32
+  %r14 = call i32 (ptr, ...) @printf(ptr @fmt_sep_null, i32 %s4.i)
+
+  %m1 = call ptr @memmem(ptr @haystack, i64 10, ptr @needle, i64 6)
+  %r15 = call i32 (ptr, ...) @printf(ptr @fmt_memmem, ptr %m1)
+  %m2 = call ptr @memmem(ptr @haystack, i64 10, ptr @needle, i64 0)
+  %r16 = call i32 (ptr, ...) @printf(ptr @fmt_memmem_empty, ptr %m2)
+
+  ret i32 0
+}
+
+define i32 @strcpy_overlap_main() {
+entry:
+  %r = call ptr @strcpy(ptr @overlap_strcpy, ptr @overlap_strcpy)
+  ret i32 0
+}
+
+define i32 @strcat_overlap_main() {
+entry:
+  %r = call ptr @strcat(ptr @overlap_strcat, ptr @overlap_strcat)
+  ret i32 0
+}
+
+define i32 @strlen_null_main() {
+entry:
+  %r = call i64 @strlen(ptr null)
+  ret i32 0
+}
+
+define i32 @strcpy_null_main() {
+entry:
+  %r = call ptr @strcpy(ptr null, ptr @src)
+  ret i32 0
+}
+
+define i32 @memchr_null_main() {
+entry:
+  %r = call ptr @memchr(ptr null, i32 0, i64 0)
+  ret i32 0
+}
+
+define i32 @strtokr_saveptr_null_main() {
+entry:
+  %r = call ptr @strtok_r(ptr @tokrstr, ptr @tokrdelim, ptr null)
+  ret i32 0
+}
+
+define i32 @strtokr_state_null_main() {
+entry:
+  %save = alloca ptr
+  store ptr null, ptr %save
+  %r = call ptr @strtok_r(ptr null, ptr @tokrdelim, ptr %save)
+  ret i32 0
+}
+
+define i32 @strtok_null_main() {
+entry:
+  %r = call ptr @strtok(ptr null, ptr @tokdelim)
+  ret i32 0
+}
