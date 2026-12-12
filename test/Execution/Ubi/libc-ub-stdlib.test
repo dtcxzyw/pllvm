@@ -1,0 +1,204 @@
+; RUN: %pllvm --ubi --ubi-deterministic --ubi-entry valid_main %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry bad_base_main %s -- 2>&1 | %FileCheck %s --check-prefix=BAD-BASE
+; RUN: %not %pllvm --ubi --ubi-entry null_nptr_main %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-NPTR
+; RUN: %not %pllvm --ubi --ubi-entry atoi_overflow_main %s -- 2>&1 | %FileCheck %s --check-prefix=ATOI
+; RUN: %not %pllvm --ubi --ubi-entry abs_min_main %s -- 2>&1 | %FileCheck %s --check-prefix=ABS
+; RUN: %not %pllvm --ubi --ubi-entry aligned_size_main %s -- 2>&1 | %FileCheck %s --check-prefix=ALIGNED-SIZE
+; RUN: %not %pllvm --ubi --ubi-entry posix_null_main %s -- 2>&1 | %FileCheck %s --check-prefix=POSIX
+; RUN: %not %pllvm --ubi --ubi-entry strtod_null_main %s -- 2>&1 | %FileCheck %s --check-prefix=STRTOD
+; RUN: %not %pllvm --ubi --ubi-entry strtof_null_main %s -- 2>&1 | %FileCheck %s --check-prefix=STRTOF
+; RUN: %not %pllvm --ubi --ubi-entry atol_overflow_main %s -- 2>&1 | %FileCheck %s --check-prefix=ATOL
+; RUN: %not %pllvm --ubi --ubi-entry labs_min_main %s -- 2>&1 | %FileCheck %s --check-prefix=LABS
+; RUN: %not %pllvm --ubi --ubi-entry llabs_min_main %s -- 2>&1 | %FileCheck %s --check-prefix=LLABS
+; RUN: %not %pllvm --ubi --ubi-entry aligned_alignment_main %s -- 2>&1 | %FileCheck %s --check-prefix=ALIGNED-ALIGNMENT
+; RUN: %not %pllvm --ubi --ubi-entry setenv_null_main %s -- 2>&1 | %FileCheck %s --check-prefix=SETENV
+; RUN: %not %pllvm --ubi --ubi-entry getenv_null_main %s -- 2>&1 | %FileCheck %s --check-prefix=GETENV
+; RUN: %not %pllvm --ubi --ubi-entry unsetenv_null_main %s -- 2>&1 | %FileCheck %s --check-prefix=UNSETENV
+
+; CHECK: strtol0=31 strtol16=255 strtol36=35 strtoul36=35
+; CHECK-NEXT: atoi=-17 atol=123456789 abs=5 labs=7 llabs=9
+; CHECK-NEXT: getenv-eq-null=1 setenv=0 getenv-ok=1 unsetenv=0
+; CHECK-NEXT: aligned=1 posix=0 posix-ok=1 posix-bad=22
+
+; BAD-BASE: UB: strtol: invalid base.
+; NULL-NPTR: UB: strtol: null nptr pointer.
+; ATOI: UB: atoi: result is not representable in int.
+; ABS: UB: abs: minimum signed value is not representable.
+; ALIGNED-SIZE: UB: aligned_alloc: size is not a multiple of alignment.
+; POSIX: UB: posix_memalign: null memptr pointer.
+; STRTOD: UB: strtod: null nptr pointer.
+; STRTOF: UB: strtof: null nptr pointer.
+; ATOL: UB: atol: result is not representable in long.
+; LABS: UB: labs: minimum signed value is not representable.
+; LLABS: UB: llabs: minimum signed value is not representable.
+; ALIGNED-ALIGNMENT: UB: aligned_alloc: invalid alignment.
+; SETENV: UB: setenv: null value pointer.
+; GETENV: UB: getenv: null name pointer.
+; UNSETENV: UB: unsetenv: null name pointer.
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@num0 = private constant [5 x i8] c"0x1f\00"
+@num16 = private constant [3 x i8] c"ff\00"
+@num36 = private constant [2 x i8] c"z\00"
+@atoi_val = private constant [4 x i8] c"-17\00"
+@atol_val = private constant [10 x i8] c"123456789\00"
+@atoi_big = private constant [11 x i8] c"2147483648\00"
+@atol_big = private constant [22 x i8] c"999999999999999999999\00"
+@foo = private constant [4 x i8] c"FOO\00"
+@bar = private constant [4 x i8] c"bar\00"
+@eqname = private constant [4 x i8] c"A=B\00"
+
+@memptr = global ptr null
+
+@fmt_main = private constant [57 x i8] c"strtol0=%lld strtol16=%lld strtol36=%lld strtoul36=%lld\0A\00"
+@fmt_conv = private constant [47 x i8] c"atoi=%d atol=%lld abs=%d labs=%lld llabs=%lld\0A\00"
+@fmt_env = private constant [54 x i8] c"getenv-eq-null=%d setenv=%d getenv-ok=%d unsetenv=%d\0A\00"
+@fmt_alloc = private constant [46 x i8] c"aligned=%d posix=%d posix-ok=%d posix-bad=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i64 @strtol(ptr, ptr, i32)
+declare i64 @strtoul(ptr, ptr, i32)
+declare double @strtod(ptr, ptr)
+declare float @strtof(ptr, ptr)
+declare i32 @atoi(ptr)
+declare i64 @atol(ptr)
+declare i32 @abs(i32)
+declare i64 @labs(i64)
+declare i64 @llabs(i64)
+declare ptr @getenv(ptr)
+declare i32 @setenv(ptr, ptr, i32)
+declare i32 @unsetenv(ptr)
+declare ptr @aligned_alloc(i64, i64)
+declare i32 @posix_memalign(ptr, i64, i64)
+
+define i32 @valid_main() {
+entry:
+  %v0 = call i64 @strtol(ptr @num0, ptr null, i32 0)
+  %v16 = call i64 @strtol(ptr @num16, ptr null, i32 16)
+  %v36 = call i64 @strtol(ptr @num36, ptr null, i32 36)
+  %u36 = call i64 @strtoul(ptr @num36, ptr null, i32 36)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_main, i64 %v0, i64 %v16,
+                                    i64 %v36, i64 %u36)
+
+  %a = call i32 @atoi(ptr @atoi_val)
+  %l = call i64 @atol(ptr @atol_val)
+  %ab = call i32 @abs(i32 -5)
+  %lb = call i64 @labs(i64 -7)
+  %llb = call i64 @llabs(i64 -9)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_conv, i32 %a, i64 %l, i32 %ab,
+                                    i64 %lb, i64 %llb)
+
+  %eq = call ptr @getenv(ptr @eqname)
+  %eq_null = icmp eq ptr %eq, null
+  %eq_ok = zext i1 %eq_null to i32
+  %se = call i32 @setenv(ptr @foo, ptr @bar, i32 0)
+  %gv = call ptr @getenv(ptr @foo)
+  %gv_ok = icmp ne ptr %gv, null
+  %gv_i = zext i1 %gv_ok to i32
+  %ue = call i32 @unsetenv(ptr @foo)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_env, i32 %eq_ok, i32 %se,
+                                    i32 %gv_i, i32 %ue)
+
+  %ap = call ptr @aligned_alloc(i64 64, i64 128)
+  %ap_ok = icmp ne ptr %ap, null
+  %ap_i = zext i1 %ap_ok to i32
+  %rc = call i32 @posix_memalign(ptr @memptr, i64 64, i64 100)
+  %mp = load ptr, ptr @memptr, align 8
+  %mp_ok = icmp ne ptr %mp, null
+  %mp_i = zext i1 %mp_ok to i32
+  %rc_bad = call i32 @posix_memalign(ptr @memptr, i64 24, i64 8)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_alloc, i32 %ap_i, i32 %rc,
+                                    i32 %mp_i, i32 %rc_bad)
+  ret i32 0
+}
+
+define i32 @bad_base_main() {
+entry:
+  %r = call i64 @strtol(ptr @num0, ptr null, i32 37)
+  ret i32 0
+}
+
+define i32 @null_nptr_main() {
+entry:
+  %r = call i64 @strtol(ptr null, ptr null, i32 10)
+  ret i32 0
+}
+
+define i32 @atoi_overflow_main() {
+entry:
+  %r = call i32 @atoi(ptr @atoi_big)
+  ret i32 0
+}
+
+define i32 @atol_overflow_main() {
+entry:
+  %r = call i64 @atol(ptr @atol_big)
+  ret i32 0
+}
+
+define i32 @abs_min_main() {
+entry:
+  %r = call i32 @abs(i32 -2147483648)
+  ret i32 0
+}
+
+define i32 @labs_min_main() {
+entry:
+  %r = call i64 @labs(i64 -9223372036854775808)
+  ret i32 0
+}
+
+define i32 @llabs_min_main() {
+entry:
+  %r = call i64 @llabs(i64 -9223372036854775808)
+  ret i32 0
+}
+
+define i32 @aligned_size_main() {
+entry:
+  %r = call ptr @aligned_alloc(i64 16, i64 17)
+  ret i32 0
+}
+
+define i32 @aligned_alignment_main() {
+entry:
+  %r = call ptr @aligned_alloc(i64 3, i64 6)
+  ret i32 0
+}
+
+define i32 @posix_null_main() {
+entry:
+  %r = call i32 @posix_memalign(ptr null, i64 16, i64 16)
+  ret i32 0
+}
+
+define i32 @strtod_null_main() {
+entry:
+  %r = call double @strtod(ptr null, ptr null)
+  ret i32 0
+}
+
+define i32 @strtof_null_main() {
+entry:
+  %r = call float @strtof(ptr null, ptr null)
+  ret i32 0
+}
+
+define i32 @setenv_null_main() {
+entry:
+  %r = call i32 @setenv(ptr @foo, ptr null, i32 0)
+  ret i32 0
+}
+
+define i32 @getenv_null_main() {
+entry:
+  %r = call ptr @getenv(ptr null)
+  ret i32 0
+}
+
+define i32 @unsetenv_null_main() {
+entry:
+  %r = call i32 @unsetenv(ptr null)
+  ret i32 0
+}

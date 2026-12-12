@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
+#include "LibcUB.h"
 
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
@@ -146,11 +147,21 @@ std::optional<AnyValue> Libc::realloc(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strto(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
                                     bool Signed, bool LongLong) {
+  StringRef Name = Signed ? (LongLong ? "strtoll" : "strtol")
+                          : (LongLong ? "strtoull" : "strtoul");
+  if (!checkNonNullPointer(Args[0], Name, "nptr", Exec, Ctx))
+    return AnyValue::poison();
+
+  int Base = static_cast<int>(Args[2].asInteger().getSExtValue());
+  if (Base != 0 && (Base < 2 || Base > 36)) {
+    Exec.reportImmediateUB() << Name << ": invalid base.";
+    return AnyValue::poison();
+  }
+
   auto Text = Exec.readCString(Args[0].asPointer());
   if (!Text)
     return AnyValue::poison();
 
-  int Base = static_cast<int>(Args[2].asInteger().getSExtValue());
   const char *Begin = Text->c_str();
   char *End = nullptr;
   uint64_t Raw = 0;
@@ -229,6 +240,9 @@ std::optional<AnyValue> Libc::strtoull(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strtod(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strtod", "nptr", Exec, Ctx))
+    return AnyValue::poison();
+
   auto Text = Exec.readCString(Args[0].asPointer());
   if (!Text)
     return AnyValue::poison();
@@ -255,6 +269,9 @@ std::optional<AnyValue> Libc::strtod(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strtof(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "strtof", "nptr", Exec, Ctx))
+    return AnyValue::poison();
+
   auto Text = Exec.readCString(Args[0].asPointer());
   if (!Text)
     return AnyValue::poison();
@@ -281,25 +298,49 @@ std::optional<AnyValue> Libc::strtof(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::atoi(ArrayRef<AnyValue> Args,
                                    ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "atoi", "nptr", Exec, Ctx))
+    return AnyValue::poison();
   auto Text = Exec.readCString(Args[0].asPointer());
   if (!Text)
     return AnyValue::poison();
+
+  std::optional<CTypeInfo> Info = ABI->getCType(CType::Int);
+  if (!Info) {
+    Exec.reportError() << "atoi: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+  unsigned Bits = static_cast<unsigned>(Info->Size * 8);
+
+  errno = 0;
   long long Value = std::strtoll(Text->c_str(), nullptr, 10);
-  return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(Value), true));
+  if (errno == ERANGE || !llvm::isIntN(Bits, Value)) {
+    Exec.reportImmediateUB() << "atoi: result is not representable in int.";
+    return AnyValue::poison();
+  }
+  return AnyValue(APInt(Bits, static_cast<uint64_t>(Value), true));
 }
 
 std::optional<AnyValue> Libc::atol(ArrayRef<AnyValue> Args,
                                    ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "atol", "nptr", Exec, Ctx))
+    return AnyValue::poison();
   auto Text = Exec.readCString(Args[0].asPointer());
   if (!Text)
     return AnyValue::poison();
-  long long Value = std::strtoll(Text->c_str(), nullptr, 10);
+
   std::optional<CTypeInfo> Info = ABI->getCType(CType::Long);
   if (!Info) {
     Exec.reportError() << "atol: unsupported target ABI.";
     return AnyValue::poison();
   }
   unsigned Bits = static_cast<unsigned>(Info->Size * 8);
+
+  errno = 0;
+  long long Value = std::strtoll(Text->c_str(), nullptr, 10);
+  if (errno == ERANGE || !llvm::isIntN(Bits, Value)) {
+    Exec.reportImmediateUB() << "atol: result is not representable in long.";
+    return AnyValue::poison();
+  }
   return AnyValue(APInt(Bits, static_cast<uint64_t>(Value), true));
 }
 
@@ -338,6 +379,8 @@ llvm::Error Libc::rebuildEnvironment() {
 
 std::optional<AnyValue> Libc::getenv(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "getenv", "name", Exec, Ctx))
+    return AnyValue::poison();
   auto Name = Exec.readCString(Args[0].asPointer());
   if (!Name)
     return AnyValue::poison();
@@ -358,6 +401,9 @@ std::optional<AnyValue> Libc::getenv(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::setenv(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "setenv", "name", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "setenv", "value", Exec, Ctx))
+    return AnyValue::poison();
   auto Name = Exec.readCString(Args[0].asPointer());
   auto Value = Exec.readCString(Args[1].asPointer());
   if (!Name || !Value)
@@ -392,6 +438,8 @@ std::optional<AnyValue> Libc::setenv(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::unsetenv(ArrayRef<AnyValue> Args,
                                        ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "unsetenv", "name", Exec, Ctx))
+    return AnyValue::poison();
   auto Name = Exec.readCString(Args[0].asPointer());
   if (!Name)
     return AnyValue::poison();
@@ -439,8 +487,10 @@ static std::optional<AnyValue> absoluteValue(const TargetABI &ABI, CType Type,
     Exec.reportError() << Name << ": unsupported target ABI.";
     return AnyValue::poison();
   }
-  APInt Value =
-      Arg.asInteger().sextOrTrunc(static_cast<unsigned>(Info->Size * 8));
+  unsigned Bits = static_cast<unsigned>(Info->Size * 8);
+  if (!checkAbsoluteValue(Arg, Bits, Name, Exec))
+    return AnyValue::poison();
+  APInt Value = Arg.asInteger().sextOrTrunc(Bits);
   if (Value.isNegative())
     Value.negate();
   return AnyValue(Value);
@@ -501,13 +551,17 @@ std::optional<AnyValue> Libc::llabs(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::alignedAlloc(ArrayRef<AnyValue> Args,
                                            ExecutorBase &Exec) {
-  (void)Exec;
   uint64_t Alignment = Args[0].asInteger().getZExtValue();
   uint64_t Size = Args[1].asInteger().getZExtValue();
 
-  if (!llvm::isPowerOf2_64(Alignment) || Size % Alignment != 0) {
-    setErrno(ErrnoInvalid);
-    return nullPointer();
+  if (!llvm::isPowerOf2_64(Alignment)) {
+    Exec.reportImmediateUB() << "aligned_alloc: invalid alignment.";
+    return AnyValue::poison();
+  }
+  if (Size % Alignment != 0) {
+    Exec.reportImmediateUB()
+        << "aligned_alloc: size is not a multiple of alignment.";
+    return AnyValue::poison();
   }
 
   auto Obj = Ctx.allocate(Size, Alignment, "aligned_alloc", 0,
@@ -521,6 +575,9 @@ std::optional<AnyValue> Libc::alignedAlloc(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::posixMemalign(ArrayRef<AnyValue> Args,
                                             ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "posix_memalign", "memptr", Exec, Ctx))
+    return AnyValue::poison();
+
   const auto &DL = Ctx.getDataLayout();
   uint64_t PtrSize = DL.getPointerSize(0);
   llvm::Align PtrAlign(DL.getPointerABIAlignment(0));
