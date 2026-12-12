@@ -31,7 +31,9 @@ add_library(pllvmUbi STATIC
   Libc.cpp
   LibcCtype.cpp
   LibcFile.cpp
+  LibcGetopt.cpp
   LibcPosix.cpp
+  LibcSystem.cpp
   LibcString.cpp
   LibcStdlib.cpp
   LibcTime.cpp

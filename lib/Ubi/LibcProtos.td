@@ -809,6 +809,125 @@ def Reallocarray : LibcFunc {
   let Params = [Ptr, SizeT, SizeT];
 }
 
+// int getopt(int argc, char *const argv[], const char *optstring);
+def Getopt : LibcFunc {
+  let Name = "getopt";
+  let Return = Int;
+  let Params = [Int, Ptr, Ptr];
+}
+
+// int getopt_long(int argc, char *const argv[], const char *optstring,
+//                 const struct option *longopts, int *longindex);
+def GetoptLong : LibcFunc {
+  let Name = "getopt_long";
+  let Return = Int;
+  let Params = [Int, Ptr, Ptr, Ptr, Ptr];
+}
+
+// int getopt_long_only(int argc, char *const argv[], const char *optstring,
+//                      const struct option *longopts, int *longindex);
+def GetoptLongOnly : LibcFunc {
+  let Name = "getopt_long_only";
+  let Return = Int;
+  let Params = [Int, Ptr, Ptr, Ptr, Ptr];
+}
+
+// struct tm *localtime(const time_t *timep);
+def Localtime : LibcFunc {
+  let Name = "localtime";
+  let Return = Ptr;
+  let Params = [Ptr];
+}
+
+// struct tm *gmtime(const time_t *timep);
+def Gmtime : LibcFunc {
+  let Name = "gmtime";
+  let Return = Ptr;
+  let Params = [Ptr];
+}
+
+// struct tm *localtime_r(const time_t *timep, struct tm *result);
+def LocaltimeR : LibcFunc {
+  let Name = "localtime_r";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr];
+}
+
+// struct tm *gmtime_r(const time_t *timep, struct tm *result);
+def GmtimeR : LibcFunc {
+  let Name = "gmtime_r";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr];
+}
+
+// time_t mktime(struct tm *tm);
+def Mktime : LibcFunc {
+  let Name = "mktime";
+  let Return = TimeT;
+  let Params = [Ptr];
+}
+
+// time_t timegm(struct tm *tm);
+def Timegm : LibcFunc {
+  let Name = "timegm";
+  let Return = TimeT;
+  let Params = [Ptr];
+}
+
+// size_t strftime(char *s, size_t max, const char *format, const struct tm
+// *tm);
+def Strftime : LibcFunc {
+  let Name = "strftime";
+  let Return = SizeT;
+  let Params = [Ptr, SizeT, Ptr, Ptr];
+}
+
+// double difftime(time_t time1, time_t time0);
+def Difftime : LibcFunc {
+  let Name = "difftime";
+  let Return = Double;
+  let Params = [TimeT, TimeT];
+}
+
+// int clock_nanosleep(clockid_t clockid, int flags,
+//                     const struct timespec *request,
+//                     struct timespec *remain);
+def ClockNanosleep : LibcFunc {
+  let Name = "clock_nanosleep";
+  let Return = Int;
+  let Params = [ClockIdT, Int, Ptr, Ptr];
+}
+
+// int fcntl(int fd, int cmd, ...);
+def Fcntl : LibcFunc {
+  let Name = "fcntl";
+  let Return = Int;
+  let Params = [Int, Int];
+  let VarArg = 1;
+}
+
+// long sysconf(int name);
+def Sysconf : LibcFunc {
+  let Name = "sysconf";
+  let Return = Long;
+  let Params = [Int];
+}
+
+// int uname(struct utsname *buf);
+def Uname : LibcFunc {
+  let Name = "uname";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// void __assert_fail(const char *assertion, const char *file,
+//                   unsigned int line, const char *function);
+def AssertFail : LibcFunc {
+  let Name = "__assert_fail";
+  let Return = Void;
+  let Params = [Ptr, Ptr, Int, Ptr];
+}
+
 // int mkdir(const char *path, mode_t mode);
 def Mkdir : LibcFunc {
   let Name = "mkdir";

@@ -931,6 +931,38 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     return usleep(Args, Exec);
   case LibcFunc::ClockGetRes:
     return clockGetRes(Args, Exec);
+  case LibcFunc::Localtime:
+    return localtime(Args, Exec);
+  case LibcFunc::Gmtime:
+    return gmtime(Args, Exec);
+  case LibcFunc::LocaltimeR:
+    return localtimeR(Args, Exec);
+  case LibcFunc::GmtimeR:
+    return gmtimeR(Args, Exec);
+  case LibcFunc::Mktime:
+    return mktime(Args, Exec);
+  case LibcFunc::Timegm:
+    return timegm(Args, Exec);
+  case LibcFunc::Strftime:
+    return strftime(Args, Exec);
+  case LibcFunc::Difftime:
+    return difftime(Args, Exec);
+  case LibcFunc::ClockNanosleep:
+    return clockNanosleep(Args, Exec);
+  case LibcFunc::Getopt:
+    return getopt(Args, Exec);
+  case LibcFunc::GetoptLong:
+    return getoptLong(Args, Exec);
+  case LibcFunc::GetoptLongOnly:
+    return getoptLongOnly(Args, Exec);
+  case LibcFunc::Fcntl:
+    return fcntl(Args, Exec);
+  case LibcFunc::Sysconf:
+    return sysconf(Args, Exec);
+  case LibcFunc::Uname:
+    return uname(Args, Exec);
+  case LibcFunc::AssertFail:
+    return assertFail(Args, Exec);
   case LibcFunc::Fseek:
     return fseek(Args, Exec);
   case LibcFunc::Ftell:

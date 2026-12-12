@@ -279,4 +279,67 @@ std::optional<AnyValue> Libc::clockGetRes(ArrayRef<AnyValue> Args,
   return AnyValue(APInt(Exec.getIntSize(), 0));
 }
 
+std::optional<AnyValue> Libc::localtime(ArrayRef<AnyValue> Args,
+                                        ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::gmtime(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::localtimeR(ArrayRef<AnyValue> Args,
+                                         ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::gmtimeR(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::mktime(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::timegm(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::strftime(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::difftime(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::clockNanosleep(ArrayRef<AnyValue> Args,
+                                             ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
 } // namespace pllvm::ubi
