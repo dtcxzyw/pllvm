@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/SmallVector.h"
@@ -501,6 +503,8 @@ std::optional<AnyValue> Libc::localtime(ArrayRef<AnyValue> Args,
     Exec.reportError() << "localtime: unsupported target ABI.";
     return AnyValue::poison();
   }
+  if (!checkNonNullPointer(Args[0], "localtime", "timer", Exec, Ctx))
+    return AnyValue::poison();
 
   std::optional<int64_t> Seconds =
       loadGuestTimeT(Ctx, Exec, Args[0], *TimeInfo, "localtime");
@@ -542,6 +546,8 @@ std::optional<AnyValue> Libc::gmtime(ArrayRef<AnyValue> Args,
     Exec.reportError() << "gmtime: unsupported target ABI.";
     return AnyValue::poison();
   }
+  if (!checkNonNullPointer(Args[0], "gmtime", "timer", Exec, Ctx))
+    return AnyValue::poison();
 
   std::optional<int64_t> Seconds =
       loadGuestTimeT(Ctx, Exec, Args[0], *TimeInfo, "gmtime");
@@ -582,6 +588,9 @@ std::optional<AnyValue> Libc::localtimeR(ArrayRef<AnyValue> Args,
     Exec.reportError() << "localtime_r: unsupported target ABI.";
     return AnyValue::poison();
   }
+  if (!checkNonNullPointer(Args[0], "localtime_r", "timer", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "localtime_r", "result", Exec, Ctx))
+    return AnyValue::poison();
 
   std::optional<int64_t> Seconds =
       loadGuestTimeT(Ctx, Exec, Args[0], *TimeInfo, "localtime_r");
@@ -619,6 +628,9 @@ std::optional<AnyValue> Libc::gmtimeR(ArrayRef<AnyValue> Args,
     Exec.reportError() << "gmtime_r: unsupported target ABI.";
     return AnyValue::poison();
   }
+  if (!checkNonNullPointer(Args[0], "gmtime_r", "timer", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "gmtime_r", "result", Exec, Ctx))
+    return AnyValue::poison();
 
   std::optional<int64_t> Seconds =
       loadGuestTimeT(Ctx, Exec, Args[0], *TimeInfo, "gmtime_r");
@@ -656,6 +668,8 @@ std::optional<AnyValue> Libc::mktime(ArrayRef<AnyValue> Args,
     Exec.reportError() << "mktime: unsupported target ABI.";
     return AnyValue::poison();
   }
+  if (!checkNonNullPointer(Args[0], "mktime", "time", Exec, Ctx))
+    return AnyValue::poison();
 
   auto [Obj, Offset] =
       Exec.verifyMemAccess(Args[0].asPointer(), Layout->Record.Size,
@@ -689,6 +703,8 @@ std::optional<AnyValue> Libc::timegm(ArrayRef<AnyValue> Args,
     Exec.reportError() << "timegm: unsupported target ABI.";
     return AnyValue::poison();
   }
+  if (!checkNonNullPointer(Args[0], "timegm", "time", Exec, Ctx))
+    return AnyValue::poison();
 
   auto [Obj, Offset] =
       Exec.verifyMemAccess(Args[0].asPointer(), Layout->Record.Size,
@@ -725,6 +741,12 @@ std::optional<AnyValue> Libc::strftime(ArrayRef<AnyValue> Args,
 
   unsigned SizeTBits = static_cast<unsigned>(SizeInfo->Size * 8);
   uint64_t Max = Args[1].asInteger().getZExtValue();
+  if (Max != 0 &&
+      !checkNonNullPointer(Args[0], "strftime", "buffer", Exec, Ctx))
+    return AnyValue::poison();
+  if (!checkNonNullPointer(Args[2], "strftime", "format", Exec, Ctx) ||
+      !checkNonNullPointer(Args[3], "strftime", "time", Exec, Ctx))
+    return AnyValue::poison();
 
   auto Format = Exec.readCString(Args[2].asPointer());
   if (!Format)
