@@ -1,0 +1,146 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: query=C
+; CHECK-NEXT: set=C
+; CHECK-NEXT: posix=C
+; CHECK-NEXT: bad=(null)
+; CHECK-NEXT: query2=C
+; CHECK-NEXT: dp=.
+; CHECK-NEXT: ts=
+; CHECK-NEXT: codeset=ANSI_X3.4-1968
+; CHECK-NEXT: radix=.
+; CHECK-NEXT: unknown=
+; CHECK-NEXT: open=0
+; CHECK-NEXT: iconv=0 inleft=0 outleft=5 cmp=0
+; CHECK-NEXT: close=0
+; CHECK-NEXT: close-bad=-1 errno=9
+; CHECK-NEXT: ilseq=-1 errno=84
+; CHECK-NEXT: einval=-1 errno=22
+
+@c = private constant [2 x i8] c"C\00"
+@posix = private constant [6 x i8] c"POSIX\00"
+@bogus = private constant [6 x i8] c"BOGUS\00"
+@null = private constant [7 x i8] c"(null)\00"
+
+@from = private constant [6 x i8] c"UTF-8\00"
+@to = private constant [11 x i8] c"ISO-8859-1\00"
+@utf8 = private constant [6 x i8] c"h\C3\A9llo"
+@latin1 = private constant [6 x i8] c"h\E9llo\00"
+@badseq = private constant [1 x i8] c"\FF"
+@incomplete = private constant [1 x i8] c"\C3"
+
+@out = global [16 x i8] zeroinitializer, align 8
+@inptr = global ptr null, align 8
+@outptr = global ptr null, align 8
+@inleft = global i64 0, align 8
+@outleft = global i64 0, align 8
+
+@fmt_query = private constant [10 x i8] c"query=%s\0A\00"
+@fmt_set = private constant [8 x i8] c"set=%s\0A\00"
+@fmt_posix = private constant [10 x i8] c"posix=%s\0A\00"
+@fmt_bad = private constant [8 x i8] c"bad=%s\0A\00"
+@fmt_query2 = private constant [11 x i8] c"query2=%s\0A\00"
+@fmt_dp = private constant [7 x i8] c"dp=%s\0A\00"
+@fmt_ts = private constant [7 x i8] c"ts=%s\0A\00"
+@fmt_codeset = private constant [12 x i8] c"codeset=%s\0A\00"
+@fmt_radix = private constant [10 x i8] c"radix=%s\0A\00"
+@fmt_unknown = private constant [12 x i8] c"unknown=%s\0A\00"
+@fmt_open = private constant [9 x i8] c"open=%d\0A\00"
+@fmt_iconv = private constant [44 x i8] c"iconv=%lld inleft=%lld outleft=%lld cmp=%d\0A\00"
+@fmt_close = private constant [10 x i8] c"close=%d\0A\00"
+@fmt_close_bad = private constant [23 x i8] c"close-bad=%d errno=%d\0A\00"
+@fmt_ilseq = private constant [21 x i8] c"ilseq=%lld errno=%d\0A\00"
+@fmt_einval = private constant [22 x i8] c"einval=%lld errno=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @setlocale(i32, ptr)
+declare ptr @localeconv()
+declare ptr @nl_langinfo(i32)
+declare ptr @iconv_open(ptr, ptr)
+declare i64 @iconv(ptr, ptr, ptr, ptr, ptr)
+declare i32 @iconv_close(ptr)
+declare ptr @__errno_location()
+declare i32 @strcmp(ptr, ptr)
+
+define i32 @main() {
+entry:
+  ; The default locale is the C locale, and querying does not change it.
+  %q0 = call ptr @setlocale(i32 6, ptr null)
+  %p0 = call i32 (ptr, ...) @printf(ptr @fmt_query, ptr %q0)
+
+  %r1 = call ptr @setlocale(i32 6, ptr @c)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_set, ptr %r1)
+  %r2 = call ptr @setlocale(i32 6, ptr @posix)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_posix, ptr %r2)
+
+  ; Unsupported locales return null and leave the current locale unchanged.
+  %bad = call ptr @setlocale(i32 6, ptr @bogus)
+  %badnull = icmp eq ptr %bad, null
+  %badstr = select i1 %badnull, ptr @null, ptr %bad
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_bad, ptr %badstr)
+  %q1 = call ptr @setlocale(i32 6, ptr null)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_query2, ptr %q1)
+
+  ; localeconv exposes the C locale's decimal point and thousands separator.
+  %lc = call ptr @localeconv()
+  %dp = load ptr, ptr %lc, align 8
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_dp, ptr %dp)
+  %tsp = getelementptr { ptr, ptr }, ptr %lc, i64 0, i32 1
+  %ts = load ptr, ptr %tsp, align 8
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_ts, ptr %ts)
+
+  ; nl_langinfo reports the C locale's codeset and numeric symbols.
+  %cs = call ptr @nl_langinfo(i32 14)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_codeset, ptr %cs)
+  %rc = call ptr @nl_langinfo(i32 65536)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_radix, ptr %rc)
+  %unk = call ptr @nl_langinfo(i32 999999)
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_unknown, ptr %unk)
+
+  ; Convert "hello" with a non-ASCII UTF-8 'e' to ISO-8859-1.
+  store ptr @utf8, ptr @inptr, align 8
+  store i64 6, ptr @inleft, align 8
+  store ptr @out, ptr @outptr, align 8
+  store i64 10, ptr @outleft, align 8
+  %cd = call ptr @iconv_open(ptr @to, ptr @from)
+  %cdbad = icmp eq ptr %cd, inttoptr (i64 -1 to ptr)
+  %cdok = zext i1 %cdbad to i32
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_open, i32 %cdok)
+
+  %conv = call i64 @iconv(ptr %cd, ptr @inptr, ptr @inleft, ptr @outptr, ptr @outleft)
+  %cmp = call i32 @strcmp(ptr @out, ptr @latin1)
+  %il = load i64, ptr @inleft, align 8
+  %ol = load i64, ptr @outleft, align 8
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt_iconv, i64 %conv, i64 %il, i64 %ol, i32 %cmp)
+
+  %closed = call i32 @iconv_close(ptr %cd)
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt_close, i32 %closed)
+
+  ; Closing an invalid token reports EBADF instead of touching host state.
+  %closedbad = call i32 @iconv_close(ptr null)
+  %errp = call ptr @__errno_location()
+  %err = load i32, ptr %errp, align 4
+  %p13 = call i32 (ptr, ...) @printf(ptr @fmt_close_bad, i32 %closedbad, i32 %err)
+
+  ; Invalid UTF-8 reports EILSEQ; an incomplete sequence reports EINVAL.
+  store i64 1, ptr @inleft, align 8
+  store i64 10, ptr @outleft, align 8
+  store ptr @badseq, ptr @inptr, align 8
+  store ptr @out, ptr @outptr, align 8
+  %cd2 = call ptr @iconv_open(ptr @to, ptr @from)
+  %badconv = call i64 @iconv(ptr %cd2, ptr @inptr, ptr @inleft, ptr @outptr, ptr @outleft)
+  %e1 = load i32, ptr %errp, align 4
+  %p14 = call i32 (ptr, ...) @printf(ptr @fmt_ilseq, i64 %badconv, i32 %e1)
+  %closed2 = call i32 @iconv_close(ptr %cd2)
+
+  store i64 1, ptr @inleft, align 8
+  store i64 10, ptr @outleft, align 8
+  store ptr @incomplete, ptr @inptr, align 8
+  store ptr @out, ptr @outptr, align 8
+  %cd3 = call ptr @iconv_open(ptr @to, ptr @from)
+  %incconv = call i64 @iconv(ptr %cd3, ptr @inptr, ptr @inleft, ptr @outptr, ptr @outleft)
+  %e2 = load i32, ptr %errp, align 4
+  %p15 = call i32 (ptr, ...) @printf(ptr @fmt_einval, i64 %incconv, i32 %e2)
+  %closed3 = call i32 @iconv_close(ptr %cd3)
+
+  ret i32 0
+}
