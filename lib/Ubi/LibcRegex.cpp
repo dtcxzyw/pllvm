@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -125,6 +127,18 @@ static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
   return std::nullopt;
 }
 
+/// The cflags accepted by regcomp.
+constexpr int RegCompFlags = REG_EXTENDED | REG_ICASE | REG_NOSUB | REG_NEWLINE;
+
+/// Reports UB if \p Flags contains a bit outside \p Allowed.
+static bool checkFlags(int Flags, int Allowed, StringRef Function,
+                       StringRef Kind, ExecutorBase &Exec) {
+  if ((Flags & ~Allowed) == 0)
+    return true;
+  Exec.reportImmediateUB() << Function << ": invalid " << Kind << ".";
+  return false;
+}
+
 /// Read the token pointer stored in a guest regex_t.
 static std::optional<AnyValue>
 loadRegexToken(llvm::ubi::Context &Ctx, ExecutorBase &Exec, const AnyValue &Ptr,
@@ -193,6 +207,14 @@ std::optional<AnyValue> Libc::callRegex(Function &Callee, CallBase &CB,
 
   switch (Proto->Op) {
   case RegexOp::Compile: {
+    if (!checkNonNullPointer(Args[0], "regcomp", "preg", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "regcomp", "regex", Exec, Ctx))
+      return AnyValue::poison();
+
+    int CFlags = static_cast<int>(Args[2].asInteger().getSExtValue());
+    if (!checkFlags(CFlags, RegCompFlags, "regcomp", "cflags", Exec))
+      return AnyValue::poison();
+
     auto [SlotObj, SlotOffset] = Exec.verifyMemAccess(
         Args[0].asPointer(), PtrInfo->Size, Align(PtrInfo->Align),
         /*IsStore=*/true);
@@ -203,7 +225,6 @@ std::optional<AnyValue> Libc::callRegex(Function &Callee, CallBase &CB,
     if (!Pattern)
       return AnyValue::poison();
 
-    int CFlags = static_cast<int>(Args[2].asInteger().getSExtValue());
     HostRegexPtr Host(new regex_t());
     int Result = ::regcomp(Host.get(), Pattern->c_str(), CFlags);
     if (Result != 0)
@@ -225,6 +246,10 @@ std::optional<AnyValue> Libc::callRegex(Function &Callee, CallBase &CB,
     return AnyValue(APInt(IntBits, 0));
   }
   case RegexOp::Exec: {
+    if (!checkNonNullPointer(Args[0], "regexec", "preg", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "regexec", "string", Exec, Ctx))
+      return AnyValue::poison();
+
     std::optional<AnyValue> Token =
         loadRegexToken(Ctx, Exec, Args[0], *PtrInfo, Callee.getName());
     if (!Token)
@@ -265,6 +290,8 @@ std::optional<AnyValue> Libc::callRegex(Function &Callee, CallBase &CB,
     MemoryObject *MatchObj = nullptr;
     uint64_t MatchOffset = 0;
     if (MatchCount != 0) {
+      if (!checkNonNullPointer(Args[3], "regexec", "pmatch", Exec, Ctx))
+        return AnyValue::poison();
       auto [Obj, Offset] = Exec.verifyMemAccess(Args[3].asPointer(), MatchBytes,
                                                 Align(MatchLayout->Align),
                                                 /*IsStore=*/true);
@@ -276,6 +303,12 @@ std::optional<AnyValue> Libc::callRegex(Function &Callee, CallBase &CB,
 
     std::vector<regmatch_t> Matches(static_cast<size_t>(MatchCount));
     int EFlags = static_cast<int>(Args[4].asInteger().getSExtValue());
+    int AllowedEFlags = REG_NOTBOL | REG_NOTEOL;
+#ifdef REG_STARTEND
+    AllowedEFlags |= REG_STARTEND;
+#endif
+    if (!checkFlags(EFlags, AllowedEFlags, "regexec", "eflags", Exec))
+      return AnyValue::poison();
     unsigned RegOffBits = static_cast<unsigned>(RegOffInfo->Size * 8);
     Type *RegOffTy = Type::getIntNTy(Ctx.getContext(), RegOffBits);
 
@@ -362,6 +395,8 @@ std::optional<AnyValue> Libc::callRegex(Function &Callee, CallBase &CB,
     size_t Required = ::regerror(ErrorCode, Host, nullptr, 0);
     uint64_t CopySize = std::min<uint64_t>(GuestSize, Required);
     if (CopySize != 0) {
+      if (!checkNonNullPointer(Args[2], "regerror", "errbuf", Exec, Ctx))
+        return AnyValue::poison();
       auto [Obj, Offset] = Exec.verifyMemAccess(Args[2].asPointer(), CopySize,
                                                 Align(1), /*IsStore=*/true);
       if (!Obj)
@@ -373,6 +408,8 @@ std::optional<AnyValue> Libc::callRegex(Function &Callee, CallBase &CB,
     return AnyValue(APInt(SizeTBits, static_cast<uint64_t>(Required)));
   }
   case RegexOp::Free: {
+    if (!checkNonNullPointer(Args[0], "regfree", "preg", Exec, Ctx))
+      return AnyValue::poison();
     std::optional<AnyValue> Token =
         loadRegexToken(Ctx, Exec, Args[0], *PtrInfo, Callee.getName());
     if (!Token)
@@ -386,6 +423,10 @@ std::optional<AnyValue> Libc::callRegex(Function &Callee, CallBase &CB,
     return AnyValue();
   }
   case RegexOp::FnMatch: {
+    if (!checkNonNullPointer(Args[0], "fnmatch", "pattern", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "fnmatch", "string", Exec, Ctx))
+      return AnyValue::poison();
+
     std::optional<std::string> Pattern = Exec.readCString(Args[0].asPointer());
     if (!Pattern)
       return AnyValue::poison();
@@ -394,6 +435,15 @@ std::optional<AnyValue> Libc::callRegex(Function &Callee, CallBase &CB,
       return AnyValue::poison();
 
     int Flags = static_cast<int>(Args[2].asInteger().getSExtValue());
+    int AllowedFlags = FNM_PATHNAME | FNM_NOESCAPE | FNM_PERIOD;
+#ifdef FNM_LEADING_DIR
+    AllowedFlags |= FNM_LEADING_DIR;
+#endif
+#ifdef FNM_CASEFOLD
+    AllowedFlags |= FNM_CASEFOLD;
+#endif
+    if (!checkFlags(Flags, AllowedFlags, "fnmatch", "flags", Exec))
+      return AnyValue::poison();
     int Result = ::fnmatch(Pattern->c_str(), Subject->c_str(), Flags);
     return AnyValue(APInt(IntBits, static_cast<uint64_t>(Result), true));
   }

@@ -1,0 +1,184 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry null_preg %s -- 2>&1 | %FileCheck %s --check-prefix=NULLPREG
+; RUN: %not %pllvm --ubi --ubi-entry null_regex %s -- 2>&1 | %FileCheck %s --check-prefix=NULLREGEX
+; RUN: %not %pllvm --ubi --ubi-entry bad_cflags %s -- 2>&1 | %FileCheck %s --check-prefix=BADCFLAGS
+; RUN: %not %pllvm --ubi --ubi-entry null_exec_preg %s -- 2>&1 | %FileCheck %s --check-prefix=NULLEXECPREG
+; RUN: %not %pllvm --ubi --ubi-entry null_exec_string %s -- 2>&1 | %FileCheck %s --check-prefix=NULLEXECSTRING
+; RUN: %not %pllvm --ubi --ubi-entry null_pmatch %s -- 2>&1 | %FileCheck %s --check-prefix=NULLPMATCH
+; RUN: %not %pllvm --ubi --ubi-entry bad_eflags %s -- 2>&1 | %FileCheck %s --check-prefix=BADEFLAGS
+; RUN: %not %pllvm --ubi --ubi-entry null_regfree %s -- 2>&1 | %FileCheck %s --check-prefix=NULLREGFREE
+; RUN: %not %pllvm --ubi --ubi-entry stale_regfree %s -- 2>&1 | %FileCheck %s --check-prefix=STALEREGFREE
+; RUN: %not %pllvm --ubi --ubi-entry null_regerror_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULLREGERBUF
+; RUN: %not %pllvm --ubi --ubi-entry bad_fnmatch_flags %s -- 2>&1 | %FileCheck %s --check-prefix=BADFNFLAGS
+; RUN: %not %pllvm --ubi --ubi-entry null_fnmatch_pattern %s -- 2>&1 | %FileCheck %s --check-prefix=NULLFNPAT
+; RUN: %not %pllvm --ubi --ubi-entry null_fnmatch_string %s -- 2>&1 | %FileCheck %s --check-prefix=NULLFNSTR
+
+; CHECK: comp=0
+; CHECK-NEXT: exec=0 so=2 eo=7 gso=3 geo=6
+; CHECK-NEXT: miss=1
+; CHECK-NEXT: bad={{[1-9][0-9]*}}
+; CHECK-NEXT: fnmatch=0
+; CHECK-NEXT: casefold=0
+; CHECK-NEXT: fnmatch_miss=1
+; NULLPREG: UB: regcomp: null preg pointer.
+; NULLREGEX: UB: regcomp: null regex pointer.
+; BADCFLAGS: UB: regcomp: invalid cflags.
+; NULLEXECPREG: UB: regexec: null preg pointer.
+; NULLEXECSTRING: UB: regexec: null string pointer.
+; NULLPMATCH: UB: regexec: null pmatch pointer.
+; BADEFLAGS: UB: regexec: invalid eflags.
+; NULLREGFREE: UB: regfree: null preg pointer.
+; STALEREGFREE: UB: Unknown regex_t pointer passed to libc.
+; NULLREGERBUF: UB: regerror: null errbuf pointer.
+; BADFNFLAGS: UB: fnmatch: invalid flags.
+; NULLFNPAT: UB: fnmatch: null pattern pointer.
+; NULLFNSTR: UB: fnmatch: null string pointer.
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@re = global [64 x i8] zeroinitializer, align 8
+@badre = global [64 x i8] zeroinitializer, align 8
+@pattern = private constant [7 x i8] c"a(b+)c\00"
+@subject = private constant [10 x i8] c"xxabbbcyy\00"
+@nomatch = private constant [4 x i8] c"zzz\00"
+@badpattern = private constant [2 x i8] c"(\00"
+@globpat = private constant [7 x i8] c"*.[ch]\00"
+@upperpat = private constant [7 x i8] c"FILE.C\00"
+@file = private constant [7 x i8] c"file.c\00"
+@other = private constant [9 x i8] c"file.txt\00"
+@matches = global [4 x i64] zeroinitializer, align 8
+
+@fmt_comp = private constant [9 x i8] c"comp=%d\0A\00"
+@fmt_exec = private constant [43 x i8] c"exec=%d so=%lld eo=%lld gso=%lld geo=%lld\0A\00"
+@fmt_miss = private constant [9 x i8] c"miss=%d\0A\00"
+@fmt_bad = private constant [8 x i8] c"bad=%d\0A\00"
+@fmt_fn = private constant [12 x i8] c"fnmatch=%d\0A\00"
+@fmt_case = private constant [13 x i8] c"casefold=%d\0A\00"
+@fmt_nomatch = private constant [17 x i8] c"fnmatch_miss=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @regcomp(ptr, ptr, i32)
+declare i32 @regexec(ptr, ptr, i64, ptr, i32)
+declare i64 @regerror(i32, ptr, ptr, i64)
+declare void @regfree(ptr)
+declare i32 @fnmatch(ptr, ptr, i32)
+
+define i32 @main() {
+entry:
+  %comp = call i32 @regcomp(ptr @re, ptr @pattern, i32 1)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_comp, i32 %comp)
+
+  %exec = call i32 @regexec(ptr @re, ptr @subject, i64 2, ptr @matches, i32 0)
+  %so.p = getelementptr i64, ptr @matches, i64 0
+  %so = load i64, ptr %so.p, align 8
+  %eo.p = getelementptr i64, ptr @matches, i64 1
+  %eo = load i64, ptr %eo.p, align 8
+  %gso.p = getelementptr i64, ptr @matches, i64 2
+  %gso = load i64, ptr %gso.p, align 8
+  %geo.p = getelementptr i64, ptr @matches, i64 3
+  %geo = load i64, ptr %geo.p, align 8
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_exec, i32 %exec, i64 %so, i64 %eo, i64 %gso, i64 %geo)
+
+  %miss = call i32 @regexec(ptr @re, ptr @nomatch, i64 0, ptr null, i32 0)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_miss, i32 %miss)
+
+  %bad = call i32 @regcomp(ptr @badre, ptr @badpattern, i32 1)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_bad, i32 %bad)
+
+  %fn = call i32 @fnmatch(ptr @globpat, ptr @file, i32 0)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_fn, i32 %fn)
+
+  %cf = call i32 @fnmatch(ptr @upperpat, ptr @file, i32 16)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_case, i32 %cf)
+
+  %nm = call i32 @fnmatch(ptr @globpat, ptr @other, i32 0)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_nomatch, i32 %nm)
+
+  call void @regfree(ptr @re)
+  ret i32 0
+}
+
+define i32 @null_preg() {
+entry:
+  %r = call i32 @regcomp(ptr null, ptr @pattern, i32 1)
+  ret i32 0
+}
+
+define i32 @null_regex() {
+entry:
+  %r = call i32 @regcomp(ptr @re, ptr null, i32 1)
+  ret i32 0
+}
+
+define i32 @bad_cflags() {
+entry:
+  %r = call i32 @regcomp(ptr @re, ptr @pattern, i32 1024)
+  ret i32 0
+}
+
+define i32 @null_exec_preg() {
+entry:
+  %r = call i32 @regexec(ptr null, ptr @subject, i64 0, ptr null, i32 0)
+  ret i32 0
+}
+
+define i32 @null_exec_string() {
+entry:
+  %c = call i32 @regcomp(ptr @re, ptr @pattern, i32 1)
+  %r = call i32 @regexec(ptr @re, ptr null, i64 0, ptr null, i32 0)
+  ret i32 0
+}
+
+define i32 @null_pmatch() {
+entry:
+  %c = call i32 @regcomp(ptr @re, ptr @pattern, i32 1)
+  %r = call i32 @regexec(ptr @re, ptr @subject, i64 1, ptr null, i32 0)
+  ret i32 0
+}
+
+define i32 @bad_eflags() {
+entry:
+  %c = call i32 @regcomp(ptr @re, ptr @pattern, i32 1)
+  %r = call i32 @regexec(ptr @re, ptr @subject, i64 0, ptr null, i32 1024)
+  ret i32 0
+}
+
+define i32 @null_regfree() {
+entry:
+  call void @regfree(ptr null)
+  ret i32 0
+}
+
+define i32 @stale_regfree() {
+entry:
+  %c = call i32 @regcomp(ptr @re, ptr @pattern, i32 1)
+  call void @regfree(ptr @re)
+  call void @regfree(ptr @re)
+  ret i32 0
+}
+
+define i32 @null_regerror_buffer() {
+entry:
+  %c = call i32 @regcomp(ptr @re, ptr @pattern, i32 1)
+  %e = call i64 @regerror(i32 0, ptr @re, ptr null, i64 64)
+  ret i32 0
+}
+
+define i32 @bad_fnmatch_flags() {
+entry:
+  %r = call i32 @fnmatch(ptr @globpat, ptr @file, i32 1024)
+  ret i32 0
+}
+
+define i32 @null_fnmatch_pattern() {
+entry:
+  %r = call i32 @fnmatch(ptr null, ptr @file, i32 0)
+  ret i32 0
+}
+
+define i32 @null_fnmatch_string() {
+entry:
+  %r = call i32 @fnmatch(ptr @globpat, ptr null, i32 0)
+  ret i32 0
+}

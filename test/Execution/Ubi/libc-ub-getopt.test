@@ -1,0 +1,157 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry null_optstring %s -- 2>&1 | %FileCheck %s --check-prefix=NULLOPTSTRING
+; RUN: %not %pllvm --ubi --ubi-entry negative_argc %s -- 2>&1 | %FileCheck %s --check-prefix=NEGATIVEARGC
+; RUN: %not %pllvm --ubi --ubi-entry null_argv %s -- 2>&1 | %FileCheck %s --check-prefix=NULLARGV
+; RUN: %not %pllvm --ubi --ubi-entry null_argv_element %s -- 2>&1 | %FileCheck %s --check-prefix=NULLARGELEM
+; RUN: %not %pllvm --ubi --ubi-entry bad_has_arg %s -- 2>&1 | %FileCheck %s --check-prefix=BADHASARG
+
+; CHECK: r=201 arg=first ind=2 li=0
+; CHECK-NEXT: r=202 arg=(null) ind=3 li=1
+; CHECK-NEXT: r=203 arg=(null) ind=4 li=2
+; CHECK-NEXT: r=98 arg=val ind=6 li=2
+; CHECK-NEXT: r=-1 arg=(null) ind=6 li=2
+; CHECK-NEXT: rest=operand
+; CHECK-NEXT: err=58 optopt=97
+; NULLOPTSTRING: UB: getopt: null optstring pointer.
+; NEGATIVEARGC: UB: getopt_long: negative argc.
+; NULLARGV: UB: getopt: null argv pointer.
+; NULLARGELEM: UB: getopt: null argv[1] pointer.
+; BADHASARG: UB: getopt_long: long option 'bad' has invalid has_arg value 3.
+
+%struct.option = type { ptr, i32, ptr, i32 }
+
+@optarg = external global ptr
+@optind = external global i32
+@opterr = external global i32
+@optopt = external global i32
+
+@optstring = private constant [4 x i8] c"ab:\00"
+@spec_colon = private constant [4 x i8] c":a:\00"
+@name_alpha = private constant [6 x i8] c"alpha\00"
+@name_beta = private constant [5 x i8] c"beta\00"
+@name_gamma = private constant [6 x i8] c"gamma\00"
+@name_bad = private constant [4 x i8] c"bad\00"
+
+@longopts = private constant [4 x %struct.option] [
+  %struct.option { ptr @name_alpha, i32 1, ptr null, i32 201 },
+  %struct.option { ptr @name_beta, i32 0, ptr null, i32 202 },
+  %struct.option { ptr @name_gamma, i32 2, ptr null, i32 203 },
+  %struct.option { ptr null, i32 0, ptr null, i32 0 }
+]
+@bad_longopts = private constant [2 x %struct.option] [
+  %struct.option { ptr @name_bad, i32 3, ptr null, i32 0 },
+  %struct.option { ptr null, i32 0, ptr null, i32 0 }
+]
+
+@prog = private constant [5 x i8] c"prog\00"
+@arg_alpha = private constant [14 x i8] c"--alpha=first\00"
+@arg_beta = private constant [7 x i8] c"--beta\00"
+@arg_gamma = private constant [8 x i8] c"--gamma\00"
+@arg_b = private constant [3 x i8] c"-b\00"
+@arg_val = private constant [4 x i8] c"val\00"
+@arg_operand = private constant [8 x i8] c"operand\00"
+@arg_a = private constant [3 x i8] c"-a\00"
+@arg_bad = private constant [6 x i8] c"--bad\00"
+
+@longargv = global [8 x ptr] [ptr @prog, ptr @arg_alpha, ptr @arg_beta, ptr @arg_gamma, ptr @arg_b, ptr @arg_val, ptr @arg_operand, ptr null]
+@progargv = global [2 x ptr] [ptr @prog, ptr null]
+@null_element_argv = global [2 x ptr] [ptr @prog, ptr null]
+@badargv = global [3 x ptr] [ptr @prog, ptr @arg_bad, ptr null]
+@missingargv = global [3 x ptr] [ptr @prog, ptr @arg_a, ptr null]
+
+@longindex = global i32 -1, align 4
+@nullstr = private constant [7 x i8] c"(null)\00"
+@fmt = private constant [26 x i8] c"r=%d arg=%s ind=%d li=%d\0A\00"
+@fmt_rest = private constant [9 x i8] c"rest=%s\0A\00"
+@fmt_err = private constant [18 x i8] c"err=%d optopt=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @getopt(i32, ptr, ptr)
+declare i32 @getopt_long(i32, ptr, ptr, ptr, ptr)
+
+define ptr @argtext(ptr %p) {
+entry:
+  %isnull = icmp eq ptr %p, null
+  %sel = select i1 %isnull, ptr @nullstr, ptr %p
+  ret ptr %sel
+}
+
+define i32 @main() {
+entry:
+  store i32 0, ptr @optind, align 4
+  %r1 = call i32 @getopt_long(i32 7, ptr @longargv, ptr @optstring, ptr @longopts, ptr @longindex)
+  %a1 = load ptr, ptr @optarg, align 8
+  %t1 = call ptr @argtext(ptr %a1)
+  %i1 = load i32, ptr @optind, align 4
+  %l1 = load i32, ptr @longindex, align 4
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r1, ptr %t1, i32 %i1, i32 %l1)
+
+  %r2 = call i32 @getopt_long(i32 7, ptr @longargv, ptr @optstring, ptr @longopts, ptr @longindex)
+  %a2 = load ptr, ptr @optarg, align 8
+  %t2 = call ptr @argtext(ptr %a2)
+  %i2 = load i32, ptr @optind, align 4
+  %l2 = load i32, ptr @longindex, align 4
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r2, ptr %t2, i32 %i2, i32 %l2)
+
+  %r3 = call i32 @getopt_long(i32 7, ptr @longargv, ptr @optstring, ptr @longopts, ptr @longindex)
+  %a3 = load ptr, ptr @optarg, align 8
+  %t3 = call ptr @argtext(ptr %a3)
+  %i3 = load i32, ptr @optind, align 4
+  %l3 = load i32, ptr @longindex, align 4
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r3, ptr %t3, i32 %i3, i32 %l3)
+
+  %r4 = call i32 @getopt_long(i32 7, ptr @longargv, ptr @optstring, ptr @longopts, ptr @longindex)
+  %a4 = load ptr, ptr @optarg, align 8
+  %t4 = call ptr @argtext(ptr %a4)
+  %i4 = load i32, ptr @optind, align 4
+  %l4 = load i32, ptr @longindex, align 4
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r4, ptr %t4, i32 %i4, i32 %l4)
+
+  %r5 = call i32 @getopt_long(i32 7, ptr @longargv, ptr @optstring, ptr @longopts, ptr @longindex)
+  %a5 = load ptr, ptr @optarg, align 8
+  %t5 = call ptr @argtext(ptr %a5)
+  %i5 = load i32, ptr @optind, align 4
+  %l5 = load i32, ptr @longindex, align 4
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r5, ptr %t5, i32 %i5, i32 %l5)
+
+  %slot = getelementptr ptr, ptr @longargv, i32 6
+  %rest = load ptr, ptr %slot, align 8
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_rest, ptr %rest)
+
+  store i32 0, ptr @optind, align 4
+  store i32 0, ptr @opterr, align 4
+  %m1 = call i32 @getopt(i32 2, ptr @missingargv, ptr @spec_colon)
+  %o1 = load i32, ptr @optopt, align 4
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_err, i32 %m1, i32 %o1)
+  ret i32 0
+}
+
+define i32 @null_optstring() {
+entry:
+  %r = call i32 @getopt(i32 1, ptr @progargv, ptr null)
+  ret i32 0
+}
+
+define i32 @negative_argc() {
+entry:
+  %r = call i32 @getopt_long(i32 -1, ptr @longargv, ptr @optstring, ptr @longopts, ptr @longindex)
+  ret i32 0
+}
+
+define i32 @null_argv() {
+entry:
+  %r = call i32 @getopt(i32 1, ptr null, ptr @optstring)
+  ret i32 0
+}
+
+define i32 @null_argv_element() {
+entry:
+  %r = call i32 @getopt(i32 2, ptr @null_element_argv, ptr @optstring)
+  ret i32 0
+}
+
+define i32 @bad_has_arg() {
+entry:
+  %r = call i32 @getopt_long(i32 2, ptr @badargv, ptr @optstring, ptr @bad_longopts, ptr @longindex)
+  ret i32 0
+}

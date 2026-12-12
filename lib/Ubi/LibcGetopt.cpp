@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -53,8 +55,9 @@ struct LongLookup {
 class GetoptSession {
 public:
   GetoptSession(Context &Ctx, ExecutorBase &Exec, std::optional<Pointer> &Next,
-                bool HasLong, bool LongOnly)
-      : Ctx(Ctx), Exec(Exec), Next(Next), HasLong(HasLong), LongOnly(LongOnly) {
+                StringRef Function, bool HasLong, bool LongOnly)
+      : Ctx(Ctx), Exec(Exec), Next(Next), Function(Function), HasLong(HasLong),
+        LongOnly(LongOnly) {
     const llvm::DataLayout &DL = Ctx.getDataLayout();
     PtrSize = DL.getPointerSize(0);
     PtrAlign = DL.getPointerABIAlignment(0);
@@ -77,14 +80,37 @@ public:
   std::optional<AnyValue> run(ArrayRef<AnyValue> Args) {
     if (Args.size() < 3)
       return std::nullopt;
-    Argc = static_cast<int>(Args[0].asInteger().getSExtValue());
-    if (Argc < 1)
-      return intValue(-1);
+
+    int64_t RawArgc = Args[0].asInteger().getSExtValue();
+    if (RawArgc < 0) {
+      Exec.reportImmediateUB() << Function << ": negative argc.";
+      return AnyValue::poison();
+    }
+    Argc = static_cast<int>(RawArgc);
+
+    if (!checkNonNullPointer(Args[2], Function, "optstring", Exec, Ctx))
+      return AnyValue::poison();
 
     Argv = Args[1];
+    if (Argc > 0) {
+      if (!checkNonNullPointer(Argv, Function, "argv", Exec, Ctx))
+        return AnyValue::poison();
+      if (!validateArgv())
+        return AnyValue::poison();
+    }
+
     LongOpts = Args.size() > 3 ? Args[3] : nullPointer();
-    if (HasLong && Args.size() > 4 && !isNull(Args[4]))
+    if (HasLong && !isNull(LongOpts) && !validateLongOpts())
+      return AnyValue::poison();
+
+    if (HasLong && Args.size() > 4 && !isNull(Args[4])) {
       LongIndex = Args[4];
+      if (!validateLongIndex())
+        return AnyValue::poison();
+    }
+
+    if (Argc < 1)
+      return intValue(-1);
 
     auto Spec = Exec.readCString(Args[2].asPointer());
     if (!Spec)
@@ -342,6 +368,61 @@ private:
   bool storeArgvItem(uint64_t Index, const AnyValue &Value) {
     return storePointerAt(addToPointer(Argv.asPointer(), Index * PtrSize),
                           Value);
+  }
+
+  /// Validates every argv element up to the null terminator. A null element
+  /// before argc is invalid because the scan would read it as a string.
+  bool validateArgv() {
+    uint64_t ArgcValue = static_cast<uint64_t>(Argc);
+    for (uint64_t I = 0;; ++I) {
+      auto Item = loadArgvItem(I);
+      if (!Item)
+        return false;
+      if (isNull(*Item)) {
+        if (I >= ArgcValue)
+          return true;
+        Exec.reportImmediateUB()
+            << Function << ": null argv[" << I << "] pointer.";
+        return false;
+      }
+      if (!Exec.readCString(Item->asPointer()))
+        return false;
+    }
+  }
+
+  /// Validates every long option before the terminator. Only the name and
+  /// has_arg fields are read; a null name ends the table.
+  bool validateLongOpts() {
+    for (uint64_t Index = 0;; ++Index) {
+      AnyValue Base = addToPointer(LongOpts.asPointer(), Index * OptionSize);
+      auto NamePtr = loadPointerAt(addToPointer(Base.asPointer(), NameOffset));
+      if (!NamePtr)
+        return false;
+      if (isNull(*NamePtr))
+        return true;
+      std::optional<std::string> EntryName =
+          Exec.readCString(NamePtr->asPointer());
+      if (!EntryName)
+        return false;
+      auto HasArg = loadIntAt(addToPointer(Base.asPointer(), HasArgOffset));
+      if (!HasArg)
+        return false;
+      if (*HasArg >= 0 && *HasArg <= 2)
+        continue;
+      Exec.reportImmediateUB()
+          << Function << ": long option '" << *EntryName
+          << "' has invalid has_arg value " << *HasArg << ".";
+      return false;
+    }
+  }
+
+  /// Checks that a non-null longindex can receive the option index.
+  bool validateLongIndex() {
+    auto [Obj, Offset] = Exec.verifyMemAccess(
+        LongIndex->asPointer(), IntTy->getIntegerBitWidth() / 8, IntAlign,
+        /*IsStore=*/true);
+    (void)Offset;
+    return Obj != nullptr;
   }
 
   std::optional<AnyValue> globalAddress(StringRef Name) {
@@ -712,12 +793,10 @@ private:
       Kind = OptionArgument::Optional;
       break;
     default:
-      printError("option '%s%.*s' has an invalid has_arg value %d",
-                 Prefix.data(), static_cast<int>(Name.size()), Name.data(),
-                 Fields->HasArg);
-      OptOpt = Fields->Val;
-      Next.reset();
-      ++OptInd;
+      Exec.reportImmediateUB()
+          << Function << ": long option '" << Name
+          << "' has invalid has_arg value " << Fields->HasArg << ".";
+      Valid = false;
       return LongOutcome();
     }
 
@@ -777,6 +856,7 @@ private:
   Context &Ctx;
   ExecutorBase &Exec;
   std::optional<Pointer> &Next;
+  StringRef Function;
   const bool HasLong;
   const bool LongOnly;
   bool Valid = true;
@@ -815,22 +895,22 @@ private:
 
 std::optional<AnyValue> Libc::getopt(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
-  GetoptSession Session(Ctx, Exec, GetoptNext, /*HasLong=*/false,
+  GetoptSession Session(Ctx, Exec, GetoptNext, "getopt", /*HasLong=*/false,
                         /*LongOnly=*/false);
   return Session.run(Args);
 }
 
 std::optional<AnyValue> Libc::getoptLong(ArrayRef<AnyValue> Args,
                                          ExecutorBase &Exec) {
-  GetoptSession Session(Ctx, Exec, GetoptNext, /*HasLong=*/true,
-                        /*LongOnly=*/false);
+  GetoptSession Session(Ctx, Exec, GetoptNext, "getopt_long",
+                        /*HasLong=*/true, /*LongOnly=*/false);
   return Session.run(Args);
 }
 
 std::optional<AnyValue> Libc::getoptLongOnly(ArrayRef<AnyValue> Args,
                                              ExecutorBase &Exec) {
-  GetoptSession Session(Ctx, Exec, GetoptNext, /*HasLong=*/true,
-                        /*LongOnly=*/true);
+  GetoptSession Session(Ctx, Exec, GetoptNext, "getopt_long_only",
+                        /*HasLong=*/true, /*LongOnly=*/true);
   return Session.run(Args);
 }
 
