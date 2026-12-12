@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
+#include "LibcUB.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -198,11 +199,11 @@ std::optional<AnyValue> Libc::ctypeGetMbCurMax(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::tolower(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
+  if (!checkCTypeArgument(Args[0], "tolower", Exec))
+    return AnyValue::poison();
   int C = static_cast<int>(Args[0].asInteger().getSExtValue());
   if (C == -1)
     return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(-1), true));
-  if (C < 0 || C > 255)
-    return Args[0];
   unsigned char UC = static_cast<unsigned char>(C);
   if (UC >= 'A' && UC <= 'Z')
     UC = UC - 'A' + 'a';
@@ -211,11 +212,11 @@ std::optional<AnyValue> Libc::tolower(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::toupper(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
+  if (!checkCTypeArgument(Args[0], "toupper", Exec))
+    return AnyValue::poison();
   int C = static_cast<int>(Args[0].asInteger().getSExtValue());
   if (C == -1)
     return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(-1), true));
-  if (C < 0 || C > 255)
-    return Args[0];
   unsigned char UC = static_cast<unsigned char>(C);
   if (UC >= 'a' && UC <= 'z')
     UC = UC - 'a' + 'A';
@@ -224,6 +225,8 @@ std::optional<AnyValue> Libc::toupper(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::ctypeTest(ArrayRef<AnyValue> Args,
                                         ExecutorBase &Exec, uint16_t Mask) {
+  if (!checkCTypeArgument(Args[0], "ctype", Exec))
+    return AnyValue::poison();
   int C = static_cast<int>(Args[0].asInteger().getSExtValue());
   bool Result = false;
   if (C >= 0 && C <= 255)

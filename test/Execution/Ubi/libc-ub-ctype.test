@@ -1,0 +1,82 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry ub_isalpha %s -- 2>&1 | %FileCheck %s --check-prefix=ISALPHA
+; RUN: %not %pllvm --ubi --ubi-entry ub_isdigit %s -- 2>&1 | %FileCheck %s --check-prefix=ISDIGIT
+; RUN: %not %pllvm --ubi --ubi-entry ub_tolower %s -- 2>&1 | %FileCheck %s --check-prefix=TOLOWER
+; RUN: %not %pllvm --ubi --ubi-entry ub_toupper %s -- 2>&1 | %FileCheck %s --check-prefix=TOUPPER
+
+; CHECK: isalpha=1,0,0
+; CHECK-NEXT: isdigit=1,0,0
+; CHECK-NEXT: tolower=97,-1,255
+; CHECK-NEXT: toupper=65,-1,255
+; CHECK-NEXT: posix=0,0,126
+; ISALPHA: UB: ctype: argument is outside the unsigned char domain.
+; ISDIGIT: UB: ctype: argument is outside the unsigned char domain.
+; TOLOWER: UB: tolower: argument is outside the unsigned char domain.
+; TOUPPER: UB: toupper: argument is outside the unsigned char domain.
+
+@alpha_fmt = private constant [18 x i8] c"isalpha=%d,%d,%d\0A\00"
+@digit_fmt = private constant [18 x i8] c"isdigit=%d,%d,%d\0A\00"
+@lower_fmt = private constant [18 x i8] c"tolower=%d,%d,%d\0A\00"
+@upper_fmt = private constant [18 x i8] c"toupper=%d,%d,%d\0A\00"
+@posix_fmt = private constant [16 x i8] c"posix=%d,%d,%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @isalpha(i32)
+declare i32 @isdigit(i32)
+declare i32 @tolower(i32)
+declare i32 @toupper(i32)
+declare i32 @isascii(i32)
+declare i32 @toascii(i32)
+
+define i32 @main() {
+entry:
+  %a1 = call i32 @isalpha(i32 65)
+  %a2 = call i32 @isalpha(i32 -1)
+  %a3 = call i32 @isalpha(i32 255)
+  %ar = call i32 (ptr, ...) @printf(ptr @alpha_fmt, i32 %a1, i32 %a2, i32 %a3)
+
+  %d1 = call i32 @isdigit(i32 51)
+  %d2 = call i32 @isdigit(i32 -1)
+  %d3 = call i32 @isdigit(i32 255)
+  %dr = call i32 (ptr, ...) @printf(ptr @digit_fmt, i32 %d1, i32 %d2, i32 %d3)
+
+  %l1 = call i32 @tolower(i32 65)
+  %l2 = call i32 @tolower(i32 -1)
+  %l3 = call i32 @tolower(i32 255)
+  %lr = call i32 (ptr, ...) @printf(ptr @lower_fmt, i32 %l1, i32 %l2, i32 %l3)
+
+  %u1 = call i32 @toupper(i32 97)
+  %u2 = call i32 @toupper(i32 -1)
+  %u3 = call i32 @toupper(i32 255)
+  %ur = call i32 (ptr, ...) @printf(ptr @upper_fmt, i32 %u1, i32 %u2, i32 %u3)
+
+  %p1 = call i32 @isascii(i32 256)
+  %p2 = call i32 @toascii(i32 256)
+  %p3 = call i32 @toascii(i32 -2)
+  %pr = call i32 (ptr, ...) @printf(ptr @posix_fmt, i32 %p1, i32 %p2, i32 %p3)
+  ret i32 0
+}
+
+define i32 @ub_isalpha() {
+entry:
+  %r = call i32 @isalpha(i32 256)
+  ret i32 0
+}
+
+define i32 @ub_isdigit() {
+entry:
+  %r = call i32 @isdigit(i32 -2)
+  ret i32 0
+}
+
+define i32 @ub_tolower() {
+entry:
+  %r = call i32 @tolower(i32 300)
+  ret i32 0
+}
+
+define i32 @ub_toupper() {
+entry:
+  %r = call i32 @toupper(i32 -2147483648)
+  ret i32 0
+}
