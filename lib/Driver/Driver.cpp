@@ -9,11 +9,14 @@
 #include "pllvm/Support/Diagnostics.h"
 #include "pllvm/Support/SourceManager.h"
 #include "pllvm/Syntax/ParseTreeDump.h"
-#include "pllvm/Ubi/Ubi.h"
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Config/llvm-config.h"
+
+#if LLVM_VERSION_MAJOR >= 24
+#include "pllvm/Ubi/Ubi.h"
+#endif
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IRReader/IRReader.h"
 #include "llvm/Linker/Linker.h"
@@ -184,6 +187,7 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
   return linkProgram(Opts, Compiler.getUnits(), Output);
 }
 
+#if LLVM_VERSION_MAJOR >= 24
 static int runUbi(const Options &Opts) {
   if (Opts.Inputs.empty()) {
     reportError() << "--ubi requires at least one LLVM IR input\n";
@@ -237,6 +241,7 @@ static int runUbi(const Options &Opts) {
   }
   return Result->ExitCode;
 }
+#endif
 
 static int runPgoCommand(const Options &Opts) {
   auto Profdata = llvm::sys::findProgramByName("llvm-profdata");
@@ -272,8 +277,14 @@ int run(const Options &Opts) {
   setColorMode(Opts.Color);
   if (!Opts.Pgo.empty())
     return runPgoCommand(Opts);
-  if (Opts.Ubi)
+  if (Opts.Ubi) {
+#if LLVM_VERSION_MAJOR >= 24
     return runUbi(Opts);
+#else
+    reportError() << "--ubi requires LLVM 24 or newer\n";
+    return 1;
+#endif
+  }
   if (Opts.Inputs.empty()) {
     // Shared libraries and static archives can be built from linked objects
     // alone, e.g. when the package tool has already compiled the modules.

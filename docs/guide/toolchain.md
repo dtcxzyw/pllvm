@@ -23,9 +23,9 @@ pllvm clean                    # remove build output
 
 `pllvm ubi` compiles the selected binary target and all of its package
 modules to LLVM IR, links the modules, and executes the result with the
-UB-aware interpreter instead of a native process. `--bin NAME` selects the
-target; the target name becomes `argv[0]`, and arguments after `--` become
-`argv[1..]`:
+UB-aware interpreter instead of a native process. The interpreter is available
+with LLVM 24 and newer. `--bin NAME` selects the target; the target name
+becomes `argv[0]`, and arguments after `--` become `argv[1..]`:
 
 ```sh
 pllvm ubi --bin coremark -- 0x0 0x0 0x66 1000 7 1 2000

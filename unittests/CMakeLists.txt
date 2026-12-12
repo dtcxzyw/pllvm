@@ -25,8 +25,6 @@ add_executable(pllvmUnitTests
   Parse/SyntaxBuilderTest.cpp
   SemIR/SemIRTest.cpp
   Driver/OptionsTest.cpp
-  Ubi/TargetABITest.cpp
-  Ubi/UbiTest.cpp
   Driver/LibraryTest.cpp
   Sema/SemaTest.cpp
   IR/LoweringTest.cpp
@@ -37,16 +35,11 @@ add_executable(pllvmUnitTests
   Meta/ReflectionTest.cpp
   CodeGen/CodeGenTest.cpp
   CodeGen/CImportTest.cpp)
-target_include_directories(pllvmUnitTests PRIVATE
-  "${PROJECT_SOURCE_DIR}/lib/Ubi"
-  "${PROJECT_BINARY_DIR}/lib/Ubi")
-add_dependencies(pllvmUnitTests pllvmLibcProtosInc)
 target_link_libraries(pllvmUnitTests PRIVATE
   pllvmSupport
   pllvmSyntax
   pllvmParse
   pllvmSemIR
-  pllvmUbi
   pllvmDriver
   pllvmSema
   pllvmIR
@@ -54,4 +47,14 @@ target_link_libraries(pllvmUnitTests PRIVATE
   pllvmCodeGen
   GTest::gtest
   GTest::gtest_main)
+if(TARGET pllvmUbi)
+  target_sources(pllvmUnitTests PRIVATE
+    Ubi/TargetABITest.cpp
+    Ubi/UbiTest.cpp)
+  target_include_directories(pllvmUnitTests PRIVATE
+    "${PROJECT_SOURCE_DIR}/lib/Ubi"
+    "${PROJECT_BINARY_DIR}/lib/Ubi")
+  add_dependencies(pllvmUnitTests pllvmLibcProtosInc)
+  target_link_libraries(pllvmUnitTests PRIVATE pllvmUbi)
+endif()
 gtest_discover_tests(pllvmUnitTests)

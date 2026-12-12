@@ -28,7 +28,6 @@ target_include_directories(pllvmDriver PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_include_directories(pllvmDriver PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_dependencies(pllvmDriver pllvmOptionsInc)
 target_link_libraries(pllvmDriver PUBLIC
-  pllvmUbi
   pllvmCodeGen
   pllvmMeta
   pllvmIR
@@ -38,3 +37,6 @@ target_link_libraries(pllvmDriver PUBLIC
   pllvmSyntax
   pllvmSupport
   LLVM)
+if(TARGET pllvmUbi)
+  target_link_libraries(pllvmDriver PUBLIC pllvmUbi)
+endif()
