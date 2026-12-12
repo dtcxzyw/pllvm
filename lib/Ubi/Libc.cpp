@@ -677,7 +677,9 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
     bool IsString = Specifier == 's';
     bool IsPointer = Specifier == 'p';
     bool IsCount = Specifier == 'n';
-    if (!IsInt && !IsFloat && !IsChar && !IsString && !IsPointer && !IsCount) {
+    bool IsErrorString = Specifier == 'm';
+    if (!IsInt && !IsFloat && !IsChar && !IsString && !IsPointer && !IsCount &&
+        !IsErrorString) {
       Exec.reportImmediateUB()
           << "printf: unknown conversion specifier '" << Specifier << "'.";
       return std::nullopt;
@@ -801,6 +803,13 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
                 AnyValue(APInt(Target->Bits, Written, /*isSigned=*/false,
                                /*implicitTrunc=*/true)),
                 Ty);
+      continue;
+    }
+
+    if (IsErrorString) {
+      std::string Message = std::strerror(getErrno());
+      if (!Print(Clean + "s", Message.c_str()))
+        return std::nullopt;
       continue;
     }
 
