@@ -1,0 +1,44 @@
+; RUN: %not %pllvm --ubi --ubi-entry overlap_memcpy %s -- 2>&1 | %FileCheck %s --check-prefix=OVERLAP_MEMCPY
+; RUN: %not %pllvm --ubi --ubi-entry overlap_mempcpy %s -- 2>&1 | %FileCheck %s --check-prefix=OVERLAP_MEMPCPY
+; RUN: %not %pllvm --ubi --ubi-entry overlap_bcopy %s -- 2>&1 | %FileCheck %s --check-prefix=OVERLAP_BCOPY
+; RUN: %not %pllvm --ubi --ubi-entry overlap_memccpy %s -- 2>&1 | %FileCheck %s --check-prefix=OVERLAP_MEMCCPY
+
+; OVERLAP_MEMCPY: UB: memcpy: source and destination overlap.
+; OVERLAP_MEMPCPY: UB: mempcpy: source and destination overlap.
+; OVERLAP_BCOPY: UB: bcopy: source and destination overlap.
+; OVERLAP_MEMCCPY: UB: memccpy: source and destination overlap.
+
+@buf = global [7 x i8] c"abcdef\00"
+
+declare ptr @memcpy(ptr, ptr, i64)
+declare ptr @mempcpy(ptr, ptr, i64)
+declare void @bcopy(ptr, ptr, i64)
+declare ptr @memccpy(ptr, ptr, i32, i64)
+
+define i32 @overlap_memcpy() {
+entry:
+  %dst = getelementptr inbounds [7 x i8], ptr @buf, i64 0, i64 1
+  %r = call ptr @memcpy(ptr %dst, ptr @buf, i64 3)
+  ret i32 0
+}
+
+define i32 @overlap_mempcpy() {
+entry:
+  %dst = getelementptr inbounds [7 x i8], ptr @buf, i64 0, i64 1
+  %r = call ptr @mempcpy(ptr %dst, ptr @buf, i64 3)
+  ret i32 0
+}
+
+define i32 @overlap_bcopy() {
+entry:
+  %dst = getelementptr inbounds [7 x i8], ptr @buf, i64 0, i64 1
+  call void @bcopy(ptr @buf, ptr %dst, i64 3)
+  ret i32 0
+}
+
+define i32 @overlap_memccpy() {
+entry:
+  %dst = getelementptr inbounds [7 x i8], ptr @buf, i64 0, i64 1
+  %r = call ptr @memccpy(ptr %dst, ptr @buf, i32 98, i64 3)
+  ret i32 0
+}

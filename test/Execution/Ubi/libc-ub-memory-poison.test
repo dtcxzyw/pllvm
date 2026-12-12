@@ -1,0 +1,31 @@
+; RUN: %not %pllvm --ubi --ubi-entry poison_memcpy_ptr %s -- 2>&1 | %FileCheck %s --check-prefix=POISON_PTR
+; RUN: %not %pllvm --ubi --ubi-entry poison_memcpy_len %s -- 2>&1 | %FileCheck %s --check-prefix=POISON_LEN
+; RUN: %not %pllvm --ubi --ubi-entry poison_memset_value %s -- 2>&1 | %FileCheck %s --check-prefix=POISON_VALUE
+
+; POISON_PTR: UB: Poison argument passed to a library call at argument index 0.
+; POISON_LEN: UB: Poison argument passed to a library call at argument index 2.
+; POISON_VALUE: UB: Poison argument passed to a library call at argument index 1.
+
+@src = private constant [2 x i8] c"a\00"
+@dst = global [8 x i8] zeroinitializer
+
+declare ptr @memcpy(ptr, ptr, i64)
+declare ptr @memset(ptr, i32, i64)
+
+define i32 @poison_memcpy_ptr() {
+entry:
+  %r = call ptr @memcpy(ptr poison, ptr @src, i64 1)
+  ret i32 0
+}
+
+define i32 @poison_memcpy_len() {
+entry:
+  %r = call ptr @memcpy(ptr @dst, ptr @src, i64 poison)
+  ret i32 0
+}
+
+define i32 @poison_memset_value() {
+entry:
+  %r = call ptr @memset(ptr @dst, i32 poison, i64 1)
+  ret i32 0
+}

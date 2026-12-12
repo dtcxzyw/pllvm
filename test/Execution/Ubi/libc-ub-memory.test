@@ -1,0 +1,111 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; CHECK: memcpy=hello
+; CHECK-NEXT: memcpy-ret=1
+; CHECK-NEXT: memmove=aabcde
+; CHECK-NEXT: memset=aAAAef
+; CHECK-NEXT: memset-ret=1
+; CHECK-NEXT: bzero=0,0,0,102
+; CHECK-NEXT: mempcpy=hello
+; CHECK-NEXT: mempcpy-ret=1
+; CHECK-NEXT: bcopy=hello
+; CHECK-NEXT: memccpy=helZZZZ
+; CHECK-NEXT: memccpy-ret=1
+; CHECK-NEXT: memccpy-miss=helloZZ
+; CHECK-NEXT: memccpy-null=1
+
+@src = private constant [6 x i8] c"hello\00"
+@dst = global [16 x i8] zeroinitializer
+@movebuf = global [7 x i8] c"abcdef\00"
+@setbuf = global [7 x i8] c"abcdef\00"
+@zerobuf = global [7 x i8] c"abcdef\00"
+@mpdst = global [16 x i8] zeroinitializer
+@bcdst = global [8 x i8] zeroinitializer
+@ccdst = global [8 x i8] c"ZZZZZZZ\00"
+@ccdst2 = global [8 x i8] c"ZZZZZZZ\00"
+
+@fmt_memcpy = private constant [11 x i8] c"memcpy=%s\0A\00"
+@fmt_memcpy_ret = private constant [15 x i8] c"memcpy-ret=%d\0A\00"
+@fmt_memmove = private constant [12 x i8] c"memmove=%s\0A\00"
+@fmt_memset = private constant [11 x i8] c"memset=%s\0A\00"
+@fmt_memset_ret = private constant [15 x i8] c"memset-ret=%d\0A\00"
+@fmt_bzero = private constant [19 x i8] c"bzero=%d,%d,%d,%d\0A\00"
+@fmt_mempcpy = private constant [12 x i8] c"mempcpy=%s\0A\00"
+@fmt_mempcpy_ret = private constant [16 x i8] c"mempcpy-ret=%d\0A\00"
+@fmt_bcopy = private constant [10 x i8] c"bcopy=%s\0A\00"
+@fmt_memccpy = private constant [12 x i8] c"memccpy=%s\0A\00"
+@fmt_memccpy_ret = private constant [16 x i8] c"memccpy-ret=%d\0A\00"
+@fmt_memccpy_miss = private constant [17 x i8] c"memccpy-miss=%s\0A\00"
+@fmt_memccpy_null = private constant [17 x i8] c"memccpy-null=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @memcpy(ptr, ptr, i64)
+declare ptr @memmove(ptr, ptr, i64)
+declare ptr @memset(ptr, i32, i64)
+declare void @bzero(ptr, i64)
+declare ptr @mempcpy(ptr, ptr, i64)
+declare void @bcopy(ptr, ptr, i64)
+declare ptr @memccpy(ptr, ptr, i32, i64)
+
+define i32 @main() {
+entry:
+  %m = call ptr @memcpy(ptr @dst, ptr @src, i64 6)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_memcpy, ptr @dst)
+  %md = getelementptr inbounds [16 x i8], ptr @dst, i64 0, i64 0
+  %mret = icmp eq ptr %m, %md
+  %mreti = zext i1 %mret to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_memcpy_ret, i32 %mreti)
+
+  %mvsrc = getelementptr inbounds [7 x i8], ptr @movebuf, i64 0, i64 1
+  %mv = call ptr @memmove(ptr %mvsrc, ptr @movebuf, i64 5)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_memmove, ptr @movebuf)
+
+  %msdst = getelementptr inbounds [7 x i8], ptr @setbuf, i64 0, i64 1
+  %ms = call ptr @memset(ptr %msdst, i32 321, i64 3)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_memset, ptr @setbuf)
+  %msret = icmp eq ptr %ms, %msdst
+  %msreti = zext i1 %msret to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_memset_ret, i32 %msreti)
+
+  %zdst = getelementptr inbounds [7 x i8], ptr @zerobuf, i64 0, i64 2
+  call void @bzero(ptr %zdst, i64 3)
+  %z2p = getelementptr inbounds [7 x i8], ptr @zerobuf, i64 0, i64 2
+  %z2 = load i8, ptr %z2p
+  %z2i = zext i8 %z2 to i32
+  %z3p = getelementptr inbounds [7 x i8], ptr @zerobuf, i64 0, i64 3
+  %z3 = load i8, ptr %z3p
+  %z3i = zext i8 %z3 to i32
+  %z4p = getelementptr inbounds [7 x i8], ptr @zerobuf, i64 0, i64 4
+  %z4 = load i8, ptr %z4p
+  %z4i = zext i8 %z4 to i32
+  %z5p = getelementptr inbounds [7 x i8], ptr @zerobuf, i64 0, i64 5
+  %z5 = load i8, ptr %z5p
+  %z5i = zext i8 %z5 to i32
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_bzero, i32 %z2i, i32 %z3i,
+                                    i32 %z4i, i32 %z5i)
+
+  %mp = call ptr @mempcpy(ptr @mpdst, ptr @src, i64 5)
+  %mpend = getelementptr inbounds [16 x i8], ptr @mpdst, i64 0, i64 5
+  store i8 0, ptr %mpend
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_mempcpy, ptr @mpdst)
+  %mpret = icmp eq ptr %mp, %mpend
+  %mpreti = zext i1 %mpret to i32
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_mempcpy_ret, i32 %mpreti)
+
+  call void @bcopy(ptr @src, ptr @bcdst, i64 6)
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_bcopy, ptr @bcdst)
+
+  %cc = call ptr @memccpy(ptr @ccdst, ptr @src, i32 108, i64 5)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_memccpy, ptr @ccdst)
+  %ccend = getelementptr inbounds [8 x i8], ptr @ccdst, i64 0, i64 3
+  %ccret = icmp eq ptr %cc, %ccend
+  %ccreti = zext i1 %ccret to i32
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt_memccpy_ret, i32 %ccreti)
+
+  %ccm = call ptr @memccpy(ptr @ccdst2, ptr @src, i32 120, i64 5)
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt_memccpy_miss, ptr @ccdst2)
+  %ccmnull = icmp eq ptr %ccm, null
+  %ccmnulli = zext i1 %ccmnull to i32
+  %p13 = call i32 (ptr, ...) @printf(ptr @fmt_memccpy_null, i32 %ccmnulli)
+
+  ret i32 0
+}

@@ -1,0 +1,68 @@
+; RUN: %not %pllvm --ubi --ubi-entry null_memcpy %s -- 2>&1 | %FileCheck %s --check-prefix=NULL_MEMCPY
+; RUN: %not %pllvm --ubi --ubi-entry null_memmove %s -- 2>&1 | %FileCheck %s --check-prefix=NULL_MEMMOVE
+; RUN: %not %pllvm --ubi --ubi-entry null_memset %s -- 2>&1 | %FileCheck %s --check-prefix=NULL_MEMSET
+; RUN: %not %pllvm --ubi --ubi-entry null_mempcpy %s -- 2>&1 | %FileCheck %s --check-prefix=NULL_MEMPCPY
+; RUN: %not %pllvm --ubi --ubi-entry null_bcopy %s -- 2>&1 | %FileCheck %s --check-prefix=NULL_BCOPY
+; RUN: %not %pllvm --ubi --ubi-entry null_bzero %s -- 2>&1 | %FileCheck %s --check-prefix=NULL_BZERO
+; RUN: %not %pllvm --ubi --ubi-entry null_memccpy %s -- 2>&1 | %FileCheck %s --check-prefix=NULL_MEMCCPY
+
+; NULL_MEMCPY: UB: memcpy: null source pointer.
+; NULL_MEMMOVE: UB: memmove: null source pointer.
+; NULL_MEMSET: UB: memset: null destination pointer.
+; NULL_MEMPCPY: UB: mempcpy: null source pointer.
+; NULL_BCOPY: UB: bcopy: null source pointer.
+; NULL_BZERO: UB: bzero: null destination pointer.
+; NULL_MEMCCPY: UB: memccpy: null source pointer.
+
+@src = private constant [2 x i8] c"a\00"
+@dst = global [8 x i8] zeroinitializer
+
+declare ptr @memcpy(ptr, ptr, i64)
+declare ptr @memmove(ptr, ptr, i64)
+declare ptr @memset(ptr, i32, i64)
+declare ptr @mempcpy(ptr, ptr, i64)
+declare void @bcopy(ptr, ptr, i64)
+declare void @bzero(ptr, i64)
+declare ptr @memccpy(ptr, ptr, i32, i64)
+
+define i32 @null_memcpy() {
+entry:
+  %r = call ptr @memcpy(ptr @dst, ptr null, i64 0)
+  ret i32 0
+}
+
+define i32 @null_memmove() {
+entry:
+  %r = call ptr @memmove(ptr @dst, ptr null, i64 0)
+  ret i32 0
+}
+
+define i32 @null_memset() {
+entry:
+  %r = call ptr @memset(ptr null, i32 0, i64 0)
+  ret i32 0
+}
+
+define i32 @null_mempcpy() {
+entry:
+  %r = call ptr @mempcpy(ptr @dst, ptr null, i64 0)
+  ret i32 0
+}
+
+define i32 @null_bcopy() {
+entry:
+  call void @bcopy(ptr null, ptr @dst, i64 0)
+  ret i32 0
+}
+
+define i32 @null_bzero() {
+entry:
+  call void @bzero(ptr null, i64 0)
+  ret i32 0
+}
+
+define i32 @null_memccpy() {
+entry:
+  %r = call ptr @memccpy(ptr @dst, ptr null, i32 0, i64 0)
+  ret i32 0
+}
