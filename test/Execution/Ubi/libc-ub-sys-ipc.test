@@ -1,0 +1,375 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry sem_init_null %s -- 2>&1 | %FileCheck %s --check-prefix=SEM_INIT
+; RUN: %not %pllvm --ubi --ubi-entry sem_wait_null %s -- 2>&1 | %FileCheck %s --check-prefix=SEM_WAIT
+; RUN: %not %pllvm --ubi --ubi-entry sem_post_null %s -- 2>&1 | %FileCheck %s --check-prefix=SEM_POST
+; RUN: %not %pllvm --ubi --ubi-entry sem_destroy_null %s -- 2>&1 | %FileCheck %s --check-prefix=SEM_DESTROY
+; RUN: %not %pllvm --ubi --ubi-entry sem_close_null %s -- 2>&1 | %FileCheck %s --check-prefix=SEM_CLOSE
+; RUN: %not %pllvm --ubi --ubi-entry sem_unlink_null %s -- 2>&1 | %FileCheck %s --check-prefix=SEM_UNLINK
+; RUN: %not %pllvm --ubi --ubi-entry sem_getvalue_sem_null %s -- 2>&1 | %FileCheck %s --check-prefix=SEM_GETVALUE_SEM
+; RUN: %not %pllvm --ubi --ubi-entry sem_getvalue_value_null %s -- 2>&1 | %FileCheck %s --check-prefix=SEM_GETVALUE_VALUE
+; RUN: %not %pllvm --ubi --ubi-entry sem_timedwait_sem_null %s -- 2>&1 | %FileCheck %s --check-prefix=SEM_TIMEDWAIT_SEM
+; RUN: %not %pllvm --ubi --ubi-entry sem_timedwait_time_null %s -- 2>&1 | %FileCheck %s --check-prefix=SEM_TIMEDWAIT_TIME
+; RUN: %not %pllvm --ubi --ubi-entry sem_stale %s -- 2>&1 | %FileCheck %s --check-prefix=SEM_STALE
+; RUN: %not %pllvm --ubi --ubi-entry mq_open_null %s -- 2>&1 | %FileCheck %s --check-prefix=MQ_OPEN
+; RUN: %not %pllvm --ubi --ubi-entry mq_unlink_null %s -- 2>&1 | %FileCheck %s --check-prefix=MQ_UNLINK
+; RUN: %not %pllvm --ubi --ubi-entry mq_getattr_null %s -- 2>&1 | %FileCheck %s --check-prefix=MQ_GETATTR
+; RUN: %not %pllvm --ubi --ubi-entry mq_setattr_null %s -- 2>&1 | %FileCheck %s --check-prefix=MQ_SETATTR
+; RUN: %not %pllvm --ubi --ubi-entry mq_send_buffer_null %s -- 2>&1 | %FileCheck %s --check-prefix=MQ_SEND
+; RUN: %not %pllvm --ubi --ubi-entry mq_receive_buffer_null %s -- 2>&1 | %FileCheck %s --check-prefix=MQ_RECEIVE
+; RUN: %not %pllvm --ubi --ubi-entry mq_timedsend_buffer_null %s -- 2>&1 | %FileCheck %s --check-prefix=MQ_TIMEDSEND_BUFFER
+; RUN: %not %pllvm --ubi --ubi-entry mq_timedsend_time_null %s -- 2>&1 | %FileCheck %s --check-prefix=MQ_TIMEDSEND_TIME
+; RUN: %not %pllvm --ubi --ubi-entry mq_timedreceive_buffer_null %s -- 2>&1 | %FileCheck %s --check-prefix=MQ_TIMEDRECEIVE_BUFFER
+; RUN: %not %pllvm --ubi --ubi-entry mq_timedreceive_time_null %s -- 2>&1 | %FileCheck %s --check-prefix=MQ_TIMEDRECEIVE_TIME
+
+; CHECK: sem=0 trywait=0 post=0 value=1 timedwait=0 destroy=0
+; CHECK-NEXT: sem_close_anon=-1 anon_errno=22
+; CHECK-NEXT: sem_named=1 eagain=1 post=0 wait=0 close=0 unlink=0
+; CHECK-NEXT: mq_open=1 getattr=0 maxmsg=4 msgsize=64 setattr=0
+; CHECK-NEXT: mq_send=0 receive=6 prio=700 match=1
+; CHECK-NEXT: mq_timed=0 timed_receive=6 prio=701 match=1
+; CHECK-NEXT: mq_badprio=-1 prio_errno=22
+; CHECK-NEXT: mq_toolong=-1 long_errno=90
+; CHECK-NEXT: mq_shortbuf=-1 short_errno=90
+; CHECK-NEXT: mq_close=0 close_again=-1 close_errno=9 unlink=0
+; SEM_INIT: UB: sem_init: null semaphore pointer.
+; SEM_WAIT: UB: sem_wait: null semaphore pointer.
+; SEM_POST: UB: sem_post: null semaphore pointer.
+; SEM_DESTROY: UB: sem_destroy: null semaphore pointer.
+; SEM_CLOSE: UB: sem_close: null semaphore pointer.
+; SEM_UNLINK: UB: sem_unlink: null name pointer.
+; SEM_GETVALUE_SEM: UB: sem_getvalue: null semaphore pointer.
+; SEM_GETVALUE_VALUE: UB: sem_getvalue: null value pointer.
+; SEM_TIMEDWAIT_SEM: UB: sem_timedwait: null semaphore pointer.
+; SEM_TIMEDWAIT_TIME: UB: sem_timedwait: null abs_timeout pointer.
+; SEM_STALE: UB: sem_post: invalid semaphore handle.
+; MQ_OPEN: UB: mq_open: null name pointer.
+; MQ_UNLINK: UB: mq_unlink: null name pointer.
+; MQ_GETATTR: UB: mq_getattr: null attr pointer.
+; MQ_SETATTR: UB: mq_setattr: null attr pointer.
+; MQ_SEND: UB: mq_send: null buffer pointer.
+; MQ_RECEIVE: UB: mq_receive: null buffer pointer.
+; MQ_TIMEDSEND_BUFFER: UB: mq_timedsend: null buffer pointer.
+; MQ_TIMEDSEND_TIME: UB: mq_timedsend: null abs_timeout pointer.
+; MQ_TIMEDRECEIVE_BUFFER: UB: mq_timedreceive: null buffer pointer.
+; MQ_TIMEDRECEIVE_TIME: UB: mq_timedreceive: null abs_timeout pointer.
+
+%struct.timespec = type { i64, i64 }
+%struct.mq_attr = type { i64, i64, i64, i64, i64, i64, i64, i64 }
+
+@sem = global [64 x i8] zeroinitializer, align 8
+@sem_value = global i32 0, align 4
+@sem_name = global [64 x i8] zeroinitializer, align 8
+@mq_name = global [64 x i8] zeroinitializer, align 8
+@mq_attr = global %struct.mq_attr zeroinitializer, align 8
+@mq_old = global %struct.mq_attr zeroinitializer, align 8
+@mq_new = global %struct.mq_attr zeroinitializer, align 8
+@timeout = global %struct.timespec zeroinitializer, align 8
+@recv_buf = global [64 x i8] zeroinitializer, align 8
+@prio = global i32 0, align 4
+@hello = private constant [6 x i8] c"hello\00"
+
+@fmt_sem_name = private constant [16 x i8] c"/pllvm-ipc-%d-s\00"
+@fmt_mq_name = private constant [16 x i8] c"/pllvm-ipc-%d-q\00"
+@fmt_sem = private constant [60 x i8] c"sem=%d trywait=%d post=%d value=%d timedwait=%d destroy=%d\0A\00"
+@fmt_sem_close_anon = private constant [33 x i8] c"sem_close_anon=%d anon_errno=%d\0A\00"
+@fmt_sem_named = private constant [59 x i8] c"sem_named=%d eagain=%d post=%d wait=%d close=%d unlink=%d\0A\00"
+@fmt_mq_open = private constant [59 x i8] c"mq_open=%d getattr=%d maxmsg=%lld msgsize=%lld setattr=%d\0A\00"
+@fmt_mq_send = private constant [42 x i8] c"mq_send=%d receive=%lld prio=%d match=%d\0A\00"
+@fmt_mq_timed = private constant [49 x i8] c"mq_timed=%d timed_receive=%lld prio=%d match=%d\0A\00"
+@fmt_mq_badprio = private constant [29 x i8] c"mq_badprio=%d prio_errno=%d\0A\00"
+@fmt_mq_toolong = private constant [29 x i8] c"mq_toolong=%d long_errno=%d\0A\00"
+@fmt_mq_shortbuf = private constant [31 x i8] c"mq_shortbuf=%d short_errno=%d\0A\00"
+@fmt_mq_close = private constant [53 x i8] c"mq_close=%d close_again=%d close_errno=%d unlink=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @sprintf(ptr, ptr, ...)
+declare i32 @strcmp(ptr, ptr)
+declare i32 @getpid()
+declare ptr @__errno_location()
+
+declare i32 @sem_init(ptr, i32, i32)
+declare i32 @sem_destroy(ptr)
+declare i32 @sem_wait(ptr)
+declare i32 @sem_trywait(ptr)
+declare i32 @sem_timedwait(ptr, ptr)
+declare i32 @sem_post(ptr)
+declare i32 @sem_getvalue(ptr, ptr)
+declare ptr @sem_open(ptr, i32, ...)
+declare i32 @sem_close(ptr)
+declare i32 @sem_unlink(ptr)
+
+declare i32 @mq_open(ptr, i32, ...)
+declare i32 @mq_close(i32)
+declare i32 @mq_unlink(ptr)
+declare i32 @mq_send(i32, ptr, i64, i32)
+declare i64 @mq_receive(i32, ptr, i64, ptr)
+declare i32 @mq_timedsend(i32, ptr, i64, i32, ptr)
+declare i64 @mq_timedreceive(i32, ptr, i64, ptr, ptr)
+declare i32 @mq_getattr(i32, ptr)
+declare i32 @mq_setattr(i32, ptr, ptr)
+
+define i32 @open_queue() {
+entry:
+  %pid = call i32 @getpid()
+  %np = call i32 (ptr, ptr, ...) @sprintf(ptr @mq_name, ptr @fmt_mq_name,
+                                          i32 %pid)
+  %un = call i32 @mq_unlink(ptr @mq_name)
+  %maxp = getelementptr %struct.mq_attr, ptr @mq_attr, i64 0, i32 1
+  store i64 4, ptr %maxp, align 8
+  %sizep = getelementptr %struct.mq_attr, ptr @mq_attr, i64 0, i32 2
+  store i64 64, ptr %sizep, align 8
+  ; O_CREAT | O_RDWR, mode 0600.
+  %q = call i32 (ptr, i32, ...) @mq_open(ptr @mq_name, i32 66, i32 384,
+                                         ptr @mq_attr)
+  ret i32 %q
+}
+
+define i32 @main() {
+entry:
+  %errnop = call ptr @__errno_location()
+
+  ; Anonymous semaphore start at one, then wait until it is consumed.
+  %si = call i32 @sem_init(ptr @sem, i32 0, i32 1)
+  %tw = call i32 @sem_trywait(ptr @sem)
+  %sp = call i32 @sem_post(ptr @sem)
+  %gv = call i32 @sem_getvalue(ptr @sem, ptr @sem_value)
+  %v1 = load i32, ptr @sem_value, align 4
+  store i64 2147483647, ptr @timeout, align 8
+  %nsecp = getelementptr %struct.timespec, ptr @timeout, i64 0, i32 1
+  store i64 0, ptr %nsecp, align 8
+  %stw = call i32 @sem_timedwait(ptr @sem, ptr @timeout)
+  store i32 0, ptr %errnop, align 4
+  %scl = call i32 @sem_close(ptr @sem)
+  %scl.errno = load i32, ptr %errnop, align 4
+  %sd = call i32 @sem_destroy(ptr @sem)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_sem, i32 %si, i32 %tw, i32 %sp,
+                                    i32 %v1, i32 %stw, i32 %sd)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_sem_close_anon, i32 %scl,
+                                    i32 %scl.errno)
+
+  ; Named semaphore round trip.
+  %pid = call i32 @getpid()
+  %np = call i32 (ptr, ptr, ...) @sprintf(ptr @sem_name, ptr @fmt_sem_name,
+                                          i32 %pid)
+  %un0 = call i32 @sem_unlink(ptr @sem_name)
+  %sn = call ptr (ptr, i32, ...) @sem_open(ptr @sem_name, i32 64, i32 384,
+                                           i32 0)
+  %sn.ok = icmp ne ptr %sn, null
+  %sn.ok.i = zext i1 %sn.ok to i32
+  store i32 0, ptr %errnop, align 4
+  %sn.tw = call i32 @sem_trywait(ptr %sn)
+  %sn.eagain = load i32, ptr %errnop, align 4
+  %sn.eagain.ok = icmp eq i32 %sn.eagain, 11
+  %sn.eagain.i = zext i1 %sn.eagain.ok to i32
+  %sn.post = call i32 @sem_post(ptr %sn)
+  %sn.wait = call i32 @sem_wait(ptr %sn)
+  %sn.close = call i32 @sem_close(ptr %sn)
+  %sn.unlink = call i32 @sem_unlink(ptr @sem_name)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_sem_named, i32 %sn.ok.i,
+                                    i32 %sn.eagain.i, i32 %sn.post, i32 %sn.wait,
+                                    i32 %sn.close, i32 %sn.unlink)
+
+  ; Message queue round trip.
+  %mq = call i32 @open_queue()
+  %mq.ok = icmp sge i32 %mq, 0
+  %mq.ok.i = zext i1 %mq.ok to i32
+  %ga = call i32 @mq_getattr(i32 %mq, ptr @mq_old)
+  %oldmaxp = getelementptr %struct.mq_attr, ptr @mq_old, i64 0, i32 1
+  %oldmax = load i64, ptr %oldmaxp, align 8
+  %oldsizep = getelementptr %struct.mq_attr, ptr @mq_old, i64 0, i32 2
+  %oldsize = load i64, ptr %oldsizep, align 8
+  %newflagsp = getelementptr %struct.mq_attr, ptr @mq_new, i64 0, i32 0
+  store i64 2048, ptr %newflagsp, align 8
+  %sa = call i32 @mq_setattr(i32 %mq, ptr @mq_new, ptr @mq_old)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_mq_open, i32 %mq.ok.i, i32 %ga,
+                                    i64 %oldmax, i64 %oldsize, i32 %sa)
+
+  %snd = call i32 @mq_send(i32 %mq, ptr @hello, i64 6, i32 700)
+  %rcv = call i64 @mq_receive(i32 %mq, ptr @recv_buf, i64 64, ptr @prio)
+  %prio1 = load i32, ptr @prio, align 4
+  %match1 = call i32 @strcmp(ptr @recv_buf, ptr @hello)
+  %match1.ok = icmp eq i32 %match1, 0
+  %match1.i = zext i1 %match1.ok to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_mq_send, i32 %snd, i64 %rcv,
+                                    i32 %prio1, i32 %match1.i)
+
+  %tsnd = call i32 @mq_timedsend(i32 %mq, ptr @hello, i64 6, i32 701,
+                                 ptr @timeout)
+  %trcv = call i64 @mq_timedreceive(i32 %mq, ptr @recv_buf, i64 64, ptr @prio,
+                                    ptr @timeout)
+  %prio2 = load i32, ptr @prio, align 4
+  %match2 = call i32 @strcmp(ptr @recv_buf, ptr @hello)
+  %match2.ok = icmp eq i32 %match2, 0
+  %match2.i = zext i1 %match2.ok to i32
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_mq_timed, i32 %tsnd, i64 %trcv,
+                                    i32 %prio2, i32 %match2.i)
+
+  ; Out-of-range priority and message sizes remain defined errors.
+  store i32 0, ptr %errnop, align 4
+  %badprio = call i32 @mq_send(i32 %mq, ptr @hello, i64 6, i32 32768)
+  %badprio.errno = load i32, ptr %errnop, align 4
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_mq_badprio, i32 %badprio,
+                                    i32 %badprio.errno)
+
+  store i32 0, ptr %errnop, align 4
+  %toolong = call i32 @mq_send(i32 %mq, ptr @hello, i64 65, i32 0)
+  %toolong.errno = load i32, ptr %errnop, align 4
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_mq_toolong, i32 %toolong,
+                                    i32 %toolong.errno)
+
+  store i32 0, ptr %errnop, align 4
+  %shortbuf = call i64 @mq_receive(i32 %mq, ptr @recv_buf, i64 8, ptr @prio)
+  %shortbuf.errno = load i32, ptr %errnop, align 4
+  %shortbuf.i = trunc i64 %shortbuf to i32
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_mq_shortbuf, i32 %shortbuf.i,
+                                    i32 %shortbuf.errno)
+
+  %mc = call i32 @mq_close(i32 %mq)
+  store i32 0, ptr %errnop, align 4
+  %mc2 = call i32 @mq_close(i32 %mq)
+  %mc2.errno = load i32, ptr %errnop, align 4
+  %mu = call i32 @mq_unlink(ptr @mq_name)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_mq_close, i32 %mc, i32 %mc2,
+                                     i32 %mc2.errno, i32 %mu)
+  ret i32 0
+}
+
+define i32 @sem_init_null() {
+entry:
+  %r = call i32 @sem_init(ptr null, i32 0, i32 0)
+  ret i32 0
+}
+
+define i32 @sem_wait_null() {
+entry:
+  %r = call i32 @sem_wait(ptr null)
+  ret i32 0
+}
+
+define i32 @sem_post_null() {
+entry:
+  %r = call i32 @sem_post(ptr null)
+  ret i32 0
+}
+
+define i32 @sem_destroy_null() {
+entry:
+  %r = call i32 @sem_destroy(ptr null)
+  ret i32 0
+}
+
+define i32 @sem_close_null() {
+entry:
+  %r = call i32 @sem_close(ptr null)
+  ret i32 0
+}
+
+define i32 @sem_unlink_null() {
+entry:
+  %r = call i32 @sem_unlink(ptr null)
+  ret i32 0
+}
+
+define i32 @sem_getvalue_sem_null() {
+entry:
+  %r = call i32 @sem_getvalue(ptr null, ptr @sem_value)
+  ret i32 0
+}
+
+define i32 @sem_getvalue_value_null() {
+entry:
+  %i = call i32 @sem_init(ptr @sem, i32 0, i32 0)
+  %r = call i32 @sem_getvalue(ptr @sem, ptr null)
+  ret i32 0
+}
+
+define i32 @sem_timedwait_sem_null() {
+entry:
+  %r = call i32 @sem_timedwait(ptr null, ptr @timeout)
+  ret i32 0
+}
+
+define i32 @sem_timedwait_time_null() {
+entry:
+  %i = call i32 @sem_init(ptr @sem, i32 0, i32 1)
+  %r = call i32 @sem_timedwait(ptr @sem, ptr null)
+  ret i32 0
+}
+
+define i32 @sem_stale() {
+entry:
+  %i = call i32 @sem_init(ptr @sem, i32 0, i32 1)
+  %d = call i32 @sem_destroy(ptr @sem)
+  %r = call i32 @sem_post(ptr @sem)
+  ret i32 0
+}
+
+define i32 @mq_open_null() {
+entry:
+  %q = call i32 (ptr, i32, ...) @mq_open(ptr null, i32 0)
+  ret i32 0
+}
+
+define i32 @mq_unlink_null() {
+entry:
+  %r = call i32 @mq_unlink(ptr null)
+  ret i32 0
+}
+
+define i32 @mq_getattr_null() {
+entry:
+  %q = call i32 @open_queue()
+  %r = call i32 @mq_getattr(i32 %q, ptr null)
+  ret i32 0
+}
+
+define i32 @mq_setattr_null() {
+entry:
+  %q = call i32 @open_queue()
+  %r = call i32 @mq_setattr(i32 %q, ptr null, ptr null)
+  ret i32 0
+}
+
+define i32 @mq_send_buffer_null() {
+entry:
+  %q = call i32 @open_queue()
+  %r = call i32 @mq_send(i32 %q, ptr null, i64 1, i32 0)
+  ret i32 0
+}
+
+define i32 @mq_receive_buffer_null() {
+entry:
+  %q = call i32 @open_queue()
+  %r = call i64 @mq_receive(i32 %q, ptr null, i64 64, ptr null)
+  ret i32 0
+}
+
+define i32 @mq_timedsend_buffer_null() {
+entry:
+  %q = call i32 @open_queue()
+  %r = call i32 @mq_timedsend(i32 %q, ptr null, i64 1, i32 0, ptr @timeout)
+  ret i32 0
+}
+
+define i32 @mq_timedsend_time_null() {
+entry:
+  %q = call i32 @open_queue()
+  %r = call i32 @mq_timedsend(i32 %q, ptr @hello, i64 6, i32 0, ptr null)
+  ret i32 0
+}
+
+define i32 @mq_timedreceive_buffer_null() {
+entry:
+  %q = call i32 @open_queue()
+  %r = call i64 @mq_timedreceive(i32 %q, ptr null, i64 64, ptr null,
+                                 ptr @timeout)
+  ret i32 0
+}
+
+define i32 @mq_timedreceive_time_null() {
+entry:
+  %q = call i32 @open_queue()
+  %r = call i64 @mq_timedreceive(i32 %q, ptr @recv_buf, i64 64, ptr null,
+                                 ptr null)
+  ret i32 0
+}

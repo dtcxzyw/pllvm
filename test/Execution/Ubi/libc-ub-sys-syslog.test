@@ -1,0 +1,150 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry syslog_format_null %s -- 2>&1 | %FileCheck %s --check-prefix=SYSLOG
+; RUN: %not %pllvm --ubi --ubi-entry sysinfo_null %s -- 2>&1 | %FileCheck %s --check-prefix=SYSINFO
+; RUN: %not %pllvm --ubi --ubi-entry statfs_path_null %s -- 2>&1 | %FileCheck %s --check-prefix=STATFS_PATH
+; RUN: %not %pllvm --ubi --ubi-entry statfs_buffer_null %s -- 2>&1 | %FileCheck %s --check-prefix=STATFS_BUFFER
+; RUN: %not %pllvm --ubi --ubi-entry fstatfs_buffer_null %s -- 2>&1 | %FileCheck %s --check-prefix=FSTATFS_BUFFER
+; RUN: %not %pllvm --ubi --ubi-entry getrandom_null %s -- 2>&1 | %FileCheck %s --check-prefix=GETRANDOM
+
+; CHECK: sysinfo=0 uptime=1 memunit=1 totalram=1
+; CHECK-NEXT: statfs=0 bsize=1
+; CHECK-NEXT: fstatfs=0
+; CHECK-NEXT: badfd=-1 errno=9
+; CHECK-NEXT: missing=-1 errno=2
+; CHECK-NEXT: random0=0
+; CHECK-NEXT: log-ok=1
+; SYSLOG: UB: syslog: null format pointer.
+; SYSINFO: UB: sysinfo: null buffer pointer.
+; STATFS_PATH: UB: statfs: null path pointer.
+; STATFS_BUFFER: UB: statfs: null buffer pointer.
+; FSTATFS_BUFFER: UB: fstatfs: null buffer pointer.
+; GETRANDOM: UB: getrandom: null buffer pointer.
+
+target triple = "x86_64-unknown-linux-gnu"
+
+; Linux x86_64 struct sysinfo: uptime at 0, totalram at 32, mem_unit at 104.
+@sysinfo_buf = global [112 x i8] zeroinitializer, align 8
+; Linux x86_64 struct statfs: f_bsize at 8.
+@statfs_buf = global [120 x i8] zeroinitializer, align 8
+@random_buf = global [8 x i8] zeroinitializer, align 8
+@root = private constant [2 x i8] c"/\00"
+@missing = private constant [15 x i8] c"/pllvm-missing\00"
+@ident = private constant [6 x i8] c"pllvm\00"
+@log_fmt = private constant [13 x i8] c"log %d %s %p\00"
+
+@fmt_sysinfo = private constant [45 x i8] c"sysinfo=%d uptime=%d memunit=%d totalram=%d\0A\00"
+@fmt_statfs = private constant [20 x i8] c"statfs=%d bsize=%d\0A\00"
+@fmt_fstatfs = private constant [12 x i8] c"fstatfs=%d\0A\00"
+@fmt_badfd = private constant [19 x i8] c"badfd=%d errno=%d\0A\00"
+@fmt_missing = private constant [21 x i8] c"missing=%d errno=%d\0A\00"
+@fmt_random0 = private constant [12 x i8] c"random0=%d\0A\00"
+@fmt_log_ok = private constant [10 x i8] c"log-ok=1\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @__errno_location()
+declare i32 @sysinfo(ptr)
+declare i32 @statfs(ptr, ptr)
+declare i32 @fstatfs(i32, ptr)
+declare i64 @getrandom(ptr, i64, i32)
+declare void @openlog(ptr, i32, i32)
+declare void @syslog(i32, ptr, ...)
+declare void @closelog()
+declare i32 @setlogmask(i32)
+
+define i32 @main() {
+entry:
+  %si = call i32 @sysinfo(ptr @sysinfo_buf)
+  %uptime = load i64, ptr @sysinfo_buf, align 8
+  %uptime.ok = icmp sgt i64 %uptime, 0
+  %uptime.i = zext i1 %uptime.ok to i32
+  %memunitp = getelementptr [112 x i8], ptr @sysinfo_buf, i64 0, i64 104
+  %memunit = load i32, ptr %memunitp, align 4
+  %memunit.ok = icmp ugt i32 %memunit, 0
+  %memunit.i = zext i1 %memunit.ok to i32
+  %totalramp = getelementptr [112 x i8], ptr @sysinfo_buf, i64 0, i64 32
+  %totalram = load i64, ptr %totalramp, align 8
+  %totalram.ok = icmp ugt i64 %totalram, 0
+  %totalram.i = zext i1 %totalram.ok to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_sysinfo, i32 %si, i32 %uptime.i,
+                                    i32 %memunit.i, i32 %totalram.i)
+
+  %sf = call i32 @statfs(ptr @root, ptr @statfs_buf)
+  %bsizep = getelementptr [120 x i8], ptr @statfs_buf, i64 0, i64 8
+  %bsize = load i64, ptr %bsizep, align 8
+  %bsize.ok = icmp sgt i64 %bsize, 0
+  %bsize.i = zext i1 %bsize.ok to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_statfs, i32 %sf, i32 %bsize.i)
+
+  %fsf = call i32 @fstatfs(i32 1, ptr @statfs_buf)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_fstatfs, i32 %fsf)
+
+  ; A bad descriptor and a missing path are defined errors, not UB.
+  %errnop = call ptr @__errno_location()
+  store i32 0, ptr %errnop, align 4
+  %badfd = call i32 @fstatfs(i32 999, ptr @statfs_buf)
+  %badfd.errno = load i32, ptr %errnop, align 4
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_badfd, i32 %badfd,
+                                    i32 %badfd.errno)
+
+  store i32 0, ptr %errnop, align 4
+  %missing = call i32 @statfs(ptr @missing, ptr @statfs_buf)
+  %missing.errno = load i32, ptr %errnop, align 4
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_missing, i32 %missing,
+                                    i32 %missing.errno)
+
+  ; A null buffer is only undefined when getrandom actually stores bytes.
+  %random0 = call i64 @getrandom(ptr null, i64 0, i32 0)
+  %random0.i = trunc i64 %random0 to i32
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_random0, i32 %random0.i)
+
+  %old = call i32 @setlogmask(i32 0)
+  %restore = call i32 @setlogmask(i32 %old)
+  %mask.ok = icmp eq i32 %old, %restore
+  %mask.i = zext i1 %mask.ok to i32
+
+  ; A null ident is defined, and the guest format is never passed directly to
+  ; the host varargs interface.
+  call void @openlog(ptr null, i32 0, i32 0)
+  call void @openlog(ptr @ident, i32 1, i32 8)
+  call void (i32, ptr, ...) @syslog(i32 14, ptr @log_fmt, i32 7, ptr @ident,
+                                    ptr @ident)
+  call void @closelog()
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_log_ok)
+  ret i32 0
+}
+
+define i32 @syslog_format_null() {
+entry:
+  call void (i32, ptr, ...) @syslog(i32 14, ptr null)
+  ret i32 0
+}
+
+define i32 @sysinfo_null() {
+entry:
+  %r = call i32 @sysinfo(ptr null)
+  ret i32 0
+}
+
+define i32 @statfs_path_null() {
+entry:
+  %r = call i32 @statfs(ptr null, ptr @statfs_buf)
+  ret i32 0
+}
+
+define i32 @statfs_buffer_null() {
+entry:
+  %r = call i32 @statfs(ptr @root, ptr null)
+  ret i32 0
+}
+
+define i32 @fstatfs_buffer_null() {
+entry:
+  %r = call i32 @fstatfs(i32 1, ptr null)
+  ret i32 0
+}
+
+define i32 @getrandom_null() {
+entry:
+  %r = call i64 @getrandom(ptr null, i64 8, i32 0)
+  ret i32 0
+}

@@ -1,0 +1,220 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry getrlimit_null %s -- 2>&1 | %FileCheck %s --check-prefix=GETRLIMIT
+; RUN: %not %pllvm --ubi --ubi-entry setrlimit_null %s -- 2>&1 | %FileCheck %s --check-prefix=SETRLIMIT
+; RUN: %not %pllvm --ubi --ubi-entry getrusage_null %s -- 2>&1 | %FileCheck %s --check-prefix=GETRUSAGE
+; RUN: %not %pllvm --ubi --ubi-entry statvfs_path_null %s -- 2>&1 | %FileCheck %s --check-prefix=STATVFS_PATH
+; RUN: %not %pllvm --ubi --ubi-entry statvfs_buffer_null %s -- 2>&1 | %FileCheck %s --check-prefix=STATVFS_BUFFER
+; RUN: %not %pllvm --ubi --ubi-entry fstatvfs_buffer_null %s -- 2>&1 | %FileCheck %s --check-prefix=FSTATVFS_BUFFER
+; RUN: %not %pllvm --ubi --ubi-entry pathconf_path_null %s -- 2>&1 | %FileCheck %s --check-prefix=PATHCONF_PATH
+; RUN: %not %pllvm --ubi --ubi-entry getrlimit_constant %s -- 2>&1 | %FileCheck %s --check-prefix=GETRLIMIT_CONSTANT
+; RUN: %not %pllvm --ubi --ubi-entry getloadavg_null %s -- 2>&1 | %FileCheck %s --check-prefix=GETLOADAVG
+
+; CHECK: getrlimit=0 cur=1 max=1
+; CHECK-NEXT: setrlimit=0
+; CHECK-NEXT: getrusage=0 utime=1
+; CHECK-NEXT: getloadavg=1
+; CHECK-NEXT: load0=0
+; CHECK-NEXT: badload=-1 errno=22
+; CHECK-NEXT: statvfs=0 bsize=1
+; CHECK-NEXT: fstatvfs=0 bsize=1
+; CHECK-NEXT: pathconf=1
+; CHECK-NEXT: fpathconf=1
+; CHECK-NEXT: badresource=-1 errno=22
+; CHECK-NEXT: badwho=-1 errno=22
+; CHECK-NEXT: badfd=-1 errno=9
+; GETRLIMIT: UB: getrlimit: null rlimit pointer.
+; SETRLIMIT: UB: setrlimit: null rlimit pointer.
+; GETRUSAGE: UB: getrusage: null rusage pointer.
+; STATVFS_PATH: UB: statvfs: null path pointer.
+; STATVFS_BUFFER: UB: statvfs: null buffer pointer.
+; FSTATVFS_BUFFER: UB: fstatvfs: null buffer pointer.
+; PATHCONF_PATH: UB: pathconf: null path pointer.
+; GETRLIMIT_CONSTANT: UB: Try to write to a constant memory object:
+; GETLOADAVG: UB: getloadavg: null loadavg pointer.
+
+target triple = "x86_64-unknown-linux-gnu"
+
+%struct.rlimit = type { i64, i64 }
+%struct.timeval = type { i64, i64 }
+%struct.rusage = type { %struct.timeval, %struct.timeval, [14 x i64] }
+%struct.statvfs = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, [6 x i32] }
+
+@root = private constant [2 x i8] c"/\00"
+@rlim = global %struct.rlimit zeroinitializer, align 8
+@const_rlim = private constant %struct.rlimit zeroinitializer, align 8
+@rusage = global %struct.rusage zeroinitializer, align 8
+@svfs = global %struct.statvfs zeroinitializer, align 8
+@svfs2 = global %struct.statvfs zeroinitializer, align 8
+@loads = global [3 x double] zeroinitializer, align 8
+
+@fmt_getrlimit = private constant [28 x i8] c"getrlimit=%d cur=%d max=%d\0A\00"
+@fmt_setrlimit = private constant [14 x i8] c"setrlimit=%d\0A\00"
+@fmt_getrusage = private constant [23 x i8] c"getrusage=%d utime=%d\0A\00"
+@fmt_getloadavg = private constant [15 x i8] c"getloadavg=%d\0A\00"
+@fmt_load0 = private constant [10 x i8] c"load0=%d\0A\00"
+@fmt_badload = private constant [21 x i8] c"badload=%d errno=%d\0A\00"
+@fmt_statvfs = private constant [21 x i8] c"statvfs=%d bsize=%d\0A\00"
+@fmt_fstatvfs = private constant [22 x i8] c"fstatvfs=%d bsize=%d\0A\00"
+@fmt_pathconf = private constant [13 x i8] c"pathconf=%d\0A\00"
+@fmt_fpathconf = private constant [14 x i8] c"fpathconf=%d\0A\00"
+@fmt_badresource = private constant [25 x i8] c"badresource=%d errno=%d\0A\00"
+@fmt_badwho = private constant [20 x i8] c"badwho=%d errno=%d\0A\00"
+@fmt_badfd = private constant [19 x i8] c"badfd=%d errno=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @getrlimit(i32, ptr)
+declare i32 @setrlimit(i32, ptr)
+declare i32 @getrusage(i32, ptr)
+declare i32 @getloadavg(ptr, i32)
+declare i32 @statvfs(ptr, ptr)
+declare i32 @fstatvfs(i32, ptr)
+declare i64 @pathconf(ptr, i32)
+declare i64 @fpathconf(i32, i32)
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare ptr @__errno_location()
+
+define i32 @main() {
+entry:
+  ; RLIMIT_NOFILE is resource 7 on Linux.
+  %gr = call i32 @getrlimit(i32 7, ptr @rlim)
+  %cur = load i64, ptr @rlim, align 8
+  %maxp = getelementptr %struct.rlimit, ptr @rlim, i64 0, i32 1
+  %max = load i64, ptr %maxp, align 8
+  %cur.ok = icmp ugt i64 %cur, 0
+  %max.ok = icmp uge i64 %max, %cur
+  %cur.i = zext i1 %cur.ok to i32
+  %max.i = zext i1 %max.ok to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_getrlimit, i32 %gr, i32 %cur.i,
+                                    i32 %max.i)
+
+  ; Setting the current limits to their current values must succeed.
+  %sr = call i32 @setrlimit(i32 7, ptr @rlim)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_setrlimit, i32 %sr)
+
+  %gu = call i32 @getrusage(i32 0, ptr @rusage)
+  %utimep = getelementptr %struct.rusage, ptr @rusage, i64 0, i32 0, i32 0
+  %utime = load i64, ptr %utimep, align 8
+  %utime.ok = icmp sge i64 %utime, 0
+  %utime.i = zext i1 %utime.ok to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_getrusage, i32 %gu, i32 %utime.i)
+
+  %gl = call i32 @getloadavg(ptr @loads, i32 3)
+  %gl.ok = icmp sge i32 %gl, 0
+  %gl.i = zext i1 %gl.ok to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_getloadavg, i32 %gl.i)
+
+  ; A zero count does not access the array, even when it is null.
+  %load0 = call i32 @getloadavg(ptr null, i32 0)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_load0, i32 %load0)
+
+  ; A negative count is a defined EINVAL.
+  %errnop = call ptr @__errno_location()
+  store i32 0, ptr %errnop, align 4
+  %badload = call i32 @getloadavg(ptr @loads, i32 -1)
+  %badload.errno = load i32, ptr %errnop, align 4
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_badload, i32 %badload,
+                                    i32 %badload.errno)
+
+  %st = call i32 @statvfs(ptr @root, ptr @svfs)
+  %bsize = load i64, ptr @svfs, align 8
+  %bsize.ok = icmp ugt i64 %bsize, 0
+  %bsize.i = zext i1 %bsize.ok to i32
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_statvfs, i32 %st, i32 %bsize.i)
+
+  %fd = call i32 (ptr, i32, ...) @open(ptr @root, i32 0)
+  %fs = call i32 @fstatvfs(i32 %fd, ptr @svfs2)
+  %fbsize = load i64, ptr @svfs2, align 8
+  %fbsize.ok = icmp ugt i64 %fbsize, 0
+  %fbsize.i = zext i1 %fbsize.ok to i32
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_fstatvfs, i32 %fs,
+                                    i32 %fbsize.i)
+
+  ; _PC_NAME_MAX is 3 on Linux.
+  %pc = call i64 @pathconf(ptr @root, i32 3)
+  %pc.ok = icmp sgt i64 %pc, 0
+  %pc.i = zext i1 %pc.ok to i32
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_pathconf, i32 %pc.i)
+
+  %fpc = call i64 @fpathconf(i32 %fd, i32 3)
+  %fpc.ok = icmp sgt i64 %fpc, 0
+  %fpc.i = zext i1 %fpc.ok to i32
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_fpathconf, i32 %fpc.i)
+
+  %closed = call i32 @close(i32 %fd)
+
+  ; An out-of-domain resource is a defined EINVAL, not a valid resource.
+  store i32 0, ptr %errnop, align 4
+  %badresource = call i32 @getrlimit(i32 9999, ptr @rlim)
+  %badresource.errno = load i32, ptr %errnop, align 4
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt_badresource, i32 %badresource,
+                                     i32 %badresource.errno)
+
+  ; An unknown rusage who value is also a defined EINVAL.
+  store i32 0, ptr %errnop, align 4
+  %badwho = call i32 @getrusage(i32 42, ptr @rusage)
+  %badwho.errno = load i32, ptr %errnop, align 4
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt_badwho, i32 %badwho,
+                                     i32 %badwho.errno)
+
+  store i32 0, ptr %errnop, align 4
+  %badfd = call i32 @fstatvfs(i32 999, ptr @svfs2)
+  %badfd.errno = load i32, ptr %errnop, align 4
+  %p13 = call i32 (ptr, ...) @printf(ptr @fmt_badfd, i32 %badfd,
+                                     i32 %badfd.errno)
+  ret i32 0
+}
+
+define i32 @getrlimit_null() {
+entry:
+  %r = call i32 @getrlimit(i32 7, ptr null)
+  ret i32 0
+}
+
+define i32 @setrlimit_null() {
+entry:
+  %r = call i32 @setrlimit(i32 7, ptr null)
+  ret i32 0
+}
+
+define i32 @getrusage_null() {
+entry:
+  %r = call i32 @getrusage(i32 0, ptr null)
+  ret i32 0
+}
+
+define i32 @statvfs_path_null() {
+entry:
+  %r = call i32 @statvfs(ptr null, ptr @svfs)
+  ret i32 0
+}
+
+define i32 @statvfs_buffer_null() {
+entry:
+  %r = call i32 @statvfs(ptr @root, ptr null)
+  ret i32 0
+}
+
+define i32 @fstatvfs_buffer_null() {
+entry:
+  %r = call i32 @fstatvfs(i32 1, ptr null)
+  ret i32 0
+}
+
+define i32 @pathconf_path_null() {
+entry:
+  %r = call i64 @pathconf(ptr null, i32 3)
+  ret i32 0
+}
+
+define i32 @getrlimit_constant() {
+entry:
+  %r = call i32 @getrlimit(i32 7, ptr @const_rlim)
+  ret i32 0
+}
+
+define i32 @getloadavg_null() {
+entry:
+  %r = call i32 @getloadavg(ptr null, i32 3)
+  ret i32 0
+}

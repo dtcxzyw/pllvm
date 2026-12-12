@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -133,6 +135,10 @@ constexpr uint32_t GuestOCreat = 0x40;
 constexpr uint32_t GuestOExcl = 0x80;
 constexpr uint32_t GuestONonBlock = 0x800;
 constexpr uint32_t GuestOCloExec = 0x80000;
+
+/// Linux MQ_PRIO_MAX. Priorities at or above this value are rejected with
+/// EINVAL instead of being passed to the host queue.
+constexpr unsigned GuestMqPrioMax = 32768;
 
 /// The target layout of struct timespec, including the padding inserted when
 /// time_t is wider than long. Kept in sync with clock_gettime and nanosleep.
@@ -545,6 +551,7 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
   };
 
   auto HandleSend = [&](bool Timed) -> std::optional<AnyValue> {
+    StringRef Name = Timed ? "mq_timedsend" : "mq_send";
     int GuestMqd = static_cast<int>(Args[0].asInteger().getSExtValue());
     MqHandle *Mq = GetMq(GuestMqd);
     if (!Mq)
@@ -569,6 +576,8 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
 
     std::vector<uint8_t> Buffer;
     if (Len != 0) {
+      if (!checkNonNullPointer(Args[1], Name, "buffer", Exec, Ctx))
+        return AnyValue::poison();
       std::optional<std::vector<uint8_t>> Bytes = loadBytes(Args[1], Len, Exec);
       if (!Bytes)
         return AnyValue::poison();
@@ -577,9 +586,15 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
 
     unsigned Priority =
         static_cast<unsigned>(Args[3].asInteger().getZExtValue());
+    if (Priority >= GuestMqPrioMax) {
+      setErrno(ErrnoInvalid);
+      return IntResult(-1);
+    }
     struct timespec Timeout = {};
     const struct timespec *TimeoutPtr = nullptr;
     if (Timed) {
+      if (!checkNonNullPointer(Args[4], Name, "abs_timeout", Exec, Ctx))
+        return AnyValue::poison();
       if (!LoadTimespec(Args[4], Timeout))
         return AnyValue::poison();
       TimeoutPtr = &Timeout;
@@ -600,6 +615,7 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
   };
 
   auto HandleReceive = [&](bool Timed) -> std::optional<AnyValue> {
+    StringRef Name = Timed ? "mq_timedreceive" : "mq_receive";
     int GuestMqd = static_cast<int>(Args[0].asInteger().getSExtValue());
     MqHandle *Mq = GetMq(GuestMqd);
     if (!Mq)
@@ -622,6 +638,8 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
       return intResult(SSizeTBits, -1);
     }
 
+    if (!checkNonNullPointer(Args[1], Name, "buffer", Exec, Ctx))
+      return AnyValue::poison();
     // The host only stores at most mq_msgsize bytes, so the scratch buffer
     // does not need to cover a larger guest-provided length.
     uint64_t HostLen = static_cast<uint64_t>(Attr.mq_msgsize);
@@ -634,8 +652,12 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
       return AnyValue::poison();
 
     struct timespec Timeout = {};
-    if (Timed && !LoadTimespec(Args[4], Timeout))
-      return AnyValue::poison();
+    if (Timed) {
+      if (!checkNonNullPointer(Args[4], Name, "abs_timeout", Exec, Ctx))
+        return AnyValue::poison();
+      if (!LoadTimespec(Args[4], Timeout))
+        return AnyValue::poison();
+    }
 
     std::vector<uint8_t> Buffer(static_cast<size_t>(HostLen ? HostLen : 1));
     unsigned Priority = 0;
@@ -674,6 +696,8 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
       return guestNullPointer(Ctx);
     }
 
+    if (!checkNonNullPointer(Args[0], "sem_open", "name", Exec, Ctx))
+      return AnyValue::poison();
     std::optional<std::string> Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
       return AnyValue::poison();
@@ -722,13 +746,14 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
     return AnyValue(Ctx.deriveFromMemoryObject(Token));
   }
   case IpcOp::SemClose: {
+    if (!checkNonNullPointer(Args[0], "sem_close", "semaphore", Exec, Ctx))
+      return AnyValue::poison();
     bool InvalidMemory = false;
     SemHandle *Handle = findSemHandle(State, Args[0], *ABI, Exec,
                                       /*IsStore=*/false, InvalidMemory);
     if (!Handle) {
       if (!InvalidMemory)
-        Exec.reportImmediateUB()
-            << "Unknown sem_t pointer passed to sem_close.";
+        Exec.reportImmediateUB() << "sem_close: invalid semaphore handle.";
       return AnyValue::poison();
     }
     if (!Handle->Named) {
@@ -756,6 +781,8 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
     return IntResult(0);
   }
   case IpcOp::SemUnlink: {
+    if (!checkNonNullPointer(Args[0], "sem_unlink", "name", Exec, Ctx))
+      return AnyValue::poison();
     std::optional<std::string> Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
       return AnyValue::poison();
@@ -771,13 +798,15 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
   case IpcOp::SemWait:
   case IpcOp::SemTryWait:
   case IpcOp::SemPost: {
+    if (!checkNonNullPointer(Args[0], Callee.getName(), "semaphore", Exec, Ctx))
+      return AnyValue::poison();
     bool InvalidMemory = false;
     SemHandle *Handle = findSemHandle(State, Args[0], *ABI, Exec,
                                       /*IsStore=*/true, InvalidMemory);
     if (!Handle) {
       if (!InvalidMemory)
         Exec.reportImmediateUB()
-            << "Unknown sem_t pointer passed to " << Callee.getName() << ".";
+            << Callee.getName() << ": invalid semaphore handle.";
       return AnyValue::poison();
     }
 
@@ -803,16 +832,20 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
     return IntResult(0);
   }
   case IpcOp::SemTimedWait: {
+    if (!checkNonNullPointer(Args[0], "sem_timedwait", "semaphore", Exec, Ctx))
+      return AnyValue::poison();
     bool InvalidMemory = false;
     SemHandle *Handle = findSemHandle(State, Args[0], *ABI, Exec,
                                       /*IsStore=*/true, InvalidMemory);
     if (!Handle) {
       if (!InvalidMemory)
-        Exec.reportImmediateUB()
-            << "Unknown sem_t pointer passed to sem_timedwait.";
+        Exec.reportImmediateUB() << "sem_timedwait: invalid semaphore handle.";
       return AnyValue::poison();
     }
 
+    if (!checkNonNullPointer(Args[1], "sem_timedwait", "abs_timeout", Exec,
+                             Ctx))
+      return AnyValue::poison();
     struct timespec Timeout = {};
     if (!LoadTimespec(Args[1], Timeout))
       return AnyValue::poison();
@@ -826,15 +859,18 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
     return IntResult(0);
   }
   case IpcOp::SemGetValue: {
+    if (!checkNonNullPointer(Args[0], "sem_getvalue", "semaphore", Exec, Ctx))
+      return AnyValue::poison();
     bool InvalidMemory = false;
     SemHandle *Handle = findSemHandle(State, Args[0], *ABI, Exec,
                                       /*IsStore=*/false, InvalidMemory);
     if (!Handle) {
       if (!InvalidMemory)
-        Exec.reportImmediateUB()
-            << "Unknown sem_t pointer passed to sem_getvalue.";
+        Exec.reportImmediateUB() << "sem_getvalue: invalid semaphore handle.";
       return AnyValue::poison();
     }
+    if (!checkNonNullPointer(Args[1], "sem_getvalue", "value", Exec, Ctx))
+      return AnyValue::poison();
     if (!verifyGuestRange(Exec, Args[1], IntInfo->Size, Align(IntInfo->Align),
                           true))
       return AnyValue::poison();
@@ -861,6 +897,8 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
       return AnyValue::poison();
     }
 
+    if (!checkNonNullPointer(Args[0], "sem_init", "semaphore", Exec, Ctx))
+      return AnyValue::poison();
     auto [Obj, Offset] =
         Exec.verifyMemAccess(Args[0].asPointer(), SemInfo->Size, Align(1),
                              /*IsStore=*/true);
@@ -893,13 +931,14 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
     return IntResult(0);
   }
   case IpcOp::SemDestroy: {
+    if (!checkNonNullPointer(Args[0], "sem_destroy", "semaphore", Exec, Ctx))
+      return AnyValue::poison();
     bool InvalidMemory = false;
     SemHandle *Handle = findSemHandle(State, Args[0], *ABI, Exec,
                                       /*IsStore=*/true, InvalidMemory);
     if (!Handle) {
       if (!InvalidMemory)
-        Exec.reportImmediateUB()
-            << "Unknown sem_t pointer passed to sem_destroy.";
+        Exec.reportImmediateUB() << "sem_destroy: invalid semaphore handle.";
       return AnyValue::poison();
     }
     if (Handle->Named) {
@@ -955,6 +994,8 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
       HostFlags |= O_CLOEXEC;
 #endif
 
+    if (!checkNonNullPointer(Args[0], "mq_open", "name", Exec, Ctx))
+      return AnyValue::poison();
     std::optional<std::string> Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
       return AnyValue::poison();
@@ -1033,6 +1074,8 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
     return IntResult(0);
   }
   case IpcOp::MqUnlink: {
+    if (!checkNonNullPointer(Args[0], "mq_unlink", "name", Exec, Ctx))
+      return AnyValue::poison();
     std::optional<std::string> Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
       return AnyValue::poison();
@@ -1064,6 +1107,8 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
       Exec.reportError() << "mq_getattr: unsupported target ABI.";
       return AnyValue::poison();
     }
+    if (!checkNonNullPointer(Args[1], "mq_getattr", "attr", Exec, Ctx))
+      return AnyValue::poison();
     if (!verifyGuestRange(Exec, Args[1], Layout->FieldsSize,
                           Align(Layout->Align), true))
       return AnyValue::poison();
@@ -1091,6 +1136,8 @@ Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
       Exec.reportError() << "mq_setattr: unsupported target ABI.";
       return AnyValue::poison();
     }
+    if (!checkNonNullPointer(Args[1], "mq_setattr", "attr", Exec, Ctx))
+      return AnyValue::poison();
     auto [Obj, Offset] =
         Exec.verifyMemAccess(Args[1].asPointer(), Layout->FieldsSize,
                              Align(Layout->Align), /*IsStore=*/false);

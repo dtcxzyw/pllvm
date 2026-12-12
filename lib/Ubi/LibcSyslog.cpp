@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
@@ -408,6 +410,8 @@ std::optional<AnyValue> Libc::callSyslog(Function &Callee, CallBase &CB,
 
   case SyslogFunc::Syslog: {
     int Priority = static_cast<int>(Args[0].asInteger().getSExtValue());
+    if (!checkNonNullPointer(Args[1], "syslog", "format", Exec, Ctx))
+      return AnyValue::poison();
     std::string Message;
     std::optional<int> Result = formatMessage(Args, 1, Exec, Message);
     if (!Result)
@@ -453,6 +457,8 @@ std::optional<AnyValue> Libc::callSyslog(Function &Callee, CallBase &CB,
       return AnyValue::poison();
     }
 
+    if (!checkNonNullPointer(Args[0], "sysinfo", "buffer", Exec, Ctx))
+      return AnyValue::poison();
     auto [Obj, Offset] = Exec.verifyMemAccess(Args[0].asPointer(), Layout->Size,
                                               Align(Layout->Alignment), true);
     if (!Obj)
@@ -518,6 +524,8 @@ std::optional<AnyValue> Libc::callSyslog(Function &Callee, CallBase &CB,
     constexpr unsigned FrsizeIndex = 10;
     constexpr unsigned FlagsIndex = 11;
 
+    if (!checkNonNullPointer(Args[1], Proto->Name, "buffer", Exec, Ctx))
+      return AnyValue::poison();
     auto [Obj, Offset] = Exec.verifyMemAccess(Args[1].asPointer(), Layout->Size,
                                               Align(Layout->Align), true);
     if (!Obj)
@@ -526,6 +534,8 @@ std::optional<AnyValue> Libc::callSyslog(Function &Callee, CallBase &CB,
     std::optional<std::string> Path;
     std::optional<int> HostFd;
     if (Proto->Func == SyslogFunc::Statfs) {
+      if (!checkNonNullPointer(Args[0], Proto->Name, "path", Exec, Ctx))
+        return AnyValue::poison();
       Path = Exec.readCString(Args[0].asPointer());
       if (!Path)
         return AnyValue::poison();
@@ -598,6 +608,8 @@ std::optional<AnyValue> Libc::callSyslog(Function &Callee, CallBase &CB,
     MemoryObject *Obj = nullptr;
     uint64_t Offset = 0;
     if (Count != 0) {
+      if (!checkNonNullPointer(Args[0], "getrandom", "buffer", Exec, Ctx))
+        return AnyValue::poison();
       auto [StoreObj, StoreOffset] =
           Exec.verifyMemAccess(Args[0].asPointer(), Count, Align(1), true);
       if (!StoreObj)

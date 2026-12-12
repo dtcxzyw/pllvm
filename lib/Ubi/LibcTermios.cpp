@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
@@ -390,6 +392,8 @@ std::optional<AnyValue> Libc::callTermios(Function &Callee, CallBase &CB,
 
   switch (*Operation) {
   case Op::TcGetAttr: {
+    if (!checkNonNullPointer(Args[1], "tcgetattr", "termios", Exec, Ctx))
+      return AnyValue::poison();
     std::optional<int> HostFd = getHostFd(GuestFd(0), Exec);
     if (!HostFd)
       return IntResult(-1);
@@ -411,6 +415,8 @@ std::optional<AnyValue> Libc::callTermios(Function &Callee, CallBase &CB,
       setErrno(ErrnoInvalid);
       return IntResult(-1);
     }
+    if (!checkNonNullPointer(Args[2], "tcsetattr", "termios", Exec, Ctx))
+      return AnyValue::poison();
     std::optional<int> HostFd = getHostFd(GuestFd(0), Exec);
     if (!HostFd)
       return IntResult(-1);
@@ -507,18 +513,24 @@ std::optional<AnyValue> Libc::callTermios(Function &Callee, CallBase &CB,
     return IntResult(0);
   }
   case Op::CfGetISpeed: {
+    if (!checkNonNullPointer(Args[0], "cfgetispeed", "termios", Exec, Ctx))
+      return AnyValue::poison();
     std::optional<GuestTermios> Guest = LoadTermios(Args[0]);
     if (!Guest)
       return AnyValue::poison();
     return AnyValue(APInt(Exec.getIntSize(), Guest->ISpeed));
   }
   case Op::CfGetOSpeed: {
+    if (!checkNonNullPointer(Args[0], "cfgetospeed", "termios", Exec, Ctx))
+      return AnyValue::poison();
     std::optional<GuestTermios> Guest = LoadTermios(Args[0]);
     if (!Guest)
       return AnyValue::poison();
     return AnyValue(APInt(Exec.getIntSize(), Guest->OSpeed));
   }
   case Op::CfSetISpeed: {
+    if (!checkNonNullPointer(Args[0], "cfsetispeed", "termios", Exec, Ctx))
+      return AnyValue::poison();
     std::optional<GuestTermios> Guest = LoadTermios(Args[0]);
     if (!Guest)
       return AnyValue::poison();
@@ -528,6 +540,8 @@ std::optional<AnyValue> Libc::callTermios(Function &Callee, CallBase &CB,
     return IntResult(0);
   }
   case Op::CfSetOSpeed: {
+    if (!checkNonNullPointer(Args[0], "cfsetospeed", "termios", Exec, Ctx))
+      return AnyValue::poison();
     std::optional<GuestTermios> Guest = LoadTermios(Args[0]);
     if (!Guest)
       return AnyValue::poison();
@@ -537,6 +551,8 @@ std::optional<AnyValue> Libc::callTermios(Function &Callee, CallBase &CB,
     return IntResult(0);
   }
   case Op::CfMakeRaw: {
+    if (!checkNonNullPointer(Args[0], "cfmakeraw", "termios", Exec, Ctx))
+      return AnyValue::poison();
     std::optional<GuestTermios> Guest = LoadTermios(Args[0]);
     if (!Guest)
       return AnyValue::poison();
@@ -554,39 +570,40 @@ std::optional<AnyValue> Libc::callTermios(Function &Callee, CallBase &CB,
     return AnyValue();
   }
   case Op::Ioctl: {
-    std::optional<int> HostFd = getHostFd(GuestFd(0), Exec);
-    if (!HostFd)
-      return IntResult(-1);
-
     uint64_t Request = Args[1].asInteger().getZExtValue();
     switch (Request) {
     case LinuxTCGETS:
-      if (Args.size() < 3) {
-        setErrno(ErrnoInvalid);
-        return IntResult(-1);
-      }
-      return TcGetAttr(*HostFd, Args[2]);
     case LinuxTCSETS:
-      if (Args.size() < 3) {
-        setErrno(ErrnoInvalid);
-        return IntResult(-1);
-      }
-      return TcSetAttr(*HostFd, TCSANOW, Args[2]);
     case LinuxTCSETSW:
+    case LinuxTCSETSF: {
       if (Args.size() < 3) {
         setErrno(ErrnoInvalid);
         return IntResult(-1);
       }
-      return TcSetAttr(*HostFd, TCSADRAIN, Args[2]);
-    case LinuxTCSETSF:
-      if (Args.size() < 3) {
-        setErrno(ErrnoInvalid);
+      if (!checkNonNullPointer(Args[2], "ioctl", "termios", Exec, Ctx))
+        return AnyValue::poison();
+      std::optional<int> HostFd = getHostFd(GuestFd(0), Exec);
+      if (!HostFd)
         return IntResult(-1);
+      switch (Request) {
+      case LinuxTCGETS:
+        return TcGetAttr(*HostFd, Args[2]);
+      case LinuxTCSETS:
+        return TcSetAttr(*HostFd, TCSANOW, Args[2]);
+      case LinuxTCSETSW:
+        return TcSetAttr(*HostFd, TCSADRAIN, Args[2]);
+      case LinuxTCSETSF:
+        return TcSetAttr(*HostFd, TCSAFLUSH, Args[2]);
       }
-      return TcSetAttr(*HostFd, TCSAFLUSH, Args[2]);
-    default:
+      llvm_unreachable("unhandled termios ioctl request");
+    }
+    default: {
+      std::optional<int> HostFd = getHostFd(GuestFd(0), Exec);
+      if (!HostFd)
+        return IntResult(-1);
       setErrno(ErrnoNotTy);
       return IntResult(-1);
+    }
     }
   }
   }

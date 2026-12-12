@@ -1,0 +1,204 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry tcgetattr_null %s -- 2>&1 | %FileCheck %s --check-prefix=TCGETATTR
+; RUN: %not %pllvm --ubi --ubi-entry tcsetattr_null %s -- 2>&1 | %FileCheck %s --check-prefix=TCSETATTR
+; RUN: %not %pllvm --ubi --ubi-entry cfgetispeed_null %s -- 2>&1 | %FileCheck %s --check-prefix=CFGETISPEED
+; RUN: %not %pllvm --ubi --ubi-entry cfgetospeed_null %s -- 2>&1 | %FileCheck %s --check-prefix=CFGETOSPEED
+; RUN: %not %pllvm --ubi --ubi-entry cfsetispeed_null %s -- 2>&1 | %FileCheck %s --check-prefix=CFSETISPEED
+; RUN: %not %pllvm --ubi --ubi-entry cfsetospeed_null %s -- 2>&1 | %FileCheck %s --check-prefix=CFSETOSPEED
+; RUN: %not %pllvm --ubi --ubi-entry cfmakeraw_null %s -- 2>&1 | %FileCheck %s --check-prefix=CFMAKERAW
+; RUN: %not %pllvm --ubi --ubi-entry ioctl_get_null %s -- 2>&1 | %FileCheck %s --check-prefix=IOCTL_GET
+; RUN: %not %pllvm --ubi --ubi-entry ioctl_set_null %s -- 2>&1 | %FileCheck %s --check-prefix=IOCTL_SET
+
+; CHECK: open=1
+; CHECK-NEXT: getattr=0
+; CHECK-NEXT: speed=1
+; CHECK-NEXT: setattr=1
+; CHECK-NEXT: ioctl=0
+; CHECK-NEXT: io=1
+; CHECK-NEXT: badaction=-1 errno=22
+; CHECK-NEXT: badflush=-1 errno=22
+; CHECK-NEXT: badflow=-1 errno=22
+; CHECK-NEXT: unsupported=-1 errno=25
+; TCGETATTR: UB: tcgetattr: null termios pointer.
+; TCSETATTR: UB: tcsetattr: null termios pointer.
+; CFGETISPEED: UB: cfgetispeed: null termios pointer.
+; CFGETOSPEED: UB: cfgetospeed: null termios pointer.
+; CFSETISPEED: UB: cfsetispeed: null termios pointer.
+; CFSETOSPEED: UB: cfsetospeed: null termios pointer.
+; CFMAKERAW: UB: cfmakeraw: null termios pointer.
+; IOCTL_GET: UB: ioctl: null termios pointer.
+; IOCTL_SET: UB: ioctl: null termios pointer.
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@ptmx = private constant [10 x i8] c"/dev/ptmx\00"
+
+; Linux struct termios: four tcflag_t, c_line, c_cc[32], two speed_t.
+@termios = global [60 x i8] zeroinitializer, align 4
+@ioctl_termios = global [60 x i8] zeroinitializer, align 4
+
+@fmt_open = private constant [9 x i8] c"open=%d\0A\00"
+@fmt_getattr = private constant [12 x i8] c"getattr=%d\0A\00"
+@fmt_speed = private constant [10 x i8] c"speed=%d\0A\00"
+@fmt_setattr = private constant [12 x i8] c"setattr=%d\0A\00"
+@fmt_ioctl = private constant [10 x i8] c"ioctl=%d\0A\00"
+@fmt_io = private constant [7 x i8] c"io=%d\0A\00"
+@fmt_badaction = private constant [23 x i8] c"badaction=%d errno=%d\0A\00"
+@fmt_badflush = private constant [22 x i8] c"badflush=%d errno=%d\0A\00"
+@fmt_badflow = private constant [21 x i8] c"badflow=%d errno=%d\0A\00"
+@fmt_unsupported = private constant [25 x i8] c"unsupported=%d errno=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @__errno_location()
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare i32 @tcgetattr(i32, ptr)
+declare i32 @tcsetattr(i32, i32, ptr)
+declare i32 @tcdrain(i32)
+declare i32 @tcflow(i32, i32)
+declare i32 @tcflush(i32, i32)
+declare i32 @cfgetispeed(ptr)
+declare i32 @cfgetospeed(ptr)
+declare i32 @cfsetispeed(ptr, i32)
+declare i32 @cfsetospeed(ptr, i32)
+declare void @cfmakeraw(ptr)
+declare i32 @ioctl(i32, i64, ...)
+
+define i32 @main() {
+entry:
+  %fd = call i32 (ptr, i32, ...) @open(ptr @ptmx, i32 2)
+  %fd.ok = icmp sge i32 %fd, 3
+  %fd.i = zext i1 %fd.ok to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_open, i32 %fd.i)
+
+  %gr = call i32 @tcgetattr(i32 %fd, ptr @termios)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_getattr, i32 %gr)
+
+  %seti = call i32 @cfsetispeed(ptr @termios, i32 9600)
+  %geti = call i32 @cfgetispeed(ptr @termios)
+  %seto = call i32 @cfsetospeed(ptr @termios, i32 9600)
+  %geto = call i32 @cfgetospeed(ptr @termios)
+  %speed1 = icmp eq i32 %seti, 0
+  %speed2 = icmp eq i32 %geti, 9600
+  %speed3 = icmp eq i32 %seto, 0
+  %speed4 = icmp eq i32 %geto, 9600
+  %speed01 = and i1 %speed1, %speed2
+  %speed23 = and i1 %speed3, %speed4
+  %speed.ok = and i1 %speed01, %speed23
+  %speed.i = zext i1 %speed.ok to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_speed, i32 %speed.i)
+
+  %sa0 = call i32 @tcsetattr(i32 %fd, i32 0, ptr @termios)
+  %sa1 = call i32 @tcsetattr(i32 %fd, i32 1, ptr @termios)
+  %sa2 = call i32 @tcsetattr(i32 %fd, i32 2, ptr @termios)
+  %sa0.ok = icmp eq i32 %sa0, 0
+  %sa1.ok = icmp eq i32 %sa1, 0
+  %sa2.ok = icmp eq i32 %sa2, 0
+  %sa01 = and i1 %sa0.ok, %sa1.ok
+  %sa.ok = and i1 %sa01, %sa2.ok
+  %sa.i = zext i1 %sa.ok to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_setattr, i32 %sa.i)
+
+  %ig = call i32 (i32, i64, ...) @ioctl(i32 %fd, i64 21505,
+                                        ptr @ioctl_termios)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_ioctl, i32 %ig)
+
+  %dr = call i32 @tcdrain(i32 %fd)
+  %fl = call i32 @tcflow(i32 %fd, i32 1)
+  %fq = call i32 @tcflush(i32 %fd, i32 2)
+  %dr.ok = icmp eq i32 %dr, 0
+  %fl.ok = icmp eq i32 %fl, 0
+  %fq.ok = icmp eq i32 %fq, 0
+  %io1 = and i1 %dr.ok, %fl.ok
+  %io.ok = and i1 %io1, %fq.ok
+  %io.i = zext i1 %io.ok to i32
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_io, i32 %io.i)
+
+  ; Invalid optional actions and queue selectors stay defined EINVAL errors.
+  %errnop = call ptr @__errno_location()
+  store i32 0, ptr %errnop, align 4
+  %badaction = call i32 @tcsetattr(i32 %fd, i32 99, ptr @termios)
+  %badaction.errno = load i32, ptr %errnop, align 4
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_badaction, i32 %badaction,
+                                    i32 %badaction.errno)
+
+  store i32 0, ptr %errnop, align 4
+  %badflush = call i32 @tcflush(i32 %fd, i32 99)
+  %badflush.errno = load i32, ptr %errnop, align 4
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_badflush, i32 %badflush,
+                                    i32 %badflush.errno)
+
+  store i32 0, ptr %errnop, align 4
+  %badflow = call i32 @tcflow(i32 %fd, i32 99)
+  %badflow.errno = load i32, ptr %errnop, align 4
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_badflow, i32 %badflow,
+                                    i32 %badflow.errno)
+
+  ; An unsupported ioctl request is ENOTTY even when its argument is null.
+  store i32 0, ptr %errnop, align 4
+  %unsupported = call i32 (i32, i64, ...) @ioctl(i32 %fd, i64 4660, ptr null)
+  %unsupported.errno = load i32, ptr %errnop, align 4
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_unsupported, i32 %unsupported,
+                                     i32 %unsupported.errno)
+
+  %closed = call i32 @close(i32 %fd)
+  ret i32 0
+}
+
+define i32 @tcgetattr_null() {
+entry:
+  %fd = call i32 (ptr, i32, ...) @open(ptr @ptmx, i32 2)
+  %r = call i32 @tcgetattr(i32 %fd, ptr null)
+  ret i32 0
+}
+
+define i32 @tcsetattr_null() {
+entry:
+  %fd = call i32 (ptr, i32, ...) @open(ptr @ptmx, i32 2)
+  %r = call i32 @tcsetattr(i32 %fd, i32 0, ptr null)
+  ret i32 0
+}
+
+define i32 @cfgetispeed_null() {
+entry:
+  %r = call i32 @cfgetispeed(ptr null)
+  ret i32 0
+}
+
+define i32 @cfgetospeed_null() {
+entry:
+  %r = call i32 @cfgetospeed(ptr null)
+  ret i32 0
+}
+
+define i32 @cfsetispeed_null() {
+entry:
+  %r = call i32 @cfsetispeed(ptr null, i32 9600)
+  ret i32 0
+}
+
+define i32 @cfsetospeed_null() {
+entry:
+  %r = call i32 @cfsetospeed(ptr null, i32 9600)
+  ret i32 0
+}
+
+define i32 @cfmakeraw_null() {
+entry:
+  call void @cfmakeraw(ptr null)
+  ret i32 0
+}
+
+define i32 @ioctl_get_null() {
+entry:
+  %fd = call i32 (ptr, i32, ...) @open(ptr @ptmx, i32 2)
+  %r = call i32 (i32, i64, ...) @ioctl(i32 %fd, i64 21505, ptr null)
+  ret i32 0
+}
+
+define i32 @ioctl_set_null() {
+entry:
+  %fd = call i32 (ptr, i32, ...) @open(ptr @ptmx, i32 2)
+  %r = call i32 (i32, i64, ...) @ioctl(i32 %fd, i64 21506, ptr null)
+  ret i32 0
+}

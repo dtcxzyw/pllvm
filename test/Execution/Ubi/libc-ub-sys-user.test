@@ -1,0 +1,279 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry getpwnam_null %s -- 2>&1 | %FileCheck %s --check-prefix=GETPWNAM
+; RUN: %not %pllvm --ubi --ubi-entry getgrnam_null %s -- 2>&1 | %FileCheck %s --check-prefix=GETGRNAM
+; RUN: %not %pllvm --ubi --ubi-entry getpwnam_r_null %s -- 2>&1 | %FileCheck %s --check-prefix=GETPWNAM_R
+; RUN: %not %pllvm --ubi --ubi-entry getpwuid_r_result_null %s -- 2>&1 | %FileCheck %s --check-prefix=PWUID_R_RESULT
+; RUN: %not %pllvm --ubi --ubi-entry getpwuid_r_pwd_null %s -- 2>&1 | %FileCheck %s --check-prefix=PWUID_R_PWD
+; RUN: %not %pllvm --ubi --ubi-entry getpwuid_r_buffer_null %s -- 2>&1 | %FileCheck %s --check-prefix=PWUID_R_BUFFER
+; RUN: %not %pllvm --ubi --ubi-entry getgrnam_r_null %s -- 2>&1 | %FileCheck %s --check-prefix=GETGRNAM_R
+; RUN: %not %pllvm --ubi --ubi-entry getgrgid_r_result_null %s -- 2>&1 | %FileCheck %s --check-prefix=GRGID_R_RESULT
+; RUN: %not %pllvm --ubi --ubi-entry getgrgid_r_buffer_null %s -- 2>&1 | %FileCheck %s --check-prefix=GRGID_R_BUFFER
+; RUN: %not %pllvm --ubi --ubi-entry getgroups_null %s -- 2>&1 | %FileCheck %s --check-prefix=GETGROUPS
+; RUN: %not %pllvm --ubi --ubi-entry setgroups_null %s -- 2>&1 | %FileCheck %s --check-prefix=SETGROUPS
+; RUN: %not %pllvm --ubi --ubi-entry initgroups_null %s -- 2>&1 | %FileCheck %s --check-prefix=INITGROUPS
+
+; CHECK: pw=1 name=1 uid=1
+; CHECK-NEXT: gr=1 name=1
+; CHECK-NEXT: pw_named=1 gr_named=1
+; CHECK-NEXT: pwr=0 same=1
+; CHECK-NEXT: grr=0 same=1
+; CHECK-NEXT: missing=1
+; CHECK-NEXT: piter=1
+; CHECK-NEXT: giter=1
+; CHECK-NEXT: groups=1
+; CHECK-NEXT: groupsbuf=1
+; CHECK-NEXT: badgroups=-1 errno=22
+; GETPWNAM: UB: getpwnam: null name pointer.
+; GETGRNAM: UB: getgrnam: null name pointer.
+; GETPWNAM_R: UB: getpwnam_r: null name pointer.
+; PWUID_R_RESULT: UB: getpwuid_r: null result pointer.
+; PWUID_R_PWD: UB: getpwuid_r: null pwd pointer.
+; PWUID_R_BUFFER: UB: getpwuid_r: null buffer pointer.
+; GETGRNAM_R: UB: getgrnam_r: null name pointer.
+; GRGID_R_RESULT: UB: getgrgid_r: null result pointer.
+; GRGID_R_BUFFER: UB: getgrgid_r: null buffer pointer.
+; GETGROUPS: UB: getgroups: null list pointer.
+; SETGROUPS: UB: setgroups: null list pointer.
+; INITGROUPS: UB: initgroups: null name pointer.
+
+target triple = "x86_64-unknown-linux-gnu"
+
+%passwd = type { ptr, ptr, i32, i32, ptr, ptr, ptr }
+%group = type { ptr, ptr, i32, ptr }
+
+@missing = private constant [23 x i8] c"pllvm-no-such-user-xyz\00"
+@pwbuf = global %passwd zeroinitializer, align 8
+@pwbuffer = global [8192 x i8] zeroinitializer, align 8
+@res = global ptr null, align 8
+@grbuf = global %group zeroinitializer, align 8
+@grbuffer = global [8192 x i8] zeroinitializer, align 8
+@gidbuf = global [256 x i32] zeroinitializer, align 4
+
+@fmt_pw = private constant [22 x i8] c"pw=%d name=%d uid=%d\0A\00"
+@fmt_gr = private constant [15 x i8] c"gr=%d name=%d\0A\00"
+@fmt_names = private constant [25 x i8] c"pw_named=%d gr_named=%d\0A\00"
+@fmt_pwr = private constant [16 x i8] c"pwr=%d same=%d\0A\00"
+@fmt_grr = private constant [16 x i8] c"grr=%d same=%d\0A\00"
+@fmt_missing = private constant [12 x i8] c"missing=%d\0A\00"
+@fmt_piter = private constant [10 x i8] c"piter=%d\0A\00"
+@fmt_giter = private constant [10 x i8] c"giter=%d\0A\00"
+@fmt_groups = private constant [11 x i8] c"groups=%d\0A\00"
+@fmt_groupsbuf = private constant [14 x i8] c"groupsbuf=%d\0A\00"
+@fmt_badgroups = private constant [23 x i8] c"badgroups=%d errno=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @__errno_location()
+declare i32 @getuid()
+declare i32 @getgid()
+declare ptr @getpwuid(i32)
+declare ptr @getgrgid(i32)
+declare ptr @getpwnam(ptr)
+declare ptr @getgrnam(ptr)
+declare i32 @getpwuid_r(i32, ptr, ptr, i64, ptr)
+declare i32 @getpwnam_r(ptr, ptr, ptr, i64, ptr)
+declare i32 @getgrgid_r(i32, ptr, ptr, i64, ptr)
+declare i32 @getgrnam_r(ptr, ptr, ptr, i64, ptr)
+declare void @setpwent()
+declare ptr @getpwent()
+declare void @endpwent()
+declare void @setgrent()
+declare ptr @getgrent()
+declare void @endgrent()
+declare i32 @getgroups(i32, ptr)
+declare i32 @setgroups(i64, ptr)
+declare i32 @initgroups(ptr, i32)
+
+define i32 @main() {
+entry:
+  ; getpwuid(getuid()) returns a guest-owned record with the requested uid.
+  %uid = call i32 @getuid()
+  %pw = call ptr @getpwuid(i32 %uid)
+  %pw.ok = icmp ne ptr %pw, null
+  %pw.namep = getelementptr %passwd, ptr %pw, i64 0, i32 0
+  %pw.name = load ptr, ptr %pw.namep, align 8
+  %pw.firstp = load i8, ptr %pw.name, align 1
+  %pw.name.ok = icmp ne i8 %pw.firstp, 0
+  %pw.uidp = getelementptr %passwd, ptr %pw, i64 0, i32 2
+  %pw.uid = load i32, ptr %pw.uidp, align 4
+  %pw.uid.ok = icmp eq i32 %pw.uid, %uid
+  %pw.ok1 = and i1 %pw.ok, %pw.name.ok
+  %pw.ok2 = and i1 %pw.ok1, %pw.uid.ok
+  %pw.oki = zext i1 %pw.ok2 to i32
+  %pw.name.oki = zext i1 %pw.name.ok to i32
+  %pw.uid.oki = zext i1 %pw.uid.ok to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_pw, i32 %pw.oki,
+                                    i32 %pw.name.oki, i32 %pw.uid.oki)
+
+  ; getgrgid(getgid()) returns a guest-owned record with a name.
+  %gid = call i32 @getgid()
+  %gr = call ptr @getgrgid(i32 %gid)
+  %gr.ok = icmp ne ptr %gr, null
+  %gr.namep = getelementptr %group, ptr %gr, i64 0, i32 0
+  %gr.name = load ptr, ptr %gr.namep, align 8
+  %gr.firstp = load i8, ptr %gr.name, align 1
+  %gr.name.ok = icmp ne i8 %gr.firstp, 0
+  %gr.ok1 = and i1 %gr.ok, %gr.name.ok
+  %gr.oki = zext i1 %gr.ok1 to i32
+  %gr.name.oki = zext i1 %gr.name.ok to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_gr, i32 %gr.oki,
+                                    i32 %gr.name.oki)
+
+  ; Direct name lookups find the same records.
+  %pwname = call ptr @getpwnam(ptr %pw.name)
+  %pwname.ok = icmp ne ptr %pwname, null
+  %pwname.i = zext i1 %pwname.ok to i32
+  %grname = call ptr @getgrnam(ptr %gr.name)
+  %grname.ok = icmp ne ptr %grname, null
+  %grname.i = zext i1 %grname.ok to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_names, i32 %pwname.i,
+                                    i32 %grname.i)
+
+  ; The reentrant lookup writes the caller record and buffer.
+  store ptr null, ptr @res, align 8
+  %pwr = call i32 @getpwnam_r(ptr %pw.name, ptr @pwbuf, ptr @pwbuffer,
+                              i64 8192, ptr @res)
+  %pwr.res = load ptr, ptr @res, align 8
+  %pwr.same = icmp eq ptr %pwr.res, @pwbuf
+  %pwr.same.i = zext i1 %pwr.same to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_pwr, i32 %pwr, i32 %pwr.same.i)
+
+  store ptr null, ptr @res, align 8
+  %grr = call i32 @getgrnam_r(ptr %gr.name, ptr @grbuf, ptr @grbuffer,
+                              i64 8192, ptr @res)
+  %grr.res = load ptr, ptr @res, align 8
+  %grr.same = icmp eq ptr %grr.res, @grbuf
+  %grr.same.i = zext i1 %grr.same to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_grr, i32 %grr,
+                                    i32 %grr.same.i)
+
+  ; A missing user is a defined null result, not UB.
+  %missing = call ptr @getpwnam(ptr @missing)
+  %missing.ok = icmp eq ptr %missing, null
+  %missing.oki = zext i1 %missing.ok to i32
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_missing, i32 %missing.oki)
+
+  ; The enumeration interfaces walk the host databases.
+  call void @setpwent()
+  %piter = call ptr @getpwent()
+  %piter.namep = getelementptr %passwd, ptr %piter, i64 0, i32 0
+  %piter.name = load ptr, ptr %piter.namep, align 8
+  %piter.firstp = load i8, ptr %piter.name, align 1
+  %piter.ok = icmp ne i8 %piter.firstp, 0
+  %piter.oki = zext i1 %piter.ok to i32
+  call void @endpwent()
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_piter, i32 %piter.oki)
+
+  call void @setgrent()
+  %giter = call ptr @getgrent()
+  %giter.namep = getelementptr %group, ptr %giter, i64 0, i32 0
+  %giter.name = load ptr, ptr %giter.namep, align 8
+  %giter.firstp = load i8, ptr %giter.name, align 1
+  %giter.ok = icmp ne i8 %giter.firstp, 0
+  %giter.oki = zext i1 %giter.ok to i32
+  call void @endgrent()
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_giter, i32 %giter.oki)
+
+  ; getgroups(0, null) is a defined query for the number of groups.
+  %ng = call i32 @getgroups(i32 0, ptr null)
+  %ng.ok = icmp sge i32 %ng, 0
+  %ng.i = zext i1 %ng.ok to i32
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_groups, i32 %ng.i)
+
+  %ngbuf = call i32 @getgroups(i32 256, ptr @gidbuf)
+  %ngbuf.ok = icmp sge i32 %ngbuf, 0
+  %ngbuf.i = zext i1 %ngbuf.ok to i32
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_groupsbuf, i32 %ngbuf.i)
+
+  ; A negative size is a defined EINVAL.
+  %errnop = call ptr @__errno_location()
+  store i32 0, ptr %errnop, align 4
+  %badgroups = call i32 @getgroups(i32 -1, ptr null)
+  %badgroups.errno = load i32, ptr %errnop, align 4
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt_badgroups, i32 %badgroups,
+                                     i32 %badgroups.errno)
+  ret i32 0
+}
+
+define i32 @getpwnam_null() {
+entry:
+  %r = call ptr @getpwnam(ptr null)
+  ret i32 0
+}
+
+define i32 @getgrnam_null() {
+entry:
+  %r = call ptr @getgrnam(ptr null)
+  ret i32 0
+}
+
+define i32 @getpwnam_r_null() {
+entry:
+  %r = call i32 @getpwnam_r(ptr null, ptr @pwbuf, ptr @pwbuffer, i64 8192,
+                            ptr @res)
+  ret i32 0
+}
+
+define i32 @getpwuid_r_result_null() {
+entry:
+  %uid = call i32 @getuid()
+  %r = call i32 @getpwuid_r(i32 %uid, ptr @pwbuf, ptr @pwbuffer, i64 8192,
+                            ptr null)
+  ret i32 0
+}
+
+define i32 @getpwuid_r_pwd_null() {
+entry:
+  %uid = call i32 @getuid()
+  %r = call i32 @getpwuid_r(i32 %uid, ptr null, ptr @pwbuffer, i64 8192,
+                            ptr @res)
+  ret i32 0
+}
+
+define i32 @getpwuid_r_buffer_null() {
+entry:
+  %uid = call i32 @getuid()
+  %r = call i32 @getpwuid_r(i32 %uid, ptr @pwbuf, ptr null, i64 8192,
+                            ptr @res)
+  ret i32 0
+}
+
+define i32 @getgrnam_r_null() {
+entry:
+  %r = call i32 @getgrnam_r(ptr null, ptr @grbuf, ptr @grbuffer, i64 8192,
+                            ptr @res)
+  ret i32 0
+}
+
+define i32 @getgrgid_r_result_null() {
+entry:
+  %gid = call i32 @getgid()
+  %r = call i32 @getgrgid_r(i32 %gid, ptr @grbuf, ptr @grbuffer, i64 8192,
+                            ptr null)
+  ret i32 0
+}
+
+define i32 @getgrgid_r_buffer_null() {
+entry:
+  %gid = call i32 @getgid()
+  %r = call i32 @getgrgid_r(i32 %gid, ptr @grbuf, ptr null, i64 8192,
+                            ptr @res)
+  ret i32 0
+}
+
+define i32 @getgroups_null() {
+entry:
+  %r = call i32 @getgroups(i32 1, ptr null)
+  ret i32 0
+}
+
+define i32 @setgroups_null() {
+entry:
+  %r = call i32 @setgroups(i64 1, ptr null)
+  ret i32 0
+}
+
+define i32 @initgroups_null() {
+entry:
+  %r = call i32 @initgroups(ptr null, i32 0)
+  ret i32 0
+}

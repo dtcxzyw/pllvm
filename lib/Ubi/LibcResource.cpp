@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
@@ -46,6 +48,7 @@ enum class ResourceOp {
   GetRlimit,
   SetRlimit,
   GetRusage,
+  GetLoadAvg,
   StatVfs,
   FStatVfs,
   PathConf,
@@ -68,6 +71,7 @@ static const ResourceProto ResourceProtos[] = {
     {"getrlimit", ResourceOp::GetRlimit, CType::Int, IntPtrParams},
     {"setrlimit", ResourceOp::SetRlimit, CType::Int, IntPtrParams},
     {"getrusage", ResourceOp::GetRusage, CType::Int, IntPtrParams},
+    {"getloadavg", ResourceOp::GetLoadAvg, CType::Int, PtrIntParams},
     {"statvfs", ResourceOp::StatVfs, CType::Int, PtrPtrParams},
     {"fstatvfs", ResourceOp::FStatVfs, CType::Int, IntPtrParams},
     {"pathconf", ResourceOp::PathConf, CType::Long, PtrIntParams},
@@ -79,7 +83,94 @@ constexpr unsigned RusageTimevalCount = 2;
 constexpr unsigned RusageLongCount = 14;
 constexpr unsigned RusageFieldCount = RusageTimevalCount * 2 + RusageLongCount;
 
+/// Linux RUSAGE_SELF, RUSAGE_CHILDREN, and RUSAGE_THREAD.
+constexpr int GuestRusageSelf = 0;
+constexpr int GuestRusageChildren = -1;
+constexpr int GuestRusageThread = 1;
+
 } // namespace
+
+/// Maps a guest Linux RLIMIT_* value to the host resource number. Returns
+/// std::nullopt for values outside the Linux domain and for resources that the
+/// host does not provide, so an out-of-range value is never treated as a valid
+/// resource.
+static std::optional<int> getHostResource(int GuestResource) {
+  switch (GuestResource) {
+  case 0:
+    return RLIMIT_CPU;
+  case 1:
+    return RLIMIT_FSIZE;
+  case 2:
+    return RLIMIT_DATA;
+  case 3:
+    return RLIMIT_STACK;
+  case 4:
+    return RLIMIT_CORE;
+#ifdef RLIMIT_RSS
+  case 5:
+    return RLIMIT_RSS;
+#endif
+#ifdef RLIMIT_NPROC
+  case 6:
+    return RLIMIT_NPROC;
+#endif
+  case 7:
+    return RLIMIT_NOFILE;
+#ifdef RLIMIT_MEMLOCK
+  case 8:
+    return RLIMIT_MEMLOCK;
+#endif
+#ifdef RLIMIT_AS
+  case 9:
+    return RLIMIT_AS;
+#endif
+#ifdef RLIMIT_LOCKS
+  case 10:
+    return RLIMIT_LOCKS;
+#endif
+#ifdef RLIMIT_SIGPENDING
+  case 11:
+    return RLIMIT_SIGPENDING;
+#endif
+#ifdef RLIMIT_MSGQUEUE
+  case 12:
+    return RLIMIT_MSGQUEUE;
+#endif
+#ifdef RLIMIT_NICE
+  case 13:
+    return RLIMIT_NICE;
+#endif
+#ifdef RLIMIT_RTPRIO
+  case 14:
+    return RLIMIT_RTPRIO;
+#endif
+#ifdef RLIMIT_RTTIME
+  case 15:
+    return RLIMIT_RTTIME;
+#endif
+  default:
+    return std::nullopt;
+  }
+}
+
+/// Maps a guest Linux RUSAGE_* who value to the host value. A host that lacks
+/// RUSAGE_THREAD reports EINVAL for it instead of using a different resource.
+static std::optional<int> getHostRusageWho(int GuestWho) {
+  switch (GuestWho) {
+  case GuestRusageSelf:
+    return RUSAGE_SELF;
+  case GuestRusageChildren:
+    return RUSAGE_CHILDREN;
+  case GuestRusageThread:
+#ifdef RUSAGE_THREAD
+    return RUSAGE_THREAD;
+#else
+    return std::nullopt;
+#endif
+  default:
+    return std::nullopt;
+  }
+}
 
 static bool matchesResourceProto(const TargetABI &ABI,
                                  const ResourceProto &Proto, FunctionType *FT) {
@@ -206,46 +297,55 @@ std::optional<AnyValue> Libc::callResource(Function &Callee, CallBase &CB,
   switch (Proto->Op) {
   case ResourceOp::GetRlimit:
   case ResourceOp::SetRlimit: {
-    std::optional<CTypeInfo> LongLongInfo = ABI->getCType(CType::LongLong);
+    // Linux struct rlimit stores two target longs.
     std::optional<CStructLayout> Layout =
-        ABI->layout({CType::LongLong, CType::LongLong});
-    if (!LongLongInfo || LongLongInfo->Size != 8 || !Layout) {
+        ABI->layout({CType::Long, CType::Long});
+    if (!Layout) {
       Exec.reportError() << Proto->Name << ": unsupported target ABI.";
       return AnyValue::poison();
     }
 
-    bool IsStore = Proto->Op == ResourceOp::SetRlimit;
+    std::optional<int> HostResource =
+        getHostResource(static_cast<int>(Args[0].asInteger().getSExtValue()));
+    if (!HostResource) {
+      setErrno(ErrnoInvalid);
+      return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+    }
+
+    bool IsSet = Proto->Op == ResourceOp::SetRlimit;
+    if (!checkNonNullPointer(Args[1], Proto->Name, "rlimit", Exec, Ctx))
+      return AnyValue::poison();
     auto [Obj, Offset] = Exec.verifyMemAccess(Args[1].asPointer(), Layout->Size,
-                                              Align(Layout->Align), IsStore);
+                                              Align(Layout->Align),
+                                              /*IsStore=*/!IsSet);
     if (!Obj)
       return AnyValue::poison();
 
-    if (!IsStore) {
+    if (!IsSet) {
       struct rlimit Host{};
       errno = 0;
-      int Result = ::getrlimit(
-          static_cast<int>(Args[0].asInteger().getSExtValue()), &Host);
+      int Result = ::getrlimit(*HostResource, &Host);
       if (Result < 0) {
         setErrno(errno);
         return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
       }
 
-      storeInteger(Ctx, *Obj, Offset + Layout->Fields[0].Offset, 64,
+      storeInteger(Ctx, *Obj, Offset + Layout->Fields[0].Offset, *LongBits,
                    static_cast<uint64_t>(Host.rlim_cur),
                    /*IsSigned=*/false);
-      storeInteger(Ctx, *Obj, Offset + Layout->Fields[1].Offset, 64,
+      storeInteger(Ctx, *Obj, Offset + Layout->Fields[1].Offset, *LongBits,
                    static_cast<uint64_t>(Host.rlim_max),
                    /*IsSigned=*/false);
       return AnyValue(APInt(Exec.getIntSize(), 0));
     }
 
     std::optional<uint64_t> Cur =
-        loadInteger(Ctx, *Obj, Offset + Layout->Fields[0].Offset, 64,
+        loadInteger(Ctx, *Obj, Offset + Layout->Fields[0].Offset, *LongBits,
                     Proto->Name, "rlim_cur", Exec);
     if (!Cur)
       return AnyValue::poison();
     std::optional<uint64_t> Max =
-        loadInteger(Ctx, *Obj, Offset + Layout->Fields[1].Offset, 64,
+        loadInteger(Ctx, *Obj, Offset + Layout->Fields[1].Offset, *LongBits,
                     Proto->Name, "rlim_max", Exec);
     if (!Max)
       return AnyValue::poison();
@@ -254,8 +354,7 @@ std::optional<AnyValue> Libc::callResource(Function &Callee, CallBase &CB,
     Host.rlim_cur = static_cast<rlim_t>(*Cur);
     Host.rlim_max = static_cast<rlim_t>(*Max);
     errno = 0;
-    int Result = ::setrlimit(
-        static_cast<int>(Args[0].asInteger().getSExtValue()), &Host);
+    int Result = ::setrlimit(*HostResource, &Host);
     if (Result < 0) {
       setErrno(errno);
       return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
@@ -269,6 +368,15 @@ std::optional<AnyValue> Libc::callResource(Function &Callee, CallBase &CB,
       Exec.reportError() << Proto->Name << ": unsupported target ABI.";
       return AnyValue::poison();
     }
+
+    std::optional<int> HostWho =
+        getHostRusageWho(static_cast<int>(Args[0].asInteger().getSExtValue()));
+    if (!HostWho) {
+      setErrno(ErrnoInvalid);
+      return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+    }
+    if (!checkNonNullPointer(Args[1], Proto->Name, "rusage", Exec, Ctx))
+      return AnyValue::poison();
 
     llvm::SmallVector<CType, RusageFieldCount> Fields;
     Fields.push_back(CType::TimeT);
@@ -292,8 +400,7 @@ std::optional<AnyValue> Libc::callResource(Function &Callee, CallBase &CB,
 
     struct rusage Host{};
     errno = 0;
-    int Result = ::getrusage(
-        static_cast<int>(Args[0].asInteger().getSExtValue()), &Host);
+    int Result = ::getrusage(*HostWho, &Host);
     if (Result < 0) {
       setErrno(errno);
       return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
@@ -330,6 +437,15 @@ std::optional<AnyValue> Libc::callResource(Function &Callee, CallBase &CB,
                    static_cast<uint64_t>(HostLongs[I]), /*IsSigned=*/true);
     return AnyValue(APInt(*IntBits, 0));
   }
+  case ResourceOp::GetLoadAvg: {
+    int Nelem = static_cast<int>(Args[1].asInteger().getSExtValue());
+    if (Nelem > 0 &&
+        !checkNonNullPointer(Args[0], "getloadavg", "loadavg", Exec, Ctx))
+      return AnyValue::poison();
+    // Delegate the remaining argument and result handling to the unistd shim,
+    // which owns getloadavg, so the two implementations cannot diverge.
+    return callUnistd(Callee, CB, Args, Exec);
+  }
   case ResourceOp::StatVfs:
   case ResourceOp::FStatVfs: {
     bool IsFd = Proto->Op == ResourceOp::FStatVfs;
@@ -358,11 +474,15 @@ std::optional<AnyValue> Libc::callResource(Function &Callee, CallBase &CB,
 
     std::optional<std::string> Path;
     if (!IsFd) {
+      if (!checkNonNullPointer(Args[0], Proto->Name, "path", Exec, Ctx))
+        return AnyValue::poison();
       Path = Exec.readCString(Args[0].asPointer());
       if (!Path)
         return AnyValue::poison();
     }
 
+    if (!checkNonNullPointer(Args[1], Proto->Name, "buffer", Exec, Ctx))
+      return AnyValue::poison();
     auto [Obj, Offset] = Exec.verifyMemAccess(Args[1].asPointer(), Layout->Size,
                                               Align(Layout->Align),
                                               /*IsStore=*/true);
@@ -417,6 +537,8 @@ std::optional<AnyValue> Libc::callResource(Function &Callee, CallBase &CB,
 
     std::optional<std::string> Path;
     if (!IsFd) {
+      if (!checkNonNullPointer(Args[0], Proto->Name, "path", Exec, Ctx))
+        return AnyValue::poison();
       Path = Exec.readCString(Args[0].asPointer());
       if (!Path)
         return AnyValue::poison();

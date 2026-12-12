@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -81,6 +83,9 @@ enum class UserOp {
   SetGrEnt,
   GetGrEnt,
   EndGrEnt,
+  GetGroups,
+  SetGroups,
+  InitGroups,
 };
 
 struct UserProto {
@@ -96,6 +101,9 @@ static const CType PwNameRParams[] = {CType::Ptr, CType::Ptr, CType::Ptr,
                                       CType::SizeT, CType::Ptr};
 static const CType PwUidRParams[] = {CType::Int, CType::Ptr, CType::Ptr,
                                      CType::SizeT, CType::Ptr};
+static const CType GetGroupsParams[] = {CType::Int, CType::Ptr};
+static const CType SetGroupsParams[] = {CType::SizeT, CType::Ptr};
+static const CType InitGroupsParams[] = {CType::Ptr, CType::Int};
 
 static const UserProto UserProtos[] = {
     {"getpwnam", UserOp::GetPwNam, CType::Ptr, PtrParam},
@@ -112,6 +120,9 @@ static const UserProto UserProtos[] = {
     {"setgrent", UserOp::SetGrEnt, CType::Void},
     {"getgrent", UserOp::GetGrEnt, CType::Ptr},
     {"endgrent", UserOp::EndGrEnt, CType::Void},
+    {"getgroups", UserOp::GetGroups, CType::Int, GetGroupsParams},
+    {"setgroups", UserOp::SetGroups, CType::Int, SetGroupsParams},
+    {"initgroups", UserOp::InitGroups, CType::Int, InitGroupsParams},
 };
 
 // Linux struct passwd: two leading char pointers, the 32-bit uid_t and gid_t,
@@ -184,6 +195,7 @@ constexpr int LookupNotFound = -1;
 constexpr int GuestRangeError = 34;
 constexpr size_t InitialHostEntryBuffer = 1024;
 constexpr size_t MaxHostEntryBuffer = 1 << 20;
+constexpr uint64_t MaxGroups = 65536;
 
 } // namespace
 
@@ -520,10 +532,13 @@ static int lookupNextGroup(HostGroup &Out) {
 
 static AnyValue finishPasswdR(Context &Ctx, ExecutorBase &Exec,
                               const PasswdLayout &Layout, int Status,
-                              const HostPasswd &Entry,
-                              ArrayRef<AnyValue> Args) {
+                              const HostPasswd &Entry, ArrayRef<AnyValue> Args,
+                              StringRef Caller) {
   const llvm::DataLayout &DL = Ctx.getDataLayout();
   Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
+  if (!checkNonNullPointer(Args[4], Caller, "result", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], Caller, "pwd", Exec, Ctx))
+    return AnyValue::poison();
   auto [ResultObj, ResultOffset] =
       Exec.verifyMemAccess(Args[4].asPointer(), DL.getPointerSize(0),
                            DL.getPointerABIAlignment(0), /*IsStore=*/true);
@@ -548,6 +563,8 @@ static AnyValue finishPasswdR(Context &Ctx, ExecutorBase &Exec,
     return intResult(Exec, GuestRangeError);
   }
 
+  if (!checkNonNullPointer(Args[2], Caller, "buffer", Exec, Ctx))
+    return AnyValue::poison();
   auto [BufferObj, BufferOffset] =
       Exec.verifyMemAccess(Args[2].asPointer(), Buffer.Bytes.size(), Align(1),
                            /*IsStore=*/true);
@@ -562,9 +579,13 @@ static AnyValue finishPasswdR(Context &Ctx, ExecutorBase &Exec,
 
 static AnyValue finishGroupR(Context &Ctx, ExecutorBase &Exec,
                              const GroupLayout &Layout, int Status,
-                             const HostGroup &Entry, ArrayRef<AnyValue> Args) {
+                             const HostGroup &Entry, ArrayRef<AnyValue> Args,
+                             StringRef Caller) {
   const llvm::DataLayout &DL = Ctx.getDataLayout();
   Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
+  if (!checkNonNullPointer(Args[4], Caller, "result", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], Caller, "grp", Exec, Ctx))
+    return AnyValue::poison();
   auto [ResultObj, ResultOffset] =
       Exec.verifyMemAccess(Args[4].asPointer(), DL.getPointerSize(0),
                            DL.getPointerABIAlignment(0), /*IsStore=*/true);
@@ -589,6 +610,8 @@ static AnyValue finishGroupR(Context &Ctx, ExecutorBase &Exec,
     return intResult(Exec, GuestRangeError);
   }
 
+  if (!checkNonNullPointer(Args[2], Caller, "buffer", Exec, Ctx))
+    return AnyValue::poison();
   auto [BufferObj, BufferOffset] =
       Exec.verifyMemAccess(Args[2].asPointer(), Buffer.Bytes.size(), Align(1),
                            /*IsStore=*/true);
@@ -632,6 +655,8 @@ std::optional<AnyValue> Libc::callUser(Function &Callee, CallBase &CB,
 
   switch (Proto->Op) {
   case UserOp::GetPwNam: {
+    if (!checkNonNullPointer(Args[0], Callee.getName(), "name", Exec, Ctx))
+      return AnyValue::poison();
     auto Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
       return AnyValue::poison();
@@ -675,6 +700,8 @@ std::optional<AnyValue> Libc::callUser(Function &Callee, CallBase &CB,
     return *Result;
   }
   case UserOp::GetPwNamR: {
+    if (!checkNonNullPointer(Args[0], Callee.getName(), "name", Exec, Ctx))
+      return AnyValue::poison();
     auto Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
       return AnyValue::poison();
@@ -684,7 +711,8 @@ std::optional<AnyValue> Libc::callUser(Function &Callee, CallBase &CB,
       return AnyValue::poison();
     HostPasswd Entry;
     int Status = lookupPasswdByName(*Name, Entry);
-    return finishPasswdR(Ctx, Exec, *Layout, Status, Entry, Args);
+    return finishPasswdR(Ctx, Exec, *Layout, Status, Entry, Args,
+                         Callee.getName());
   }
   case UserOp::GetPwUidR: {
     std::optional<PasswdLayout> Layout =
@@ -693,9 +721,12 @@ std::optional<AnyValue> Libc::callUser(Function &Callee, CallBase &CB,
       return AnyValue::poison();
     HostPasswd Entry;
     int Status = lookupPasswdByUid(Args[0].asInteger().getZExtValue(), Entry);
-    return finishPasswdR(Ctx, Exec, *Layout, Status, Entry, Args);
+    return finishPasswdR(Ctx, Exec, *Layout, Status, Entry, Args,
+                         Callee.getName());
   }
   case UserOp::GetGrNam: {
+    if (!checkNonNullPointer(Args[0], Callee.getName(), "name", Exec, Ctx))
+      return AnyValue::poison();
     auto Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
       return AnyValue::poison();
@@ -739,6 +770,8 @@ std::optional<AnyValue> Libc::callUser(Function &Callee, CallBase &CB,
     return *Result;
   }
   case UserOp::GetGrNamR: {
+    if (!checkNonNullPointer(Args[0], Callee.getName(), "name", Exec, Ctx))
+      return AnyValue::poison();
     auto Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
       return AnyValue::poison();
@@ -748,7 +781,8 @@ std::optional<AnyValue> Libc::callUser(Function &Callee, CallBase &CB,
       return AnyValue::poison();
     HostGroup Entry;
     int Status = lookupGroupByName(*Name, Entry);
-    return finishGroupR(Ctx, Exec, *Layout, Status, Entry, Args);
+    return finishGroupR(Ctx, Exec, *Layout, Status, Entry, Args,
+                        Callee.getName());
   }
   case UserOp::GetGrGidR: {
     std::optional<GroupLayout> Layout =
@@ -757,7 +791,8 @@ std::optional<AnyValue> Libc::callUser(Function &Callee, CallBase &CB,
       return AnyValue::poison();
     HostGroup Entry;
     int Status = lookupGroupByGid(Args[0].asInteger().getZExtValue(), Entry);
-    return finishGroupR(Ctx, Exec, *Layout, Status, Entry, Args);
+    return finishGroupR(Ctx, Exec, *Layout, Status, Entry, Args,
+                        Callee.getName());
   }
   case UserOp::SetPwEnt:
     ::setpwent();
@@ -811,6 +846,120 @@ std::optional<AnyValue> Libc::callUser(Function &Callee, CallBase &CB,
   case UserOp::EndGrEnt:
     ::endgrent();
     return AnyValue();
+  case UserOp::GetGroups: {
+    std::optional<CTypeInfo> IntInfo = ABI->getCType(CType::Int);
+    if (!IntInfo || IntInfo->Size == 0) {
+      Exec.reportError() << "getgroups: unsupported target ABI.";
+      return AnyValue::poison();
+    }
+    int Size = static_cast<int>(Args[0].asInteger().getSExtValue());
+    if (Size < 0) {
+      setErrno(ErrnoInvalid);
+      return intResult(Exec, -1);
+    }
+    if (Size == 0) {
+      errno = 0;
+      int Result = ::getgroups(0, nullptr);
+      if (Result < 0) {
+        setErrno(errno);
+        return intResult(Exec, -1);
+      }
+      return intResult(Exec, Result);
+    }
+    if (static_cast<uint64_t>(Size) > MaxGroups) {
+      setErrno(ErrnoInvalid);
+      return intResult(Exec, -1);
+    }
+    if (!checkNonNullPointer(Args[1], "getgroups", "list", Exec, Ctx))
+      return AnyValue::poison();
+
+    unsigned Bits = static_cast<unsigned>(IntInfo->Size * 8);
+    uint64_t Bytes = static_cast<uint64_t>(Size) * IntInfo->Size;
+    auto [Obj, Offset] =
+        Exec.verifyMemAccess(Args[1].asPointer(), Bytes, Align(IntInfo->Align),
+                             /*IsStore=*/true);
+    if (!Obj)
+      return AnyValue::poison();
+
+    std::vector<gid_t> HostList(static_cast<size_t>(Size));
+    errno = 0;
+    int Result = ::getgroups(Size, HostList.data());
+    if (Result < 0) {
+      setErrno(errno);
+      return intResult(Exec, -1);
+    }
+    Type *IntTy = Type::getIntNTy(Ctx.getContext(), Bits);
+    for (int I = 0; I != Result; ++I)
+      Ctx.store(*Obj, Offset + static_cast<uint64_t>(I) * IntInfo->Size,
+                AnyValue(APInt(Bits, static_cast<uint64_t>(HostList[I]))),
+                IntTy);
+    return intResult(Exec, Result);
+  }
+  case UserOp::SetGroups: {
+    std::optional<CTypeInfo> IntInfo = ABI->getCType(CType::Int);
+    if (!IntInfo || IntInfo->Size == 0) {
+      Exec.reportError() << "setgroups: unsupported target ABI.";
+      return AnyValue::poison();
+    }
+    uint64_t Size = Args[0].asInteger().getZExtValue();
+    if (Size > MaxGroups) {
+      setErrno(ErrnoInvalid);
+      return intResult(Exec, -1);
+    }
+    if (Size == 0) {
+      errno = 0;
+      if (::setgroups(0, nullptr) < 0) {
+        setErrno(errno);
+        return intResult(Exec, -1);
+      }
+      return intResult(Exec, 0);
+    }
+    if (!checkNonNullPointer(Args[1], "setgroups", "list", Exec, Ctx))
+      return AnyValue::poison();
+
+    unsigned Bits = static_cast<unsigned>(IntInfo->Size * 8);
+    uint64_t Bytes = Size * IntInfo->Size;
+    auto [Obj, Offset] =
+        Exec.verifyMemAccess(Args[1].asPointer(), Bytes, Align(IntInfo->Align),
+                             /*IsStore=*/false);
+    if (!Obj)
+      return AnyValue::poison();
+
+    std::vector<gid_t> HostList(static_cast<size_t>(Size));
+    Type *IntTy = Type::getIntNTy(Ctx.getContext(), Bits);
+    for (uint64_t I = 0; I != Size; ++I) {
+      bool Undef = false;
+      AnyValue Value =
+          Ctx.load(*Obj, Offset + I * IntInfo->Size, IntTy, &Undef);
+      if (Undef || !Value.isInteger()) {
+        Exec.reportImmediateUB() << "setgroups: uninitialized list entry.";
+        return AnyValue::poison();
+      }
+      HostList[static_cast<size_t>(I)] =
+          static_cast<gid_t>(Value.asInteger().getZExtValue());
+    }
+
+    errno = 0;
+    if (::setgroups(static_cast<size_t>(Size), HostList.data()) < 0) {
+      setErrno(errno);
+      return intResult(Exec, -1);
+    }
+    return intResult(Exec, 0);
+  }
+  case UserOp::InitGroups: {
+    if (!checkNonNullPointer(Args[0], "initgroups", "name", Exec, Ctx))
+      return AnyValue::poison();
+    std::optional<std::string> Name = Exec.readCString(Args[0].asPointer());
+    if (!Name)
+      return AnyValue::poison();
+    gid_t Group = static_cast<gid_t>(Args[1].asInteger().getZExtValue());
+    errno = 0;
+    if (::initgroups(Name->c_str(), Group) < 0) {
+      setErrno(errno);
+      return intResult(Exec, -1);
+    }
+    return intResult(Exec, 0);
+  }
   }
   llvm_unreachable("unhandled user function");
 }
