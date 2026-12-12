@@ -1,0 +1,73 @@
+; RUN: %pllvm --ubi %s -- %t.dat | %FileCheck %s
+; CHECK: n=5 r=5 buf=hello fd=1 same=1 e=-1 eof=1 c=104 gc=104 gcu=101 pc=88 pcu=89
+
+@mode_w = private constant [2 x i8] c"w\00"
+@mode_r = private constant [2 x i8] c"r\00"
+@data = private constant [6 x i8] c"hello\00"
+@buf = global [8 x i8] zeroinitializer, align 8
+@stdin = external global ptr
+@fmt = private constant [79 x i8] c"n=%lld r=%lld buf=%s fd=%d same=%d e=%d eof=%d c=%d gc=%d gcu=%d pc=%d pcu=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @fopen(ptr, ptr)
+declare ptr @fdopen(i32, ptr)
+declare ptr @freopen(ptr, ptr, ptr)
+declare i32 @fclose(ptr)
+declare i32 @fileno(ptr)
+declare i64 @write(i32, ptr, i64)
+declare i32 @open(ptr, i32, ...)
+declare i64 @fread(ptr, i64, i64, ptr)
+declare i32 @getc(ptr)
+declare i32 @getchar()
+declare i32 @getchar_unlocked()
+declare i32 @putc(i32, ptr)
+declare i32 @putc_unlocked(i32, ptr)
+declare i32 @feof(ptr)
+declare i32 @remove(ptr)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %pathp = getelementptr ptr, ptr %argv, i64 1
+  %path = load ptr, ptr %pathp, align 8
+
+  %f = call ptr @fopen(ptr %path, ptr @mode_w)
+  %fd = call i32 @fileno(ptr %f)
+  %n = call i64 @write(i32 %fd, ptr @data, i64 5)
+  %close1 = call i32 @fclose(ptr %f)
+
+  %fd2 = call i32 (ptr, i32, ...) @open(ptr %path, i32 0)
+  %g = call ptr @fdopen(i32 %fd2, ptr @mode_r)
+  %fd3 = call i32 @fileno(ptr %g)
+  %r = call i64 @fread(ptr @buf, i64 1, i64 5, ptr %g)
+  %e = call i32 @getc(ptr %g)
+  %eof = call i32 @feof(ptr %g)
+  %close2 = call i32 @fclose(ptr %g)
+
+  %h = call ptr @fopen(ptr %path, ptr @mode_r)
+  %c = call i32 @getc(ptr %h)
+  %close3 = call i32 @fclose(ptr %h)
+
+  %stdinp = load ptr, ptr @stdin, align 8
+  %re = call ptr @freopen(ptr %path, ptr @mode_r, ptr %stdinp)
+  %gc = call i32 @getchar()
+  %gcu = call i32 @getchar_unlocked()
+
+  %o = call ptr @fopen(ptr %path, ptr @mode_w)
+  %pret = call i32 @putc(i32 88, ptr %o)
+  %pretu = call i32 @putc_unlocked(i32 89, ptr %o)
+  %close4 = call i32 @fclose(ptr %o)
+  %h2 = call ptr @fopen(ptr %path, ptr @mode_r)
+  %pc = call i32 @getc(ptr %h2)
+  %pcu = call i32 @getc(ptr %h2)
+  %close5 = call i32 @fclose(ptr %h2)
+
+  %fdok = icmp sge i32 %fd, 0
+  %fdi = zext i1 %fdok to i32
+  %same = icmp eq i32 %fd3, %fd2
+  %samei = zext i1 %same to i32
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i64 %n, i64 %r, ptr @buf, i32 %fdi,
+                                   i32 %samei, i32 %e, i32 %eof, i32 %c, i32 %gc,
+                                   i32 %gcu, i32 %pc, i32 %pcu)
+  %gcfd = call i32 @remove(ptr %path)
+  ret i32 0
+}

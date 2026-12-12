@@ -50,6 +50,7 @@ struct ScanfProto {
   ScanfOp Op;
   CType Return;
   ArrayRef<CType> Params;
+  bool C23;
 };
 
 const CType FormatParams[] = {CType::Ptr};
@@ -57,12 +58,15 @@ const CType StreamFormatParams[] = {CType::Ptr, CType::Ptr};
 const CType StringFormatParams[] = {CType::Ptr, CType::Ptr};
 
 const ScanfProto ScanfProtos[] = {
-    {"scanf", ScanfOp::Scanf, CType::Int, FormatParams},
-    {"__isoc99_scanf", ScanfOp::Scanf, CType::Int, FormatParams},
-    {"fscanf", ScanfOp::Fscanf, CType::Int, StreamFormatParams},
-    {"__isoc99_fscanf", ScanfOp::Fscanf, CType::Int, StreamFormatParams},
-    {"sscanf", ScanfOp::Sscanf, CType::Int, StringFormatParams},
-    {"__isoc99_sscanf", ScanfOp::Sscanf, CType::Int, StringFormatParams},
+    {"scanf", ScanfOp::Scanf, CType::Int, FormatParams, false},
+    {"__isoc99_scanf", ScanfOp::Scanf, CType::Int, FormatParams, false},
+    {"__isoc23_scanf", ScanfOp::Scanf, CType::Int, FormatParams, true},
+    {"fscanf", ScanfOp::Fscanf, CType::Int, StreamFormatParams, false},
+    {"__isoc99_fscanf", ScanfOp::Fscanf, CType::Int, StreamFormatParams, false},
+    {"__isoc23_fscanf", ScanfOp::Fscanf, CType::Int, StreamFormatParams, true},
+    {"sscanf", ScanfOp::Sscanf, CType::Int, StringFormatParams, false},
+    {"__isoc99_sscanf", ScanfOp::Sscanf, CType::Int, StringFormatParams, false},
+    {"__isoc23_sscanf", ScanfOp::Sscanf, CType::Int, StringFormatParams, true},
 };
 
 enum class ScanResult { Success, MatchingFailure, InputFailure };
@@ -193,6 +197,7 @@ static bool isDigit(int C) { return C != EOF && std::isdigit(C) != 0; }
 static bool isHexDigit(int C) { return C != EOF && std::isxdigit(C) != 0; }
 
 static bool isOctalDigit(int C) { return C >= '0' && C <= '7'; }
+static bool isBinaryDigit(int C) { return C == '0' || C == '1'; }
 
 static ScanResult matchLiteral(ScanSource &Src, unsigned char Literal) {
   int C = Src.peek();
@@ -208,7 +213,7 @@ static ScanResult matchLiteral(ScanSource &Src, unsigned char Literal) {
 /// the converted value. Matching failures consume every collected character,
 /// which mirrors the host implementation for items such as "0x".
 static ScanResult scanInteger(ScanSource &Src, uint64_t Width, int Base,
-                              uint64_t &Value) {
+                              uint64_t &Value, bool C23) {
   skipWhitespace(Src);
   if (Src.peek() == EOF)
     return ScanResult::InputFailure;
@@ -219,6 +224,10 @@ static ScanResult scanInteger(ScanSource &Src, uint64_t Width, int Base,
   auto Take = [&] {
     int C = Src.get();
     Token.push_back(static_cast<char>(C));
+    ++Used;
+  };
+  auto Skip = [&] {
+    Src.get();
     ++Used;
   };
   auto TakeIf = [&](int Expected) {
@@ -232,6 +241,7 @@ static ScanResult scanInteger(ScanSource &Src, uint64_t Width, int Base,
     Take();
 
   bool HasDigits = false;
+  int ParseBase = Base;
   switch (Base) {
   case 10:
   case 8: {
@@ -239,6 +249,21 @@ static ScanResult scanInteger(ScanSource &Src, uint64_t Width, int Base,
       return Base == 10 ? isDigit(C) : isOctalDigit(C);
     };
     while (CanRead() && IsBaseDigit(Src.peek())) {
+      Take();
+      HasDigits = true;
+    }
+    break;
+  }
+  case 2: {
+    if (C23 && (Width == 0 || Width >= 2)) {
+      StringRef Prefix = Src.peekAhead(2);
+      if (Prefix.size() == 2 && Prefix[0] == '0' &&
+          (Prefix[1] == 'b' || Prefix[1] == 'B')) {
+        Skip();
+        Skip();
+      }
+    }
+    while (CanRead() && isBinaryDigit(Src.peek())) {
       Take();
       HasDigits = true;
     }
@@ -267,6 +292,22 @@ static ScanResult scanInteger(ScanSource &Src, uint64_t Width, int Base,
     break;
   }
   case 0: {
+    if (C23 && (Width == 0 || Width >= 2)) {
+      StringRef Prefix = Src.peekAhead(2);
+      if (Prefix.size() == 2 && Prefix[0] == '0' &&
+          (Prefix[1] == 'b' || Prefix[1] == 'B')) {
+        Skip();
+        Skip();
+        ParseBase = 2;
+        while (CanRead() && isBinaryDigit(Src.peek())) {
+          Take();
+          HasDigits = true;
+        }
+        if (!HasDigits)
+          return ScanResult::MatchingFailure;
+        break;
+      }
+    }
     if (TakeIf('0')) {
       HasDigits = true;
       if (TakeIf('x') || TakeIf('X')) {
@@ -298,7 +339,7 @@ static ScanResult scanInteger(ScanSource &Src, uint64_t Width, int Base,
 
   char *End = nullptr;
   errno = 0;
-  unsigned long long Parsed = std::strtoull(Token.c_str(), &End, Base);
+  unsigned long long Parsed = std::strtoull(Token.c_str(), &End, ParseBase);
   if (End != Token.c_str() + Token.size())
     return ScanResult::MatchingFailure;
   Value = Parsed;
@@ -590,7 +631,7 @@ static bool storeGuestBytes(Context &Ctx, ExecutorBase &Exec,
 static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
                                    ExecutorBase &Exec, ScanSource &Src,
                                    StringRef Format, ArrayRef<AnyValue> Args,
-                                   unsigned FirstDest) {
+                                   unsigned FirstDest, bool C23) {
   unsigned ArgIndex = FirstDest;
   unsigned Assigned = 0;
   size_t I = 0;
@@ -712,13 +753,15 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
     case 'u':
     case 'o':
     case 'x':
-    case 'X': {
+    case 'X':
+    case 'b': {
       int Base = Conversion == 'i'                        ? 0
                  : Conversion == 'd' || Conversion == 'u' ? 10
                  : Conversion == 'o'                      ? 8
+                 : Conversion == 'b'                      ? 2
                                                           : 16;
       uint64_t Value = 0;
-      ScanResult Result = scanInteger(Src, Width, Base, Value);
+      ScanResult Result = scanInteger(Src, Width, Base, Value, C23);
       if (Result != ScanResult::Success)
         return FinishFailure(Result);
       if (Suppress)
@@ -741,7 +784,7 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
       if (Len != LengthModifier::None)
         return Malformed("length modifier is not supported for '%p'.");
       uint64_t Value = 0;
-      ScanResult Result = scanInteger(Src, Width, 16, Value);
+      ScanResult Result = scanInteger(Src, Width, 16, Value, C23);
       if (Result != ScanResult::Success)
         return FinishFailure(Result);
       if (Suppress)
@@ -964,7 +1007,7 @@ std::optional<AnyValue> Libc::callScanf(Function &Callee, CallBase &CB,
   }
 
   std::optional<int> Result =
-      runScanf(*ABI, Ctx, Exec, *Src, *Format, Args, FormatArg + 1);
+      runScanf(*ABI, Ctx, Exec, *Src, *Format, Args, FormatArg + 1, Proto->C23);
   Src->flush();
   if (!Result)
     return AnyValue::poison();

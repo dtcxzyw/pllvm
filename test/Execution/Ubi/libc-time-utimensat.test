@@ -1,0 +1,58 @@
+; RUN: %pllvm --ubi %s -- %t.dat | %FileCheck %s
+; CHECK: utimensat=0 sec=12345 nsec=6789
+; CHECK-NEXT: futimens=0 sec=54321 nsec=9876
+; CHECK-NEXT: omit=0 sec=54321 nsec=9876
+
+@times = global [32 x i8] zeroinitializer, align 8
+@statbuf = global [144 x i8] zeroinitializer, align 8
+@fmt = private constant [33 x i8] c"utimensat=%d sec=%lld nsec=%lld\0A\00"
+@fmt2 = private constant [32 x i8] c"futimens=%d sec=%lld nsec=%lld\0A\00"
+@fmt3 = private constant [28 x i8] c"omit=%d sec=%lld nsec=%lld\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare i32 @utimensat(i32, ptr, ptr, i32)
+declare i32 @futimens(i32, ptr)
+declare i32 @stat(ptr, ptr)
+declare i32 @fstat(i32, ptr)
+declare i32 @remove(ptr)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %pathp = getelementptr ptr, ptr %argv, i64 1
+  %path = load ptr, ptr %pathp, align 8
+  %fd = call i32 (ptr, i32, ...) @open(ptr %path, i32 577, i32 420)
+
+  store i64 12345, ptr @times, align 8
+  store i64 6789, ptr getelementptr inbounds ([32 x i8], ptr @times, i64 0, i64 8), align 8
+  store i64 12345, ptr getelementptr inbounds ([32 x i8], ptr @times, i64 0, i64 16), align 8
+  store i64 6789, ptr getelementptr inbounds ([32 x i8], ptr @times, i64 0, i64 24), align 8
+  %ru = call i32 @utimensat(i32 -100, ptr %path, ptr @times, i32 0)
+  %rs = call i32 @stat(ptr %path, ptr @statbuf)
+  %s1 = load i64, ptr getelementptr inbounds ([144 x i8], ptr @statbuf, i64 0, i64 88), align 8
+  %n1 = load i64, ptr getelementptr inbounds ([144 x i8], ptr @statbuf, i64 0, i64 96), align 8
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %ru, i64 %s1, i64 %n1)
+
+  store i64 54321, ptr getelementptr inbounds ([32 x i8], ptr @times, i64 0, i64 16), align 8
+  store i64 9876, ptr getelementptr inbounds ([32 x i8], ptr @times, i64 0, i64 24), align 8
+  %rf = call i32 @futimens(i32 %fd, ptr @times)
+  %fs = call i32 @fstat(i32 %fd, ptr @statbuf)
+  %s2 = load i64, ptr getelementptr inbounds ([144 x i8], ptr @statbuf, i64 0, i64 88), align 8
+  %n2 = load i64, ptr getelementptr inbounds ([144 x i8], ptr @statbuf, i64 0, i64 96), align 8
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt2, i32 %rf, i64 %s2, i64 %n2)
+
+  store i64 0, ptr getelementptr inbounds ([32 x i8], ptr @times, i64 0, i64 0), align 8
+  store i64 1073741822, ptr getelementptr inbounds ([32 x i8], ptr @times, i64 0, i64 8), align 8
+  store i64 0, ptr getelementptr inbounds ([32 x i8], ptr @times, i64 0, i64 16), align 8
+  store i64 1073741822, ptr getelementptr inbounds ([32 x i8], ptr @times, i64 0, i64 24), align 8
+  %ro = call i32 @utimensat(i32 -100, ptr %path, ptr @times, i32 0)
+  %os = call i32 @stat(ptr %path, ptr @statbuf)
+  %s3 = load i64, ptr getelementptr inbounds ([144 x i8], ptr @statbuf, i64 0, i64 88), align 8
+  %n3 = load i64, ptr getelementptr inbounds ([144 x i8], ptr @statbuf, i64 0, i64 96), align 8
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt3, i32 %ro, i64 %s3, i64 %n3)
+
+  %c = call i32 @close(i32 %fd)
+  %rm = call i32 @remove(ptr %path)
+  ret i32 0
+}

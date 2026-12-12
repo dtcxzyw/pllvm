@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
+#include "LibcInt.h"
 #include "LibcUB.h"
 
 #include "llvm/ADT/APFloat.h"
@@ -136,7 +137,7 @@ std::optional<AnyValue> Libc::realloc(ArrayRef<AnyValue> Args,
 }
 
 std::optional<AnyValue> Libc::strto(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
-                                    bool Signed, bool LongLong) {
+                                    bool Signed, bool LongLong, bool C23) {
   StringRef Name = Signed ? (LongLong ? "strtoll" : "strtol")
                           : (LongLong ? "strtoull" : "strtoul");
   if (!checkNonNullPointer(Args[0], Name, "nptr", Exec, Ctx))
@@ -153,17 +154,10 @@ std::optional<AnyValue> Libc::strto(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
     return AnyValue::poison();
 
   const char *Begin = Text->c_str();
-  char *End = nullptr;
-  uint64_t Raw = 0;
-  errno = 0;
-  if (Signed) {
-    long long Value = std::strtoll(Begin, &End, Base);
-    Raw = static_cast<uint64_t>(Value);
-  } else {
-    unsigned long long Value = std::strtoull(Begin, &End, Base);
-    Raw = static_cast<uint64_t>(Value);
-  }
-  bool Overflow = errno == ERANGE;
+  ParsedInteger Parsed = parseInteger(*Text, Base, Signed, C23);
+  uint64_t Raw = Parsed.Value;
+  char *End = const_cast<char *>(Parsed.End);
+  bool Overflow = Parsed.Overflow;
 
   const auto &EndPtr = Args[1].asPointer();
   if (!EndPtr.isNullPtr(0, Ctx.getDataLayout())) {

@@ -16,8 +16,10 @@
 #include <cstdint>
 #include <cstring>
 #include <ctime>
+#include <fcntl.h>
 #include <optional>
 #include <string>
+#include <sys/stat.h>
 #include <sys/times.h>
 #include <vector>
 
@@ -861,6 +863,97 @@ std::optional<AnyValue> Libc::clockNanosleep(ArrayRef<AnyValue> Args,
   }
 
   return AnyValue(APInt(Exec.getIntSize(), 0));
+}
+
+std::optional<AnyValue> Libc::utimensat(ArrayRef<AnyValue> Args,
+                                        ExecutorBase &Exec) {
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<SmallVector<CType, 3>> Fields =
+      timespecFields(*ABI, CType::TimeT);
+  std::optional<CTypeInfo> TimeInfo = ABI->getCType(CType::TimeT);
+  std::optional<CTypeInfo> LongInfo = ABI->getCType(CType::Long);
+  if (!Fields || !TimeInfo || !LongInfo) {
+    Exec.reportError() << "utimensat: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+  std::optional<CStructLayout> Layout = ABI->layout(*Fields);
+  if (!Layout) {
+    Exec.reportError() << "utimensat: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  int GuestDirFd = static_cast<int>(Args[0].asInteger().getSExtValue());
+  int HostDirFd = GuestDirFd;
+  if (GuestDirFd != AT_FDCWD) {
+    std::optional<int> HostFd = getHostFd(GuestDirFd, Exec);
+    if (!HostFd)
+      return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+    HostDirFd = *HostFd;
+  }
+
+  std::optional<std::string> Path;
+  const char *PathPtr = nullptr;
+  if (!Args[1].asPointer().isNullPtr(0, Ctx.getDataLayout())) {
+    Path = Exec.readCString(Args[1].asPointer());
+    if (!Path)
+      return AnyValue::poison();
+    PathPtr = Path->c_str();
+  }
+
+  struct timespec Times[2];
+  const struct timespec *TimesPtr = nullptr;
+  if (!Args[2].asPointer().isNullPtr(0, Ctx.getDataLayout())) {
+    auto [Obj, Offset] = Exec.verifyMemAccess(
+        Args[2].asPointer(), Layout->Size * 2, Align(Layout->Align), false);
+    if (!Obj)
+      return AnyValue::poison();
+
+    unsigned TimeBits = static_cast<unsigned>(TimeInfo->Size * 8);
+    unsigned LongBits = static_cast<unsigned>(LongInfo->Size * 8);
+    unsigned NsecIndex = timespecNsecIndex(*Fields, *ABI);
+    for (unsigned I = 0; I != 2; ++I) {
+      uint64_t Base = Offset + I * Layout->Size;
+      bool SecUndef = false;
+      AnyValue SecValue =
+          Ctx.load(*Obj, Base + Layout->Fields[0].Offset,
+                   Type::getIntNTy(Ctx.getContext(), TimeBits), &SecUndef);
+      bool NsecUndef = false;
+      AnyValue NsecValue =
+          Ctx.load(*Obj, Base + Layout->Fields[NsecIndex].Offset,
+                   Type::getIntNTy(Ctx.getContext(), LongBits), &NsecUndef);
+      if (SecUndef || NsecUndef) {
+        Exec.reportImmediateUB() << "utimensat: uninitialized timespec.";
+        return AnyValue::poison();
+      }
+      if (!SecValue.isInteger() || !NsecValue.isInteger())
+        return AnyValue::poison();
+      Times[I].tv_sec =
+          static_cast<time_t>(SecValue.asInteger().getSExtValue());
+      Times[I].tv_nsec =
+          static_cast<long>(NsecValue.asInteger().getSExtValue());
+    }
+    TimesPtr = Times;
+  }
+
+  errno = 0;
+  int Result =
+      ::utimensat(HostDirFd, PathPtr, TimesPtr,
+                  static_cast<int>(Args[3].asInteger().getSExtValue()));
+  if (Result != 0) {
+    setErrno(errno);
+    return AnyValue(
+        APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+  }
+  return AnyValue(APInt(Exec.getIntSize(), 0));
+}
+
+std::optional<AnyValue> Libc::futimens(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
+  AnyValue UtimensatArgs[] = {Args[0], nullPointer(), Args[1],
+                              AnyValue(APInt(Exec.getIntSize(), 0))};
+  return utimensat(UtimensatArgs, Exec);
 }
 
 std::optional<AnyValue> Libc::times(ArrayRef<AnyValue> Args,

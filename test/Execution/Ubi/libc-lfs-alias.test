@@ -1,0 +1,55 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: stat64=0 chr=1
+; CHECK-NEXT: open64=1 fstat64=0 chr=1
+; CHECK-NEXT: fopen64=1 fdopen64=1
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@devnull = private constant [10 x i8] c"/dev/null\00"
+@mode_r = private constant [2 x i8] c"r\00"
+@st = global [144 x i8] zeroinitializer, align 8
+@fmt_stat = private constant [18 x i8] c"stat64=%d chr=%d\0A\00"
+@fmt_open = private constant [29 x i8] c"open64=%d fstat64=%d chr=%d\0A\00"
+@fmt_file = private constant [24 x i8] c"fopen64=%d fdopen64=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @stat64(ptr, ptr)
+declare i32 @open64(ptr, i32, ...)
+declare i32 @fstat64(i32, ptr)
+declare ptr @fopen64(ptr, ptr)
+declare ptr @fdopen64(i32, ptr)
+declare i32 @fileno(ptr)
+declare i32 @fclose(ptr)
+
+define i32 @main() {
+entry:
+  %rs = call i32 @stat64(ptr @devnull, ptr @st)
+  %m = load i32, ptr getelementptr inbounds ([144 x i8], ptr @st, i64 0, i64 24), align 4
+  %mt = and i32 %m, 61440
+  %chr = icmp eq i32 %mt, 8192
+  %chri = zext i1 %chr to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_stat, i32 %rs, i32 %chri)
+
+  %fd = call i32 (ptr, i32, ...) @open64(ptr @devnull, i32 0)
+  %fdok = icmp sge i32 %fd, 0
+  %fdoki = zext i1 %fdok to i32
+  %rf = call i32 @fstat64(i32 %fd, ptr @st)
+  %m2 = load i32, ptr getelementptr inbounds ([144 x i8], ptr @st, i64 0, i64 24), align 4
+  %mt2 = and i32 %m2, 61440
+  %chr2 = icmp eq i32 %mt2, 8192
+  %chri2 = zext i1 %chr2 to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_open, i32 %fdoki, i32 %rf, i32 %chri2)
+
+  %f = call ptr @fopen64(ptr @devnull, ptr @mode_r)
+  %fok = icmp ne ptr %f, null
+  %foki = zext i1 %fok to i32
+  %c = call i32 @fclose(ptr %f)
+
+  %fd2 = call i32 (ptr, i32, ...) @open64(ptr @devnull, i32 0)
+  %g = call ptr @fdopen64(i32 %fd2, ptr @mode_r)
+  %gok = icmp ne ptr %g, null
+  %goki = zext i1 %gok to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_file, i32 %foki, i32 %goki)
+  ret i32 0
+}

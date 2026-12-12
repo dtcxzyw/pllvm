@@ -169,13 +169,14 @@ std::optional<AnyValue> Libc::strncpy(ArrayRef<AnyValue> Args,
     return AnyValue::poison();
 
   uint64_t Max = Args[2].asInteger().getZExtValue();
-  if (!checkNoOverlap(Args[0].asPointer(), Max, Args[1].asPointer(), Max,
-                      "strncpy", "source", "destination", Exec))
-    return AnyValue::poison();
-
   bool Terminated = false;
   auto Src = readStringUpTo(Args[1], Max, Terminated, Exec);
   if (!Src)
+    return AnyValue::poison();
+
+  uint64_t SrcSize = Terminated ? Src->size() + 1 : Max;
+  if (!checkNoOverlap(Args[0].asPointer(), Max, Args[1].asPointer(), SrcSize,
+                      "strncpy", "source", "destination", Exec))
     return AnyValue::poison();
 
   std::vector<uint8_t> Bytes = *Src;

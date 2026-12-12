@@ -109,11 +109,60 @@ def Putchar : LibcFunc {
   let Params = [Int];
 }
 
+// int putc(int c, FILE *stream);
+def Putc : LibcFunc {
+  let Name = "putc";
+  let Return = Int;
+  let Params = [Int, Ptr];
+}
+
+// int putc_unlocked(int c, FILE *stream);
+def PutcUnlocked : LibcFunc {
+  let Name = "putc_unlocked";
+  let Return = Int;
+  let Params = [Int, Ptr];
+}
+
+// int fputc_unlocked(int c, FILE *stream);
+def FputcUnlocked : LibcFunc {
+  let Name = "fputc_unlocked";
+  let Return = Int;
+  let Params = [Int, Ptr];
+}
+
+// int putchar_unlocked(int c);
+def PutcharUnlocked : LibcFunc {
+  let Name = "putchar_unlocked";
+  let Return = Int;
+  let Params = [Int];
+}
+
 // FILE *fopen(const char *path, const char *mode);
 def Fopen : LibcFunc {
   let Name = "fopen";
   let Return = Ptr;
   let Params = [Ptr, Ptr];
+}
+
+// FILE *fdopen(int fd, const char *mode);
+def Fdopen : LibcFunc {
+  let Name = "fdopen";
+  let Return = Ptr;
+  let Params = [Int, Ptr];
+}
+
+// FILE *fopen64(const char *path, const char *mode);
+def Fopen64 : LibcFunc {
+  let Name = "fopen64";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr];
+}
+
+// FILE *fdopen64(int fd, const char *mode);
+def Fdopen64 : LibcFunc {
+  let Name = "fdopen64";
+  let Return = Ptr;
+  let Params = [Int, Ptr];
 }
 
 // int fclose(FILE *stream);
@@ -156,6 +205,39 @@ def Fgetc : LibcFunc {
   let Name = "fgetc";
   let Return = Int;
   let Params = [Ptr];
+}
+
+// int getc(FILE *stream);
+def Getc : LibcFunc {
+  let Name = "getc";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int getc_unlocked(FILE *stream);
+def GetcUnlocked : LibcFunc {
+  let Name = "getc_unlocked";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int fgetc_unlocked(FILE *stream);
+def FgetcUnlocked : LibcFunc {
+  let Name = "fgetc_unlocked";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int getchar(void);
+def Getchar : LibcFunc {
+  let Name = "getchar";
+  let Return = Int;
+}
+
+// int getchar_unlocked(void);
+def GetcharUnlocked : LibcFunc {
+  let Name = "getchar_unlocked";
+  let Return = Int;
 }
 
 // int feof(FILE *stream);
@@ -352,6 +434,20 @@ def Strtoull : LibcFunc {
   let Params = [Ptr, Ptr, Int];
 }
 
+// intmax_t strtoimax(const char *nptr, char **endptr, int base);
+def Strtoimax : LibcFunc {
+  let Name = "strtoimax";
+  let Return = LongLong;
+  let Params = [Ptr, Ptr, Int];
+}
+
+// uintmax_t strtoumax(const char *nptr, char **endptr, int base);
+def Strtoumax : LibcFunc {
+  let Name = "strtoumax";
+  let Return = LongLong;
+  let Params = [Ptr, Ptr, Int];
+}
+
 // int atoi(const char *nptr);
 def Atoi : LibcFunc {
   let Name = "atoi";
@@ -390,6 +486,14 @@ def Unsetenv : LibcFunc {
 // int open(const char *path, int flags, ...);
 def Open : LibcFunc {
   let Name = "open";
+  let Return = Int;
+  let Params = [Ptr, Int];
+  let VarArg = 1;
+}
+
+// int open64(const char *path, int flags, ...);
+def Open64 : LibcFunc {
+  let Name = "open64";
   let Return = Int;
   let Params = [Ptr, Int];
   let VarArg = 1;
@@ -691,6 +795,13 @@ def Freopen : LibcFunc {
   let Params = [Ptr, Ptr, Ptr];
 }
 
+// FILE *freopen64(const char *path, const char *mode, FILE *stream);
+def Freopen64 : LibcFunc {
+  let Name = "freopen64";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr, Ptr];
+}
+
 // ssize_t getline(char **lineptr, size_t *n, FILE *stream);
 def Getline : LibcFunc {
   let Name = "getline";
@@ -910,6 +1021,21 @@ def ClockNanosleep : LibcFunc {
   let Name = "clock_nanosleep";
   let Return = Int;
   let Params = [ClockIdT, Int, Ptr, Ptr];
+}
+
+// int utimensat(int dirfd, const char *pathname,
+//               const struct timespec times[2], int flags);
+def Utimensat : LibcFunc {
+  let Name = "utimensat";
+  let Return = Int;
+  let Params = [Int, Ptr, Ptr, Int];
+}
+
+// int futimens(int fd, const struct timespec times[2]);
+def Futimens : LibcFunc {
+  let Name = "futimens";
+  let Return = Int;
+  let Params = [Int, Ptr];
 }
 
 // int fcntl(int fd, int cmd, ...);

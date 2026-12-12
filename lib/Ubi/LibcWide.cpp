@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcInt.h"
 #include "LibcUB.h"
 
 #include "llvm/ADT/APInt.h"
@@ -474,9 +475,10 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   if (!ABI)
     return std::nullopt;
 
+  bool C23Alias = Callee.getName().starts_with("__isoc23_");
   const WideProto *Proto = nullptr;
   for (const WideProto &Candidate : WideProtos) {
-    if (Candidate.Name != Callee.getName())
+    if (Candidate.Name != canonicalLibcName(Callee.getName()))
       continue;
     if (matchesProto(*ABI, Candidate, CB.getFunctionType())) {
       Proto = &Candidate;
@@ -625,22 +627,12 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
       Text.push_back(static_cast<char>(*Unit));
     }
 
-    const char *Begin = Text.c_str();
-    char *End = nullptr;
-    errno = 0;
-    uint64_t Raw = 0;
-    bool Overflow = false;
-    if (Signed) {
-      long long Value = std::strtoll(Begin, &End, Base);
-      Raw = static_cast<uint64_t>(Value);
-      Overflow = errno == ERANGE;
-    } else {
-      unsigned long long Value = std::strtoull(Begin, &End, Base);
-      Raw = static_cast<uint64_t>(Value);
-      Overflow = errno == ERANGE;
-    }
+    ParsedInteger Parsed = parseInteger(Text, Base, Signed, C23Alias);
+    uint64_t Raw = Parsed.Value;
+    bool Overflow = Parsed.Overflow;
 
-    uint64_t Offset = End ? static_cast<uint64_t>(End - Begin) : 0;
+    uint64_t Offset =
+        Parsed.End ? static_cast<uint64_t>(Parsed.End - Text.data()) : 0;
     if (!IsNull(Args[1])) {
       AnyValue Ptr = addToPointer(Args[0].asPointer(), Offset * WideUnitSize);
       if (!storePointerSlot(Args[1], Ptr, Ctx, Exec))

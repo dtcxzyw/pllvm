@@ -4,6 +4,7 @@
 ; CHECK-NEXT: fstatfs=0 bsize=1
 ; CHECK-NEXT: fstatfs-bad=-1 errno=9
 ; CHECK-NEXT: getrandom=8 nonzero=1
+; CHECK-NEXT: getentropy=0 nonzero=1 big=-1 errno=5
 ; CHECK-NEXT: setlogmask-eq=1
 ; CHECK-NEXT: log-ok=1
 
@@ -14,6 +15,7 @@ target triple = "x86_64-unknown-linux-gnu"
 ; Linux x86_64 struct statfs: f_bsize at 8, f_blocks at 16, f_namelen at 64.
 @statfs_buf = global [120 x i8] zeroinitializer, align 8
 @random_buf = global [8 x i8] zeroinitializer, align 8
+@entropy_buf = global [8 x i8] zeroinitializer, align 8
 @root = private constant [2 x i8] c"/\00"
 @ident = private constant [6 x i8] c"pllvm\00"
 @log_fmt = private constant [13 x i8] c"log %d %s %p\00"
@@ -22,6 +24,7 @@ target triple = "x86_64-unknown-linux-gnu"
 @fmt_fstatfs = private constant [21 x i8] c"fstatfs=%d bsize=%d\0A\00"
 @fmt_bad = private constant [25 x i8] c"fstatfs-bad=%d errno=%d\0A\00"
 @fmt_getrandom = private constant [27 x i8] c"getrandom=%lld nonzero=%d\0A\00"
+@fmt_getentropy = private constant [42 x i8] c"getentropy=%d nonzero=%d big=%d errno=%d\0A\00"
 @fmt_mask = private constant [18 x i8] c"setlogmask-eq=%d\0A\00"
 @fmt_log_ok = private constant [10 x i8] c"log-ok=1\0A\00"
 
@@ -31,6 +34,7 @@ declare i32 @sysinfo(ptr)
 declare i32 @statfs(ptr, ptr)
 declare i32 @fstatfs(i32, ptr)
 declare i64 @getrandom(ptr, i64, i32)
+declare i32 @getentropy(ptr, i64)
 declare void @openlog(ptr, i32, i32)
 declare void @syslog(i32, ptr, ...)
 declare void @closelog()
@@ -86,6 +90,16 @@ entry:
   %rand_ok = icmp ne i64 %rand, 0
   %rand_i = zext i1 %rand_ok to i32
   %p5 = call i32 (ptr, ...) @printf(ptr @fmt_getrandom, i64 %gr, i32 %rand_i)
+
+  %ge = call i32 @getentropy(ptr @entropy_buf, i64 8)
+  %ent = load i64, ptr @entropy_buf, align 8
+  %ent_ok = icmp ne i64 %ent, 0
+  %ent_i = zext i1 %ent_ok to i32
+  store i32 0, ptr %errp, align 4
+  %big = call i32 @getentropy(ptr @entropy_buf, i64 257)
+  %ee = load i32, ptr %errp, align 4
+  %p5b = call i32 (ptr, ...) @printf(ptr @fmt_getentropy, i32 %ge, i32 %ent_i,
+                                     i32 %big, i32 %ee)
 
   %old = call i32 @setlogmask(i32 0)
   %restore = call i32 @setlogmask(i32 %old)

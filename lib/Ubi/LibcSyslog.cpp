@@ -63,6 +63,7 @@ enum class SyslogFunc {
   Statfs,
   Fstatfs,
   Getrandom,
+  Getentropy,
 };
 
 struct SyslogProto {
@@ -80,6 +81,7 @@ constexpr CType SysinfoParams[] = {CType::Ptr};
 constexpr CType StatfsParams[] = {CType::Ptr, CType::Ptr};
 constexpr CType FstatfsParams[] = {CType::Int, CType::Ptr};
 constexpr CType GetrandomParams[] = {CType::Ptr, CType::SizeT, CType::Int};
+constexpr CType GetentropyParams[] = {CType::Ptr, CType::SizeT};
 
 constexpr SyslogProto Protos[] = {
     {"openlog", SyslogFunc::Openlog, CType::Void, OpenlogParams, false},
@@ -90,6 +92,7 @@ constexpr SyslogProto Protos[] = {
     {"statfs", SyslogFunc::Statfs, CType::Int, StatfsParams, false},
     {"fstatfs", SyslogFunc::Fstatfs, CType::Int, FstatfsParams, false},
     {"getrandom", SyslogFunc::Getrandom, CType::SSizeT, GetrandomParams, false},
+    {"getentropy", SyslogFunc::Getentropy, CType::Int, GetentropyParams, false},
 };
 
 /// Guest offsets of the Linux struct sysinfo fields that do not follow the
@@ -619,6 +622,37 @@ std::optional<AnyValue> Libc::callSyslog(Function &Callee, CallBase &CB,
                         static_cast<size_t>(Result));
     return AnyValue(APInt(SSBits, static_cast<uint64_t>(Result),
                           /*isSigned=*/true));
+  }
+
+  case SyslogFunc::Getentropy: {
+    uint64_t Count = Args[1].asInteger().getZExtValue();
+    if (Count > 256) {
+      setErrno(ErrnoIo);
+      return allOnes(Exec.getIntSize());
+    }
+    if (Count == 0)
+      return AnyValue(APInt(Exec.getIntSize(), 0));
+    if (!checkNonNullPointer(Args[0], "getentropy", "buffer", Exec, Ctx))
+      return AnyValue::poison();
+    auto [Obj, Offset] =
+        Exec.verifyMemAccess(Args[0].asPointer(), Count, Align(1), true);
+    if (!Obj)
+      return AnyValue::poison();
+
+    std::vector<uint8_t> Bytes(static_cast<size_t>(Count));
+    size_t Done = 0;
+    while (Done < Bytes.size()) {
+      int HostErrno = 0;
+      ssize_t Result =
+          hostGetRandom(Bytes.data() + Done, Bytes.size() - Done, 0, HostErrno);
+      if (Result <= 0) {
+        setErrno(HostErrno != 0 ? HostErrno : ErrnoIo);
+        return allOnes(Exec.getIntSize());
+      }
+      Done += static_cast<size_t>(Result);
+    }
+    Ctx.storeRawBytes(*Obj, Offset, Bytes.data(), Bytes.size());
+    return AnyValue(APInt(Exec.getIntSize(), 0));
   }
   }
   llvm_unreachable("unhandled syslog function");

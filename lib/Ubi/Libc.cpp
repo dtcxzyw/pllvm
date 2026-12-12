@@ -233,24 +233,27 @@ Libc::allocateString(StringRef Name, StringRef Value) {
 }
 
 Expected<IntrusiveRefCntPtr<MemoryObject>>
-Libc::allocateStream(StringRef Name, std::FILE *File) {
+Libc::allocateStream(StringRef Name, std::FILE *File, int GuestFd) {
   auto Obj = Ctx.allocate(1, 1, Name, 0, MemInitKind::Zeroed,
                           MemAllocKind::Global, /*IsIRGlobalValue=*/true);
   if (!Obj)
     return createStringError(inconvertibleErrorCode(),
                              "failed to allocate guest stdio handle");
   Files[Obj->getAddress()] = File;
+  FileFds[Obj->getAddress()] = GuestFd;
   return Obj;
 }
 
-Expected<IntrusiveRefCntPtr<MemoryObject>> Libc::allocateFile(StringRef Name,
-                                                              std::FILE *File) {
+Expected<IntrusiveRefCntPtr<MemoryObject>>
+Libc::allocateFile(StringRef Name, std::FILE *File, int GuestFd) {
   auto Obj =
       Ctx.allocate(1, 1, Name, 0, MemInitKind::Zeroed, MemAllocKind::Malloc);
   if (!Obj)
     return createStringError(inconvertibleErrorCode(),
                              "failed to allocate guest FILE handle");
   Files[Obj->getAddress()] = File;
+  FileFds[Obj->getAddress()] =
+      GuestFd >= 0 ? GuestFd : registerFd(::fileno(File));
   return Obj;
 }
 
@@ -319,17 +322,17 @@ Error Libc::initializeGlobals() {
                              "failed to allocate guest errno");
   ErrnoObj = std::move(ErrnoOrNull);
 
-  auto StdinOrErr = allocateStream("stdin", stdin);
+  auto StdinOrErr = allocateStream("stdin", stdin, 0);
   if (!StdinOrErr)
     return StdinOrErr.takeError();
   StdinObj = std::move(*StdinOrErr);
 
-  auto StdoutOrErr = allocateStream("stdout", stdout);
+  auto StdoutOrErr = allocateStream("stdout", stdout, 1);
   if (!StdoutOrErr)
     return StdoutOrErr.takeError();
   StdoutObj = std::move(*StdoutOrErr);
 
-  auto StderrOrErr = allocateStream("stderr", stderr);
+  auto StderrOrErr = allocateStream("stderr", stderr, 2);
   if (!StderrOrErr)
     return StderrOrErr.takeError();
   StderrObj = std::move(*StderrOrErr);
@@ -1050,6 +1053,11 @@ std::optional<AnyValue> Libc::fputc(ArrayRef<AnyValue> Args,
       APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
 }
 
+std::optional<AnyValue> Libc::putc(ArrayRef<AnyValue> Args,
+                                   ExecutorBase &Exec) {
+  return fputc(Args, Exec);
+}
+
 std::optional<AnyValue> Libc::fputs(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
   if (!checkNonNullPointer(Args[0], "fputs", "string", Exec, Ctx))
@@ -1184,7 +1192,8 @@ std::optional<AnyValue> Libc::clockGetTime(ArrayRef<AnyValue> Args,
 std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
                                    ArrayRef<AnyValue> Args,
                                    ExecutorBase &Exec) {
-  const LibcEntry *Entry = lookupLibcEntry(Callee.getName());
+  bool C23Alias = Callee.getName().starts_with("__isoc23_");
+  const LibcEntry *Entry = lookupLibcEntry(canonicalLibcName(Callee.getName()));
   if (Entry) {
     if (!ABI || !matches(*ABI, *Entry, CB.getFunctionType()))
       return std::nullopt;
@@ -1253,13 +1262,23 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     case LibcFunc::GetTimeOfDay:
       return gettimeofday(Args, Exec);
     case LibcFunc::Strtol:
-      return strtol(Args, Exec);
+      return strto(Args, Exec, /*Signed=*/true, /*LongLong=*/false,
+                   /*C23=*/C23Alias);
     case LibcFunc::Strtoul:
-      return strtoul(Args, Exec);
+      return strto(Args, Exec, /*Signed=*/false, /*LongLong=*/false,
+                   /*C23=*/C23Alias);
     case LibcFunc::Strtoll:
-      return strtoll(Args, Exec);
+      return strto(Args, Exec, /*Signed=*/true, /*LongLong=*/true,
+                   /*C23=*/C23Alias);
     case LibcFunc::Strtoull:
-      return strtoull(Args, Exec);
+      return strto(Args, Exec, /*Signed=*/false, /*LongLong=*/true,
+                   /*C23=*/C23Alias);
+    case LibcFunc::Strtoimax:
+      return strto(Args, Exec, /*Signed=*/true, /*LongLong=*/true,
+                   /*C23=*/C23Alias);
+    case LibcFunc::Strtoumax:
+      return strto(Args, Exec, /*Signed=*/false, /*LongLong=*/true,
+                   /*C23=*/C23Alias);
     case LibcFunc::Strtod:
       return strtod(Args, Exec);
     case LibcFunc::Strtof:
@@ -1275,6 +1294,8 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     case LibcFunc::Unsetenv:
       return unsetenv(Args, Exec);
     case LibcFunc::Open:
+      return open(Args, Exec);
+    case LibcFunc::Open64:
       return open(Args, Exec);
     case LibcFunc::Close:
       return close(Args, Exec);
@@ -1368,6 +1389,10 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return difftime(Args, Exec);
     case LibcFunc::ClockNanosleep:
       return clockNanosleep(Args, Exec);
+    case LibcFunc::Utimensat:
+      return utimensat(Args, Exec);
+    case LibcFunc::Futimens:
+      return futimens(Args, Exec);
     case LibcFunc::Getopt:
       return getopt(Args, Exec);
     case LibcFunc::GetoptLong:
@@ -1391,6 +1416,8 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     case LibcFunc::Setvbuf:
       return setvbuf(Args, Exec);
     case LibcFunc::Freopen:
+      return freopen(Args, Exec);
+    case LibcFunc::Freopen64:
       return freopen(Args, Exec);
     case LibcFunc::Getline:
       return getline(Args, Exec);
@@ -1480,6 +1507,12 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return sprintf(Args, Exec);
     case LibcFunc::Fopen:
       return fopen(Args, Exec);
+    case LibcFunc::Fopen64:
+      return fopen(Args, Exec);
+    case LibcFunc::Fdopen:
+      return fdopen(Args, Exec);
+    case LibcFunc::Fdopen64:
+      return fdopen(Args, Exec);
     case LibcFunc::Fclose:
       return fclose(Args, Exec);
     case LibcFunc::Fflush:
@@ -1492,6 +1525,16 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return fgets(Args, Exec);
     case LibcFunc::Fgetc:
       return fgetc(Args, Exec);
+    case LibcFunc::Getc:
+      return getc(Args, Exec);
+    case LibcFunc::GetcUnlocked:
+      return getc(Args, Exec);
+    case LibcFunc::FgetcUnlocked:
+      return fgetc(Args, Exec);
+    case LibcFunc::Getchar:
+      return getchar(Args, Exec);
+    case LibcFunc::GetcharUnlocked:
+      return getchar(Args, Exec);
     case LibcFunc::Feof:
       return feof(Args, Exec);
     case LibcFunc::Ferror:
@@ -1502,6 +1545,14 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return puts(Args, Exec);
     case LibcFunc::Fputc:
       return fputc(Args, Exec);
+    case LibcFunc::Putc:
+      return putc(Args, Exec);
+    case LibcFunc::PutcUnlocked:
+      return putc(Args, Exec);
+    case LibcFunc::FputcUnlocked:
+      return fputc(Args, Exec);
+    case LibcFunc::PutcharUnlocked:
+      return putchar(Args, Exec);
     case LibcFunc::Fputs:
       return fputs(Args, Exec);
     case LibcFunc::Fwrite:

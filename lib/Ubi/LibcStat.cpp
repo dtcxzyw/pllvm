@@ -184,13 +184,13 @@ enum class StatFunc { Stat, LStat, FStat, FStatAt };
 } // namespace
 
 static std::optional<StatFunc> lookupStatFunc(StringRef Name) {
-  if (Name == "stat")
+  if (Name == "stat" || Name == "stat64")
     return StatFunc::Stat;
-  if (Name == "lstat")
+  if (Name == "lstat" || Name == "lstat64")
     return StatFunc::LStat;
-  if (Name == "fstat")
+  if (Name == "fstat" || Name == "fstat64")
     return StatFunc::FStat;
-  if (Name == "fstatat")
+  if (Name == "fstatat" || Name == "fstatat64")
     return StatFunc::FStatAt;
   return std::nullopt;
 }
@@ -233,6 +233,15 @@ static const StatLayout *selectLayout(StringRef Name, const Module &M,
   Triple T(M.getTargetTriple());
   if (T.getArch() == Triple::UnknownArch)
     T = Triple(sys::getDefaultTargetTriple());
+
+  if (Name.ends_with("64")) {
+    std::optional<CTypeInfo> Ptr = ABI.getCType(CType::Ptr);
+    if (!Ptr || Ptr->Size != 8) {
+      Exec.reportError() << Name << ": unsupported target ABI for " << T.str()
+                         << ".";
+      return nullptr;
+    }
+  }
 
   const StatLayout *Layout = nullptr;
   if (T.isOSLinux() && !T.isAndroid() && T.getEnvironment() != Triple::GNUX32) {

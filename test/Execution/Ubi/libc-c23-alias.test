@@ -1,0 +1,39 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: a=5 b=0 c=11 r=3 x=5 y=3 z=11 old=1 ox=0
+
+@binary = private constant [6 x i8] c"0b101\00"
+@binary2 = private constant [7 x i8] c"0B1011\00"
+@fields = private constant [14 x i8] c"0b101 0b11 11\00"
+@scanfmt = private constant [9 x i8] c"%i %b %i\00"
+@scanone = private constant [3 x i8] c"%i\00"
+@outfmt = private constant [55 x i8] c"a=%lld b=%lld c=%llu r=%d x=%d y=%d z=%d old=%d ox=%d\0A\00"
+
+@x = global i32 0, align 4
+@y = global i32 0, align 4
+@z = global i32 0, align 4
+@ox = global i32 -1, align 4
+
+declare i32 @printf(ptr, ...)
+declare i64 @strtol(ptr, ptr, i32)
+declare i64 @__isoc23_strtol(ptr, ptr, i32)
+declare i64 @__isoc23_strtoul(ptr, ptr, i32)
+declare i32 @__isoc23_sscanf(ptr, ptr, ...)
+declare i32 @__isoc99_sscanf(ptr, ptr, ...)
+
+define i32 @main() {
+entry:
+  %a = call i64 @__isoc23_strtol(ptr @binary, ptr null, i32 0)
+  %b = call i64 @strtol(ptr @binary, ptr null, i32 0)
+  %c = call i64 @__isoc23_strtoul(ptr @binary2, ptr null, i32 2)
+  %r = call i32 (ptr, ptr, ...) @__isoc23_sscanf(ptr @fields, ptr @scanfmt,
+                                                 ptr @x, ptr @y, ptr @z)
+  %old = call i32 (ptr, ptr, ...) @__isoc99_sscanf(ptr @binary, ptr @scanone,
+                                                   ptr @ox)
+  %xv = load i32, ptr @x, align 4
+  %yv = load i32, ptr @y, align 4
+  %zv = load i32, ptr @z, align 4
+  %oxv = load i32, ptr @ox, align 4
+  %p = call i32 (ptr, ...) @printf(ptr @outfmt, i64 %a, i64 %b, i64 %c, i32 %r,
+                                   i32 %xv, i32 %yv, i32 %zv, i32 %old, i32 %oxv)
+  ret i32 0
+}

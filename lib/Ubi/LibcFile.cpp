@@ -76,6 +76,40 @@ std::optional<AnyValue> Libc::fopen(ArrayRef<AnyValue> Args,
   return AnyValue(Ctx.deriveFromMemoryObject(*Token));
 }
 
+std::optional<AnyValue> Libc::fdopen(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  int GuestFd = static_cast<int>(Args[0].asInteger().getSExtValue());
+  std::optional<int> HostFd = getHostFd(GuestFd, Exec);
+  if (!HostFd)
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+
+  if (!checkNonNullPointer(Args[1], "fdopen", "mode", Exec, Ctx))
+    return AnyValue::poison();
+  auto Mode = Exec.readCString(Args[1].asPointer());
+  if (!Mode)
+    return AnyValue::poison();
+  if (!isValidStreamMode(*Mode)) {
+    Exec.reportImmediateUB() << "fdopen: invalid mode string.";
+    return AnyValue::poison();
+  }
+
+  errno = 0;
+  std::FILE *File = ::fdopen(*HostFd, Mode->c_str());
+  if (!File) {
+    setErrno(errno);
+    return nullPointer();
+  }
+
+  auto Token = allocateFile("fdopen", File, GuestFd);
+  if (!Token) {
+    consumeError(Token.takeError());
+    std::fclose(File);
+    setErrno(ErrnoNoMem);
+    return nullPointer();
+  }
+  return AnyValue(Ctx.deriveFromMemoryObject(*Token));
+}
+
 std::optional<AnyValue> Libc::fclose(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
   std::FILE *File = getFile(Args[0], Exec);
@@ -85,6 +119,11 @@ std::optional<AnyValue> Libc::fclose(ArrayRef<AnyValue> Args,
 
   int Result = std::fclose(File);
   Files.erase(Token->getAddress());
+  auto FileFd = FileFds.find(Token->getAddress());
+  if (FileFd != FileFds.end()) {
+    Fds.erase(FileFd->second);
+    FileFds.erase(FileFd);
+  }
   if (Token->getAllocKind() == MemAllocKind::Malloc && !Ctx.free(*Token)) {
     Exec.reportImmediateUB() << "fclose: failed to release FILE handle.";
     return AnyValue::poison();
@@ -110,11 +149,16 @@ std::optional<AnyValue> Libc::fflush(ArrayRef<AnyValue> Args,
 std::optional<AnyValue> Libc::fileno(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
   std::FILE *File = getFile(Args[0], Exec);
-  if (!File)
+  MemoryObject *Token = getFileObject(Args[0], Exec);
+  if (!File || !Token)
     return AnyValue::poison();
-  int Result = ::fileno(File);
+  auto FileFd = FileFds.find(Token->getAddress());
+  if (FileFd == FileFds.end()) {
+    setErrno(ErrnoBadFd);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
   return AnyValue(
-      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(FileFd->second), true));
 }
 
 std::optional<AnyValue> Libc::fread(ArrayRef<AnyValue> Args,
@@ -175,6 +219,21 @@ std::optional<AnyValue> Libc::fgets(ArrayRef<AnyValue> Args,
 std::optional<AnyValue> Libc::fgetc(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
   std::FILE *File = getFile(Args[0], Exec);
+  if (!File)
+    return AnyValue::poison();
+  int Result = std::fgetc(File);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::getc(ArrayRef<AnyValue> Args,
+                                   ExecutorBase &Exec) {
+  return fgetc(Args, Exec);
+}
+
+std::optional<AnyValue> Libc::getchar(ArrayRef<AnyValue>, ExecutorBase &Exec) {
+  AnyValue Stdin = AnyValue(Ctx.deriveFromMemoryObject(StdinObj));
+  std::FILE *File = getFile(Stdin, Exec);
   if (!File)
     return AnyValue::poison();
   int Result = std::fgetc(File);
@@ -309,6 +368,9 @@ std::optional<AnyValue> Libc::freopen(ArrayRef<AnyValue> Args,
   if (!File || !Token)
     return AnyValue::poison();
 
+  auto FileFd = FileFds.find(Token->getAddress());
+  int GuestFd = FileFd != FileFds.end() ? FileFd->second : -1;
+
   errno = 0;
   std::FILE *NewFile =
       std::freopen(Path ? Path->c_str() : nullptr, Mode->c_str(), File);
@@ -317,11 +379,20 @@ std::optional<AnyValue> Libc::freopen(ArrayRef<AnyValue> Args,
     // mapping so the closed FILE * cannot be passed back to the host.
     int Error = errno;
     Files.erase(Token->getAddress());
+    if (GuestFd >= 0) {
+      Fds.erase(GuestFd);
+      FileFds.erase(Token->getAddress());
+    }
     setErrno(Error);
     return nullPointer();
   }
 
   Files[Token->getAddress()] = NewFile;
+  if (GuestFd < 0)
+    GuestFd = registerFd(::fileno(NewFile));
+  else
+    Fds[GuestFd] = ::fileno(NewFile);
+  FileFds[Token->getAddress()] = GuestFd;
   return AnyValue(Ctx.deriveFromMemoryObject(Token));
 }
 

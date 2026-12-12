@@ -27,6 +27,15 @@ namespace pllvm::ubi {
 using namespace llvm;
 using namespace llvm::ubi;
 
+/// Returns the glibc function name for a C23 alias such as
+/// `__isoc23_strtol`. Other names are returned unchanged.
+inline StringRef canonicalLibcName(StringRef Name) {
+  constexpr StringLiteral Prefix = "__isoc23_";
+  if (Name.starts_with(Prefix))
+    return Name.drop_front(Prefix.size());
+  return Name;
+}
+
 /// Implements the system-library calls needed by the interpreter.
 ///
 /// A call that is not handled here returns std::nullopt and stays available
@@ -105,6 +114,7 @@ private:
   static constexpr int ErrnoRange = 34;
   static constexpr int ErrnoInvalid = 22;
   static constexpr int ErrnoBadFd = 9;
+  static constexpr int ErrnoIo = 5;
   static constexpr uint16_t CtypeUpperBit = 0x0100;
   static constexpr uint16_t CtypeLowerBit = 0x0200;
   static constexpr uint16_t CtypeAlphaBit = 0x0400;
@@ -127,6 +137,7 @@ private:
   std::optional<AnyValue> fputc(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> fputs(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> fwrite(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> putc(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> putchar(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
 
   std::optional<AnyValue> errnoLocation(ArrayRef<AnyValue> Args,
@@ -189,6 +200,9 @@ private:
   std::optional<AnyValue> difftime(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> clockNanosleep(ArrayRef<AnyValue> Args,
                                          ExecutorBase &Exec);
+  std::optional<AnyValue> utimensat(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec);
+  std::optional<AnyValue> futimens(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
 
   std::optional<AnyValue> strtol(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> strtoul(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
@@ -224,12 +238,15 @@ private:
   std::optional<AnyValue> snprintf(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> sprintf(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> fopen(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fdopen(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> fclose(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> fflush(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> fileno(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> fread(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> fgets(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> fgetc(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> getc(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> getchar(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> feof(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> ferror(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> ungetc(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
@@ -297,7 +314,7 @@ private:
                                    ExecutorBase &Exec, std::string &Output);
 
   std::optional<AnyValue> strto(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
-                                bool Signed, bool LongLong);
+                                bool Signed, bool LongLong, bool C23 = false);
 
   std::FILE *getFile(const AnyValue &Arg, ExecutorBase &Exec);
   MemoryObject *getFileObject(const AnyValue &Arg, ExecutorBase &Exec);
@@ -325,10 +342,10 @@ private:
   Expected<IntrusiveRefCntPtr<MemoryObject>> allocateString(StringRef Name,
                                                             StringRef Value);
 
-  Expected<IntrusiveRefCntPtr<MemoryObject>> allocateStream(StringRef Name,
-                                                            std::FILE *File);
-  Expected<IntrusiveRefCntPtr<MemoryObject>> allocateFile(StringRef Name,
-                                                          std::FILE *File);
+  Expected<IntrusiveRefCntPtr<MemoryObject>>
+  allocateStream(StringRef Name, std::FILE *File, int GuestFd);
+  Expected<IntrusiveRefCntPtr<MemoryObject>>
+  allocateFile(StringRef Name, std::FILE *File, int GuestFd = -1);
 
   Error seedGlobal(StringRef Name, const IntrusiveRefCntPtr<MemoryObject> &Obj);
   Error seedGlobalValue(StringRef Name, const AnyValue &Value, Type *Ty);
@@ -341,6 +358,7 @@ private:
   Context &Ctx;
   std::optional<TargetABI> ABI;
   DenseMap<uint64_t, std::FILE *> Files;
+  DenseMap<uint64_t, int> FileFds;
   DenseMap<int, IntrusiveRefCntPtr<MemoryObject>> StrErrorCache;
   IntrusiveRefCntPtr<MemoryObject> StdinObj;
   IntrusiveRefCntPtr<MemoryObject> StdoutObj;
