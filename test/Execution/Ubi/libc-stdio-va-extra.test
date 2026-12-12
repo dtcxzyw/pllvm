@@ -1,0 +1,21 @@
+; REQUIRES: target-x86
+; RUN: %clang -target x86_64-unknown-linux-gnu -x c++ -std=c++17 -fno-exceptions -fno-rtti -fno-stack-protector -Wno-format-truncation -S -emit-llvm -O0 %S/Inputs/libc-stdio-va-x86_64.cpp -o %t.x64.ll
+; RUN: %pllvm --ubi %t.x64.ll | %FileCheck %s
+; RUN: %clang -target i386-unknown-linux-gnu -x c++ -std=c++17 -fno-exceptions -fno-rtti -fno-stack-protector -Wno-format-truncation -S -emit-llvm -O0 %S/Inputs/libc-stdio-va-i386.cpp -o %t.i386.ll
+; RUN: %pllvm --ubi %t.i386.ll | %FileCheck %s --check-prefix=I386
+; RUN: %not %pllvm --ubi %S/Inputs/libc-stdio-va-unsupported.ll 2>&1 | %FileCheck %s --check-prefix=BADABI
+
+; CHECK: vprintf 42 hello 2.5 -7 1234567890123
+; CHECK-NEXT: vprintf-r=38
+; CHECK-NEXT: vfprintf 2a vf
+; CHECK-NEXT: vfprintf-r=15
+; CHECK-NEXT: vsnprintf [vsnprintf 1 2 3 4 5 6 7 tail 3.5] r=32
+; CHECK-NEXT: trunc r=6 buf=[abcd]
+; CHECK-NEXT: vsprintf [vsprintf 99 world] r=17
+
+; I386: i386 42 i386 9876543210 1.5
+; I386-NEXT: i386-r=28
+; I386-NEXT: i386 vsnprintf [i386 vsnprintf 7 buf] n=20
+; I386-NEXT: i386 trunc r=6 buf=[abcd]
+
+; BADABI: vprintf: unsupported target ABI for va_list.
