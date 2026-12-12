@@ -1,0 +1,95 @@
+; RUN: %pllvm --ubi %s -- %t.dat | %FileCheck %s
+; CHECK: vec=11 11 cmp=0 0
+; CHECK-NEXT: sendfile=13 off=13 cmp=0
+; CHECK-NEXT: fadvise=0 bad=9 errno=0
+; CHECK-NEXT: flock=0 unflock=0
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+%iovec = type { ptr, i64 }
+
+@fds = global [2 x i32] zeroinitializer
+@part1 = private constant [5 x i8] c"hello"
+@part2 = private constant [6 x i8] c" world"
+@wiov = global [2 x %iovec] [%iovec { ptr @part1, i64 5 }, %iovec { ptr @part2, i64 6 }]
+@buf1 = global [7 x i8] zeroinitializer
+@buf2 = global [6 x i8] zeroinitializer
+@riov = global [2 x %iovec] [%iovec { ptr @buf1, i64 6 }, %iovec { ptr @buf2, i64 5 }]
+@expected1 = private constant [7 x i8] c"hello \00"
+@expected2 = private constant [6 x i8] c"world\00"
+
+@content = private constant [14 x i8] c"sendfile-data\00"
+@sfbuf = global [14 x i8] zeroinitializer
+@sfoff = global i64 0
+
+@fmt_vec = private constant [25 x i8] c"vec=%lld %lld cmp=%d %d\0A\00"
+@fmt_sendfile = private constant [31 x i8] c"sendfile=%lld off=%lld cmp=%d\0A\00"
+@fmt_fadvise = private constant [28 x i8] c"fadvise=%d bad=%d errno=%d\0A\00"
+@fmt_flock = private constant [21 x i8] c"flock=%d unflock=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @pipe(ptr)
+declare i64 @writev(i32, ptr, i32)
+declare i64 @readv(i32, ptr, i32)
+declare i32 @open(ptr, i32, ...)
+declare i64 @write(i32, ptr, i64)
+declare i64 @read(i32, ptr, i64)
+declare i64 @lseek(i32, i64, i32)
+declare i64 @sendfile(i32, i32, ptr, i64)
+declare i32 @posix_fadvise(i32, i64, i64, i32)
+declare ptr @__errno_location()
+declare i32 @flock(i32, i32)
+declare i32 @close(i32)
+declare i32 @unlink(ptr)
+declare i32 @strcmp(ptr, ptr)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %p = call i32 @pipe(ptr @fds)
+  %rfdp = getelementptr [2 x i32], ptr @fds, i64 0, i64 0
+  %wfdp = getelementptr [2 x i32], ptr @fds, i64 0, i64 1
+  %rfd = load i32, ptr %rfdp, align 4
+  %wfd = load i32, ptr %wfdp, align 4
+  %w = call i64 @writev(i32 %wfd, ptr @wiov, i32 2)
+  %r = call i64 @readv(i32 %rfd, ptr @riov, i32 2)
+  %c1 = call i32 @strcmp(ptr @buf1, ptr @expected1)
+  %c2 = call i32 @strcmp(ptr @buf2, ptr @expected2)
+  %pv = call i32 (ptr, ...) @printf(ptr @fmt_vec, i64 %w, i64 %r, i32 %c1, i32 %c2)
+  %cr1 = call i32 @close(i32 %rfd)
+  %cr2 = call i32 @close(i32 %wfd)
+
+  %pathp = getelementptr ptr, ptr %argv, i64 1
+  %path = load ptr, ptr %pathp, align 8
+  %fd = call i32 (ptr, i32, ...) @open(ptr %path, i32 578, i32 384)
+  %wn = call i64 @write(i32 %fd, ptr @content, i64 13)
+  %sk = call i64 @lseek(i32 %fd, i64 0, i32 0)
+
+  %p2 = call i32 @pipe(ptr @fds)
+  %rfdp2 = getelementptr [2 x i32], ptr @fds, i64 0, i64 0
+  %wfdp2 = getelementptr [2 x i32], ptr @fds, i64 0, i64 1
+  %rfd2 = load i32, ptr %rfdp2, align 4
+  %wfd2 = load i32, ptr %wfdp2, align 4
+  %sf = call i64 @sendfile(i32 %wfd2, i32 %fd, ptr @sfoff, i64 13)
+  %off = load i64, ptr @sfoff, align 8
+  %rd = call i64 @read(i32 %rfd2, ptr @sfbuf, i64 13)
+  %cmp = call i32 @strcmp(ptr @sfbuf, ptr @content)
+  %ps = call i32 (ptr, ...) @printf(ptr @fmt_sendfile, i64 %sf, i64 %off, i32 %cmp)
+  %cr3 = call i32 @close(i32 %rfd2)
+  %cr4 = call i32 @close(i32 %wfd2)
+
+  %f1 = call i32 @posix_fadvise(i32 %fd, i64 0, i64 0, i32 0)
+  %ep = call ptr @__errno_location()
+  store i32 0, ptr %ep, align 4
+  %f2 = call i32 @posix_fadvise(i32 9999, i64 0, i64 0, i32 0)
+  %e = load i32, ptr %ep, align 4
+  %pf = call i32 (ptr, ...) @printf(ptr @fmt_fadvise, i32 %f1, i32 %f2, i32 %e)
+
+  %fl = call i32 @flock(i32 %fd, i32 2)
+  %fu = call i32 @flock(i32 %fd, i32 8)
+  %pfl = call i32 (ptr, ...) @printf(ptr @fmt_flock, i32 %fl, i32 %fu)
+
+  %c = call i32 @close(i32 %fd)
+  %u = call i32 @unlink(ptr %path)
+  ret i32 0
+}
