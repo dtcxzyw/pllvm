@@ -1,0 +1,351 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; RUN: %pllvm --ubi --ubi-entry fmtmsg_main %s 2>&1 | %FileCheck %s --check-prefix=FMT
+
+; CHECK: create-r=0 count=2
+; CHECK-NEXT: create-e0=alpha e1=beta
+; CHECK-NEXT: extract=1 null=1
+; CHECK-NEXT: sep-r=0 count=3 text=a|b|
+; CHECK-NEXT: append-r=0 count=2 last=two
+; CHECK-NEXT: add-r=0 count=3 last=three
+; CHECK-NEXT: addsep-r=0 count=5 last=y
+; CHECK-NEXT: insert-r=0 count=6 first=front
+; CHECK-NEXT: replace-r=0 count=8 n=3 first=fronT
+; CHECK-NEXT: delete-count=5 first=fronT
+; CHECK-NEXT: next-ok=1
+; CHECK-NEXT: envz-add=0,0,0
+; CHECK-NEXT: envz-path=/usr/bin
+; CHECK-NEXT: envz-entry=1
+; CHECK-NEXT: envz-null-entry=1 null-get=1
+; CHECK-NEXT: envz-strip=1
+; CHECK-NEXT: envz-merge=0 path=/usr/bin foo=bar
+; CHECK-NEXT: envz-merge-override=0 path=/opt
+; CHECK-NEXT: envz-remove=1
+; CHECK-NEXT: cat=1 gets=1 close=0
+; CHECK-NEXT: cat-sentinel=1 close=-1 errno=9
+
+; FMT: TEST:app: ERROR: disk full
+; FMT-NEXT: TO FIX: replace disk  unit1
+; FMT-NEXT: m1=0
+; FMT-NEXT: WARNING: no label
+; FMT-NEXT: m2=0
+; FMT-NEXT: m3=-1
+; FMT-NEXT: m4=-1
+; FMT-NEXT: m5=0
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@s_alpha = private constant [6 x i8] c"alpha\00"
+@s_beta = private constant [5 x i8] c"beta\00"
+@s_one = private constant [4 x i8] c"one\00"
+@s_two = private constant [4 x i8] c"two\00"
+@s_three = private constant [6 x i8] c"three\00"
+@s_xy = private constant [5 x i8] c"x::y\00"
+@s_front = private constant [6 x i8] c"front\00"
+@s_sep = private constant [7 x i8] c":a::b:\00"
+@s_t = private constant [2 x i8] c"t\00"
+@s_T = private constant [2 x i8] c"T\00"
+
+@argv = global [3 x ptr] [ptr @s_alpha, ptr @s_beta, ptr null]
+@extracted = global [4 x ptr] zeroinitializer
+@argz = global ptr null
+@argz_len = global i64 0
+@buf_two = private constant [4 x i8] c"two\00"
+@replace_count = global i32 5
+
+@name_path = private constant [5 x i8] c"PATH\00"
+@name_home = private constant [5 x i8] c"HOME\00"
+@name_null = private constant [5 x i8] c"NULL\00"
+@name_foo = private constant [4 x i8] c"FOO\00"
+@name_path_eq = private constant [6 x i8] c"PATH=\00"
+@val_bin = private constant [5 x i8] c"/bin\00"
+@val_tmp = private constant [5 x i8] c"/tmp\00"
+@val_usrbin = private constant [9 x i8] c"/usr/bin\00"
+@val_opt = private constant [5 x i8] c"/opt\00"
+@val_bar = private constant [4 x i8] c"bar\00"
+@envz = global ptr null
+@envz_len = global i64 0
+@envz2 = global ptr null
+@envz2_len = global i64 0
+
+@catname = private constant [9 x i8] c"test.cat\00"
+@default_msg = private constant [16 x i8] c"default message\00"
+
+@label = private constant [9 x i8] c"TEST:app\00"
+@badlabel = private constant [9 x i8] c"badlabel\00"
+@text = private constant [10 x i8] c"disk full\00"
+@nolabel_text = private constant [9 x i8] c"no label\00"
+@action = private constant [13 x i8] c"replace disk\00"
+@tag = private constant [6 x i8] c"unit1\00"
+
+@fmt_create = private constant [24 x i8] c"create-r=%d count=%lld\0A\00"
+@fmt_create_entries = private constant [20 x i8] c"create-e0=%s e1=%s\0A\00"
+@fmt_extract = private constant [20 x i8] c"extract=%d null=%d\0A\00"
+@fmt_sep = private constant [29 x i8] c"sep-r=%d count=%lld text=%s\0A\00"
+@fmt_append = private constant [32 x i8] c"append-r=%d count=%lld last=%s\0A\00"
+@fmt_add = private constant [29 x i8] c"add-r=%d count=%lld last=%s\0A\00"
+@fmt_addsep = private constant [32 x i8] c"addsep-r=%d count=%lld last=%s\0A\00"
+@fmt_insert = private constant [33 x i8] c"insert-r=%d count=%lld first=%s\0A\00"
+@fmt_replace = private constant [37 x i8] c"replace-r=%d count=%d n=%d first=%s\0A\00"
+@fmt_delete = private constant [28 x i8] c"delete-count=%lld first=%s\0A\00"
+@fmt_next = private constant [12 x i8] c"next-ok=%d\0A\00"
+@fmt_envz_add = private constant [19 x i8] c"envz-add=%d,%d,%d\0A\00"
+@fmt_envz_path = private constant [14 x i8] c"envz-path=%s\0A\00"
+@fmt_envz_entry = private constant [15 x i8] c"envz-entry=%d\0A\00"
+@fmt_envz_null = private constant [32 x i8] c"envz-null-entry=%d null-get=%d\0A\00"
+@fmt_envz_strip = private constant [15 x i8] c"envz-strip=%d\0A\00"
+@fmt_envz_merge = private constant [30 x i8] c"envz-merge=%d path=%s foo=%s\0A\00"
+@fmt_envz_override = private constant [32 x i8] c"envz-merge-override=%d path=%s\0A\00"
+@fmt_envz_remove = private constant [16 x i8] c"envz-remove=%d\0A\00"
+@fmt_cat = private constant [25 x i8] c"cat=%d gets=%d close=%d\0A\00"
+@fmt_cat_sentinel = private constant [35 x i8] c"cat-sentinel=%d close=%d errno=%d\0A\00"
+@fmt_m1 = private constant [7 x i8] c"m1=%d\0A\00"
+@fmt_m2 = private constant [7 x i8] c"m2=%d\0A\00"
+@fmt_m3 = private constant [7 x i8] c"m3=%d\0A\00"
+@fmt_m4 = private constant [7 x i8] c"m4=%d\0A\00"
+@fmt_m5 = private constant [7 x i8] c"m5=%d\0A\00"
+
+@stderr = external global ptr
+
+declare i32 @printf(ptr, ...)
+declare i32 @fprintf(ptr, ptr, ...)
+declare i32 @strcmp(ptr, ptr)
+declare i64 @strlen(ptr)
+declare void @free(ptr)
+declare i32 @argz_create(ptr, ptr, ptr)
+declare i32 @argz_create_sep(ptr, i32, ptr, ptr)
+declare i32 @argz_append(ptr, ptr, ptr, i64)
+declare i32 @argz_add(ptr, ptr, ptr)
+declare i32 @argz_add_sep(ptr, ptr, ptr, i32)
+declare i64 @argz_count(ptr, i64)
+declare void @argz_extract(ptr, i64, ptr)
+declare void @argz_stringify(ptr, i64, i32)
+declare void @argz_delete(ptr, ptr, ptr)
+declare i32 @argz_insert(ptr, ptr, ptr, ptr)
+declare i32 @argz_replace(ptr, ptr, ptr, ptr, ptr)
+declare ptr @argz_next(ptr, i64, ptr)
+declare ptr @envz_entry(ptr, i64, ptr)
+declare ptr @envz_get(ptr, i64, ptr)
+declare i32 @envz_add(ptr, ptr, ptr, ptr)
+declare void @envz_remove(ptr, ptr, ptr)
+declare i32 @envz_merge(ptr, ptr, ptr, i64, i32)
+declare void @envz_strip(ptr, ptr)
+declare i32 @fmtmsg(i64, ptr, i32, ptr, ptr, ptr)
+declare ptr @catopen(ptr, i32)
+declare i32 @catclose(ptr)
+declare ptr @catgets(ptr, i32, i32, ptr)
+declare ptr @__errno_location()
+
+define i32 @main() {
+entry:
+  ; argz_create builds a vector from a NULL-terminated argv array.
+  %r1 = call i32 @argz_create(ptr @argv, ptr @argz, ptr @argz_len)
+  %a1 = load ptr, ptr @argz, align 8
+  %l1 = load i64, ptr @argz_len, align 8
+  %c1 = call i64 @argz_count(ptr %a1, i64 %l1)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_create, i32 %r1, i64 %c1)
+
+  call void @argz_extract(ptr %a1, i64 %l1, ptr @extracted)
+  %e0 = load ptr, ptr @extracted, align 8
+  %e1p = getelementptr [4 x ptr], ptr @extracted, i64 0, i64 1
+  %e1 = load ptr, ptr %e1p, align 8
+  %e2p = getelementptr [4 x ptr], ptr @extracted, i64 0, i64 2
+  %e2 = load ptr, ptr %e2p, align 8
+  %e0cmp = call i32 @strcmp(ptr %e0, ptr @s_alpha)
+  %e1cmp = call i32 @strcmp(ptr %e1, ptr @s_beta)
+  %e0ok = icmp eq i32 %e0cmp, 0
+  %e1ok = icmp eq i32 %e1cmp, 0
+  %extractok = and i1 %e0ok, %e1ok
+  %extractok_i = zext i1 %extractok to i32
+  %nullok = icmp eq ptr %e2, null
+  %nullok_i = zext i1 %nullok to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_create_entries, ptr %e0, ptr %e1)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_extract, i32 %extractok_i, i32 %nullok_i)
+  call void @free(ptr %a1)
+
+  ; Separator runs collapse, a trailing separator adds an empty entry.
+  %r2 = call i32 @argz_create_sep(ptr @s_sep, i32 58, ptr @argz, ptr @argz_len)
+  %a2 = load ptr, ptr @argz, align 8
+  %l2 = load i64, ptr @argz_len, align 8
+  %c2 = call i64 @argz_count(ptr %a2, i64 %l2)
+  call void @argz_stringify(ptr %a2, i64 %l2, i32 124)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_sep, i32 %r2, i64 %c2, ptr %a2)
+  call void @free(ptr %a2)
+
+  ; argz_append, argz_add, and argz_add_sep extend the vector.
+  %r3 = call i32 @argz_create_sep(ptr @s_one, i32 58, ptr @argz, ptr @argz_len)
+  %a3 = load ptr, ptr @argz, align 8
+  %l3 = load i64, ptr @argz_len, align 8
+  %r4 = call i32 @argz_append(ptr @argz, ptr @argz_len, ptr @buf_two, i64 4)
+  %a4 = load ptr, ptr @argz, align 8
+  %l4 = load i64, ptr @argz_len, align 8
+  %c4 = call i64 @argz_count(ptr %a4, i64 %l4)
+  %last1 = call ptr @argz_next(ptr %a4, i64 %l4, ptr null)
+  %last2 = call ptr @argz_next(ptr %a4, i64 %l4, ptr %last1)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_append, i32 %r4, i64 %c4, ptr %last2)
+
+  %r5 = call i32 @argz_add(ptr @argz, ptr @argz_len, ptr @s_three)
+  %a5 = load ptr, ptr @argz, align 8
+  %l5 = load i64, ptr @argz_len, align 8
+  %c5 = call i64 @argz_count(ptr %a5, i64 %l5)
+  %add1 = call ptr @argz_next(ptr %a5, i64 %l5, ptr null)
+  %add2 = call ptr @argz_next(ptr %a5, i64 %l5, ptr %add1)
+  %third1 = call ptr @argz_next(ptr %a5, i64 %l5, ptr %add2)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_add, i32 %r5, i64 %c5, ptr %third1)
+
+  %r6 = call i32 @argz_add_sep(ptr @argz, ptr @argz_len, ptr @s_xy, i32 58)
+  %a6 = load ptr, ptr @argz, align 8
+  %l6 = load i64, ptr @argz_len, align 8
+  %c6 = call i64 @argz_count(ptr %a6, i64 %l6)
+  %sep1 = call ptr @argz_next(ptr %a6, i64 %l6, ptr null)
+  %sep2 = call ptr @argz_next(ptr %a6, i64 %l6, ptr %sep1)
+  %sep3 = call ptr @argz_next(ptr %a6, i64 %l6, ptr %sep2)
+  %sep4 = call ptr @argz_next(ptr %a6, i64 %l6, ptr %sep3)
+  %lasty = call ptr @argz_next(ptr %a6, i64 %l6, ptr %sep4)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_addsep, i32 %r6, i64 %c6, ptr %lasty)
+
+  ; Insert at the front.
+  %r7 = call i32 @argz_insert(ptr @argz, ptr @argz_len, ptr %a6, ptr @s_front)
+  %a7 = load ptr, ptr @argz, align 8
+  %l7 = load i64, ptr @argz_len, align 8
+  %c7 = call i64 @argz_count(ptr %a7, i64 %l7)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_insert, i32 %r7, i64 %c7, ptr %a7)
+
+  ; Replace per-entry; replace_count counts matched entries.
+  %r8 = call i32 @argz_replace(ptr @argz, ptr @argz_len, ptr @s_t, ptr @s_T, ptr @replace_count)
+  %a8 = load ptr, ptr @argz, align 8
+  %l8 = load i64, ptr @argz_len, align 8
+  %c8 = call i64 @argz_count(ptr %a8, i64 %l8)
+  %rc = load i32, ptr @replace_count, align 4
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_replace, i32 %r8, i32 %rc, i32 3, ptr %a8)
+
+  ; Delete the second entry found through argz_next.
+  %first = call ptr @argz_next(ptr %a8, i64 %l8, ptr null)
+  %second = call ptr @argz_next(ptr %a8, i64 %l8, ptr %first)
+  call void @argz_delete(ptr @argz, ptr @argz_len, ptr %second)
+  %a9 = load ptr, ptr @argz, align 8
+  %l9 = load i64, ptr @argz_len, align 8
+  %c9 = call i64 @argz_count(ptr %a9, i64 %l9)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_delete, i64 %c9, ptr %a9)
+
+  %iter0 = call ptr @argz_next(ptr %a9, i64 %l9, ptr null)
+  %iter1 = call ptr @argz_next(ptr %a9, i64 %l9, ptr %iter0)
+  %iterok = icmp ne ptr %iter1, null
+  %iterok_i = zext i1 %iterok to i32
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt_next, i32 %iterok_i)
+  call void @free(ptr %a9)
+
+  ; envz_add replaces existing entries and supports null entries.
+  %q1 = call i32 @envz_add(ptr @envz, ptr @envz_len, ptr @name_path, ptr @val_bin)
+  %q2 = call i32 @envz_add(ptr @envz, ptr @envz_len, ptr @name_home, ptr @val_tmp)
+  %q3 = call i32 @envz_add(ptr @envz, ptr @envz_len, ptr @name_path, ptr @val_usrbin)
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt_envz_add, i32 %q1, i32 %q2, i32 %q3)
+  %ez = load ptr, ptr @envz, align 8
+  %ezl = load i64, ptr @envz_len, align 8
+  %pathval = call ptr @envz_get(ptr %ez, i64 %ezl, ptr @name_path)
+  %p13 = call i32 (ptr, ...) @printf(ptr @fmt_envz_path, ptr %pathval)
+  %pathent = call ptr @envz_entry(ptr %ez, i64 %ezl, ptr @name_path_eq)
+  %pathent_ok = icmp ne ptr %pathent, null
+  %pathent_i = zext i1 %pathent_ok to i32
+  %p14 = call i32 (ptr, ...) @printf(ptr @fmt_envz_entry, i32 %pathent_i)
+
+  %q4 = call i32 @envz_add(ptr @envz, ptr @envz_len, ptr @name_null, ptr null)
+  %ez2 = load ptr, ptr @envz, align 8
+  %ezl2 = load i64, ptr @envz_len, align 8
+  %nullent = call ptr @envz_entry(ptr %ez2, i64 %ezl2, ptr @name_null)
+  %nullent_ok = icmp ne ptr %nullent, null
+  %nullent_i = zext i1 %nullent_ok to i32
+  %nullget = call ptr @envz_get(ptr %ez2, i64 %ezl2, ptr @name_null)
+  %nullget_ok = icmp eq ptr %nullget, null
+  %nullget_i = zext i1 %nullget_ok to i32
+  %p15 = call i32 (ptr, ...) @printf(ptr @fmt_envz_null, i32 %nullent_i, i32 %nullget_i)
+
+  call void @envz_strip(ptr @envz, ptr @envz_len)
+  %ez3 = load ptr, ptr @envz, align 8
+  %ezl3 = load i64, ptr @envz_len, align 8
+  %stripped = call ptr @envz_entry(ptr %ez3, i64 %ezl3, ptr @name_null)
+  %stripped_ok = icmp eq ptr %stripped, null
+  %stripped_i = zext i1 %stripped_ok to i32
+  %p16 = call i32 (ptr, ...) @printf(ptr @fmt_envz_strip, i32 %stripped_i)
+
+  ; envz_merge adds missing entries and can override existing values.
+  %q5 = call i32 @envz_add(ptr @envz2, ptr @envz2_len, ptr @name_path, ptr @val_opt)
+  %q6 = call i32 @envz_add(ptr @envz2, ptr @envz2_len, ptr @name_foo, ptr @val_bar)
+  %ez4 = load ptr, ptr @envz, align 8
+  %ezl4 = load i64, ptr @envz_len, align 8
+  %ez5 = load ptr, ptr @envz2, align 8
+  %ezl5 = load i64, ptr @envz2_len, align 8
+  %q7 = call i32 @envz_merge(ptr @envz, ptr @envz_len, ptr %ez5, i64 %ezl5, i32 0)
+  %ez6 = load ptr, ptr @envz, align 8
+  %ezl6 = load i64, ptr @envz_len, align 8
+  %mval1 = call ptr @envz_get(ptr %ez6, i64 %ezl6, ptr @name_path)
+  %mval2 = call ptr @envz_get(ptr %ez6, i64 %ezl6, ptr @name_foo)
+  %p17 = call i32 (ptr, ...) @printf(ptr @fmt_envz_merge, i32 %q7, ptr %mval1, ptr %mval2)
+
+  %q8 = call i32 @envz_merge(ptr @envz, ptr @envz_len, ptr %ez5, i64 %ezl5, i32 1)
+  %ez7 = load ptr, ptr @envz, align 8
+  %ezl7 = load i64, ptr @envz_len, align 8
+  %mval3 = call ptr @envz_get(ptr %ez7, i64 %ezl7, ptr @name_path)
+  %p18 = call i32 (ptr, ...) @printf(ptr @fmt_envz_override, i32 %q8, ptr %mval3)
+
+  call void @envz_remove(ptr @envz, ptr @envz_len, ptr @name_path)
+  %ez8 = load ptr, ptr @envz, align 8
+  %ezl8 = load i64, ptr @envz_len, align 8
+  %removed = call ptr @envz_entry(ptr %ez8, i64 %ezl8, ptr @name_path)
+  %removed_ok = icmp eq ptr %removed, null
+  %removed_i = zext i1 %removed_ok to i32
+  %p19 = call i32 (ptr, ...) @printf(ptr @fmt_envz_remove, i32 %removed_i)
+  call void @free(ptr %ez8)
+  call void @free(ptr %ez5)
+
+  ; catopen/catgets/catclose on the default catalog in the C locale.
+  %cat = call ptr @catopen(ptr @catname, i32 1)
+  %catok = icmp ne ptr %cat, null
+  %catok_i = zext i1 %catok to i32
+  %got = call ptr @catgets(ptr %cat, i32 1, i32 1, ptr @default_msg)
+  %gotcmp = call i32 @strcmp(ptr %got, ptr @default_msg)
+  %gotcmp_ok = icmp eq i32 %gotcmp, 0
+  %got_eq = icmp eq ptr %got, @default_msg
+  %gotok = and i1 %gotcmp_ok, %got_eq
+  %gotok_i = zext i1 %gotok to i32
+  %closed = call i32 @catclose(ptr %cat)
+  %p20 = call i32 (ptr, ...) @printf(ptr @fmt_cat, i32 %catok_i, i32 %gotok_i, i32 %closed)
+
+  ; The failed-catalog sentinel still returns the default string.
+  %sent = inttoptr i64 -1 to ptr
+  %sg = call ptr @catgets(ptr %sent, i32 1, i32 1, ptr @default_msg)
+  %sgcmp = call i32 @strcmp(ptr %sg, ptr @default_msg)
+  %sgok = icmp eq i32 %sgcmp, 0
+  %sgok_i = zext i1 %sgok to i32
+  %ep = call ptr @__errno_location()
+  store i32 0, ptr %ep, align 4
+  %sc = call i32 @catclose(ptr %sent)
+  %se = load i32, ptr %ep, align 4
+  %p21 = call i32 (ptr, ...) @printf(ptr @fmt_cat_sentinel, i32 %sgok_i, i32 %sc, i32 %se)
+  ret i32 0
+}
+
+define i32 @fmtmsg_main() {
+entry:
+  %err = load ptr, ptr @stderr, align 8
+  %r1 = call i32 @fmtmsg(i64 258, ptr @label, i32 2, ptr @text, ptr @action, ptr @tag)
+  %p1 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr @fmt_m1, i32 %r1)
+  %r2 = call i32 @fmtmsg(i64 256, ptr null, i32 3, ptr @nolabel_text, ptr null, ptr null)
+  %p2 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr @fmt_m2, i32 %r2)
+  %r3 = call i32 @fmtmsg(i64 256, ptr @badlabel, i32 2, ptr @text, ptr null, ptr null)
+  %p3 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr @fmt_m3, i32 %r3)
+  %r4 = call i32 @fmtmsg(i64 256, ptr @label, i32 99, ptr @text, ptr null, ptr null)
+  %p4 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr @fmt_m4, i32 %r4)
+  %r5 = call i32 @fmtmsg(i64 0, ptr @label, i32 2, ptr @text, ptr null, ptr null)
+  %p5 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr @fmt_m5, i32 %r5)
+  %ok1 = icmp eq i32 %r1, 0
+  %ok2 = icmp eq i32 %r2, 0
+  %ok3 = icmp eq i32 %r3, -1
+  %ok4 = icmp eq i32 %r4, -1
+  %ok5 = icmp eq i32 %r5, 0
+  %a = and i1 %ok1, %ok2
+  %b = and i1 %a, %ok3
+  %c = and i1 %b, %ok4
+  %d = and i1 %c, %ok5
+  %ret = select i1 %d, i32 0, i32 1
+  ret i32 %ret
+}
