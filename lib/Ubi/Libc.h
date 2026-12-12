@@ -105,6 +105,18 @@ private:
   callStdioVa(llvm::Function &Callee, llvm::CallBase &CB,
               llvm::ArrayRef<llvm::ubi::AnyValue> Args,
               llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  callUnistd(llvm::Function &Callee, llvm::CallBase &CB,
+             llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+             llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  callScanf(llvm::Function &Callee, llvm::CallBase &CB,
+            llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+            llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  callWide(llvm::Function &Callee, llvm::CallBase &CB,
+           llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+           llvm::ubi::ExecutorBase &Exec);
 
   static constexpr int ErrnoOverflow = 75;
   static constexpr int ErrnoNoMem = 12;
